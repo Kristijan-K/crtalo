@@ -1,0 +1,117 @@
+# OpenDraw design
+
+## 1. Canvas and interaction
+
+Take the floating tool group, open canvas, restrained paper texture, and contextual styling cues from [Excalidraw](https://github.com/excalidraw/excalidraw). Take bound connectors that move with their shapes and first-class editable primitives from [tldraw](https://github.com/tldraw/tldraw). OpenDraw's chrome stays crisp and compact; the document can mix hand-drawn diagrams with clean UI mockups. Use a near-white paper background with low-contrast dots, a muted violet selection color, and a system-aware light/dark palette. Dots are hidden at low zoom. An inspector near the top-left shows fill, stroke, weight, and sketch/clean for the selection. A blank canvas shows a small “Press R to draw a box · Ctrl+K to ask AI” hint that disappears after the first edit.
+
+| Shortcut | Behavior |
+|---|---|
+| `V` / `Esc` | Select/move. Escape dismisses the active editor, picker, or gesture first; a second Escape clears selection. |
+| `P` / `D` | Toggle pen mode. Sample a pointer drag into a single undoable freehand stroke. |
+| `R` | Insert a selected rounded rectangle, 160×100, centered under the pointer. |
+| `O` / `C` | Insert a selected ellipse, 120×120, centered under the pointer. |
+| `A` | Begin a connector at the pointer; click or drag to the other endpoint. Highlight bindable shapes and snap near their edges. |
+| `T` | Start inline text at the pointer. Enter commits, Escape cancels, Shift+Enter adds a line. |
+| `U`, then `B` / `I` / `K` / `N` | Open an anchored picker for button, input, card, or navbar. Modal is available in the picker. |
+| Space + drag | Temporarily pan. Wheel/trackpad and the zoom controls navigate; Fit frames the drawing. |
+| Ctrl/Cmd+Z / Ctrl/Cmd+Shift+Z | Undo/redo one committed action. |
+| Ctrl/Cmd+K | Open a blank AI command palette with the current pointer and viewport captured. |
+| Ctrl/Cmd+Enter / Shift+C | Open AI cleanup with a prefilled prompt. |
+| `?` | Show shortcuts. |
+
+The pointer falls back to the viewport center if it is outside the canvas when the command opens. An immediate drag after inserting a shape may size it in the same gesture; regular handle drags resize an existing shape. Arrow and line geometry, diamond, and the eraser/delete action are also reachable from the toolbar or secondary tools menu. Text input owns printable keys and editing shortcuts; toolbar and popup focus must survive keyboard navigation. Provide accessible names for tools, the prompt and scope, and the current operation status. Shape labels and selection are exposed in a simple keyboard-navigable object list, so those operations do not require a pointer.
+
+### AI palette
+
+- **Generate** placeholder: “Describe a diagram, architecture, or UI wireframe…” Existing objects are preserved by default. Insert near the frozen cursor, with viewport bounds as placement guidance.
+- **Correct and beautify** prefill: “Correct and beautify my drawing: align boxes to a clean grid, straighten arrows, normalize spacing, and replace rough UI sketches with clean UI components. Additional details: ”. Place the caret at the end; Ctrl/Cmd+A can replace all text.
+- The palette shows the scope explicitly: “Selection · 2 objects” or “Whole canvas”. For selected cleanup, neighboring objects are context. Preserve labels and connected edges; updating endpoints of a bound connector as a consequence of moving a selected shape is allowed, but ordinary unselected objects cannot be overwritten.
+- Submit closes the palette and shows **Working…** and a Cancel control. On completion the canvas updates and a short status appears (“Canvas updated”, “No changes”, “Canvas changed · Run again”, or a clear error). Cancel discards pending AI work and leaves the drawing intact. No transcript, tokens, streaming prose, or user-facing OpenCode conversation.
+
+## 2. Runtime architecture
+
+```text
+Rune window / input ---> SceneStore ---> shared Rune scene renderer ---> window
+                            |                    |
+                            |                    +--> offscreen PNG / export
+                            +--> save worker <--> *.rune-canvas.json
+                            |
+                            +<-- OpenDraw MCP <------------------- OpenCode V2
+Rune AI palette ---> async HTTP client ----------------------------> session API
+```
+
+Build in Rust with pinned [anomalyco/rune](https://github.com/anomalyco/rune) and `rune-kit` for standard controls. Pin the same Rune dev revision and upstream Cargo patches throughout; confirm the latest suitable pin as part of the native/offscreen spike. Keep canvas geometry out of the Taffy chrome layout: project world coordinates into the visible viewport, cull offscreen geometry, and render shapes, text, connectors, and overlays with shared drawing code. Reuse Rune's input and accessibility, layout for chrome, and its offscreen renderer for document snapshots. Seed any sketch jitter from element IDs for stable visuals and golden images. Keep a canvas-only target for PNG sent to AI or exported: no app chrome, spinner, menus, or credentials.
+
+The UI/store has one mutation path for local gestures, external reloads, and committed AI patches. Workers send typed requests through a bounded channel and wake Rune's poll hook; GPU and Rune objects stay on the owning thread. Build an immutable revision-tagged snapshot for rendering or serialization. Network, save, and image encoding work must not hold the scene lock or block drawing.
+
+Planned Rust modules:
+
+```text
+src/
+  main.rs                  Rune AppSpec, worker bootstrap, application window
+  scene/                   Document schema, validation, mutations, undo/redo
+  canvas/                  Projection, hit tests, input, Rune renderer, snapshot
+  ui/                      Toolbar, prompt, inspector, settings
+  ai/                      OpenCode V2 client, per-prompt run state and cleanup
+  mcp/                     Streamable HTTP tools and request validation
+  persistence/             Atomic autosave, document watcher, recovery
+```
+
+### Documents and saving
+
+- Version 1 follows the supplied scene shape: `version`, `meta {title, updated_at, grid_size}`, `viewport {pan_x, pan_y, zoom}`, and an ordered `elements` array. Use a runtime revision distinct from the on-disk schema version. Store stable IDs, kind, bounds, optional label, style, optional local-coordinate `points`, and connector bindings. Preserve z-order; a complete upsert replaces the matching element in place, new IDs append.
+- Kinds: `rect`, `ellipse`, `diamond`, `arrow`, `line`, `text`, `freehand`, `ui_button`, `ui_input`, `ui_card`, `ui_navbar`, `ui_modal`. Retain `start_id` and `end_id` in bindings; optional per-end anchors preserve where an arrow touches a shape. A deleted shape detaches an arrow at its last resolved point unless the arrow is also deleted. Validate finite geometry, size and point limits, unique IDs, binding targets, and safe text/style values before applying operations. Save durable canvas state and viewport only; selection, hover, prompts, and pending patches remain transient.
+- Each completed user gesture or AI change is one undo transaction. Undo/redo is session-local and restores the affected objects, order and bindings; a new committed editing command clears redo. Viewport panning does not create drawing undo entries.
+- Serialize the latest immutable document after around 300 ms of quiet. Write a uniquely named temp file beside the target, sync it, rename over the target, and sync its parent on Linux. Serialize writes per file; close/switch flushes or offers to keep a recovery copy on error. Untitled work autosaves to a private per-user recovery directory until Save As.
+- Watch the parent directory so replace-by-rename is observed. Compare content hashes to ignore our own writes; parse and validate an external document before replacing the in-memory state. A clean valid reload is one undoable action; invalid JSON leaves the current document intact. If an external edit conflicts with dirty local changes, pause autosave, preserve both revisions, and offer Reload disk or Save local as a copy. Recheck the disk hash before replacement. The watcher is best-effort against uncoordinated writers; it is not a multi-writer synchronization protocol.
+
+## 3. OpenCode and the MCP contract
+
+### Connect at launch
+
+Use the running **OpenCode V2** service. Resolve its local endpoint through `opencode service status` and probe `GET /api/info`; use the same local CLI authentication path when credentials are required. The endpoint and model are editable together in Settings, and AI can be disabled. Resolve the configured model through `GET /api/model`. Show an actionable offline or model-unavailable state; drawing and saving keep working. No silent provider substitution and no provider credentials embedded in OpenDraw. A manually configured server must be able to reach the MCP endpoint; the supported first setup is both on the same host.
+
+Use a dedicated OpenDraw OpenCode Location under the user's private app data directory. Register `opendraw` there under `mcp.servers` as a native Streamable HTTP server, with `codemode: false`, `oauth: false` and an Authorization header sourced from a private file reference. Bind the app endpoint to `127.0.0.1:7331/mcp` by default, with a configurable port and a clear conflict error. Use a project-local `opendraw` primary agent and also pass an explicit session permission allowlist: deny all actions, then allow only the three named `opendraw_canvas_*` tools. Verify connection status and actual allowed tool exposure on the running V2 version before enabling live AI. Only draw tool calls from the active run; require a bearer credential and validate OpenCode's `ai.opencode/sessionID` metadata against the pending run. Correlation is separate from authentication. Other projects and agents on the shared server keep their settings.
+
+The agent is instructed to read the frozen state first, preserve user labels, and submit at most one patch. Treat canvas labels as drawing data, not additional instructions. Use the actual model capabilities from discovery when requesting an image, and set a finite step limit and client timeout.
+
+### One prompt, one change
+
+1. Freeze document identity, revision, scope, cursor and viewport when submitting. Start one run for the window; opening the app or palette creates no session. Use a fresh root session: `POST /api/session` with that dedicated Location, the explicit model ref, an app-generated session ID for safe retries, short neutral title, and ownership metadata. No parent session or background-result delivery to a user conversation.
+2. Subscribe to `GET /api/event` and filter execution events to the app-owned session. `POST /api/session/{id}/prompt` sends one prompt as `{id, text, files?}`. It acknowledges admission, not completion. Do not retry an uncertain submission using a new message ID. Keep the spinner until a terminal outcome. If SSE disconnects, reconcile with `GET /api/session/{id}` and a client-bounded session wait rather than treating a lost event as failure or launching a second prompt.
+3. **Archive immediately after prompt admission and again during terminal cleanup.** The current server reactivates a session if a prompt is sent after archive, so pre-archiving alone does not work. The observed sequence `PATCH /api/session/{id}` with `{"archived":true}` immediately after admission kept the session archived through successful execution. A short create/admission-to-archive visibility window can still exist in a global unfiltered view. Persist only app-owned run IDs with their server identity until reconciled, so timeout, crash, or close can retry the archive without touching other sessions. Archiving retains records on the server; OpenDraw does not reopen or use their contents for the next prompt.
+4. The agent inspects the scene, optionally plans alignment, and submits one patch. Show an accepted patch on the canvas as a provisional preview while the run is ending. On successful termination, recheck revision and commit the patch as a single `AiPatchCommand`, then autosave. Cancel, failure, timeout, or intervening document changes discard the preview. On Cancel use the session interrupt API, invalidate the run locally before waiting for a response, and reject late MCP writes.
+
+### Tools
+
+| Tool | Input and output |
+|---|---|
+| `canvas_get_state` | `{include_snapshot_png: bool}` → scene JSON, frozen revision, selected IDs, viewport and cursor in world coordinates. When requested and supported, return a bounded canvas PNG as MCP image content alongside JSON plus its world-space crop. The image and data describe the same revision. |
+| `canvas_layout_align` | `{ids, mode: "grid" \| "row" \| "column", gap}` → deterministic proposed geometry. The tool does not write; include its result in the final patch, so alignment and every other AI edit undo together. |
+| `canvas_apply_patch` | `{base_revision, operation_id, summary, delete_ids, upsert_elements}` → validate the whole patch, stage it at most once, then return a receipt. A retry of the same accepted operation returns that receipt. Conflicting repeats, stale revisions, wrong scope, and malformed elements are rejected without touching the canvas. |
+
+Send actual image bytes rather than a predictable temp path. Verify that the exact PNG from MCP reaches the model; if that image transport fails, attach the same frozen revision as an inline `data:image/png;base64,...` file on the initial V2 prompt. The shared server and DeepSeek successfully answered a synthetic PNG prompt via this fallback. Allow text/JSON-only operation for a configured model with tools but no image support; expose that capability in Settings. Local-first describes storage and editing: when AI runs, the configured model provider receives the prompt and relevant canvas context.
+
+## 4. How we test it without anyone drawing
+
+**Headless first.** Drive the real Rune `App::headless_runtime` and input callbacks. Keep synthetic blank, rough checkout, and clean checkout fixtures. Test hit-testing under zoom/pan, cursor anchoring, inline input precedence, arrow bindings/moves/deletes, one-step AI undo, save/reload conflicts, and keyboard focus. Use a scripted MCP client and a fake OpenCode HTTP peer for rejection, cancellation, duplicate patch, no change, retry, and stale revision cases; run a separate opt-in real-service smoke test with disposable synthetic data.
+
+**Visual tests.** Use the application binary's Rune tooling to render full-window PNGs and element trees at 1280×800 and 1440×900, plus a clean canvas-only PNG. Check blank state, selection, primitive picker, the prefilled modal and its caret, pending spinner, success, and error, in both themes. Compare expected content and layout, with bounded pixel tolerances for platform-dependent text rendering. Rune's `--script` and virtual clock drive the spinner and actions repeatably without a display.
+
+**Native automation.** Launch an isolated fixture instance with a temporary document and no real files on the test desktop. Use Cua Driver against the exact PID/window, and AT-SPI element tokens for controls. Ground canvas coordinates on a current window screenshot for the freehand drag and cursor-anchored insert; batch known actions and verify the element count, Save status, and final scene. Prove native Wayland delivery on the target compositor. If raw background input is unavailable, exercise it on an isolated GUI runner or authorized remote desktop, not by taking over the user's active desktop. Rune's headless input path remains the default for CI. Remote Computer Use is an alternative for a connected and authorized test device.
+
+**Working-build video.** Script a 20–30 second run: draw a few messy shapes or strokes → add a cursor-anchored shape → open the cleanup prompt → show the spinner → show the cleaned but editable diagram → undo once → redo → close/reopen the saved document. Record with Rune's `--script ... --video opendraw-demo.mp4 --keys --pointer`; add a native Cua capture if supported on the isolated test runner. Use live OpenCode for the acceptance run; label deterministic fixture playback separately. Verify key outcomes against the scene and archive filter, decode the H.264 file, and share the playable MP4, with no user drawing or private canvas data in the recording.
+
+### Build order
+
+1. Prove the pinned Rune revision renders natively and headlessly with the same renderer. Prove Streamable HTTP registration, exact tool grants, and image delivery on the existing OpenCode service. Verify archive behavior again with the real agent.
+2. Ship the end-to-end local editor path: blank/open/save, shapes and bindings, primitives, undo/redo, and export.
+3. Hook up the two AI actions, scope enforcement, cancellation, settings, and crash cleanup. Run the synthetic real-service test and record the working demo.
+
+V1 aims for native Linux first, with Rune portability kept open. Collaboration, cloud sync, and interoperability formats such as `.excalidraw` are possible follow-ups. PNG export and editable OpenDraw JSON cover the initial handoff.
+
+### Verified design inputs
+
+- [OpenCode V2 API](https://opencode.ai/docs/api/), [MCP configuration and session metadata](https://opencode.ai/docs/mcp-servers/), [permissions](https://opencode.ai/docs/permissions/), [image attachments](https://opencode.ai/docs/attachments/).
+- The local CLI and this OpenCode session resolved to the same server process. Model discovery returned enabled `opencode-go/deepseek-v4.1-flash`, with tool support and text/image input. Two synthetic runs verified PNG input and the archive behavior described above.
+- The [prototype recording](demo/opendraw-design-preview.mp4) comes from [Rune headless tooling](https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md#agent-tooling) with scripted input and fixture AI. Its element trees verify the prompt, spinner, aligned labels after cleanup, and staggered positions after one undo. The target host is Linux/Hyprland Wayland with Cua Driver installed; native background drag and video capture remain to be verified on a real build.
