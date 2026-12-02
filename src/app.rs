@@ -1,0 +1,1149 @@
+use crate::ai::{self, Client, Event, Settings};
+use crate::persistence::{self, Event as SaveEvent, Persistence};
+use crate::scene::{Bindings, Document, Element, Store, apply_patch};
+use rune::{Drag, FileDialogOptions, Key, KeyEvent, Phase, TextEdit, Tx, WheelEvent};
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::Duration;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Select,
+    Pen,
+    Arrow,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Modal {
+    None,
+    Prompt,
+    Text,
+    Picker,
+    Settings,
+    Help,
+}
+
+enum Gesture {
+    Move {
+        before: Document,
+        ids: Vec<String>,
+        origin: [f32; 2],
+    },
+    Resize {
+        before: Document,
+        id: String,
+        origin: [f32; 2],
+    },
+    Stroke {
+        points: Vec<[f32; 2]>,
+    },
+    Arrow {
+        start: [f32; 2],
+        current: [f32; 2],
+        start_id: Option<String>,
+    },
+}
+
+pub struct AppState {
+    pub store: Store,
+    pub selected: Vec<String>,
+    pub mode: Mode,
+    pub modal: Modal,
+    pub prompt: TextEdit,
+    pub edit: TextEdit,
+    pub edit_id: Option<String>,
+    draft_text: Option<Element>,
+    pub settings_model: TextEdit,
+    pub settings_server: TextEdit,
+    pub settings: Settings,
+    pub cleanup: bool,
+    pub cursor: Option<[f32; 2]>,
+    pub canvas_size: [f32; 2],
+    pub status: String,
+    pub error: Option<String>,
+    pub saving: bool,
+    pub file: PathBuf,
+    pub snapshot_only: bool,
+    pub canvas_only: bool,
+    pub client: Option<Client>,
+    pub active_session: Option<String>,
+    pub preview: Option<Document>,
+    pub spinner: usize,
+    waker: ai::SharedWake,
+    frozen_selection: Vec<String>,
+    frozen_generation: bool,
+    gesture: Option<Gesture>,
+    persistence: Option<Persistence>,
+    tx: Sender<Event>,
+    rx: Receiver<Event>,
+}
+
+fn app_data() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
+        })
+        .join("opendraw")
+}
+
+fn arg_value(flag: &str) -> Option<String> {
+    let args: Vec<_> = std::env::args().collect();
+    args.windows(2).find(|a| a[0] == flag).map(|a| a[1].clone())
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        let snapshot_only = std::env::args()
+            .any(|a| a == "--snap" || a == "--tree" || a == "--video" || a == "--script");
+        let canvas_only = std::env::args().any(|a| a == "--canvas-only");
+        let path = arg_value("--headless-document")
+            .or_else(|| arg_value("--file"))
+            .map(PathBuf::from)
+            .unwrap_or_else(|| app_data().join("recovery.rune-canvas.json"));
+        let path = if path.is_absolute() {
+            path
+        } else {
+            std::env::current_dir().unwrap_or_default().join(path)
+        };
+        let (document, bytes, error) = match persistence::load(&path) {
+            Ok((document, bytes)) => (document, bytes, None),
+            Err(e) => (
+                Document::default(),
+                None,
+                Some(format!("{e}. Autosave disabled to protect the file.")),
+            ),
+        };
+        let waker = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let persistence = if snapshot_only || error.is_some() {
+            None
+        } else {
+            Some(Persistence::start(path.clone(), bytes, waker.clone()))
+        };
+        let settings = Settings::load();
+        let client_result = if snapshot_only {
+            None
+        } else {
+            Some(Client::start(settings.clone()))
+        };
+        let (client, ai_error) = match client_result {
+            Some(Ok(client)) => (Some(client), None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (None, None),
+        };
+        let (tx, rx) = mpsc::channel();
+        Self {
+            store: Store::new(document).expect("loaded documents have already been validated"),
+            selected: Vec::new(),
+            mode: Mode::Select,
+            modal: Modal::None,
+            prompt: TextEdit::new(""),
+            edit: TextEdit::new(""),
+            edit_id: None,
+            draft_text: None,
+            settings_model: TextEdit::new(settings.model.clone()),
+            settings_server: TextEdit::new(settings.server.clone()),
+            settings,
+            cleanup: false,
+            cursor: None,
+            canvas_size: [1200.0, 800.0],
+            status: "Saved locally".into(),
+            error: error.or(ai_error),
+            saving: false,
+            file: path,
+            snapshot_only,
+            canvas_only,
+            client,
+            active_session: None,
+            preview: None,
+            spinner: 0,
+            waker,
+            frozen_selection: Vec::new(),
+            frozen_generation: false,
+            gesture: None,
+            persistence,
+            tx,
+            rx,
+        }
+    }
+
+    pub fn screen_to_world(&self, x: f32, y: f32) -> [f32; 2] {
+        let v = &self.store.document.viewport;
+        [(x - v.pan_x) / v.zoom, (y - v.pan_y) / v.zoom]
+    }
+
+    pub fn world_to_screen(&self, x: f32, y: f32) -> [f32; 2] {
+        let v = &self.store.document.viewport;
+        [x * v.zoom + v.pan_x, y * v.zoom + v.pan_y]
+    }
+
+    pub fn cursor_world(&self) -> [f32; 2] {
+        let c = self
+            .cursor
+            .unwrap_or([self.canvas_size[0] * 0.5, self.canvas_size[1] * 0.5]);
+        self.screen_to_world(c[0], c[1])
+    }
+
+    pub fn commit(&mut self, document: Document) {
+        match self.store.commit(document) {
+            Ok(true) => {
+                self.preview = None;
+                self.saving = true;
+                self.status = "Saving…".into();
+                if let Some(p) = &self.persistence {
+                    p.save(self.store.document.clone(), self.store.revision);
+                }
+            }
+            Ok(false) => {}
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    pub fn insert(&mut self, kind: &str) {
+        let [x, y] = self.cursor_world();
+        let element = Element::new(kind, x, y);
+        let id = element.id.clone();
+        let mut next = self.store.document.clone();
+        next.elements.push(element);
+        self.commit(next);
+        self.selected = vec![id];
+        self.mode = Mode::Select;
+    }
+
+    pub fn open_text(&mut self) {
+        let [x, y] = self.cursor_world();
+        let e = Element::new("text", x, y);
+        self.edit_id = None;
+        self.draft_text = Some(e);
+        self.edit = TextEdit::new("");
+        self.edit.focused = true;
+        self.modal = Modal::Text;
+    }
+
+    pub fn finish_text(&mut self, cancel: bool) {
+        let id = self.edit_id.take();
+        let draft = self.draft_text.take();
+        let mut next = self.store.document.clone();
+        if !cancel {
+            let value = self.edit.text.trim().to_owned();
+            if let Some(mut e) = draft.filter(|_| !value.is_empty()) {
+                e.label = Some(value.clone());
+                self.selected = vec![e.id.clone()];
+                next.elements.push(e);
+            } else if let Some(id) = id {
+                if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+                    e.label = (!value.is_empty()).then_some(value);
+                    self.selected = vec![id];
+                }
+            }
+            self.commit(next);
+        }
+        self.modal = Modal::None;
+        self.edit.focused = false;
+    }
+
+    pub fn show_prompt(&mut self, cleanup: bool) {
+        if self.active_session.is_some() {
+            return;
+        }
+        self.cleanup = cleanup;
+        self.prompt = TextEdit::new(if cleanup { ai::CLEANUP } else { "" });
+        self.prompt.focused = true;
+        self.modal = Modal::Prompt;
+    }
+
+    pub fn submit_prompt(&mut self, tx: &mut Tx) {
+        let Some(client) = &self.client else {
+            self.error =
+                Some("AI is offline. Check the MCP port and OpenCode installation.".into());
+            return;
+        };
+        let request = client.submit(
+            self.store.document.clone(),
+            self.store.revision,
+            self.selected.clone(),
+            self.cursor_world(),
+            self.prompt.text.clone(),
+            !self.cleanup,
+            self.tx.clone(),
+            self.waker.clone(),
+        );
+        match request {
+            Ok(id) => {
+                self.active_session = Some(id);
+                self.frozen_selection = self.selected.clone();
+                self.frozen_generation = !self.cleanup;
+                self.modal = Modal::None;
+                self.prompt.focused = false;
+                self.status = "Working…".into();
+                self.error = None;
+                tx.wake_after(Duration::from_millis(100));
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    pub fn cancel_ai(&mut self) {
+        if let Some(id) = self.active_session.take() {
+            if let Some(client) = &self.client {
+                client.cancel(&id);
+            }
+            self.preview = None;
+            self.status = "AI cancelled".into();
+        }
+    }
+
+    pub fn apply_settings(&mut self) {
+        let model = self.settings_model.text.trim().to_owned();
+        if !model.contains('/') || model.ends_with('/') {
+            self.error = Some("Model must be provider/model".into());
+            return;
+        }
+        let mut next = self.settings.clone();
+        next.model = model;
+        next.server = self.settings_server.text.trim().to_owned();
+        match next.save() {
+            Ok(()) => {
+                self.settings = next.clone();
+                if let Some(client) = &mut self.client {
+                    client.settings = next;
+                } else {
+                    match Client::start(next) {
+                        Ok(client) => {
+                            self.client = Some(client);
+                            self.error = None;
+                        }
+                        Err(e) => self.error = Some(e),
+                    }
+                }
+                self.modal = Modal::None;
+                self.status = "Settings saved".into();
+            }
+            Err(e) => self.error = Some(format!("Settings: {e}")),
+        }
+    }
+
+    pub fn poll(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        while let Ok(event) = self.rx.try_recv() {
+            changed = true;
+            match event {
+                Event::Preview { session_id, patch }
+                    if self.active_session.as_deref() == Some(&session_id) =>
+                {
+                    if self.store.revision == patch.base_revision {
+                        self.preview = apply_patch(
+                            &self.store.document,
+                            &patch,
+                            &self.frozen_selection,
+                            self.frozen_generation,
+                        )
+                        .ok();
+                    }
+                }
+                Event::Finished { session_id, patch }
+                    if self.active_session.as_deref() == Some(&session_id) =>
+                {
+                    self.active_session = None;
+                    self.preview = None;
+                    match patch {
+                        Some(patch) => match self.store.patch(
+                            &patch,
+                            &self.frozen_selection,
+                            self.frozen_generation,
+                        ) {
+                            Ok(true) => {
+                                self.selected.clear();
+                                self.status = "Canvas updated".into();
+                                self.saving = true;
+                                if let Some(p) = &self.persistence {
+                                    p.save(self.store.document.clone(), self.store.revision);
+                                }
+                            }
+                            Ok(false) => self.status = "No changes".into(),
+                            Err(e) => {
+                                self.status = "No changes".into();
+                                self.error = Some(e);
+                            }
+                        },
+                        None => self.status = "No changes".into(),
+                    }
+                }
+                Event::Failed {
+                    session_id,
+                    message,
+                } if self.active_session.as_deref() == Some(&session_id) => {
+                    self.active_session = None;
+                    self.preview = None;
+                    self.status = "AI unavailable".into();
+                    self.error = Some(message);
+                }
+                Event::Exported(Ok(path)) => self.status = format!("Exported {}", path.display()),
+                Event::Exported(Err(e)) => self.error = Some(e),
+                _ => {}
+            }
+        }
+        let mut save_events = Vec::new();
+        if let Some(p) = &self.persistence {
+            while let Ok(event) = p.events.try_recv() {
+                save_events.push(event);
+            }
+        }
+        for event in save_events {
+            changed = true;
+            match event {
+                SaveEvent::Saved(revision) => {
+                    if revision == self.store.revision {
+                        self.saving = false;
+                        if self.active_session.is_none() {
+                            self.status = "Saved locally".into();
+                        }
+                    }
+                }
+                SaveEvent::External {
+                    document,
+                    base_revision,
+                } => {
+                    if self.store.revision == base_revision && self.gesture.is_none() {
+                        self.commit_without_save(document);
+                        if let Some(p) = &self.persistence {
+                            p.accept_external(self.store.revision);
+                        }
+                        self.selected.clear();
+                        self.status = "Reloaded external changes".into();
+                    } else if let Some(p) = &self.persistence {
+                        p.reject_external();
+                    }
+                }
+                SaveEvent::Conflict(e) | SaveEvent::Error(e) => {
+                    self.error = Some(e);
+                    self.saving = false;
+                    self.status = "Autosave paused".into();
+                }
+            }
+        }
+        if self.active_session.is_some() {
+            self.spinner += 1;
+            changed = true;
+        }
+        if !self.snapshot_only {
+            tx.wake_after(Duration::from_millis(120));
+        }
+        changed
+    }
+
+    fn commit_without_save(&mut self, document: Document) {
+        if let Err(e) = self.store.commit(document) {
+            self.error = Some(e);
+        }
+    }
+
+    pub fn undo(&mut self, redo: bool) {
+        let changed = if redo {
+            self.store.redo()
+        } else {
+            self.store.undo()
+        };
+        if changed {
+            self.selected.clear();
+            self.preview = None;
+            self.status = if redo { "Redone" } else { "Undone" }.into();
+            if let Some(p) = &self.persistence {
+                p.save(self.store.document.clone(), self.store.revision);
+            }
+        }
+    }
+
+    pub fn delete_selected(&mut self) {
+        if self.selected.is_empty() {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let ids = self.selected.clone();
+        let deleted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        next.elements.retain(|e| !ids.contains(&e.id));
+        for e in &mut next.elements {
+            crate::scene::detach_deleted(&self.store.document, e, &deleted);
+        }
+        self.commit(next);
+        self.selected.clear();
+    }
+
+    pub fn set_fill(&mut self, fill: &str) {
+        let mut next = self.store.document.clone();
+        for e in &mut next.elements {
+            if self.selected.contains(&e.id) {
+                e.style.fill = fill.to_owned();
+            }
+        }
+        self.commit(next);
+    }
+
+    pub fn drag(&mut self, drag: &mut Drag, mods: rune::Mods) {
+        self.cursor = Some([drag.x, drag.y]);
+        let point = self.screen_to_world(drag.x, drag.y);
+        match drag.phase {
+            Phase::Down => match self.mode {
+                Mode::Select => {
+                    let resize = self.selected.iter().find_map(|id| {
+                        self.store
+                            .document
+                            .elements
+                            .iter()
+                            .find(|e| &e.id == id)
+                            .filter(|e| {
+                                (point[0] - e.x - e.w).abs()
+                                    <= 10.0 / self.store.document.viewport.zoom
+                                    && (point[1] - e.y - e.h).abs()
+                                        <= 10.0 / self.store.document.viewport.zoom
+                            })
+                            .map(|e| e.id.clone())
+                    });
+                    if let Some(id) = resize {
+                        self.gesture = Some(Gesture::Resize {
+                            before: self.store.document.clone(),
+                            id,
+                            origin: point,
+                        });
+                    } else if let Some(id) = self.store.document.hit(point[0], point[1]) {
+                        if mods.shift {
+                            if self.selected.contains(&id) {
+                                self.selected.retain(|selected| selected != &id);
+                                return;
+                            }
+                            self.selected.push(id.clone());
+                        } else if !self.selected.contains(&id) {
+                            self.selected = vec![id.clone()];
+                        }
+                        if drag.clicks >= 2 {
+                            let value = self
+                                .store
+                                .document
+                                .elements
+                                .iter()
+                                .find(|e| e.id == id)
+                                .and_then(|e| e.label.clone())
+                                .unwrap_or_default();
+                            self.edit_id = Some(id);
+                            self.draft_text = None;
+                            self.edit = TextEdit::new(value);
+                            self.edit.focused = true;
+                            self.modal = Modal::Text;
+                        } else {
+                            self.gesture = Some(Gesture::Move {
+                                before: self.store.document.clone(),
+                                ids: self.selected.clone(),
+                                origin: point,
+                            });
+                        }
+                    } else {
+                        self.selected.clear();
+                    }
+                }
+                Mode::Pen => {
+                    self.gesture = Some(Gesture::Stroke {
+                        points: vec![point],
+                    })
+                }
+                Mode::Arrow => {
+                    self.gesture = Some(Gesture::Arrow {
+                        start: point,
+                        current: point,
+                        start_id: self.store.document.bindable_near(
+                            point[0],
+                            point[1],
+                            12.0 / self.store.document.viewport.zoom,
+                        ),
+                    })
+                }
+            },
+            Phase::Move => match &mut self.gesture {
+                Some(Gesture::Move {
+                    before,
+                    ids,
+                    origin,
+                }) => {
+                    for e in self
+                        .store
+                        .document
+                        .elements
+                        .iter_mut()
+                        .filter(|e| ids.contains(&e.id))
+                    {
+                        if let Some(old) = before.elements.iter().find(|old| old.id == e.id) {
+                            e.x = old.x + point[0] - origin[0];
+                            e.y = old.y + point[1] - origin[1];
+                        }
+                    }
+                }
+                Some(Gesture::Resize { before, id, origin }) => {
+                    if let (Some(e), Some(old)) = (
+                        self.store
+                            .document
+                            .elements
+                            .iter_mut()
+                            .find(|e| &e.id == id),
+                        before.elements.iter().find(|e| &e.id == id),
+                    ) {
+                        e.w = (old.w + point[0] - origin[0]).max(12.0);
+                        e.h = (old.h + point[1] - origin[1]).max(12.0);
+                    }
+                }
+                Some(Gesture::Stroke { points }) => {
+                    if points
+                        .last()
+                        .is_none_or(|p| (p[0] - point[0]).abs() + (p[1] - point[1]).abs() > 1.0)
+                    {
+                        points.push(point);
+                    }
+                }
+                Some(Gesture::Arrow { current, .. }) => *current = point,
+                None => {}
+            },
+            Phase::Up => {
+                let gesture = self.gesture.take();
+                match gesture {
+                    Some(Gesture::Move { before, .. } | Gesture::Resize { before, .. }) => {
+                        let after = std::mem::replace(&mut self.store.document, before);
+                        if !drag.cancelled() {
+                            self.commit(after);
+                        }
+                    }
+                    Some(Gesture::Stroke { points }) if !drag.cancelled() && points.len() > 1 => {
+                        let minx = points.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+                        let miny = points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+                        let maxx = points
+                            .iter()
+                            .map(|p| p[0])
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        let maxy = points
+                            .iter()
+                            .map(|p| p[1])
+                            .fold(f32::NEG_INFINITY, f32::max);
+                        let mut e = Element::new("freehand", minx, miny);
+                        e.x = minx;
+                        e.y = miny;
+                        e.w = maxx - minx;
+                        e.h = maxy - miny;
+                        e.points = points
+                            .into_iter()
+                            .map(|p| [p[0] - minx, p[1] - miny])
+                            .collect();
+                        e.style.fill = "transparent".into();
+                        let mut next = self.store.document.clone();
+                        next.elements.push(e);
+                        self.commit(next);
+                    }
+                    Some(Gesture::Arrow {
+                        start,
+                        current,
+                        start_id,
+                    }) if !drag.cancelled() => {
+                        if (current[0] - start[0]).abs() + (current[1] - start[1]).abs() > 5.0 {
+                            let end_id = self
+                                .store
+                                .document
+                                .bindable_near(
+                                    current[0],
+                                    current[1],
+                                    12.0 / self.store.document.viewport.zoom,
+                                )
+                                .filter(|id| Some(id) != start_id.as_ref());
+                            let mut e = Element::new("arrow", start[0], start[1]);
+                            e.x = start[0].min(current[0]);
+                            e.y = start[1].min(current[1]);
+                            e.w = (start[0] - current[0]).abs();
+                            e.h = (start[1] - current[1]).abs();
+                            e.points = vec![
+                                [start[0] - e.x, start[1] - e.y],
+                                [current[0] - e.x, current[1] - e.y],
+                            ];
+                            e.bindings = Some(Bindings { start_id, end_id });
+                            e.style.fill = "transparent".into();
+                            let id = e.id.clone();
+                            let mut next = self.store.document.clone();
+                            next.elements.push(e);
+                            self.commit(next);
+                            self.selected = vec![id];
+                            self.mode = Mode::Select;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    pub fn wheel(&mut self, e: WheelEvent) -> bool {
+        if e.mods.cmd || e.mods.ctrl {
+            let old = self.store.document.viewport.clone();
+            let zoom = (old.zoom * (1.0 + e.dy * 0.003)).clamp(0.1, 4.0);
+            let world = self.screen_to_world(e.x, e.y);
+            self.store.document.viewport.zoom = zoom;
+            self.store.document.viewport.pan_x = e.x - world[0] * zoom;
+            self.store.document.viewport.pan_y = e.y - world[1] * zoom;
+        } else {
+            self.store.document.viewport.pan_x += e.dx;
+            self.store.document.viewport.pan_y += e.dy;
+        }
+        if let Some(p) = &self.persistence {
+            p.save(self.store.document.clone(), self.store.revision);
+        }
+        true
+    }
+
+    pub fn gesture_points(&self) -> Option<Vec<[f32; 2]>> {
+        match &self.gesture {
+            Some(Gesture::Stroke { points }) => Some(points.clone()),
+            Some(Gesture::Arrow { start, current, .. }) => Some(vec![*start, *current]),
+            _ => None,
+        }
+    }
+
+    pub fn open_file(&mut self, tx: &mut Tx) {
+        tx.open_file(
+            FileDialogOptions {
+                title: "Open drawing".into(),
+                ..Default::default()
+            }
+            .filter("OpenDraw", &["json"]),
+            |s: &mut AppState, result, _| match result {
+                Ok(Some(path)) => match persistence::load(&path) {
+                    Ok((doc, bytes)) => {
+                        if let Some(p) = &s.persistence {
+                            if let Err(e) = p.flush() {
+                                s.error = Some(format!(
+                                    "Save the current drawing as a copy before opening another: {e}"
+                                ));
+                                return;
+                            }
+                        } else if s.store.revision > 0 {
+                            s.error = Some(
+                                "Save the current drawing as a copy before opening another.".into(),
+                            );
+                            return;
+                        }
+                        s.store = Store::new(doc).expect("document validated");
+                        s.persistence =
+                            Some(Persistence::start(path.clone(), bytes, s.waker.clone()));
+                        s.file = path;
+                        s.selected.clear();
+                        s.error = None;
+                        s.status = "Opened".into();
+                    }
+                    Err(e) => s.error = Some(e),
+                },
+                Ok(None) => {}
+                Err(e) => s.error = Some(e.to_string()),
+            },
+        );
+    }
+
+    pub fn save_as(&mut self, tx: &mut Tx) {
+        tx.save_file(
+            FileDialogOptions {
+                title: "Save drawing".into(),
+                file_name: Some("drawing.rune-canvas.json".into()),
+                ..Default::default()
+            }
+            .filter("OpenDraw", &["json"]),
+            |s: &mut AppState, result, _| match result {
+                Ok(Some(path)) => {
+                    if path.exists() && path != s.file {
+                        s.error = Some(
+                            "Choose a new file to avoid overwriting an existing drawing.".into(),
+                        );
+                        return;
+                    }
+                    if path != s.file {
+                        if let Some(p) = &s.persistence {
+                            // A conflicting original stays untouched; the new path is the recovery copy.
+                            let _ = p.flush();
+                        }
+                        s.persistence =
+                            Some(Persistence::start(path.clone(), None, s.waker.clone()));
+                        s.file = path;
+                    }
+                    if let Some(p) = &s.persistence {
+                        p.save(s.store.document.clone(), s.store.revision);
+                        match p.flush() {
+                            Ok(()) => {
+                                s.status = "Saved locally".into();
+                                s.saving = false;
+                            }
+                            Err(e) => {
+                                s.error = Some(e);
+                                s.status = "Autosave paused".into();
+                            }
+                        }
+                    } else {
+                        s.error = Some("Choose a new file to save a copy.".into());
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => s.error = Some(e.to_string()),
+            },
+        );
+    }
+
+    pub fn export_png(&mut self, tx: &mut Tx) {
+        tx.save_file(
+            FileDialogOptions {
+                title: "Export PNG".into(),
+                file_name: Some("drawing.png".into()),
+                ..Default::default()
+            }
+            .filter("PNG image", &["png"]),
+            |s: &mut AppState, result, _| match result {
+                Ok(Some(path)) => {
+                    if path.exists() {
+                        s.error = Some(
+                            "Choose a new PNG file to avoid overwriting an existing file.".into(),
+                        );
+                        return;
+                    }
+                    let document = s.store.document.clone();
+                    let tx = s.tx.clone();
+                    let waker = s.waker.clone();
+                    s.status = "Exporting PNG…".into();
+                    std::thread::spawn(move || {
+                        let result = export_png_worker(&document, path);
+                        let _ = tx.send(Event::Exported(result));
+                        ai::wake(&waker);
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => s.error = Some(e.to_string()),
+            },
+        );
+    }
+}
+
+fn export_png_worker(document: &Document, path: PathBuf) -> Result<PathBuf, String> {
+    let parent = path.parent().ok_or("PNG has no parent directory")?;
+    let temp_png = parent.join(format!(".opendraw-{}.png", uuid::Uuid::new_v4().simple()));
+    let temp_dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("opendraw-export");
+    std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+    }
+    let scene = temp_dir.join(format!("{}.json", uuid::Uuid::new_v4().simple()));
+    let result = (|| -> Result<PathBuf, String> {
+        std::fs::write(
+            &scene,
+            serde_json::to_vec(document).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let output =
+            std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                .args([
+                    "--headless-document",
+                    &scene.to_string_lossy(),
+                    "--canvas-only",
+                    "--snap",
+                    &temp_png.to_string_lossy(),
+                    "--size",
+                    "1200x800",
+                    "--scale",
+                    "1",
+                    "--frames",
+                    "1",
+                ])
+                .env_remove("DISPLAY")
+                .env_remove("WAYLAND_DISPLAY")
+                .output()
+                .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err("Could not render the PNG with Rune".into());
+        }
+        // A hard link is atomic and refuses to replace a file created after the dialog closed.
+        std::fs::hard_link(&temp_png, &path).map_err(|e| format!("Cannot save PNG: {e}"))?;
+        Ok(path)
+    })();
+    let _ = std::fs::remove_file(scene);
+    let _ = std::fs::remove_file(temp_png);
+    result
+}
+
+pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if matches!(ev.key, Key::Escape) {
+        match s.modal {
+            Modal::Text => s.finish_text(true),
+            Modal::None if s.active_session.is_some() => s.cancel_ai(),
+            Modal::None => {
+                s.selected.clear();
+                s.mode = Mode::Select;
+            }
+            _ => {
+                s.modal = Modal::None;
+                s.prompt.focused = false;
+                tx.blur();
+            }
+        }
+        return true;
+    }
+    if s.modal == Modal::Picker {
+        if let Key::Text(c) = &ev.key {
+            let kind = match c.as_str() {
+                "b" => Some("ui_button"),
+                "i" => Some("ui_input"),
+                "k" => Some("ui_card"),
+                "n" => Some("ui_navbar"),
+                _ => None,
+            };
+            if let Some(kind) = kind {
+                s.modal = Modal::None;
+                s.insert(kind);
+                return true;
+            }
+        }
+    }
+    if s.modal != Modal::None {
+        return false;
+    }
+    match &ev.key {
+        Key::Command('z') => {
+            s.undo(ev.mods.shift);
+            true
+        }
+        Key::Command('k') => {
+            s.show_prompt(false);
+            true
+        }
+        Key::Command('s') => {
+            s.save_as(tx);
+            true
+        }
+        Key::Command('o') => {
+            s.open_file(tx);
+            true
+        }
+        Key::Enter if ev.mods.cmd || ev.mods.ctrl => {
+            s.show_prompt(true);
+            true
+        }
+        Key::Delete | Key::Backspace => {
+            s.delete_selected();
+            true
+        }
+        Key::Text(c) if c.eq_ignore_ascii_case("c") && ev.mods.shift => {
+            s.show_prompt(true);
+            true
+        }
+        Key::Text(c) if c == "r" => {
+            s.insert("rect");
+            true
+        }
+        Key::Text(c) if c == "o" || c == "c" => {
+            s.insert("ellipse");
+            true
+        }
+        Key::Text(c) if c == "p" || c == "d" => {
+            s.mode = Mode::Pen;
+            true
+        }
+        Key::Text(c) if c == "a" => {
+            s.mode = Mode::Arrow;
+            true
+        }
+        Key::Text(c) if c == "v" => {
+            s.mode = Mode::Select;
+            true
+        }
+        Key::Text(c) if c == "t" => {
+            s.open_text();
+            true
+        }
+        Key::Text(c) if c == "u" => {
+            s.modal = Modal::Picker;
+            true
+        }
+        Key::Text(c) if c == "?" => {
+            s.modal = Modal::Help;
+            true
+        }
+        _ => false,
+    }
+}
+
+pub fn poll(s: &mut AppState, _: f64, tx: &mut Tx) -> bool {
+    s.poll(tx)
+}
+pub fn setup(s: &mut AppState, waker: rune::Waker) {
+    if let Ok(mut slot) = s.waker.lock() {
+        *slot = Some(waker);
+    }
+}
+pub fn close(s: &mut AppState, _: &mut Tx) {
+    if s.modal == Modal::Text && !s.edit.text.trim().is_empty() {
+        s.finish_text(false);
+    }
+    let result = if let Some(p) = &s.persistence {
+        p.flush()
+    } else if s.store.revision > 0 {
+        Err("Autosave was not available".into())
+    } else {
+        Ok(())
+    };
+    if let Err(e) = result {
+        match persistence::save_recovery(&app_data().join("recovery"), &s.store.document) {
+            Ok(path) => eprintln!("OpenDraw: {e}; recovered the drawing to {}", path.display()),
+            Err(recovery) => {
+                eprintln!("OpenDraw: {e}; could not write a recovery copy: {recovery}")
+            }
+        }
+    }
+    s.cancel_ai();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::view;
+    use rune::{Env, Mods, Runtime};
+
+    fn state() -> AppState {
+        let (tx, rx) = mpsc::channel();
+        AppState {
+            store: Store::new(Document::default()).unwrap(),
+            selected: Vec::new(),
+            mode: Mode::Select,
+            modal: Modal::None,
+            prompt: TextEdit::new(""),
+            edit: TextEdit::new(""),
+            edit_id: None,
+            draft_text: None,
+            settings_model: TextEdit::new(""),
+            settings_server: TextEdit::new(""),
+            settings: Settings::default(),
+            cleanup: false,
+            cursor: None,
+            canvas_size: [1200.0, 800.0],
+            status: String::new(),
+            error: None,
+            saving: false,
+            file: PathBuf::new(),
+            snapshot_only: true,
+            canvas_only: false,
+            client: None,
+            active_session: None,
+            preview: None,
+            spinner: 0,
+            waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
+            frozen_selection: Vec::new(),
+            frozen_generation: false,
+            gesture: None,
+            persistence: None,
+            tx,
+            rx,
+        }
+    }
+
+    fn key(key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            mods: Mods::default(),
+        }
+    }
+
+    #[test]
+    fn headless_cursor_anchored_insert_and_undo() {
+        let mut rt = Runtime::new(
+            state(),
+            view::view,
+            (1200.0, 800.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        rt.pointer_move(430.0, 340.0);
+        rt.frame(0.016);
+        rt.key(key(Key::Text("r".into())));
+        rt.frame(0.016);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        let e = &rt.state.store.document.elements[0];
+        assert!((e.x + e.w / 2.0 - 430.0).abs() < 0.1);
+        assert!((e.y + e.h / 2.0 - 340.0).abs() < 0.1);
+        rt.key(KeyEvent {
+            key: Key::Command('z'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.016);
+        assert!(rt.state.store.document.elements.is_empty());
+    }
+
+    #[test]
+    fn prompt_input_receives_typing_without_triggering_canvas_hotkeys() {
+        let mut rt = Runtime::new(
+            state(),
+            view::view,
+            (1200.0, 800.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        rt.key(KeyEvent {
+            key: Key::Command('k'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.016);
+        assert!(rt.state.modal == Modal::Prompt);
+        rt.key(key(Key::Text("r".into())));
+        rt.frame(0.016);
+        assert_eq!(rt.state.prompt.text, "r");
+        assert!(rt.state.store.document.elements.is_empty());
+    }
+
+    #[test]
+    fn cancelling_new_text_does_not_change_history() {
+        let mut s = state();
+        s.open_text();
+        s.edit.replace_text("temporary");
+        s.finish_text(true);
+        assert!(s.store.document.elements.is_empty());
+        assert!(!s.store.undo());
+    }
+
+    #[test]
+    fn native_input_path_draws_one_undoable_stroke() {
+        let mut rt = Runtime::new(
+            state(),
+            view::view,
+            (1200.0, 800.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        rt.key(key(Key::Text("d".into())));
+        rt.pointer_down(220.0, 260.0);
+        rt.pointer_move(270.0, 280.0);
+        rt.pointer_move(340.0, 300.0);
+        rt.pointer_up(340.0, 300.0);
+        rt.frame(0.016);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(rt.state.store.document.elements[0].kind, "freehand");
+        assert!(rt.state.store.undo());
+        assert!(rt.state.store.document.elements.is_empty());
+    }
+}

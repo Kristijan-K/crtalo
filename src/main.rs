@@ -1,0 +1,27 @@
+mod ai;
+mod app;
+mod mcp;
+mod persistence;
+mod scene;
+mod view;
+
+use rune::AppSpec;
+
+fn main() {
+    if std::env::args().any(|a| a == "--smoke-ai") {
+        if let Err(e) = ai::smoke() {
+            eprintln!("OpenDraw live AI check: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    rune::set_app_id("opendraw");
+    let spec = AppSpec {
+        min_size: Some((900.0, 600.0)),
+        setup: Some(app::setup),
+        poll: Some(app::poll),
+        on_key: Some(app::on_key),
+        ..AppSpec::new("OpenDraw", (1200.0, 800.0), app::AppState::new, view::view)
+    };
+    rune::App::new(spec).on_close(app::close).run();
+}
