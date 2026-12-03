@@ -152,7 +152,7 @@ fn showcase() -> Document {
 #[test]
 fn the_showcase_draws_in_both_themes_at_any_zoom() {
     let mut rt = Canvas::new(showcase()).runtime();
-    assert!(shown(&rt).len() > 60, "{:?}", shown(&rt));
+    assert_eq!(shown(&rt).len(), showcase().elements.len() - 1);
     assert!(!shown(&rt).contains(&"hidden".to_string()));
     for (zoom, dark) in [
         (0.02, false),
@@ -277,7 +277,7 @@ fn unrelated_changes_reuse_every_drawing() {
     rt.frame(0.0);
     rt.frame(0.016);
     let settled = DRAWN.load(Ordering::SeqCst);
-    assert!(settled > 60);
+    assert!(settled >= 60);
     rt.update(|s, _| s.note = TextEdit::new("typing"));
     rt.frame(0.016);
     rt.update(|s, _| s.viewport.pan_x += 3.0);

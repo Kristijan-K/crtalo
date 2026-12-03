@@ -9,6 +9,8 @@ pub type Point = [f32; 2];
 
 /// Points kept from one flattened path.
 const MAX_PATH_POINTS: usize = 50_000;
+/// Lines drawn on one code card.
+const MAX_CODE_LINES: usize = 400;
 /// How far a connector leaves a shape before it may turn.
 const STUB: f32 = 20.0;
 
@@ -727,7 +729,7 @@ pub fn code_layout(e: &Element) -> Option<CodeLayout> {
         line_height,
         top: e.y + TITLE_BAR,
         left: e.x + 16.0 + digits as f32 * font_size * 0.6,
-        visible: ((room.1 + 8.0) / line_height).max(0.0).ceil() as usize,
+        visible: (((room.1 + 8.0) / line_height).max(0.0).ceil() as usize).min(MAX_CODE_LINES),
     })
 }
 

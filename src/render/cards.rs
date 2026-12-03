@@ -8,6 +8,9 @@ use rune::tok::{Family, TextStyle};
 use rune::{Color, El, LineCap, Shape, canvas, el, rich, text as label};
 use rune_kit::syntax::{self, SyntaxTheme};
 
+/// Cells drawn in one table.
+const MAX_CELLS: usize = 2_000;
+
 /// An upright box the size of the element, at its place in the wrapper.
 fn card(local: &Local, e: &Element) -> El {
     let [x, y] = local.at([e.x, e.y]);
@@ -114,11 +117,16 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     }
     let align = geometry::align(e);
     let size = layout.font_size;
+    let mut drawn = 0;
     for (r, row) in table.rows.iter().enumerate() {
+        drawn += row.len();
+        if drawn > MAX_CELLS {
+            break;
+        }
         let (top, bottom) = (layout.rows[r], layout.rows[r + 1]);
         // Rows squeezed below one readable line show nothing rather than a smear.
         let room = bottom - top - 4.0;
-        let most = (room / (size * text::LINE)).floor() as usize;
+        let most = ((room / (size * text::LINE)).floor() as usize).min(40);
         let heading = r < header_rows;
         let look = Type {
             font: geometry::font(e),
