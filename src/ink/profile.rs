@@ -257,13 +257,9 @@ fn measure(stroke: &Recorded) -> Option<Measured> {
             .fold((1.0f64, 0.0f64), |(l, h), &v| (l.min(v), h.max(v)));
         if high - low > 0.1 {
             let typical = middle(p.clone()).unwrap_or(0.5);
-            let reach = |order: &mut dyn Iterator<Item = usize>, from: f64| {
-                order
-                    .find(|&i| p[i] >= typical * 0.85)
-                    .map(|i| (s[i] - from).abs())
-            };
-            m.taper_in = reach(&mut (0..p.len()), 0.0);
-            m.taper_out = reach(&mut (0..p.len()).rev(), total);
+            let full = |v: &f64| *v >= typical * 0.85;
+            m.taper_in = p.iter().position(full).map(|i| s[i]);
+            m.taper_out = p.iter().rposition(full).map(|i| total - s[i]);
             let mean = p.iter().sum::<f64>() / p.len() as f64;
             let spread =
                 (p.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / p.len() as f64).sqrt();
@@ -548,6 +544,7 @@ mod tests {
         let careful = calibrate(&drawn_by(&CAREFUL));
         let sketch = calibrate(&drawn_by(&SKETCH));
         let loose = calibrate(&drawn_by(&LOOSE));
+        println!("{careful:?}\n{sketch:?}\n{loose:?}");
         assert!(careful.speed < sketch.speed && sketch.speed < loose.speed);
         assert!(careful.wobble < loose.wobble);
         assert!(careful.closure < loose.closure);

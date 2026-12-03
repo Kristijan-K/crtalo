@@ -182,15 +182,17 @@ pub fn widths(
         tip = tip.max(0.35);
     }
     let closed = line.closed;
+    if let Nib::Chisel { angle, thickness } = look.nib {
+        let across: Vec<f64> = (0..n)
+            .map(|i| size * chisel(&line.p, i, angle, thickness))
+            .collect();
+        // A flat nib swings round a corner rather than jumping.
+        return averaged(&across, &s, size * 0.45);
+    }
     (0..n)
         .map(|i| {
             if clean {
-                return match look.nib {
-                    Nib::Chisel { angle, thickness } => {
-                        size * chisel(&line.p, i, angle, thickness)
-                    }
-                    Nib::Round => size,
-                };
+                return size;
             }
             let ramp = |d: f64, reach: f64| {
                 let x = (d / reach).clamp(0.0, 1.0);
@@ -216,11 +218,25 @@ pub fn widths(
                 force
             };
             let full = (force * uneven * ends).max(0.0).powf(answer.gamma);
-            let mut share = full.clamp(least, most);
-            if let Nib::Chisel { angle, thickness } = look.nib {
-                share = chisel(&line.p, i, angle, thickness);
+            size * full.clamp(least, most)
+        })
+        .collect()
+}
+
+/// Running mean over `reach` each way along the line.
+fn averaged(values: &[f64], s: &[f64], reach: f64) -> Vec<f64> {
+    let (mut a, mut b, mut sum) = (0, 0, 0.0);
+    (0..values.len())
+        .map(|i| {
+            while b < values.len() && s[b] <= s[i] + reach {
+                sum += values[b];
+                b += 1;
             }
-            size * share
+            while a < i && s[a] < s[i] - reach {
+                sum -= values[a];
+                a += 1;
+            }
+            sum / (b - a).max(1) as f64
         })
         .collect()
 }

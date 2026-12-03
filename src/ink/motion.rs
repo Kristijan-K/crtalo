@@ -30,7 +30,7 @@ pub fn curvature(p: &[[f64; 2]], s: &[f64]) -> Vec<f64> {
     if n < 3 || total <= 0.0 {
         return vec![0.0; n];
     }
-    let reach = (total * 0.045).clamp(total / n as f64, 9.0);
+    let reach = (total * 0.045).min(9.0).max(total / n as f64);
     // Heading of each piece, unwrapped, and where its middle is.
     let mut heading = Vec::with_capacity(n - 1);
     let mut middle = Vec::with_capacity(n - 1);
@@ -49,7 +49,7 @@ pub fn curvature(p: &[[f64; 2]], s: &[f64]) -> Vec<f64> {
         middle.push((s[i] + s[i - 1]) * 0.5);
     }
     let (mut a, mut b) = (0usize, 0usize);
-    let mut look = |x: f64, cursor: &mut usize| -> f64 {
+    let look = |x: f64, cursor: &mut usize| -> f64 {
         while *cursor + 2 < middle.len() && middle[*cursor + 1] < x {
             *cursor += 1;
         }

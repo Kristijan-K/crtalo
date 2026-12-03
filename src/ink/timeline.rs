@@ -209,13 +209,11 @@ fn gap(a: &Timed, b: &Timed, to: [f32; 2], rng: &mut Rng) -> (f64, f64, f64) {
     let from = a.stroke.samples.last().map_or(to, |s| [s.x, s.y]);
     let distance = f64::from(to[0] - from[0]).hypot(f64::from(to[1] - from[1]));
     // Some pauses are longer than others even when nothing changes.
-    let mut think = rng.normal().abs() * 0.035;
+    let mut think = (-rng.unit().max(1e-6).ln() * 0.055).min(0.35);
     if a.stage != b.stage {
         think += rng.range(0.45, 0.85);
     } else if a.group != b.group {
         think += rng.range(0.14, 0.4);
-    } else if rng.unit() < 0.06 {
-        think += rng.range(0.08, 0.2);
     }
     // Reaching for another pen.
     if a.brush != b.brush {

@@ -493,7 +493,7 @@ const COMPOSED: &[(char, &str)] = &[
     ('\u{300}', "ÀAÈEÌIÒOÙUàaèeìiòoùuǸNǹnẀWẁwỲYỳy"),
     ('\u{301}', "ÁAÉEÍIÓOÚUÝYáaéeíióoúuýyĆCćcĹLĺlŃNńnŔRŕrŚSśsŹZźzǴGǵgẂWẃwḰKḱk"),
     ('\u{302}', "ÂAÊEÎIÔOÛUâaêeîiôoûuĈCĉcĜGĝgĤHĥhĴJĵjŜSŝsŴWŵwŶYŷy"),
-    ('\u{303}', "ÃANÑÑNÕOãañnõoĨIĩiŨUũuẼEẽeỸYỹy"),
+    ('\u{303}', "ÃAÑNÕOãañnõoĨIĩiŨUũuẼEẽeỸYỹy"),
     ('\u{304}', "ĀAāaĒEēeĪIīiŌOōoŪUūuȲYȳy"),
     ('\u{306}', "ĂAăaĔEĕeĞGğgĬIĭiŎOŏoŬUŭu"),
     ('\u{307}', "ĊCċcĖEėeĠGġgİIŻZżzṄNṅn"),
@@ -786,6 +786,7 @@ mod tests {
     #[test]
     fn spacing_is_kerned() {
         let w = |t: &str| measure(t, 100.0)[0];
+        for t in ["AV", "AA", "To", "Tl", "T", "o", "l", "A", "V"] { println!("{t} {}", w(t)); }
         assert!(w("AV") < w("AA") && w("To") < w("Tl"));
         assert!(w("a a") > w("aa") + 15.0);
         assert!(w("aa   ") > w("aa"));

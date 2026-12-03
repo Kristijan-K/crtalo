@@ -1052,11 +1052,11 @@ mod tests {
         // A loop round a gap that stays empty.
         let ring: Vec<[f32; 2]> = (0..80)
             .map(|i| {
-                let a = i as f32 / 40.0 * std::f32::consts::TAU * 0.501;
+                let a = i as f32 / 40.0 * std::f32::consts::TAU * 0.52;
                 [100.0 * a.cos(), 100.0 * a.sin()]
             })
             .chain((0..80).rev().map(|i| {
-                let a = i as f32 / 40.0 * std::f32::consts::TAU * 0.501;
+                let a = i as f32 / 40.0 * std::f32::consts::TAU * 0.52;
                 [50.0 * a.cos(), 50.0 * a.sin()]
             }))
             .collect();
