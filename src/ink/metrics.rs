@@ -67,10 +67,7 @@ pub fn metrics(strokes: &[InkStroke], timeline: &Timeline) -> Metrics {
             for i in 1..p.len() - 1 {
                 let dt = f64::from(stroke.samples[i + 1].t - stroke.samples[i - 1].t);
                 let along = s[i] / total;
-                if dt > 1e-6
-                    && (0.2..0.8).contains(&along)
-                    && (1e-3..0.4).contains(&bend[i])
-                {
+                if dt > 1e-6 && (0.2..0.8).contains(&along) && (1e-3..0.4).contains(&bend[i]) {
                     let v = (s[i + 1] - s[i - 1]) / dt;
                     // Weighted by length, since samples crowd into curves.
                     points.push((bend[i].ln(), v.ln(), s[i + 1] - s[i - 1]));

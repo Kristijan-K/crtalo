@@ -20,7 +20,13 @@ pub enum Shape<'a> {
 /// Straight-sided shapes are one stroke per side, meeting exactly at the corners: a sketching hand
 /// overshoots them into the small crossings people draw, a clean one does not.
 pub fn outline(shape: Shape, w: f32, h: f32, radius: f32) -> Vec<Vec<[f32; 2]>> {
-    let sane = |v: f32| if v.is_finite() { v.clamp(0.0, 1e7) } else { 0.0 };
+    let sane = |v: f32| {
+        if v.is_finite() {
+            v.clamp(0.0, 1e7)
+        } else {
+            0.0
+        }
+    };
     let (w, h, radius) = (sane(w), sane(h), sane(radius));
     match shape {
         Shape::Rect => {
@@ -31,12 +37,7 @@ pub fn outline(shape: Shape, w: f32, h: f32, radius: f32) -> Vec<Vec<[f32; 2]>> 
                 rounded(w, h, r)
             }
         }
-        Shape::Diamond => sides(&[
-            [w * 0.5, 0.0],
-            [w, h * 0.5],
-            [w * 0.5, h],
-            [0.0, h * 0.5],
-        ]),
+        Shape::Diamond => sides(&[[w * 0.5, 0.0], [w, h * 0.5], [w * 0.5, h], [0.0, h * 0.5]]),
         Shape::Ellipse => vec![ellipse(w, h)],
         Shape::Polygon(points) => broken(points, true),
         Shape::Polyline(points) => broken(points, false),
@@ -74,7 +75,12 @@ fn rounded(w: f32, h: f32, r: f32) -> Vec<Vec<[f32; 2]>> {
         let k = (r * 0.3 / l).min(0.3);
         [k, 0.5, 1.0 - k]
             .iter()
-            .map(|f| [from[0] + (to[0] - from[0]) * f, from[1] + (to[1] - from[1]) * f])
+            .map(|f| {
+                [
+                    from[0] + (to[0] - from[0]) * f,
+                    from[1] + (to[1] - from[1]) * f,
+                ]
+            })
             .collect()
     };
     let mut first = corner(r, r, 250.0, 180.0);
@@ -290,7 +296,13 @@ mod tests {
             assert!(y.clone().fold(f32::MAX, f32::min).abs() < 0.6);
             assert!((y.fold(f32::MIN, f32::max) - 60.0).abs() < 0.6);
         }
-        let zigzag = [[0.0, 0.0], [10.0, 20.0], [20.0, 0.0], [30.0, 1.0], [40.0, 4.0]];
+        let zigzag = [
+            [0.0, 0.0],
+            [10.0, 20.0],
+            [20.0, 0.0],
+            [30.0, 1.0],
+            [40.0, 4.0],
+        ];
         let parts = outline(Shape::Polyline(&zigzag), 0.0, 0.0, 0.0);
         assert_eq!(parts.len(), 3);
         let square = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]];
@@ -318,7 +330,13 @@ mod tests {
             assert!(y.abs() < 4.0, "{style:?} {y}");
         }
         let same = arrowhead([1.0, 1.0], [1.0, 1.0], Arrowhead::Arrow, 10.0);
-        assert!(same.strokes.iter().flatten().flatten().all(|v| v.is_finite()));
+        assert!(
+            same.strokes
+                .iter()
+                .flatten()
+                .flatten()
+                .all(|v| v.is_finite())
+        );
         assert_eq!(
             arrowhead([f32::NAN, 0.0], [0.0, 0.0], Arrowhead::Dot, 10.0),
             Head::default()

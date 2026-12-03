@@ -379,8 +379,8 @@ impl Glyph {
     /// Distance from this glyph's origin to the next one's, so the white between them is even.
     fn advance(&self, next: &Glyph) -> f64 {
         const FAR: f64 = 25.0;
-        const WHITE: f64 = 12.0;
-        const CLOSEST: f64 = 7.5;
+        const WHITE: f64 = 17.0;
+        const CLOSEST: f64 = 10.5;
         let touching = self.x1 - next.x0;
         let white = |advance: f64| {
             let (mut sum, mut n, mut least) = (0.0, 0.0, f64::INFINITY);
@@ -403,7 +403,7 @@ impl Glyph {
                 // Tall strokes need a little more air beside a capital's crossbar
                 // than a short bowl tucked underneath it.
                 let clearance = if BOTTOM + b as f64 * BIN >= 55.0 {
-                    12.0
+                    15.0
                 } else {
                     CLOSEST
                 };

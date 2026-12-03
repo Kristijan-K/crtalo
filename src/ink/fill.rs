@@ -56,7 +56,7 @@ impl Hatch {
             spacing: size * 0.78,
             size,
             inset: 0.0,
-            jitter: 0.5,
+            jitter: 0.7,
             style: HatchStyle::ZigZag,
             holes: Vec::new(),
         }
@@ -870,7 +870,9 @@ fn passes(
         // Creep up on the first row so a pointed top is not left bare.
         started |= !empty;
         let step = if started {
-            spacing * (1.0 + rng.range(-0.3, 0.22) * jitter)
+            // Some passes overlap; others leave a thin streak of paper, as a
+            // real marker does. Symmetric overlap alone reads as a solid fill.
+            spacing * (1.0 + rng.range(-0.25, 0.42) * jitter)
         } else {
             spacing * 0.12
         };
@@ -930,7 +932,9 @@ fn zigzag(
     rng: &mut Rng,
     emit: &mut dyn FnMut(Vec<P>),
 ) {
-    const LONGEST: usize = 60;
+    // A person lifts and repositions after a handful of passes. Besides making
+    // replay plausible, distinct marker strokes can overlap and build colour.
+    const LONGEST: usize = 14;
     let mut chains: Vec<Vec<Row>> = Vec::new();
     // Chains that reached the previous row.
     let mut live: Vec<usize> = Vec::new();

@@ -179,7 +179,11 @@ pub fn recorded_pressure(line: &Fitted, points: usize, pressure: &[f32]) -> Opti
     }
     let clean = |i: usize| {
         let p = f64::from(pressure[i.min(points - 1)]);
-        if p.is_finite() { p.clamp(0.0, 1.0) } else { 0.5 }
+        if p.is_finite() {
+            p.clamp(0.0, 1.0)
+        } else {
+            0.5
+        }
     };
     let (low, high) = (0..points)
         .map(clean)

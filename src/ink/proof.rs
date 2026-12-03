@@ -41,7 +41,7 @@ struct Drawn {
     color: String,
     stage: Stage,
     group: String,
-    /// Passes of one fill composite together.
+    /// The fill or element this stroke belongs to.
     layer: String,
 }
 
@@ -88,11 +88,10 @@ fn staged() -> Vec<Drawn> {
             ));
             continue;
         };
-        let pencil = p.brush == Brush::Pencil;
         let area = region(&p.points, None).remove(0);
         let options = Hatch {
             angle: fill.angle,
-            spacing: fill.spacing.min(if pencil { 99.0 } else { p.size * 0.8 }),
+            spacing: fill.spacing,
             ..Hatch::marker(p.size)
         };
         let hand = fill_hand(&hand);
@@ -551,13 +550,20 @@ fn five_hundred_dense_recordings_fit_quickly_in_release() {
 
 // ---- pictures ----
 
-struct Svg(String);
+struct Svg(String, bool);
 
 impl Svg {
     fn new(w: u32, h: u32) -> Self {
-        Svg(format!(
-            r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><defs><filter id="grain" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="3"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -3.2 2.1"/><feComposite in="SourceGraphic" operator="in"/></filter></defs><rect width="{w}" height="{h}" fill="#fbf8f1"/>"##
-        ))
+        Self::on(w, h, "#fbf8f1", false)
+    }
+
+    fn on(w: u32, h: u32, paper: &str, dark: bool) -> Self {
+        Svg(
+            format!(
+                r##"<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}"><defs><filter id="grain" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency="0.8" numOctaves="2" seed="3"/><feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -0.9 1.15"/><feComposite in="SourceGraphic" operator="in"/></filter></defs><rect width="{w}" height="{h}" fill="{paper}"/>"##
+            ),
+            dark,
+        )
     }
 
     fn polygons(
@@ -595,14 +601,17 @@ impl Svg {
 
     fn strokes(&mut self, strokes: &[InkStroke], brush: Brush, color: &str) {
         let look = look(brush);
-        let polygons: Vec<_> = strokes.iter().map(InkStroke::outline_polygon).collect();
-        self.polygons(
-            &polygons,
-            color,
-            look.opacity,
-            look.blend == Blend::Multiply,
-            look.grain > 0.3,
-        );
+        // Opacity is applied once per stroke, not once for a whole fill: separate
+        // marker passes naturally build colour where the hand goes over them.
+        for stroke in strokes {
+            self.polygons(
+                &[stroke.outline_polygon()],
+                color,
+                look.opacity,
+                look.blend_on(self.1) == Blend::Multiply,
+                look.grain > 0.3,
+            );
+        }
     }
 
     /// As the app paints it: capsules from `segments`.
@@ -678,19 +687,92 @@ fn pictures() {
     brushes();
     shapes();
     alphabet();
+    dark();
     old_fox();
     staged_fox();
+}
+
+fn dark() {
+    let mut svg = Svg::on(1200, 660, "#22242e", true);
+    svg.text(
+        35.0,
+        20.0,
+        "Dark paper: brushes, hatching, čćžšđ",
+        38.0,
+        Hand::Careful,
+        "#ede9f2",
+    );
+    let wave = [
+        [0.0, 30.0],
+        [45.0, 5.0],
+        [95.0, 16.0],
+        [145.0, 42.0],
+        [195.0, 38.0],
+        [245.0, 12.0],
+        [300.0, 15.0],
+    ];
+    for (i, &brush) in Brush::ALL.iter().enumerate() {
+        let y = 110.0 + i as f32 * 88.0;
+        let color = match brush {
+            Brush::Marker => "#f3a15a",
+            Brush::Highlighter => "#f2d13d",
+            _ => "#e4e0ea",
+        };
+        svg.text(35.0, y, brush.name(), 26.0, Hand::Careful, "#ddd9e4");
+        for (k, &hand) in HANDS.iter().enumerate() {
+            let points: Vec<_> = wave
+                .iter()
+                .map(|p| [p[0] * 0.72 + 170.0 + k as f32 * 245.0, p[1] + y])
+                .collect();
+            let stroke = draw(
+                &points,
+                brush,
+                &profile(hand),
+                if i < 2 { 4.0 } else { 10.0 },
+                false,
+                &format!("dark-{i}-{k}"),
+            );
+            svg.strokes(&[stroke], brush, color);
+        }
+    }
+    let area = [[40.0, 570.0], [260.0, 570.0], [260.0, 625.0], [40.0, 625.0]];
+    let passes: Vec<_> = hatch(&area, &Hatch::marker(12.0), "dark-fill")
+        .iter()
+        .enumerate()
+        .map(|(i, line)| {
+            draw(
+                line,
+                Brush::Marker,
+                &fill_hand(&profile(Hand::Sketch)),
+                12.0,
+                false,
+                &format!("dark-fill-{i}"),
+            )
+        })
+        .collect();
+    svg.strokes(&passes, Brush::Marker, "#f3a15a");
+    svg.text(
+        310.0,
+        565.0,
+        "The quick brown fox  •  ČĆŽŠĐ",
+        35.0,
+        Hand::Sketch,
+        "#ede9f2",
+    );
+    svg.save("dark");
 }
 
 fn brushes() {
     let mut svg = Svg::new(1500, 900);
     let wave = [
-        [0.0, 60.0],
-        [40.0, 12.0],
-        [90.0, 55.0],
-        [140.0, 10.0],
-        [190.0, 60.0],
-        [250.0, 40.0],
+        [0.0, 55.0],
+        [28.0, 30.0],
+        [65.0, 18.0],
+        [100.0, 26.0],
+        [145.0, 52.0],
+        [180.0, 57.0],
+        [220.0, 37.0],
+        [250.0, 32.0],
     ];
     let zigzag = [
         [0.0, 120.0],

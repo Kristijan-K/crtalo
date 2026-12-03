@@ -176,12 +176,7 @@ pub fn subpaths(d: &str) -> Result<Vec<Curves>, String> {
                     quad_control.map_or(pen, |c| mirror(c, pen))
                 };
                 let p = parser.pair(base)?;
-                add([
-                    pen,
-                    mix(pen, q, 2.0 / 3.0),
-                    mix(p, q, 2.0 / 3.0),
-                    p,
-                ])?;
+                add([pen, mix(pen, q, 2.0 / 3.0), mix(p, q, 2.0 / 3.0), p])?;
                 next_quad = Some(q);
                 pen = p;
             }
@@ -388,17 +383,36 @@ mod tests {
     #[test]
     fn bad_data_is_an_error_and_never_a_panic() {
         for d in [
-            "", "L1 1", "M", "M1", "M1 2 L", "M1 2 3", "M1 2 X", "M1 2 é", "M 1e999 0",
-            "M0 0 A1 1 0 2 0 5 5", "M1 1 z 5", "M--1 2", "M1e 2", "M0 0 L1e7 0 l1e7 0",
+            "",
+            "L1 1",
+            "M",
+            "M1",
+            "M1 2 L",
+            "M1 2 3",
+            "M1 2 X",
+            "M1 2 é",
+            "M 1e999 0",
+            "M0 0 A1 1 0 2 0 5 5",
+            "M1 1 z 5",
+            "M--1 2",
+            "M1e 2",
+            "M0 0 L1e7 0 l1e7 0",
         ] {
             assert!(flatten(d, 0.1).is_err(), "{d}");
         }
-        let arcs = flatten("M0 0 A1e7 1e7 12 0 1 1e6 1e-7 A 1e-9 5 0 0 0 5 5 a0 0 0 0 0 1e-9 0", 0.1);
+        let arcs = flatten(
+            "M0 0 A1e7 1e7 12 0 1 1e6 1e-7 A 1e-9 5 0 0 0 5 5 a0 0 0 0 0 1e-9 0",
+            0.1,
+        );
         assert!(arcs.unwrap().iter().all(|s| s.points.len() < 20_000));
         let huge = format!("M0 0{}", "l1 1".repeat(30_000));
         assert!(flatten(&huge, 0.1).is_err());
         let curly = format!("M0 0{}", "c900000 0 0 900000 0 0".repeat(5_000));
-        let points: usize = flatten(&curly, 0.0).unwrap().iter().map(|s| s.points.len()).sum();
+        let points: usize = flatten(&curly, 0.0)
+            .unwrap()
+            .iter()
+            .map(|s| s.points.len())
+            .sum();
         assert!(points <= MAX_FLAT + 1);
         assert!(flatten(&"M0 0 ".repeat(5_000), 0.1).is_err());
         assert!(flatten(&"z".repeat(MAX_DATA + 1), 0.1).is_err());

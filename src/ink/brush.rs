@@ -41,6 +41,15 @@ pub struct BrushLook {
     pub pool: f32,
 }
 
+impl BrushLook {
+    /// Blend intent for the paper. Multiplication is appropriate on light paper,
+    /// but makes coloured markers almost black on dark paper. Source-over keeps
+    /// the specified colour visible there without changing it.
+    pub const fn blend_on(&self, dark: bool) -> Blend {
+        if dark { Blend::Over } else { self.blend }
+    }
+}
+
 pub const INK: BrushLook = BrushLook {
     opacity: 0.97,
     grain: 0.05,
@@ -204,13 +213,26 @@ pub fn widths(
             // Where a closed line meets itself the tips overlap, so they taper less.
             let soften = |x: f64| if closed { 0.35 + 0.65 * x } else { x };
             let ends = soften(ramp(s[i], into)) * soften(ramp(total - s[i], out));
-            let force = match pressure {
+            let mut force = match pressure {
                 Some(p) => 0.2 + 1.05 * p[i].powf(0.8),
                 None => {
                     let slow = -(moves.v[i].max(1e-6) / typical).ln();
                     1.0 + answer.speed * hand.pressure * slow.clamp(-0.9, 1.1)
                 }
             };
+            if brush == Brush::Brush && pressure.is_none() && !line.corners.is_empty() {
+                // A simulated stop at an intentional corner should not dump a
+                // blob of paint. Preserve real recorded pressure unaltered.
+                let at = line.corners.partition_point(|&c| c < i);
+                let before = at.checked_sub(1).map(|k| line.corners[k]);
+                let after = line.corners.get(at).copied();
+                let distance = before
+                    .into_iter()
+                    .chain(after)
+                    .map(|c| (s[i] - s[c]).abs())
+                    .fold(f64::INFINITY, f64::min);
+                force = 1.0 + (force - 1.0) * smooth(distance / (size * 2.0));
+            }
             let uneven = 1.0 + answer.vary * hand.pressure * vary.at(s[i]);
             // The taper is not affected by the pen also being slow there.
             let force = if pressure.is_none() && answer.taper > 0.0 {
@@ -489,5 +511,20 @@ fn arc(out: &mut Vec<[f32; 2]>, c: [f64; 2], r: f64, from: f64, to: f64) {
     for i in 0..=n {
         let a = from + (to - from) * i as f64 / n as f64;
         out.push([(c[0] + r * a.cos()) as f32, (c[1] + r * a.sin()) as f32]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marker_blend_respects_dark_paper_without_recolouring() {
+        for brush in [Brush::Marker, Brush::Highlighter] {
+            let look = look(brush);
+            assert_eq!(look.blend_on(false), Blend::Multiply);
+            assert_eq!(look.blend_on(true), Blend::Over);
+        }
+        assert_eq!(look(Brush::Ink).blend_on(true), Blend::Over);
     }
 }
