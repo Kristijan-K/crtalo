@@ -1,0 +1,285 @@
+//! The editor's state. Behaviour lives in the sibling modules.
+mod assist;
+mod document;
+mod edit;
+mod gesture;
+pub mod headless;
+mod keys;
+#[cfg(test)]
+mod tests;
+
+pub use document::close;
+pub use keys::on_key;
+
+use crate::ai::{self, Client, Event, Settings};
+use crate::assets::Assets;
+use crate::persistence::Persistence;
+use crate::render::RenderContext;
+use crate::scene::{Document, Element, Store, Viewport};
+use document::startup_document;
+use gesture::Gesture;
+use headless::Headless;
+use rune::{TextEdit, Tx};
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+const SPINNER_FRAME: Duration = Duration::from_millis(350);
+const UNSAVED_STATUS: &str = "Unsaved · Ctrl+S to save";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mode {
+    Select,
+    Pen,
+    Arrow,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Modal {
+    None,
+    Prompt,
+    Text,
+    Picker,
+    Settings,
+    Help,
+    ConfirmDiscard,
+}
+
+enum DocumentAction {
+    New,
+    Open {
+        path: PathBuf,
+        document: Document,
+        bytes: Option<Vec<u8>>,
+    },
+}
+
+pub struct AppState {
+    pub store: Store,
+    pub selected: Vec<String>,
+    pub mode: Mode,
+    pub modal: Modal,
+    pub prompt: TextEdit,
+    pub edit: TextEdit,
+    pub edit_id: Option<String>,
+    draft_text: Option<Element>,
+    pub settings_model: TextEdit,
+    pub settings_server: TextEdit,
+    pub models: Vec<ai::Model>,
+    pub default_model: Option<ai::Model>,
+    pub model_index: usize,
+    pub model_message: String,
+    pub settings: Settings,
+    pub cleanup: bool,
+    pub cursor: Option<[f32; 2]>,
+    pub canvas_size: [f32; 2],
+    pub status: String,
+    pub error: Option<String>,
+    pub saving: bool,
+    pub file: Option<PathBuf>,
+    pub snapshot_only: bool,
+    pub canvas_only: bool,
+    pub headless: Headless,
+    pub assets: Assets,
+    /// The theme last drawn, for work that happens outside the view.
+    pub dark: Cell<bool>,
+    replay: Option<(Document, f64, bool)>,
+    pub client: Option<Client>,
+    pub active_session: Option<String>,
+    pub preview: Option<Document>,
+    pub spinner: usize,
+    spinner_started: Option<Instant>,
+    waker: ai::SharedWake,
+    frozen_selection: Vec<String>,
+    frozen_generation: bool,
+    gesture: Option<Gesture>,
+    pending_action: Option<DocumentAction>,
+    persistence: Option<Persistence>,
+    tx: Sender<Event>,
+    rx: Receiver<Event>,
+}
+
+fn arg_value(flag: &str) -> Option<String> {
+    let args: Vec<_> = std::env::args().collect();
+    args.windows(2).find(|a| a[0] == flag).map(|a| a[1].clone())
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        let snapshot_only = std::env::args()
+            .any(|a| a == "--snap" || a == "--tree" || a == "--video" || a == "--script");
+        let canvas_only = std::env::args().any(|a| a == "--canvas-only");
+        let path = arg_value("--headless-document")
+            .or_else(|| arg_value("--file"))
+            .map(PathBuf::from);
+        let (document, opened, error) = startup_document(path);
+        let replay = if std::env::args().any(|a| a == "--replay") {
+            let duration = arg_value("--replay-duration")
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(8.0)
+                .clamp(2.0, 60.0);
+            Some((
+                document.clone(),
+                duration,
+                std::env::args().any(|a| a == "--replay-tip"),
+            ))
+        } else {
+            None
+        };
+        let waker = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let persistence = opened.as_ref().and_then(|(path, bytes)| {
+            (!snapshot_only)
+                .then(|| Persistence::start(path.clone(), Some(bytes.clone()), waker.clone()))
+        });
+        let file = opened.map(|(path, _)| path);
+        let headless = Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
+            .unwrap_or_else(|e| {
+                eprintln!("OpenDraw: {e}");
+                std::process::exit(2);
+            });
+        let mut assets = match (&headless.assets, &file) {
+            (Some(folder), _) => Assets::at(folder.clone()),
+            (None, Some(path)) => Assets::for_document(path),
+            (None, None) => Assets::untitled(),
+        };
+        if snapshot_only {
+            assets = assets.blocking();
+        }
+        let status = if file.is_some() {
+            "Opened"
+        } else {
+            UNSAVED_STATUS
+        };
+        let settings = Settings::load();
+        let client_result = if snapshot_only {
+            None
+        } else {
+            Some(Client::start(settings.clone()))
+        };
+        let (client, ai_error) = match client_result {
+            Some(Ok(client)) => (Some(client), None),
+            Some(Err(e)) => (None, Some(e)),
+            None => (None, None),
+        };
+        let (tx, rx) = mpsc::channel();
+        Self {
+            store: Store::new(document).expect("loaded documents have already been validated"),
+            selected: Vec::new(),
+            mode: Mode::Select,
+            modal: Modal::None,
+            prompt: TextEdit::new(""),
+            edit: TextEdit::new(""),
+            edit_id: None,
+            draft_text: None,
+            settings_model: TextEdit::new(settings.model.clone()),
+            settings_server: TextEdit::new(settings.server.clone()),
+            models: Vec::new(),
+            default_model: None,
+            model_index: 0,
+            model_message: String::new(),
+            settings,
+            cleanup: false,
+            cursor: None,
+            canvas_size: [1200.0, 800.0],
+            status: status.into(),
+            error: error.or(ai_error),
+            saving: false,
+            file,
+            snapshot_only,
+            canvas_only,
+            headless,
+            assets,
+            dark: Cell::new(false),
+            replay,
+            client,
+            active_session: None,
+            preview: None,
+            spinner: 0,
+            spinner_started: None,
+            waker,
+            frozen_selection: Vec::new(),
+            frozen_generation: false,
+            gesture: None,
+            pending_action: None,
+            persistence,
+            tx,
+            rx,
+        }
+    }
+
+    pub fn screen_to_world(&self, x: f32, y: f32) -> [f32; 2] {
+        let v = &self.store.document.viewport;
+        [(x - v.pan_x) / v.zoom, (y - v.pan_y) / v.zoom]
+    }
+
+    pub fn world_to_screen(&self, x: f32, y: f32) -> [f32; 2] {
+        let v = &self.store.document.viewport;
+        [x * v.zoom + v.pan_x, y * v.zoom + v.pan_y]
+    }
+
+    pub fn cursor_world(&self) -> [f32; 2] {
+        let c = self
+            .cursor
+            .unwrap_or([self.canvas_size[0] * 0.5, self.canvas_size[1] * 0.5]);
+        self.screen_to_world(c[0], c[1])
+    }
+
+    /// The viewport to draw with: the window's, or what headless flags ask for.
+    pub fn drawn_viewport(&self, size: [f32; 2]) -> Viewport {
+        if !self.canvas_only {
+            return self.store.document.viewport.clone();
+        }
+        // A replay fits the finished drawing, not the part drawn so far.
+        let document = self
+            .replay
+            .as_ref()
+            .map_or(&self.store.document, |replay| &replay.0);
+        self.headless.viewport(document, size)
+    }
+
+    /// What the canvas shows: the document, or a provisional AI change to it.
+    pub fn drawn_document(&self) -> &Document {
+        self.preview.as_ref().unwrap_or(&self.store.document)
+    }
+
+    pub fn render_context<'a>(
+        &'a self,
+        viewport: &'a Viewport,
+        size: [f32; 2],
+        dark: bool,
+    ) -> RenderContext<'a> {
+        let mut context = RenderContext::new(viewport, size, dark, &self.assets);
+        if self.canvas_only {
+            context.paper = self.headless.paper.as_deref();
+            context.only = self.headless.only.as_ref();
+        }
+        context
+    }
+
+    pub fn commit(&mut self, document: Document) {
+        match self.store.commit(document) {
+            Ok(true) => {
+                self.preview = None;
+                self.queue_save();
+            }
+            Ok(false) => {}
+            Err(e) => self.error = Some(e),
+        }
+    }
+}
+
+pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+    if let Some((document, duration, tip)) = &s.replay {
+        s.store.document =
+            crate::replay::frame(document, (clock / duration).clamp(0.0, 1.0) as f32, *tip);
+        return true;
+    }
+    s.poll(tx)
+}
+pub fn setup(s: &mut AppState, waker: rune::Waker) {
+    s.assets.set_waker(waker.clone());
+    if let Ok(mut slot) = s.waker.lock() {
+        *slot = Some(waker);
+    }
+}
