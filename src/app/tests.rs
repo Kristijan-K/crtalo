@@ -854,15 +854,16 @@ fn a_save_never_refers_to_a_missing_image() {
     assert!(persistence::load(&path).unwrap().0.elements.is_empty());
     drop(s);
 
-    // A file whose image was already lost can still be edited and saved.
+    // Losing an image pauses subsequent saves too; the existing file is left untouched.
     let path = dir.join("lost.json");
     let mut lost = state();
     let name = place_image(&mut lost, 6);
     lost.save_named(path.clone()).unwrap();
     std::fs::remove_file(lost.assets.folder().join(&name)).unwrap();
     lost.insert("rect");
-    lost.save_current().unwrap();
-    assert_eq!(persistence::load(&path).unwrap().0.elements.len(), 2);
+    assert!(lost.save_current().is_err());
+    assert_eq!(persistence::load(&path).unwrap().0.elements.len(), 1);
+    assert!(persistence::save_recovery(&dir.join("recovery"), &lost.store.document, Some(&lost.assets)).is_err());
     drop(lost);
     std::fs::remove_dir_all(dir).unwrap();
 }

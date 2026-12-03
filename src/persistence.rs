@@ -117,6 +117,7 @@ fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
 /// `Ok(None)` means the destination was already taken.
 pub fn create_new(path: &Path, document: &Document) -> Result<Option<Vec<u8>>, String> {
     let bytes = document_bytes(document)?;
+    ensure_assets(path, document)?;
     let parent = path.parent().ok_or("Document has no parent directory")?;
     fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
     let temp = parent.join(format!(".opendraw-{}.tmp", Uuid::new_v4().simple()));
@@ -182,24 +183,21 @@ fn save_if_unchanged(
     if read_bytes(path)? != *last_seen {
         return Err("File changed before save; autosave paused".into());
     }
-    // Never write a reference to an image that is not there. One that was already missing from
-    // the file on disk stays as it is, so other edits can still be saved.
-    let missing = assets::missing(document, &assets::folder_for(path));
-    if !missing.is_empty() {
-        let before: Option<Document> = last_seen
-            .as_ref()
-            .and_then(|bytes| serde_json::from_slice(bytes).ok());
-        let known = before.as_ref().map(assets::referenced).unwrap_or_default();
-        if missing.iter().any(|name| !known.contains(name)) {
-            return Err("An image in this drawing is missing; autosave paused".into());
-        }
-    }
+    ensure_assets(path, document)?;
     atomic_write(path, &bytes)?;
     Ok(bytes)
 }
 
-/// Write a recovery copy. Images are copied first when they can be, but a drawing is worth
-/// recovering without them.
+/// A saved document must not introduce or retain references to missing assets.
+fn ensure_assets(path: &Path, document: &Document) -> Result<(), String> {
+    if assets::missing(document, &assets::folder_for(path)).is_empty() {
+        Ok(())
+    } else {
+        Err("An image in this drawing is missing; save paused".into())
+    }
+}
+
+/// Write a recovery copy, copying images before the document.
 pub fn save_recovery(
     directory: &Path,
     document: &Document,
@@ -217,8 +215,9 @@ pub fn save_recovery(
         Uuid::new_v4().simple()
     ));
     if let Some(images) = images {
-        let _ = images.copy_to(&assets::folder_for(&path), document, []);
+        images.copy_to(&assets::folder_for(&path), document, [])?;
     }
+    ensure_assets(&path, document)?;
     atomic_write(&path, &document_bytes(document)?)?;
     Ok(path)
 }
