@@ -662,7 +662,10 @@ impl Store {
         self.undo.iter().chain(&self.redo)
     }
 
-    pub fn commit(&mut self, next: Document) -> Result<bool, String> {
+    pub fn commit(&mut self, mut next: Document) -> Result<bool, String> {
+        // Validate the supplied version and data before any migration can normalize them.
+        next.validate()?;
+        upgrade_on_edit(&self.document, &mut next);
         next.validate()?;
         if self.document == next {
             return Ok(false);
@@ -708,8 +711,7 @@ impl Store {
         if patch.base_revision != self.revision {
             return Err("Canvas changed while AI was working".into());
         }
-        let mut next = apply_patch(&self.document, patch, selected, generation)?;
-        upgrade_on_edit(&self.document, &mut next);
+        let next = apply_patch(&self.document, patch, selected, generation)?;
         self.commit(next)
     }
 }
@@ -719,7 +721,7 @@ pub fn upgrade_on_edit(previous: &Document, next: &mut Document) {
     if *previous == *next {
         return;
     }
-    if previous.version == 1 {
+    if previous.version == 1 && next.version == 1 {
         let old: HashMap<&str, &Element> = previous
             .elements
             .iter()

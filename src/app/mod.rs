@@ -257,8 +257,7 @@ impl AppState {
         context
     }
 
-    pub fn commit(&mut self, mut document: Document) {
-        crate::scene::upgrade_on_edit(&self.store.document, &mut document);
+    pub fn commit(&mut self, document: Document) {
         match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;

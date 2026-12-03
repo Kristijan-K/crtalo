@@ -1070,7 +1070,17 @@ fn a_document_becomes_version_two_when_first_edited() {
     assert_eq!(s.store.document.version, 2);
     assert_eq!(s.store.document.elements[1].style.fill, "transparent");
 
-    // An AI change is an edit too.
+    // Callers of the transactional store get the same upgrade, including AI patches.
+    let mut direct = Store::new(old.clone()).unwrap();
+    assert!(!direct.commit(old.clone()).unwrap());
+    let mut invalid = old.clone();
+    invalid.version = 999;
+    assert!(direct.commit(invalid).is_err());
+    let mut edited = old.clone();
+    edited.elements[0].x += 10.0;
+    direct.commit(edited).unwrap();
+    assert_eq!(direct.document.version, 2);
+    assert_eq!(direct.document.elements[1].style.fill, "transparent");
     let mut store = Store::new(old).unwrap();
     let patch = crate::scene::Patch {
         base_revision: 0,
