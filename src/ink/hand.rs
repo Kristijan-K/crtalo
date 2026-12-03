@@ -50,8 +50,8 @@ pub struct Noise {
 
 impl Noise {
     pub fn new(rng: &mut Rng, length: f64, wavelength: f64) -> Self {
-        // About two knots a wave. The cap only matters for absurd lengths.
-        let step = (wavelength * 0.5).max(length / 20_000.0).max(1e-6);
+        // About two knots a wave. The 4,000-knot cap only matters for absurd lengths.
+        let step = (wavelength * 0.5).max(length / 4_000.0).max(1e-6);
         let n = (length / step).ceil() as usize + 4;
         Noise {
             values: (0..n).map(|_| rng.normal() * 1.45).collect(),
@@ -233,8 +233,7 @@ mod tests {
         assert_ne!(Rng::new("a", 1).next(), Rng::new("a", 2).next());
         let values: Vec<f64> = (0..4_000).map(|_| a.normal()).collect();
         let mean = values.iter().sum::<f64>() / 4_000.0;
-        let deviation =
-            (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / 4_000.0).sqrt();
+        let deviation = (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / 4_000.0).sqrt();
         assert!(mean.abs() < 0.05 && (deviation - 0.97).abs() < 0.05);
         let noise = Noise::new(&mut a, 10_000.0, 20.0);
         let values: Vec<f64> = (0..20_000).map(|i| noise.at(f64::from(i) * 0.5)).collect();

@@ -12,7 +12,11 @@ pub const LEAK: f32 = 0.75;
 
 const MAX_POINTS: usize = 4_000;
 /// Crossings a self-intersecting region may have before it is simplified first.
-const MAX_CROSSINGS: usize = 4_000;
+const MAX_CROSSINGS: usize = 384;
+/// Bound the sweep even for many overlapping or nearly parallel edges.
+const MAX_EDGE_PAIRS: usize = 150_000;
+/// Bound the work of clipping hatch rows against intricate outlines.
+const MAX_ROW_EDGES: usize = 200_000;
 const MAX_ROWS: usize = 1_500;
 const MAX_HOLES: usize = 64;
 const MAX_PIECES: usize = 32;
@@ -103,7 +107,10 @@ pub fn region(points: &[[f32; 2]], d: Option<&str>) -> Vec<Vec<[f32; 2]>> {
         .iter()
         .map(|f| {
             let line = fit::resample(f, 6.0, MAX_POINTS);
-            straighten(&line.p, 0.05).iter().map(|&q| single(q)).collect()
+            straighten(&line.p, 0.05)
+                .iter()
+                .map(|&q| single(q))
+                .collect()
         })
         .filter(|l: &Vec<[f32; 2]>| l.len() > 2)
         .collect()
@@ -147,13 +154,13 @@ fn clean(region: &[[f32; 2]]) -> Vec<P> {
     while p.len() > 1 && dist(p[0], p[p.len() - 1]) <= near {
         p.pop();
     }
-    let mut tolerance = 0.1;
-    while p.len() > MAX_POINTS {
-        p = straighten(&p, tolerance);
-        tolerance *= 2.0;
-        if tolerance > size {
-            let stride = p.len().div_ceil(MAX_POINTS);
-            p = p.into_iter().step_by(stride).collect();
+    if p.len() > MAX_POINTS {
+        // Preserve dense smooth contours cheaply before evenly sampling an excessively
+        // detailed or adversarial ring. Do not repeatedly simplify 50,000 random points.
+        p = straighten(&p, (size * 1e-6).max(0.1));
+        if p.len() > MAX_POINTS {
+            let n = p.len();
+            p = (0..MAX_POINTS).map(|i| p[i * n / MAX_POINTS]).collect();
         }
     }
     p
@@ -185,7 +192,12 @@ fn bounds(loops: &[Vec<P>]) -> Option<[f64; 4]> {
     let mut b: Option<[f64; 4]> = None;
     for q in loops.iter().flatten() {
         b = Some(b.map_or([q[0], q[1], q[0], q[1]], |b| {
-            [b[0].min(q[0]), b[1].min(q[1]), b[2].max(q[0]), b[3].max(q[1])]
+            [
+                b[0].min(q[0]),
+                b[1].min(q[1]),
+                b[2].max(q[0]),
+                b[3].max(q[1]),
+            ]
         }));
     }
     b
@@ -313,7 +325,7 @@ impl Arrangement {
         let (crossings, touching) = loop {
             let (found, touching) = crossings(&loops, near);
             let points: usize = loops.iter().map(Vec::len).sum();
-            if found.len() <= MAX_CROSSINGS || points < 64 {
+            if found.len() <= MAX_CROSSINGS || points < 8 {
                 break (found, touching);
             }
             // Too tangled to resolve exactly: keep the broad shape.
@@ -338,7 +350,12 @@ impl Arrangement {
             .filter(|(a, b)| (a[1] - b[1]).abs() > near)
             .map(|(a, b)| if a[1] < b[1] { (a, b, 1) } else { (b, a, -1) })
             .collect();
-        let mut lines: Vec<f64> = loops.iter().flatten().map(|q| q[1]).chain(crossings).collect();
+        let mut lines: Vec<f64> = loops
+            .iter()
+            .flatten()
+            .map(|q| q[1])
+            .chain(crossings)
+            .collect();
         lines.sort_by(f64::total_cmp);
         lines.dedup_by(|a, b| *a - *b <= near * 10.0);
         Arrangement {
@@ -433,7 +450,13 @@ fn trace(lines: &[f64], bands: &[Vec<[f64; 4]>], near: f64) -> Vec<Vec<P>> {
             .into_iter()
             .flatten()
             .flat_map(|s| [s[2], s[3]])
-            .chain(bands.get(k).into_iter().flatten().flat_map(|s| [s[0], s[1]]))
+            .chain(
+                bands
+                    .get(k)
+                    .into_iter()
+                    .flatten()
+                    .flat_map(|s| [s[0], s[1]]),
+            )
             .collect();
         xs.sort_by(f64::total_cmp);
         xs.dedup_by(|a, b| *a - *b <= near);
@@ -498,12 +521,20 @@ fn trace(lines: &[f64], bands: &[Vec<[f64; 4]>], near: f64) -> Vec<Vec<P>> {
             }
             let heading = fit::sub(vertices[b], vertices[a]);
             // The sharpest right turn keeps loops that only touch apart.
-            let next = leaving[b].iter().copied().filter(|&l| !used[l]).max_by(|&x, &y| {
-                let t = |l: usize| fit::turn(heading, fit::sub(vertices[links[l].1], vertices[b]));
-                t(x).total_cmp(&t(y))
-            });
+            let next = leaving[b]
+                .iter()
+                .copied()
+                .filter(|&l| !used[l])
+                .max_by(|&x, &y| {
+                    let t =
+                        |l: usize| fit::turn(heading, fit::sub(vertices[links[l].1], vertices[b]));
+                    t(x).total_cmp(&t(y))
+                });
             match next {
-                Some(next) if b != links[first].0 || prefers(&vertices, &links, b, heading, first, next) => {
+                Some(next)
+                    if b != links[first].0
+                        || prefers(&vertices, &links, b, heading, first, next) =>
+                {
                     link = next;
                 }
                 _ => break,
@@ -581,12 +612,19 @@ fn crossings(loops: &[Vec<P>], near: f64) -> (Vec<f64>, bool) {
     all.sort_by(|x, y| x.a[0].min(x.b[0]).total_cmp(&y.a[0].min(y.b[0])));
     let mut found = Vec::new();
     let mut touching = false;
+    let mut pairs = 0usize;
     for (k, e) in all.iter().enumerate() {
         let right = e.a[0].max(e.b[0]);
         let (top, bottom) = (e.a[1].min(e.b[1]), e.a[1].max(e.b[1]));
         for f in &all[k + 1..] {
             if f.a[0].min(f.b[0]) > right + near {
                 break;
+            }
+            pairs += 1;
+            if pairs > MAX_EDGE_PAIRS {
+                // Signal the caller to simplify and try again, just as for too many
+                // intersections. Never present these sentinel heights to the planner.
+                return (vec![0.0; MAX_CROSSINGS + 1], true);
             }
             if f.a[1].min(f.b[1]) > bottom + near || f.a[1].max(f.b[1]) < top - near {
                 continue;
@@ -617,7 +655,7 @@ fn crossings(loops: &[Vec<P>], near: f64) -> (Vec<f64>, bool) {
             if (d1 - d2).abs() > 1e-300 && d1 * d2 <= 0.0 && d3 * d4 <= 0.0 {
                 let t = (d1 / (d1 - d2)).clamp(0.0, 1.0);
                 found.push(e.a[1] + (e.b[1] - e.a[1]) * t);
-                if found.len() > MAX_CROSSINGS * 2 {
+                if found.len() > MAX_CROSSINGS {
                     return (found, true);
                 }
             }
@@ -796,6 +834,8 @@ fn passes(
         holes: edges(&holes),
     };
     let height = b[3] - b[1];
+    let row_limit =
+        (MAX_ROW_EDGES / (area.outer.len() + area.holes.len()).max(1)).clamp(32, MAX_ROWS);
     let number = |v: f32, low: f64, high: f64, instead: f64| {
         if v.is_finite() {
             f64::from(v).clamp(low, high)
@@ -804,7 +844,7 @@ fn passes(
         }
     };
     let size = number(options.size, 0.1, 1_000.0, 10.0);
-    let spacing = number(options.spacing, 0.5, 10_000.0, size * 0.8).max(height / MAX_ROWS as f64);
+    let spacing = number(options.spacing, 0.5, 10_000.0, size * 0.8).max(height / row_limit as f64);
     let jitter = number(options.jitter, 0.0, 1.0, 0.4);
     let r = (size * 0.5 + number(options.inset, -500.0, 500.0, 0.0)).max(0.01);
     let shortest = match options.style {
@@ -816,7 +856,7 @@ fn passes(
     let last = b[3] - r;
     let mut y = b[1] + r + spacing * 0.02;
     let mut started = false;
-    while y <= last && rows.len() < MAX_ROWS * 2 {
+    while y <= last && rows.len() < row_limit * 2 {
         let found: Vec<Row> = area
             .spans(y, r)
             .into_iter()
@@ -834,7 +874,7 @@ fn passes(
         } else {
             spacing * 0.12
         };
-        let next = y + step.max(height / (MAX_ROWS * 4) as f64);
+        let next = y + step.max(height / (row_limit * 4) as f64);
         // Finish on the far edge rather than leaving a strip.
         y = if next > last && last - y > spacing * 0.4 {
             last - spacing * 0.02
@@ -851,9 +891,8 @@ fn passes(
             for row in rows.iter().flatten() {
                 let length = row.x1 - row.x0;
                 // Hand hatching starts on the edge and is flicked off a little unevenly.
-                let pull = |rng: &mut Rng, k: f64| {
-                    (rng.unit() * k * jitter * spacing).min(length * 0.25)
-                };
+                let pull =
+                    |rng: &mut Rng, k: f64| (rng.unit() * k * jitter * spacing).min(length * 0.25);
                 let (a, b) = (row.x0 + pull(rng, 0.25), row.x1 - pull(rng, 1.1));
                 let lean = rng.range(-0.14, 0.14) * jitter * spacing;
                 let bow = rng.range(0.0, 0.16) * jitter * spacing * (length / 80.0).min(1.0);
@@ -997,14 +1036,20 @@ mod tests {
 
     fn inside(polygons: &[Vec<[f32; 2]>], q: P) -> bool {
         polygons.iter().any(|l| {
-            let l: Vec<P> = l.iter().map(|q| [f64::from(q[0]), f64::from(q[1])]).collect();
+            let l: Vec<P> = l
+                .iter()
+                .map(|q| [f64::from(q[0]), f64::from(q[1])])
+                .collect();
             winding(&edges(&[l]), q) != 0
         })
     }
 
     fn assert_simple(polygons: &[Vec<[f32; 2]>]) {
         for l in polygons {
-            let l: Vec<P> = l.iter().map(|q| [f64::from(q[0]), f64::from(q[1])]).collect();
+            let l: Vec<P> = l
+                .iter()
+                .map(|q| [f64::from(q[0]), f64::from(q[1])])
+                .collect();
             let (found, _) = crossings(&[l], 1e-3);
             assert!(found.is_empty(), "{found:?}");
         }
@@ -1034,7 +1079,14 @@ mod tests {
 
     #[test]
     fn simple_regions_come_back_whole() {
-        let l = [[0.0, 0.0], [90.0, 0.0], [90.0, 30.0], [30.0, 30.0], [30.0, 90.0], [0.0, 90.0]];
+        let l = [
+            [0.0, 0.0],
+            [90.0, 0.0],
+            [90.0, 30.0],
+            [30.0, 30.0],
+            [30.0, 90.0],
+            [0.0, 90.0],
+        ];
         let found = solid(&l);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].len(), 6);
@@ -1065,12 +1117,25 @@ mod tests {
         assert_same(&ring, &found);
         assert!(!inside(&found, [0.0, 0.0]));
         // Spikes and repeated edges.
-        let spike = [[0.0, 0.0], [50.0, 0.0], [90.0, 0.0], [50.0, 0.0], [50.0, 50.0], [0.0, 50.0]];
+        let spike = [
+            [0.0, 0.0],
+            [50.0, 0.0],
+            [90.0, 0.0],
+            [50.0, 0.0],
+            [50.0, 50.0],
+            [0.0, 50.0],
+        ];
         assert_same(&spike, &solid(&spike));
         // Two windings of the same square.
         let twice = [
-            [0.0, 0.0], [60.0, 0.0], [60.0, 60.0], [0.0, 60.0], [0.0, 0.0], [60.0, 0.0],
-            [60.0, 60.0], [0.0, 60.0],
+            [0.0, 0.0],
+            [60.0, 0.0],
+            [60.0, 60.0],
+            [0.0, 60.0],
+            [0.0, 0.0],
+            [60.0, 0.0],
+            [60.0, 60.0],
+            [0.0, 60.0],
         ];
         assert_same(&twice, &solid(&twice));
     }
@@ -1098,7 +1163,13 @@ mod tests {
         let hostile: Vec<[f32; 2]> = (0..50_000)
             .map(|_| [rng.range(-1e6, 1e6) as f32, rng.range(-1e6, 1e6) as f32])
             .collect();
-        assert!(solid(&hostile).iter().flatten().flatten().all(|v| v.is_finite()));
+        assert!(
+            solid(&hostile)
+                .iter()
+                .flatten()
+                .flatten()
+                .all(|v| v.is_finite())
+        );
         hatch(&hostile, &Hatch::marker(10.0), "x");
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
         for bad in [
@@ -1115,12 +1186,26 @@ mod tests {
 
     fn regions() -> Vec<(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>)> {
         let u = vec![
-            [0.0, 0.0], [60.0, 0.0], [60.0, 120.0], [140.0, 120.0], [140.0, 0.0], [200.0, 0.0],
-            [200.0, 180.0], [0.0, 180.0],
+            [0.0, 0.0],
+            [60.0, 0.0],
+            [60.0, 120.0],
+            [140.0, 120.0],
+            [140.0, 0.0],
+            [200.0, 0.0],
+            [200.0, 180.0],
+            [0.0, 180.0],
         ];
         let blob = region(
-            &[[0.0, 60.0], [60.0, 0.0], [160.0, 30.0], [240.0, 10.0], [260.0, 110.0],
-              [150.0, 100.0], [90.0, 170.0], [20.0, 140.0]],
+            &[
+                [0.0, 60.0],
+                [60.0, 0.0],
+                [160.0, 30.0],
+                [240.0, 10.0],
+                [260.0, 110.0],
+                [150.0, 100.0],
+                [90.0, 170.0],
+                [20.0, 140.0],
+            ],
             None,
         )
         .remove(0);
@@ -1139,12 +1224,12 @@ mod tests {
         for (region, holes) in regions() {
             let outline = [clean(&region)];
             let edges_outer = edges(&outline);
+            let edges_clear = edges(&union(&outline));
             let hole_loops: Vec<Vec<P>> = holes.iter().map(|h| clean(h)).collect();
             let edges_holes = edges(&hole_loops);
             let leak = |q: P, r: f64| {
                 let outside = winding(&edges_outer, q) == 0 || winding(&edges_holes, q) != 0;
-                let clear = union(&outline);
-                let gap = clearance(&edges(&clear), q).min(clearance(&edges_holes, q));
+                let gap = clearance(&edges_clear, q).min(clearance(&edges_holes, q));
                 if outside { gap + r } else { r - gap }
             };
             for style in [HatchStyle::ZigZag, HatchStyle::Parallel, HatchStyle::Cross] {
@@ -1164,7 +1249,10 @@ mod tests {
                     for (i, line) in lines.iter().enumerate() {
                         for w in line.windows(2) {
                             let q = [0, 1].map(|k| f64::from(w[0][k] + w[1][k]) * 0.5);
-                            assert!(leak(q, size as f64 * 0.5) <= f64::from(LEAK), "{style:?} {angle} {q:?}");
+                            assert!(
+                                leak(q, size as f64 * 0.5) <= f64::from(LEAK),
+                                "{style:?} {angle} {q:?}"
+                            );
                         }
                         let seed = format!("fill-{i}");
                         let stroke = ink(&StrokeInput {
@@ -1196,7 +1284,8 @@ mod tests {
                             ];
                             if leak(q, 0.0) < -2.0 {
                                 all += 1;
-                                hit += i32::from(painted.iter().any(|(c, r)| dist(*c, q) < r + 0.5));
+                                hit +=
+                                    i32::from(painted.iter().any(|(c, r)| dist(*c, q) < r + 0.5));
                             }
                         }
                     }

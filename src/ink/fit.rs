@@ -55,7 +55,11 @@ pub fn mix(a: P, b: P, k: f64) -> P {
 }
 pub fn unit(a: P) -> P {
     let l = len(a);
-    if l > 1e-12 { scale(a, 1.0 / l) } else { [1.0, 0.0] }
+    if l > 1e-12 {
+        scale(a, 1.0 / l)
+    } else {
+        [1.0, 0.0]
+    }
 }
 /// Signed angle from direction `a` to direction `b`.
 pub fn turn(a: P, b: P) -> f64 {
@@ -107,6 +111,15 @@ pub fn fit(points: &[[f32; 2]], closed: bool, mode: Mode) -> Fitted {
         };
     }
     let mut corner = corners(&p, closed, mode, size);
+    // Extremely tangled recordings can have a corner at virtually every point. Keep
+    // ordinary dense handwriting intact, but bound the cost of fitting such input.
+    if p.len() > 8_192 && corner.iter().filter(|&&c| c).count() > 2_048 {
+        let last = p.len() - 1;
+        let indices: Vec<usize> = (0..=2_048).map(|i| i * last / 2_048).collect();
+        p = indices.iter().map(|&i| p[i]).collect();
+        u = indices.iter().map(|&i| u[i]).collect();
+        corner = indices.iter().map(|&i| corner[i]).collect();
+    }
     if mode != Mode::Exact {
         denoise(&mut p, &corner, closed, mode, size);
         if mode == Mode::Recorded {
@@ -272,9 +285,15 @@ fn windowed(p: &[P], i: usize, window: f64, closed: bool) -> Option<f64> {
 fn denoise(p: &mut [P], corner: &[bool], closed: bool, mode: Mode, size: f64) {
     let n = p.len();
     let (reach, limit) = if mode == Mode::Recorded {
-        ((0.06 * size).clamp(0.8, 7.0), (0.02 * size).clamp(0.15, 1.1))
+        (
+            (0.06 * size).clamp(0.8, 7.0),
+            (0.02 * size).clamp(0.15, 1.1),
+        )
     } else {
-        ((0.03 * size).clamp(0.4, 3.0), (0.01 * size).clamp(0.08, 0.5))
+        (
+            (0.03 * size).clamp(0.4, 3.0),
+            (0.01 * size).clamp(0.08, 0.5),
+        )
     };
     if n < 5 {
         return;
@@ -373,7 +392,9 @@ fn thin(p: &mut Vec<P>, u: &mut Vec<f64>, corner: &mut Vec<bool>, closed: bool) 
             turned += turn(sub(p[i], p[i - 1]), sub(p[i + 1], p[i])).to_degrees();
         }
         let end = i == n - 1 && !closed;
-        let far = travelled > 5.0 || (travelled > 0.5 && turned.abs() > 16.0) || travelled > 2.5 && turned.abs() > 5.0;
+        let far = travelled > 5.0
+            || (travelled > 0.5 && turned.abs() > 16.0)
+            || travelled > 2.5 && turned.abs() > 5.0;
         if corner[i] || end || far {
             // Do not leave a stub of a segment right before a corner or the end.
             if (corner[i] || end) && last != 0 && !corner[last] && travelled < 1.2 {
@@ -428,7 +449,12 @@ fn fair(p: &mut [P], corner: &[bool], closed: bool) {
             }
             let [a, b, _, c, d] = ring.map(|j| source[j]);
             // Only where spacing is even enough for the four point rule to mean anything.
-            let gaps = [dist(a, b), dist(b, source[i]), dist(source[i], c), dist(c, d)];
+            let gaps = [
+                dist(a, b),
+                dist(b, source[i]),
+                dist(source[i], c),
+                dist(c, d),
+            ];
             let (low, high) = gaps
                 .iter()
                 .fold((f64::INFINITY, 0.0f64), |(l, h), &g| (l.min(g), h.max(g)));
@@ -509,7 +535,11 @@ fn spline(p: &[P], u: &[f64], corner: &[bool], closed: bool, inputs: usize) -> F
         };
         for k in 1..=steps {
             let t = k as f64 / steps as f64;
-            out.p.push(if k == steps { b } else { path::point(&cubic, t) });
+            out.p.push(if k == steps {
+                b
+            } else {
+                path::point(&cubic, t)
+            });
             out.u.push(u[i] + (end - u[i]) * t);
         }
         if corner[j] && !(closed && j == 0) {
@@ -598,6 +628,13 @@ pub fn resample(line: &Fitted, size: f64, allowance: usize) -> Fitted {
     if total < 1e-9 {
         return line.clone();
     }
+    // A many-million-pixel stroke cannot display subpixel detail. Preserve its
+    // broad geometry rather than allocating tens of thousands of invisible pieces.
+    let allowance = if total > 1_000_000.0 {
+        allowance.min(4_096)
+    } else {
+        allowance
+    };
     let base = (size * 0.35).clamp(0.9, 2.4).min(total / 14.0);
     let mut breaks = vec![0];
     // Hostile input can have a corner at every point; keep room for all of them.
@@ -637,9 +674,14 @@ pub fn resample(line: &Fitted, size: f64, allowance: usize) -> Fitted {
     out.p.push(line.p[0]);
     out.u.push(line.u[0]);
     let last_run = runs.len() - 1;
+    let mut remaining = allowance.saturating_sub(1);
     for (r, (start, count)) in runs.iter().enumerate() {
         let full = count[count.len() - 1];
-        let m = ((full * squeeze).ceil() as usize).clamp(1, allowance.max(1));
+        // Rounding each run up independently can exceed the budget by thousands of
+        // samples on a jagged input. Reserve one sample for every remaining run.
+        let room = remaining.saturating_sub(last_run - r).max(1);
+        let m = ((full * squeeze).ceil() as usize).clamp(1, room);
+        remaining = remaining.saturating_sub(m);
         let mut k = 1;
         for i in 1..=m {
             let q = full * i as f64 / m as f64;
@@ -731,13 +773,25 @@ mod tests {
 
     #[test]
     fn real_corners_stay_sharp_and_coarse_curves_do_not_become_corners() {
-        let ear = [[408.0, 412.0], [404.0, 370.0], [412.0, 318.0], [444.0, 350.0], [470.0, 386.0]];
+        let ear = [
+            [408.0, 412.0],
+            [404.0, 370.0],
+            [412.0, 318.0],
+            [444.0, 350.0],
+            [470.0, 386.0],
+        ];
         for mode in [Mode::Exact, Mode::Drawn] {
             let line = resample(&fit(&ear, false, mode), 4.0, 10_000);
             assert_eq!(line.corners.len(), 1);
             assert_eq!(line.p[line.corners[0]], [412.0, 318.0]);
         }
-        let zigzag = [[0.0, 0.0], [20.0, 40.0], [40.0, 0.0], [60.0, 40.0], [80.0, 0.0]];
+        let zigzag = [
+            [0.0, 0.0],
+            [20.0, 40.0],
+            [40.0, 0.0],
+            [60.0, 40.0],
+            [80.0, 0.0],
+        ];
         assert_eq!(fit(&zigzag, false, Mode::Drawn).corners.len(), 3);
         for n in [5, 6, 7, 8, 12] {
             let line = fit(&circle(n, 12.0, false), true, Mode::Drawn);
@@ -781,12 +835,22 @@ mod tests {
             vec![[1.0, 1.0]],
             vec![[1.0, 1.0]; 9],
             vec![[f32::NAN, 0.0], [f32::INFINITY, 1.0]],
-            vec![[f32::NAN, 0.0], [3.0, 1.0], [f32::INFINITY, 1.0], [4.0, 4.0]],
+            vec![
+                [f32::NAN, 0.0],
+                [3.0, 1.0],
+                [f32::INFINITY, 1.0],
+                [4.0, 4.0],
+            ],
             vec![[-1e30, 1e30], [1e30, -1e30], [0.0, 0.0]],
             vec![[0.0, 0.0], [1e-20, 0.0], [0.0, 1e-20]],
             vec![[0.0, 0.0], [10.0, 0.0], [0.0, 0.0], [10.0, 0.0]],
             (0..60_000)
-                .map(|i| [(i as f32 * 12.9898).sin() * 1e6, (i as f32 * 78.233).sin() * 1e6])
+                .map(|i| {
+                    [
+                        (i as f32 * 12.9898).sin() * 1e6,
+                        (i as f32 * 78.233).sin() * 1e6,
+                    ]
+                })
                 .collect(),
         ];
         for points in &cases {
