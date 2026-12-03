@@ -1,5 +1,7 @@
 # OpenDraw design
 
+This is the original design and acceptance plan, not a description of completed features. See the [README](README.md) for the current development build and its limitations.
+
 ## 1. Canvas and interaction
 
 Take the floating tool group, open canvas, restrained paper texture, and contextual styling cues from [Excalidraw](https://github.com/excalidraw/excalidraw). Take bound connectors that move with their shapes and first-class editable primitives from [tldraw](https://github.com/tldraw/tldraw). OpenDraw's chrome stays crisp and compact; the document can mix hand-drawn diagrams with clean UI mockups. Use a near-white paper background with low-contrast dots, a muted violet selection color, and a system-aware light/dark palette. Dots are hidden at low zoom. An inspector near the top-left shows fill, stroke, weight, and sketch/clean for the selection. A blank canvas shows a small “Press R to draw a box · Ctrl+K to ask AI” hint that disappears after the first edit.
