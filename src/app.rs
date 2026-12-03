@@ -921,7 +921,11 @@ impl AppState {
                             [start[0] - e.x, start[1] - e.y],
                             [current[0] - e.x, current[1] - e.y],
                         ];
-                        e.bindings = Some(Bindings { start_id, end_id });
+                        e.bindings = Some(Bindings {
+                            start_id,
+                            end_id,
+                            ..Bindings::default()
+                        });
                         e.style.fill = "transparent".into();
                         let id = e.id.clone();
                         let mut next = self.store.document.clone();

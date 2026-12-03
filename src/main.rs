@@ -1,5 +1,8 @@
 mod ai;
 mod app;
+mod canvas_api;
+mod import;
+mod ink;
 #[cfg(target_os = "linux")]
 mod linux_backend;
 mod mcp;
