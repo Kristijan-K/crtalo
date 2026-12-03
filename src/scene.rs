@@ -6,6 +6,85 @@ use uuid::Uuid;
 const MAX_ELEMENTS: usize = 10_000;
 const MAX_POINTS: usize = 50_000;
 
+/// The newest document version this build writes. Version 1 documents still load unchanged.
+pub const VERSION: u32 = 2;
+
+/// Every element kind the document format accepts.
+pub const KINDS: &[&str] = &[
+    "rect",
+    "ellipse",
+    "diamond",
+    "line",
+    "arrow",
+    "text",
+    "freehand",
+    "sticky",
+    "frame",
+    "image",
+    "code",
+    "table",
+    "ui_button",
+    "ui_input",
+    "ui_card",
+    "ui_modal",
+    "ui_navbar",
+];
+
+/// Declares a snake_case document enum with the list of names used in tool schemas and errors.
+macro_rules! names {
+    ($(#[$meta:meta])* $name:ident { $first:ident = $first_text:literal $(, $rest:ident = $rest_text:literal)* $(,)? }) => {
+        $(#[$meta])*
+        #[allow(clippy::enum_variant_names)] // A brush named Brush is the right word.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+        pub enum $name {
+            #[default]
+            #[serde(rename = $first_text)]
+            $first,
+            $(#[serde(rename = $rest_text)] $rest,)*
+        }
+        #[allow(dead_code)]
+        impl $name {
+            pub const ALL: &'static [$name] = &[$name::$first $(, $name::$rest)*];
+            pub const NAMES: &'static [&'static str] = &[$first_text $(, $rest_text)*];
+            pub fn name(self) -> &'static str {
+                match self {
+                    $name::$first => $first_text,
+                    $($name::$rest => $rest_text,)*
+                }
+            }
+            pub fn parse(text: &str) -> Option<Self> {
+                Self::ALL.iter().copied().find(|v| v.name() == text)
+            }
+            pub fn is_default(&self) -> bool {
+                *self == Self::default()
+            }
+        }
+    };
+}
+
+names!(
+    /// The tool a stroke was made with.
+    Brush { Ink = "ink", Pencil = "pencil", Brush = "brush", Marker = "marker", Highlighter = "highlighter" }
+);
+names!(
+    /// How a line is drawn. `Clean` is exact geometry.
+    Hand { Clean = "clean", Careful = "careful", Sketch = "sketch", Loose = "loose", Mine = "mine" }
+);
+names!(
+    /// How a closed region is coloured. `Solid` is the version 1 behaviour.
+    FillStyle { Solid = "solid", None = "none", Hatch = "hatch", Marker = "marker" }
+);
+names!(Dash { Solid = "solid", Dashed = "dashed", Dotted = "dotted" });
+names!(Route { Straight = "straight", Curved = "curved", Elbow = "elbow" });
+names!(Arrowhead { Arrow = "arrow", None = "none", Triangle = "triangle", Dot = "dot", Bar = "bar", Diamond = "diamond", One = "one", Many = "many" });
+names!(Font { Sans = "sans", Hand = "hand", Mono = "mono", Serif = "serif" });
+names!(Align { Center = "center", Left = "left", Right = "right" });
+names!(Author { User = "user", Ai = "ai", Import = "import" });
+names!(
+    /// The drawing stage, in the order a person works.
+    Stage { Construct = "construct", Contour = "contour", Detail = "detail", Colour = "colour", Shade = "shade", Finish = "finish" }
+);
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Document {
     pub version: u32,
@@ -20,6 +99,12 @@ pub struct Meta {
     pub title: String,
     #[serde(default = "grid_default")]
     pub grid_size: f32,
+    /// Paper colour. Absent follows the app theme.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paper: Option<String>,
+    /// Colours saved with this document, newest first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub palette: Vec<String>,
 }
 
 fn grid_default() -> f32 {
@@ -46,10 +131,12 @@ impl Default for Viewport {
 impl Default for Document {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: VERSION,
             meta: Meta {
                 title: "Untitled drawing".into(),
                 grid_size: 16.0,
+                paper: None,
+                palette: Vec::new(),
             },
             viewport: Viewport::default(),
             elements: Vec::new(),
@@ -57,7 +144,7 @@ impl Default for Document {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Element {
     pub id: String,
     pub kind: String,
@@ -73,6 +160,129 @@ pub struct Element {
     pub points: Vec<[f32; 2]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bindings: Option<Bindings>,
+
+    /// Clockwise rotation in degrees around the centre of the bounds.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub rotation: f32,
+    /// Elements sharing a group move and select together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    /// The frame, image or code card this element belongs to and moves with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub locked: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<Author>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage: Option<Stage>,
+
+    /// Stroke elements. An absent brush is a uniform version 1 line.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brush: Option<Brush>,
+    /// Absent means clean geometry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hand: Option<Hand>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub closed: bool,
+    /// An SVG path in local coordinates, used instead of `points`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub d: Option<String>,
+    /// Recorded pressure per point, 0 to 1. Empty or the same length as `points`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pressure: Vec<f32>,
+    /// Recorded milliseconds from the start of the stroke. Empty or the same length as `points`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub time_ms: Vec<u32>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageData>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<CodeData>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub table: Option<TableData>,
+    /// What this element was made from, so it can be edited as source again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceData>,
+}
+
+fn is_zero(v: &f32) -> bool {
+    *v == 0.0
+}
+fn is_one(v: &f32) -> bool {
+    *v == 1.0
+}
+fn is_false(v: &bool) -> bool {
+    !*v
+}
+fn one() -> f32 {
+    1.0
+}
+fn yes() -> bool {
+    true
+}
+fn is_true(v: &bool) -> bool {
+    *v
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ImageData {
+    /// `sha256-<64 hex>.<png|jpg|webp|svg>`, stored beside the document.
+    pub asset: String,
+    pub natural: [f32; 2],
+    /// Visible part as `[x, y, w, h]` fractions of the original.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crop: Option<[f32; 4]>,
+    /// Regions, as fractions of the original, whose pixels are destroyed on export.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub redact: Vec<[f32; 4]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alt: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct CodeData {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lang: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub line_numbers: bool,
+    #[serde(default = "first_line", skip_serializing_if = "is_first_line")]
+    pub start_line: u32,
+    /// Highlighted lines, counted from 1 within `text`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub highlight: Vec<u32>,
+    /// `path:start-end` when linked to a file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// `dark` or `light`. Absent follows the document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+}
+fn first_line() -> u32 {
+    1
+}
+fn is_first_line(v: &u32) -> bool {
+    *v == 1
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct TableData {
+    /// The first row is the header when `header` is set.
+    pub rows: Vec<Vec<String>>,
+    #[serde(default = "yes", skip_serializing_if = "is_true")]
+    pub header: bool,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct SourceData {
+    /// `mermaid`, `sql`, `compose`, `openapi`, `svg` or `excalidraw`.
+    pub format: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -87,6 +297,31 @@ pub struct Style {
     pub corner_radius: f32,
     #[serde(default)]
     pub roughness: f32,
+    #[serde(default = "one", skip_serializing_if = "is_one")]
+    pub opacity: f32,
+    #[serde(default, skip_serializing_if = "FillStyle::is_default")]
+    pub fill_style: FillStyle,
+    /// Hatch and marker direction in degrees.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fill_angle: Option<f32>,
+    #[serde(default, skip_serializing_if = "Dash::is_default")]
+    pub dash: Dash,
+    #[serde(default, skip_serializing_if = "Route::is_default")]
+    pub route: Route,
+    /// Absent draws no head at the start of an arrow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrow_start: Option<Arrowhead>,
+    /// Absent draws the normal head at the end of an arrow.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrow_end: Option<Arrowhead>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font: Option<Font>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub font_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<Align>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_color: Option<String>,
 }
 fn stroke_default() -> String {
     "#5541bf".into()
@@ -108,6 +343,17 @@ impl Default for Style {
             stroke_width: 2.0,
             corner_radius: 12.0,
             roughness: 0.0,
+            opacity: 1.0,
+            fill_style: FillStyle::Solid,
+            fill_angle: None,
+            dash: Dash::Solid,
+            route: Route::Straight,
+            arrow_start: None,
+            arrow_end: None,
+            font: None,
+            font_size: None,
+            align: None,
+            text_color: None,
         }
     }
 }
@@ -118,6 +364,22 @@ pub struct Bindings {
     pub start_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_anchor: Option<Anchor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_anchor: Option<Anchor>,
+}
+
+/// Where on its target a connector attaches. Without one it meets the nearest edge.
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Anchor {
+    /// Fractions of the target's width and height.
+    At([f32; 2]),
+    /// A line of a code card, counted from 1 within its text.
+    Line(u32),
+    /// A row of a table, counted from 0.
+    Row(u32),
 }
 
 impl Element {
@@ -129,6 +391,10 @@ impl Element {
             "ui_input" => (216.0, 46.0),
             "ui_card" | "ui_modal" => (280.0, 180.0),
             "ui_navbar" => (420.0, 64.0),
+            "sticky" => (160.0, 160.0),
+            "frame" => (640.0, 400.0),
+            "code" => (440.0, 200.0),
+            "table" => (360.0, 160.0),
             _ => (160.0, 100.0),
         };
         let label = match kind {
@@ -148,8 +414,7 @@ impl Element {
             h,
             label,
             style: Style::default(),
-            points: Vec::new(),
-            bindings: None,
+            ..Self::default()
         }
     }
 
@@ -168,7 +433,7 @@ impl Element {
 
 impl Document {
     pub fn validate(&self) -> Result<(), String> {
-        if self.version != 1 {
+        if !(1..=VERSION).contains(&self.version) {
             return Err("Unsupported document version".into());
         }
         if self.elements.len() > MAX_ELEMENTS {
@@ -188,21 +453,7 @@ impl Document {
             if element.id.is_empty() || element.id.len() > 128 || !ids.insert(&element.id) {
                 return Err("Missing, duplicate, or overlong element ID".into());
             }
-            if !matches!(
-                element.kind.as_str(),
-                "rect"
-                    | "ellipse"
-                    | "diamond"
-                    | "line"
-                    | "arrow"
-                    | "text"
-                    | "freehand"
-                    | "ui_button"
-                    | "ui_input"
-                    | "ui_card"
-                    | "ui_modal"
-                    | "ui_navbar"
-            ) {
+            if !KINDS.contains(&element.kind.as_str()) {
                 return Err(format!("Unsupported element kind: {}", element.kind));
             }
             if ![
@@ -229,6 +480,20 @@ impl Document {
                 || element.label.as_ref().is_some_and(|s| s.len() > 50_000)
                 || !valid_color(&element.style.stroke)
                 || !valid_color(&element.style.fill)
+                || element
+                    .style
+                    .text_color
+                    .as_deref()
+                    .is_some_and(|c| !valid_color(c))
+                || !(0.0..=1.0).contains(&element.style.opacity)
+                || element
+                    .style
+                    .font_size
+                    .is_some_and(|n| !(1.0..=2_000.0).contains(&n))
+                || element.style.fill_angle.is_some_and(|n| !n.is_finite())
+                || !element.rotation.is_finite()
+                || !valid_stroke(element)
+                || !valid_content(element)
             {
                 return Err(format!(
                     "Invalid geometry, style or content for {}",
@@ -299,8 +564,73 @@ fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
     ((p[0] - a[0] - t * dx).powi(2) + (p[1] - a[1] - t * dy).powi(2)).sqrt()
 }
 
-fn valid_color(s: &str) -> bool {
+fn valid_stroke(e: &Element) -> bool {
+    (e.pressure.is_empty() || e.pressure.len() == e.points.len())
+        && (e.time_ms.is_empty() || e.time_ms.len() == e.points.len())
+        && e.pressure.iter().all(|p| (0.0..=1.0).contains(p))
+        && e.time_ms.windows(2).all(|t| t[0] <= t[1])
+        && e.d.as_ref().is_none_or(|d| d.len() <= 200_000)
+        && [&e.group, &e.parent]
+            .into_iter()
+            .flatten()
+            .all(|id| !id.is_empty() && id.len() <= 128)
+}
+
+/// Whether an asset name is a content hash, and so cannot name a path outside the asset folder.
+pub fn valid_asset(name: &str) -> bool {
+    name.strip_prefix("sha256-")
+        .and_then(|rest| rest.split_once('.'))
+        .is_some_and(|(hash, extension)| {
+            hash.len() == 64
+                && hash
+                    .bytes()
+                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+                && matches!(extension, "png" | "jpg" | "webp" | "svg")
+        })
+}
+
+fn valid_fraction(r: &[f32; 4]) -> bool {
+    r.iter().all(|n| (0.0..=1.0).contains(n)) && r[0] + r[2] <= 1.001 && r[1] + r[3] <= 1.001
+}
+
+fn valid_content(e: &Element) -> bool {
+    let content = match e.kind.as_str() {
+        "image" => e.image.is_some(),
+        "code" => e.code.is_some(),
+        "table" => e.table.is_some(),
+        _ => true,
+    };
+    content
+        && e.image.as_ref().is_none_or(|i| {
+            valid_asset(&i.asset)
+                && i.natural.iter().all(|n| (1.0..=100_000.0).contains(n))
+                && i.crop.as_ref().is_none_or(valid_fraction)
+                && i.redact.len() <= 1_000
+                && i.redact.iter().all(valid_fraction)
+                && i.alt.as_ref().is_none_or(|s| s.len() <= 10_000)
+        })
+        && e.code.as_ref().is_none_or(|c| {
+            c.text.len() <= 500_000
+                && c.highlight.len() <= 10_000
+                && matches!(c.theme.as_deref(), None | Some("dark" | "light"))
+                && [&c.lang, &c.title, &c.link]
+                    .into_iter()
+                    .flatten()
+                    .all(|s| s.len() <= 4_096)
+        })
+        && e.table.as_ref().is_none_or(|t| {
+            t.rows.len() <= 2_000
+                && t.rows.iter().all(|r| r.len() <= 200)
+                && t.rows.iter().flatten().map(String::len).sum::<usize>() <= 500_000
+        })
+        && e.source
+            .as_ref()
+            .is_none_or(|s| s.format.len() <= 64 && s.text.len() <= 500_000)
+}
+
+pub fn valid_color(s: &str) -> bool {
     s == "transparent"
+        || s == "auto"
         || (s.starts_with('#')
             && matches!(s.len(), 4 | 7 | 9)
             && s[1..].bytes().all(|c| c.is_ascii_hexdigit()))
@@ -493,6 +823,9 @@ fn edge(e: &Element, toward: [f32; 2]) -> [f32; 2] {
 
 /// Keep an arrow's visible endpoint in place when its bound shape is deleted.
 pub fn detach_deleted(document: &Document, e: &mut Element, deleted: &HashSet<&str>) {
+    if e.parent.as_deref().is_some_and(|id| deleted.contains(id)) {
+        e.parent = None;
+    }
     let Some(bindings) = &e.bindings else { return };
     let start = bindings
         .start_id
@@ -557,6 +890,46 @@ mod tests {
         assert_eq!(store.document.elements.len(), 2);
     }
     #[test]
+    fn version_one_documents_load_and_default_fields_stay_out_of_the_file() {
+        let text = r##"{"version":1,"meta":{"title":"Old"},"elements":[{"id":"a","kind":"rect","x":0.0,"y":0.0,"w":10.0,"h":10.0,"style":{"stroke":"#111111","fill":"#222222","stroke_width":2.0,"corner_radius":12.0,"roughness":0.0}}]}"##;
+        let document: Document = serde_json::from_str(text).unwrap();
+        document.validate().unwrap();
+        assert_eq!(document.elements[0].style.fill_style, FillStyle::Solid);
+        let saved = serde_json::to_value(&document.elements[0]).unwrap();
+        let original: serde_json::Value = serde_json::from_str(text).unwrap();
+        assert_eq!(saved, original["elements"][0]);
+    }
+
+    #[test]
+    fn version_two_content_is_validated() {
+        let mut e = Element::new("freehand", 0.0, 0.0);
+        e.points = vec![[0.0, 0.0], [5.0, 5.0]];
+        e.pressure = vec![0.5];
+        let check = |e: &Element| {
+            let mut d = Document::default();
+            d.elements.push(e.clone());
+            d.validate()
+        };
+        assert!(check(&e).is_err(), "pressure must match points");
+        e.pressure = vec![0.5, 1.0];
+        e.time_ms = vec![16, 4];
+        assert!(check(&e).is_err(), "time must not go backwards");
+        e.time_ms = vec![0, 16];
+        e.style.stroke = "auto".into();
+        assert!(check(&e).is_ok());
+        let mut image = Element::new("image", 0.0, 0.0);
+        assert!(check(&image).is_err(), "an image needs its data");
+        image.image = Some(ImageData {
+            asset: "../../etc/passwd".into(),
+            natural: [10.0, 10.0],
+            ..ImageData::default()
+        });
+        assert!(check(&image).is_err());
+        image.image.as_mut().unwrap().asset = format!("sha256-{}.png", "a".repeat(64));
+        assert!(check(&image).is_ok());
+    }
+
+    #[test]
     fn stale_and_out_of_scope_patches_do_not_modify_the_document() {
         let mut doc = Document::default();
         doc.elements.push(Element::new("rect", 100.0, 100.0));
@@ -591,7 +964,7 @@ mod tests {
         arrow.points = vec![[0.0, 0.0], [250.0, 0.0]];
         arrow.bindings = Some(Bindings {
             start_id: Some(shape.id.clone()),
-            end_id: None,
+            ..Bindings::default()
         });
         doc.elements = vec![shape.clone(), arrow.clone()];
         let before = arrow_points(&doc, &arrow)[0];
