@@ -1,0 +1,265 @@
+//! Hand-drawn ink for freehand strokes, their fills, and sketchy basic shapes.
+//!
+//! One `ink::InkStroke` per document stroke becomes one filled polygon (its painted area, drawn
+//! with the nonzero rule), so a stroke is one `Shape::fill` call however many samples it has.
+use super::shapes::layer;
+use super::{Local, Theme};
+use crate::geometry::{self, Point};
+use crate::ink::{self, BrushLook, HandProfile, StrokeInput};
+use crate::scene::{Brush, Element, FillStyle, Hand};
+use rune::{Color, El, Shape};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+/// Whether a freehand element says enough about how it was drawn to go through the ink engine.
+/// Plain version 1 points with no brush, hand or recording keep the simple polyline they always
+/// had, so old drawings are not redrawn pixel for pixel differently for no reason.
+pub(super) fn wants_ink(e: &Element) -> bool {
+    e.brush.is_some() || e.hand.is_some() || e.d.is_some() || !e.time_ms.is_empty()
+}
+
+/// Whether a rect, ellipse, diamond, line or arrow should be drawn as a hand would draw it.
+pub(super) fn wants_hand_shape(e: &Element) -> bool {
+    e.hand.is_some_and(|h| h != Hand::Clean)
+}
+
+/// The measured hand for `mine`, or the built-in one for anything else.
+fn hand_profile(hand: Hand, mine: Option<&HandProfile>) -> HandProfile {
+    match hand {
+        Hand::Mine => mine.copied().unwrap_or_else(|| ink::profile(Hand::Mine)),
+        other => ink::profile(other),
+    }
+}
+
+/// A point in an element's own, unrotated local space (as `points` and `d` store them) to a
+/// point in its draw wrapper, with the element's own rotation and the document's zoom applied.
+fn place(local: &Local, e: &Element, p: Point) -> Point {
+    let world = geometry::rotate([e.x + p[0], e.y + p[1]], geometry::centre(e), e.rotation);
+    local.at(world)
+}
+
+fn placed(local: &Local, e: &Element, points: &[[f32; 2]]) -> Vec<Point> {
+    points.iter().map(|&p| place(local, e, p)).collect()
+}
+
+/// A stable pseudo-random value in 0..1 from a seed and an index. Cheap, and the same every time.
+fn noise(seed: &str, i: usize) -> f32 {
+    let mut h = DefaultHasher::new();
+    (seed, i).hash(&mut h);
+    ((h.finish() >> 11) as f32) / (1u64 << 53) as f32
+}
+
+/// One drawn line, as the ink engine draws it.
+fn ink_stroke(
+    e: &Element,
+    brush: Brush,
+    hand: &HandProfile,
+    size: f32,
+    seed: &str,
+) -> ink::InkStroke {
+    let natural = !e.time_ms.is_empty();
+    ink::ink(&StrokeInput {
+        points: &e.points,
+        d: e.d.as_deref(),
+        closed: e.closed,
+        brush,
+        hand,
+        size: if size.is_finite() {
+            size.max(0.05)
+        } else {
+            1.0
+        },
+        pressure: &e.pressure,
+        time_ms: &e.time_ms,
+        seed,
+        natural,
+    })
+}
+
+/// A faint second pass of the same outline, offset by a stable amount, standing in for the paper
+/// texture a soft pencil or brush would pick up. Cheap: one more fill of the same polygon.
+fn textured(
+    local: &Local,
+    e: &Element,
+    polygon: &[Point],
+    look: &BrushLook,
+    color: Color,
+) -> Option<El> {
+    if look.grain <= 0.03 || polygon.len() < 3 {
+        return None;
+    }
+    let reach = look.grain * 2.4;
+    let jittered: Vec<Point> = polygon
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let dx = (noise(&e.id, i * 2) - 0.5) * reach;
+            let dy = (noise(&e.id, i * 2 + 1) - 0.5) * reach;
+            [p[0] + dx, p[1] + dy]
+        })
+        .collect();
+    layer(local, color.alpha(color.a * look.grain * 0.4), |color| {
+        Shape::new().fill(jittered, color)
+    })
+}
+
+/// The fill of a closed freehand region, drawn as a hand would colour it in: a flat wash for
+/// solid, or zig-zag and parallel passes of ink for hatch and marker.
+fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Option<El> {
+    let style = e.style.fill_style;
+    if style == FillStyle::None {
+        return None;
+    }
+    let color = theme.color(&e.style.fill);
+    if color.a <= 0.0 {
+        return None;
+    }
+    let loops = ink::fill::region(&e.points, e.d.as_deref());
+    if loops.is_empty() {
+        return None;
+    }
+    if style == FillStyle::Solid {
+        let polygons = ink::fill::solid_loops(&loops);
+        return layer(local, color, |color| {
+            polygons.into_iter().fold(Shape::new(), |shape, polygon| {
+                shape.fill(placed(local, e, &polygon), color)
+            })
+        });
+    }
+    let marker = style == FillStyle::Marker;
+    let base = e.style.stroke_width.max(1.0);
+    let size = if marker {
+        ink::fill::marker_size(&loops[0]).max(base)
+    } else {
+        base.max(2.0)
+    };
+    let mut options = if marker {
+        ink::Hatch::marker(size)
+    } else {
+        ink::Hatch::pen(size)
+    };
+    options.angle = e.style.fill_angle.unwrap_or(options.angle);
+    options.holes = loops[1..].to_vec();
+    let strokes = ink::hatch(&loops[0], &options, &e.id);
+    let brush = if marker { Brush::Marker } else { Brush::Ink };
+    let alpha = color.a * if marker { 0.75 } else { 0.9 };
+    layer(local, color.alpha(alpha), |color| {
+        strokes
+            .iter()
+            .enumerate()
+            .fold(Shape::new(), |shape, (i, pass)| {
+                let input = StrokeInput {
+                    points: pass,
+                    d: None,
+                    closed: false,
+                    brush,
+                    hand,
+                    size,
+                    pressure: &[],
+                    time_ms: &[],
+                    seed: &format!("{}-fill-{i}", e.id),
+                    natural: false,
+                };
+                let stroke = ink::ink(&input);
+                let polygon = stroke.outline_polygon();
+                if polygon.len() < 3 {
+                    shape
+                } else {
+                    shape.fill(placed(local, e, &polygon), color)
+                }
+            })
+    })
+}
+
+/// A freehand element with a brush, a hand, a `d` path or recorded timing: drawn by `src/ink`.
+pub(super) fn freehand(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    mine: Option<&HandProfile>,
+) -> Vec<El> {
+    let mut out = Vec::new();
+    let hand_kind = e.hand.unwrap_or(Hand::Clean);
+    let hand = hand_profile(hand_kind, mine);
+    let brush = e.brush.unwrap_or(Brush::Ink);
+    if geometry::has_fill(e, 2) && e.closed {
+        out.extend(fill(local, e, theme, &hand));
+    }
+    let size = e.style.stroke_width;
+    if size > 0.0 {
+        let color = theme.color(&e.style.stroke);
+        if color.a > 0.0 {
+            let stroke = ink_stroke(e, brush, &hand, size, &e.id);
+            let polygon = stroke.outline_polygon();
+            if polygon.len() >= 3 {
+                let look = ink::look(brush);
+                let on_screen = placed(local, e, &polygon);
+                let for_texture = on_screen.clone();
+                out.extend(layer(local, color.alpha(color.a * look.opacity), |color| {
+                    Shape::new().fill(on_screen, color)
+                }));
+                out.extend(textured(local, e, &for_texture, &look, color));
+            }
+        }
+    }
+    out
+}
+
+/// A rect, ellipse or diamond drawn as separate hand strokes for each side, instead of its exact
+/// outline. The fill still uses the shape's real outline: only the line looks hand drawn.
+pub(super) fn hand_shape(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    mine: Option<&HandProfile>,
+) -> Vec<El> {
+    let kind = match e.kind.as_str() {
+        "rect" | "ui_button" | "ui_input" | "ui_card" | "ui_modal" | "ui_navbar" => {
+            ink::outline::Shape::Rect
+        }
+        "ellipse" => ink::outline::Shape::Ellipse,
+        "diamond" => ink::outline::Shape::Diamond,
+        _ => return super::shapes::boxed(local, e, theme),
+    };
+    let hand = hand_profile(e.hand.unwrap_or(Hand::Sketch), mine);
+    let lw = super::shapes::line_width(e, local.zoom);
+    let fill_color = theme.fill(e);
+    let ink_color = theme.color(&e.style.stroke);
+    let outline = local.all(&geometry::outline(e, 0.06 / local.zoom));
+    let mut out: Vec<El> =
+        super::shapes::region(local, e, std::slice::from_ref(&outline), true, fill_color)
+            .into_iter()
+            .collect();
+    let Some(lw) = lw else { return out };
+    if ink_color.a <= 0.0 {
+        return out;
+    }
+    let sides = ink::outline::outline(kind, e.w, e.h, e.style.corner_radius);
+    out.extend(layer(local, ink_color, |color| {
+        sides
+            .iter()
+            .enumerate()
+            .fold(Shape::new(), |shape, (i, side)| {
+                let closed = kind == ink::outline::Shape::Ellipse;
+                let input = StrokeInput {
+                    points: side,
+                    d: None,
+                    closed,
+                    brush: Brush::Ink,
+                    hand: &hand,
+                    size: lw,
+                    pressure: &[],
+                    time_ms: &[],
+                    seed: &format!("{}-side-{i}", e.id),
+                    natural: false,
+                };
+                let stroke = ink::ink(&input);
+                let polygon = stroke.outline_polygon();
+                if polygon.len() < 3 {
+                    shape
+                } else {
+                    shape.fill(placed(local, e, &polygon), color)
+                }
+            })
+    }));
+    out
+}

@@ -1,5 +1,6 @@
 //! Draws a document. Knows nothing about the editor.
 pub mod fill;
+mod ink;
 pub mod overlay;
 
 mod cards;
@@ -8,7 +9,7 @@ mod text;
 
 use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
-use crate::scene::{Document, Element, FillStyle, Style, Viewport};
+use crate::scene::{Document, Element, FillStyle, Hand, Style, Viewport};
 use rune::{Color, El, el};
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -23,6 +24,8 @@ pub struct RenderContext<'a> {
     pub paper: Option<&'a str>,
     /// Draw only these elements.
     pub only: Option<&'a HashSet<String>>,
+    /// The hand measured for `Hand::Mine`, if one has been saved.
+    pub mine: Option<&'a crate::ink::HandProfile>,
 }
 
 impl<'a> RenderContext<'a> {
@@ -34,6 +37,7 @@ impl<'a> RenderContext<'a> {
             assets,
             paper: None,
             only: None,
+            mine: None,
         }
     }
 
@@ -212,6 +216,9 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         if e.kind == "freehand" {
             document.version.hash(&mut version);
         }
+        if e.hand == Some(Hand::Mine) {
+            format!("{:?}", context.mine).hash(&mut version);
+        }
         if geometry::is_connector(e) {
             points(&strokes, &mut version);
         }
@@ -233,6 +240,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
                     &strokes,
                     picture.as_ref(),
                     document.version,
+                    context.mine,
                 ))
         });
         root = root.child(
@@ -254,8 +262,16 @@ fn element(
     strokes: &[Vec<Point>],
     picture: Option<&Picture>,
     version: u32,
+    mine: Option<&crate::ink::HandProfile>,
 ) -> Vec<El> {
     match e.kind.as_str() {
+        "freehand" if ink::wants_ink(e) => {
+            let mut out = ink::freehand(local, e, theme, mine);
+            if e.closed {
+                out.extend(label(local, e, theme));
+            }
+            out
+        }
         "freehand" => {
             let mut out = shapes::freehand(local, e, theme, strokes, version);
             if e.closed {
@@ -267,6 +283,11 @@ fn element(
             .first()
             .map(|path| shapes::connector(local, e, theme, path))
             .unwrap_or_default(),
+        "ellipse" | "diamond" if ink::wants_hand_shape(e) => {
+            let mut out = ink::hand_shape(local, e, theme, mine);
+            out.extend(label(local, e, theme));
+            out
+        }
         "ellipse" | "diamond" => {
             let mut out = shapes::outlined(
                 local,
@@ -293,6 +314,15 @@ fn element(
             .map(|c| turn(c, e))
             .into_iter()
             .collect(),
+        kind if matches!(
+            kind,
+            "rect" | "ui_button" | "ui_input" | "ui_card" | "ui_modal" | "ui_navbar"
+        ) && ink::wants_hand_shape(e) =>
+        {
+            let mut out = ink::hand_shape(local, e, theme, mine);
+            out.extend(label(local, e, theme));
+            out
+        }
         _ => {
             let mut out = shapes::boxed(local, e, theme);
             out.extend(label(local, e, theme));
