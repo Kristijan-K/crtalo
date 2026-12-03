@@ -24,6 +24,8 @@ use crate::scene::{Author, Document, Element, Hand, SourceData};
 use std::collections::HashMap;
 
 #[cfg(test)]
+mod corpus;
+#[cfg(test)]
 mod hardening;
 #[cfg(test)]
 mod probe;
@@ -128,8 +130,8 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
         Format::OpenDraw => opendraw(source, options.hand)?,
         Format::Text | Format::Prose | Format::Url => {
             let mut canvas = build::Canvas::new(options.hand);
-            let clipped = text::clip(source, 8_000);
-            if clipped.len() < source.len() {
+            let clipped = text::clip(text, 8_000);
+            if clipped.len() < text.len() {
                 canvas.warnings.push("Text was truncated".into());
             }
             let width = text::comfortable(&clipped, 16.0).clamp(160.0, 500.0);
@@ -232,22 +234,37 @@ fn format_name(format: Format) -> &'static str {
     }
 }
 
-/// Return an optional fence label and its contents, preserving inner whitespace.
+/// A fence label and body: the whole trimmed text when it is one fence, otherwise the first
+/// fence found embedded in longer text (so a Mermaid block pasted with surrounding prose is
+/// still found), otherwise the text unchanged.
 fn unfence(text: &str) -> (Option<&str>, &str) {
     let t = text.trim();
-    let Some(rest) = t.strip_prefix("```") else {
-        return (None, text);
-    };
-    let Some((header, body)) = rest.split_once('\n') else {
-        return (None, text);
-    };
-    let Some(end) = body.rfind("```") else {
-        return (None, text);
-    };
-    if !body[end + 3..].trim().is_empty() {
-        return (None, text);
+    if let Some(rest) = t.strip_prefix("```")
+        && let Some((header, body)) = rest.split_once('\n')
+        && let Some(end) = body.rfind("```")
+        && body[end + 3..].trim().is_empty()
+    {
+        return (Some(header.trim()).filter(|h| !h.is_empty()), &body[..end]);
     }
-    (Some(header.trim()), &body[..end])
+    find_fence(sample(text, 128_000)).unwrap_or((None, text))
+}
+
+/// The first well-formed ```lang\n...\n``` block found anywhere in bounded text.
+fn find_fence(text: &str) -> Option<(Option<&str>, &str)> {
+    let mut at = 0;
+    for _ in 0..200 {
+        let start = at + text[at..].find("```")?;
+        let after = &text[start + 3..];
+        if let Some(nl) = after.find('\n') {
+            let header = after[..nl].trim();
+            let body = &after[nl + 1..];
+            if let Some(end) = body.find("```") {
+                return Some((Some(header).filter(|h| !h.is_empty()), &body[..end]));
+            }
+        }
+        at = start + 3;
+    }
+    None
 }
 
 pub fn to_mermaid(elements: &[Element]) -> String {

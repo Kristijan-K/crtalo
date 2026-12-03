@@ -103,24 +103,104 @@ fn subprocess_probe() {
         );
     }
 }
+/// The cases the review ran against an earlier revision (import-probe.md): ordinary text that
+/// must stay Text, and structured pastes that must be found.
 #[test]
-#[ignore]
-fn baseline_detection() {
-    for s in [
-        "Hi Ana,\n\nthanks for the file. Let's meet at 10:30, then call Marko.\n\nBest, K",
-        "class starts at nine and import duties apply; return the form to the function room.",
-        "Here is the architecture:\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nThanks!",
-        "resource \"aws_s3_bucket\" \"b\" {\n  bucket = \"x\"\n}",
-        "name,age,city\n\"Doe, J\",30,Zagreb\nAna,31,Split",
-        "| a | b |\n|---|:-:|\n| 1 | 2 |",
-        "The web app calls the Orders API, which writes to Postgres and publishes events to Kafka. A worker consumes the queue and sends emails.",
+fn review_cases_are_fixed() {
+    for (text, format) in [
+        (
+            "Hi Ana,\n\nthanks for the file. Let's meet at 10:30, then call Marko.\n\nBest, K",
+            Format::Text,
+        ),
+        (
+            "class starts at nine and import duties apply; return the form to the function room.",
+            Format::Text,
+        ),
+        (
+            "Here is the architecture:\n\n```mermaid\nflowchart LR\nA-->B\n```\n\nThanks!",
+            Format::Mermaid,
+        ),
+        (
+            "resource \"aws_s3_bucket\" \"b\" {\n  bucket = \"x\"\n}",
+            Format::Code,
+        ),
+        (
+            "name,age,city\n\"Doe, J\",30,Zagreb\nAna,31,Split",
+            Format::Table,
+        ),
+        ("| a | b |\n|---|:-:|\n| 1 | 2 |", Format::Table),
+        (
+            "The web app calls the Orders API, which writes to Postgres and publishes events to Kafka. A worker consumes the queue and sends emails.",
+            Format::Prose,
+        ),
     ] {
-        eprintln!("{:?} => {:?}", s, detect(s, None).first());
+        let got = detect(text, Some(text));
+        assert_eq!(got[0].format, format, "{text:?} => {got:?}");
     }
-    eprintln!(
-        "soql => {:?}",
+    assert_eq!(
         guess_language(
             "SELECT Id, (SELECT Id FROM Contacts) FROM Account WHERE CreatedDate = LAST_N_DAYS:30"
-        )
+        ),
+        Some("soql")
+    );
+}
+
+/// Every hostile case in import-probe.md, through detect and every Format, each in its own
+/// subprocess so a regression that overflows the stack fails this test instead of taking the
+/// whole suite down with it. Runs with the default ~2 MB test-thread stack.
+#[test]
+fn hostile_cases_never_panic_or_hang() {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    use wait_timeout::ChildExt;
+
+    let exe = std::env::current_exe().expect("current test exe");
+    let cases = hostile();
+    let mut queries = Vec::new();
+    for (name, _) in &cases {
+        for format in FORMATS.iter().map(|f| format!("{f:?}")) {
+            queries.push(format!("{name}:{format}"));
+        }
+        queries.push(format!("{name}:detect"));
+    }
+    let mut slowest: (&str, Duration) = ("", Duration::ZERO);
+    for query in &queries {
+        let started = Instant::now();
+        let mut child = Command::new(&exe)
+            .args(["import::probe::subprocess_probe", "--exact", "--ignored"])
+            .env("OPENDRAW_IMPORT_PROBE", query)
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn probe subprocess");
+        let status = match child.wait_timeout(Duration::from_secs(2)) {
+            Ok(Some(status)) => status,
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                panic!("probe {query} did not finish within 2s (hang or stuck loop)");
+            }
+            Err(e) => panic!("probe {query} could not be waited on: {e}"),
+        };
+        if !status.success() {
+            let mut stderr = String::new();
+            use std::io::Read;
+            let _ = child.stderr.take().unwrap().read_to_string(&mut stderr);
+            panic!("probe {query} crashed or panicked ({status:?}): {stderr}");
+        }
+        let elapsed = started.elapsed();
+        if elapsed > slowest.1 {
+            slowest = (query.as_str(), elapsed);
+        }
+    }
+    eprintln!(
+        "ran {} hostile probes; slowest was {} in {:?}",
+        queries.len(),
+        slowest.0,
+        slowest.1
+    );
+    assert!(
+        slowest.1 < Duration::from_secs(1),
+        "a hostile case was too slow: {slowest:?}"
     );
 }

@@ -199,7 +199,7 @@ fn is_markdown(s: &str) -> bool {
         && lines[0].contains('|')
         && lines[1].trim().trim_matches('|').split('|').all(|c| {
             let c = c.trim().trim_matches(':');
-            c.len() >= 3 && c.bytes().all(|b| b == b'-')
+            !c.is_empty() && c.bytes().all(|b| b == b'-')
         })
 }
 pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {

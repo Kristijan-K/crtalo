@@ -40,8 +40,12 @@ pub fn guess(text: &str) -> Option<&'static str> {
     }
     if has("select ")
         && has(" from ")
-        && (has("__c") || has("__r") || has(" limit "))
-        && (has("__c") || has("__r"))
+        && (has("__c")
+            || has("__r")
+            || has("last_n_days")
+            || has("next_n_days")
+            || has("this_week")
+            || (has(" limit ") && (has("__c") || has("__r"))))
     {
         return Some("soql");
     }
@@ -129,12 +133,22 @@ pub fn guess(text: &str) -> Option<&'static str> {
     }
     if has("console.log(")
         || has("=>")
-        || has("function ")
+        || (has("function ") && has("{"))
         || (starts("const ") || starts("let ")) && has(";")
         || has("require(")
         || has("export default ")
     {
         return Some("javascript");
+    }
+    if (has("resource \"")
+        || has("variable \"")
+        || has("provider \"")
+        || has("module \"")
+        || has("output \""))
+        && has("{")
+        && has("=")
+    {
+        return Some("hcl");
     }
     if starts("$ ")
         || starts("export ") && has("=")
@@ -199,6 +213,7 @@ pub fn alias(label: &str) -> Option<&'static str> {
         "swift" => "swift",
         "kt" | "kotlin" => "kotlin",
         "diff" | "patch" => "diff",
+        "hcl" | "terraform" | "tf" => "hcl",
         _ => return None,
     })
 }
@@ -278,6 +293,15 @@ mod tests {
             ("diff", "diff --git a/x b/x"),
             ("diff", "--- a/x\n+++ b/x"),
             ("diff", "@@ -1,2 +1,2 @@"),
+            (
+                "hcl",
+                "resource \"aws_s3_bucket\" \"b\" {\n  bucket = \"x\"\n}",
+            ),
+            ("hcl", "variable \"region\" {\n  default = \"us-east-1\"\n}"),
+            (
+                "soql",
+                "SELECT Id, (SELECT Id FROM Contacts) FROM Account WHERE CreatedDate = LAST_N_DAYS:30",
+            ),
         ];
         for (want, input) in cases {
             assert_eq!(guess(input), Some(want), "{input}");

@@ -1,5 +1,182 @@
 //! Ranked, bounded recognition of clipboard content.
 use super::{Candidate, Format, language, mermaid, sample, unfence};
+use std::collections::HashSet;
+
+/// Fields of a delimited line, splitting on `delim` only outside double quotes. The quoting is
+/// approximate (no escape handling) because this is a detection heuristic, not the real parser.
+fn cells_outside_quotes(line: &str, delim: char) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut quoted = false;
+    let mut start = 0;
+    for (i, c) in line.char_indices() {
+        if c == '"' {
+            quoted = !quoted;
+        } else if c == delim && !quoted {
+            out.push(line[start..i].trim());
+            start = i + c.len_utf8();
+        }
+    }
+    out.push(line[start..].trim());
+    out
+}
+
+/// Cells that read as table data rather than as a sentence that happens to contain the
+/// delimiter: short, and with no sentence-ending punctuation inside a cell.
+fn looks_tabular(cells: &[&str]) -> bool {
+    cells.iter().all(|c| {
+        c.split_whitespace().count() <= 6
+            && c.len() <= 80
+            && !c.contains(". ")
+            && !c.contains("? ")
+            && !c.contains("! ")
+    })
+}
+
+const SYSTEM_NOUNS: &[&str] = &[
+    "api",
+    "apis",
+    "service",
+    "services",
+    "server",
+    "servers",
+    "database",
+    "databases",
+    "db",
+    "postgres",
+    "postgresql",
+    "mysql",
+    "mongo",
+    "mongodb",
+    "redis",
+    "kafka",
+    "rabbitmq",
+    "sqs",
+    "sns",
+    "queue",
+    "queues",
+    "worker",
+    "workers",
+    "frontend",
+    "backend",
+    "client",
+    "clients",
+    "gateway",
+    "cache",
+    "microservice",
+    "microservices",
+    "lambda",
+    "cluster",
+    "container",
+    "containers",
+    "pipeline",
+    "pipelines",
+    "endpoint",
+    "endpoints",
+    "webhook",
+    "webhooks",
+    "topic",
+    "topics",
+    "bus",
+    "broker",
+    "storage",
+    "bucket",
+    "s3",
+    "cdn",
+    "proxy",
+    "nginx",
+    "grpc",
+    "graphql",
+    "oauth",
+    "consumer",
+    "consumers",
+    "producer",
+    "producers",
+    "event",
+    "events",
+    "stream",
+    "streams",
+    "job",
+    "jobs",
+    "cron",
+    "scheduler",
+];
+const RELATION_VERBS: &[&str] = &[
+    "calls",
+    "called",
+    "writes",
+    "wrote",
+    "writing",
+    "reads",
+    "read",
+    "reading",
+    "publishes",
+    "published",
+    "publishing",
+    "consumes",
+    "consumed",
+    "consuming",
+    "sends",
+    "sent",
+    "sending",
+    "receives",
+    "received",
+    "queries",
+    "queried",
+    "stores",
+    "stored",
+    "connects",
+    "connected",
+    "talks",
+    "talked",
+    "depends",
+    "depended",
+    "subscribes",
+    "subscribed",
+    "triggers",
+    "triggered",
+    "deploys",
+    "deployed",
+    "hosts",
+    "hosted",
+    "serves",
+    "served",
+    "routes",
+    "routed",
+    "forwards",
+    "forwarded",
+    "proxies",
+    "proxied",
+    "streams",
+    "streamed",
+    "notifies",
+    "notified",
+    "polls",
+    "polled",
+    "fetches",
+    "fetched",
+    "invokes",
+    "invoked",
+    "processes",
+    "processed",
+    "exposes",
+    "exposed",
+    "requests",
+    "requested",
+];
+
+/// Prose describing how system components relate, by vocabulary rather than a fixed phrase.
+fn architecture_description(lower: &str) -> bool {
+    let tokens: HashSet<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if tokens.len() < 8 {
+        return false;
+    }
+    let nouns = SYSTEM_NOUNS.iter().filter(|n| tokens.contains(*n)).count();
+    let verb = RELATION_VERBS.iter().any(|v| tokens.contains(v));
+    nouns >= 2 && verb
+}
 
 pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     let text = sample(text, 128_000);
@@ -76,10 +253,20 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     {
         add(Format::Compose, "Docker Compose", 0.98);
     }
+    // A fence is "embedded" when the pasted text is more than just that one block: the detail
+    // says so, and the surrounding prose is left for the Prose/Text candidates below.
+    let embedded = fence.is_some() && !trimmed.starts_with("```");
+    let note = |base: &str| -> String {
+        if embedded {
+            format!("{base} (extracted from a fenced block)")
+        } else {
+            base.to_owned()
+        }
+    };
     if let Some(kind) = mermaid::looks_like(s) {
-        add(Format::Mermaid, kind.name(), 0.99);
+        add(Format::Mermaid, &note(kind.name()), 0.99);
     } else if fence.is_some_and(|f| f.eq_ignore_ascii_case("mermaid")) {
-        add(Format::Mermaid, "Mermaid", 0.97);
+        add(Format::Mermaid, &note("Mermaid"), 0.97);
     }
     let words: Vec<_> = lower.split_whitespace().collect();
     let create = words.windows(2).any(|w| w == ["create", "table"])
@@ -99,20 +286,29 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
         add(Format::Table, "HTML table", 0.97);
     }
     if lines.len() >= 2 {
-        let md = lines[1].trim().trim_matches('|').split('|').all(|cell| {
-            let t = cell.trim().trim_matches(':');
-            t.len() >= 3 && t.bytes().all(|b| b == b'-')
-        }) && lines[0].contains('|');
+        let md = lines.windows(2).any(|w| {
+            w[0].contains('|')
+                && w[1].trim().trim_matches('|').split('|').all(|cell| {
+                    let t = cell.trim().trim_matches(':');
+                    !t.is_empty() && t.bytes().all(|b| b == b'-')
+                })
+        });
         if md {
             add(Format::Table, "Markdown table", 0.98);
         }
+        let sample: Vec<&&str> = lines.iter().take(8).collect();
         for (delim, name) in [('\t', "TSV"), (',', "CSV")] {
-            let counts: Vec<usize> = lines
+            let counts: Vec<usize> = sample
                 .iter()
-                .take(8)
-                .map(|l| l.matches(delim).count())
+                .map(|l| cells_outside_quotes(l, delim).len() - 1)
                 .collect();
-            if counts.len() >= 2 && counts[0] > 0 && counts.iter().all(|n| *n == counts[0]) {
+            if counts.len() >= 2
+                && counts[0] > 0
+                && counts.iter().all(|n| *n == counts[0])
+                && sample
+                    .iter()
+                    .all(|l| looks_tabular(&cells_outside_quotes(l, delim)))
+            {
                 add(Format::Table, name, 0.88);
                 break;
             }
@@ -128,15 +324,15 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     if let Some(lang) = language::guess(trimmed) {
         add(
             Format::Code,
-            lang,
+            &note(lang),
             if fence.is_some() { 0.94 } else { 0.82 },
         );
     } else if fence.is_some_and(|f| !f.is_empty() && !f.eq_ignore_ascii_case("mermaid")) {
-        add(Format::Code, "Code", 0.76);
+        add(Format::Code, &note("Code"), 0.76);
     }
     let ascii = lines.len() >= 2
         && (s.contains("+--") || s.contains("┌─") || s.contains("|-->") || s.contains("──>"));
-    let architecture = [
+    let keyword_architecture = [
         "architecture",
         "microservices",
         "data flow",
@@ -145,7 +341,7 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     .iter()
     .any(|w| lower.contains(w))
         && s.len() > 35;
-    if ascii || architecture {
+    if ascii || keyword_architecture || architecture_description(&lower) {
         add(
             Format::Prose,
             if ascii {
