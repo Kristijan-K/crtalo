@@ -20,7 +20,10 @@ pub enum Blend {
 pub enum Nib {
     Round,
     /// Flat ended, `angle` degrees clockwise from horizontal, `thickness` as a share of width.
-    Chisel { angle: f32, thickness: f32 },
+    Chisel {
+        angle: f32,
+        thickness: f32,
+    },
 }
 
 /// What a renderer needs to know about a brush.
@@ -122,11 +125,11 @@ const fn response(brush: Brush) -> Response {
             gamma: 1.0,
         },
         Brush::Brush => Response {
-            speed: 0.34,
+            speed: 0.22,
             tip: 0.04,
             taper: 1.9,
             vary: 0.08,
-            gamma: 1.25,
+            gamma: 1.1,
         },
         Brush::Marker => Response {
             speed: 0.1,
@@ -200,8 +203,7 @@ pub fn widths(
             };
             // Where a closed line meets itself the tips overlap, so they taper less.
             let soften = |x: f64| if closed { 0.35 + 0.65 * x } else { x };
-            let ends =
-                soften(ramp(s[i], into)) * soften(ramp(total - s[i], out));
+            let ends = soften(ramp(s[i], into)) * soften(ramp(total - s[i], out));
             let force = match pressure {
                 Some(p) => 0.2 + 1.05 * p[i].powf(0.8),
                 None => {
@@ -276,7 +278,7 @@ impl InkStroke {
         let tolerance = if tolerance > 0.0 && tolerance.is_finite() {
             tolerance
         } else {
-            (widest * 0.035).max(0.12)
+            (widest * 0.04).max(0.12)
         };
         let mut out = Vec::new();
         let mut start = 0;
@@ -317,7 +319,9 @@ fn runs(samples: &[Sample], tolerance: f32, out: &mut Vec<Segment>) {
             j += 1;
         }
         let run = &samples[i..j];
-        let mut points = thinned(run, f64::from(tolerance) * 0.6);
+        // The width error and centre-line error are independent. Using only 60%
+        // of the width budget here needlessly multiplies the number of pieces.
+        let mut points = thinned(run, (f64::from(tolerance) * 0.95).min(0.18));
         if points.len() == 1 {
             points.push(points[0]);
         }

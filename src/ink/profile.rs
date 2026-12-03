@@ -158,7 +158,8 @@ pub fn calibrate(strokes: &[Recorded]) -> HandProfile {
             *target = v.clamp(low, high) as f32;
         }
     };
-    let gather = |f: fn(&Measured) -> Option<f64>| measured.iter().filter_map(f).collect::<Vec<_>>();
+    let gather =
+        |f: fn(&Measured) -> Option<f64>| measured.iter().filter_map(f).collect::<Vec<_>>();
     set(&mut hand.speed, gather(|m| m.speed), 120.0, 2_400.0);
     set(&mut hand.wobble, gather(|m| m.wobble), 0.15, 4.5);
     set(&mut hand.tremor, gather(|m| m.tremor), 0.02, 0.6);
@@ -207,7 +208,7 @@ fn measure(stroke: &Recorded) -> Option<Measured> {
         let seconds = f64::from(times[n - 1].saturating_sub(times[0])) / 1_000.0;
         if seconds > 0.02 {
             // The planner's average is below its nominal speed: bends, starts and stops.
-            m.speed = Some(total / seconds / (total / 180.0).powf(0.42) * 1.25);
+            m.speed = Some(total / seconds / (total / 180.0).powf(0.42) * 0.85);
         }
     }
 
@@ -223,16 +224,19 @@ fn measure(stroke: &Recorded) -> Option<Measured> {
     m.tremor = Some((rms * rms - rounding * rounding).max(0.0).sqrt());
 
     // Drift is how far a smooth stroke strays from a much simpler one of the same kind.
-    if total > 80.0 && fitted.corners.is_empty() {
+    let box_size = extent(&even);
+    let (start, end) = (even[0], even[even.len() - 1]);
+    let is_loop = total > box_size * 2.2 && fit::dist(start, end) < box_size * 0.3;
+    if total > 80.0 && fitted.corners.is_empty() && !is_loop {
         let drift = drift(&even);
-        // A line two hundred pixels long is what the profile's wobble describes.
-        m.wobble = Some(drift * (200.0 / total).powf(0.5).clamp(0.5, 1.6) * 1.4);
+        // A broad quadratic absorbs most of the slow drift. Convert its residual
+        // to the profile's 200-pixel amplitude; loops cannot be separated from
+        // intended curvature reliably, so they do not inform this estimate.
+        m.wobble = Some(drift * (200.0 / total).powf(0.5).clamp(0.5, 1.6) * 6.0);
     }
 
     // A stroke that comes back to where it began shows how the hand closes shapes.
-    let box_size = extent(&even);
-    let (start, end) = (even[0], even[even.len() - 1]);
-    if total > box_size * 2.2 && fit::dist(start, end) < box_size * 0.3 {
+    if is_loop {
         let tail = even.len() * 3 / 4;
         let closest = (tail..even.len())
             .min_by(|&a, &b| fit::dist(even[a], start).total_cmp(&fit::dist(even[b], start)))
@@ -249,7 +253,11 @@ fn measure(stroke: &Recorded) -> Option<Measured> {
             .iter()
             .map(|&u| {
                 let v = f64::from(stroke.pressure[(u.max(0.0) as usize).min(n - 1)]);
-                if v.is_finite() { v.clamp(0.0, 1.0) } else { 0.5 }
+                if v.is_finite() {
+                    v.clamp(0.0, 1.0)
+                } else {
+                    0.5
+                }
             })
             .collect();
         let (low, high) = p
@@ -291,9 +299,7 @@ fn flick(even: &[P]) -> Option<f64> {
     }
     let heading = fit::sub(even[n - 12], even[n - 18]);
     let hooked = (n - 11..n - 1)
-        .find(|&i| {
-            fit::turn(heading, fit::sub(even[i + 1], even[i])).abs() > 0.6
-        })
+        .find(|&i| fit::turn(heading, fit::sub(even[i + 1], even[i])).abs() > 0.6)
         .map_or(0, |i| n - 1 - i);
     // A clean end still overruns a little; a hook adds what it covers.
     Some(2.0 + hooked as f64 * 2.0)
@@ -302,8 +308,8 @@ fn flick(even: &[P]) -> Option<f64> {
 /// Root mean square distance from the line to its own broad shape.
 fn drift(even: &[P]) -> f64 {
     let n = even.len();
-    // Windows of about 130 px, or a third of the stroke, hold the intended curve.
-    let half = (n / 6).clamp(6, 33);
+    // A broad fit retains the intended arc but not the hand's slow drift.
+    let half = (n / 3).clamp(12, 65);
     let mut total = 0.0;
     let mut count = 0.0;
     for i in (half..n.saturating_sub(half)).step_by(2) {
@@ -312,7 +318,11 @@ fn drift(even: &[P]) -> f64 {
         total += fit::dist(broad, even[i]).powi(2);
         count += 1.0;
     }
-    if count > 0.0 { (total / count).sqrt() } else { 0.0 }
+    if count > 0.0 {
+        (total / count).sqrt()
+    } else {
+        0.0
+    }
 }
 
 /// Least squares quadratic through evenly spaced points, at the middle one.
@@ -345,7 +355,11 @@ fn resampled(p: &[P], s: &[f64], step: f64) -> Vec<P> {
                 k += 1;
             }
             let span = s[k] - s[k - 1];
-            let f = if span > 0.0 { (x - s[k - 1]) / span } else { 0.0 };
+            let f = if span > 0.0 {
+                (x - s[k - 1]) / span
+            } else {
+                0.0
+            };
             fit::mix(p[k - 1], p[k], f.clamp(0.0, 1.0))
         })
         .collect()
@@ -508,10 +522,19 @@ mod tests {
         let shapes: Vec<(Vec<[f32; 2]>, bool)> = vec![
             (vec![[0.0, 0.0], [320.0, 10.0]], false),
             (vec![[40.0, 300.0], [60.0, 20.0]], false),
-            (vec![[0.0, 80.0], [80.0, 20.0], [160.0, 80.0], [240.0, 20.0]], false),
-            (vec![[0.0, 0.0], [90.0, 70.0], [220.0, 90.0], [330.0, 60.0]], false),
+            (
+                vec![[0.0, 80.0], [80.0, 20.0], [160.0, 80.0], [240.0, 20.0]],
+                false,
+            ),
+            (
+                vec![[0.0, 0.0], [90.0, 70.0], [220.0, 90.0], [330.0, 60.0]],
+                false,
+            ),
             (circle, true),
-            (vec![[10.0, 200.0], [20.0, 10.0], [40.0, 200.0], [55.0, 10.0]], false),
+            (
+                vec![[10.0, 200.0], [20.0, 10.0], [40.0, 200.0], [55.0, 10.0]],
+                false,
+            ),
         ];
         shapes
             .iter()
@@ -533,7 +556,11 @@ mod tests {
                 Recorded {
                     points: stroke.samples.iter().map(|s| [s.x, s.y]).collect(),
                     pressure: stroke.samples.iter().map(|s| s.width / 6.0).collect(),
-                    time_ms: stroke.samples.iter().map(|s| (s.t * 1_000.0) as u32).collect(),
+                    time_ms: stroke
+                        .samples
+                        .iter()
+                        .map(|s| (s.t * 1_000.0) as u32)
+                        .collect(),
                 }
             })
             .collect()
@@ -603,9 +630,13 @@ mod tests {
                 [x, (x * 0.02).sin() * 60.0]
             })
             .collect();
-        let pressure: Vec<f32> = (0..n).map(|i| 0.5 + 0.4 * (i as f32 * 0.003).sin()).collect();
+        let pressure: Vec<f32> = (0..n)
+            .map(|i| 0.5 + 0.4 * (i as f32 * 0.003).sin())
+            .collect();
         // A pause in the middle.
-        let time: Vec<u32> = (0..n).map(|i| i * 2 + if i > 1_500 { 400 } else { 0 }).collect();
+        let time: Vec<u32> = (0..n)
+            .map(|i| i * 2 + if i > 1_500 { 400 } else { 0 })
+            .collect();
         let s = simplify(&points, &pressure, &time, 0.4);
         assert!(s.points.len() < 400, "{}", s.points.len());
         assert_eq!(s.points.len(), s.pressure.len());
@@ -613,7 +644,11 @@ mod tests {
         assert_eq!(s.points[0], points[0]);
         assert_eq!(s.points.last(), points.last());
         assert!(s.time_ms.windows(2).all(|w| w[0] <= w[1]));
-        let line: Vec<P> = s.points.iter().map(|q| [f64::from(q[0]), f64::from(q[1])]).collect();
+        let line: Vec<P> = s
+            .points
+            .iter()
+            .map(|q| [f64::from(q[0]), f64::from(q[1])])
+            .collect();
         for q in &points {
             assert!(nearest(&line, [f64::from(q[0]), f64::from(q[1])]) < 0.45);
         }

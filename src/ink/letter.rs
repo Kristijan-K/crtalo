@@ -107,7 +107,8 @@ pub fn letter_slanted(text: &str, size: f32, slant: f32) -> Lettering {
             right = right.max(placed.x + glyph.x1);
             index += 1;
         }
-        let width = (right * k) as f32;
+        let trailing = line.iter().rev().take_while(|c| c.0 == ' ').count() as f64;
+        let width = ((right + trailing * SPACE) * k) as f32;
         out.lines.push(width);
         out.width = out.width.max(width);
     }
@@ -125,10 +126,7 @@ pub fn measure(text: &str, size: f32) -> [f32; 2] {
         width = width.max(line_width(line));
         lines += 1;
     }
-    [
-        (width * k) as f32,
-        (LINE * k * 100.0) as f32 * lines as f32,
-    ]
+    [(width * k) as f32, (LINE * k * 100.0) as f32 * lines as f32]
 }
 
 /// Breaks text into lines no wider than `width` where it can, splitting only words that are too
@@ -321,8 +319,9 @@ fn place(line: &[Cluster]) -> Vec<Placed> {
 fn line_width(line: &[Cluster]) -> f64 {
     let spaces = line.iter().rev().take_while(|c| c.0 == ' ').count() as f64;
     place(line)
-        .last()
-        .map_or(0.0, |p| p.x + font().glyph(p.cluster.0).x1)
+        .iter()
+        .map(|p| p.x + font().glyph(p.cluster.0).x1)
+        .fold(0.0, f64::max)
         + spaces * SPACE
 }
 
@@ -362,11 +361,8 @@ impl Glyph {
                     g.top = g.top.max(q[1]);
                     g.bottom = g.bottom.min(q[1]);
                     let b = ((q[1] - BOTTOM) / BIN).clamp(0.0, BINS as f64 - 1.0) as usize;
-                    // Letters also need air above and below one another's ends.
-                    for b in b.saturating_sub(1)..=(b + 1).min(BINS - 1) {
-                        g.left[b] = g.left[b].min(q[0]);
-                        g.right[b] = g.right[b].max(q[0]);
-                    }
+                    g.left[b] = g.left[b].min(q[0]);
+                    g.right[b] = g.right[b].max(q[0]);
                 }
             }
             g.strokes.push(s.cubics);
@@ -383,13 +379,19 @@ impl Glyph {
     /// Distance from this glyph's origin to the next one's, so the white between them is even.
     fn advance(&self, next: &Glyph) -> f64 {
         const FAR: f64 = 25.0;
-        const WHITE: f64 = 17.0;
-        const CLOSEST: f64 = 10.5;
+        const WHITE: f64 = 12.0;
+        const CLOSEST: f64 = 7.5;
         let touching = self.x1 - next.x0;
         let white = |advance: f64| {
             let (mut sum, mut n, mut least) = (0.0, 0.0, f64::INFINITY);
             for b in 0..BINS {
-                let (r, l) = (self.right[b], next.left[b]);
+                // A single-bin vertical margin keeps strokes apart without making
+                // a T's high crossbar collide with the bowl of a lowercase o.
+                let r = self.right[b];
+                let l = next.left[b.saturating_sub(1)..=(b + 1).min(BINS - 1)]
+                    .iter()
+                    .copied()
+                    .fold(f64::INFINITY, f64::min);
                 if r == f64::NEG_INFINITY && l == f64::INFINITY {
                     continue;
                 }
@@ -398,18 +400,25 @@ impl Glyph {
                 } else {
                     advance + l - r
                 };
-                least = least.min(gap);
+                // Tall strokes need a little more air beside a capital's crossbar
+                // than a short bowl tucked underneath it.
+                let clearance = if BOTTOM + b as f64 * BIN >= 55.0 {
+                    12.0
+                } else {
+                    CLOSEST
+                };
+                least = least.min(gap - clearance);
                 sum += gap.clamp(-FAR, FAR);
                 n += 1.0;
             }
             (sum / f64::max(n, 1.0), least)
         };
         // Neither shape may tuck far under the other, or be pushed far from it.
-        let (mut low, mut high) = (touching - 13.0, touching + 18.0);
+        let (mut low, mut high) = (touching - 25.0, touching + 18.0);
         for _ in 0..18 {
             let middle = (low + high) * 0.5;
             let (even, least) = white(middle);
-            if even < WHITE || least < CLOSEST {
+            if even < WHITE || least < 0.0 {
                 low = middle;
             } else {
                 high = middle;
@@ -429,7 +438,11 @@ impl Glyph {
             // Beside a tall letter, as in ď.
             return [base.x1 - 3.0, 0.0];
         }
-        let up = if base.top > 60.0 { base.top + 6.0 } else { 55.0 };
+        let up = if base.top > 60.0 {
+            base.top + 6.0
+        } else {
+            55.0
+        };
         // Lean with the letter's upper part.
         let shift = if base.top > 60.0 { 0.0 } else { 1.0 };
         [middle + shift, up]
@@ -491,8 +504,14 @@ fn decompose(c: char) -> Option<(char, char)> {
 /// Each composed letter followed by its base.
 const COMPOSED: &[(char, &str)] = &[
     ('\u{300}', "ÀAÈEÌIÒOÙUàaèeìiòoùuǸNǹnẀWẁwỲYỳy"),
-    ('\u{301}', "ÁAÉEÍIÓOÚUÝYáaéeíióoúuýyĆCćcĹLĺlŃNńnŔRŕrŚSśsŹZźzǴGǵgẂWẃwḰKḱk"),
-    ('\u{302}', "ÂAÊEÎIÔOÛUâaêeîiôoûuĈCĉcĜGĝgĤHĥhĴJĵjŜSŝsŴWŵwŶYŷy"),
+    (
+        '\u{301}',
+        "ÁAÉEÍIÓOÚUÝYáaéeíióoúuýyĆCćcĹLĺlŃNńnŔRŕrŚSśsŹZźzǴGǵgẂWẃwḰKḱk",
+    ),
+    (
+        '\u{302}',
+        "ÂAÊEÎIÔOÛUâaêeîiôoûuĈCĉcĜGĝgĤHĥhĴJĵjŜSŝsŴWŵwŶYŷy",
+    ),
     ('\u{303}', "ÃAÑNÕOãañnõoĨIĩiŨUũuẼEẽeỸYỹy"),
     ('\u{304}', "ĀAāaĒEēeĪIīiŌOōoŪUūuȲYȳy"),
     ('\u{306}', "ĂAăaĔEĕeĞGğgĬIĭiŎOŏoŬUŭu"),
@@ -500,7 +519,10 @@ const COMPOSED: &[(char, &str)] = &[
     ('\u{308}', "ÄAËEÏIÖOÜUäaëeïiöoüuÿyŸYẄWẅw"),
     ('\u{30a}', "ÅAåaŮUůu"),
     ('\u{30b}', "ŐOőoŰUűu"),
-    ('\u{30c}', "ČCčcĎDĚEěeŇNňnŘRřrŠSšsŤTŽZžzǦGǧgǨKǩkǍAǎaǏIǐiǑOǒoǓUǔu"),
+    (
+        '\u{30c}',
+        "ČCčcĎDĚEěeŇNňnŘRřrŠSšsŤTŽZžzǦGǧgǨKǩkǍAǎaǏIǐiǑOǒoǓUǔu",
+    ),
     ('\u{315}', "ďdťtľlĽL"),
     ('\u{326}', "ȘSșsȚTțt"),
     ('\u{327}', "ÇCçcĢGĶKķkĻLļlŅNņnŖRŗrŞSşsŢTţt"),
@@ -753,7 +775,10 @@ mod tests {
         for &(c, d) in GLYPHS.iter().chain(MARKS) {
             let g = Glyph::parse(d);
             assert!(!g.strokes.is_empty(), "{c}");
-            assert!(g.x1 - g.x0 < 85.0 && g.top < 85.0 && g.bottom > -30.0, "{c}");
+            assert!(
+                g.x1 - g.x0 < 85.0 && g.top < 85.0 && g.bottom > -30.0,
+                "{c}"
+            );
         }
         let unknown = letter("漢🦊", 20.0);
         assert_eq!(unknown.missing, ['漢', '🦊']);
@@ -768,25 +793,38 @@ mod tests {
         assert_eq!(written.lines.len(), 2);
         let [w, h] = measure(text, 24.0);
         assert!((w - written.width).abs() < 3.0 && (h - written.height).abs() < 0.01);
-        let points: Vec<[f32; 2]> = written.strokes.iter().flat_map(|s| s.points.clone()).collect();
+        let points: Vec<[f32; 2]> = written
+            .strokes
+            .iter()
+            .flat_map(|s| s.points.clone())
+            .collect();
         for p in points {
-            assert!(p[0] > -3.0 && p[0] < w + 3.0 && p[1] > -2.0 && p[1] < h, "{p:?}");
+            assert!(
+                p[0] > -3.0 && p[0] < w + 3.0 && p[1] > -2.0 && p[1] < h,
+                "{p:?}"
+            );
         }
         assert!(written.strokes.iter().any(|s| s.line == 1));
         // Twice the size is twice the letters.
         assert!((measure(text, 48.0)[0] / w - 2.0).abs() < 1e-3);
         // Two of the same letter are not identical.
         let pair = letter("oo", 100.0);
-        let shape = |i: usize| -> Vec<f32> { pair.strokes[i].points.iter().map(|p| p[1]).collect() };
+        let shape =
+            |i: usize| -> Vec<f32> { pair.strokes[i].points.iter().map(|p| p[1]).collect() };
         assert_ne!(shape(0), shape(1));
         // Combining marks and precomposed letters agree.
-        assert_eq!(letter("c\u{30c}", 20.0).strokes.len(), letter("č", 20.0).strokes.len());
+        assert_eq!(
+            letter("c\u{30c}", 20.0).strokes.len(),
+            letter("č", 20.0).strokes.len()
+        );
     }
 
     #[test]
     fn spacing_is_kerned() {
         let w = |t: &str| measure(t, 100.0)[0];
-        for t in ["AV", "AA", "To", "Tl", "T", "o", "l", "A", "V"] { println!("{t} {}", w(t)); }
+        for t in ["AV", "AA", "To", "Tl", "T", "o", "l", "A", "V"] {
+            println!("{t} {}", w(t));
+        }
         assert!(w("AV") < w("AA") && w("To") < w("Tl"));
         assert!(w("a a") > w("aa") + 15.0);
         assert!(w("aa   ") > w("aa"));
@@ -794,7 +832,8 @@ mod tests {
 
     #[test]
     fn wrapping_keeps_lines_within_the_width() {
-        let text = "The quick brown fox jumps over the lazy dog\nDonaudampfschifffahrtsgesellschaft";
+        let text =
+            "The quick brown fox jumps over the lazy dog\nDonaudampfschifffahrtsgesellschaft";
         let lines = wrap(text, 20.0, 120.0);
         assert!(lines.len() > 5);
         for line in &lines {

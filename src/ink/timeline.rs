@@ -130,12 +130,7 @@ pub fn timeline(strokes: &[Timed], target: Option<f32>, seed: &str) -> Timeline 
             end: now,
             bend: rng.range(-0.15, 0.15),
             height,
-            path: s
-                .stroke
-                .samples
-                .iter()
-                .map(|q| [q.x, q.y, q.t])
-                .collect(),
+            path: s.stroke.samples.iter().map(|q| [q.x, q.y, q.t]).collect(),
             brush: s.brush,
             colour: s.colour,
             stage: s.stage,
@@ -192,7 +187,12 @@ pub fn timeline(strokes: &[Timed], target: Option<f32>, seed: &str) -> Timeline 
     }
     let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
     for p in tracks.iter().flat_map(|t| &t.path) {
-        b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+        b = [
+            b[0].min(p[0]),
+            b[1].min(p[1]),
+            b[2].max(p[0]),
+            b[3].max(p[1]),
+        ];
     }
     Timeline {
         duration: target as f32,
@@ -209,7 +209,7 @@ fn gap(a: &Timed, b: &Timed, to: [f32; 2], rng: &mut Rng) -> (f64, f64, f64) {
     let from = a.stroke.samples.last().map_or(to, |s| [s.x, s.y]);
     let distance = f64::from(to[0] - from[0]).hypot(f64::from(to[1] - from[1]));
     // Some pauses are longer than others even when nothing changes.
-    let mut think = (-rng.unit().max(1e-6).ln() * 0.055).min(0.35);
+    let mut think = (-rng.unit().max(1e-6).ln() * 0.11).min(0.6);
     if a.stage != b.stage {
         think += rng.range(0.45, 0.85);
     } else if a.group != b.group {
@@ -222,7 +222,11 @@ fn gap(a: &Timed, b: &Timed, to: [f32; 2], rng: &mut Rng) -> (f64, f64, f64) {
         think += rng.range(0.1, 0.25);
     }
     let height = (0.16 + distance / 260.0 + think * 0.8).min(1.0);
-    (think, travel_seconds(distance) * rng.range(0.92, 1.12), height)
+    (
+        think,
+        travel_seconds(distance) * rng.range(0.92, 1.12),
+        height,
+    )
 }
 
 impl Track {
@@ -322,7 +326,10 @@ impl Timeline {
         }
         // In the air. Empty strokes have nowhere to go, so look past them.
         let to = self.tracks[next..].iter().find(|k| !k.path.is_empty());
-        let from = self.tracks[..next].iter().rev().find(|k| !k.path.is_empty());
+        let from = self.tracks[..next]
+            .iter()
+            .rev()
+            .find(|k| !k.path.is_empty());
         let ends = |k: &Track, last: bool| {
             let p = if last { k.path.last() } else { k.path.first() };
             p.map_or([0.0, 0.0], |p| [p[0], p[1]])
@@ -484,7 +491,10 @@ mod tests {
         assert_eq!(t.stages[1].end, 10.0);
         let gaps = t.gaps();
         assert_eq!(gaps.len(), 11);
-        assert!(gaps[7] > gaps[0] * 2.0, "a new stage takes thought: {gaps:?}");
+        assert!(
+            gaps[7] > gaps[0] * 2.0,
+            "a new stage takes thought: {gaps:?}"
+        );
         assert_eq!(t, timeline(&timed(&strokes), Some(10.0), "x"));
     }
 
@@ -527,8 +537,17 @@ mod tests {
         let empty = InkStroke::default();
         let strokes = strokes();
         let mut list = timed(&strokes);
-        list.insert(3, Timed { stroke: &empty, ..list[0] });
-        list.push(Timed { stroke: &empty, ..list[0] });
+        list.insert(
+            3,
+            Timed {
+                stroke: &empty,
+                ..list[0]
+            },
+        );
+        list.push(Timed {
+            stroke: &empty,
+            ..list[0]
+        });
         let t = timeline(&list, Some(5.0), "x");
         assert_eq!(t.len(), 14);
         for i in 0..500 {

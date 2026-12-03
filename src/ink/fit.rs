@@ -712,7 +712,7 @@ fn spacing(run: &[P], s: &[f64], base: f64) -> Vec<f64> {
     const TURN: f64 = 0.13;
     let n = run.len();
     let mut h = vec![base; n];
-    let floor = (base / 16.0).max(1e-9);
+    let floor = (base / 128.0).max(1e-9);
     for i in 1..n.saturating_sub(1) {
         let a = turn(sub(run[i], run[i - 1]), sub(run[i + 1], run[i])).abs();
         let ds = (s[i + 1] - s[i - 1]) * 0.5;
@@ -863,6 +863,20 @@ mod tests {
                     assert!(line.u.windows(2).all(|w| w[0] <= w[1]));
                 }
             }
+        }
+    }
+
+    #[test]
+    fn many_corners_never_overrun_the_sample_budget() {
+        let points: Vec<[f32; 2]> = (0..400)
+            .map(|i| [i as f32 * 8.0, if i % 2 == 0 { 0.0 } else { 40.0 }])
+            .collect();
+        let fitted = fit(&points, false, Mode::Drawn);
+        for budget in [16, 32, 127, 512] {
+            let sampled = resample(&fitted, 4.0, budget);
+            assert!(sampled.p.len() <= budget, "{} > {budget}", sampled.p.len());
+            assert_eq!(sampled.p.first(), fitted.p.first());
+            assert_eq!(sampled.p.last(), fitted.p.last());
         }
     }
 

@@ -45,7 +45,14 @@ struct Drawn {
     layer: String,
 }
 
-fn draw(points: &[[f32; 2]], brush: Brush, hand: &HandProfile, size: f32, closed: bool, seed: &str) -> InkStroke {
+fn draw(
+    points: &[[f32; 2]],
+    brush: Brush,
+    hand: &HandProfile,
+    size: f32,
+    closed: bool,
+    seed: &str,
+) -> InkStroke {
     ink(&StrokeInput {
         points,
         d: None,
@@ -75,7 +82,10 @@ fn staged() -> Vec<Drawn> {
             layer: layer.into(),
         };
         let Some(fill) = &p.fill else {
-            out.push(add(draw(&p.points, p.brush, &hand, p.size, p.closed, &p.id), &p.id));
+            out.push(add(
+                draw(&p.points, p.brush, &hand, p.size, p.closed, &p.id),
+                &p.id,
+            ));
             continue;
         };
         let pencil = p.brush == Brush::Pencil;
@@ -99,7 +109,14 @@ fn old() -> Vec<(String, InkStroke)> {
         serde_json::from_str(include_str!("../../tests/fixtures/fox-old.json")).unwrap();
     plan.into_iter()
         .map(|o| {
-            let s = draw(&o.points, Brush::Ink, &profile(Hand::Sketch), 4.5, false, &o.id);
+            let s = draw(
+                &o.points,
+                Brush::Ink,
+                &profile(Hand::Sketch),
+                4.5,
+                false,
+                &o.id,
+            );
             (o.id, s)
         })
         .collect()
@@ -144,13 +161,23 @@ fn the_staged_fox_meets_the_targets() {
     for d in &drawn {
         let m = metrics(std::slice::from_ref(&d.stroke), &time);
         if m.worst_turn > 10.0 {
-            println!("{} {:?} {} {}", d.layer, d.stage, m.worst_turn, d.stroke.length());
+            println!(
+                "{} {:?} {} {}",
+                d.layer,
+                d.stage,
+                m.worst_turn,
+                d.stroke.length()
+            );
         }
     }
     assert!(contour.turn < 2.0 && all.turn < 4.0);
     assert!(all.worst_turn < 15.0);
     for m in [lines, contour] {
-        assert!((-0.40..=-0.25).contains(&m.speed_slope), "{}", m.speed_slope);
+        assert!(
+            (-0.40..=-0.25).contains(&m.speed_slope),
+            "{}",
+            m.speed_slope
+        );
     }
     assert!(all.gap_variation > 0.3);
     assert!(contour.width_variation > 0.12);
@@ -179,19 +206,40 @@ fn the_old_fox_becomes_smooth() {
     println!("old {m:?}");
     assert!(m.turn < 2.0);
     assert!(m.worst_turn < 15.0);
-    assert!((-0.40..=-0.25).contains(&m.speed_slope), "{}", m.speed_slope);
+    assert!(
+        (-0.40..=-0.25).contains(&m.speed_slope),
+        "{}",
+        m.speed_slope
+    );
     assert!(m.gap_variation > 0.3);
 }
 
 #[test]
 fn a_typical_stroke_is_few_segments_without_steps() {
-    let points = [[0.0, 0.0], [60.0, 50.0], [130.0, 60.0], [200.0, 20.0], [270.0, 30.0]];
+    let points = [
+        [0.0, 0.0],
+        [60.0, 50.0],
+        [130.0, 60.0],
+        [200.0, 20.0],
+        [270.0, 30.0],
+    ];
     for &brush in Brush::ALL {
-        let stroke = draw(&points, brush, &profile(Hand::Sketch), 4.6, false, "typical");
+        let stroke = draw(
+            &points,
+            brush,
+            &profile(Hand::Sketch),
+            4.6,
+            false,
+            "typical",
+        );
         assert!(stroke.length() > 290.0);
         let segments = stroke.segments(0.0);
         let pieces: usize = segments.iter().map(|s| s.points.len() - 1).sum();
-        println!("{brush:?}: {} runs, {pieces} pieces, {} samples", segments.len(), stroke.samples.len());
+        println!(
+            "{brush:?}: {} runs, {pieces} pieces, {} samples",
+            segments.len(),
+            stroke.samples.len()
+        );
         assert!(pieces < 60, "{brush:?} {pieces}");
         for w in segments.windows(2) {
             assert_eq!(w[0].points.last(), w[1].points.first());
@@ -237,7 +285,14 @@ fn the_outline_polygon_covers_the_line_and_nothing_else() {
         &[[0.0, 0.0], [60.0, 50.0], [130.0, 60.0], [200.0, 20.0]],
         // Sharp corners and a loop tighter than the line is wide.
         &[[0.0, 0.0], [40.0, 4.0], [2.0, 8.0], [40.0, 12.0]],
-        &[[0.0, 0.0], [6.0, 4.0], [4.0, 10.0], [-2.0, 6.0], [2.0, -4.0], [30.0, 0.0]],
+        &[
+            [0.0, 0.0],
+            [6.0, 4.0],
+            [4.0, 10.0],
+            [-2.0, 6.0],
+            [2.0, -4.0],
+            [30.0, 0.0],
+        ],
         &[[5.0, 5.0]],
     ];
     for points in shapes {
@@ -252,9 +307,10 @@ fn the_outline_polygon_covers_the_line_and_nothing_else() {
                     let r = s.width * 0.5 * 0.9;
                     let q = [s.x + r * a.cos(), s.y + r * a.sin()];
                     // Allow the sliver where the width changes faster than the line advances.
-                    let near = stroke.samples.iter().any(|o| {
-                        (o.x - q[0]).hypot(o.y - q[1]) < o.width * 0.5 * 0.8
-                    });
+                    let near = stroke
+                        .samples
+                        .iter()
+                        .any(|o| (o.x - q[0]).hypot(o.y - q[1]) < o.width * 0.5 * 0.8);
                     assert!(wound(&polygon, q) != 0 || !near, "{brush:?} {s:?} {k}");
                 }
             }
@@ -271,8 +327,14 @@ fn the_outline_polygon_covers_the_line_and_nothing_else() {
 fn clean_is_exact_and_hands_are_repeatable_but_different() {
     let points = [[0.0, 0.0], [100.0, 0.0], [100.0, 80.0], [0.0, 80.0]];
     let clean = draw(&points, Brush::Ink, &profile(Hand::Clean), 3.0, true, "a");
-    assert_eq!(clean, draw(&points, Brush::Ink, &profile(Hand::Clean), 3.0, true, "a"));
-    assert_eq!(clean.samples.first().map(|s| [s.x, s.y]), clean.samples.last().map(|s| [s.x, s.y]));
+    assert_eq!(
+        clean,
+        draw(&points, Brush::Ink, &profile(Hand::Clean), 3.0, true, "a")
+    );
+    assert_eq!(
+        clean.samples.first().map(|s| [s.x, s.y]),
+        clean.samples.last().map(|s| [s.x, s.y])
+    );
     for s in &clean.samples {
         assert_eq!(s.width, 3.0);
         let edge = s.x.min(100.0 - s.x).min(s.y).min(80.0 - s.y);
@@ -294,7 +356,9 @@ fn recorded_strokes_keep_their_shape_time_and_pressure() {
         })
         .collect();
     let pressure: Vec<f32> = (0..n).map(|i| 0.2 + 0.7 * (i as f32 / n as f32)).collect();
-    let time: Vec<u32> = (0..n).map(|i| 5_000 + i * 8 + if i > 100 { 500 } else { 0 }).collect();
+    let time: Vec<u32> = (0..n)
+        .map(|i| 5_000 + i * 8 + if i > 100 { 500 } else { 0 })
+        .collect();
     let input = StrokeInput {
         points: &points,
         d: None,
@@ -319,7 +383,11 @@ fn recorded_strokes_keep_their_shape_time_and_pressure() {
     let m = metrics(std::slice::from_ref(&stroke), &Timeline::default());
     assert!(m.turn < 2.0 && m.worst_turn < 15.0, "{m:?}");
     // The seed is irrelevant to a person's own line.
-    let other = ink(&StrokeInput { seed: "else", pressure: &[], ..input });
+    let other = ink(&StrokeInput {
+        seed: "else",
+        pressure: &[],
+        ..input
+    });
     assert_eq!(other.samples[50].x, stroke.samples[50].x);
     // Pressure steps in from the part before a pause too.
     assert!(stroke.slice(0.4).samples.len() < stroke.samples.len());
@@ -363,8 +431,17 @@ fn tiny_strokes_and_hostile_input_are_safe() {
                         assert!(s.width.is_finite() && s.width > 0.0);
                     }
                     assert!(stroke.samples.windows(2).all(|w| w[0].t <= w[1].t));
-                    assert_eq!(stroke.samples.is_empty(), points.iter().all(|p| p[0].is_nan()));
-                    assert!(stroke.outline_polygon().iter().flatten().all(|v| v.is_finite()));
+                    assert_eq!(
+                        stroke.samples.is_empty(),
+                        points.iter().all(|p| p[0].is_nan())
+                    );
+                    assert!(
+                        stroke
+                            .outline_polygon()
+                            .iter()
+                            .flatten()
+                            .all(|v| v.is_finite())
+                    );
                     stroke.segments(f32::NAN);
                     stroke.slice(f32::NAN);
                 }
@@ -429,13 +506,47 @@ fn five_hundred_strokes_are_quick() {
     let samples: usize = points
         .iter()
         .enumerate()
-        .map(|(i, p)| draw(p, Brush::Ink, &hand, 4.0, false, &i.to_string()).samples.len())
+        .map(|(i, p)| {
+            draw(p, Brush::Ink, &hand, 4.0, false, &i.to_string())
+                .samples
+                .len()
+        })
         .sum();
     let took = start.elapsed();
     println!("500 strokes, {samples} samples: {took:?}");
     assert!(samples > 80_000);
     // Release builds take about a twentieth of this.
     assert!(took.as_millis() < if cfg!(debug_assertions) { 4_000 } else { 100 });
+}
+
+#[test]
+fn five_hundred_dense_recordings_fit_quickly_in_release() {
+    if cfg!(debug_assertions) {
+        return;
+    }
+    let recordings: Vec<Vec<[f32; 2]>> = (0..500)
+        .map(|i| {
+            (0..200)
+                .map(|k| {
+                    let x = k as f32 * 1.5;
+                    [x, 35.0 * (x * 0.025 + i as f32 * 0.1).sin()]
+                })
+                .collect()
+        })
+        .collect();
+    let start = std::time::Instant::now();
+    let fitted: usize = recordings
+        .iter()
+        .map(|p| {
+            let f = fit::fit(std::hint::black_box(p), false, fit::Mode::Recorded);
+            std::hint::black_box(fit::resample(&f, 4.0, MAX_SAMPLES))
+                .p
+                .len()
+        })
+        .sum();
+    let elapsed = start.elapsed();
+    println!("500 dense recordings (200 inputs each), {fitted} fitted samples: {elapsed:?}");
+    assert!(elapsed.as_millis() < 100, "dense fit took {elapsed:?}");
 }
 
 // ---- pictures ----
@@ -449,32 +560,71 @@ impl Svg {
         ))
     }
 
-    fn polygons(&mut self, polygons: &[Vec<[f32; 2]>], color: &str, opacity: f32, multiply: bool, grain: bool) {
+    fn polygons(
+        &mut self,
+        polygons: &[Vec<[f32; 2]>],
+        color: &str,
+        opacity: f32,
+        multiply: bool,
+        grain: bool,
+    ) {
         let mut d = String::new();
         for p in polygons {
             for (i, q) in p.iter().enumerate() {
-                let _ = write!(d, "{}{:.2} {:.2}", if i == 0 { "M" } else { "L" }, q[0], q[1]);
+                let _ = write!(
+                    d,
+                    "{}{:.2} {:.2}",
+                    if i == 0 { "M" } else { "L" },
+                    q[0],
+                    q[1]
+                );
             }
             d.push('Z');
         }
-        let blend = if multiply { "style=\"mix-blend-mode:multiply\"" } else { "" };
+        let blend = if multiply {
+            "style=\"mix-blend-mode:multiply\""
+        } else {
+            ""
+        };
         let filter = if grain { "filter=\"url(#grain)\"" } else { "" };
-        let _ = write!(self.0, r#"<path d="{d}" fill="{color}" opacity="{opacity}" {blend} {filter}/>"#);
+        let _ = write!(
+            self.0,
+            r#"<path d="{d}" fill="{color}" opacity="{opacity}" {blend} {filter}/>"#
+        );
     }
 
     fn strokes(&mut self, strokes: &[InkStroke], brush: Brush, color: &str) {
         let look = look(brush);
         let polygons: Vec<_> = strokes.iter().map(InkStroke::outline_polygon).collect();
-        self.polygons(&polygons, color, look.opacity, look.blend == Blend::Multiply, look.grain > 0.3);
+        self.polygons(
+            &polygons,
+            color,
+            look.opacity,
+            look.blend == Blend::Multiply,
+            look.grain > 0.3,
+        );
     }
 
     /// As the app paints it: capsules from `segments`.
     fn capsules(&mut self, strokes: &[InkStroke], brush: Brush, color: &str) {
         let look = look(brush);
-        let _ = write!(self.0, r#"<g stroke="{color}" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="{}">"#, look.opacity);
+        let _ = write!(
+            self.0,
+            r#"<g stroke="{color}" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="{}">"#,
+            look.opacity
+        );
         for g in strokes.iter().flat_map(|s| s.segments(0.0)) {
-            let points: Vec<String> = g.points.iter().map(|p| format!("{:.2},{:.2}", p[0], p[1])).collect();
-            let _ = write!(self.0, r#"<polyline points="{}" stroke-width="{:.2}"/>"#, points.join(" "), g.width);
+            let points: Vec<String> = g
+                .points
+                .iter()
+                .map(|p| format!("{:.2},{:.2}", p[0], p[1]))
+                .collect();
+            let _ = write!(
+                self.0,
+                r#"<polyline points="{}" stroke-width="{:.2}"/>"#,
+                points.join(" "),
+                g.width
+            );
         }
         self.0.push_str("</g>");
     }
@@ -534,9 +684,31 @@ fn pictures() {
 
 fn brushes() {
     let mut svg = Svg::new(1500, 900);
-    let wave = [[0.0, 60.0], [40.0, 12.0], [90.0, 55.0], [140.0, 10.0], [190.0, 60.0], [250.0, 40.0]];
-    let zigzag = [[0.0, 120.0], [40.0, 80.0], [70.0, 125.0], [110.0, 82.0], [150.0, 124.0]];
-    let curl = [[175.0, 130.0], [200.0, 90.0], [235.0, 84.0], [248.0, 108.0], [225.0, 125.0], [205.0, 108.0], [225.0, 92.0], [262.0, 100.0]];
+    let wave = [
+        [0.0, 60.0],
+        [40.0, 12.0],
+        [90.0, 55.0],
+        [140.0, 10.0],
+        [190.0, 60.0],
+        [250.0, 40.0],
+    ];
+    let zigzag = [
+        [0.0, 120.0],
+        [40.0, 80.0],
+        [70.0, 125.0],
+        [110.0, 82.0],
+        [150.0, 124.0],
+    ];
+    let curl = [
+        [175.0, 130.0],
+        [200.0, 90.0],
+        [235.0, 84.0],
+        [248.0, 108.0],
+        [225.0, 125.0],
+        [205.0, 108.0],
+        [225.0, 92.0],
+        [262.0, 100.0],
+    ];
     for (row, &brush) in Brush::ALL.iter().enumerate() {
         let size = match brush {
             Brush::Pencil => 3.0,
@@ -571,28 +743,58 @@ fn shapes() {
     let mut svg = Svg::new(1500, 1000);
     for (column, &hand) in HANDS.iter().enumerate() {
         let x = 40.0 + column as f32 * 365.0;
-        let kinds = [(Shape::Rect, 0.0), (Shape::Rect, 16.0), (Shape::Ellipse, 0.0), (Shape::Diamond, 0.0)];
+        let kinds = [
+            (Shape::Rect, 0.0),
+            (Shape::Rect, 16.0),
+            (Shape::Ellipse, 0.0),
+            (Shape::Diamond, 0.0),
+        ];
         for (i, (shape, radius)) in kinds.into_iter().enumerate() {
             let (w, h) = (140.0, 78.0);
             let (x, y) = (x + (i % 2) as f32 * 175.0, 40.0 + (i / 2) as f32 * 115.0);
-            let lines: Vec<Vec<[f32; 2]>> = outline(shape, w, h, radius).iter().map(|l| at(l, x, y)).collect();
+            let lines: Vec<Vec<[f32; 2]>> = outline(shape, w, h, radius)
+                .iter()
+                .map(|l| at(l, x, y))
+                .collect();
             let fills = [Some("#ffd9a8"), Some("#b9d7ff"), Some("#cbeecf"), None];
             if let Some(color) = fills[i] {
                 let area = match shape {
                     Shape::Rect => at(&[[0.0, 0.0], [w, 0.0], [w, h], [0.0, h]], x, y),
                     _ => lines.concat(),
                 };
-                let passes: Vec<InkStroke> = hatch(&area, &Hatch::marker(marker_size(&area).min(10.0)), &format!("f{i}{column}"))
-                    .iter()
-                    .enumerate()
-                    .map(|(k, l)| draw(l, Brush::Marker, &fill_hand(&profile(hand)), 10.0, false, &format!("{k}{column}")))
-                    .collect();
+                let passes: Vec<InkStroke> = hatch(
+                    &area,
+                    &Hatch::marker(marker_size(&area).min(10.0)),
+                    &format!("f{i}{column}"),
+                )
+                .iter()
+                .enumerate()
+                .map(|(k, l)| {
+                    draw(
+                        l,
+                        Brush::Marker,
+                        &fill_hand(&profile(hand)),
+                        10.0,
+                        false,
+                        &format!("{k}{column}"),
+                    )
+                })
+                .collect();
                 svg.strokes(&passes, Brush::Marker, color);
             }
             let strokes: Vec<InkStroke> = lines
                 .iter()
                 .enumerate()
-                .map(|(k, l)| draw(l, Brush::Ink, &profile(hand), 2.6, false, &format!("s{i}{k}{column}")))
+                .map(|(k, l)| {
+                    draw(
+                        l,
+                        Brush::Ink,
+                        &profile(hand),
+                        2.6,
+                        false,
+                        &format!("s{i}{k}{column}"),
+                    )
+                })
                 .collect();
             svg.strokes(&strokes, Brush::Ink, "#2f3a66");
         }
@@ -603,9 +805,32 @@ fn shapes() {
             let (x, y) = (50.0 + i as f32 * 180.0, 320.0 + row as f32 * 55.0);
             let (from, tip) = ([x, y + 20.0], [x + 120.0, y]);
             let head = arrowhead(tip, from, style, 17.0);
-            let shaft = [from, [x + 60.0, y + 4.0], super::outline::shorten(tip, [x + 60.0, y + 4.0], head.inset)];
-            let mut strokes = vec![draw(&shaft, Brush::Ink, &HandProfile { overshoot: 0.0, ..profile(hand) }, 2.6, false, &format!("a{i}"))];
-            strokes.extend(head.strokes.iter().enumerate().map(|(k, l)| draw(l, Brush::Ink, &profile(hand), 2.6, false, &format!("h{i}{k}"))));
+            let shaft = [
+                from,
+                [x + 60.0, y + 4.0],
+                super::outline::shorten(tip, [x + 60.0, y + 4.0], head.inset),
+            ];
+            let mut strokes = vec![draw(
+                &shaft,
+                Brush::Ink,
+                &HandProfile {
+                    overshoot: 0.0,
+                    ..profile(hand)
+                },
+                2.6,
+                false,
+                &format!("a{i}"),
+            )];
+            strokes.extend(head.strokes.iter().enumerate().map(|(k, l)| {
+                draw(
+                    l,
+                    Brush::Ink,
+                    &profile(hand),
+                    2.6,
+                    false,
+                    &format!("h{i}{k}"),
+                )
+            }));
             svg.strokes(&strokes, Brush::Ink, INKY);
             if let Some(fill) = head.fill {
                 svg.polygons(&[fill], INKY, 1.0, false, false);
@@ -613,27 +838,117 @@ fn shapes() {
         }
     }
     // Fills.
-    let blob = region(&[[0.0, 90.0], [60.0, 10.0], [170.0, 40.0], [250.0, 5.0], [290.0, 130.0], [190.0, 120.0], [120.0, 200.0], [20.0, 170.0]], None).remove(0);
+    let blob = region(
+        &[
+            [0.0, 90.0],
+            [60.0, 10.0],
+            [170.0, 40.0],
+            [250.0, 5.0],
+            [290.0, 130.0],
+            [190.0, 120.0],
+            [120.0, 200.0],
+            [20.0, 170.0],
+        ],
+        None,
+    )
+    .remove(0);
     let ring = vec![[0.0, 0.0], [240.0, 0.0], [240.0, 190.0], [0.0, 190.0]];
     let hole = vec![[80.0, 60.0], [160.0, 60.0], [160.0, 130.0], [80.0, 130.0]];
     let cases: Vec<(Vec<[f32; 2]>, Hatch, Brush, f32, &str)> = vec![
-        (blob.clone(), Hatch::marker(14.0), Brush::Marker, 14.0, "#e9772c"),
-        (blob.clone(), Hatch { spacing: 9.0, ..Hatch::marker(3.0) }, Brush::Pencil, 3.0, "#6b6c75"),
+        (
+            blob.clone(),
+            Hatch::marker(14.0),
+            Brush::Marker,
+            14.0,
+            "#e9772c",
+        ),
+        (
+            blob.clone(),
+            Hatch {
+                spacing: 9.0,
+                ..Hatch::marker(3.0)
+            },
+            Brush::Pencil,
+            3.0,
+            "#6b6c75",
+        ),
         (blob.clone(), Hatch::pen(2.2), Brush::Ink, 2.2, INKY),
-        (blob.clone(), Hatch { style: HatchStyle::Cross, ..Hatch::pen(1.8) }, Brush::Ink, 1.8, INKY),
-        (ring.clone(), Hatch { holes: vec![hole.clone()], angle: -30.0, ..Hatch::marker(12.0) }, Brush::Marker, 12.0, "#2f9e44"),
-        (ring.clone(), Hatch { holes: vec![hole], ..Hatch::pen(2.0) }, Brush::Ink, 2.0, "#5541bf"),
-        (blob.clone(), Hatch { spacing: 20.0, ..Hatch::marker(18.0) }, Brush::Highlighter, 18.0, "#f5c518"),
-        (blob.clone(), Hatch { spacing: 10.0, angle: 20.0, ..Hatch::marker(8.0) }, Brush::Brush, 8.0, "#1971c2"),
+        (
+            blob.clone(),
+            Hatch {
+                style: HatchStyle::Cross,
+                ..Hatch::pen(1.8)
+            },
+            Brush::Ink,
+            1.8,
+            INKY,
+        ),
+        (
+            ring.clone(),
+            Hatch {
+                holes: vec![hole.clone()],
+                angle: -30.0,
+                ..Hatch::marker(12.0)
+            },
+            Brush::Marker,
+            12.0,
+            "#2f9e44",
+        ),
+        (
+            ring.clone(),
+            Hatch {
+                holes: vec![hole],
+                ..Hatch::pen(2.0)
+            },
+            Brush::Ink,
+            2.0,
+            "#5541bf",
+        ),
+        (
+            blob.clone(),
+            Hatch {
+                spacing: 20.0,
+                ..Hatch::marker(18.0)
+            },
+            Brush::Highlighter,
+            18.0,
+            "#f5c518",
+        ),
+        (
+            blob.clone(),
+            Hatch {
+                spacing: 10.0,
+                angle: 20.0,
+                ..Hatch::marker(8.0)
+            },
+            Brush::Brush,
+            8.0,
+            "#1971c2",
+        ),
     ];
     for (i, (area, options, brush, size, color)) in cases.iter().enumerate() {
-        let (x, y) = (40.0 + (i % 4) as f32 * 365.0, 460.0 + (i / 4) as f32 * 270.0);
+        let (x, y) = (
+            40.0 + (i % 4) as f32 * 365.0,
+            460.0 + (i / 4) as f32 * 270.0,
+        );
         let area = at(area, x, y);
-        let options = Hatch { holes: options.holes.iter().map(|h| at(h, x, y)).collect(), ..options.clone() };
+        let options = Hatch {
+            holes: options.holes.iter().map(|h| at(h, x, y)).collect(),
+            ..options.clone()
+        };
         let passes: Vec<InkStroke> = hatch(&area, &options, &format!("c{i}"))
             .iter()
             .enumerate()
-            .map(|(k, l)| draw(l, *brush, &fill_hand(&profile(Hand::Sketch)), *size, false, &format!("{i}-{k}")))
+            .map(|(k, l)| {
+                draw(
+                    l,
+                    *brush,
+                    &fill_hand(&profile(Hand::Sketch)),
+                    *size,
+                    false,
+                    &format!("{i}-{k}"),
+                )
+            })
             .collect();
         svg.strokes(&passes, *brush, color);
         let edge = draw(&area, Brush::Ink, &profile(Hand::Clean), 1.0, true, "edge");
@@ -652,25 +967,79 @@ fn alphabet() {
         "→ ← ↑ ↓ ↔ ⇒ – — … “quoted” „low“ «g» € £ ° × ÷ ± ≤ ≥ ≠ ✓ ✗ • ½",
     ];
     for (i, line) in lines.iter().enumerate() {
-        svg.text(30.0, 10.0 + i as f32 * 62.0, line, 46.0, Hand::Careful, INKY);
+        svg.text(
+            30.0,
+            10.0 + i as f32 * 62.0,
+            line,
+            46.0,
+            Hand::Careful,
+            INKY,
+        );
     }
     let pangrams = "The quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs!\nGojazni đačić s biciklom drži hmelj i finu vatu u džepu nošnje. ČĆŽŠĐ";
     svg.text(30.0, 330.0, pangrams, 30.0, Hand::Careful, "#2f3a66");
     svg.text(30.0, 430.0, pangrams, 18.0, Hand::Careful, INKY);
-    svg.text(30.0, 490.0, "rename to Orders?   Client   API   Queue   Worker   retry", 40.0, Hand::Sketch, "#d6336c");
-    svg.text(30.0, 560.0, "TODO: idempotency key  (see retry.rs:42)  AV To We LT WAVE 1,024 x 768", 30.0, Hand::Sketch, "#5541bf");
+    svg.text(
+        30.0,
+        490.0,
+        "rename to Orders?   Client   API   Queue   Worker   retry",
+        40.0,
+        Hand::Sketch,
+        "#d6336c",
+    );
+    svg.text(
+        30.0,
+        560.0,
+        "TODO: idempotency key  (see retry.rs:42)  AV To We LT WAVE 1,024 x 768",
+        30.0,
+        Hand::Sketch,
+        "#5541bf",
+    );
     // The mock's lettering sizes, and large.
     svg.text(30.0, 620.0, "Checkout API", 120.0, Hand::Sketch, INKY);
     svg.text(760.0, 620.0, "Řehoř & Žofia", 100.0, Hand::Loose, "#2b8a4a");
     // Points instead of paths, as plain freehand elements would store them.
     let l = letter("Written from points: agkmRS&8@", 44.0);
-    let strokes: Vec<InkStroke> = l.strokes.iter().enumerate()
-        .map(|(i, s)| draw(&at(&s.points, 30.0, 790.0), Brush::Ink, &profile(Hand::Careful), l.pen, false, &format!("p{i}")))
+    let strokes: Vec<InkStroke> = l
+        .strokes
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            draw(
+                &at(&s.points, 30.0, 790.0),
+                Brush::Ink,
+                &profile(Hand::Careful),
+                l.pen,
+                false,
+                &format!("p{i}"),
+            )
+        })
         .collect();
     svg.strokes(&strokes, Brush::Ink, INKY);
-    svg.text(30.0, 870.0, "Clean hand: exact, uniform width. 漢", 44.0, Hand::Clean, INKY);
-    svg.text(30.0, 950.0, "small print at eleven pixels: the five boxing wizards jump quickly, 0123456789", 11.0, Hand::Careful, INKY);
-    svg.text(30.0, 980.0, "fourteen pixels: the five boxing wizards jump quickly, 0123456789 (čćžšđ)", 14.0, Hand::Careful, INKY);
+    svg.text(
+        30.0,
+        870.0,
+        "Clean hand: exact, uniform width. 漢",
+        44.0,
+        Hand::Clean,
+        INKY,
+    );
+    svg.text(
+        30.0,
+        950.0,
+        "small print at eleven pixels: the five boxing wizards jump quickly, 0123456789",
+        11.0,
+        Hand::Careful,
+        INKY,
+    );
+    svg.text(
+        30.0,
+        980.0,
+        "fourteen pixels: the five boxing wizards jump quickly, 0123456789 (čćžšđ)",
+        14.0,
+        Hand::Careful,
+        INKY,
+    );
     svg.save("alphabet");
 }
 
@@ -678,7 +1047,11 @@ fn old_fox() {
     let mut svg = Svg::new(1200, 800);
     for (id, stroke) in old() {
         let body = id.contains("tail") || id == "body" || id == "back-curve";
-        svg.strokes(&[stroke], Brush::Ink, if body { "#c25a16" } else { "#3b2314" });
+        svg.strokes(
+            &[stroke],
+            Brush::Ink,
+            if body { "#c25a16" } else { "#3b2314" },
+        );
     }
     svg.save("fox-old");
 }
@@ -715,12 +1088,27 @@ fn staged_fox() {
             } else {
                 continue;
             };
-            shown.push(Drawn { stroke, color: d.color.clone(), group: d.group.clone(), layer: d.layer.clone(), ..*d });
+            shown.push(Drawn {
+                stroke,
+                color: d.color.clone(),
+                group: d.group.clone(),
+                layer: d.layer.clone(),
+                ..*d
+            });
         }
-        let _ = write!(svg.0, r#"<g transform="translate({} {}) scale(0.5)">"#, (k % 2) * 600, (k / 2) * 400);
+        let _ = write!(
+            svg.0,
+            r#"<g transform="translate({} {}) scale(0.5)">"#,
+            (k % 2) * 600,
+            (k / 2) * 400
+        );
         paint(&mut svg, &shown);
         let (x, y) = (pose.x + 2.0 * pose.lift, pose.y - 9.0 * pose.lift);
-        let _ = write!(svg.0, r##"<g transform="translate({x} {y}) rotate({})"><path d="M0 0L20 -6L20 6Z" fill="#eacb9e"/><rect x="20" y="-6" width="120" height="12" fill="#3b4866"/></g></g>"##, pose.angle.to_degrees());
+        let _ = write!(
+            svg.0,
+            r##"<g transform="translate({x} {y}) rotate({})"><path d="M0 0L20 -6L20 6Z" fill="#eacb9e"/><rect x="20" y="-6" width="120" height="12" fill="#3b4866"/></g></g>"##,
+            pose.angle.to_degrees()
+        );
     }
     svg.save("fox-moments");
 }
