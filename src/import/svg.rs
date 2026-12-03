@@ -76,17 +76,33 @@ fn path_data(n: Node<'_, '_>) -> Option<String> {
         _ => return None,
     })
 }
+fn external_url(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    let mut remaining = lower.as_str();
+    while let Some(i) = remaining.find("url(") {
+        remaining = &remaining[i + 4..];
+        let Some(end) = remaining.find(')') else { return true; };
+        let target = remaining[..end].trim().trim_matches(['\'', '"']).trim();
+        if !target.starts_with('#') { return true; }
+        remaining = &remaining[end + 1..];
+    }
+    false
+}
 pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
     let xml = roxmltree::Document::parse(s).map_err(|e| format!("Invalid SVG: {e}"))?;
     let root = xml.root_element();
     if root.tag_name().name() != "svg" { return Err("Not an SVG document".into()); }
     for n in xml.descendants().filter(Node::is_element) {
         if n.tag_name().name().eq_ignore_ascii_case("script") { return Err("SVG scripts are not allowed".into()); }
+        if n.tag_name().name().eq_ignore_ascii_case("style") {
+            let css = n.text().unwrap_or("").to_ascii_lowercase();
+            if css.contains("@import") || external_url(&css) { return Err("SVG external references are not allowed".into()); }
+        }
         for a in n.attributes() {
             let val = a.value().trim();
             if a.name().starts_with("on") || a.name() == "href" && !val.starts_with('#') && !val.is_empty()
                 || val.to_ascii_lowercase().contains("@import")
-                || val.to_ascii_lowercase().contains("url(") && !val.to_ascii_lowercase().contains("url(#") {
+                || external_url(val) {
                 return Err("SVG external references and scripts are not allowed".into());
             }
         }
@@ -108,6 +124,7 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
         seen += 1;
         if seen > 5_000 { warn(&mut canvas.warnings, "SVG was truncated after 5000 elements"); break; }
         let tag = n.tag_name().name();
+        if tag == "style" { warn(&mut canvas.warnings, "SVG stylesheets are not supported"); continue; }
         if matches!(tag, "linearGradient" | "radialGradient" | "filter") { warn(&mut canvas.warnings, "SVG gradients and filters are not supported"); continue; }
         if n.ancestors().any(|p| p.is_element() && matches!(p.tag_name().name(), "defs" | "clipPath" | "mask" | "pattern" | "symbol")) { continue; }
         if tag == "textPath" { warn(&mut canvas.warnings, "SVG text on a path is not supported"); continue; }

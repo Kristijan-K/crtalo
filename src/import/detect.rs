@@ -68,7 +68,8 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     if ascii || architecture { add(Format::Prose, if ascii { "ASCII diagram" } else { "Architecture description" }, 0.65); }
     add(Format::Text, "Plain text", 0.2);
     out.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
-    out.dedup_by(|a, b| a.format == b.format);
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|candidate| seen.insert(candidate.format));
     out
 }
 

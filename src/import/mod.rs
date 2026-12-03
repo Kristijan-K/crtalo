@@ -24,6 +24,8 @@ use std::collections::HashMap;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod hardening;
 
 /// The interpretation selected for a paste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -94,7 +96,7 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
         Format::OpenDraw => opendraw(source, options.hand)?,
         Format::Text | Format::Prose | Format::Url => {
             let mut canvas = build::Canvas::new(options.hand);
-            let clipped = text::clip(source, 49_000);
+            let clipped = text::clip(source, 8_000);
             if clipped.len() < source.len() { canvas.warnings.push("Text was truncated".into()); }
             let width = text::comfortable(&clipped, 16.0).clamp(160.0, 500.0);
             let [_, h] = text::block(&clipped, 16.0, width);

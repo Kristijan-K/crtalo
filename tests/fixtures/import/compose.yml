@@ -1,0 +1,24 @@
+name: Store
+services:
+  web:
+    image: nginx:alpine
+    ports:
+      - "8080:80"
+    depends_on:
+      - api
+    networks:
+      - private
+  api:
+    image: store-api:1.0
+    depends_on:
+      - db
+    networks:
+      - private
+  db:
+    image: postgres:16
+    volumes:
+      - data:/var/lib/postgresql/data
+networks:
+  private: {}
+volumes:
+  data: {}
