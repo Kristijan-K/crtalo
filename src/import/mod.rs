@@ -13,6 +13,7 @@ mod layout;
 mod mermaid;
 mod route;
 mod sql;
+mod svg;
 mod table;
 mod text;
 
@@ -86,6 +87,7 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
         Format::Code => code::import(text, options.hand, options.dark),
         Format::Compose => compose::import(source, options.hand)?,
         Format::Excalidraw => excalidraw::import(source, options.hand)?,
+        Format::Svg => svg::import(source, options.hand)?,
         Format::OpenDraw => opendraw(source, options.hand)?,
         Format::Text | Format::Prose | Format::Url => {
             let mut canvas = build::Canvas::new(options.hand);

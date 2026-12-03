@@ -1,5 +1,5 @@
 //! Excalidraw clipboard and file data, translated without loading external assets.
-use super::{build::{self, Canvas}, colour, text};
+use super::{build::Canvas, colour, text};
 use crate::scene::{Align, Arrowhead, Bindings, Brush, Dash, Font, Hand};
 use serde_json::Value;
 use std::collections::HashSet;
