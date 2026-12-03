@@ -475,7 +475,7 @@ impl Document {
         if !self.viewport.pan_x.is_finite()
             || !self.viewport.pan_y.is_finite()
             || !self.viewport.zoom.is_finite()
-            || !(0.05..=10.0).contains(&self.viewport.zoom)
+            || !(0.00001..=10.0).contains(&self.viewport.zoom)
             || !self.meta.grid_size.is_finite()
             || self.meta.grid_size <= 0.0
         {

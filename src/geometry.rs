@@ -89,15 +89,17 @@ pub fn draw_order(document: &Document) -> Vec<usize> {
         .map(|(i, e)| (e.id.as_str(), i))
         .collect();
     let mut placed = vec![false; document.elements.len()];
+    let mut seen = vec![0usize; document.elements.len()];
     let mut order = Vec::with_capacity(document.elements.len());
     for (i, element) in document.elements.iter().enumerate() {
         // The frames this element sits in, outermost last. A cycle ends at the first repeat.
         let mut chain = Vec::new();
         let mut parent = element.parent.as_deref();
         while let Some(&frame) = parent.and_then(|id| at.get(id)) {
-            if frame == i || chain.contains(&frame) {
+            if frame == i || placed[frame] || seen[frame] == i + 1 {
                 break;
             }
+            seen[frame] = i + 1;
             chain.push(frame);
             parent = document.elements[frame].parent.as_deref();
         }

@@ -7,7 +7,8 @@ use rune::{Drag, Phase, TextEdit, WheelEvent};
 use std::time::Instant;
 
 const MAX_PEN_POINTS: usize = 50_000;
-const ZOOM: std::ops::RangeInclusive<f32> = 0.1..=4.0;
+// Even the largest validated world coordinates must fit in a small editor window.
+const ZOOM: std::ops::RangeInclusive<f32> = 0.00001..=4.0;
 /// Room left around content that is fitted to the window, clear of the toolbars.
 const FIT_MARGIN: f32 = 100.0;
 

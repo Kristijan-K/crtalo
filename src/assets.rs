@@ -219,9 +219,10 @@ fn read(folder: &Path, name: &str) -> Result<Vec<u8>, String> {
     if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
         return Err("The image is not a regular file".into());
     }
-    let file = options
-        .open(&path)
-        .map_err(|e| format!("Cannot read the image: {e}"))?;
+    let file = options.open(&path).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "The image file is missing".to_owned(),
+        _ => format!("Cannot read the image: {e}"),
+    })?;
     let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() || metadata.len() > MAX_BYTES {
         return Err("The image is not a regular file or is too large".into());

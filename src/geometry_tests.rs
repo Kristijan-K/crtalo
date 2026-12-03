@@ -354,6 +354,25 @@ fn frames_are_drawn_behind_their_children_and_cycles_are_safe() {
 }
 
 #[test]
+fn a_deep_frame_chain_is_ordered_once() {
+    let count = 10_000;
+    let mut elements: Vec<Element> = (0..count)
+        .map(|i| {
+            let mut frame = shape(&format!("frame-{i}"), "frame", 0.0, 0.0, 10.0, 10.0);
+            if i + 1 < count {
+                frame.parent = Some(format!("frame-{}", i + 1));
+            }
+            frame
+        })
+        .collect();
+    elements[0].kind = "rect".into();
+    let order = draw_order(&document(elements));
+    assert_eq!(order.len(), count);
+    assert_eq!(order[0], count - 1);
+    assert_eq!(order[count - 1], 0);
+}
+
+#[test]
 fn hidden_elements_are_not_hit_measured_or_bound() {
     let mut e = shape("r", "rect", 0.0, 0.0, 100.0, 100.0);
     e.hidden = true;

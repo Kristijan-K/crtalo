@@ -968,11 +968,11 @@ fn zoom_buttons_keep_the_middle_of_the_window_still() {
     let middle = s.screen_to_world(600.0, 400.0);
     for factor in [1.2, 1.2, 1.0 / 1.2, 100.0, 1e-6] {
         s.zoom_by(factor);
-        let now = s.screen_to_world(600.0, 400.0);
-        let off = (now[0] - middle[0]).abs() + (now[1] - middle[1]).abs();
-        assert!(off < 0.2, "{factor}: {off}");
+        let now = s.world_to_screen(middle[0], middle[1]);
+        let off = (now[0] - 600.0).abs() + (now[1] - 400.0).abs();
+        assert!(off < 0.01, "{factor}: {off}");
     }
-    assert_eq!(s.store.document.viewport.zoom, 0.1);
+    assert_eq!(s.store.document.viewport.zoom, 0.00001);
     on_key(
         &mut s,
         &KeyEvent {
@@ -986,7 +986,8 @@ fn zoom_buttons_keep_the_middle_of_the_window_still() {
     );
     assert_eq!(s.store.document.viewport.zoom, 1.0);
     let now = s.screen_to_world(600.0, 400.0);
-    assert!((now[0] - middle[0]).abs() < 0.2);
+    // At extreme zoom-out, f32 pan precision limits the recovered world coordinate.
+    assert!((now[0] - middle[0]).abs() < 4.0);
 }
 
 #[test]
@@ -1023,6 +1024,25 @@ fn shift_one_fits_everything_and_shift_two_the_selection() {
     assert!((x - 600.0).abs() < 1.0 && (y - 400.0).abs() < 1.0);
     assert_eq!(s.store.document.viewport.zoom, 4.0);
     assert!(!s.store.undo(), "moving the view is not an edit");
+}
+
+#[test]
+fn fit_all_handles_the_largest_supported_world() {
+    let mut s = state();
+    s.canvas_size = [420.0, 350.0];
+    let mut doc = Document::default();
+    for (x, y) in [(-999_000.0, -999_000.0), (999_000.0, 999_000.0)] {
+        doc.elements.push(Element::new("rect", x, y));
+    }
+    s.store = Store::new(doc.clone()).unwrap();
+    s.fit(false);
+    assert!(s.store.document.viewport.zoom < 0.001);
+    for e in &doc.elements {
+        let [x, y] = s.world_to_screen(e.x, e.y);
+        let [right, bottom] = s.world_to_screen(e.x + e.w, e.y + e.h);
+        assert!(x > 0.0 && y > 0.0 && right < 420.0 && bottom < 350.0);
+    }
+    s.store.document.validate().unwrap();
 }
 
 #[test]
