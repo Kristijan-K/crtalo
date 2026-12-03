@@ -778,3 +778,290 @@ fn resizing_a_freehand_path_scales_its_points() {
     let e = &rt.state.store.document.elements[0];
     assert_eq!(e.points[1], [160.0, 130.0]);
 }
+
+fn png(side: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(side, side)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+/// Add an image the way paste will: bytes first, then one commit.
+fn place_image(s: &mut AppState, side: u32) -> String {
+    let added = s.assets.add_bytes(&png(side)).unwrap();
+    let mut e = Element::new("image", 100.0, 100.0);
+    e.image = Some(crate::scene::ImageData {
+        asset: added.name.clone(),
+        natural: added.natural,
+        ..Default::default()
+    });
+    let mut next = s.store.document.clone();
+    next.elements.push(e);
+    s.commit(next);
+    added.name
+}
+
+#[test]
+fn images_move_beside_the_file_on_first_save_and_save_as() {
+    let dir = test_directory("image-save");
+    let mut s = state();
+    let name = place_image(&mut s, 4);
+    let session = s.assets.folder().to_path_buf();
+    assert!(session.join(&name).is_file() && !session.starts_with(&dir));
+    s.save_default_in(&dir, "2026-12-03").unwrap();
+    let first = dir.join("2026-12-03-1.assets");
+    assert!(first.join(&name).is_file());
+    assert!(!session.exists(), "the session folder is gone");
+    assert_eq!(s.assets.folder(), first);
+
+    // Later images go straight beside the file, and autosave keeps working.
+    let second = place_image(&mut s, 5);
+    assert!(first.join(&second).is_file());
+    s.save_current().unwrap();
+    // One that is only in the undo history still comes along.
+    s.undo(false);
+    s.save_named(dir.join("copy.rune-canvas.json")).unwrap();
+    let copy = dir.join("copy.assets");
+    assert!(copy.join(&name).is_file() && copy.join(&second).is_file());
+    s.undo(true);
+    s.save_current().unwrap();
+    assert!(crate::assets::missing(&s.store.document, &copy).is_empty());
+    // A drawing without images leaves no folder behind.
+    let mut plain = state();
+    plain.insert("rect");
+    plain.save_named(dir.join("plain.json")).unwrap();
+    assert!(!dir.join("plain.assets").exists());
+    drop((s, plain));
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_save_never_refers_to_a_missing_image() {
+    let dir = test_directory("image-missing");
+    let mut s = state();
+    let name = place_image(&mut s, 4);
+    std::fs::remove_file(s.assets.folder().join(&name)).unwrap();
+    let path = dir.join("drawing.json");
+    assert!(s.save_named(path.clone()).is_err());
+    assert!(!path.exists() && s.file.is_none());
+    assert!(s.save_default_in(&dir, "2026-12-03").is_err());
+    s.undo(false);
+    s.save_named(path.clone()).unwrap();
+    // Autosave refuses a new reference without its file, and the file on disk keeps its state.
+    s.undo(true);
+    assert!(s.save_current().is_err());
+    assert!(persistence::load(&path).unwrap().0.elements.is_empty());
+    drop(s);
+
+    // A file whose image was already lost can still be edited and saved.
+    let path = dir.join("lost.json");
+    let mut lost = state();
+    let name = place_image(&mut lost, 6);
+    lost.save_named(path.clone()).unwrap();
+    std::fs::remove_file(lost.assets.folder().join(&name)).unwrap();
+    lost.insert("rect");
+    lost.save_current().unwrap();
+    assert_eq!(persistence::load(&path).unwrap().0.elements.len(), 2);
+    drop(lost);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_existing_name_is_refused_before_any_image_is_copied() {
+    let dir = test_directory("image-taken");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("taken.json"), b"keep me").unwrap();
+    let mut s = state();
+    place_image(&mut s, 4);
+    assert!(s.save_named(dir.join("taken.json")).is_err());
+    assert!(!dir.join("taken.assets").exists());
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn opening_and_starting_drawings_switch_the_image_folder() {
+    let dir = test_directory("image-open");
+    let mut s = state();
+    place_image(&mut s, 4);
+    s.save_named(dir.join("a.json")).unwrap();
+    s.new_document();
+    assert!(!s.assets.folder().starts_with(&dir));
+    s.perform_document_action(DocumentAction::Open {
+        path: dir.join("a.json"),
+        document: Document::default(),
+        bytes: None,
+    })
+    .unwrap();
+    assert_eq!(s.assets.folder(), dir.join("a.assets"));
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_pen_records_timing_and_the_person() {
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.key(key(Key::Text("p".into())));
+    rt.pointer_down(220.0, 260.0);
+    for i in 1..6 {
+        std::thread::sleep(Duration::from_millis(3));
+        rt.pointer_move(220.0 + i as f32 * 20.0, 280.0);
+    }
+    rt.pointer_up(320.0, 280.0);
+    rt.frame(0.016);
+    let e = &rt.state.store.document.elements[0];
+    assert_eq!(e.time_ms.len(), e.points.len());
+    assert_eq!(e.time_ms[0], 0);
+    assert!(e.time_ms.windows(2).all(|t| t[0] <= t[1]));
+    assert!(*e.time_ms.last().unwrap() >= 10);
+    assert!(e.pressure.is_empty(), "no pressure is invented");
+    assert_eq!(e.author, Some(crate::scene::Author::User));
+    assert_eq!(e.style.stroke, "auto");
+    rt.state.store.document.validate().unwrap();
+}
+
+#[test]
+fn what_a_person_adds_is_theirs() {
+    let mut s = state();
+    s.insert("rect");
+    s.open_text();
+    s.edit.replace_text("Hello");
+    s.finish_text(false);
+    let elements = &s.store.document.elements;
+    assert_eq!(elements.len(), 2);
+    assert!(
+        elements
+            .iter()
+            .all(|e| e.author == Some(crate::scene::Author::User))
+    );
+    assert_eq!(elements[1].style.stroke, "auto");
+}
+
+#[test]
+fn zoom_buttons_keep_the_middle_of_the_window_still() {
+    let mut s = state();
+    s.store.document.viewport.pan_x = -130.0;
+    s.store.document.viewport.pan_y = 40.0;
+    let middle = s.screen_to_world(600.0, 400.0);
+    for factor in [1.2, 1.2, 1.0 / 1.2, 100.0, 1e-6] {
+        s.zoom_by(factor);
+        let now = s.screen_to_world(600.0, 400.0);
+        let off = (now[0] - middle[0]).abs() + (now[1] - middle[1]).abs();
+        assert!(off < 0.2, "{factor}: {off}");
+    }
+    assert_eq!(s.store.document.viewport.zoom, 0.1);
+    on_key(
+        &mut s,
+        &KeyEvent {
+            key: Key::Command('0'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        },
+        &mut Tx::default(),
+    );
+    assert_eq!(s.store.document.viewport.zoom, 1.0);
+    let now = s.screen_to_world(600.0, 400.0);
+    assert!((now[0] - middle[0]).abs() < 0.2);
+}
+
+#[test]
+fn shift_one_fits_everything_and_shift_two_the_selection() {
+    let mut s = state();
+    let before = s.store.document.viewport.clone();
+    s.fit(false);
+    assert_eq!(s.store.document.viewport, before, "nothing to fit");
+    let mut doc = Document::default();
+    for (x, y) in [(0.0, 0.0), (6_000.0, 2_000.0)] {
+        doc.elements.push(Element::new("rect", x, y));
+    }
+    s.selected = vec![doc.elements[1].id.clone()];
+    s.store = Store::new(doc.clone()).unwrap();
+    let press = |s: &mut AppState, text: &str| {
+        let event = KeyEvent {
+            key: Key::Text(text.into()),
+            mods: Mods {
+                shift: true,
+                ..Default::default()
+            },
+        };
+        assert!(on_key(s, &event, &mut Tx::default()));
+    };
+    press(&mut s, "!");
+    for e in &doc.elements {
+        let [x, y] = s.world_to_screen(e.x, e.y);
+        let [r, b] = s.world_to_screen(e.x + e.w, e.y + e.h);
+        assert!(x > 0.0 && y > 0.0 && r < 1200.0 && b < 800.0);
+    }
+    press(&mut s, "@");
+    let e = &doc.elements[1];
+    let [x, y] = s.world_to_screen(e.x + e.w / 2.0, e.y + e.h / 2.0);
+    assert!((x - 600.0).abs() < 1.0 && (y - 400.0).abs() < 1.0);
+    assert_eq!(s.store.document.viewport.zoom, 4.0);
+    assert!(!s.store.undo(), "moving the view is not an edit");
+}
+
+#[test]
+fn a_document_becomes_version_two_when_first_edited() {
+    let mut old = Document {
+        version: 1,
+        ..Document::default()
+    };
+    old.elements.push(Element::new("rect", 100.0, 100.0));
+    let mut s = state();
+    s.store = Store::new(old.clone()).unwrap();
+    s.zoom_by(1.2);
+    s.set_fill("#eeebff");
+    assert_eq!(
+        s.store.document.version, 1,
+        "looking and no-ops are not edits"
+    );
+    s.commit(s.store.document.clone());
+    assert_eq!(s.store.document.version, 1);
+    s.insert("ellipse");
+    assert_eq!(s.store.document.version, 2);
+
+    // An AI change is an edit too.
+    let mut store = Store::new(old).unwrap();
+    let patch = crate::scene::Patch {
+        base_revision: 0,
+        operation_id: "p".into(),
+        summary: "p".into(),
+        delete_ids: vec![],
+        upsert_elements: vec![Element::new("rect", 300.0, 100.0)],
+    };
+    store.patch(&patch, &[], true).unwrap();
+    assert_eq!(store.document.version, 2);
+}
+
+#[test]
+fn exports_cover_the_content_at_twice_its_size() {
+    let mut doc = Document::default();
+    assert!(export_area(&doc).is_err());
+    let mut e = Element::new("rect", 0.0, 0.0);
+    (e.x, e.y, e.w, e.h) = (2_000.0, -500.0, 300.0, 200.0);
+    doc.elements.push(e.clone());
+    let area = export_area(&doc).unwrap();
+    assert!(area.view[0] < 1_970.0 && area.view[1] < -530.0);
+    assert!(area.view[0] + area.view[2] > 2_330.0 && area.view[1] + area.view[3] > -270.0);
+    assert_eq!(area.size, [area.view[2], area.view[3]]);
+    assert_eq!(area.scale, 2.0);
+    e.id = "wide".into();
+    e.x = 900_000.0;
+    doc.elements.push(e);
+    let area = export_area(&doc).unwrap();
+    assert!(area.size[0] * area.scale <= MAX_EXPORT_SIDE + 1.0);
+    assert!(area.size[1] >= 1.0);
+}

@@ -344,16 +344,16 @@ impl AppState {
 
 /// The picture an export makes: the content with a margin, at twice its size unless that is too
 /// large for the GPU.
-struct Export {
-    view: [f32; 4],
-    size: [f32; 2],
-    scale: f32,
+pub(super) struct Export {
+    pub(super) view: [f32; 4],
+    pub(super) size: [f32; 2],
+    pub(super) scale: f32,
 }
 
 const EXPORT_PADDING: f32 = 32.0;
-const MAX_EXPORT_SIDE: f32 = 8_000.0;
+pub(super) const MAX_EXPORT_SIDE: f32 = 8_000.0;
 
-fn export_area(document: &Document) -> Result<Export, String> {
+pub(super) fn export_area(document: &Document) -> Result<Export, String> {
     let b =
         geometry::content_bounds(document, |_| true).ok_or("There is nothing to export yet.")?;
     let [x, y] = [b[0] - EXPORT_PADDING, b[1] - EXPORT_PADDING].map(f32::floor);
