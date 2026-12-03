@@ -3,6 +3,7 @@
 
 mod build;
 mod colour;
+mod code;
 mod detect;
 mod language;
 mod graph;
@@ -80,6 +81,7 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
         Format::Mermaid => mermaid::import(source, options.hand)?,
         Format::Sql => sql::import(source, options.hand)?,
         Format::Table => table::import(source, options.hand)?,
+        Format::Code => code::import(text, options.hand, options.dark),
         Format::OpenDraw => opendraw(source, options.hand)?,
         Format::Text | Format::Prose | Format::Url => {
             let mut canvas = build::Canvas::new(options.hand);
