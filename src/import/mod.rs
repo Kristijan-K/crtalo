@@ -12,6 +12,7 @@ mod language;
 mod layout;
 mod mermaid;
 mod openapi;
+mod preflight;
 mod route;
 mod sql;
 mod svg;
@@ -24,6 +25,8 @@ use std::collections::HashMap;
 
 #[cfg(test)]
 mod hardening;
+#[cfg(test)]
+mod probe;
 #[cfg(test)]
 mod tests;
 
@@ -139,6 +142,7 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
 }
 
 fn opendraw(text: &str, hand: Hand) -> Result<build::Canvas, String> {
+    preflight::json(text)?;
     let value: serde_json::Value =
         serde_json::from_str(text).map_err(|e| format!("Invalid OpenDraw JSON: {e}"))?;
     let elements: Vec<Element> = if value.is_array() {

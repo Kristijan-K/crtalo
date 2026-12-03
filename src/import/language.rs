@@ -32,7 +32,10 @@ pub fn guess(text: &str) -> Option<&'static str> {
     {
         return Some("html");
     }
-    if (starts("{") || starts("[")) && serde_json::from_str::<serde_json::Value>(s).is_ok() {
+    if (starts("{") || starts("["))
+        && super::preflight::json(s).is_ok()
+        && serde_json::from_str::<serde_json::Value>(s).is_ok()
+    {
         return Some("json");
     }
     if has("select ")

@@ -60,6 +60,7 @@ fn volumes(value: Option<&Value>) -> Vec<String> {
         .collect()
 }
 pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
+    super::preflight::yaml(s)?;
     let v: Value = serde_yaml_ng::from_str(s).map_err(|e| format!("Invalid Compose YAML: {e}"))?;
     let services = get(&v, "services")
         .and_then(Value::as_mapping)
@@ -171,6 +172,7 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
     if g.nodes.is_empty() {
         return Err("Compose file has no services to draw".into());
     }
+    super::preflight::graph(g.nodes.len(), g.edges.len())?;
     Ok(build::build(&g, hand))
 }
 #[cfg(test)]

@@ -172,6 +172,7 @@ fn external_url(value: &str) -> bool {
     false
 }
 pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
+    super::preflight::xml(s)?;
     let xml = roxmltree::Document::parse(s).map_err(|e| format!("Invalid SVG: {e}"))?;
     let root = xml.root_element();
     if root.tag_name().name() != "svg" {

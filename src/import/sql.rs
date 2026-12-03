@@ -317,6 +317,7 @@ fn parse(s: &str) -> (Vec<Table>, Vec<String>) {
 }
 
 pub fn import(text: &str, hand: Hand) -> Result<Canvas, String> {
+    super::preflight::sql(text)?;
     let (tables, warnings) = parse(text);
     if tables.is_empty() {
         return Err("No CREATE TABLE definitions found".into());
@@ -377,6 +378,7 @@ pub fn import(text: &str, hand: Hand) -> Result<Canvas, String> {
             }
         }
     }
+    super::preflight::graph(g.nodes.len(), g.edges.len())?;
     Ok(build::build(&g, hand))
 }
 #[cfg(test)]

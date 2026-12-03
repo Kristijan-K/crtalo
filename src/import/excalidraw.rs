@@ -27,6 +27,7 @@ fn head(s: Option<&str>, default: Arrowhead) -> Arrowhead {
     }
 }
 pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
+    super::preflight::json(s)?;
     let v: Value = serde_json::from_str(s).map_err(|e| format!("Invalid Excalidraw JSON: {e}"))?;
     let list = if let Some(a) = v.as_array() {
         a

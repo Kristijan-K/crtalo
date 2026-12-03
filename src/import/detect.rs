@@ -29,6 +29,7 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     }
     if s.len() <= 128_000
         && (s.starts_with('{') || s.starts_with('['))
+        && super::preflight::json(s).is_ok()
         && let Ok(v) = serde_json::from_str::<serde_json::Value>(s)
     {
         if v.get("type")

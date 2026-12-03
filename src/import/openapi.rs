@@ -31,6 +31,7 @@ fn swatch(method: &str) -> Swatch {
     }
 }
 pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
+    super::preflight::yaml(s)?;
     let v: Value =
         serde_yaml_ng::from_str(s).map_err(|e| format!("Invalid OpenAPI document: {e}"))?;
     if get(&v, "openapi").is_none() && get(&v, "swagger").is_none() {

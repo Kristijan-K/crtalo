@@ -201,6 +201,7 @@ pub fn looks_like(text: &str) -> Option<Kind> {
 
 /// Draws a Mermaid source, or says why it cannot.
 pub fn import(text: &str, hand: Hand) -> Result<Canvas, String> {
+    super::preflight::mermaid(text)?;
     let source = open(text).ok_or("This is not a Mermaid diagram")?;
     let empty = || format!("This Mermaid {} has nothing to draw", source.kind.name());
     match source.kind {
@@ -209,6 +210,7 @@ pub fn import(text: &str, hand: Hand) -> Result<Canvas, String> {
             if graph.nodes.is_empty() {
                 Err(empty())
             } else {
+                super::preflight::graph(graph.nodes.len(), graph.edges.len())?;
                 Ok(build::build(&graph, hand))
             }
         }
@@ -217,6 +219,7 @@ pub fn import(text: &str, hand: Hand) -> Result<Canvas, String> {
             if graph.nodes.is_empty() {
                 Err(empty())
             } else {
+                super::preflight::graph(graph.nodes.len(), graph.edges.len())?;
                 Ok(build::build(&graph, hand))
             }
         }
@@ -225,6 +228,7 @@ pub fn import(text: &str, hand: Hand) -> Result<Canvas, String> {
             if graph.nodes.is_empty() {
                 Err(empty())
             } else {
+                super::preflight::graph(graph.nodes.len(), graph.edges.len())?;
                 Ok(build::build(&graph, hand))
             }
         }
@@ -233,6 +237,7 @@ pub fn import(text: &str, hand: Hand) -> Result<Canvas, String> {
             if graph.nodes.is_empty() {
                 Err(empty())
             } else {
+                super::preflight::graph(graph.nodes.len(), graph.edges.len())?;
                 Ok(build::build(&graph, hand))
             }
         }
