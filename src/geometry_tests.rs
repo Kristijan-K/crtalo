@@ -246,6 +246,38 @@ fn every_head_ends_at_the_tip_and_survives_tiny_lines() {
 }
 
 #[test]
+fn arrowhead_shapes_are_hit_at_both_ends() {
+    for kind in Arrowhead::ALL
+        .iter()
+        .copied()
+        .filter(|h| *h != Arrowhead::None)
+    {
+        let mut e = arrow("heads", None, None);
+        e.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        e.style.arrow_start = Some(kind);
+        e.style.arrow_end = Some(kind);
+        let d = document([e]);
+        let index = Index::new(&d);
+        let path = paths(&index, &d.elements[0]).pop().unwrap();
+        for path in [path.clone(), path.into_iter().rev().collect()] {
+            let head = head(kind, &path, d.elements[0].style.stroke_width);
+            let point = head
+                .strokes
+                .iter()
+                .chain(&head.fills)
+                .flatten()
+                .max_by(|a, b| a[1].abs().total_cmp(&b[1].abs()))
+                .copied()
+                .unwrap();
+            assert!(
+                touches(&index, &d.elements[0], point, 0.1),
+                "{kind:?} at {point:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn closed_strokes_fill_and_open_ones_do_not() {
     let mut e = shape("s", "freehand", 0.0, 0.0, 100.0, 100.0);
     e.points = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]];

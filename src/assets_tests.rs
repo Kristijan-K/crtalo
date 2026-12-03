@@ -169,6 +169,14 @@ fn links_and_changed_files_are_never_read() {
     symlink(assets.folder(), linked.folder()).unwrap();
     assert!(linked.path(&name).is_err());
     assert!(linked.add_bytes(&png()).is_err());
+    // A session folder must never chmod or write through a link either.
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(assets.folder(), fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(private_directory(linked.folder()).is_err());
+    assert_eq!(
+        fs::metadata(assets.folder()).unwrap().permissions().mode() & 0o777,
+        0o755
+    );
 }
 
 #[test]
@@ -237,4 +245,17 @@ fn pictures_load_or_say_why_not() {
         assets.picture(&format!("sha256-{i:064x}.png"));
     }
     assert!(assets.decoded.lock().unwrap().slots.len() <= MAX_DECODED);
+}
+
+#[test]
+fn image_loading_is_backpressured_instead_of_spawning_unbounded_workers() {
+    let dir = Folder::new();
+    let assets = Assets::at(dir.0.join("a.assets"));
+    let name = assets.add_bytes(&png()).unwrap().name;
+    assets.pending.store(MAX_PENDING, Ordering::Release);
+    assert!(matches!(assets.picture(&name), Picture::Loading));
+    assert!(assets.decoded.lock().unwrap().slots.is_empty());
+    assets.pending.store(0, Ordering::Release);
+    let assets = assets.blocking();
+    assert!(matches!(assets.picture(&name), Picture::Ready(_)));
 }

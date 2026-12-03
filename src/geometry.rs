@@ -984,12 +984,38 @@ pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
     if is_path(e) {
         let reach = slack.max(e.style.stroke_width / 2.0);
         let strokes = paths(index, e);
-        return strokes
+        let body = strokes
             .iter()
             .flat_map(|s| s.windows(2))
             .any(|w| segment_distance(p, w[0], w[1]) <= reach)
-            || (has_fill(e, index.version)
-                && regions_of(e, &strokes).iter().any(|r| inside(p, r)));
+            || (has_fill(e, index.version) && regions_of(e, &strokes).iter().any(|r| inside(p, r)));
+        if body || !is_connector(e) {
+            return body;
+        }
+        let Some(path) = strokes.first() else {
+            return false;
+        };
+        let mut reversed = path.clone();
+        reversed.reverse();
+        return heads(e)
+            .into_iter()
+            .zip([&reversed, path])
+            .map(|(kind, path)| head(kind, path, e.style.stroke_width))
+            .any(|head| {
+                let on = |line: &Vec<Point>| {
+                    line.windows(2)
+                        .any(|w| segment_distance(p, w[0], w[1]) <= reach)
+                };
+                head.strokes.iter().any(on)
+                    || head.fills.iter().any(|fill| {
+                        inside(p, fill)
+                            || on(fill)
+                            || fill
+                                .first()
+                                .zip(fill.last())
+                                .is_some_and(|(a, b)| segment_distance(p, *a, *b) <= reach)
+                    })
+            });
     }
     contains(e, p, 0.0)
 }

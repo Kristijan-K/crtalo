@@ -10,6 +10,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, OpenOptions};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -21,6 +22,10 @@ const MAX_SIDE: u32 = 8_192;
 const MAX_PIXELS: u64 = 48_000_000;
 /// Decoded images kept; the least recently drawn go first.
 const MAX_DECODED: usize = 64;
+/// Approximate pixel and mip memory retained by our cache, excluding pictures currently drawn.
+const MAX_CACHE_BYTES: u64 = 256 * 1024 * 1024;
+/// Reading/validation jobs; Rune bounds its own decoder workers separately.
+const MAX_PENDING: usize = 8;
 /// A broken or missing image is looked for again after this long.
 const RETRY: Duration = Duration::from_secs(2);
 
@@ -51,12 +56,44 @@ struct Decoded {
     clock: u64,
 }
 
+impl Decoded {
+    fn prune(&mut self, keep: &str) {
+        loop {
+            let bytes: u64 = self
+                .slots
+                .values()
+                .filter_map(|slot| match &slot.picture {
+                    Picture::Ready(image) => image.size(),
+                    _ => None,
+                })
+                .map(|[w, h]| u64::from(w) * u64::from(h) * 16 / 3)
+                .sum();
+            if self.slots.len() <= MAX_DECODED
+                && (bytes <= MAX_CACHE_BYTES || self.slots.len() <= 1)
+            {
+                break;
+            }
+            let Some(oldest) = self
+                .slots
+                .iter()
+                .filter(|(name, _)| name.as_str() != keep)
+                .min_by_key(|(_, slot)| slot.used)
+                .map(|(name, _)| name.clone())
+            else {
+                break;
+            };
+            self.slots.remove(&oldest);
+        }
+    }
+}
+
 pub struct Assets {
     folder: PathBuf,
     /// Deletes a session folder with its owner.
     temporary: bool,
     decoded: Arc<Mutex<Decoded>>,
     cache: Arc<OnceLock<ImageCache>>,
+    pending: Arc<AtomicUsize>,
     waker: Arc<Mutex<Option<Waker>>>,
     /// Headless renders wait for every image instead of drawing a placeholder first.
     blocking: bool,
@@ -72,6 +109,45 @@ impl Drop for Assets {
 
 fn is_real_directory(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|m| m.is_dir())
+}
+
+/// Open the final directory itself, never a link. On Linux, subsequent accesses use this
+/// handle so replacing the directory name cannot redirect them outside the asset folder.
+fn open_folder(folder: &Path) -> Result<fs::File, String> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        const O_DIRECTORY: i32 = 0o200000;
+        const O_NOFOLLOW: i32 = 0o400000;
+        options.custom_flags(O_DIRECTORY | O_NOFOLLOW);
+    }
+    #[cfg(not(target_os = "linux"))]
+    if !is_real_directory(folder) {
+        return Err("The image folder is not a plain folder".into());
+    }
+    let file = options
+        .open(folder)
+        .map_err(|e| format!("Cannot open the image folder: {e}"))?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_dir() {
+        return Err("The image folder is not a plain folder".into());
+    }
+    Ok(file)
+}
+
+fn anchored_folder(folder: &Path, handle: &fs::File) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::fd::AsRawFd;
+        let _ = folder;
+        PathBuf::from(format!("/proc/self/fd/{}", handle.as_raw_fd()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = handle;
+        folder.to_path_buf()
+    }
 }
 
 /// The folder that belongs to a document file.
@@ -126,17 +202,29 @@ fn locate(folder: &Path, name: &str) -> Result<PathBuf, String> {
 }
 
 fn read(folder: &Path, name: &str) -> Result<Vec<u8>, String> {
-    let path = locate(folder, name)?;
-    let file = fs::File::open(&path).map_err(|e| format!("Cannot read the image: {e}"))?;
-    // The opened file must be the one that was checked, not a link swapped in since.
-    #[cfg(unix)]
+    if !valid_asset(name) {
+        return Err("Invalid asset name".into());
+    }
+    let directory = open_folder(folder)?;
+    let path = anchored_folder(folder, &directory).join(name);
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
     {
-        use std::os::unix::fs::MetadataExt;
-        let opened = file.metadata().map_err(|e| e.to_string())?;
-        let named = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
-        if (opened.dev(), opened.ino()) != (named.dev(), named.ino()) || !named.is_file() {
-            return Err("The image is not a regular file".into());
-        }
+        use std::os::unix::fs::OpenOptionsExt;
+        const O_NOFOLLOW: i32 = 0o400000;
+        options.custom_flags(O_NOFOLLOW);
+    }
+    #[cfg(not(target_os = "linux"))]
+    if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) {
+        return Err("The image is not a regular file".into());
+    }
+    let file = options
+        .open(&path)
+        .map_err(|e| format!("Cannot read the image: {e}"))?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() || metadata.len() > MAX_BYTES {
+        return Err("The image is not a regular file or is too large".into());
     }
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1)
@@ -280,11 +368,20 @@ fn svg_size(bytes: &[u8]) -> Result<[f32; 2], String> {
 }
 
 fn private_directory(path: &Path) -> Result<(), String> {
-    fs::create_dir_all(path).map_err(|e| format!("Cannot create the image folder: {e}"))?;
+    let parent = path.parent().ok_or("The image folder has no parent")?;
+    fs::create_dir_all(parent).map_err(|e| format!("Cannot create the image folder: {e}"))?;
+    match fs::create_dir(path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(e) => return Err(format!("Cannot create the image folder: {e}")),
+    }
+    let directory = open_folder(path)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        directory
+            .set_permissions(fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -300,7 +397,9 @@ fn store(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
             return Err("The image folder is not a plain folder".into());
         }
     }
-    let temp = folder.join(format!(".opendraw-{}.tmp", Uuid::new_v4().simple()));
+    let directory = open_folder(folder)?;
+    let anchored = anchored_folder(folder, &directory);
+    let temp = anchored.join(format!(".opendraw-{}.tmp", Uuid::new_v4().simple()));
     let result = (|| -> Result<(), String> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -313,10 +412,8 @@ fn store(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         file.write_all(bytes).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
         // Renaming replaces a link rather than following it.
-        fs::rename(&temp, folder.join(name)).map_err(|e| e.to_string())?;
-        if let Ok(directory) = fs::File::open(folder) {
-            let _ = directory.sync_all();
-        }
+        fs::rename(&temp, anchored.join(name)).map_err(|e| e.to_string())?;
+        let _ = directory.sync_all();
         Ok(())
     })();
     if result.is_err() {
@@ -333,6 +430,7 @@ impl Assets {
             temporary: false,
             decoded: Arc::default(),
             cache: Arc::default(),
+            pending: Arc::default(),
             waker: Arc::default(),
             blocking: false,
         }
@@ -448,19 +546,21 @@ impl Assets {
             let stale = matches!(slot.picture, Picture::Broken(_)) && slot.since.elapsed() > RETRY;
             if !stale {
                 slot.used = clock;
-                return settle(slot);
+                let picture = settle(slot);
+                decoded.prune(name);
+                return picture;
             }
         }
-        while decoded.slots.len() >= MAX_DECODED {
-            let Some(oldest) = decoded
-                .slots
-                .iter()
-                .min_by_key(|(_, s)| s.used)
-                .map(|(n, _)| n.clone())
-            else {
-                break;
-            };
-            decoded.slots.remove(&oldest);
+        if !self.blocking
+            && self
+                .pending
+                .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+                    (n < MAX_PENDING).then_some(n + 1)
+                })
+                .is_err()
+        {
+            // A finishing job wakes the window, which will ask again.
+            return Picture::Loading;
         }
         decoded.slots.insert(
             name.to_owned(),
@@ -470,10 +570,12 @@ impl Assets {
                 used: clock,
             },
         );
+        decoded.prune(name);
         drop(decoded);
         let (folder, owned) = (self.folder.clone(), name.to_owned());
         let (cache, slots, waker) = (self.cache.clone(), self.decoded.clone(), self.waker.clone());
         let blocking = self.blocking;
+        let pending = self.pending.clone();
         let work = move || {
             let wake = {
                 let waker = waker.clone();
@@ -500,13 +602,27 @@ impl Assets {
             {
                 slot.picture = picture;
                 slot.since = Instant::now();
+                decoded.prune(&owned);
+            }
+            if !blocking {
+                pending.fetch_sub(1, Ordering::AcqRel);
             }
             wake();
         };
         if self.blocking {
             work();
-        } else {
-            std::thread::spawn(work);
+        } else if std::thread::Builder::new()
+            .name("opendraw-image".into())
+            .spawn(work)
+            .is_err()
+        {
+            self.pending.fetch_sub(1, Ordering::AcqRel);
+            if let Ok(mut decoded) = self.decoded.lock()
+                && let Some(slot) = decoded.slots.get_mut(name)
+            {
+                slot.picture = Picture::Broken("Could not start image loading".into());
+                slot.since = Instant::now();
+            }
         }
         self.decoded
             .lock()
