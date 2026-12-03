@@ -236,17 +236,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                             button(&p, "⚙", false)
                                 .key("settings")
                                 .label("Settings")
-                                .on_press(|s: &mut AppState| {
-                                    if s.modal != Modal::None {
-                                        return;
-                                    }
-                                    s.settings_model =
-                                        rune::TextEdit::new(s.settings.model.clone());
-                                    s.settings_server =
-                                        rune::TextEdit::new(s.settings.server.clone());
-                                    s.settings_model.focused = true;
-                                    s.modal = Modal::Settings;
-                                }),
+                                .on_press(|s: &mut AppState| s.open_settings()),
                         ),
                 ),
         )
@@ -601,10 +591,15 @@ fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .on_press(|_: &mut AppState| {});
     let width = 560.0_f32.min(w - 32.0);
     let left = (w - width) / 2.0;
-    let top = (h - 300.0) / 2.0;
+    let height = if s.modal == Modal::Settings {
+        440.0
+    } else {
+        300.0
+    };
+    let top = (h - height) / 2.0;
     let mut body = panel(p)
         .absolute(left, top)
-        .size(width, 300.0)
+        .size(width, height)
         .padding(22.0)
         .gap(11.0);
     body = match s.modal {
@@ -727,55 +722,114 @@ fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         s.insert("ui_modal");
                     }),
             ),
-        Modal::Settings => body
-            .child(small(p, "SETTINGS"))
-            .child(title(p, "OpenCode connection"))
-            .child(small(p, "Model  ·  provider/model"))
-            .child(
-                text_input(&s.settings_model, type_::BODY)
-                    .key("settings-model")
-                    .label("Model")
-                    .single_line()
-                    .on_edit(|s: &mut AppState| &mut s.settings_model)
-                    .caret(p.accent, p.wash)
-                    .color(p.ink)
-                    .w_full()
-                    .h(36.0)
-                    .padding(8.0)
-                    .radius(6.0)
-                    .fill(p.wash),
-            )
-            .child(small(
-                p,
-                "Server URL  ·  leave blank to use the existing service",
-            ))
-            .child(
-                text_input(&s.settings_server, type_::BODY)
-                    .key("settings-server")
-                    .label("Server URL")
-                    .single_line()
-                    .on_edit(|s: &mut AppState| &mut s.settings_server)
-                    .caret(p.accent, p.wash)
-                    .color(p.ink)
-                    .w_full()
-                    .h(36.0)
-                    .padding(8.0)
-                    .radius(6.0)
-                    .fill(p.wash),
-            )
-            .child(
-                row()
-                    .gap(8.0)
-                    .child(
-                        button(p, "Cancel", false)
-                            .on_press(|s: &mut AppState| s.modal = Modal::None),
-                    )
-                    .child(
-                        button(p, "Save settings", true)
-                            .key("settings-save")
-                            .on_press(|s: &mut AppState| s.apply_settings()),
-                    ),
-            ),
+        Modal::Settings => {
+            body.child(small(p, "SETTINGS"))
+                .child(title(p, "OpenCode connection"))
+                .child(small(
+                    p,
+                    "Model · blank = server default · provider/model#variant",
+                ))
+                .child(
+                    text_input(&s.settings_model, type_::BODY)
+                        .key("settings-model")
+                        .label("Model")
+                        .single_line()
+                        .on_edit(|s: &mut AppState| &mut s.settings_model)
+                        .caret(p.accent, p.wash)
+                        .color(p.ink)
+                        .w_full()
+                        .h(36.0)
+                        .padding(8.0)
+                        .radius(6.0)
+                        .fill(p.wash),
+                )
+                .child(small(
+                    p,
+                    "Server URL  ·  leave blank to use the existing service",
+                ))
+                .child(
+                    text_input(&s.settings_server, type_::BODY)
+                        .key("settings-server")
+                        .label("Server URL")
+                        .single_line()
+                        .on_edit(|s: &mut AppState| &mut s.settings_server)
+                        .caret(p.accent, p.wash)
+                        .color(p.ink)
+                        .w_full()
+                        .h(36.0)
+                        .padding(8.0)
+                        .radius(6.0)
+                        .fill(p.wash),
+                )
+                .child(small(p, &s.model_message))
+                .child(
+                    row()
+                        .gap(4.0)
+                        .child(button(p, "Default", false).on_press(|s: &mut AppState| {
+                            s.settings_model = rune::TextEdit::new("")
+                        }))
+                        .child(
+                            button(p, "Refresh", false)
+                                .on_press(|s: &mut AppState| s.refresh_models()),
+                        )
+                        .child(button(p, "−10", false).on_press(|s: &mut AppState| {
+                            s.model_index = s.model_index.saturating_sub(10)
+                        }))
+                        .child(button(p, "‹", false).on_press(|s: &mut AppState| {
+                            s.model_index = s.model_index.saturating_sub(1)
+                        }))
+                        .child(button(p, "›", false).on_press(|s: &mut AppState| {
+                            if s.model_index + 1 < s.models.len() {
+                                s.model_index += 1;
+                            }
+                        }))
+                        .child(button(p, "+10", false).on_press(|s: &mut AppState| {
+                            if !s.models.is_empty() {
+                                s.model_index = (s.model_index + 10).min(s.models.len() - 1);
+                            }
+                        })),
+                )
+                .child(small(
+                    p,
+                    s.models
+                        .get(s.model_index)
+                        .map(|m| {
+                            format!(
+                                "{} / {} · {} · {}",
+                                s.model_index + 1,
+                                s.models.len(),
+                                m.name,
+                                m.id
+                            )
+                        })
+                        .unwrap_or_else(|| "No tool-capable models loaded".into()),
+                ))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(
+                            button(p, "Select model", false)
+                                .on_press(|s: &mut AppState| s.choose_model()),
+                        )
+                        .child(
+                            button(p, "Next variant", false)
+                                .on_press(|s: &mut AppState| s.next_variant()),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(
+                            button(p, "Cancel", false)
+                                .on_press(|s: &mut AppState| s.modal = Modal::None),
+                        )
+                        .child(
+                            button(p, "Save settings", true)
+                                .key("settings-save")
+                                .on_press(|s: &mut AppState| s.apply_settings()),
+                        ),
+                )
+        }
         Modal::Help => body
             .child(small(p, "SHORTCUTS"))
             .child(title(p, "Draw without breaking flow"))

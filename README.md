@@ -55,16 +55,73 @@ This mode treats the stylus as a pointer: pressure, tilt, and eraser support are
 
 ## AI and privacy
 
-OpenDraw uses the already-running OpenCode V2 service and defaults to **OpenCode Go / DeepSeek V4.1 Flash** (`opencode-go/deepseek-v4.1-flash`). Use the gear button to configure another model or server; leave the server blank for the existing local service. A model must support tools and image input. Port `7331` is used for the local MCP server; change `mcp_port` in `~/.config/opendraw/settings.json` and restart the app if it is occupied.
+OpenDraw connects to the existing shared OpenCode V2 service through the `opencode` CLI; it does not start a dedicated OpenCode daemon or need model-provider credentials. Leave the server blank for the local service. The gear button discovers enabled tool-capable chat models; choose **Default** to use the server default, select a discovered model, or enter `provider/model#variant`. Existing explicit model settings are preserved. Use Refresh after changing the server. OpenDraw does not substitute a different model: if the server default lacks tools, select a tool-capable model in Settings. Text-only tool models are supported; vision models additionally receive the frozen canvas PNG. A configured server must be able to reach the private per-window MCP listener and the preview file on the same host. Port `7331` is used by that listener; change `mcp_port` in `~/.config/opendraw/settings.json` and restart the app if occupied.
 
-A prompt creates a fresh root OpenCode session with only the three OpenDraw canvas tools allowed. The app renders a real Rune canvas PNG, supplies it and the scene to the model, shows a spinner rather than a chat, and commits one validated patch when the session succeeds. It archives the session after submission and again at completion. Archiving hides it from active session lists but retains it in OpenCode. Your prompt and relevant canvas content are sent to the configured model provider when AI is used; local drawing and saving work without AI.
+Each prompt creates a fresh root OpenCode session with only the three OpenDraw canvas tools allowed. The app supplies the frozen scene, shows a provisional patch and commits it as one undoable change only when the session succeeds and its revision is still current. The app archives the session **after prompt admission** (which can unarchive a session), and again on success, failure, or cancellation. Archiving hides it from active session lists but retains it in OpenCode. App-owned pending IDs are kept for crash recovery. OpenDraw polls short authenticated OpenCode CLI requests for progress, supports cancel, and interrupts after 15 minutes instead of relying on a single long CLI wait. The prompt and relevant canvas content are sent to the configured model provider when AI is used; local drawing and saving work without AI.
 
-OpenDraw invokes the OpenCode CLI with the prompt in a command-line argument, which other local users may be able to inspect on a shared machine. Starting a canvas gesture cancels an active AI request to keep that gesture and the AI patch from colliding.
+OpenDraw invokes the OpenCode CLI with request data in command-line arguments, which other local users may be able to inspect on a shared machine. Starting a canvas gesture cancels an active AI request to keep that gesture and the AI patch from colliding.
+
+## Headless service and MCP
+
+A separate local service handles independent drawings while the editor is closed or open. It never mutates the editor's live document. Its MCP tool accepts a structured plan **from the current chat's model** and makes no additional model call. HTTP also accepts a prompt-only job, which uses the OpenDraw OpenCode settings, isolated session and archive lifecycle described above. A tool-capable configured model is required for prompt jobs. OpenDraw never archives the user's ordinary chat session.
+
+The service needs a Rune-compatible headless GPU/graphics stack. MP4 additionally needs `ffmpeg` with `libx264` on PATH. It binds **only** `127.0.0.1`; every route requires a bearer token. Create a long random token readable only by the user, and keep it outside version control:
+
+```bash
+mkdir -p "$HOME/.config/opendraw"
+(umask 077; set -C; openssl rand -hex 32 > "$HOME/.config/opendraw/service-token")
+./target/debug/opendraw --serve --port 7332 \
+  --token-file "$HOME/.config/opendraw/service-token"
+```
+
+This runs in the foreground; manage it with your preferred user service manager. `--port` defaults to `7332`; `--data-dir` overrides the default `$XDG_DATA_HOME/opendraw/jobs` (or `~/.local/share/opendraw/jobs`). Files and job directories are private to the user. Run only one service per port and data directory. Jobs persist until manually removed; this service does not delete them. On restart, jobs whose original service process is no longer running are marked interrupted. The service accepts at most four concurrent jobs. Do not expose it through a network proxy or share the token. It rejects browser Origin requests.
+
+To connect the service to OpenCode, merge this fragment into the desired OpenCode V2 configuration (replace `/home/YOU` with the actual absolute home path):
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": { "servers": { "opendraw-headless": {
+    "type": "remote",
+    "url": "http://127.0.0.1:7332/mcp",
+    "oauth": false,
+    "codemode": false,
+    "protocol": "legacy",
+    "headers": { "Authorization": "Bearer {file:/home/YOU/.config/opendraw/service-token}" }
+  } } }
+}
+```
+
+Then check `opencode mcp list`. An example chat request: “Use OpenDraw to create an editable three-box checkout diagram, and make a short drawing replay video. Return the document and preview.” The current model calls `opendraw-headless_create_drawing` with a structured plan, then `opendraw-headless_get_drawing` until it completes. `include_preview: true` returns a PNG image in the MCP result when it is at most 2 MB. The result also contains authenticated relative artifact URLs and absolute local paths. The returned document can be opened in OpenDraw.
+
+### HTTP job example
+
+```bash
+TOKEN="$(cat "$HOME/.config/opendraw/service-token")"
+curl -sS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  http://127.0.0.1:7332/v1/jobs -d '{
+    "plan": {"title":"Checkout", "elements":[
+      {"id":"browser","kind":"rect","x":100,"y":160,"w":220,"h":90,"label":"Browser"},
+      {"id":"stroke","kind":"freehand","x":360,"y":205,"w":200,"h":30,
+       "points":[[0,0],[70,8],[140,4],[200,30]],
+       "style":{"stroke":"#5541bf","fill":"transparent","stroke_width":3}}
+    ]},
+    "video":{"duration_seconds":8,"show_tip":true}
+  }'
+# Read the returned id, then:
+curl -sS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7332/v1/jobs/JOB_ID
+# Use the returned document, png, or mp4 URL with the same Authorization header.
+```
+
+Alternatively send `{"prompt":"Draw a checkout flow"}` in place of `plan`; this makes a separate OpenCode request and can incur model usage. Send exactly one of `plan` or `prompt`. The MCP interface intentionally accepts plans only. A plan uses a 1200×800 canvas and an ordered array of editable elements. Each element needs `id`, `kind`, `x`, `y`, `w`, `h`; paths (`freehand`, `line`, `arrow`) need at least two `points` relative to `x,y`. Optional `label`, `style` and connector `bindings` use the same fields as the saved document. Coordinates outside the viewport are not automatically fitted. The MCP tool's schema includes the complete allowed kinds and fields.
+
+`POST /v1/jobs` returns HTTP 202 and an ID. `GET /v1/jobs/{id}` reports `queued`, `running`, `succeeded` or `failed`, stage, error, and any ready artifact paths. `GET /v1/jobs/{id}/files/{name}` serves only the listed document, PNG and optional MP4. Rendering is asynchronous; an MP4 may take much longer than the initial preview. Freehand paths replay in input order with length-based changing speed, pauses and pen lifts; the optional tip moves between paths. Clean shapes reveal as outlines then their final filled/labelled editable shapes. The final frame is the same scene as the PNG, not a reconstruction from a flattened image.
 
 ## Tests and headless rendering
 
 ```bash
 cargo test --locked
+cargo build --locked && python3 tests/headless_service.py  # opt-in: GPU and ffmpeg
 ./target/debug/opendraw --smoke-ai   # opt-in: calls the real configured model
 ./target/debug/opendraw --headless-document /absolute/path/to/drawing.rune-canvas.json \
   --snap /tmp/opendraw.png --theme light --size 1200x800 --scale 1 --frames 1
@@ -77,7 +134,7 @@ The test suite covers the scene patch boundary, one-step undo, connector detachm
 - This is an early development build, not a packaged desktop release. Linux is the tested platform.
 - UI primitives are editable labelled shapes rather than a full component library. Sketch roughness is saved in the format but is not yet rendered; there is no Excalidraw import.
 - PNG export captures the current viewport at a fixed size, rather than automatically fitting the drawing.
-- The headless PNG and AI-preview renderer currently use Rune's default appearance, which may differ from the window's current light/dark theme.
+- The headless PNG and AI-preview renderer currently use Rune's default appearance, which may differ from the window's current light/dark theme. Replay uses simple geometric outlines and is not handwriting synthesis.
 - Arrow creation currently uses a drag; a click-click connector workflow and space-drag panning remain future work.
 - External-change detection is best effort rather than multi-writer synchronization. Autosave replaces a symlink rather than following it; open the real file directly. If both saving and close-time recovery fail, the current Rune close hook cannot keep the window open; the failure is written to standard error.
 - Local editing, autosave, native pointer interaction, and a live AI generation flow have been exercised; the complete planned acceptance matrix in [DESIGN.md](DESIGN.md) is not yet finished.

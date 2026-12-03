@@ -4,12 +4,21 @@ mod app;
 mod linux_backend;
 mod mcp;
 mod persistence;
+mod replay;
 mod scene;
+mod service;
 mod view;
 
 use rune::AppSpec;
 
 fn main() {
+    if std::env::args().any(|a| a == "--serve") {
+        if let Err(e) = service::run() {
+            eprintln!("OpenDraw service: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().any(|a| a == "--smoke-ai") {
         if let Err(e) = ai::smoke() {
             eprintln!("OpenDraw live AI check: {e}");

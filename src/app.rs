@@ -68,6 +68,10 @@ pub struct AppState {
     draft_text: Option<Element>,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
+    pub models: Vec<ai::Model>,
+    pub default_model: Option<ai::Model>,
+    pub model_index: usize,
+    pub model_message: String,
     pub settings: Settings,
     pub cleanup: bool,
     pub cursor: Option<[f32; 2]>,
@@ -78,6 +82,7 @@ pub struct AppState {
     pub file: Option<PathBuf>,
     pub snapshot_only: bool,
     pub canvas_only: bool,
+    replay: Option<(Document, f64, bool)>,
     pub client: Option<Client>,
     pub active_session: Option<String>,
     pub preview: Option<Document>,
@@ -150,6 +155,19 @@ impl AppState {
             .or_else(|| arg_value("--file"))
             .map(PathBuf::from);
         let (document, opened, error) = startup_document(path);
+        let replay = if std::env::args().any(|a| a == "--replay") {
+            let duration = arg_value("--replay-duration")
+                .and_then(|v| v.parse::<f64>().ok())
+                .unwrap_or(8.0)
+                .clamp(2.0, 60.0);
+            Some((
+                document.clone(),
+                duration,
+                std::env::args().any(|a| a == "--replay-tip"),
+            ))
+        } else {
+            None
+        };
         let waker = std::sync::Arc::new(std::sync::Mutex::new(None));
         let persistence = opened.as_ref().and_then(|(path, bytes)| {
             (!snapshot_only)
@@ -184,6 +202,10 @@ impl AppState {
             draft_text: None,
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
+            models: Vec::new(),
+            default_model: None,
+            model_index: 0,
+            model_message: String::new(),
             settings,
             cleanup: false,
             cursor: None,
@@ -194,6 +216,7 @@ impl AppState {
             file,
             snapshot_only,
             canvas_only,
+            replay,
             client,
             active_session: None,
             preview: None,
@@ -399,13 +422,13 @@ impl AppState {
             return;
         }
         let model = self.settings_model.text.trim().to_owned();
-        if !model.contains('/') || model.ends_with('/') {
-            self.error = Some("Model must be provider/model".into());
-            return;
-        }
         let mut next = self.settings.clone();
         next.model = model;
         next.server = self.settings_server.text.trim().to_owned();
+        if let Err(e) = next.model_ref() {
+            self.error = Some(e);
+            return;
+        }
         match next.save() {
             Ok(()) => {
                 self.settings = next.clone();
@@ -427,11 +450,100 @@ impl AppState {
         }
     }
 
+    pub fn open_settings(&mut self) {
+        if self.modal != Modal::None {
+            return;
+        }
+        self.settings_model = TextEdit::new(self.settings.model.clone());
+        self.settings_server = TextEdit::new(self.settings.server.clone());
+        self.modal = Modal::Settings;
+        self.refresh_models();
+    }
+
+    pub fn refresh_models(&mut self) {
+        let mut settings = self.settings.clone();
+        settings.server = self.settings_server.text.trim().to_owned();
+        self.model_message = "Loading models…".into();
+        self.models.clear();
+        self.default_model = None;
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        let location = self.client.as_ref().map(Client::location);
+        std::thread::spawn(move || {
+            let result = ai::discover(&settings, location.as_deref());
+            let _ = tx.send(Event::Models {
+                server: settings.server,
+                result,
+            });
+            ai::wake(&waker);
+        });
+    }
+
+    pub fn choose_model(&mut self) {
+        if let Some(model) = self.models.get(self.model_index) {
+            self.settings_model = TextEdit::new(model.id.clone());
+        }
+    }
+
+    pub fn next_variant(&mut self) {
+        let base = self.settings_model.text.split('#').next().unwrap_or("");
+        if let Some(model) = self.models.iter().find(|m| m.id == base) {
+            let current = self.settings_model.text.split_once('#').map(|x| x.1);
+            let next = match current.and_then(|v| model.variants.iter().position(|x| x == v)) {
+                Some(i) if i + 1 < model.variants.len() => Some(model.variants[i + 1].as_str()),
+                Some(_) => None,
+                None => model.variants.first().map(String::as_str),
+            };
+            self.settings_model = TextEdit::new(
+                next.map_or_else(|| model.id.clone(), |v| format!("{}#{v}", model.id)),
+            );
+        }
+    }
+
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
         while let Ok(event) = self.rx.try_recv() {
             changed = true;
             match event {
+                Event::Models { server, result }
+                    if self.modal == Modal::Settings
+                        && server == self.settings_server.text.trim() =>
+                {
+                    match result {
+                        Ok((default, models)) => {
+                            self.model_index = models
+                                .iter()
+                                .position(|m| {
+                                    self.settings_model.text.split('#').next()
+                                        == Some(m.id.as_str())
+                                })
+                                .unwrap_or(0);
+                            self.model_message = if default.tools {
+                                format!(
+                                    "Default: {} ({})",
+                                    default.id,
+                                    if default.vision {
+                                        "vision"
+                                    } else {
+                                        "text only"
+                                    }
+                                )
+                            } else {
+                                format!(
+                                    "Default {} has no tools; select a model below.",
+                                    default.id
+                                )
+                            };
+                            self.default_model = Some(default);
+                            self.models = models;
+                        }
+                        Err(e) => self.model_message = format!("Models unavailable: {e}"),
+                    }
+                }
+                Event::Progress {
+                    session_id,
+                    message,
+                } if self.active_session.as_deref() == Some(&session_id) => self.status = message,
                 Event::Preview { session_id, patch }
                     if self.active_session.as_deref() == Some(&session_id) =>
                 {
@@ -1290,7 +1402,12 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-pub fn poll(s: &mut AppState, _: f64, tx: &mut Tx) -> bool {
+pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+    if let Some((document, duration, tip)) = &s.replay {
+        s.store.document =
+            crate::replay::frame(document, (clock / duration).clamp(0.0, 1.0) as f32, *tip);
+        return true;
+    }
     s.poll(tx)
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
@@ -1341,6 +1458,10 @@ mod tests {
             draft_text: None,
             settings_model: TextEdit::new(""),
             settings_server: TextEdit::new(""),
+            models: Vec::new(),
+            default_model: None,
+            model_index: 0,
+            model_message: String::new(),
             settings: Settings::default(),
             cleanup: false,
             cursor: None,
@@ -1351,6 +1472,7 @@ mod tests {
             file: None,
             snapshot_only: true,
             canvas_only: false,
+            replay: None,
             client: None,
             active_session: None,
             preview: None,

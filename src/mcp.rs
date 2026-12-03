@@ -129,7 +129,7 @@ async fn handle(State(state): State<ServerState>, headers: HeaderMap, body: Byte
     Json(response).into_response()
 }
 
-fn constant_time_equal(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_equal(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
