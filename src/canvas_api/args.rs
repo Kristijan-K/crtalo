@@ -103,7 +103,13 @@ pub fn closest<'a>(name: &str, known: impl IntoIterator<Item = &'a str>) -> Opti
     let wanted = name.to_lowercase().replace(['-', ' '], "_");
     known
         .into_iter()
-        .map(|k| (strsim::jaro_winkler(&wanted, k), strsim::damerau_levenshtein(&wanted, k), k))
+        .map(|k| {
+            (
+                strsim::jaro_winkler(&wanted, k),
+                strsim::damerau_levenshtein(&wanted, k),
+                k,
+            )
+        })
         .filter(|(similar, edits, k)| *similar >= 0.82 || *edits <= 1 + k.len() / 5)
         .max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, _, k)| k)
@@ -125,7 +131,10 @@ pub fn number(value: &Value) -> Option<f32> {
         Value::Number(n) => n.as_f64()?,
         Value::String(text) => {
             let text = text.trim();
-            let text = text.strip_suffix("px").or(text.strip_suffix("deg")).unwrap_or(text);
+            let text = text
+                .strip_suffix("px")
+                .or(text.strip_suffix("deg"))
+                .unwrap_or(text);
             text.trim().parse::<f64>().ok()?
         }
         _ => return None,
@@ -162,7 +171,10 @@ pub fn points(value: &Value, path: &str, problems: &mut Problems) -> Vec<[f32; 2
                 .split(|c: char| c == ',' || c.is_whitespace())
                 .filter(|p| !p.is_empty())
                 .collect();
-            numbers.into_iter().map(|n| Value::String(n.into())).collect()
+            numbers
+                .into_iter()
+                .map(|n| Value::String(n.into()))
+                .collect()
         }
         _ => {
             problems.add(path, "expected a list of [x,y] points");
@@ -183,7 +195,7 @@ pub fn points(value: &Value, path: &str, problems: &mut Problems) -> Vec<[f32; 2
             problems.add(at(path, i), format!("must be within ±{MAX_COORDINATE}"));
             return Vec::new();
         }
-        return flat.chunks_exact(2).map(|p| [p[0], p[1]]).collect();
+        return flat.as_chunks::<2>().0.to_vec();
     }
     let mut out = Vec::with_capacity(list.len());
     let mut bad = 0;
@@ -316,7 +328,10 @@ impl<'a> Object<'a> {
                 None
             }
             None => {
-                problems.add(self.path(name), format!("expected a number, got {}", quote(value)));
+                problems.add(
+                    self.path(name),
+                    format!("expected a number, got {}", quote(value)),
+                );
                 None
             }
         }
@@ -330,9 +345,11 @@ impl<'a> Object<'a> {
     ) -> Option<u64> {
         let value = self.get(name)?;
         let n = match value {
-            Value::Number(n) => n
-                .as_u64()
-                .or_else(|| n.as_f64().filter(|f| f.fract() == 0.0 && *f >= 0.0).map(|f| f as u64)),
+            Value::Number(n) => n.as_u64().or_else(|| {
+                n.as_f64()
+                    .filter(|f| f.fract() == 0.0 && *f >= 0.0)
+                    .map(|f| f as u64)
+            }),
             Value::String(text) => text.trim().parse().ok(),
             _ => None,
         };
@@ -379,7 +396,10 @@ impl<'a> Object<'a> {
             }
             Value::Number(n) => Some(n.to_string()),
             _ => {
-                problems.add(self.path(name), format!("expected text, got {}", quote(value)));
+                problems.add(
+                    self.path(name),
+                    format!("expected text, got {}", quote(value)),
+                );
                 None
             }
         }
@@ -451,30 +471,57 @@ impl<'a> Object<'a> {
             "brush",
             Brush::NAMES,
             Brush::parse,
-            &[("pen", "ink"), ("crayon", "pencil"), ("paintbrush", "brush"), ("paint", "brush")],
+            &[
+                ("pen", "ink"),
+                ("crayon", "pencil"),
+                ("paintbrush", "brush"),
+                ("paint", "brush"),
+            ],
             problems,
         )
     }
     pub fn hand(&self, problems: &mut Problems) -> Option<Hand> {
-        self.one_of("hand", Hand::NAMES, Hand::parse, &[("sketchy", "sketch"), ("neat", "clean")], problems)
+        self.one_of(
+            "hand",
+            Hand::NAMES,
+            Hand::parse,
+            &[("sketchy", "sketch"), ("neat", "clean")],
+            problems,
+        )
     }
     pub fn fill_style(&self, name: &str, problems: &mut Problems) -> Option<FillStyle> {
         self.one_of(
             name,
             FillStyle::NAMES,
             FillStyle::parse,
-            &[("hachure", "hatch"), ("hatching", "hatch"), ("flat", "solid")],
+            &[
+                ("hachure", "hatch"),
+                ("hatching", "hatch"),
+                ("flat", "solid"),
+            ],
             problems,
         )
     }
     pub fn route(&self, problems: &mut Problems) -> Option<Route> {
-        self.one_of("route", Route::NAMES, Route::parse, &[("orthogonal", "elbow"), ("curve", "curved")], problems)
+        self.one_of(
+            "route",
+            Route::NAMES,
+            Route::parse,
+            &[("orthogonal", "elbow"), ("curve", "curved")],
+            problems,
+        )
     }
     pub fn arrowhead(&self, name: &str, problems: &mut Problems) -> Option<Arrowhead> {
         self.one_of(name, Arrowhead::NAMES, Arrowhead::parse, &[], problems)
     }
     pub fn align(&self, problems: &mut Problems) -> Option<Align> {
-        self.one_of("align", Align::NAMES, Align::parse, &[("centre", "center")], problems)
+        self.one_of(
+            "align",
+            Align::NAMES,
+            Align::parse,
+            &[("centre", "center")],
+            problems,
+        )
     }
 
     /// A colour, normalised to #rrggbb, #rrggbbaa, transparent or auto.
@@ -497,7 +544,10 @@ impl<'a> Object<'a> {
         match point(&value) {
             Some(p) => Some(p),
             None => {
-                problems.add(self.path(name), format!("expected [x,y], got {}", quote(&value)));
+                problems.add(
+                    self.path(name),
+                    format!("expected [x,y], got {}", quote(&value)),
+                );
                 None
             }
         }
@@ -511,20 +561,22 @@ impl<'a> Object<'a> {
         problems: &mut Problems,
     ) -> Option<[f32; 2]> {
         let value = unwrap_text(self.get(name)?);
-        let pair = number(&value).map(|n| [n, n]).or_else(|| match value.as_ref() {
-            Value::Array(list) if list.len() == 1 => number(&list[0]).map(|n| [n, n]),
-            Value::Object(map) if map.contains_key("w") => {
-                Some([number(map.get("w")?)?, number(map.get("h")?)?])
-            }
-            Value::Object(map) if map.contains_key("width") => {
-                Some([number(map.get("width")?)?, number(map.get("height")?)?])
-            }
-            Value::String(text) if text.contains('x') => {
-                let (a, b) = text.split_once('x')?;
-                Some([a.trim().parse().ok()?, b.trim().parse().ok()?])
-            }
-            other => point(other),
-        });
+        let pair = number(&value)
+            .map(|n| [n, n])
+            .or_else(|| match value.as_ref() {
+                Value::Array(list) if list.len() == 1 => number(&list[0]).map(|n| [n, n]),
+                Value::Object(map) if map.contains_key("w") => {
+                    Some([number(map.get("w")?)?, number(map.get("h")?)?])
+                }
+                Value::Object(map) if map.contains_key("width") => {
+                    Some([number(map.get("width")?)?, number(map.get("height")?)?])
+                }
+                Value::String(text) if text.contains('x') => {
+                    let (a, b) = text.split_once('x')?;
+                    Some([a.trim().parse().ok()?, b.trim().parse().ok()?])
+                }
+                other => point(other),
+            });
         match pair {
             Some(p) if p.iter().all(|n| range.contains(n)) => Some(p),
             Some(_) => {
@@ -569,7 +621,10 @@ impl<'a> Object<'a> {
             _ => {
                 problems.add(
                     self.path(name),
-                    format!("expected [x,y,w,h] with a positive size, got {}", quote(&value)),
+                    format!(
+                        "expected [x,y,w,h] with a positive size, got {}",
+                        quote(&value)
+                    ),
                 );
                 None
             }
@@ -633,12 +688,19 @@ pub fn end(value: &Value, path: &str, problems: &mut Problems) -> Option<End> {
         return Some(End::Point(p));
     }
     match value.as_ref() {
-        Value::String(id) if !id.is_empty() && id.len() <= 128 => Some(End::Element(id.clone(), None)),
+        Value::String(id) if !id.is_empty() && id.len() <= 128 => {
+            Some(End::Element(id.clone(), None))
+        }
         Value::Object(_) => {
             let object = Object::read(
                 value.as_ref(),
                 path,
-                &[("id", &["element", "ref"]), ("line", &[]), ("row", &[]), ("at", &["anchor"])],
+                &[
+                    ("id", &["element", "ref"]),
+                    ("line", &[]),
+                    ("row", &[]),
+                    ("at", &["anchor"]),
+                ],
                 problems,
             );
             object.require("id", "the element this end attaches to", problems);
@@ -655,7 +717,10 @@ pub fn end(value: &Value, path: &str, problems: &mut Problems) -> Option<End> {
         other => {
             problems.add(
                 path,
-                format!("expected an element id, [x,y] or {{\"id\",\"line\"}}, got {}", quote(other)),
+                format!(
+                    "expected an element id, [x,y] or {{\"id\",\"line\"}}, got {}",
+                    quote(other)
+                ),
             );
             None
         }
@@ -683,18 +748,30 @@ mod tests {
 
     #[test]
     fn unknown_fields_suggest_the_documented_name() {
-        for (key, expected) in [("colr", "color"), ("strok", "color"), ("widht", "size"), ("point", "points")] {
+        for (key, expected) in [
+            ("colr", "color"),
+            ("strok", "color"),
+            ("widht", "size"),
+            ("point", "points"),
+        ] {
             let mut problems = Problems::default();
             let value = json!({key: 1});
             Object::read(&value, "strokes[2]", KNOWN, &mut problems);
             let text = problems.to_string();
-            assert!(text.contains(&format!("did you mean `{expected}`")), "{key}: {text}");
+            assert!(
+                text.contains(&format!("did you mean `{expected}`")),
+                "{key}: {text}"
+            );
             assert!(text.starts_with(&format!("strokes[2].{key}:")), "{text}");
         }
         let mut problems = Problems::default();
         let value = json!({"zzzzzz": 1});
         Object::read(&value, "", KNOWN, &mut problems);
-        assert!(problems.to_string().contains("known fields: color, size, points"));
+        assert!(
+            problems
+                .to_string()
+                .contains("known fields: color, size, points")
+        );
     }
 
     #[test]
@@ -726,7 +803,13 @@ mod tests {
             assert_eq!(points(&value, "p", &mut problems), expected, "{value}");
             assert!(problems.is_empty(), "{value}: {problems}");
         }
-        for bad in [json!([1, 2, 3]), json!([[1, 2], [3]]), json!(7), json!([[1, 1e9], [0, 0]]), json!([[1, null], [0, 0]])] {
+        for bad in [
+            json!([1, 2, 3]),
+            json!([[1, 2], [3]]),
+            json!(7),
+            json!([[1, 1e9], [0, 0]]),
+            json!([[1, null], [0, 0]]),
+        ] {
             let mut problems = Problems::default();
             points(&bad, "p", &mut problems);
             assert!(!problems.is_empty(), "{bad}");
@@ -747,7 +830,16 @@ mod tests {
 
     #[test]
     fn hostile_values_never_panic() {
-        for value in [json!(null), json!([]), json!({}), json!("{"), json!([[[]]]), json!(1e308), json!("\u{0}"), json!([{"x":{}}])] {
+        for value in [
+            json!(null),
+            json!([]),
+            json!({}),
+            json!("{"),
+            json!([[[]]]),
+            json!(1e308),
+            json!("\u{0}"),
+            json!([{"x":{}}]),
+        ] {
             let mut problems = Problems::default();
             points(&value, "p", &mut problems);
             point(&value);

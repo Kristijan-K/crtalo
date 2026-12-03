@@ -170,8 +170,9 @@ fn run_tool(
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let empty = json!({});
     let arguments = params.get("arguments").unwrap_or(&empty);
-    let (control, serial) =
-        with_run(state, session, None, |r| (r.control.clone(), r.serial.clone()))?;
+    let (control, serial) = with_run(state, session, None, |r| {
+        (r.control.clone(), r.serial.clone())
+    })?;
     let _turn = serial.lock().map_err(|_| "Canvas unavailable")?;
     match control.wait(patience) {
         Gate::Open => {}
@@ -185,6 +186,12 @@ fn run_tool(
     })?;
     let steps = draft.steps;
     let result = canvas_api::call(&mut draft, name, arguments, &mut host);
+    // A person may have taken the pen while rendering or processing this call.
+    match control.wait(patience) {
+        Gate::Open => {}
+        Gate::Paused => return Ok(ToolResult::ok(json!({"wait":PEN_MESSAGE})).to_mcp()),
+        Gate::Stopped => return Err("This OpenDraw request has ended. Stop.".into()),
+    }
     with_run(state, session, Some(&control), |run| {
         if control.stopped() {
             return Err("This OpenDraw request has ended. Stop.".to_owned());
@@ -306,23 +313,33 @@ pub(crate) mod tests {
             &params("ses_own", "revise", json!({"delete":[id.clone()]})),
         );
         let events: Vec<Event> = rx.try_iter().collect();
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, Event::Strokes { removed_ids, .. } if *removed_ids == [id.clone()]))
-        );
+        assert!(events.iter().any(
+            |e| matches!(e, Event::Strokes { removed_ids, .. } if *removed_ids == [id.clone()])
+        ));
         assert!(
             matches!(events.last(), Some(Event::Preview { patch, .. }) if patch.upsert_elements.len() == 1)
         );
         let bad = call_tool(&state, &params("ses_own", "draw", json!({"strokez":[]})));
-        assert!(bad["content"][0]["text"].as_str().unwrap().contains("did you mean"));
+        assert!(
+            bad["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("did you mean")
+        );
         assert!(rx.try_recv().is_err(), "a refused call is silent");
     }
 
     #[test]
     fn a_cancelled_run_accepts_and_announces_nothing() {
         let (state, rx) = state(Document::default(), Mode::Draw);
-        let control = state.active.lock().unwrap().as_ref().unwrap().control.clone();
+        let control = state
+            .active
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .control
+            .clone();
         control.stop();
         assert_eq!(
             call_tool(&state, &params("ses_own", "draw", stroke()))["isError"],
@@ -339,7 +356,14 @@ pub(crate) mod tests {
     #[test]
     fn a_late_call_of_an_earlier_turn_cannot_reach_the_next() {
         let (state, _rx) = state(Document::default(), Mode::Draw);
-        let old = state.active.lock().unwrap().as_ref().unwrap().control.clone();
+        let old = state
+            .active
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .control
+            .clone();
         state.active.lock().unwrap().as_mut().unwrap().control = Arc::default();
         assert!(with_run(&state, "ses_own", Some(&old), |_| ()).is_err());
         assert!(with_run(&state, "ses_own", None, |_| ()).is_ok());
@@ -348,7 +372,14 @@ pub(crate) mod tests {
     #[test]
     fn a_paused_run_tells_the_model_to_wait_and_changes_nothing() {
         let (state, rx) = state(Document::default(), Mode::Draw);
-        let control = state.active.lock().unwrap().as_ref().unwrap().control.clone();
+        let control = state
+            .active
+            .lock()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .control
+            .clone();
         control.pause();
         let request = params("ses_own", "draw", stroke());
         let reply = run_tool(&state, &request, Duration::from_millis(30)).unwrap();

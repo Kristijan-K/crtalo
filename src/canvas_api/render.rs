@@ -112,7 +112,10 @@ impl Scene {
             assets: directory.join(format!("{name}.assets")),
         };
         let document = staged(shot);
-        write_private(&scene.path, &serde_json::to_vec(&document).map_err(|e| e.to_string())?)?;
+        write_private(
+            &scene.path,
+            &serde_json::to_vec(&document).map_err(|e| e.to_string())?,
+        )?;
         let names: Vec<&str> = document
             .elements
             .iter()
@@ -127,7 +130,12 @@ impl Scene {
                 if to.exists() {
                     continue;
                 }
-                if let Some(from) = shot.assets.iter().map(|d| d.join(name)).find(|p| p.is_file()) {
+                if let Some(from) = shot
+                    .assets
+                    .iter()
+                    .map(|d| d.join(name))
+                    .find(|p| p.is_file())
+                {
                     #[cfg(unix)]
                     let copied = std::os::unix::fs::symlink(&from, &to);
                     #[cfg(not(unix))]
@@ -149,7 +157,8 @@ impl Drop for Scene {
 fn arguments(shot: &Shot, scene: &Path) -> Vec<OsString> {
     let f = shot.frame;
     let view = f.world.map(|n| n.to_string()).join(",");
-    let mut args: Vec<OsString> = ["--headless-document".into(), scene.as_os_str().to_owned()].into();
+    let mut args: Vec<OsString> =
+        ["--headless-document".into(), scene.as_os_str().to_owned()].into();
     let mut add = |text: &str| args.push(text.into());
     add("--canvas-only");
     add("--view");
@@ -170,6 +179,10 @@ fn arguments(shot: &Shot, scene: &Path) -> Vec<OsString> {
     if shot.grid {
         add("--grid-overlay");
     }
+    if !shot.only.is_empty() {
+        add("--only");
+        add(&shot.only.join(","));
+    }
     args
 }
 
@@ -178,14 +191,24 @@ fn run(mut command: Command, out: &Path, timeout: Duration) -> Result<(), String
     let result = crate::ai::output_with_timeout(&mut command, timeout)?;
     if !result.status.success() || !out.is_file() {
         let error = String::from_utf8_lossy(&result.stderr);
-        let tail: String = error.chars().skip(error.chars().count().saturating_sub(500)).collect();
+        let tail: String = error
+            .chars()
+            .skip(error.chars().count().saturating_sub(500))
+            .collect();
         return Err(format!("Rendering failed: {}", tail.trim()));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(out, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
 
 fn program() -> Result<Command, String> {
-    Ok(Command::new(std::env::current_exe().map_err(|e| e.to_string())?))
+    Ok(Command::new(
+        std::env::current_exe().map_err(|e| e.to_string())?,
+    ))
 }
 
 /// PNG bytes of a frame.
@@ -199,13 +222,20 @@ pub fn picture(shot: &Shot, directory: &Path) -> Result<Vec<u8>, String> {
         .arg("--snap")
         .arg(&out)
         .args(["--frames", "1"]);
-    let result = run(command, &out, PICTURE_TIMEOUT).and_then(|()| fs::read(&out).map_err(|e| e.to_string()));
+    let result = run(command, &out, PICTURE_TIMEOUT)
+        .and_then(|()| fs::read(&out).map_err(|e| e.to_string()));
     let _ = fs::remove_file(&out);
     result
 }
 
 /// An H.264 replay.
-pub fn video(shot: &Shot, seconds: f64, show_tip: bool, out: &Path, directory: &Path) -> Result<(), String> {
+pub fn video(
+    shot: &Shot,
+    seconds: f64,
+    show_tip: bool,
+    out: &Path,
+    directory: &Path,
+) -> Result<(), String> {
     let _slot = Slot::take(VIDEO_TIMEOUT)?;
     let scene = Scene::write(shot, directory)?;
     let part = scene.path.with_extension("mp4");
@@ -222,13 +252,20 @@ pub fn video(shot: &Shot, seconds: f64, show_tip: bool, out: &Path, directory: &
     if show_tip {
         command.arg("--replay-tip");
     }
-    let result = run(command, &part, VIDEO_TIMEOUT).and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()));
+    let result = run(command, &part, VIDEO_TIMEOUT)
+        .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()));
     let _ = fs::remove_file(&part);
     result
 }
 
 /// A replay as GIF, made from the video.
-pub fn gif(shot: &Shot, seconds: f64, show_tip: bool, out: &Path, directory: &Path) -> Result<(), String> {
+pub fn gif(
+    shot: &Shot,
+    seconds: f64,
+    show_tip: bool,
+    out: &Path,
+    directory: &Path,
+) -> Result<(), String> {
     let name = Uuid::new_v4().simple().to_string();
     let video_path = directory.join(format!("render-{name}.mp4"));
     let part = directory.join(format!("render-{name}.gif"));
@@ -250,14 +287,20 @@ pub fn gif(shot: &Shot, seconds: f64, show_tip: bool, out: &Path, directory: &Pa
 /// The single hook for vector export. Set SVG_EXPORT when the renderer has --export.
 pub fn svg(shot: &Shot, out: &Path, directory: &Path) -> Result<(), String> {
     if !SVG_EXPORT {
-        return Err("SVG export is not available yet in this build. Export png, mp4 or gif.".into());
+        return Err(
+            "SVG export is not available yet in this build. Export png, mp4 or gif.".into(),
+        );
     }
     let _slot = Slot::take(PICTURE_TIMEOUT)?;
     let scene = Scene::write(shot, directory)?;
     let part = scene.path.with_extension("svg");
     let mut command = program()?;
-    command.args(arguments(shot, &scene.path)).arg("--export").arg(&part);
-    let result = run(command, &part, PICTURE_TIMEOUT).and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()));
+    command
+        .args(arguments(shot, &scene.path))
+        .arg("--export")
+        .arg(&part);
+    let result = run(command, &part, PICTURE_TIMEOUT)
+        .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()));
     let _ = fs::remove_file(&part);
     result
 }
@@ -302,7 +345,10 @@ fn read_limited(path: &Path) -> Result<Vec<u8>, String> {
         .read_to_end(&mut bytes)
         .map_err(|e| format!("Cannot read the image: {e}"))?;
     if bytes.len() > look::MAX_SOURCE_BYTES {
-        return Err(format!("The image is larger than {} MB", look::MAX_SOURCE_BYTES / 1_000_000));
+        return Err(format!(
+            "The image is larger than {} MB",
+            look::MAX_SOURCE_BYTES / 1_000_000
+        ));
     }
     Ok(bytes)
 }
@@ -313,12 +359,16 @@ pub fn read_image_file(path: &Path) -> Result<Vec<u8>, String> {
     if !path.is_absolute() {
         return Err("The image path must be absolute".into());
     }
-    let metadata = fs::metadata(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let metadata =
+        fs::metadata(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
     if !metadata.is_file() {
         return Err(format!("{} is not a regular file", path.display()));
     }
     if metadata.len() > look::MAX_SOURCE_BYTES as u64 {
-        return Err(format!("The image is larger than {} MB", look::MAX_SOURCE_BYTES / 1_000_000));
+        return Err(format!(
+            "The image is larger than {} MB",
+            look::MAX_SOURCE_BYTES / 1_000_000
+        ));
     }
     let bytes = read_limited(path)?;
     look::decode(&bytes).map(|_| bytes)
@@ -353,7 +403,8 @@ pub fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
 pub fn replace_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("Missing directory")?;
     let temp = parent.join(format!(".{}.tmp", Uuid::new_v4().simple()));
-    let result = write_private(&temp, bytes).and_then(|()| fs::rename(&temp, path).map_err(|e| e.to_string()));
+    let result = write_private(&temp, bytes)
+        .and_then(|()| fs::rename(&temp, path).map_err(|e| e.to_string()));
     let _ = fs::remove_file(&temp);
     result
 }
@@ -388,7 +439,7 @@ impl Host for LocalHost {
     fn look(&mut self, request: &LookRequest) -> Result<Vec<u8>, String> {
         let mut assets = request.assets.to_vec();
         assets.push(self.assets.clone());
-        picture(
+        let png = picture(
             &Shot {
                 document: request.document,
                 assets: &assets,
@@ -400,7 +451,13 @@ impl Host for LocalHost {
                 only: &request.only,
             },
             &self.directory,
-        )
+        )?;
+        // Remove this adapter once the renderer natively implements --grid-overlay.
+        if request.grid {
+            super::grid::overlay(&png, request.frame, request.dark)
+        } else {
+            Ok(png)
+        }
     }
     fn read_image(&mut self, source: &ImageSource) -> Result<Vec<u8>, String> {
         match source {
@@ -431,7 +488,16 @@ mod tests {
     use crate::scene::{Bindings, Element};
 
     fn shot(document: &Document, frame: Frame) -> Shot<'_> {
-        Shot { document, assets: &[], frame, dark: false, paper: Some("#fbf8f1"), plain: true, grid: true, only: &[] }
+        Shot {
+            document,
+            assets: &[],
+            frame,
+            dark: false,
+            paper: Some("#fbf8f1"),
+            plain: true,
+            grid: true,
+            only: &[],
+        }
     }
 
     #[test]
@@ -458,7 +524,11 @@ mod tests {
         let mut arrow = Element::new("arrow", 0.0, 0.0);
         arrow.id = "ab".into();
         arrow.points = vec![[0.0, 0.0], [1.0, 1.0]];
-        arrow.bindings = Some(Bindings { start_id: Some("a".into()), end_id: Some("b".into()), ..Bindings::default() });
+        arrow.bindings = Some(Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("b".into()),
+            ..Bindings::default()
+        });
         document.elements.push(arrow);
         let f = look::frame([300.0, 200.0, 300.0, 200.0], Some(2.0), 1000);
         let only = vec!["ab".to_owned()];
@@ -467,9 +537,16 @@ mod tests {
         let out = staged(&s);
         out.validate().unwrap();
         let v = &out.viewport;
-        assert_eq!([(0.0 - v.pan_x) / v.zoom, (0.0 - v.pan_y) / v.zoom], [f.world[0], f.world[1]]);
+        assert_eq!(
+            [(0.0 - v.pan_x) / v.zoom, (0.0 - v.pan_y) / v.zoom],
+            [f.world[0], f.world[1]]
+        );
         assert_eq!(out.elements.len(), 1);
-        assert_eq!(out.elements[0].points, [[0.0, 0.0], [240.0, 0.0]], "bound ends stay where they were drawn");
+        assert_eq!(
+            out.elements[0].points,
+            [[0.0, 0.0], [240.0, 0.0]],
+            "bound ends stay where they were drawn"
+        );
         assert_eq!(document.elements.len(), 3);
     }
 
@@ -483,11 +560,20 @@ mod tests {
         assert_eq!(read_image_file(&file).unwrap(), png);
         let secret = dir.join("secret.png");
         fs::write(&secret, "password=1").unwrap();
-        for bad in [secret.as_path(), dir.as_path(), Path::new("/dev/zero"), Path::new("relative.png"), Path::new("/nope.png")] {
+        for bad in [
+            secret.as_path(),
+            dir.as_path(),
+            Path::new("/dev/zero"),
+            Path::new("relative.png"),
+            Path::new("/nope.png"),
+        ] {
             assert!(read_image_file(bad).is_err(), "{}", bad.display());
         }
         let name = store_asset(&dir.join("a.assets"), &png, "png").unwrap();
-        assert_eq!(store_asset(&dir.join("a.assets"), &png, "png").unwrap(), name);
+        assert_eq!(
+            store_asset(&dir.join("a.assets"), &png, "png").unwrap(),
+            name
+        );
         assert_eq!(read_asset(&[dir.join("a.assets")], &name).unwrap(), png);
         assert!(read_asset(std::slice::from_ref(&dir), "../ok.png").is_err());
         assert!(store_asset(&dir, &png, "svgz/../x").is_err());

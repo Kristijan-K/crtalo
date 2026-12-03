@@ -7,6 +7,7 @@ pub mod control;
 mod draft;
 mod draw;
 pub mod geometry;
+mod grid;
 pub mod legacy;
 pub mod live;
 pub mod look;
@@ -78,12 +79,40 @@ impl Mode {
             .map(str::to_owned)
             .collect();
         let any = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
-        if any(&["annotate", "annotation", "annotations", "callout", "callouts"]) {
+        if any(&[
+            "annotate",
+            "annotation",
+            "annotations",
+            "callout",
+            "callouts",
+        ]) {
             Mode::Annotate
         } else if any(&[
-            "diagram", "flowchart", "flow", "chart", "architecture", "wireframe", "mockup", "boxes",
-            "box", "schema", "erd", "sequence", "timeline", "mindmap", "graph", "pipeline", "org",
-            "ui", "dashboard", "modal", "login", "table", "kanban", "swimlane", "uml",
+            "diagram",
+            "flowchart",
+            "flow",
+            "chart",
+            "architecture",
+            "wireframe",
+            "mockup",
+            "boxes",
+            "box",
+            "schema",
+            "erd",
+            "sequence",
+            "timeline",
+            "mindmap",
+            "graph",
+            "pipeline",
+            "org",
+            "ui",
+            "dashboard",
+            "modal",
+            "login",
+            "table",
+            "kanban",
+            "swimlane",
+            "uml",
         ]) {
             Mode::Diagram
         } else {
@@ -102,17 +131,47 @@ impl Mode {
     pub fn allowed(self) -> &'static [&'static str] {
         match self {
             Mode::Draw => &[
-                "get_state", "draw", "fill", "letter", "look", "revise", "shapes", "place", "finish",
+                "get_state",
+                "draw",
+                "fill",
+                "letter",
+                "look",
+                "revise",
+                "shapes",
+                "place",
+                "finish",
             ],
             Mode::Annotate => &[
-                "get_state", "draw", "fill", "letter", "look", "revise", "shapes", "finish",
+                "get_state",
+                "draw",
+                "fill",
+                "letter",
+                "look",
+                "revise",
+                "shapes",
+                "finish",
             ],
             Mode::Diagram => &[
-                "get_state", "shapes", "letter", "look", "revise", "place", "layout_align", "draw",
-                "fill", "finish",
+                "get_state",
+                "shapes",
+                "letter",
+                "look",
+                "revise",
+                "place",
+                "layout_align",
+                "draw",
+                "fill",
+                "finish",
             ],
             Mode::Tidy => &[
-                "get_state", "revise", "layout_align", "shapes", "draw", "fill", "letter", "look",
+                "get_state",
+                "revise",
+                "layout_align",
+                "shapes",
+                "draw",
+                "fill",
+                "letter",
+                "look",
                 "finish",
             ],
         }
@@ -121,7 +180,8 @@ impl Mode {
     /// What a run in this mode may touch. `owned` are elements an earlier turn of the same
     /// session added, which a follow-up may change.
     pub fn scope(self, selection: &[String], owned: &[String]) -> Scope {
-        let only = |ids: &[&[String]]| Edit::Only(ids.iter().flat_map(|l| l.iter().cloned()).collect());
+        let only =
+            |ids: &[&[String]]| Edit::Only(ids.iter().flat_map(|l| l.iter().cloned()).collect());
         match self {
             Mode::Draw | Mode::Diagram => Scope {
                 add: true,
@@ -256,7 +316,10 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
     if !legacy
         && let Some(map) = arguments.as_object_mut()
         && let Some(expected) = map.remove("revision").filter(|v| !v.is_null())
-        && args::number(&expected).map(|n| n as u64) != Some(draft.revision)
+        && expected
+            .as_u64()
+            .or_else(|| expected.as_str().and_then(|s| s.parse::<u64>().ok()))
+            != Some(draft.revision)
     {
         return ToolResult::error(format!(
             "The drawing is at revision {}, not {expected}: it changed since you last saw it. Look again, then repeat the call with the new revision.",
@@ -266,7 +329,9 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
     if draft.finished.is_some() && !matches!(name, "get_state" | "look" | "canvas_get_state") {
         // A repeated patch is answered with its receipt, so a retry stays harmless.
         if !(name == "canvas_apply_patch" && draft.receipt.is_some()) {
-            return ToolResult::error("This drawing was already finished. Do not call more tools; end your turn.");
+            return ToolResult::error(
+                "This drawing was already finished. Do not call more tools; end your turn.",
+            );
         }
     }
     if draft.profile == Profile::Editor && !legacy && !draft.mode.allowed().contains(&name) {

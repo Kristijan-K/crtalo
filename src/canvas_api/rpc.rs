@@ -10,11 +10,6 @@ pub struct Server {
     pub profile: Profile,
 }
 
-/// Whether a request runs a tool, which may take a while and must not block other requests.
-pub fn is_tool_call(request: &Value) -> bool {
-    request.get("method").and_then(Value::as_str) == Some("tools/call")
-}
-
 /// The response to a request, or None for a notification.
 pub fn respond(
     server: &Server,
@@ -73,7 +68,9 @@ pub fn respond(
     };
     Some(match result {
         Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
-        Err((code, message)) => json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}}),
+        Err((code, message)) => {
+            json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
+        }
     })
 }
 
@@ -82,17 +79,38 @@ mod tests {
     use super::*;
 
     fn ask(profile: Profile, method: &str, params: Value) -> Value {
-        let server = Server { name: "test", profile };
-        respond(&server, &json!({"jsonrpc":"2.0","id":7,"method":method,"params":params}), |p| json!({"called":p["name"]})).unwrap()
+        let server = Server {
+            name: "test",
+            profile,
+        };
+        respond(
+            &server,
+            &json!({"jsonrpc":"2.0","id":7,"method":method,"params":params}),
+            |p| json!({"called":p["name"]}),
+        )
+        .unwrap()
     }
 
     #[test]
     fn initialize_negotiates_and_describes_the_server() {
-        let reply = ask(Profile::Headless, "initialize", json!({"protocolVersion":"2025-03-26"}));
+        let reply = ask(
+            Profile::Headless,
+            "initialize",
+            json!({"protocolVersion":"2025-03-26"}),
+        );
         assert_eq!(reply["result"]["protocolVersion"], "2025-03-26");
         assert!(reply["result"]["capabilities"]["prompts"].is_object());
-        assert!(reply["result"]["instructions"].as_str().unwrap().contains("look"));
-        let reply = ask(Profile::Editor, "initialize", json!({"protocolVersion":"1999-01-01"}));
+        assert!(
+            reply["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("look")
+        );
+        let reply = ask(
+            Profile::Editor,
+            "initialize",
+            json!({"protocolVersion":"1999-01-01"}),
+        );
         assert_eq!(reply["result"]["protocolVersion"], VERSIONS[1]);
         assert!(reply["result"]["capabilities"].get("prompts").is_none());
     }
@@ -100,11 +118,42 @@ mod tests {
     #[test]
     fn guide_prompts_and_errors() {
         let reply = ask(Profile::Headless, "resources/read", json!({"uri":GUIDE}));
-        assert!(reply["result"]["contents"][0]["text"].as_str().unwrap().contains("far things before near things"));
-        assert_eq!(ask(Profile::Headless, "resources/read", json!({"uri":"file:///etc/passwd"}))["error"]["code"], -32002);
-        assert_eq!(ask(Profile::Headless, "prompts/get", json!({"name":"diagram"}))["error"]["code"], -32602);
-        assert_eq!(ask(Profile::Editor, "prompts/list", json!({}))["error"]["code"], -32601);
-        assert_eq!(ask(Profile::Headless, "tools/call", json!({"name":"x"}))["result"]["called"], "x");
-        assert!(respond(&Server { name: "t", profile: Profile::Editor }, &json!({"method":"notifications/initialized"}), |_| json!({})).is_none());
+        assert!(
+            reply["result"]["contents"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("far things before near things")
+        );
+        assert_eq!(
+            ask(
+                Profile::Headless,
+                "resources/read",
+                json!({"uri":"file:///etc/passwd"})
+            )["error"]["code"],
+            -32002
+        );
+        assert_eq!(
+            ask(Profile::Headless, "prompts/get", json!({"name":"diagram"}))["error"]["code"],
+            -32602
+        );
+        assert_eq!(
+            ask(Profile::Editor, "prompts/list", json!({}))["error"]["code"],
+            -32601
+        );
+        assert_eq!(
+            ask(Profile::Headless, "tools/call", json!({"name":"x"}))["result"]["called"],
+            "x"
+        );
+        assert!(
+            respond(
+                &Server {
+                    name: "t",
+                    profile: Profile::Editor
+                },
+                &json!({"method":"notifications/initialized"}),
+                |_| json!({})
+            )
+            .is_none()
+        );
     }
 }

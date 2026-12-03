@@ -10,8 +10,27 @@ const MAX_STROKES: usize = 200;
 
 pub(super) const LOOK: &[Field] = &[
     ("brush", &["tool", "pen"]),
-    ("color", &["stroke", "colour", "stroke_color", "strokeColor", "stroke_colour", "ink"]),
-    ("size", &["width", "stroke_width", "strokeWidth", "thickness", "line_width"]),
+    (
+        "color",
+        &[
+            "stroke",
+            "colour",
+            "stroke_color",
+            "strokeColor",
+            "stroke_colour",
+            "ink",
+        ],
+    ),
+    (
+        "size",
+        &[
+            "width",
+            "stroke_width",
+            "strokeWidth",
+            "thickness",
+            "line_width",
+        ],
+    ),
     ("hand", &[]),
     ("fill", &["fill_color", "fillColor", "fill_colour"]),
     ("fill_style", &["fillStyle"]),
@@ -162,7 +181,10 @@ pub(super) fn read_line(object: &Object, problems: &mut Problems) -> Option<Line
             None
         }
         (false, false) => {
-            problems.add(&object.path, "needs points [[x,y],…] or an SVG path d, in world coordinates");
+            problems.add(
+                &object.path,
+                "needs points [[x,y],…] or an SVG path d, in world coordinates",
+            );
             None
         }
         (false, true) => {
@@ -199,19 +221,33 @@ pub(super) fn read_line(object: &Object, problems: &mut Problems) -> Option<Line
                 return None;
             }
             if points.len() > geometry::MAX_STROKE_POINTS {
-                problems.add(path, format!("has {} points; use at most {} per stroke", points.len(), geometry::MAX_STROKE_POINTS));
+                problems.add(
+                    path,
+                    format!(
+                        "has {} points; use at most {} per stroke",
+                        points.len(),
+                        geometry::MAX_STROKE_POINTS
+                    ),
+                );
                 return None;
             }
             let mut pressure: Vec<f32> = Vec::new();
             if object.has("pressure") {
-                for (i, v) in object.list("pressure", geometry::MAX_STROKE_POINTS, problems).iter().enumerate() {
+                for (i, v) in object
+                    .list("pressure", geometry::MAX_STROKE_POINTS, problems)
+                    .iter()
+                    .enumerate()
+                {
                     match args::number(v).filter(|n| (0.0..=1.0).contains(n)) {
                         Some(n) => pressure.push(n),
                         None => problems.add(at(&object.path("pressure"), i), "expected 0–1"),
                     }
                 }
                 if pressure.len() != points.len() && problems.len() == before {
-                    problems.add(object.path("pressure"), format!("has {} values for {} points", pressure.len(), points.len()));
+                    problems.add(
+                        object.path("pressure"),
+                        format!("has {} values for {} points", pressure.len(), points.len()),
+                    );
                 }
             }
             if problems.len() > before {
@@ -246,7 +282,9 @@ pub(super) fn set_line(e: &mut Element, line: &Line) {
                 kept.push([kept[0][0] + 0.5, kept[0][1] + 0.5]);
                 weights.extend(weights.first().copied());
             }
-            let b = geometry::bounds(&kept).unwrap_or_default().map(geometry::round);
+            let b = geometry::bounds(&kept)
+                .unwrap_or_default()
+                .map(geometry::round);
             [e.x, e.y, e.w, e.h] = b;
             e.points = kept
                 .iter()
@@ -266,11 +304,20 @@ fn is_closed_path(line: &Line) -> bool {
     }
 }
 
-pub(super) fn check_id(draft: &Draft, id: &str, path: String, fresh: &mut HashSet<String>, problems: &mut Problems) {
+pub(super) fn check_id(
+    draft: &Draft,
+    id: &str,
+    path: String,
+    fresh: &mut HashSet<String>,
+    problems: &mut Problems,
+) {
     if id.starts_with('-') || id.contains([',', '"', '\\']) {
         problems.add(path, "ids may not start with - or contain , \" or \\");
     } else if draft.taken(id) {
-        problems.add(path, format!("{id:?} is already used; leave id out, or change that element with revise"));
+        problems.add(
+            path,
+            format!("{id:?} is already used; leave id out, or change that element with revise"),
+        );
     } else if !fresh.insert(id.to_owned()) {
         problems.add(path, format!("{id:?} is used twice in this call"));
     }
@@ -323,7 +370,11 @@ pub(super) fn draw(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     let call = Object::read(
         arguments,
         "",
-        &fields(&[("strokes", &["stroke_list", "paths", "lines", "elements"]), ("behind", &["under", "below"]), ("on", &["parent", "attach_to"])]),
+        &fields(&[
+            ("strokes", &["stroke_list", "paths", "lines", "elements"]),
+            ("behind", &["under", "below"]),
+            ("on", &["parent", "attach_to"]),
+        ]),
         &mut problems,
     );
     let defaults = Look::read(&call, &mut problems);
@@ -366,7 +417,10 @@ pub(super) fn draw(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
         let mut object = Object::read(value, &path, &own, &mut problems);
         object.flatten("style", LOOK, &mut problems);
         if let Some(kind) = object.text("kind", 64, &mut problems)
-            && !matches!(kind.as_str(), "freehand" | "stroke" | "path" | "line" | "pen")
+            && !matches!(
+                kind.as_str(),
+                "freehand" | "stroke" | "path" | "line" | "pen"
+            )
         {
             problems.add(
                 object.path("kind"),
@@ -461,7 +515,12 @@ fn stroke(id: String, line: &Line, look: &Look, draft: &Draft) -> Element {
 pub(super) fn receipt(draft: &Draft, ids: &[String], warnings: Vec<Value>) -> ToolResult {
     let mut per_element = serde_json::Map::new();
     let mut rects = Vec::new();
-    for e in draft.document.elements.iter().filter(|e| ids.contains(&e.id)) {
+    for e in draft
+        .document
+        .elements
+        .iter()
+        .filter(|e| ids.contains(&e.id))
+    {
         let b = geometry::element_bounds(&draft.document, e);
         rects.push(b);
         if per_element.len() < 60 {
@@ -517,12 +576,18 @@ fn read_region(draft: &Draft, object: &Object, problems: &mut Problems) -> Optio
             Line::Points(p, _) => Some(Region::Outline(p)),
         };
     }
-    if !object.require("region", "stroke ids, a group name, or an SVG path", problems) {
+    if !object.require(
+        "region",
+        "stroke ids, a group name, or an SVG path",
+        problems,
+    ) {
         return None;
     }
     let path = object.path("region");
     match object.get("region")? {
-        Value::String(text) if text.trim_start().starts_with(['M', 'm']) && text.trim().contains([' ', ',']) => {
+        Value::String(text)
+            if text.trim_start().starts_with(['M', 'm']) && text.trim().contains([' ', ',']) =>
+        {
             match geometry::parse_path(text) {
                 Ok(p) => Some(Region::Path(Box::new(p))),
                 Err(e) => {
@@ -556,7 +621,11 @@ fn outlines(draft: &Draft, ids: &[String]) -> (Vec<Vec<Point>>, f32, Vec<String>
         .copied()
         .filter(|e| e.stage == Some(Stage::Contour) || e.stage.is_none())
         .collect();
-    let chosen = if contour.is_empty() || all.len() == ids.len().min(1) { all } else { contour };
+    let chosen = if contour.is_empty() || all.len() == ids.len().min(1) {
+        all
+    } else {
+        contour
+    };
     let closed: Vec<&Element> = chosen
         .iter()
         .copied()
@@ -596,14 +665,20 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     let mut warnings = Vec::new();
     let mut fresh = HashSet::new();
     for (i, item) in items.iter().enumerate() {
-        let path = if several { at("fills", i) } else { String::new() };
+        let path = if several {
+            at("fills", i)
+        } else {
+            String::new()
+        };
         let object = Object::read(item, &path, FILL, &mut Problems::default());
         if several {
             Object::read(item, &path, FILL, &mut problems);
         }
         object.require("color", "#rrggbb", &mut problems);
         let color = object.colour("color", &mut problems);
-        let style = object.fill_style("style", &mut problems).unwrap_or(FillStyle::Solid);
+        let style = object
+            .fill_style("style", &mut problems)
+            .unwrap_or(FillStyle::Solid);
         let angle = object.number("angle", -360.0..=360.0, &mut problems);
         let opacity = object.number("opacity", 0.0..=1.0, &mut problems);
         let size = object.number("size", 0.1..=100.0, &mut problems);
@@ -612,8 +687,17 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
         if let Some(id) = &id {
             check_id(draft, id, object.path("id"), &mut fresh, &mut problems);
         }
-        let item_stage = if several { object.stage(&mut problems).unwrap_or(stage) } else { stage };
-        let item_group = if several { object.id("group", &mut problems) } else { None }.or_else(|| group.clone());
+        let item_stage = if several {
+            object.stage(&mut problems).unwrap_or(stage)
+        } else {
+            stage
+        };
+        let item_group = if several {
+            object.id("group", &mut problems)
+        } else {
+            None
+        }
+        .or_else(|| group.clone());
         let region = read_region(draft, &object, &mut problems);
         if !problems.is_empty() {
             continue;
@@ -631,7 +715,9 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
                 // Shapes carry their own fill.
                 let mut strokes = Vec::new();
                 for name in names {
-                    let Some(e) = next.elements.iter_mut().find(|e| e.id == name) else { continue };
+                    let Some(e) = next.elements.iter_mut().find(|e| e.id == name) else {
+                        continue;
+                    };
                     if matches!(e.kind.as_str(), "freehand" | "line" | "arrow") {
                         strokes.push(name);
                     } else {
@@ -646,15 +732,35 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
                 }
                 if !strokes.is_empty() {
                     let (found, gap, used) = outlines(draft, &strokes);
-                    let largest = found.iter().filter_map(|o| geometry::bounds(o)).map(geometry::diagonal).fold(0.0, f32::max);
+                    let largest = found
+                        .iter()
+                        .filter_map(|o| geometry::bounds(o))
+                        .map(geometry::diagonal)
+                        .fold(0.0, f32::max);
                     if gap > (largest * 0.08).max(6.0) {
                         warnings.push(json!({"code":"open_region","ids":used,"say":format!("The outline has a {}-unit gap that was closed with a straight line. Join the strokes, or pass a path that traces the region.", gap.round())}));
                     }
-                    before = draft.document.elements.iter().find(|e| used.contains(&e.id)).map(|e| e.id.clone());
-                    inherited = before.as_ref().and_then(|id| draft.element(id)).and_then(|e| e.group.clone());
-                    parts.extend(found.into_iter().filter(|o| o.len() > 2).map(|o| Line::Points(thin(o), Vec::new())));
+                    before = draft
+                        .document
+                        .elements
+                        .iter()
+                        .find(|e| used.contains(&e.id))
+                        .map(|e| e.id.clone());
+                    inherited = before
+                        .as_ref()
+                        .and_then(|id| draft.element(id))
+                        .and_then(|e| e.group.clone());
+                    parts.extend(
+                        found
+                            .into_iter()
+                            .filter(|o| o.len() > 2)
+                            .map(|o| Line::Points(thin(o), Vec::new())),
+                    );
                     if parts.is_empty() {
-                        problems.add(join_region(&object), "these strokes enclose nothing; pass a closed path");
+                        problems.add(
+                            join_region(&object),
+                            "these strokes enclose nothing; pass a closed path",
+                        );
                     }
                 }
             }
@@ -669,12 +775,20 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
             };
             set_line(&mut e, line);
             let outline = geometry::lines(&draft.document, &e);
-            if outline.iter().map(|o| geometry::polygon_area(o)).fold(0.0, f32::max) < 4.0 {
+            if outline
+                .iter()
+                .map(|o| geometry::polygon_area(o))
+                .fold(0.0, f32::max)
+                < 4.0
+            {
                 problems.add(join_region(&object), "encloses no area");
             }
             e.author = Some(crate::scene::Author::Ai);
             e.stage = Some(item_stage);
-            e.group = item_group.as_ref().map(|g| draft.group(g)).or_else(|| inherited.clone());
+            e.group = item_group
+                .as_ref()
+                .map(|g| draft.group(g))
+                .or_else(|| inherited.clone());
             e.closed = true;
             e.hand = Some(hand.unwrap_or(draft.mode.hand()));
             e.brush = (style == FillStyle::Marker).then_some(Brush::Marker);
@@ -687,7 +801,11 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
             e.style.fill = color.clone();
             e.style.fill_style = style;
             e.style.fill_angle = angle;
-            e.style.opacity = opacity.unwrap_or(if style == FillStyle::Marker { 0.85 } else { 1.0 });
+            e.style.opacity = opacity.unwrap_or(if style == FillStyle::Marker {
+                0.85
+            } else {
+                1.0
+            });
             e.parent = anchor(draft, &e);
             ids.push(e.id.clone());
             if !draft.insert(&mut next, vec![e], before.as_deref()) {
@@ -726,7 +844,11 @@ pub(super) fn text_width(text: &str, size: f32, font: Font) -> f32 {
     };
     text.chars()
         .map(|c| match c {
-            'i' | 'l' | 'j' | 't' | 'f' | '.' | ',' | '\'' | '!' | '|' | ' ' if font != Font::Mono => per * 0.55,
+            'i' | 'l' | 'j' | 't' | 'f' | '.' | ',' | '\'' | '!' | '|' | ' '
+                if font != Font::Mono =>
+            {
+                per * 0.55
+            }
             'm' | 'w' | 'M' | 'W' if font != Font::Mono => per * 1.45,
             c if c.is_uppercase() && font != Font::Mono => per * 1.2,
             _ => per,
@@ -740,7 +862,11 @@ fn wrap(text: &str, width: f32, size: f32, font: Font) -> Vec<String> {
     for paragraph in text.split('\n') {
         let mut line = String::new();
         for word in paragraph.split(' ') {
-            let tried = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+            let tried = if line.is_empty() {
+                word.to_owned()
+            } else {
+                format!("{line} {word}")
+            };
             if !line.is_empty() && text_width(&tried, size, font) > width {
                 out.push(std::mem::replace(&mut line, word.to_owned()));
             } else {
@@ -777,10 +903,18 @@ pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     call.require("at", "[x,y] of the top left corner", &mut problems);
     let text = call.text("text", 20_000, &mut problems);
     let position = call.point("at", &mut problems);
-    let size = call.number("size", 4.0..=400.0, &mut problems).unwrap_or(24.0);
+    let size = call
+        .number("size", 4.0..=400.0, &mut problems)
+        .unwrap_or(24.0);
     let width = call.number("width", 10.0..=20_000.0, &mut problems);
     let font = call
-        .one_of("font", Font::NAMES, Font::parse, &[("handwritten", "hand")], &mut problems)
+        .one_of(
+            "font",
+            Font::NAMES,
+            Font::parse,
+            &[("handwritten", "hand")],
+            &mut problems,
+        )
         .unwrap_or(Font::Hand);
     let align = call.align(&mut problems);
     let hand = call.hand(&mut problems);
@@ -803,7 +937,10 @@ pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         Some(width) => wrap(&text, width, size, font),
         None => text.split('\n').map(str::to_owned).collect(),
     };
-    let longest = lines.iter().map(|l| text_width(l, size, font)).fold(0.0, f32::max);
+    let longest = lines
+        .iter()
+        .map(|l| text_width(l, size, font))
+        .fold(0.0, f32::max);
     let mut e = Element::new("text", 0.0, 0.0);
     e.id = match id {
         Some(id) => id,
@@ -831,6 +968,7 @@ pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     draft.insert(&mut next, vec![e], None);
     draft.accept(next, Some(stage), host)?;
     let mut warnings = review::off_canvas(draft, &ids);
+    warnings.push(json!({"code":"lettering_fallback","say":"Editable text is used until the ink lettering adapter is connected; it does not yet replay as pen strokes."}));
     if draft.mode == Mode::Draw && draft.profile != Profile::Live && !wants_words(&draft.brief) {
         warnings.push(json!({"code":"unasked_label","say":"The request did not ask for words. Remove this unless the drawing needs it."}));
     }
@@ -841,9 +979,12 @@ fn wants_words(brief: &str) -> bool {
     let lower = brief.to_lowercase();
     brief.is_empty()
         || brief.contains(['"', '“', '\''])
-        || ["label", "text", "word", "write", "letter", "title", "caption", "sign", "name", "say", "note", "number", "logo", "poster", "comic", "speech", "diagram", "map"]
-            .iter()
-            .any(|w| lower.contains(w))
+        || [
+            "label", "text", "word", "write", "letter", "title", "caption", "sign", "name", "say",
+            "note", "number", "logo", "poster", "comic", "speech", "diagram", "map",
+        ]
+        .iter()
+        .any(|w| lower.contains(w))
 }
 
 #[cfg(test)]
@@ -860,22 +1001,48 @@ mod tests {
     #[test]
     fn world_strokes_become_elements_with_measured_bounds() {
         let mut d = draft();
-        let value = run(&mut d, "draw", json!({
+        let value = run(
+            &mut d,
+            "draw",
+            json!({
             "stage":"contour","group":"body","color":"#3a241a",
             "strokes":[
                 {"points":[[300,200],[340,180],[400,260]],"size":4.6},
                 {"d":"M100 100 C100 0 300 0 300 100 Z","brush":"brush","closed":true},
                 {"points":[[500,500]]},
                 {"points":[[10,10],[20,20]],"x":999,"y":999,"w":400,"h":300}
-            ]}));
+            ]}),
+        );
         let e = &d.document.elements[0];
         assert_eq!([e.x, e.y, e.w, e.h], [300.0, 180.0, 100.0, 80.0]);
         assert_eq!(e.points, [[0.0, 20.0], [40.0, 0.0], [100.0, 80.0]]);
-        assert_eq!((e.author, e.stage, e.brush, e.hand), (Some(Author::Ai), Some(Stage::Contour), Some(Brush::Ink), Some(Hand::Sketch)));
-        assert_eq!((e.style.stroke.as_str(), e.style.stroke_width, e.style.fill.as_str()), ("#3a241a", 4.6, "transparent"));
+        assert_eq!(
+            (e.author, e.stage, e.brush, e.hand),
+            (
+                Some(Author::Ai),
+                Some(Stage::Contour),
+                Some(Brush::Ink),
+                Some(Hand::Sketch)
+            )
+        );
+        assert_eq!(
+            (
+                e.style.stroke.as_str(),
+                e.style.stroke_width,
+                e.style.fill.as_str()
+            ),
+            ("#3a241a", 4.6, "transparent")
+        );
         let curve = &d.document.elements[1];
-        assert_eq!([curve.x, curve.y, curve.w, curve.h], [100.0, 25.0, 200.0, 75.0]);
-        assert!(curve.closed && curve.d.as_deref().unwrap().starts_with("M0 75C0 -25"), "{:?}", curve.d);
+        assert_eq!(
+            [curve.x, curve.y, curve.w, curve.h],
+            [100.0, 25.0, 200.0, 75.0]
+        );
+        assert!(
+            curve.closed && curve.d.as_deref().unwrap().starts_with("M0 75C0 -25"),
+            "{:?}",
+            curve.d
+        );
         assert_eq!(d.document.elements[2].points.len(), 2, "a dot is a stroke");
         assert_eq!(value["counts"]["contour"], 4);
         assert_eq!(value["elements"]["s1"], json!([300, 180, 100, 80]));
@@ -886,11 +1053,22 @@ mod tests {
     #[test]
     fn models_may_vary_the_spelling_but_not_invent_fields() {
         let mut d = draft();
-        run(&mut d, "draw", json!({"strokes": "[{\"path\":\"M0 0 L10 10\",\"stroke\":\"red\",\"width\":\"4\"}]"}));
-        run(&mut d, "draw", json!({"strokes": [[[0,0],[5,5]], "M0 0 L9 9", {"pts":[0,0,8,8],"style":{"stroke":"#123456","stroke_width":7}}]}));
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes": "[{\"path\":\"M0 0 L10 10\",\"stroke\":\"red\",\"width\":\"4\"}]"}),
+        );
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes": [[[0,0],[5,5]], "M0 0 L9 9", {"pts":[0,0,8,8],"style":{"stroke":"#123456","stroke_width":7}}]}),
+        );
         assert_eq!(d.document.elements[0].style.stroke, "#e03131");
         assert_eq!(d.document.elements[3].style.stroke_width, 7.0);
-        let error = fails(&mut d, "draw", json!({
+        let error = fails(
+            &mut d,
+            "draw",
+            json!({
             "stage":"outlines","colur":"red",
             "strokes":[
                 {"points":[[0,0],[1,1]],"opactiy":0.5,"brush":"charcoal"},
@@ -898,11 +1076,27 @@ mod tests {
                 {"d":"M0 0","points":[[0,0],[1,1]]},
                 {"kind":"ellipse","points":[[0,0],[1,1]]},
                 {"style":{"stroke_colr":"red"},"points":[[0,0],[1,1]]}
-            ]}));
-        for expected in ["colur", "did you mean `color`", "strokes[0].opactiy", "did you mean `opacity`", "strokes[0].brush", "strokes[1].points[1]", "not both", "use shapes for a ellipse", "strokes[4].style.stroke_colr", "outlines"] {
+            ]}),
+        );
+        for expected in [
+            "colur",
+            "did you mean `color`",
+            "strokes[0].opactiy",
+            "did you mean `opacity`",
+            "strokes[0].brush",
+            "strokes[1].points[1]",
+            "not both",
+            "use shapes for a ellipse",
+            "strokes[4].style.stroke_colr",
+            "outlines",
+        ] {
             assert!(error.contains(expected), "missing {expected}: {error}");
         }
-        assert_eq!(d.document.elements.len(), 4, "nothing from a bad call is drawn");
+        assert_eq!(
+            d.document.elements.len(),
+            4,
+            "nothing from a bad call is drawn"
+        );
         assert!(fails(&mut d, "draw", json!({"strokes":[]})).contains("is empty"));
         assert!(fails(&mut d, "draw", json!({})).contains("required"));
         assert!(fails(&mut d, "draw", json!({"strokes":"not json"})).contains("strokes[0].d"));
@@ -911,7 +1105,11 @@ mod tests {
     #[test]
     fn a_path_with_pen_lifts_becomes_several_strokes() {
         let mut d = draft();
-        run(&mut d, "draw", json!({"strokes":[{"id":"w","d":"M0 0 L50 10 M0 20 L50 30 M0 40 L50 50"}]}));
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"id":"w","d":"M0 0 L50 10 M0 20 L50 30 M0 40 L50 50"}]}),
+        );
         let ids: Vec<_> = d.document.elements.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids, ["w.1", "w.2", "w.3"]);
     }
@@ -919,31 +1117,93 @@ mod tests {
     #[test]
     fn fills_lie_under_their_outline_and_keep_its_group() {
         let mut d = draft();
-        run(&mut d, "draw", json!({"group":"far","strokes":[{"id":"hill","points":[[0,400],[600,380],[1200,400]]}]}));
-        run(&mut d, "draw", json!({"group":"head","strokes":[{"id":"left","points":[[300,300],[250,200],[300,100]]},{"id":"right","points":[[302,101],[350,200],[301,299]]}]}));
-        let value = run(&mut d, "fill", json!({"region":["left","right"],"color":"orange","style":"hatch","angle":45}));
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"far","strokes":[{"id":"hill","points":[[0,400],[600,380],[1200,400]]}]}),
+        );
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"head","strokes":[{"id":"left","points":[[300,300],[250,200],[300,100]]},{"id":"right","points":[[302,101],[350,200],[301,299]]}]}),
+        );
+        let value = run(
+            &mut d,
+            "fill",
+            json!({"region":["left","right"],"color":"orange","style":"hatch","angle":45}),
+        );
         let order: Vec<_> = d.document.elements.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(order[0], "hill");
         assert_eq!(&order[2..], ["left", "right"]);
         let fill = &d.document.elements[1];
-        assert_eq!((fill.group.as_deref(), fill.stage, fill.closed), (Some("head"), Some(Stage::Colour), true));
-        assert_eq!((fill.style.stroke.as_str(), fill.style.fill_style, fill.style.fill_angle), ("transparent", FillStyle::Hatch, Some(45.0)));
-        assert!(value.get("warnings").is_none_or(|w| !w.to_string().contains("open_region")), "{value}");
+        assert_eq!(
+            (fill.group.as_deref(), fill.stage, fill.closed),
+            (Some("head"), Some(Stage::Colour), true)
+        );
+        assert_eq!(
+            (
+                fill.style.stroke.as_str(),
+                fill.style.fill_style,
+                fill.style.fill_angle
+            ),
+            ("transparent", FillStyle::Hatch, Some(45.0))
+        );
+        assert!(
+            value
+                .get("warnings")
+                .is_none_or(|w| !w.to_string().contains("open_region")),
+            "{value}"
+        );
         let value = run(&mut d, "fill", json!({"region":"hill","color":"green"}));
         assert!(value["warnings"].to_string().contains("open_region"));
-        run(&mut d, "fill", json!({"fills":[{"region":"M0 0 L90 0 L90 90 Z","color":"#eee"},{"region":[[0,0],[50,0],[50,50]],"color":"#ddd","style":"marker"}]}));
-        assert!(fails(&mut d, "fill", json!({"region":["nothing"],"color":"red"})).contains("no element or group"));
-        assert!(fails(&mut d, "fill", json!({"region":"M0 0 L9 0","color":"rad"})).contains("not a colour"));
-        assert!(fails(&mut d, "fill", json!({"region":"M0 0 L90 0","color":"red"})).contains("encloses no area"));
-        assert!(fails(&mut d, "fill", json!({"fills":[{"region":"head","color":"red","stile":"hatch"}]})).contains("fills[0].stile"));
+        run(
+            &mut d,
+            "fill",
+            json!({"fills":[{"region":"M0 0 L90 0 L90 90 Z","color":"#eee"},{"region":[[0,0],[50,0],[50,50]],"color":"#ddd","style":"marker"}]}),
+        );
+        assert!(
+            fails(&mut d, "fill", json!({"region":["nothing"],"color":"red"}))
+                .contains("no element or group")
+        );
+        assert!(
+            fails(&mut d, "fill", json!({"region":"M0 0 L9 0","color":"rad"}))
+                .contains("not a colour")
+        );
+        assert!(
+            fails(&mut d, "fill", json!({"region":"M0 0 L90 0","color":"red"}))
+                .contains("encloses no area")
+        );
+        assert!(
+            fails(
+                &mut d,
+                "fill",
+                json!({"fills":[{"region":"head","color":"red","stile":"hatch"}]})
+            )
+            .contains("fills[0].stile")
+        );
     }
 
     #[test]
     fn drawing_behind_keeps_the_nearer_thing_on_top() {
         let mut d = draft();
-        run(&mut d, "draw", json!({"group":"cat","strokes":[{"id":"cat","points":[[0,0],[10,10]]}]}));
-        run(&mut d, "draw", json!({"behind":"cat","strokes":[{"id":"sofa","points":[[0,0],[10,10]]}]}));
-        assert_eq!(d.document.elements.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["sofa", "cat"]);
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"cat","strokes":[{"id":"cat","points":[[0,0],[10,10]]}]}),
+        );
+        run(
+            &mut d,
+            "draw",
+            json!({"behind":"cat","strokes":[{"id":"sofa","points":[[0,0],[10,10]]}]}),
+        );
+        assert_eq!(
+            d.document
+                .elements
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            ["sofa", "cat"]
+        );
     }
 
     #[test]
@@ -951,10 +1211,17 @@ mod tests {
         let mut doc = Document::default();
         let mut code = Element::new("code", 300.0, 300.0);
         code.id = "card".into();
-        code.code = Some(crate::scene::CodeData { text: "x".into(), ..Default::default() });
+        code.code = Some(crate::scene::CodeData {
+            text: "x".into(),
+            ..Default::default()
+        });
         doc.elements.push(code);
         let mut d = Draft::new(doc, 0, Profile::Editor, Mode::Annotate);
-        run(&mut d, "draw", json!({"strokes":[{"points":[[300,300],[320,310]]},{"points":[[900,900],[950,950]]}]}));
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"points":[[300,300],[320,310]]},{"points":[[900,900],[950,950]]}]}),
+        );
         let added: Vec<_> = d.added().map(|e| e.parent.clone()).collect();
         assert_eq!(added, [Some("card".to_owned()), None]);
     }
@@ -963,9 +1230,16 @@ mod tests {
     fn letters_are_editable_handwriting_with_a_measured_box() {
         let mut d = draft();
         d.brief = "a fox".into();
-        let value = run(&mut d, "letter", json!({"text":"Fox den","at":[100,50],"size":30,"width":60}));
+        let value = run(
+            &mut d,
+            "letter",
+            json!({"text":"Fox den","at":[100,50],"size":30,"width":60}),
+        );
         let e = &d.document.elements[0];
-        assert_eq!((e.kind.as_str(), e.style.font, e.label.as_deref()), ("text", Some(Font::Hand), Some("Fox den")));
+        assert_eq!(
+            (e.kind.as_str(), e.style.font, e.label.as_deref()),
+            ("text", Some(Font::Hand), Some("Fox den"))
+        );
         assert_eq!((e.w, e.h), (60.0, 78.0), "wrapped to two lines");
         assert!(value["warnings"].to_string().contains("unasked_label"));
         assert!(fails(&mut d, "letter", json!({"text":" "})).contains("at"));

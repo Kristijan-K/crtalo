@@ -76,7 +76,14 @@ pub fn snapshot(
     pointer: [f32; 2],
     content: Option<Rect>,
 ) -> Snapshot {
-    let near = |r: Rect| [pointer[0] - r[2] * 0.02, pointer[1] - r[3] * 0.02, r[2] * 0.04, r[3] * 0.04];
+    let near = |r: Rect| {
+        [
+            pointer[0] - r[2] * 0.02,
+            pointer[1] - r[3] * 0.02,
+            r[2] * 0.04,
+            r[3] * 0.04,
+        ]
+    };
     let mut target = view;
     if !geometry::contains(view, pointer) {
         target = geometry::union(target, near(view));
@@ -88,7 +95,11 @@ pub fn snapshot(
             target = with;
         }
     }
-    let zoom = if view[2] > 0.0 { window[0] / view[2] } else { 1.0 };
+    let zoom = if view[2] > 0.0 {
+        window[0] / view[2]
+    } else {
+        1.0
+    };
     let main = frame(target, Some(zoom), 1_600);
     let everything = geometry::union_all(content.into_iter().chain(selection));
     let overview = everything
@@ -100,10 +111,16 @@ pub fn snapshot(
 /// Decodes an untrusted image within size limits.
 pub fn decode(bytes: &[u8]) -> Result<(RgbaImage, ImageFormat), String> {
     if bytes.len() > MAX_SOURCE_BYTES {
-        return Err(format!("The image is larger than {} MB", MAX_SOURCE_BYTES / 1_000_000));
+        return Err(format!(
+            "The image is larger than {} MB",
+            MAX_SOURCE_BYTES / 1_000_000
+        ));
     }
     let format = image::guess_format(bytes).map_err(|_| "Not a PNG, JPEG or WebP image")?;
-    if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) {
+    if !matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP
+    ) {
         return Err("Not a PNG, JPEG or WebP image; only those formats are supported".into());
     }
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
@@ -137,23 +154,41 @@ pub fn encode(image: &RgbaImage) -> Result<Vec<u8>, String> {
 /// Keeps a picture under the byte limit, first as PNG, then as JPEG, then smaller.
 pub fn bounded(png: Vec<u8>, max: usize) -> Result<Picture, String> {
     if png.len() <= max {
-        return Ok(Picture { mime: "image/png", bytes: png });
+        return Ok(Picture {
+            mime: "image/png",
+            bytes: png,
+        });
     }
     let (mut image, _) = decode(&png)?;
     for _ in 0..6 {
         let mut flat = image::RgbImage::new(image.width(), image.height());
         for (to, from) in flat.pixels_mut().zip(image.pixels()) {
             let a = u16::from(from[3]);
-            *to = image::Rgb([0, 1, 2].map(|i| ((u16::from(from[i]) * a + 255 * (255 - a)) / 255) as u8));
+            *to = image::Rgb(
+                [0, 1, 2].map(|i| ((u16::from(from[i]) * a + 255 * (255 - a)) / 255) as u8),
+            );
         }
         let mut bytes = Vec::new();
         image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 82)
-            .write_image(flat.as_raw(), flat.width(), flat.height(), image::ExtendedColorType::Rgb8)
+            .write_image(
+                flat.as_raw(),
+                flat.width(),
+                flat.height(),
+                image::ExtendedColorType::Rgb8,
+            )
             .map_err(|e| e.to_string())?;
         if bytes.len() <= max {
-            return Ok(Picture { mime: "image/jpeg", bytes });
+            return Ok(Picture {
+                mime: "image/jpeg",
+                bytes,
+            });
         }
-        image = image::imageops::resize(&image, (image.width() * 2 / 3).max(1), (image.height() * 2 / 3).max(1), FilterType::Triangle);
+        image = image::imageops::resize(
+            &image,
+            (image.width() * 2 / 3).max(1),
+            (image.height() * 2 / 3).max(1),
+            FilterType::Triangle,
+        );
     }
     Err("The picture is too large to send".into())
 }
@@ -168,14 +203,23 @@ pub fn side_by_side(drawing: &[u8], reference: &[u8]) -> Result<Vec<u8>, String>
     let scaled = (f64::from(right.height()) * f64::from(width) / f64::from(right.width().max(1)))
         .clamp(1.0, f64::from(height)) as u32;
     let right = image::imageops::resize(&right, width, scaled, FilterType::Triangle);
-    let mut out = RgbaImage::from_pixel(left.width() + 12 + width, height, image::Rgba([120, 120, 130, 255]));
+    let mut out = RgbaImage::from_pixel(
+        left.width() + 12 + width,
+        height,
+        image::Rgba([120, 120, 130, 255]),
+    );
     image::imageops::replace(&mut out, &left, 0, 0);
     image::imageops::overlay(&mut out, &right, i64::from(left.width()) + 12, 0);
     encode(&out)
 }
 
 /// An image a model pointed at: base64, a path where allowed, or an image already in the drawing.
-pub fn source(draft: &Draft, object: &Object, name: &str, problems: &mut Problems) -> Option<ImageSource> {
+pub fn source(
+    draft: &Draft,
+    object: &Object,
+    name: &str,
+    problems: &mut Problems,
+) -> Option<ImageSource> {
     let path = object.path(name);
     let value = object.get(name)?;
     let nested;
@@ -183,7 +227,12 @@ pub fn source(draft: &Draft, object: &Object, name: &str, problems: &mut Problem
         nested = Object::read(
             value,
             &path,
-            &[("data", &["base64", "bytes"]), ("path", &["file"]), ("id", &["element"]), ("mime", &["type", "mimeType"])],
+            &[
+                ("data", &["base64", "bytes"]),
+                ("path", &["file"]),
+                ("id", &["element"]),
+                ("mime", &["type", "mimeType"]),
+            ],
             problems,
         );
         let found = ["data", "path", "id"].into_iter().find(|f| nested.has(f));
@@ -203,13 +252,19 @@ pub fn source(draft: &Draft, object: &Object, name: &str, problems: &mut Problem
     let file = object == Some("path") || (object.is_none() && text.starts_with('/'));
     if file && text.len() < 4_096 && (object.is_some() || !looks_like_base64(text)) {
         if draft.profile != Profile::Headless {
-            problems.add(path, "files cannot be read here; use an image already on the canvas, or base64 data");
+            problems.add(
+                path,
+                "files cannot be read here; use an image already on the canvas, or base64 data",
+            );
             return None;
         }
         return Some(ImageSource::Path(PathBuf::from(text)));
     }
     if object == Some("id") || (object.is_none() && draft.element(text).is_some()) {
-        let asset = draft.element(text).and_then(|e| e.image.as_ref()).map(|i| i.asset.clone());
+        let asset = draft
+            .element(text)
+            .and_then(|e| e.image.as_ref())
+            .map(|i| i.asset.clone());
         if asset.is_none() {
             problems.add(path, format!("{text:?} is not an image in this drawing"));
         }
@@ -255,13 +310,21 @@ pub(super) fn look(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     let names = call.strings("ids", 500, &mut problems);
     let ids = draft.resolve(&names, "ids", &mut problems);
     let dark = call
-        .one_of("theme", &["light", "dark"], |t| matches!(t, "light" | "dark").then(|| t == "dark"), &[], &mut problems)
+        .one_of(
+            "theme",
+            &["light", "dark"],
+            |t| matches!(t, "light" | "dark").then(|| t == "dark"),
+            &[],
+            &mut problems,
+        )
         .unwrap_or(draft.dark);
     let reference = source(draft, &call, "beside", &mut problems);
     let target = target(draft, &call, &ids, &mut problems);
     problems.check()?;
     if !draft.vision {
-        return Ok(ToolResult::error("This model cannot see pictures. Use get_state and the measured bounds instead."));
+        return Ok(ToolResult::error(
+            "This model cannot see pictures. Use get_state and the measured bounds instead.",
+        ));
     }
     let frame = frame(target, scale, 1_000);
     let request = LookRequest {
@@ -291,7 +354,10 @@ pub(super) fn look(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     };
     let png = match reference {
         None => png,
-        Some(source) => match host.read_image(&source).and_then(|bytes| side_by_side(&png, &bytes)) {
+        Some(source) => match host
+            .read_image(&source)
+            .and_then(|bytes| side_by_side(&png, &bytes))
+        {
             Ok(both) => {
                 value["layout"] = json!({"drawing_px":[0, 0, frame.px[0], frame.px[1]], "reference":"right of the drawing"});
                 both
@@ -329,24 +395,32 @@ fn target(draft: &Draft, call: &Object, ids: &[String], problems: &mut Problems)
         )
     };
     let all = geometry::content_bounds(&draft.document);
-    let drawn = geometry::union_all(draft.added().map(|e| geometry::element_bounds(&draft.document, e)));
+    let drawn = geometry::union_all(
+        draft
+            .added()
+            .map(|e| geometry::element_bounds(&draft.document, e)),
+    );
     match call.get("crop") {
         None if !ids.is_empty() => padded(of(ids).unwrap_or(draft.canvas)),
         None => default_target(draft, drawn),
-        Some(Value::String(word)) if !word.trim_start().starts_with(['[', '{']) => match word.as_str() {
-            "page" | "view" | "canvas" => draft.canvas,
-            "all" | "everything" => padded(all.unwrap_or(draft.canvas)),
-            "drawing" => padded(drawn.or(all).unwrap_or(draft.canvas)),
-            name => {
-                let mut missing = Problems::default();
-                let found = draft.resolve(&[name.to_owned()], "crop", &mut missing);
-                if found.is_empty() {
-                    problems.add("crop", format!("{name:?} is not [x,y,w,h], \"drawing\", \"page\", \"all\", an element id or a group"));
+        Some(Value::String(word)) if !word.trim_start().starts_with(['[', '{']) => {
+            match word.as_str() {
+                "page" | "view" | "canvas" => draft.canvas,
+                "all" | "everything" => padded(all.unwrap_or(draft.canvas)),
+                "drawing" => padded(drawn.or(all).unwrap_or(draft.canvas)),
+                name => {
+                    let mut missing = Problems::default();
+                    let found = draft.resolve(&[name.to_owned()], "crop", &mut missing);
+                    if found.is_empty() {
+                        problems.add("crop", format!("{name:?} is not [x,y,w,h], \"drawing\", \"page\", \"all\", an element id or a group"));
+                    }
+                    padded(of(&found).unwrap_or(draft.canvas))
                 }
-                padded(of(&found).unwrap_or(draft.canvas))
             }
-        },
-        Some(Value::Array(list)) if list.len() != 4 || list.iter().any(|v| args::number(v).is_none()) => {
+        }
+        Some(Value::Array(list))
+            if list.len() != 4 || list.iter().any(|v| args::number(v).is_none()) =>
+        {
             problems.add("crop", "expected [x,y,w,h]");
             draft.canvas
         }
@@ -386,11 +460,17 @@ mod tests {
             ([10.0, 10.0, 50.0, 400.0], Some(0.05), 1000),
         ] {
             let f = frame(target, scale, max);
-            assert!(geometry::inside(target, f.world, 0.5) || target[2] > 20_000.0, "{target:?} {f:?}");
+            assert!(
+                geometry::inside(target, f.world, 0.5) || target[2] > 20_000.0,
+                "{target:?} {f:?}"
+            );
             assert!(f.px.iter().all(|n| (16..=4_096).contains(n)), "{f:?}");
             assert!(SCALE.contains(&f.scale), "{f:?}");
             for i in 0..2 {
-                assert!((f.world[2 + i] * f.scale - f.px[i] as f32).abs() < 0.6, "{f:?}");
+                assert!(
+                    (f.world[2 + i] * f.scale - f.px[i] as f32).abs() < 0.6,
+                    "{f:?}"
+                );
             }
         }
         let f = frame([0.0, 0.0, 1200.0, 800.0], None, 1000);
@@ -402,16 +482,35 @@ mod tests {
         // The second fish regression: a wide window with the pointer past x = 1200.
         let view = [0.0, 0.0, 2400.0, 1300.0];
         let fish = [1500.0, 300.0, 400.0, 250.0];
-        let s = snapshot(view, [2400.0, 1300.0], Some(fish), [1900.0, 900.0], Some([100.0, 100.0, 1900.0, 800.0]));
+        let s = snapshot(
+            view,
+            [2400.0, 1300.0],
+            Some(fish),
+            [1900.0, 900.0],
+            Some([100.0, 100.0, 1900.0, 800.0]),
+        );
         assert!(geometry::inside(view, s.main.world, 1.0), "{s:?}");
-        assert!(geometry::inside(fish, s.main.world, 1.0) && geometry::contains(s.main.world, [1900.0, 900.0]));
+        assert!(
+            geometry::inside(fish, s.main.world, 1.0)
+                && geometry::contains(s.main.world, [1900.0, 900.0])
+        );
         assert_eq!(s.main.px[0], 1600);
         assert!(s.overview.is_none(), "everything is already visible");
         // Panned and zoomed: content elsewhere gets its own picture.
         let view = [1000.0, 1000.0, 600.0, 400.0];
-        let s = snapshot(view, [1200.0, 800.0], None, [1100.0, 1100.0], Some([0.0, 0.0, 5000.0, 3000.0]));
+        let s = snapshot(
+            view,
+            [1200.0, 800.0],
+            None,
+            [1100.0, 1100.0],
+            Some([0.0, 0.0, 5000.0, 3000.0]),
+        );
         assert_eq!(s.main.px, [1200, 800]);
-        assert!(geometry::inside([0.0, 0.0, 5000.0, 3000.0], s.overview.unwrap().world, 1.0));
+        assert!(geometry::inside(
+            [0.0, 0.0, 5000.0, 3000.0],
+            s.overview.unwrap().world,
+            1.0
+        ));
         // A selection far outside the view goes to the overview instead of shrinking the view.
         let far = [50_000.0, 0.0, 100.0, 100.0];
         let s = snapshot(view, [1200.0, 800.0], Some(far), [1100.0, 1100.0], None);
@@ -422,15 +521,27 @@ mod tests {
     #[test]
     fn looking_reports_what_it_shows_and_counts_as_looking() {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
-        run(&mut d, "draw", json!({"group":"tail","strokes":[{"points":[[800,600],[900,650]]},{"points":[[100,100],[120,120]]}]}));
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"tail","strokes":[{"points":[[800,600],[900,650]]},{"points":[[100,100],[120,120]]}]}),
+        );
         let mut host = Recorder::default();
         let result = call(&mut d, "look", &json!({}), &mut host);
         assert_eq!(result.value["shows"]["world"], json!([0, 0, 1200, 800]));
         assert_eq!((d.looks, d.strokes_since_look, host.looks.len()), (1, 0, 1));
         let (image, _) = decode(&result.pictures[0].bytes).unwrap();
-        assert_eq!(json!([image.width(), image.height()]), result.value["shows"]["pixels"]);
+        assert_eq!(
+            json!([image.width(), image.height()]),
+            result.value["shows"]["pixels"]
+        );
         let tail = run(&mut d, "look", json!({"crop":"tail","grid":"true"}));
-        let world: Vec<f32> = tail["shows"]["world"].as_array().unwrap().iter().map(|n| n.as_f64().unwrap() as f32).collect();
+        let world: Vec<f32> = tail["shows"]["world"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_f64().unwrap() as f32)
+            .collect();
         assert!(world[0] <= 100.0 && world[0] + world[2] >= 900.0, "{tail}");
         let crop = run(&mut d, "look", json!({"crop":[790,590,120,80],"scale":4}));
         assert_eq!(crop["shows"]["pixels"], json!([480, 320]));
@@ -442,15 +553,36 @@ mod tests {
     #[test]
     fn a_reference_is_shown_beside_the_drawing() {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
-        run(&mut d, "draw", json!({"strokes":[{"points":[[800,600],[900,650]]}]}));
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"points":[[800,600],[900,650]]}]}),
+        );
         let mut host = Recorder::default();
-        let result = call(&mut d, "look", &json!({"beside":STANDARD.encode(png(300, 100))}), &mut host);
+        let result = call(
+            &mut d,
+            "look",
+            &json!({"beside":STANDARD.encode(png(300, 100))}),
+            &mut host,
+        );
         let (image, _) = decode(&result.pictures[0].bytes).unwrap();
-        assert!(image.width() > 2000 && image.height() == 667, "{:?}", image.dimensions());
-        assert_eq!(result.value["layout"]["drawing_px"], json!([0, 0, 1000, 667]));
+        assert!(
+            image.width() > 2000 && image.height() == 667,
+            "{:?}",
+            image.dimensions()
+        );
+        assert_eq!(
+            result.value["layout"]["drawing_px"],
+            json!([0, 0, 1000, 667])
+        );
         let mut d = Draft::new(Document::default(), 0, Profile::Editor, Mode::Draw);
-        assert!(fails(&mut d, "look", json!({"beside":"/etc/passwd"})).contains("cannot be read here"));
-        assert!(fails(&mut d, "look", json!({"beside":{"path":"/etc/passwd"}})).contains("cannot be read here"));
+        assert!(
+            fails(&mut d, "look", json!({"beside":"/etc/passwd"})).contains("cannot be read here")
+        );
+        assert!(
+            fails(&mut d, "look", json!({"beside":{"path":"/etc/passwd"}}))
+                .contains("cannot be read here")
+        );
         assert!(fails(&mut d, "look", json!({"beside":"!!!"})).contains("base64"));
     }
 
@@ -459,7 +591,10 @@ mod tests {
         let mut doc = Document::default();
         doc.elements.push(Element::new("rect", 100.0, 100.0));
         let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Draw);
-        let mut host = Recorder { fail_render: true, ..Recorder::default() };
+        let mut host = Recorder {
+            fail_render: true,
+            ..Recorder::default()
+        };
         let result = call(&mut d, "look", &json!({}), &mut host);
         assert!(!result.error && result.pictures.is_empty());
         assert_eq!(result.value["drawing"], json!([20, 50, 160, 100]));
@@ -472,12 +607,21 @@ mod tests {
         let mut seed = 7_u32;
         let noise = RgbaImage::from_fn(700, 500, |_, _| {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            image::Rgba([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8, 255])
+            image::Rgba([
+                (seed >> 8) as u8,
+                (seed >> 16) as u8,
+                (seed >> 24) as u8,
+                255,
+            ])
         });
         let png = encode(&noise).unwrap();
         assert!(png.len() > 1_000_000);
         let picture = bounded(png, 120_000).unwrap();
         assert!(picture.bytes.len() <= 120_000 && picture.mime == "image/jpeg");
-        assert!(decode(b"<svg/>").is_err() && decode(&[]).is_err() && decode(b"\x89PNG\r\n\x1a\nnope").is_err());
+        assert!(
+            decode(b"<svg/>").is_err()
+                && decode(&[]).is_err()
+                && decode(b"\x89PNG\r\n\x1a\nnope").is_err()
+        );
     }
 }

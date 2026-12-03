@@ -7,7 +7,8 @@ pub const CALL_WAIT: Duration = Duration::from_secs(25);
 /// A forgotten pause ends by itself, so a run cannot hang forever.
 pub const MAX_PAUSE: Duration = Duration::from_secs(600);
 
-pub const PEN_MESSAGE: &str = "The person has the pen. Nothing was changed. Wait, then make the same call again.";
+pub const PEN_MESSAGE: &str =
+    "The person has the pen. Nothing was changed. Wait, then make the same call again.";
 
 #[derive(Default, Debug)]
 struct Inner {
@@ -53,6 +54,7 @@ impl Default for Control {
     }
 }
 
+#[allow(dead_code)] // Pause/resume are called by the incoming editor controls.
 impl Control {
     #[cfg(test)]
     pub fn with_max_pause(max_pause: Duration) -> Self {
@@ -64,7 +66,9 @@ impl Control {
 
     /// Returns false when already paused or ended.
     pub fn pause(&self) -> bool {
-        let Ok(mut inner) = self.inner.lock() else { return false };
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
         inner.expire(Instant::now(), self.max_pause);
         if inner.stopped || inner.paused_at.is_some() {
             return false;
@@ -74,8 +78,12 @@ impl Control {
     }
 
     pub fn resume(&self) -> bool {
-        let Ok(mut inner) = self.inner.lock() else { return false };
-        let Some(start) = inner.paused_at.take() else { return false };
+        let Ok(mut inner) = self.inner.lock() else {
+            return false;
+        };
+        let Some(start) = inner.paused_at.take() else {
+            return false;
+        };
         inner.paused_before += start.elapsed().min(self.max_pause);
         self.changed.notify_all();
         true
@@ -104,14 +112,19 @@ impl Control {
     pub fn paused_for(&self) -> Duration {
         self.inner.lock().map_or(Duration::ZERO, |mut inner| {
             inner.expire(Instant::now(), self.max_pause);
-            inner.paused_before + inner.paused_at.map_or(Duration::ZERO, |start| start.elapsed())
+            inner.paused_before
+                + inner
+                    .paused_at
+                    .map_or(Duration::ZERO, |start| start.elapsed())
         })
     }
 
     /// Waits while paused, for at most the given time.
     pub fn wait(&self, limit: Duration) -> Gate {
         let start = Instant::now();
-        let Ok(mut inner) = self.inner.lock() else { return Gate::Stopped };
+        let Ok(mut inner) = self.inner.lock() else {
+            return Gate::Stopped;
+        };
         loop {
             inner.expire(Instant::now(), self.max_pause);
             if inner.stopped {
@@ -123,7 +136,10 @@ impl Control {
             let Some(left) = limit.checked_sub(start.elapsed()).filter(|d| !d.is_zero()) else {
                 return Gate::Paused;
             };
-            match self.changed.wait_timeout(inner, left.min(Duration::from_secs(1))) {
+            match self
+                .changed
+                .wait_timeout(inner, left.min(Duration::from_secs(1)))
+            {
                 Ok((next, _)) => inner = next,
                 Err(_) => return Gate::Stopped,
             }
@@ -133,9 +149,13 @@ impl Control {
     /// Sleeps, or returns early when the run is ended.
     pub fn sleep(&self, time: Duration) {
         let start = Instant::now();
-        let Ok(mut inner) = self.inner.lock() else { return };
+        let Ok(mut inner) = self.inner.lock() else {
+            return;
+        };
         while !inner.stopped {
-            let Some(left) = time.checked_sub(start.elapsed()).filter(|d| !d.is_zero()) else { return };
+            let Some(left) = time.checked_sub(start.elapsed()).filter(|d| !d.is_zero()) else {
+                return;
+            };
             match self.changed.wait_timeout(inner, left) {
                 Ok((next, _)) => inner = next,
                 Err(_) => return,
@@ -163,7 +183,11 @@ mod tests {
         let control = Arc::new(Control::default());
         assert_eq!(control.wait(SHORT), Gate::Open);
         assert!(control.pause() && !control.pause() && control.is_paused());
-        assert_eq!(control.wait(SHORT), Gate::Paused, "the wait itself is bounded");
+        assert_eq!(
+            control.wait(SHORT),
+            Gate::Paused,
+            "the wait itself is bounded"
+        );
         let other = control.clone();
         let waiting = std::thread::spawn(move || other.wait(Duration::from_secs(20)));
         std::thread::sleep(SHORT);

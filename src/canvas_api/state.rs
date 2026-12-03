@@ -41,7 +41,10 @@ pub fn summary(draft: &Draft) -> Value {
     }
     let mut listed: Vec<Value> = Vec::new();
     // Selected elements matter most, then what is not already described by its group.
-    let first = document.elements.iter().filter(|e| draft.selection.contains(&e.id));
+    let first = document
+        .elements
+        .iter()
+        .filter(|e| draft.selection.contains(&e.id));
     let rest = document
         .elements
         .iter()
@@ -49,13 +52,20 @@ pub fn summary(draft: &Draft) -> Value {
     for e in first.chain(rest).take(LISTED) {
         listed.push(brief(draft, e));
     }
-    let grouped = document.elements.iter().filter(|e| e.group.is_some()).count();
+    let grouped = document
+        .elements
+        .iter()
+        .filter(|e| e.group.is_some())
+        .count();
     let mut value = json!({
         "total": document.elements.len(),
         "kinds": kinds,
         "elements": listed,
     });
-    let left = document.elements.len().saturating_sub(listed_count(&value) + grouped);
+    let left = document
+        .elements
+        .len()
+        .saturating_sub(listed_count(&value) + grouped);
     if left > 0 {
         value["not_listed"] = json!(left);
     }
@@ -91,7 +101,13 @@ pub(super) fn get_state(draft: &mut Draft, arguments: &Value) -> Outcome {
         &mut problems,
     );
     let full = call
-        .one_of("detail", &["summary", "full"], |d| matches!(d, "summary" | "full").then(|| d == "full"), &[], &mut problems)
+        .one_of(
+            "detail",
+            &["summary", "full"],
+            |d| matches!(d, "summary" | "full").then(|| d == "full"),
+            &[],
+            &mut problems,
+        )
         .unwrap_or(false);
     let pictures = call.flag("pictures", &mut problems).unwrap_or(false);
     let names = call.strings("ids", 1_000, &mut problems);
@@ -129,7 +145,9 @@ pub(super) fn get_state(draft: &mut Draft, arguments: &Value) -> Outcome {
             if !wanted {
                 continue;
             }
-            let Ok(json) = serde_json::to_value(e) else { continue };
+            let Ok(json) = serde_json::to_value(e) else {
+                continue;
+            };
             bytes += json.to_string().len();
             if bytes > FULL_BYTES {
                 left += 1;
@@ -145,15 +163,26 @@ pub(super) fn get_state(draft: &mut Draft, arguments: &Value) -> Outcome {
     }
     Ok(ToolResult {
         value,
-        pictures: if pictures { draft.attached.as_ref().clone() } else { Vec::new() },
+        pictures: if pictures {
+            draft.attached.as_ref().clone()
+        } else {
+            Vec::new()
+        },
         error: false,
     })
 }
 
 pub(super) fn finish(draft: &mut Draft, arguments: &Value) -> Outcome {
     let mut problems = Problems::default();
-    let call = Object::read(arguments, "", &[("summary", &["title", "message"])], &mut problems);
-    let summary = call.text("summary", 2_000, &mut problems).unwrap_or_default();
+    let call = Object::read(
+        arguments,
+        "",
+        &[("summary", &["title", "message"])],
+        &mut problems,
+    );
+    let summary = call
+        .text("summary", 2_000, &mut problems)
+        .unwrap_or_default();
     problems.check()?;
     let warnings = review::final_check(draft);
     if draft.profile == Profile::Headless {
@@ -167,9 +196,12 @@ pub(super) fn finish(draft: &mut Draft, arguments: &Value) -> Outcome {
     }
     if !draft.changed() && draft.mode != Mode::Tidy && !draft.asked_to_look {
         draft.asked_to_look = true;
-        return Ok(ToolResult::ok(json!({"finished":false,"say":"Nothing has been drawn yet. Draw, or call finish again to end without changes."})));
+        return Ok(ToolResult::ok(
+            json!({"finished":false,"say":"Nothing has been drawn yet. Draw, or call finish again to end without changes."}),
+        ));
     }
-    let unseen = draft.vision && draft.changed() && (draft.looks == 0 || draft.strokes_since_look > 12);
+    let unseen =
+        draft.vision && draft.changed() && (draft.looks == 0 || draft.strokes_since_look > 12);
     if !draft.asked_to_look && (unseen || !warnings.is_empty()) {
         draft.asked_to_look = true;
         return Ok(ToolResult::ok(json!({
@@ -202,49 +234,95 @@ pub(super) fn legacy_get_state(draft: &mut Draft, arguments: &Value) -> Outcome 
         "scope": scope,
         "pictures": draft.snapshot.map(|s| json!({"main":s.main.describe(),"whole_canvas":s.overview.map(|f| f.describe())})),
     });
-    let wanted = arguments.get("include_snapshot_png").and_then(Value::as_bool) == Some(true);
+    let mut problems = Problems::default();
+    let input = Object::read(
+        arguments,
+        "",
+        &[("include_snapshot_png", &[])],
+        &mut problems,
+    );
+    let wanted = input
+        .flag("include_snapshot_png", &mut problems)
+        .unwrap_or(false);
+    problems.check()?;
     Ok(ToolResult {
         value,
-        pictures: if wanted { draft.attached.iter().take(1).cloned().collect() } else { Vec::new() },
+        pictures: if wanted {
+            draft.attached.iter().take(1).cloned().collect()
+        } else {
+            Vec::new()
+        },
         error: false,
     })
 }
 
-pub(super) fn legacy_apply_patch(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
+pub(super) fn legacy_apply_patch(
+    draft: &mut Draft,
+    arguments: &Value,
+    host: &mut dyn Host,
+) -> Outcome {
     let mut problems = Problems::default();
     let call = Object::read(
         arguments,
         "",
-        &[("base_revision", &["revision"]), ("operation_id", &[]), ("summary", &[]), ("delete_ids", &["delete"]), ("upsert_elements", &["elements"])],
+        &[
+            ("base_revision", &["revision"]),
+            ("operation_id", &[]),
+            ("summary", &[]),
+            ("delete_ids", &["delete"]),
+            ("upsert_elements", &["elements"]),
+        ],
         &mut problems,
     );
     for name in ["base_revision", "operation_id"] {
-        call.require(name, "from canvas_get_state, or your own unique text", &mut problems);
+        call.require(
+            name,
+            "from canvas_get_state, or your own unique text",
+            &mut problems,
+        );
     }
     let base_revision = call.integer("base_revision", 0..=u64::MAX, &mut problems);
     let operation_id = call.id("operation_id", &mut problems);
-    let summary = call.text("summary", 2_000, &mut problems).unwrap_or_default();
+    let summary = call
+        .text("summary", 2_000, &mut problems)
+        .unwrap_or_default();
     let delete_ids = call.strings("delete_ids", 10_000, &mut problems);
     let items = call.list("upsert_elements", 10_000, &mut problems);
     let mut upsert_elements = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
         let id = item.get("id").and_then(Value::as_str).unwrap_or("");
         let existing = draft.base.elements.iter().find(|e| e.id == id);
-        upsert_elements.extend(legacy::element(item, &at("upsert_elements", i), existing, true, &mut problems));
+        upsert_elements.extend(legacy::element(
+            item,
+            &at("upsert_elements", i),
+            existing,
+            true,
+            &mut problems,
+        ));
     }
     problems.check()?;
     let (Some(base_revision), Some(operation_id)) = (base_revision, operation_id) else {
-        return Ok(ToolResult::error("base_revision and operation_id are required"));
+        return Ok(ToolResult::error(
+            "base_revision and operation_id are required",
+        ));
     };
     if base_revision != draft.revision {
         return Ok(ToolResult::error("Patch revision is stale"));
     }
-    let patch = Patch { base_revision, operation_id, summary, delete_ids, upsert_elements };
+    let patch = Patch {
+        base_revision,
+        operation_id,
+        summary,
+        delete_ids,
+        upsert_elements,
+    };
     if let Some(existing) = &draft.receipt {
         let same = existing.operation_id == patch.operation_id
             && serde_json::to_value(existing).ok() == serde_json::to_value(&patch).ok();
         return Ok(if same {
-            ToolResult::ok(json!({"accepted":true,"operation_id":patch.operation_id,"replayed":true}))
+            ToolResult::ok(
+                json!({"accepted":true,"operation_id":patch.operation_id,"replayed":true}),
+            )
         } else {
             ToolResult::error("A patch has already been accepted for this request")
         });
@@ -255,7 +333,9 @@ pub(super) fn legacy_apply_patch(draft: &mut Draft, arguments: &Value, host: &mu
     };
     draft.receipt = Some(patch.clone());
     draft.accept(next, None, host)?;
-    Ok(ToolResult::ok(json!({"accepted":true,"operation_id":patch.operation_id,"note":"Staged; the app commits it after successful completion."})))
+    Ok(ToolResult::ok(
+        json!({"accepted":true,"operation_id":patch.operation_id,"note":"Staged; the app commits it after successful completion."}),
+    ))
 }
 
 #[cfg(test)]
@@ -286,8 +366,15 @@ mod tests {
     fn state_is_compact_until_asked_for_more() {
         let mut d = editor(Mode::Draw);
         let value = run(&mut d, "get_state", json!({}));
-        assert!(value.to_string().len() < 9_000, "{}", value.to_string().len());
-        assert_eq!(value["canvas"]["elements"][0]["id"], "r99", "the selection comes first");
+        assert!(
+            value.to_string().len() < 9_000,
+            "{}",
+            value.to_string().len()
+        );
+        assert_eq!(
+            value["canvas"]["elements"][0]["id"], "r99",
+            "the selection comes first"
+        );
         assert_eq!(value["canvas"]["groups"][0]["count"], 20);
         assert_eq!(value["canvas"]["not_listed"], 20);
         assert!(value.get("full_elements").is_none());
@@ -296,8 +383,16 @@ mod tests {
         let value = run(&mut d, "get_state", json!({"region":[0,0,60,200]}));
         let found = value["full_elements"].as_array().unwrap().len();
         assert!(found > 5 && found < 20, "{found}");
-        d.attached = Arc::new(vec![Picture { mime: "image/png", bytes: vec![1] }]);
-        let result = call(&mut d, "get_state", &json!({"pictures":true}), &mut Recorder::default());
+        d.attached = Arc::new(vec![Picture {
+            mime: "image/png",
+            bytes: vec![1],
+        }]);
+        let result = call(
+            &mut d,
+            "get_state",
+            &json!({"pictures":true}),
+            &mut Recorder::default(),
+        );
         assert_eq!(result.pictures.len(), 1);
     }
 
@@ -307,25 +402,47 @@ mod tests {
         d.base.elements.clear();
         d.document.elements.clear();
         d.brief = "a blue whale".into();
-        run(&mut d, "draw", json!({"strokes":[{"points":[[1,2],[30,40]]}]}));
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"points":[[1,2],[30,40]]}]}),
+        );
         let value = run(&mut d, "finish", json!({"summary":"A whale"}));
         assert_eq!(value["finished"], false);
         assert!(value["warnings"].to_string().contains("missing_colour"));
         run(&mut d, "look", json!({}));
-        assert_eq!(run(&mut d, "finish", json!({"summary":"A whale"}))["finished"], true);
-        assert!(fails(&mut d, "draw", json!({"strokes":[{"points":[[1,2],[30,40]]}]})).contains("already finished"));
+        assert_eq!(
+            run(&mut d, "finish", json!({"summary":"A whale"}))["finished"],
+            true
+        );
+        assert!(
+            fails(
+                &mut d,
+                "draw",
+                json!({"strokes":[{"points":[[1,2],[30,40]]}]})
+            )
+            .contains("already finished")
+        );
         assert_eq!(d.patch("fallback").unwrap().summary, "A whale");
         // A model that cannot see is not sent in circles.
         let mut d = editor(Mode::Draw);
         d.vision = false;
-        run(&mut d, "draw", json!({"strokes":[{"points":[[1,2],[30,40]]}]}));
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"points":[[1,2],[30,40]]}]}),
+        );
         assert_eq!(run(&mut d, "finish", json!({}))["finished"], true);
     }
 
     #[test]
     fn the_original_tools_still_work() {
         let mut d = editor(Mode::Draw);
-        let state = run(&mut d, "canvas_get_state", json!({"include_snapshot_png":true}));
+        let state = run(
+            &mut d,
+            "canvas_get_state",
+            json!({"include_snapshot_png":true}),
+        );
         assert_eq!(state["scope"], "generation");
         assert_eq!(state["scene"]["elements"].as_array().unwrap().len(), 120);
         let patch = json!({"base_revision":3,"operation_id":"once","summary":"Add","delete_ids":[],"upsert_elements":[{"id":"n","kind":"rect","x":1,"y":2,"w":3,"h":4,"style":{"color":"#ff0000"}}]});
@@ -334,7 +451,11 @@ mod tests {
         assert_eq!(host.changes.len(), 1);
         let again = call(&mut d, "canvas_apply_patch", &patch, &mut host);
         assert!(!again.error && again.value["replayed"] == true);
-        assert_eq!(host.changes.len(), 1, "a retry must not stage another mutation");
+        assert_eq!(
+            host.changes.len(),
+            1,
+            "a retry must not stage another mutation"
+        );
         let mut other = patch.clone();
         other["operation_id"] = json!("twice");
         assert!(call(&mut d, "canvas_apply_patch", &other, &mut host).error);
@@ -345,9 +466,15 @@ mod tests {
         stale["base_revision"] = json!(2);
         assert!(fails(&mut d, "canvas_apply_patch", stale).contains("stale"));
         let mut bad = patch.clone();
-        bad["upsert_elements"] = json!([{"id":"a"},{"id":"b","kind":"rect","x":1,"y":1,"w":1,"stlye":{}}]);
+        bad["upsert_elements"] =
+            json!([{"id":"a"},{"id":"b","kind":"rect","x":1,"y":1,"w":1,"stlye":{}}]);
         let error = fails(&mut d, "canvas_apply_patch", bad);
-        for expected in ["upsert_elements[0].kind", "upsert_elements[0].w", "upsert_elements[1].h", "did you mean `style`"] {
+        for expected in [
+            "upsert_elements[0].kind",
+            "upsert_elements[0].w",
+            "upsert_elements[1].h",
+            "did you mean `style`",
+        ] {
             assert!(error.contains(expected), "missing {expected}: {error}");
         }
         let edit = json!({"base_revision":3,"operation_id":"e","summary":"","delete_ids":[],"upsert_elements":[{"id":"r1","x":5}]});

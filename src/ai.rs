@@ -1,6 +1,5 @@
 //! OpenCode V2 requests. Each request owns a fresh root session whose drawing is staged and
 //! committed as one change. Follow-ups continue the session on a newly frozen canvas.
-pub use crate::canvas_api::{Mode, Scope};
 use crate::canvas_api::{
     self, Draft, Picture, Profile,
     control::Control,
@@ -8,6 +7,7 @@ use crate::canvas_api::{
     look::{self, Frame},
     render,
 };
+pub use crate::canvas_api::{Mode, Scope};
 use crate::mcp::{self, Run, ServerState};
 use crate::scene::{Document, Element, Patch, Stage};
 use serde::{Deserialize, Serialize};
@@ -18,7 +18,10 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::Duration;
 use uuid::Uuid;
 use wait_timeout::ChildExt;
@@ -223,6 +226,7 @@ pub(crate) fn state_dir() -> PathBuf {
 }
 
 #[derive(Debug)]
+#[allow(dead_code)] // The editor split consumes the live progress events.
 pub enum Event {
     /// Everything drawn so far in this turn, after every accepted call.
     Preview {
@@ -237,7 +241,10 @@ pub enum Event {
         stage: Option<Stage>,
     },
     /// The AI moved on to this stage.
-    Stage { session_id: String, stage: Stage },
+    Stage {
+        session_id: String,
+        stage: Stage,
+    },
     /// The AI looked at this world rectangle.
     Look {
         session_id: String,
@@ -294,7 +301,7 @@ struct Session {
     /// Elements earlier turns added. A follow-up may change them.
     owned: Vec<String>,
     /// Held by the turn that uses the session, so a follow-up starts after the last one's cleanup.
-    turn: Arc<Mutex<()>>,
+    turn: Arc<AtomicBool>,
     started: std::time::Instant,
 }
 
@@ -316,6 +323,7 @@ struct Turn {
     mode: Mode,
 }
 
+#[allow(dead_code)] // Follow-up and pen controls are the editor split's public integration points.
 impl Client {
     pub fn location(&self) -> PathBuf {
         self.location.clone()
@@ -417,6 +425,13 @@ impl Client {
             return Err("Enter a prompt first".into());
         }
         let mode = session.mode;
+        if session
+            .turn
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Err("The previous turn is still ending; try the follow-up shortly".into());
+        }
         session
             .owned
             .retain(|id| request.document.elements.iter().any(|e| &e.id == id));
@@ -432,12 +447,15 @@ impl Client {
             mode,
         };
         {
-            let mut active = self
-                .server
-                .active
-                .lock()
-                .map_err(|_| "AI state unavailable")?;
+            let mut active = match self.server.active.lock() {
+                Ok(active) => active,
+                Err(_) => {
+                    session.turn.store(false, Ordering::Release);
+                    return Err("AI state unavailable".into());
+                }
+            };
             if active.is_some() {
+                session.turn.store(false, Ordering::Release);
                 return Err("An AI request is already running".into());
             }
             *active = Some(Run {
@@ -469,7 +487,13 @@ impl Client {
             }
         }
         std::thread::spawn(move || {
-            let guard = lock.lock();
+            struct TurnGuard(Arc<AtomicBool>);
+            impl Drop for TurnGuard {
+                fn drop(&mut self) {
+                    self.0.store(false, Ordering::Release);
+                }
+            }
+            let _guard = TurnGuard(lock);
             let result = if turn.control.stopped() {
                 Err("Cancelled".into())
             } else {
@@ -487,7 +511,6 @@ impl Client {
                     }
                 }
             }
-            drop(guard);
             wake(&waker);
         });
         Ok(())
@@ -712,11 +735,7 @@ impl Client {
     }
 
     /// Renders what the person sees, and the whole canvas when there is more of it.
-    fn freeze_pictures(
-        &self,
-        turn: &Turn,
-        vision: bool,
-    ) -> Result<Vec<(PathBuf, Frame)>, String> {
+    fn freeze_pictures(&self, turn: &Turn, vision: bool) -> Result<Vec<(PathBuf, Frame)>, String> {
         let (snapshot, dark, paper, assets) = {
             let active = self.server.active.lock().map_err(|_| "AI unavailable")?;
             let run = active
@@ -760,7 +779,11 @@ impl Client {
         for ((frame, shot), name) in frames.iter().zip(shots).zip(["canvas", "overview"]) {
             // Without a picture the run continues from the scene itself.
             let Ok(picture) = shot else { continue };
-            let extension = if picture.mime == "image/jpeg" { "jpg" } else { "png" };
+            let extension = if picture.mime == "image/jpeg" {
+                "jpg"
+            } else {
+                "png"
+            };
             let path = self
                 .location
                 .join(format!("{}.{name}.{extension}", turn.id));
@@ -937,7 +960,14 @@ fn outcome(session: &Value, baseline: Option<f64>) -> Option<&str> {
 }
 
 fn remove_pictures(location: &Path, id: &str) {
-    for name in ["canvas.png", "canvas.jpg", "overview.png", "overview.jpg", "png", "rune-canvas.json"] {
+    for name in [
+        "canvas.png",
+        "canvas.jpg",
+        "overview.png",
+        "overview.jpg",
+        "png",
+        "rune-canvas.json",
+    ] {
         let _ = fs::remove_file(location.join(format!("{id}.{name}")));
     }
 }
@@ -960,7 +990,11 @@ fn wait_for_completion(
             interrupt();
             return Err("Cancelled".into());
         }
-        if start.elapsed().saturating_sub(paused().saturating_sub(pause_at_start)) >= timeout {
+        if start
+            .elapsed()
+            .saturating_sub(paused().saturating_sub(pause_at_start))
+            >= timeout
+        {
             interrupt();
             return Err(
                 "OpenCode did not finish within 15 minutes; the request was interrupted.".into(),
@@ -977,7 +1011,11 @@ fn wait_for_completion(
                 }
             }
         }
-        progress(start.elapsed().saturating_sub(paused().saturating_sub(pause_at_start)));
+        progress(
+            start
+                .elapsed()
+                .saturating_sub(paused().saturating_sub(pause_at_start)),
+        );
         pause();
     }
 }
@@ -1033,7 +1071,9 @@ fn finish_archive(
 fn permissions(mode: Mode) -> Value {
     let mut rules = vec![json!({"action":"*","resource":"*","effect":"deny"})];
     for name in mode.allowed().iter().copied().chain([
-        "canvas_get_state", "canvas_layout_align", "canvas_apply_patch",
+        "canvas_get_state",
+        "canvas_layout_align",
+        "canvas_apply_patch",
     ]) {
         rules.push(json!({"action":format!("opendraw_{name}"),"resource":"*","effect":"allow"}));
     }
@@ -1236,6 +1276,27 @@ fn recover_owned_sessions(settings: &Settings) {
     }
 }
 
+/// Copy only validated, content-addressed image assets beside a saved drawing.
+pub fn install_assets(files: &[PathBuf], document: &Path) -> Result<(), String> {
+    let target = document.with_extension("assets");
+    for path in files {
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or("Invalid image asset")?;
+        if !crate::scene::valid_asset(name) {
+            return Err("Invalid image asset".into());
+        }
+        let bytes = render::read_image_file(path)?;
+        let (_, format) = look::decode(&bytes)?;
+        let installed = render::store_asset(&target, &bytes, look::extension(format))?;
+        if installed != name {
+            return Err("Image asset hash does not match its name".into());
+        }
+    }
+    Ok(())
+}
+
 /// An opt-in integration check against the configured live OpenCode service.
 pub fn smoke() -> Result<(), String> {
     let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
@@ -1394,6 +1455,131 @@ mod tests {
         );
         assert_eq!(result.unwrap_err(), "Cancelled");
         assert!(interrupted.get());
+    }
+
+    #[test]
+    fn each_mode_uses_an_explicit_least_privilege_allowlist() {
+        for mode in Mode::ALL {
+            let rules = permissions(mode);
+            let rules = rules.as_array().unwrap();
+            assert_eq!(rules[0]["effect"], "deny");
+            for name in mode.allowed() {
+                assert!(
+                    rules.iter().any(
+                        |r| r["action"] == format!("opendraw_{name}") && r["effect"] == "allow"
+                    )
+                );
+            }
+            for name in [
+                "canvas_get_state",
+                "canvas_layout_align",
+                "canvas_apply_patch",
+            ] {
+                assert!(
+                    rules
+                        .iter()
+                        .any(|r| r["action"] == format!("opendraw_{name}"))
+                );
+            }
+        }
+        assert!(
+            !permissions(Mode::Annotate)
+                .to_string()
+                .contains("opendraw_layout_align")
+        );
+    }
+
+    #[test]
+    fn finish_now_keeps_only_the_accepted_strokes_and_stops_late_calls() {
+        let (server, rx) = crate::mcp::tests::state(Document::default(), Mode::Draw);
+        let client = Client {
+            settings: Settings::default(),
+            server,
+            location: PathBuf::from("/tmp/opencode"),
+            sessions: Arc::default(),
+        };
+        let request = crate::mcp::tests::params(
+            "ses_own",
+            "draw",
+            json!({"strokes":[{"points":[[0,0],[20,20]]}]}),
+        );
+        assert!(crate::mcp::call_tool(&client.server, &request)["isError"].is_null());
+        let _ = rx.try_iter().count();
+        assert!(client.finish_now("ses_own"));
+        assert!(!client.finish_now("ses_own"));
+        let ended: Vec<_> = rx.try_iter().collect();
+        assert!(
+            matches!(&ended[..], [Event::Finished { patch: Some(p), .. }] if p.upsert_elements.len() == 1)
+        );
+        assert_eq!(
+            crate::mcp::call_tool(&client.server, &request)["isError"],
+            true
+        );
+    }
+
+    #[test]
+    fn follow_up_cannot_overlap_the_previous_turn_cleanup() {
+        let (server, _) = crate::mcp::tests::state(Document::default(), Mode::Draw);
+        *server.active.lock().unwrap() = None;
+        let client = Client {
+            settings: Settings::default(),
+            server,
+            location: PathBuf::from("/tmp/opencode"),
+            sessions: Arc::default(),
+        };
+        let session = Session {
+            settings: Settings::default(),
+            mode: Mode::Draw,
+            scope: Scope::default(),
+            owned: vec![],
+            turn: Arc::new(AtomicBool::new(true)),
+            started: std::time::Instant::now(),
+        };
+        client
+            .sessions
+            .lock()
+            .unwrap()
+            .insert("ses_own".into(), session);
+        let request = Request {
+            document: Document::default(),
+            revision: 1,
+            selection: vec![],
+            pointer: [0.0, 0.0],
+            window: [1200.0, 800.0],
+            dark: false,
+            text: "continue".into(),
+            mode: Mode::Draw,
+            assets: None,
+        };
+        let (tx, _) = std::sync::mpsc::channel();
+        let error = client
+            .follow_up("ses_own", request, tx, Arc::default())
+            .unwrap_err();
+        assert!(error.contains("previous turn"));
+        assert!(client.server.active.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn paused_time_does_not_consume_the_turn_deadline() {
+        use std::cell::Cell;
+        let n = Cell::new(0);
+        let paused = Cell::new(Duration::ZERO);
+        let outcome = wait_for_completion(
+            || true,
+            || {
+                n.set(n.get() + 1);
+                Ok((n.get() == 3).then_some(Ok(())))
+            },
+            || {},
+            |_| {},
+            || {
+                std::thread::sleep(Duration::from_millis(5));
+                paused.set(paused.get() + Duration::from_secs(1));
+            },
+            || paused.get(),
+            Duration::from_millis(3),
+        );
+        assert!(outcome.is_ok());
     }
 
     #[test]

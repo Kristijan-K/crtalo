@@ -35,9 +35,21 @@ const ELEMENT: &[Field] = &[
 ];
 
 const STYLE: &[Field] = &[
-    ("stroke", &["color", "colour", "stroke_color", "strokeColor", "stroke_colour"]),
+    (
+        "stroke",
+        &[
+            "color",
+            "colour",
+            "stroke_color",
+            "strokeColor",
+            "stroke_colour",
+        ],
+    ),
     ("fill", &["fill_color", "fillColor", "background"]),
-    ("stroke_width", &["width", "size", "strokeWidth", "thickness"]),
+    (
+        "stroke_width",
+        &["width", "size", "strokeWidth", "thickness"],
+    ),
     ("corner_radius", &["radius", "cornerRadius"]),
     ("roughness", &[]),
     ("opacity", &["alpha"]),
@@ -61,18 +73,37 @@ const BINDINGS: &[Field] = &[
 ];
 
 const NUMBERS: &[&str] = &[
-    "x", "y", "w", "h", "rotation", "stroke_width", "corner_radius", "roughness", "opacity", "fill_angle", "font_size",
+    "x",
+    "y",
+    "w",
+    "h",
+    "rotation",
+    "stroke_width",
+    "corner_radius",
+    "roughness",
+    "opacity",
+    "fill_angle",
+    "font_size",
 ];
 
 /// Moves known spellings to their documented name. Unknown ones are problems, or dropped when lenient.
-fn rename(value: &Value, path: &str, known: &[Field], strict: bool, problems: &mut Problems) -> Option<Map<String, Value>> {
+fn rename(
+    value: &Value,
+    path: &str,
+    known: &[Field],
+    strict: bool,
+    problems: &mut Problems,
+) -> Option<Map<String, Value>> {
     let Value::Object(map) = value else {
         problems.add(path, "expected an object");
         return None;
     };
     let mut out = Map::new();
     for (key, v) in map {
-        match known.iter().find(|(name, aliases)| name == key || aliases.contains(&key.as_str())) {
+        match known
+            .iter()
+            .find(|(name, aliases)| name == key || aliases.contains(&key.as_str()))
+        {
             Some((name, _)) => {
                 out.insert((*name).to_owned(), v.clone());
             }
@@ -88,7 +119,13 @@ fn rename(value: &Value, path: &str, known: &[Field], strict: bool, problems: &m
 }
 
 /// One element. With an existing one, fields that are not given keep their value and null clears.
-pub fn element(value: &Value, path: &str, existing: Option<&Element>, strict: bool, problems: &mut Problems) -> Option<Element> {
+pub fn element(
+    value: &Value,
+    path: &str,
+    existing: Option<&Element>,
+    strict: bool,
+    problems: &mut Problems,
+) -> Option<Element> {
     let before = problems.len();
     let mut fields = rename(value, path, ELEMENT, strict, problems)?;
     for (name, known, colours) in [
@@ -108,7 +145,10 @@ pub fn element(value: &Value, path: &str, existing: Option<&Element>, strict: bo
                     Some(c) => {
                         nested.insert((*key).to_owned(), json!(c));
                     }
-                    None => problems.add(join(&inner, key), format!("{text:?} is not a colour; use #rrggbb, transparent or auto")),
+                    None => problems.add(
+                        join(&inner, key),
+                        format!("{text:?} is not a colour; use #rrggbb, transparent or auto"),
+                    ),
                 }
             }
         }
@@ -167,11 +207,22 @@ pub fn element(value: &Value, path: &str, existing: Option<&Element>, strict: bo
     if let Some(Value::String(kind)) = merged.get("kind")
         && !KINDS.contains(&kind.as_str())
     {
-        let hint = args::closest(kind, KINDS.iter().copied()).map_or(String::new(), |k| format!("; did you mean `{k}`?"));
-        problems.add(join(path, "kind"), format!("{kind:?} is not one of {}{hint}", KINDS.join(", ")));
+        let hint = args::closest(kind, KINDS.iter().copied())
+            .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
+        problems.add(
+            join(path, "kind"),
+            format!("{kind:?} is not one of {}{hint}", KINDS.join(", ")),
+        );
     }
-    let line = matches!(merged.get("kind").and_then(Value::as_str), Some("freehand" | "line" | "arrow"));
-    let drawn = merged.get("points").and_then(Value::as_array).is_some_and(|p| p.len() >= 2) || merged.get("d").is_some_and(Value::is_string);
+    let line = matches!(
+        merged.get("kind").and_then(Value::as_str),
+        Some("freehand" | "line" | "arrow")
+    );
+    let drawn = merged
+        .get("points")
+        .and_then(Value::as_array)
+        .is_some_and(|p| p.len() >= 2)
+        || merged.get("d").is_some_and(Value::is_string);
     for name in ["x", "y", "w", "h"] {
         if merged.get(name).is_none_or(Value::is_null) {
             if line && drawn && matches!(name, "w" | "h") {
@@ -182,7 +233,11 @@ pub fn element(value: &Value, path: &str, existing: Option<&Element>, strict: bo
         }
     }
     for name in ["w", "h"] {
-        if merged.get(name).and_then(Value::as_f64).is_some_and(|n| n < 0.0) {
+        if merged
+            .get(name)
+            .and_then(Value::as_f64)
+            .is_some_and(|n| n < 0.0)
+        {
             problems.add(join(path, name), "must not be negative");
         }
     }
@@ -264,8 +319,14 @@ pub fn plan(value: &Value, path: &str, strict: bool, problems: &mut Problems) ->
         }
         let before = problems.len();
         if let Some(e) = element(item, &path, None, strict, problems) {
-            if matches!(e.kind.as_str(), "freehand" | "line" | "arrow") && e.points.len() < 2 && e.d.is_none() {
-                problems.add(join(&path, "points"), "every freehand, line and arrow element needs at least two local [x,y] points");
+            if matches!(e.kind.as_str(), "freehand" | "line" | "arrow")
+                && e.points.len() < 2
+                && e.d.is_none()
+            {
+                problems.add(
+                    join(&path, "points"),
+                    "every freehand, line and arrow element needs at least two local [x,y] points",
+                );
             }
             if matches!(e.kind.as_str(), "image" | "code" | "table") && problems.len() == before {
                 let mut one = crate::scene::Document::default();
@@ -284,7 +345,10 @@ pub fn plan(value: &Value, path: &str, strict: bool, problems: &mut Problems) ->
 pub fn unstyled(value: &Value) -> usize {
     value.as_array().map_or(0, |list| {
         list.iter()
-            .filter(|e| e.get("kind").and_then(Value::as_str) == Some("freehand") && e.get("style").is_none_or(Value::is_null))
+            .filter(|e| {
+                e.get("kind").and_then(Value::as_str) == Some("freehand")
+                    && e.get("style").is_none_or(Value::is_null)
+            })
             .count()
     })
 }
@@ -300,25 +364,61 @@ mod tests {
         e.points = vec![[0.0, 0.0], [100.0, 30.0]];
         e.style.stroke = "#123456".into();
         let mut problems = Problems::default();
-        let merged = element(&json!({"id":e.id,"x":200,"style":{"fill":"#abcdef"}}), "p", Some(&e), true, &mut problems).unwrap();
-        assert_eq!((merged.x, merged.label.as_deref()), (200.0, Some("Keep me")));
+        let merged = element(
+            &json!({"id":e.id,"x":200,"style":{"fill":"#abcdef"}}),
+            "p",
+            Some(&e),
+            true,
+            &mut problems,
+        )
+        .unwrap();
+        assert_eq!(
+            (merged.x, merged.label.as_deref()),
+            (200.0, Some("Keep me"))
+        );
         assert_eq!(merged.points, e.points);
-        assert_eq!((merged.style.stroke.as_str(), merged.style.fill.as_str()), ("#123456", "#abcdef"));
-        let cleared = element(&json!({"id":e.id,"label":null,"points":[]}), "p", Some(&e), true, &mut problems).unwrap();
+        assert_eq!(
+            (merged.style.stroke.as_str(), merged.style.fill.as_str()),
+            ("#123456", "#abcdef")
+        );
+        let cleared = element(
+            &json!({"id":e.id,"label":null,"points":[]}),
+            "p",
+            Some(&e),
+            true,
+            &mut problems,
+        )
+        .unwrap();
         assert!(cleared.label.is_none() && cleared.points.is_empty());
     }
 
     #[test]
     fn every_bad_element_is_reported_at_once() {
         let mut problems = Problems::default();
-        plan(&json!([
-            {"id":"a","kind":"rect","x":0,"y":0,"style":{"colour":"red","opactiy":1}},
-            {"id":"a","kind":"rectt","x":0,"y":"b","w":1,"h":-1},
-            {"kind":"freehand","x":0,"y":0},
-            {"id":"d","kind":"freehand","x":0,"y":0,"w":9,"h":9,"stroke_colour":"red","points":[[0,0],[1]]}
-        ]), "plan.elements", true, &mut problems);
+        plan(
+            &json!([
+                {"id":"a","kind":"rect","x":0,"y":0,"style":{"colour":"red","opactiy":1}},
+                {"id":"a","kind":"rectt","x":0,"y":"b","w":1,"h":-1},
+                {"kind":"freehand","x":0,"y":0},
+                {"id":"d","kind":"freehand","x":0,"y":0,"w":9,"h":9,"stroke_colour":"red","points":[[0,0],[1]]}
+            ]),
+            "plan.elements",
+            true,
+            &mut problems,
+        );
         let text = problems.to_string();
-        for expected in ["elements[0].w", "elements[0].h", "did you mean `opacity`", "used twice", "did you mean `rect`", "elements[1].y", "elements[1].h", "elements[2].id", "elements[3].stroke_colour", "elements[3].points[1]"] {
+        for expected in [
+            "elements[0].w",
+            "elements[0].h",
+            "did you mean `opacity`",
+            "used twice",
+            "did you mean `rect`",
+            "elements[1].y",
+            "elements[1].h",
+            "elements[2].id",
+            "elements[3].stroke_colour",
+            "elements[3].points[1]",
+        ] {
             assert!(text.contains(expected), "missing {expected}: {text}");
         }
     }
@@ -337,7 +437,14 @@ mod tests {
         let e = element(&json!({"id":"a","kind":"freehand","x":100,"y":100,"w":400,"h":300,"points":[[10,20],[259,225]]}), "e", None, true, &mut problems).unwrap();
         assert_eq!([e.x, e.y, e.w, e.h], [110.0, 120.0, 249.0, 205.0]);
         assert_eq!(e.points, [[0.0, 0.0], [249.0, 205.0]]);
-        let e = element(&json!({"id":"a","kind":"freehand","x":50,"y":0,"d":"M10 10 L20 30"}), "e", None, true, &mut problems).unwrap();
+        let e = element(
+            &json!({"id":"a","kind":"freehand","x":50,"y":0,"d":"M10 10 L20 30"}),
+            "e",
+            None,
+            true,
+            &mut problems,
+        )
+        .unwrap();
         assert_eq!([e.x, e.y, e.w, e.h], [60.0, 10.0, 10.0, 20.0]);
     }
 }

@@ -1,6 +1,6 @@
 use crate::ai::{self, Client, Event, Settings};
 use crate::persistence::{self, Event as SaveEvent, Persistence};
-use crate::scene::{Bindings, Document, Element, Store, apply_patch};
+use crate::scene::{Bindings, Document, Element, Store};
 use rune::{Drag, FileDialogOptions, Key, KeyEvent, Phase, TextEdit, Tx, WheelEvent};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -89,8 +89,6 @@ pub struct AppState {
     pub spinner: usize,
     spinner_started: Option<Instant>,
     waker: ai::SharedWake,
-    frozen_selection: Vec<String>,
-    frozen_generation: bool,
     gesture: Option<Gesture>,
     pending_action: Option<DocumentAction>,
     persistence: Option<Persistence>,
@@ -223,8 +221,6 @@ impl AppState {
             spinner: 0,
             spinner_started: None,
             waker,
-            frozen_selection: Vec::new(),
-            frozen_generation: false,
             gesture: None,
             pending_action: None,
             persistence,
@@ -378,10 +374,18 @@ impl AppState {
         };
         let request = client.submit(
             ai::Request {
-                document: self.store.document.clone(), revision: self.store.revision,
-                selection: self.selected.clone(), pointer: self.cursor_world(), window: self.canvas_size,
-                dark: false, text: self.prompt.text.clone(),
-                mode: if self.cleanup { ai::Mode::Tidy } else { ai::Mode::guess(&self.prompt.text) },
+                document: self.store.document.clone(),
+                revision: self.store.revision,
+                selection: self.selected.clone(),
+                pointer: self.cursor_world(),
+                window: self.canvas_size,
+                dark: false,
+                text: self.prompt.text.clone(),
+                mode: if self.cleanup {
+                    ai::Mode::Tidy
+                } else {
+                    ai::Mode::guess(&self.prompt.text)
+                },
                 assets: self.file.as_ref().map(|p| p.with_extension("assets")),
             },
             self.tx.clone(),
@@ -392,8 +396,6 @@ impl AppState {
                 self.active_session = Some(id);
                 self.spinner = 0;
                 self.spinner_started = Some(Instant::now());
-                self.frozen_selection = self.selected.clone();
-                self.frozen_generation = !self.cleanup;
                 self.modal = Modal::None;
                 self.prompt.focused = false;
                 self.status = "Working…".into();
@@ -549,13 +551,25 @@ impl AppState {
                     if self.active_session.as_deref() == Some(&session_id) =>
                 {
                     if self.store.revision == patch.base_revision && self.gesture.is_none() {
-                        self.preview = apply_patch(
-                            &self.store.document,
-                            &patch,
-                            &self.frozen_selection,
-                            self.frozen_generation,
-                        )
-                        .ok();
+                        self.preview = self.client.as_ref().and_then(|client| {
+                            client
+                                .scope(&session_id)
+                                .apply(&self.store.document, &patch)
+                                .ok()
+                        });
+                    }
+                }
+                Event::Assets { session_id, files }
+                    if self.active_session.as_deref() == Some(&session_id) =>
+                {
+                    let copied = self
+                        .file
+                        .as_deref()
+                        .ok_or_else(|| "Save this drawing before adding AI images".to_owned())
+                        .and_then(|path| ai::install_assets(&files, path));
+                    if let Err(e) = copied {
+                        self.cancel_ai();
+                        self.error = Some(format!("AI image was not applied: {e}"));
                     }
                 }
                 Event::Finished { session_id, patch }
@@ -572,11 +586,13 @@ impl AppState {
                         continue;
                     }
                     match patch {
-                        Some(patch) => match self.store.patch(
-                            &patch,
-                            &self.frozen_selection,
-                            self.frozen_generation,
-                        ) {
+                        Some(patch) => match self
+                            .client
+                            .as_ref()
+                            .ok_or_else(|| "AI client unavailable".to_owned())
+                            .and_then(|client| {
+                                client.scope(&session_id).commit(&mut self.store, &patch)
+                            }) {
                             Ok(true) => {
                                 self.selected.clear();
                                 self.queue_save();
@@ -1484,8 +1500,6 @@ mod tests {
             spinner: 0,
             spinner_started: None,
             waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
-            frozen_selection: Vec::new(),
-            frozen_generation: false,
             gesture: None,
             pending_action: None,
             persistence: None,

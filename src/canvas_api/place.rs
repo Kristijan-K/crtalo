@@ -7,7 +7,15 @@ use serde_json::{Value, json};
 use std::collections::HashSet;
 
 /// Formats handed to the import module, by the name models use.
-const TEXT_FORMATS: &[&str] = &["mermaid", "svg", "sql", "compose", "openapi", "excalidraw", "table"];
+const TEXT_FORMATS: &[&str] = &[
+    "mermaid",
+    "svg",
+    "sql",
+    "compose",
+    "openapi",
+    "excalidraw",
+    "table",
+];
 
 /// The one place that calls crate::import. It answers with an error until that module has its API;
 /// connect it as import::import(format, text, &Options { at, hand, dark }).
@@ -18,7 +26,9 @@ fn import_text(
     _hand: Hand,
     _dark: bool,
 ) -> Result<(Vec<Element>, Vec<String>), String> {
-    Err(format!("Placing {format} is not available in this build yet. Draw it with shapes or strokes instead."))
+    Err(format!(
+        "Placing {format} is not available in this build yet. Draw it with shapes or strokes instead."
+    ))
 }
 
 const FIELDS: &[Field] = &[
@@ -62,12 +72,21 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     let [what] = given.as_slice() else {
         problems.add(
             "arguments",
-            if given.is_empty() { "give one of image, code, mermaid, svg, sql, compose, openapi, excalidraw or table".to_owned() } else { format!("give only one of {}", given.join(", ")) },
+            if given.is_empty() {
+                "give one of image, code, mermaid, svg, sql, compose, openapi, excalidraw or table"
+                    .to_owned()
+            } else {
+                format!("give only one of {}", given.join(", "))
+            },
         );
         return Err(problems);
     };
-    let source = (*what == "image").then(|| look::source(draft, &call, "image", &mut problems)).flatten();
-    let text = (*what != "image").then(|| call.text(what, 500_000, &mut problems)).flatten();
+    let source = (*what == "image")
+        .then(|| look::source(draft, &call, "image", &mut problems))
+        .flatten();
+    let text = (*what != "image")
+        .then(|| call.text(what, 500_000, &mut problems))
+        .flatten();
     if text.as_ref().is_some_and(|t| t.trim().is_empty()) {
         problems.add(*what, "is empty");
     }
@@ -75,14 +94,24 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     let title = call.text("title", 500, &mut problems);
     let alt = call.text("alt", 2_000, &mut problems);
     let mut highlight = Vec::new();
-    for (i, v) in call.list("highlight", 1_000, &mut problems).iter().enumerate() {
+    for (i, v) in call
+        .list("highlight", 1_000, &mut problems)
+        .iter()
+        .enumerate()
+    {
         match super::args::number(v) {
             Some(n) if n >= 1.0 && n.fract() == 0.0 && n < 1e6 => highlight.push(n as u32),
-            _ => problems.add(super::args::at("highlight", i), "expected a line number from 1"),
+            _ => problems.add(
+                super::args::at("highlight", i),
+                "expected a line number from 1",
+            ),
         }
     }
     problems.check()?;
-    let centre = [draft.canvas[0] + draft.canvas[2] / 2.0, draft.canvas[1] + draft.canvas[3] / 2.0];
+    let centre = [
+        draft.canvas[0] + draft.canvas[2] / 2.0,
+        draft.canvas[1] + draft.canvas[3] / 2.0,
+    ];
     let mut warnings = Vec::new();
     let mut elements = match *what {
         "image" => {
@@ -107,14 +136,24 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
                 Some(size) => size,
                 None => [natural[0] * fit, natural[1] * fit],
             };
-            e.image = Some(ImageData { asset, natural, alt, ..ImageData::default() });
+            e.image = Some(ImageData {
+                asset,
+                natural,
+                alt,
+                ..ImageData::default()
+            });
             e.style.fill = "transparent".into();
             e.label = title;
             vec![e]
         }
         "code" => {
             let text = text.unwrap_or_default();
-            let columns = text.lines().map(|l| l.chars().count()).max().unwrap_or(0).clamp(20, 100) as f32;
+            let columns = text
+                .lines()
+                .map(|l| l.chars().count())
+                .max()
+                .unwrap_or(0)
+                .clamp(20, 100) as f32;
             let lines = text.lines().count().max(1) as f32;
             let mut e = Element::new("code", 0.0, 0.0);
             [e.w, e.h] = size.unwrap_or([columns * 8.4 + 72.0, lines * 20.0 + 40.0]);
@@ -129,9 +168,20 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
             });
             vec![e]
         }
-        format => match import_text(format, &text.unwrap_or_default(), at.unwrap_or(centre), hand, draft.dark) {
+        format => match import_text(
+            format,
+            &text.unwrap_or_default(),
+            at.unwrap_or(centre),
+            hand,
+            draft.dark,
+        ) {
             Ok((elements, notes)) => {
-                warnings.extend(notes.into_iter().take(10).map(|say| json!({"code":"import","say":say})));
+                warnings.extend(
+                    notes
+                        .into_iter()
+                        .take(10)
+                        .map(|say| json!({"code":"import","say":say})),
+                );
                 elements
             }
             Err(e) => return Err(Problems::one(format, e)),
@@ -157,7 +207,14 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     warnings.extend(review::off_canvas(draft, &ids));
     let mut result = receipt(draft, &ids, warnings);
     result.value["placed"] = json!(what);
-    if let Some(b) = geometry::union_all(draft.document.elements.iter().filter(|e| ids.contains(&e.id)).map(|e| [e.x, e.y, e.w, e.h])) {
+    if let Some(b) = geometry::union_all(
+        draft
+            .document
+            .elements
+            .iter()
+            .filter(|e| ids.contains(&e.id))
+            .map(|e| [e.x, e.y, e.w, e.h]),
+    ) {
         result.value["bounds"] = json!(geometry::report(b));
     }
     Ok(result)
@@ -174,11 +231,19 @@ mod tests {
     #[test]
     fn images_keep_their_shape_and_code_becomes_a_card() {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Annotate);
-        run(&mut d, "place", json!({"image":format!("data:image/png;base64,{}", STANDARD.encode(png(400, 200))),"at":[50,60],"box":300,"id":"shot"}));
+        run(
+            &mut d,
+            "place",
+            json!({"image":format!("data:image/png;base64,{}", STANDARD.encode(png(400, 200))),"at":[50,60],"box":300,"id":"shot"}),
+        );
         let e = d.element("shot").unwrap();
         assert_eq!([e.x, e.y, e.w, e.h], [50.0, 60.0, 300.0, 150.0]);
         assert_eq!(e.image.as_ref().unwrap().natural, [400.0, 200.0]);
-        run(&mut d, "place", json!({"code":"fn main() {}\n// hi","lang":"rust","highlight":[2],"id":"card"}));
+        run(
+            &mut d,
+            "place",
+            json!({"code":"fn main() {}\n// hi","lang":"rust","highlight":[2],"id":"card"}),
+        );
         let card = d.element("card").unwrap();
         assert_eq!(card.code.as_ref().unwrap().highlight, [2]);
         assert!(card.h > 60.0);
@@ -188,12 +253,26 @@ mod tests {
     fn bad_content_is_explained() {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
         assert!(fails(&mut d, "place", json!({})).contains("give one of"));
-        assert!(fails(&mut d, "place", json!({"code":"x","mermaid":"y"})).contains("give only one"));
-        assert!(fails(&mut d, "place", json!({"image":STANDARD.encode(b"GIF89a nope")})).contains("Not a PNG"));
+        assert!(
+            fails(&mut d, "place", json!({"code":"x","mermaid":"y"})).contains("give only one")
+        );
+        assert!(
+            fails(
+                &mut d,
+                "place",
+                json!({"image":STANDARD.encode(b"GIF89a nope")})
+            )
+            .contains("Not a PNG")
+        );
         assert!(fails(&mut d, "place", json!({"mermaid":"graph TD; a-->b"})).contains("mermaid"));
-        assert!(fails(&mut d, "place", json!({"code":"x","highlight":[0]})).contains("line number"));
+        assert!(
+            fails(&mut d, "place", json!({"code":"x","highlight":[0]})).contains("line number")
+        );
         assert!(d.document.elements.is_empty());
         let mut d = Draft::new(Document::default(), 0, Profile::Editor, Mode::Draw);
-        assert!(fails(&mut d, "place", json!({"image":{"path":"/etc/hostname"}})).contains("cannot be read here"));
+        assert!(
+            fails(&mut d, "place", json!({"image":{"path":"/etc/hostname"}}))
+                .contains("cannot be read here")
+        );
     }
 }

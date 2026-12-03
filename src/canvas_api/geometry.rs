@@ -79,7 +79,9 @@ pub fn parse_path(d: &str) -> Result<BezPath, String> {
         return Err("is empty".into());
     }
     if d.len() > MAX_PATH_BYTES {
-        return Err(format!("must be at most {MAX_PATH_BYTES} characters; split it into several strokes"));
+        return Err(format!(
+            "must be at most {MAX_PATH_BYTES} characters; split it into several strokes"
+        ));
     }
     if let Some(bad) = d.chars().find(|c| {
         !(c.is_ascii_digit()
@@ -96,7 +98,9 @@ pub fn parse_path(d: &str) -> Result<BezPath, String> {
         return Err("draws nothing".into());
     }
     let limit = f64::from(super::args::MAX_COORDINATE);
-    let fits = |p: kurbo::Point| p.x.is_finite() && p.y.is_finite() && p.x.abs() <= limit && p.y.abs() <= limit;
+    let fits = |p: kurbo::Point| {
+        p.x.is_finite() && p.y.is_finite() && p.x.abs() <= limit && p.y.abs() <= limit
+    };
     let ok = path.elements().iter().all(|el| match *el {
         PathEl::MoveTo(a) | PathEl::LineTo(a) => fits(a),
         PathEl::QuadTo(a, b) => fits(a) && fits(b),
@@ -121,9 +125,9 @@ pub fn subpaths(path: &BezPath) -> Vec<BezPath> {
             }
             other => {
                 // Drawing on after Z continues from the start point.
-                let restart = out.last().is_some_and(|s| {
-                    matches!(s.elements().last(), Some(PathEl::ClosePath))
-                });
+                let restart = out
+                    .last()
+                    .is_some_and(|s| matches!(s.elements().last(), Some(PathEl::ClosePath)));
                 if restart {
                     let start = out.last().and_then(|s| match s.elements().first() {
                         Some(PathEl::MoveTo(p)) => Some(*p),
@@ -149,7 +153,12 @@ pub fn ends_closed(path: &BezPath) -> bool {
 
 pub fn path_bounds(path: &BezPath) -> Rect {
     let b = path.bounding_box();
-    [b.x0 as f32, b.y0 as f32, b.width() as f32, b.height() as f32]
+    [
+        b.x0 as f32,
+        b.y0 as f32,
+        b.width() as f32,
+        b.height() as f32,
+    ]
 }
 
 /// Path data moved so that (x, y) becomes the origin.
@@ -171,7 +180,12 @@ pub fn path_text(path: &BezPath) -> String {
             PathEl::CurveTo(a, b, c) => write!(
                 out,
                 "C{} {} {} {} {} {}",
-                r(a.x), r(a.y), r(b.x), r(b.y), r(c.x), r(c.y)
+                r(a.x),
+                r(a.y),
+                r(b.x),
+                r(b.y),
+                r(c.x),
+                r(c.y)
             ),
             PathEl::ClosePath => write!(out, "Z"),
         };
@@ -231,7 +245,10 @@ pub fn lines(document: &Document, e: &Element) -> Vec<Vec<Point>> {
             (0..=48)
                 .map(|i| {
                     let a = i as f32 * std::f32::consts::TAU / 48.0;
-                    [e.x + e.w * (0.5 + 0.5 * a.cos()), e.y + e.h * (0.5 + 0.5 * a.sin())]
+                    [
+                        e.x + e.w * (0.5 + 0.5 * a.cos()),
+                        e.y + e.h * (0.5 + 0.5 * a.sin()),
+                    ]
                 })
                 .collect(),
         ],
@@ -328,7 +345,10 @@ pub fn chain(mut strokes: Vec<Vec<Point>>) -> (Vec<Point>, f32) {
         let tail = out[out.len() - 1];
         let mut best = (f32::INFINITY, 0, false);
         for (i, s) in strokes.iter().enumerate() {
-            for (d, flip) in [(distance(tail, s[0]), false), (distance(tail, s[s.len() - 1]), true)] {
+            for (d, flip) in [
+                (distance(tail, s[0]), false),
+                (distance(tail, s[s.len() - 1]), true),
+            ] {
                 if d < best.0 {
                     best = (d, i, flip);
                 }
@@ -387,7 +407,10 @@ mod tests {
         let path = parse_path("M100,200 C100,100 300,100 300,200").unwrap();
         let b = path_bounds(&path);
         assert_eq!([b[0], b[2]], [100.0, 200.0]);
-        assert!((b[1] - 125.0).abs() < 0.1, "the curve, not its control points: {b:?}");
+        assert!(
+            (b[1] - 125.0).abs() < 0.1,
+            "the curve, not its control points: {b:?}"
+        );
         let local = local_path(&path, b[0], b[1]);
         let again = path_bounds(&parse_path(&local).unwrap());
         assert!(again[0].abs() < 0.02 && again[1].abs() < 0.02, "{again:?}");
@@ -396,7 +419,20 @@ mod tests {
 
     #[test]
     fn untrusted_path_data_is_refused_not_crashed_on() {
-        for bad in ["", "L10 10", "M", "M0", "M0 0", "M 0 0 L", "M0 0 L1e400 0", "M0 0 X9 9", "M0 0 L\u{1F98A}", "M0 0 A0 0 0 0", "M0 0 L9999999 0", "M1e-999,--3"] {
+        for bad in [
+            "",
+            "L10 10",
+            "M",
+            "M0",
+            "M0 0",
+            "M 0 0 L",
+            "M0 0 L1e400 0",
+            "M0 0 X9 9",
+            "M0 0 L\u{1F98A}",
+            "M0 0 A0 0 0 0",
+            "M0 0 L9999999 0",
+            "M1e-999,--3",
+        ] {
             assert!(parse_path(bad).is_err(), "{bad}");
         }
         assert!(parse_path(&format!("M0 0{}", "L1 1".repeat(6_000))).is_err());
@@ -422,7 +458,10 @@ mod tests {
         assert_eq!(outline.len(), 6);
         assert_eq!(outline[2], [10.0, 1.0]);
         assert_eq!(gap, 2.0);
-        assert_eq!(polygon_area(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]), 100.0);
+        assert_eq!(
+            polygon_area(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
+            100.0
+        );
     }
 
     #[test]
@@ -430,7 +469,10 @@ mod tests {
         let m = measure(&[[0.0, 0.0], [10.0, 0.0], [10.0, 0.0], [10.0, 10.0]]);
         assert_eq!((m.length, m.longest, m.turning), (20.0, 10.0, 90.0));
         let a = [vec![[0.0, 0.0], [10.0, 10.0]]];
-        let b = [vec![[0.0, 10.0], [10.0, 0.0]], vec![[50.0, 50.0], [60.0, 60.0]]];
+        let b = [
+            vec![[0.0, 10.0], [10.0, 0.0]],
+            vec![[50.0, 50.0], [60.0, 60.0]],
+        ];
         assert_eq!(crossings(&a, &b, &mut 100), 1);
         assert_eq!(crossings(&a, &b, &mut 0), 0);
     }

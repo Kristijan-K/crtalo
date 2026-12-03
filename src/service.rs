@@ -1,6 +1,10 @@
 //! Independent loopback drawing jobs. The editor's private canvas MCP is separate.
+#[path = "canvas_api/headless.rs"]
+mod staged;
 use crate::{
-    ai, persistence,
+    ai,
+    canvas_api::{self, ToolResult},
+    persistence,
     scene::{Document, Element, apply_patch},
 };
 use axum::{
@@ -26,7 +30,7 @@ use std::{
 };
 use uuid::Uuid;
 
-const MAX_REQUEST: usize = 5_000_000;
+const MAX_REQUEST: usize = 24_000_000;
 const MAX_JOBS: usize = 4;
 
 #[derive(Clone, Debug, Deserialize)]
@@ -69,6 +73,10 @@ struct Job {
     png: Option<String>,
     mp4: Option<String>,
     #[serde(default)]
+    gif: Option<String>,
+    #[serde(default)]
+    gif_path: Option<String>,
+    #[serde(default)]
     document_path: Option<String>,
     #[serde(default)]
     png_path: Option<String>,
@@ -82,6 +90,8 @@ struct Service {
     active: Arc<AtomicUsize>,
     prompt_lock: Arc<Mutex<()>>,
     prompt_client: Arc<Mutex<Option<ai::Client>>>,
+    canvas_lock: Arc<Mutex<()>>,
+    live: Arc<Mutex<std::collections::HashMap<String, canvas_api::live::Registration>>>,
 }
 
 fn argument(name: &str) -> Option<String> {
@@ -156,6 +166,8 @@ pub fn run() -> Result<(), String> {
         active: Arc::new(AtomicUsize::new(0)),
         prompt_lock: Arc::new(Mutex::new(())),
         prompt_client: Arc::new(Mutex::new(None)),
+        canvas_lock: Arc::new(Mutex::new(())),
+        live: Arc::new(Mutex::new(std::collections::HashMap::new())),
     };
     let listener = std::net::TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("Cannot bind 127.0.0.1:{port}: {e}"))?;
@@ -243,20 +255,22 @@ fn validate(req: &JobRequest) -> Result<(), String> {
     Ok(())
 }
 fn write_job(s: &Service, job: &Job) -> Result<(), String> {
-    let dir = s.root.join(&job.id);
-    let temp = dir.join("job.json.tmp");
-    fs::write(
-        &temp,
-        serde_json::to_vec_pretty(job).map_err(|e| e.to_string())?,
-    )
-    .map_err(|e| e.to_string())?;
-    fs::rename(temp, dir.join("job.json")).map_err(|e| e.to_string())
+    let bytes = serde_json::to_vec_pretty(job).map_err(|e| e.to_string())?;
+    canvas_api::render::replace_private(&s.root.join(&job.id).join("job.json"), &bytes)
 }
 fn read_job(s: &Service, id: &str) -> Result<Job, String> {
     if !valid_id(id) {
         return Err("Unknown job".into());
     }
-    let data = fs::read(s.root.join(id).join("job.json")).map_err(|_| "Unknown job")?;
+    let dir = s.root.join(id);
+    if !fs::symlink_metadata(&dir).is_ok_and(|m| m.file_type().is_dir()) {
+        return Err("Unknown job".into());
+    }
+    let file = dir.join("job.json");
+    if !fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file() && m.len() <= 1_000_000) {
+        return Err("Unknown job".into());
+    }
+    let data = fs::read(file).map_err(|_| "Unknown job")?;
     serde_json::from_slice(&data).map_err(|_| "Invalid job record".into())
 }
 fn recover_interrupted(s: &Service) {
@@ -303,6 +317,8 @@ fn submit(s: &Service, req: JobRequest) -> Result<Job, String> {
         document: None,
         png: None,
         mp4: None,
+        gif: None,
+        gif_path: None,
         document_path: None,
         png_path: None,
         mp4_path: None,
@@ -379,6 +395,10 @@ fn render(doc: &FsPath, out: &FsPath, video: Option<&Video>) -> Result<(), Strin
             "--headless-document",
             &doc.to_string_lossy(),
             "--canvas-only",
+            "--theme",
+            "light",
+            "--fit",
+            "--plain",
             "--size",
             "1200x800",
             "--scale",
@@ -387,7 +407,7 @@ fn render(doc: &FsPath, out: &FsPath, video: Option<&Video>) -> Result<(), Strin
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("DISPLAY");
     if let Some(v) = video {
-        let frames = (v.duration_seconds * 12.0).ceil() as usize;
+        let frames = (v.duration_seconds * 30.0).ceil() as usize;
         command.args([
             "--replay",
             "--replay-duration",
@@ -395,7 +415,7 @@ fn render(doc: &FsPath, out: &FsPath, video: Option<&Video>) -> Result<(), Strin
             "--video",
             &out.to_string_lossy(),
             "--fps",
-            "12",
+            "30",
             "--frames",
             &frames.to_string(),
         ]);
@@ -422,6 +442,11 @@ fn render(doc: &FsPath, out: &FsPath, video: Option<&Video>) -> Result<(), Strin
                 .rev()
                 .collect::<String>()
         ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(out, fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
     }
     Ok(())
 }
@@ -450,7 +475,17 @@ fn prompt_document(s: &Service, prompt: &str) -> Result<Document, String> {
     let doc = Document::default();
     let (tx, rx) = std::sync::mpsc::channel();
     let id = client.submit(
-        ai::Request { document: doc.clone(), revision: 0, selection: vec![], pointer: [600.0, 400.0], window: [1200.0, 800.0], dark: false, text: prompt.to_owned(), mode: ai::Mode::guess(prompt), assets: None },
+        ai::Request {
+            document: doc.clone(),
+            revision: 0,
+            selection: vec![],
+            pointer: [600.0, 400.0],
+            window: [1200.0, 800.0],
+            dark: false,
+            text: prompt.to_owned(),
+            mode: ai::Mode::guess(prompt),
+            assets: None,
+        },
         tx,
         Arc::new(Mutex::new(None)),
     )?;
@@ -503,7 +538,7 @@ async fn get_file(
     if !valid_id(&id)
         || !matches!(
             name.as_str(),
-            "drawing.rune-canvas.json" | "preview.png" | "replay.mp4"
+            "drawing.rune-canvas.json" | "preview.png" | "replay.mp4" | "replay.gif"
         )
     {
         return StatusCode::NOT_FOUND.into_response();
@@ -514,12 +549,17 @@ async fn get_file(
     let available = match name.as_str() {
         "drawing.rune-canvas.json" => job.document.is_some(),
         "preview.png" => job.png.is_some(),
+        "replay.gif" => job.gif.is_some(),
         _ => job.mp4.is_some(),
     };
     if !available {
         return StatusCode::NOT_FOUND.into_response();
     }
-    match fs::read(s.root.join(id).join(&name)) {
+    let path = s.root.join(id).join(&name);
+    if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match fs::read(path) {
         Ok(bytes) => (
             [
                 (
@@ -527,6 +567,7 @@ async fn get_file(
                     match name.as_str() {
                         "preview.png" => "image/png",
                         "replay.mp4" => "video/mp4",
+                        "replay.gif" => "image/gif",
                         _ => "application/json",
                     },
                 ),
@@ -537,19 +578,6 @@ async fn get_file(
             .into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
-}
-fn schema() -> Value {
-    json!({"type":"object","additionalProperties":false,"required":["plan"],"properties":{
-      "plan":{"type":"object","required":["elements"],"properties":{"title":{"type":"string"},"elements":{"type":"array","minItems":1,"maxItems":500,"items":{
-        "type":"object","required":["id","kind","x","y","w","h"],"properties":{
-          "id":{"type":"string","description":"Unique stable ID"},"kind":{"type":"string","enum":["rect","ellipse","diamond","arrow","line","text","freehand","ui_button","ui_input","ui_card","ui_modal","ui_navbar"]},
-          "x":{"type":"number"},"y":{"type":"number"},"w":{"type":"number","minimum":0},"h":{"type":"number","minimum":0},"label":{"type":"string"},
-          "points":{"type":"array","description":"Ordered local coordinates relative to x,y; required with >=2 points for freehand, line and arrow.","items":{"type":"array","prefixItems":[{"type":"number"},{"type":"number"}],"minItems":2,"maxItems":2}},
-          "style":{"type":"object","properties":{"stroke":{"type":"string","description":"#rrggbb"},"fill":{"type":"string","description":"#rrggbb or transparent"},"stroke_width":{"type":"number"},"corner_radius":{"type":"number"},"roughness":{"type":"number"}}},
-          "bindings":{"type":"object","properties":{"start_id":{"type":"string"},"end_id":{"type":"string"}}}
-        }}}}},
-      "video":{"type":"object","properties":{"duration_seconds":{"type":"number","minimum":2,"maximum":60},"show_tip":{"type":"boolean"}}}
-    }})
 }
 fn text(v: Value) -> Value {
     json!({"content":[{"type":"text","text":v.to_string()}]})
@@ -562,18 +590,48 @@ fn tool_call(s: &Service, params: &Value) -> Value {
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
-    match params.get("name").and_then(Value::as_str).unwrap_or("") {
-        "create_drawing" => match serde_json::from_value::<JobRequest>(args).map_err(|e| e.to_string()).and_then(|r| { if r.prompt.is_some() { return Err("MCP accepts a structured plan, not a prompt; use the current model to supply the plan".into()); } submit(s,r) }) { Ok(job) => text(json!(job)), Err(e) => tool_error(&e) },
+    let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+    if let Some(result) = staged::tool(s, name, &args) {
+        return result;
+    }
+    match name {
+        "create_drawing" => {
+            let elements = args
+                .pointer("/plan/elements")
+                .cloned()
+                .unwrap_or(Value::Null);
+            let mut problems = canvas_api::Problems::default();
+            canvas_api::legacy::plan(&elements, "plan.elements", true, &mut problems);
+            if !problems.is_empty() {
+                return ToolResult::from(problems).to_mcp();
+            }
+            let unstyled = canvas_api::legacy::unstyled(&elements);
+            match serde_json::from_value::<JobRequest>(args).map_err(|e| e.to_string()).and_then(|r| { if r.prompt.is_some() { return Err("MCP accepts a structured plan, not a prompt; use the current model to supply the plan".into()); } submit(s,r) }) {
+                Ok(job) => { let mut value = json!(job); if unstyled > 0 { value["warnings"] = json!([format!("{unstyled} freehand strokes have no style; default ink will be used.")]); } text(value) },
+                Err(e) => tool_error(&e),
+            }
+        }
         "get_drawing" => {
-            let Some(id) = args.get("job_id").and_then(Value::as_str) else { return tool_error("job_id is required"); };
-            let Ok(job) = read_job(s,id) else { return tool_error("Unknown job"); };
-            let mut content = vec![json!({"type":"text","text":serde_json::to_string(&job).unwrap()})];
-            if args.get("include_preview").and_then(Value::as_bool) == Some(true) && job.png.is_some() && let Ok(bytes) = fs::read(s.root.join(id).join("preview.png")) && bytes.len() <= 2_000_000 {
-                content.push(json!({"type":"image","data":STANDARD.encode(bytes),"mimeType":"image/png"}));
+            let Some(id) = args.get("job_id").and_then(Value::as_str) else {
+                return tool_error("job_id is required");
+            };
+            let Ok(job) = read_job(s, id) else {
+                return tool_error("Unknown job");
+            };
+            let mut content =
+                vec![json!({"type":"text","text":serde_json::to_string(&job).unwrap()})];
+            if args.get("include_preview").and_then(Value::as_bool) == Some(true)
+                && job.png.is_some()
+                && let Ok(bytes) = fs::read(s.root.join(id).join("preview.png"))
+                && bytes.len() <= 2_000_000
+            {
+                content.push(
+                    json!({"type":"image","data":STANDARD.encode(bytes),"mimeType":"image/png"}),
+                );
             }
             json!({"content":content})
-        },
-        _ => tool_error("Unknown tool")
+        }
+        _ => tool_error("Unknown tool"),
     }
 }
 async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Response {
@@ -588,26 +646,18 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
             )
             .into_response(),
         };
-    let Some(id) = request.get("id") else {
-        return StatusCode::ACCEPTED.into_response();
+    let answer = move || {
+        let server = canvas_api::rpc::Server {
+            name: "opendraw-headless",
+            profile: canvas_api::Profile::Headless,
+        };
+        canvas_api::rpc::respond(&server, &request, |params| tool_call(&s, params))
     };
-    let params = request.get("params").cloned().unwrap_or_else(|| json!({}));
-    let result = match request.get("method").and_then(Value::as_str).unwrap_or("") {
-        "initialize" => {
-            json!({"protocolVersion":params.get("protocolVersion").and_then(Value::as_str).unwrap_or("2025-03-26"),"capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"opendraw-headless","version":"0.1.0"},"instructions":"Create drawings with a structured editable plan; never call another model. Poll get_drawing until complete. Coordinates are within a 1200x800 canvas. Ordered freehand paths replay as pen strokes."})
-        }
-        "ping" => json!({}),
-        "tools/list" => json!({"tools":[
-            {"name":"create_drawing","description":"Submit an editable drawing plan, not a prompt. Elements are in drawing order. For hand drawing use separate freehand elements with real ordered local points. Returns a job ID; poll get_drawing. Example: {\"plan\":{\"title\":\"Flow\",\"elements\":[{\"id\":\"box\",\"kind\":\"rect\",\"x\":100,\"y\":100,\"w\":220,\"h\":90,\"label\":\"Start\"},{\"id\":\"line\",\"kind\":\"freehand\",\"x\":360,\"y\":145,\"w\":180,\"h\":20,\"points\":[[0,0],[90,5],[180,20]]}]},\"video\":{\"duration_seconds\":8,\"show_tip\":true}}","inputSchema":schema()},
-            {"name":"get_drawing","description":"Read job status and artifact URLs. Optionally return the PNG as a bounded image after it is ready.","inputSchema":{"type":"object","required":["job_id"],"properties":{"job_id":{"type":"string"},"include_preview":{"type":"boolean"}}}}
-        ]}),
-        "tools/call" => tool_call(&s, &params),
-        _ => return Json(
-            json!({"jsonrpc":"2.0","id":id,"error":{"code":-32601,"message":"Method not found"}}),
-        )
-        .into_response(),
-    };
-    Json(json!({"jsonrpc":"2.0","id":id,"result":result})).into_response()
+    match tokio::task::spawn_blocking(answer).await {
+        Ok(Some(reply)) => Json(reply).into_response(),
+        Ok(None) => StatusCode::ACCEPTED.into_response(),
+        Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
 }
 
 #[cfg(test)]

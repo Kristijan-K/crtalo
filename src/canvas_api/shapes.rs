@@ -2,12 +2,25 @@
 use super::args::{self, End, Field, Object, Problems, at};
 use super::draw::{Look, check_id, fields, parent, receipt, text_width};
 use super::{Draft, Host, Mode, Outcome, ToolResult, review};
-use crate::scene::{Author, Bindings, Document, Element, FillStyle, Font, Hand, Route, arrow_points};
+use crate::scene::{
+    Author, Bindings, Document, Element, FillStyle, Font, Hand, Route, arrow_points,
+};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
 pub const KINDS: &[&str] = &[
-    "rect", "ellipse", "diamond", "text", "sticky", "frame", "line", "ui_button", "ui_input", "ui_card", "ui_modal", "ui_navbar",
+    "rect",
+    "ellipse",
+    "diamond",
+    "text",
+    "sticky",
+    "frame",
+    "line",
+    "ui_button",
+    "ui_input",
+    "ui_card",
+    "ui_modal",
+    "ui_navbar",
 ];
 
 const SHAPE: &[Field] = &[
@@ -55,7 +68,10 @@ const STYLE: &[Field] = &[
 
 /// The look fields, except that a shape's width is its size in the world, not its line.
 fn shape_fields(own: &[Field]) -> Vec<Field> {
-    let taken: HashSet<&str> = own.iter().flat_map(|(n, a)| std::iter::once(*n).chain(a.iter().copied())).collect();
+    let taken: HashSet<&str> = own
+        .iter()
+        .flat_map(|(n, a)| std::iter::once(*n).chain(a.iter().copied()))
+        .collect();
     fields(&[])
         .into_iter()
         .map(|(name, aliases)| match name {
@@ -72,7 +88,11 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     let call = Object::read(
         arguments,
         "",
-        &shape_fields(&[("shapes", &["elements", "nodes"]), ("arrows", &["connectors", "edges", "links"]), ("on", &["parent"])]),
+        &shape_fields(&[
+            ("shapes", &["elements", "nodes"]),
+            ("arrows", &["connectors", "edges", "links"]),
+            ("on", &["parent"]),
+        ]),
         &mut problems,
     );
     let defaults = Look::read(&call, &mut problems);
@@ -94,7 +114,21 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             "kind",
             KINDS,
             |k| KINDS.iter().copied().find(|n| *n == k),
-            &[("rectangle", "rect"), ("box", "rect"), ("circle", "ellipse"), ("oval", "ellipse"), ("rhombus", "diamond"), ("decision", "diamond"), ("note", "sticky"), ("button", "ui_button"), ("input", "ui_input"), ("card", "ui_card"), ("modal", "ui_modal"), ("navbar", "ui_navbar"), ("label", "text")],
+            &[
+                ("rectangle", "rect"),
+                ("box", "rect"),
+                ("circle", "ellipse"),
+                ("oval", "ellipse"),
+                ("rhombus", "diamond"),
+                ("decision", "diamond"),
+                ("note", "sticky"),
+                ("button", "ui_button"),
+                ("input", "ui_input"),
+                ("card", "ui_card"),
+                ("modal", "ui_modal"),
+                ("navbar", "ui_navbar"),
+                ("label", "text"),
+            ],
             &mut problems,
         );
         let label = object.text("label", 20_000, &mut problems);
@@ -108,13 +142,27 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
         let limit = -args::MAX_COORDINATE..=args::MAX_COORDINATE;
         let corner = object.point("at", &mut problems).or_else(|| {
-            Some([object.number("x", limit.clone(), &mut problems)?, object.number("y", limit.clone(), &mut problems)?])
+            Some([
+                object.number("x", limit.clone(), &mut problems)?,
+                object.number("y", limit.clone(), &mut problems)?,
+            ])
         });
-        let size = object.pair("box", 0.0..=20_000.0, &mut problems).or_else(|| {
-            Some([object.number("w", 0.0..=20_000.0, &mut problems)?, object.number("h", 0.0..=20_000.0, &mut problems)?])
-        });
+        let size = object
+            .pair("box", 0.0..=20_000.0, &mut problems)
+            .or_else(|| {
+                Some([
+                    object.number("w", 0.0..=20_000.0, &mut problems)?,
+                    object.number("h", 0.0..=20_000.0, &mut problems)?,
+                ])
+            });
         let Some(kind) = kind else { continue };
-        let line = (kind == "line").then(|| args::points(object.get("points").unwrap_or(&Value::Null), &object.path("points"), &mut problems));
+        let line = (kind == "line").then(|| {
+            args::points(
+                object.get("points").unwrap_or(&Value::Null),
+                &object.path("points"),
+                &mut problems,
+            )
+        });
         if corner.is_none() && line.is_none() {
             problems.add(&path, "needs at [x,y], its top left corner");
         }
@@ -122,7 +170,11 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         if kind == "text" {
             let size = font_size.unwrap_or(16.0);
             let text = label.as_deref().unwrap_or("");
-            e.w = text.split('\n').map(|l| text_width(l, size, Font::Sans)).fold(20.0, f32::max) + 12.0;
+            e.w = text
+                .split('\n')
+                .map(|l| text_width(l, size, Font::Sans))
+                .fold(20.0, f32::max)
+                + 12.0;
             e.h = text.split('\n').count() as f32 * size * 1.4;
             e.style.fill = "transparent".into();
         }
@@ -169,13 +221,19 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let mut ends = Vec::new();
         for name in ["from", "to"] {
             object.require(name, "an element id or [x,y]", &mut problems);
-            let end = object.get(name).and_then(|v| args::end(v, &object.path(name), &mut problems));
+            let end = object
+                .get(name)
+                .and_then(|v| args::end(v, &object.path(name), &mut problems));
             if let Some(End::Element(id, _)) = &end
                 && !made_ids.contains(id)
                 && draft.element(id).is_none()
             {
-                let known = made_ids.iter().map(String::as_str).chain(draft.document.elements.iter().map(|e| e.id.as_str()));
-                let hint = args::closest(id, known).map_or(String::new(), |k| format!("; did you mean `{k}`?"));
+                let known = made_ids
+                    .iter()
+                    .map(String::as_str)
+                    .chain(draft.document.elements.iter().map(|e| e.id.as_str()));
+                let hint = args::closest(id, known)
+                    .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
                 problems.add(object.path(name), format!("no element {id:?}{hint}"));
             }
             ends.extend(end);
@@ -185,7 +243,11 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let head = object.arrowhead("head", &mut problems);
         let tail = object.arrowhead("tail", &mut problems);
         let via = if object.has("via") {
-            args::points(object.get("via").unwrap_or(&Value::Null), &object.path("via"), &mut problems)
+            args::points(
+                object.get("via").unwrap_or(&Value::Null),
+                &object.path("via"),
+                &mut problems,
+            )
         } else {
             Vec::new()
         };
@@ -193,7 +255,9 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         if let Some(id) = &id {
             check_id(draft, id, object.path("id"), &mut fresh, &mut problems);
         }
-        let [from, to] = ends.as_slice() else { continue };
+        let [from, to] = ends.as_slice() else {
+            continue;
+        };
         let mut binding = Bindings::default();
         let place = |end: &End| match end {
             End::Point(p) => *p,
@@ -268,7 +332,12 @@ fn settle_arrows(document: &mut Document, ids: &[String]) {
 /// New shapes that cover each other or something already there.
 fn overlapping(draft: &Draft, ids: &[String]) -> Option<Value> {
     use super::geometry as g;
-    let solid = |e: &&Element| !matches!(e.kind.as_str(), "freehand" | "line" | "arrow" | "text" | "frame" | "image" | "code") && !e.hidden;
+    let solid = |e: &&Element| {
+        !matches!(
+            e.kind.as_str(),
+            "freehand" | "line" | "arrow" | "text" | "frame" | "image" | "code"
+        ) && !e.hidden
+    };
     let all: Vec<&Element> = draft.document.elements.iter().filter(solid).collect();
     let mut found = Vec::new();
     for a in all.iter().filter(|e| ids.contains(&e.id)) {
@@ -288,16 +357,38 @@ fn overlapping(draft: &Draft, ids: &[String]) -> Option<Value> {
     (!found.is_empty()).then(|| json!({"code":"shapes_overlap","pairs":found,"say":"These shapes partly cover each other. Move them apart with revise or layout_align."}))
 }
 
-pub(super) fn layout_align(draft: &mut Draft, arguments: &Value, host: &mut dyn Host, apply: bool) -> Outcome {
+pub(super) fn layout_align(
+    draft: &mut Draft,
+    arguments: &Value,
+    host: &mut dyn Host,
+    apply: bool,
+) -> Outcome {
     let mut problems = Problems::default();
-    let call = Object::read(arguments, "", &[("ids", &["elements"]), ("mode", &["layout"]), ("gap", &["spacing"])], &mut problems);
+    let call = Object::read(
+        arguments,
+        "",
+        &[
+            ("ids", &["elements"]),
+            ("mode", &["layout"]),
+            ("gap", &["spacing"]),
+        ],
+        &mut problems,
+    );
     call.require("ids", "the elements to align", &mut problems);
     let names = call.strings("ids", 500, &mut problems);
     let ids = draft.resolve(&names, "ids", &mut problems);
     let mode = call
-        .one_of("mode", &["grid", "row", "column"], |m| ["grid", "row", "column"].into_iter().find(|k| *k == m), &[], &mut problems)
+        .one_of(
+            "mode",
+            &["grid", "row", "column"],
+            |m| ["grid", "row", "column"].into_iter().find(|k| *k == m),
+            &[],
+            &mut problems,
+        )
         .unwrap_or("grid");
-    let gap = call.number("gap", 0.0..=1_000.0, &mut problems).unwrap_or(24.0);
+    let gap = call
+        .number("gap", 0.0..=1_000.0, &mut problems)
+        .unwrap_or(24.0);
     if ids.is_empty() && call.has("ids") && problems.is_empty() {
         problems.add("ids", "is empty");
     }
@@ -309,7 +400,10 @@ pub(super) fn layout_align(draft: &mut Draft, arguments: &Value, host: &mut dyn 
     }
     problems.check()?;
     let grid = draft.document.meta.grid_size;
-    let mut elements: Vec<Element> = ids.iter().filter_map(|id| draft.element(id).cloned()).collect();
+    let mut elements: Vec<Element> = ids
+        .iter()
+        .filter_map(|id| draft.element(id).cloned())
+        .collect();
     let Some(first) = elements.first() else {
         return Ok(ToolResult::error("Unknown or empty ids"));
     };
@@ -331,7 +425,9 @@ pub(super) fn layout_align(draft: &mut Draft, arguments: &Value, host: &mut dyn 
         }
     }
     if !apply {
-        return Ok(ToolResult::ok(json!({"upsert_elements":elements,"note":"This is a proposal only. Include these elements in canvas_apply_patch to apply."})));
+        return Ok(ToolResult::ok(
+            json!({"upsert_elements":elements,"note":"This is a proposal only. Include these elements in canvas_apply_patch to apply."}),
+        ));
     }
     let mut next = draft.document.clone();
     for e in elements {
@@ -357,52 +453,111 @@ mod tests {
     #[test]
     fn shapes_and_bound_arrows_in_one_call() {
         let mut d = diagram();
-        run(&mut d, "shapes", json!({
+        run(
+            &mut d,
+            "shapes",
+            json!({
             "shapes":[
                 {"id":"web","kind":"rect","at":[100,100],"box":[200,80],"label":"Browser","fill":"#e7f5ff","color":"#1971c2"},
                 {"id":"api","kind":"rectangle","x":500,"y":100,"width":200,"height":80,"label":"API"}],
             "arrows":[
                 {"id":"call","from":"web","to":"api","label":"HTTPS","head":"triangle"},
-                {"from":"api","to":[600,400],"route":"elbow"}]}));
+                {"from":"api","to":[600,400],"route":"elbow"}]}),
+        );
         let call = d.element("call").unwrap();
-        assert_eq!([call.x, call.y, call.w, call.h], [300.0, 140.0, 200.0, 0.0], "from edge to edge");
-        assert_eq!(call.bindings.as_ref().unwrap().end_id.as_deref(), Some("api"));
+        assert_eq!(
+            [call.x, call.y, call.w, call.h],
+            [300.0, 140.0, 200.0, 0.0],
+            "from edge to edge"
+        );
+        assert_eq!(
+            call.bindings.as_ref().unwrap().end_id.as_deref(),
+            Some("api")
+        );
         assert_eq!(call.style.arrow_end, Some(Arrowhead::Triangle));
         let api = d.element("api").unwrap();
-        assert_eq!([api.w, api.h, api.style.stroke_width], [200.0, 80.0, 2.0], "width is the shape's, not the line's");
+        assert_eq!(
+            [api.w, api.h, api.style.stroke_width],
+            [200.0, 80.0, 2.0],
+            "width is the shape's, not the line's"
+        );
         assert!(api.hand.is_none(), "diagrams are clean by default");
-        run(&mut d, "revise", json!({"move":[{"ids":["api"],"by":[0,200]}]}));
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":["api"],"by":[0,200]}]}),
+        );
         let call = d.element("call").unwrap();
-        assert!(arrow_points(&d.document, call)[1][1] > 200.0, "connectors follow");
+        assert!(
+            arrow_points(&d.document, call)[1][1] > 200.0,
+            "connectors follow"
+        );
         assert_eq!(d.group("x"), "x");
     }
 
     #[test]
     fn anchors_and_bad_ends() {
         let mut d = diagram();
-        run(&mut d, "shapes", json!({"shapes":[{"id":"a","kind":"rect","at":[0,0]},{"id":"b","kind":"ellipse","at":[300,0]}],
-            "arrows":[{"id":"l","from":{"id":"a","line":4},"to":{"id":"b","at":[0.5,0]}}]}));
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[{"id":"a","kind":"rect","at":[0,0]},{"id":"b","kind":"ellipse","at":[300,0]}],
+            "arrows":[{"id":"l","from":{"id":"a","line":4},"to":{"id":"b","at":[0.5,0]}}]}),
+        );
         let b = d.element("l").unwrap().bindings.clone().unwrap();
-        assert_eq!((b.start_anchor, b.end_anchor), (Some(Anchor::Line(4)), Some(Anchor::At([0.5, 0.0]))));
-        let error = fails(&mut d, "shapes", json!({
+        assert_eq!(
+            (b.start_anchor, b.end_anchor),
+            (Some(Anchor::Line(4)), Some(Anchor::At([0.5, 0.0])))
+        );
+        let error = fails(
+            &mut d,
+            "shapes",
+            json!({
             "shapes":[{"kind":"hexagon","at":[0,0]},{"kind":"rect"},{"kind":"rect","at":[0,0],"lable":"x"}],
-            "arrows":[{"from":"aa","to":"b"},{"from":"a"},{"from":"a","to":"a"}]}));
+            "arrows":[{"from":"aa","to":"b"},{"from":"a"},{"from":"a","to":"a"}]}),
+        );
         let problems: Value = serde_json::from_str(&error).unwrap();
         let problems = problems["problems"].as_array().unwrap();
-        for (path, expected) in [("shapes[0].kind", "hexagon"), ("shapes[1]", "needs at"), ("shapes[2].lable", "did you mean `label`"), ("arrows[0].from", "did you mean `a`"), ("arrows[1].to", "required"), ("arrows[2]", "same element")] {
-            assert!(problems.iter().any(|p| p["path"] == path && p["problem"].as_str().is_some_and(|s| s.contains(expected))), "missing {path}: {expected}: {error}");
+        for (path, expected) in [
+            ("shapes[0].kind", "hexagon"),
+            ("shapes[1]", "needs at"),
+            ("shapes[2].lable", "did you mean `label`"),
+            ("arrows[0].from", "did you mean `a`"),
+            ("arrows[1].to", "required"),
+            ("arrows[2]", "same element"),
+        ] {
+            assert!(
+                problems.iter().any(|p| p["path"] == path
+                    && p["problem"].as_str().is_some_and(|s| s.contains(expected))),
+                "missing {path}: {expected}: {error}"
+            );
         }
     }
 
     #[test]
     fn overlapping_shapes_warn_and_alignment_applies() {
         let mut d = diagram();
-        let value = run(&mut d, "shapes", json!({"shapes":[{"id":"a","kind":"rect","at":[0,0],"box":[100,50]},{"id":"b","kind":"rect","at":[60,20],"box":[100,50]}]}));
+        let value = run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[{"id":"a","kind":"rect","at":[0,0],"box":[100,50]},{"id":"b","kind":"rect","at":[60,20],"box":[100,50]}]}),
+        );
         assert!(value["warnings"].to_string().contains("shapes_overlap"));
-        run(&mut d, "layout_align", json!({"ids":["a","b"],"mode":"row","gap":20}));
-        assert_eq!((d.element("b").unwrap().x, d.element("b").unwrap().y), (120.0, 0.0));
+        run(
+            &mut d,
+            "layout_align",
+            json!({"ids":["a","b"],"mode":"row","gap":20}),
+        );
+        assert_eq!(
+            (d.element("b").unwrap().x, d.element("b").unwrap().y),
+            (120.0, 0.0)
+        );
         let before = d.document.clone();
-        let value = run(&mut d, "canvas_layout_align", json!({"ids":["a","b"],"mode":"column"}));
+        let value = run(
+            &mut d,
+            "canvas_layout_align",
+            json!({"ids":["a","b"],"mode":"column"}),
+        );
         assert_eq!(d.document, before, "the legacy tool only proposes");
         assert_eq!(value["upsert_elements"].as_array().unwrap().len(), 2);
     }

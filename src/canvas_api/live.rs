@@ -3,6 +3,8 @@
 //! While on, the window listens on a loopback port and leaves a private registration file with a
 //! random secret, which only the same user can read. The draft lives in the window process, so
 //! closing the window ends it. Switching off removes the file, forgets the secret and drops the draft.
+#![allow(dead_code)] // The window-side switch and event consumer land with the editor split.
+
 use super::control::{CALL_WAIT, Control, Gate, PEN_MESSAGE};
 use super::geometry::{self, Rect};
 use super::render::{LocalHost, private_directory, write_private};
@@ -56,7 +58,9 @@ pub enum LiveEvent {
     /// Progress to show, in the same form as an AI run; its session_id is the draft id.
     Canvas(ai::Event),
     /// Apply the whole drawing as one undoable change: copy the images, then scope.commit(&mut
-    /// store, &patch). Answer with the new revision, or why not.
+    /// store, &patch). Recheck that the bridge is still enabled and this draft is current
+    /// immediately before committing; disabling or closing a window invalidates queued events.
+    /// Answer with the new revision, or why not.
     Commit {
         draft_id: String,
         patch: Patch,
@@ -150,7 +154,8 @@ impl LiveBridge {
             return Ok(());
         }
         private_directory(&self.directory)?;
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(|e| format!("Cannot open the live canvas: {e}"))?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .map_err(|e| format!("Cannot open the live canvas: {e}"))?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let window = Uuid::new_v4().simple().to_string();
@@ -171,7 +176,11 @@ impl LiveBridge {
             pid: std::process::id(),
             port,
             secret,
-            title: title.chars().filter(|c| !c.is_control()).take(200).collect(),
+            title: title
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect(),
         };
         let bytes = serde_json::to_vec(&registration).map_err(|e| e.to_string())?;
         write_private(&self.directory.join(format!("{window}.json")), &bytes)?;
@@ -186,7 +195,9 @@ impl LiveBridge {
 
     /// Switched off, or the window is closing: no more calls, and an unfinished drawing is dropped.
     pub fn disable(&mut self) {
-        let Some(shared) = self.shared.take() else { return };
+        let Some(shared) = self.shared.take() else {
+            return;
+        };
         shared.on.store(false, Ordering::SeqCst);
         let _ = fs::remove_file(self.directory.join(format!("{}.json", shared.window)));
         shared.end("Drawing from chats was switched off in this window");
@@ -206,7 +217,12 @@ impl LiveBridge {
     }
     fn control(&self) -> Option<Arc<Control>> {
         let shared = self.shared.as_ref()?;
-        shared.draft.lock().ok()?.as_ref().map(|d| d.control.clone())
+        shared
+            .draft
+            .lock()
+            .ok()?
+            .as_ref()
+            .map(|d| d.control.clone())
     }
 
     pub fn next_event(&self) -> Option<LiveEvent> {
@@ -230,7 +246,9 @@ fn serve(listener: &TcpListener, shared: &Arc<Shared>) {
     while shared.on.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, peer)) => {
-                if !peer.ip().is_loopback() || shared.connections.load(Ordering::SeqCst) >= MAX_CONNECTIONS {
+                if !peer.ip().is_loopback()
+                    || shared.connections.load(Ordering::SeqCst) >= MAX_CONNECTIONS
+                {
                     continue;
                 }
                 shared.connections.fetch_add(1, Ordering::SeqCst);
@@ -244,10 +262,10 @@ fn serve(listener: &TcpListener, shared: &Arc<Shared>) {
         }
         if checked.elapsed() > Duration::from_secs(5) {
             checked = Instant::now();
-            let idle = shared
-                .draft
-                .lock()
-                .is_ok_and(|d| d.as_ref().is_some_and(|d| d.used.elapsed() > IDLE && !d.control.is_paused()));
+            let idle = shared.draft.lock().is_ok_and(|d| {
+                d.as_ref()
+                    .is_some_and(|d| d.used.elapsed() > IDLE && !d.control.is_paused())
+            });
             if idle {
                 shared.end("The chat stopped drawing");
             }
@@ -258,11 +276,17 @@ fn serve(listener: &TcpListener, shared: &Arc<Shared>) {
 /// One request line and one response line per connection.
 fn answer(mut stream: TcpStream, shared: &Arc<Shared>) -> Result<(), String> {
     stream.set_nonblocking(false).map_err(|e| e.to_string())?;
-    stream.set_read_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
-    stream.set_write_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| e.to_string())?;
     let mut line = String::new();
     let reader = stream.try_clone().map_err(|e| e.to_string())?;
-    BufReader::new(reader.take(MAX_MESSAGE)).read_line(&mut line).map_err(|e| e.to_string())?;
+    BufReader::new(reader.take(MAX_MESSAGE))
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
     let request: Value = serde_json::from_str(&line).map_err(|_| "Not a live canvas request")?;
     let secret = request.get("secret").and_then(Value::as_str).unwrap_or("");
     // A web page can open connections but cannot know the secret; say nothing to it.
@@ -278,7 +302,9 @@ fn answer(mut stream: TcpStream, shared: &Arc<Shared>) -> Result<(), String> {
     };
     let mut bytes = reply.to_string();
     bytes.push('\n');
-    stream.write_all(bytes.as_bytes()).map_err(|e| e.to_string())
+    stream
+        .write_all(bytes.as_bytes())
+        .map_err(|e| e.to_string())
 }
 
 const OFF: &str = "Drawing from chats is switched off in that window";
@@ -293,10 +319,20 @@ fn handle(shared: &Arc<Shared>, request: &Value) -> Result<Value, String> {
         "open" => open_draft(shared, text("client"), text("brief"), text("mode")),
         "call" => {
             let empty = json!({});
-            run_tool(shared, text("draft"), text("tool"), request.get("arguments").unwrap_or(&empty))
+            run_tool(
+                shared,
+                text("draft"),
+                text("tool"),
+                request.get("arguments").unwrap_or(&empty),
+            )
         }
         "close" => {
-            let mine = shared.draft.lock().map_err(|_| "Unavailable")?.as_ref().is_some_and(|d| d.id == text("draft"));
+            let mine = shared
+                .draft
+                .lock()
+                .map_err(|_| "Unavailable")?
+                .as_ref()
+                .is_some_and(|d| d.id == text("draft"));
             if !mine {
                 return Err("That live drawing has ended".into());
             }
@@ -307,7 +343,12 @@ fn handle(shared: &Arc<Shared>, request: &Value) -> Result<Value, String> {
     }
 }
 
-fn open_draft(shared: &Arc<Shared>, client: &str, brief: &str, mode: &str) -> Result<Value, String> {
+fn open_draft(
+    shared: &Arc<Shared>,
+    client: &str,
+    brief: &str,
+    mode: &str,
+) -> Result<Value, String> {
     if shared.draft.lock().map_err(|_| "Unavailable")?.is_some() {
         return Err("Another chat is already drawing in that window".into());
     }
@@ -319,7 +360,11 @@ fn open_draft(shared: &Arc<Shared>, client: &str, brief: &str, mode: &str) -> Re
     let (reply, scene) = sync_channel(1);
     shared.send(LiveEvent::Open {
         draft_id: id.clone(),
-        client: client.chars().filter(|c| !c.is_control()).take(80).collect(),
+        client: client
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(80)
+            .collect(),
         reply,
     });
     let scene = scene
@@ -366,31 +411,56 @@ fn open_draft(shared: &Arc<Shared>, client: &str, brief: &str, mode: &str) -> Re
 /// What the window shows, in world units.
 pub fn view(document: &Document, window: [f32; 2]) -> Rect {
     let v = &document.viewport;
-    [-v.pan_x / v.zoom, -v.pan_y / v.zoom, window[0] / v.zoom, window[1] / v.zoom]
+    [
+        -v.pan_x / v.zoom,
+        -v.pan_y / v.zoom,
+        window[0] / v.zoom,
+        window[1] / v.zoom,
+    ]
 }
 
-fn run_tool(shared: &Arc<Shared>, id: &str, tool: &str, arguments: &Value) -> Result<Value, String> {
+fn run_tool(
+    shared: &Arc<Shared>,
+    id: &str,
+    tool: &str,
+    arguments: &Value,
+) -> Result<Value, String> {
     const GONE: &str = "That live drawing has ended; open it again to continue";
-    let current = |shared: &Shared| -> Result<(Draft, Arc<Control>, Arc<Mutex<()>>, PathBuf), String> {
+    type Snapshot = (Draft, Arc<Control>, Arc<Mutex<()>>, PathBuf);
+    let current = |shared: &Shared| -> Result<Snapshot, String> {
         if !shared.on.load(Ordering::SeqCst) {
             return Err(OFF.into());
         }
         let mut slot = shared.draft.lock().map_err(|_| "Unavailable")?;
         let live = slot.as_mut().filter(|d| d.id == id).ok_or(GONE)?;
         live.used = Instant::now();
-        Ok((live.draft.clone(), live.control.clone(), live.serial.clone(), live.assets.clone()))
+        Ok((
+            live.draft.clone(),
+            live.control.clone(),
+            live.serial.clone(),
+            live.assets.clone(),
+        ))
     };
     let (_, control, serial, assets) = current(shared)?;
     let _turn = serial.lock().map_err(|_| "Unavailable")?;
     match control.wait(CALL_WAIT) {
         Gate::Open => {}
-        Gate::Paused => return Ok(json!({"result":ToolResult::ok(json!({"wait":PEN_MESSAGE})).to_mcp()})),
+        Gate::Paused => {
+            return Ok(json!({"result":ToolResult::ok(json!({"wait":PEN_MESSAGE})).to_mcp()}));
+        }
         Gate::Stopped => return Err(GONE.into()),
     }
     // The draft is copied so that nothing is locked while a picture renders.
     let (mut draft, ..) = current(shared)?;
     let mut host = LocalHost::new(shared.directory.clone(), assets.clone(), &draft.assets);
     let result = call_tool(&mut draft, tool, arguments, &mut host);
+    match control.wait(CALL_WAIT) {
+        Gate::Open => {}
+        Gate::Paused => {
+            return Ok(json!({"result":ToolResult::ok(json!({"wait":PEN_MESSAGE})).to_mcp()}));
+        }
+        Gate::Stopped => return Err(GONE.into()),
+    }
     let finished = draft.finished.is_some();
     {
         let mut slot = shared.draft.lock().map_err(|_| "Unavailable")?;
@@ -403,7 +473,10 @@ fn run_tool(shared: &Arc<Shared>, id: &str, tool: &str, arguments: &Value) -> Re
     }
     for change in host.changes {
         if let Some(stage) = change.stage {
-            shared.send(LiveEvent::Canvas(ai::Event::Stage { session_id: id.into(), stage }));
+            shared.send(LiveEvent::Canvas(ai::Event::Stage {
+                session_id: id.into(),
+                stage,
+            }));
         }
         shared.send(LiveEvent::Canvas(ai::Event::Strokes {
             session_id: id.into(),
@@ -413,7 +486,10 @@ fn run_tool(shared: &Arc<Shared>, id: &str, tool: &str, arguments: &Value) -> Re
         }));
     }
     for world in host.looks {
-        shared.send(LiveEvent::Canvas(ai::Event::Look { session_id: id.into(), world }));
+        shared.send(LiveEvent::Canvas(ai::Event::Look {
+            session_id: id.into(),
+            world,
+        }));
     }
     if !finished {
         return Ok(json!({"result":result.to_mcp()}));
@@ -431,13 +507,24 @@ fn run_tool(shared: &Arc<Shared>, id: &str, tool: &str, arguments: &Value) -> Re
                 images,
                 reply,
             });
-            answer.recv_timeout(ANSWER).map_err(|_| "The window did not answer".to_owned()).and_then(|r| r)
+            answer
+                .recv_timeout(ANSWER)
+                .map_err(|_| "The window did not answer".to_owned())
+                .and_then(|r| r)
         }
     };
-    shared.end(if outcome.is_ok() { "Finished" } else { "The canvas changed, so nothing was applied" });
+    shared.end(if outcome.is_ok() {
+        "Finished"
+    } else {
+        "The canvas changed, so nothing was applied"
+    });
     match outcome {
-        Ok(revision) => Ok(json!({"result":ToolResult::ok(json!({"finished":true,"revision":revision,"say":"The drawing is on the person's canvas as one undo step."})).to_mcp()})),
-        Err(e) => Ok(json!({"result":ToolResult::error(format!("Nothing was applied: {e}")).to_mcp()})),
+        Ok(revision) => Ok(
+            json!({"result":ToolResult::ok(json!({"finished":true,"revision":revision,"say":"The drawing is on the person's canvas as one undo step."})).to_mcp()}),
+        ),
+        Err(e) => {
+            Ok(json!({"result":ToolResult::error(format!("Nothing was applied: {e}")).to_mcp()}))
+        }
     }
 }
 
@@ -502,7 +589,9 @@ pub fn windows(directory: &Path) -> Vec<Registration> {
         if path.extension().is_none_or(|e| e != "json") {
             continue;
         }
-        let Ok(metadata) = fs::symlink_metadata(&path) else { continue };
+        let Ok(metadata) = fs::symlink_metadata(&path) else {
+            continue;
+        };
         if !metadata.file_type().is_file() || metadata.len() > 4_096 {
             continue;
         }
@@ -514,7 +603,10 @@ pub fn windows(directory: &Path) -> Vec<Registration> {
                 continue;
             }
         }
-        let Ok(registration) = fs::read(&path).map_err(|_| ()).and_then(|b| serde_json::from_slice::<Registration>(&b).map_err(|_| ())) else {
+        let Ok(registration) = fs::read(&path)
+            .map_err(|_| ())
+            .and_then(|b| serde_json::from_slice::<Registration>(&b).map_err(|_| ()))
+        else {
             continue;
         };
         if registration.version != 1 || registration.secret.len() != 64 || registration.port == 0 {
@@ -535,23 +627,38 @@ fn send(window: &Registration, mut message: Value, timeout: Duration) -> Result<
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, window.port));
     let gone = |_| "That window is closed or no longer allows drawing".to_owned();
     let mut stream = TcpStream::connect_timeout(&address, Duration::from_secs(2)).map_err(gone)?;
-    stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
-    stream.set_write_timeout(Some(Duration::from_secs(10))).map_err(|e| e.to_string())?;
+    stream
+        .set_read_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| e.to_string())?;
     let mut line = message.to_string();
     line.push('\n');
     stream.write_all(line.as_bytes()).map_err(gone)?;
     let mut reply = String::new();
-    BufReader::new(stream.take(MAX_MESSAGE)).read_line(&mut reply).map_err(gone)?;
-    let reply: Value = serde_json::from_str(&reply).map_err(|_| "That window is closed or no longer allows drawing")?;
+    BufReader::new(stream.take(MAX_MESSAGE))
+        .read_line(&mut reply)
+        .map_err(gone)?;
+    let reply: Value = serde_json::from_str(&reply)
+        .map_err(|_| "That window is closed or no longer allows drawing")?;
     if reply.get("ok").and_then(Value::as_bool) == Some(true) {
         return Ok(reply);
     }
-    Err(reply.get("error").and_then(Value::as_str).unwrap_or("The window refused").to_owned())
+    Err(reply
+        .get("error")
+        .and_then(Value::as_str)
+        .unwrap_or("The window refused")
+        .to_owned())
 }
 
 /// Starts drawing in a window.
 pub fn open(window: &Registration, client: &str, brief: &str, mode: &str) -> Result<Value, String> {
-    let mut reply = send(window, json!({"op":"open","client":client,"brief":brief,"mode":mode}), ANSWER + Duration::from_secs(5))?;
+    let mut reply = send(
+        window,
+        json!({"op":"open","client":client,"brief":brief,"mode":mode}),
+        ANSWER + Duration::from_secs(5),
+    )?;
     if let Some(map) = reply.as_object_mut() {
         map.remove("ok");
     }
@@ -559,9 +666,21 @@ pub fn open(window: &Registration, client: &str, brief: &str, mode: &str) -> Res
 }
 
 /// Runs a tool in the window and returns its MCP result.
-pub fn call(window: &Registration, draft: &str, tool: &str, arguments: &Value) -> Result<Value, String> {
-    let reply = send(window, json!({"op":"call","draft":draft,"tool":tool,"arguments":arguments}), CALL_TIMEOUT)?;
-    reply.get("result").cloned().ok_or_else(|| "The window sent an empty reply".into())
+pub fn call(
+    window: &Registration,
+    draft: &str,
+    tool: &str,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let reply = send(
+        window,
+        json!({"op":"call","draft":draft,"tool":tool,"arguments":arguments}),
+        CALL_TIMEOUT,
+    )?;
+    reply
+        .get("result")
+        .cloned()
+        .ok_or_else(|| "The window sent an empty reply".into())
 }
 
 pub fn close(window: &Registration, draft: &str) -> Result<(), String> {
@@ -579,7 +698,8 @@ mod tests {
     }
 
     fn window() -> Window {
-        let directory = std::env::temp_dir().join(format!("opendraw-live-{}", Uuid::new_v4().simple()));
+        let directory =
+            std::env::temp_dir().join(format!("opendraw-live-{}", Uuid::new_v4().simple()));
         let bridge = LiveBridge::in_directory(directory.clone(), Arc::new(Mutex::new(None)));
         Window { bridge, directory }
     }
@@ -617,11 +737,18 @@ mod tests {
                     seen.push("open".into());
                     let _ = reply.send(Ok(scene(store)));
                 }
-                Some(LiveEvent::Commit { patch, scope, reply, .. }) => {
+                Some(LiveEvent::Commit {
+                    patch,
+                    scope,
+                    reply,
+                    ..
+                }) => {
                     seen.push("commit".into());
                     let _ = reply.send(scope.commit(store, &patch).map(|_| store.revision));
                 }
-                Some(LiveEvent::Canvas(ai::Event::Strokes { elements, .. })) => seen.push(format!("strokes {}", elements.len())),
+                Some(LiveEvent::Canvas(ai::Event::Strokes { elements, .. })) => {
+                    seen.push(format!("strokes {}", elements.len()))
+                }
                 Some(LiveEvent::Canvas(_)) => {}
                 Some(LiveEvent::Ended { reason, .. }) => seen.push(format!("ended {reason}")),
                 None if client.is_finished() => return client.join().unwrap(),
@@ -649,15 +776,24 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             let file = w.directory.join(format!("{}.json", found[0].window));
-            assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-            assert_eq!(fs::metadata(&w.directory).unwrap().permissions().mode() & 0o777, 0o700);
+            assert_eq!(
+                fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(
+                fs::metadata(&w.directory).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
             // A file others could have written is not trusted.
             fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
             assert!(windows(&w.directory).is_empty());
         }
         w.bridge.disable();
         assert!(!w.bridge.is_enabled());
-        assert!(send(&found[0], json!({"op":"ping"}), Duration::from_secs(1)).is_err(), "an old secret is useless after switching off");
+        assert!(
+            send(&found[0], json!({"op":"ping"}), Duration::from_secs(1)).is_err(),
+            "an old secret is useless after switching off"
+        );
     }
 
     #[test]
@@ -667,7 +803,9 @@ mod tests {
         let mut target = windows(&w.directory).pop().unwrap();
         assert!(send(&target, json!({"op":"ping"}), Duration::from_secs(2)).is_ok());
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, target.port)).unwrap();
-        stream.write_all(b"POST / HTTP/1.1\r\nOrigin: https://evil.example\r\n\r\n{}").unwrap();
+        stream
+            .write_all(b"POST / HTTP/1.1\r\nOrigin: https://evil.example\r\n\r\n{}")
+            .unwrap();
         let mut reply = String::new();
         let _ = stream.read_to_string(&mut reply);
         assert!(reply.is_empty());
@@ -690,27 +828,42 @@ mod tests {
         for stage in ["contour", "detail"] {
             let draft = id.clone();
             let reply = serve_while(&w, &mut store, &mut seen, move |r| {
-                call(&r, &draft, "draw", &json!({"stage":stage,"strokes":[{"points":[[1,2],[30,40]]}]}))
+                call(
+                    &r,
+                    &draft,
+                    "draw",
+                    &json!({"stage":stage,"strokes":[{"points":[[1,2],[30,40]]}]}),
+                )
             })
             .unwrap();
             assert!(reply.get("isError").is_none(), "{reply}");
             assert_eq!(store.document, document, "staged, not applied");
         }
         let draft = id.clone();
-        let reply = serve_while(&w, &mut store, &mut seen, move |r| call(&r, &draft, "revise", &json!({"delete":[r.window]})));
+        let reply = serve_while(&w, &mut store, &mut seen, move |r| {
+            call(&r, &draft, "revise", &json!({"delete":[r.window]}))
+        });
         assert_eq!(reply.unwrap()["isError"], true);
         // Looking is checked elsewhere; a blind second finish is accepted.
         for _ in 0..2 {
             let draft = id.clone();
-            serve_while(&w, &mut store, &mut seen, move |r| call(&r, &draft, "finish", &json!({"summary":"Fox"}))).unwrap();
+            serve_while(&w, &mut store, &mut seen, move |r| {
+                call(&r, &draft, "finish", &json!({"summary":"Fox"}))
+            })
+            .unwrap();
         }
         assert_eq!(store.document.elements.len(), 3);
         assert!(store.undo());
         assert_eq!(store.document, document);
         assert!(!store.undo(), "one undo step");
         assert_eq!(seen.iter().filter(|s| *s == "commit").count(), 1);
-        assert!(seen.iter().any(|s| s == "strokes 1") && seen.iter().any(|s| s == "ended Finished"), "{seen:?}");
-        let gone = serve_while(&w, &mut store, &mut seen, move |r| call(&r, &id, "draw", &json!({})));
+        assert!(
+            seen.iter().any(|s| s == "strokes 1") && seen.iter().any(|s| s == "ended Finished"),
+            "{seen:?}"
+        );
+        let gone = serve_while(&w, &mut store, &mut seen, move |r| {
+            call(&r, &id, "draw", &json!({}))
+        });
         assert!(gone.unwrap_err().contains("ended"));
     }
 
@@ -722,14 +875,25 @@ mod tests {
         let mut seen = Vec::new();
         let id = opened(&w, &mut store, &mut seen);
         let draft = id.clone();
-        serve_while(&w, &mut store, &mut seen, move |r| call(&r, &draft, "draw", &json!({"strokes":[{"points":[[1,2],[30,40]]}]}))).unwrap();
+        serve_while(&w, &mut store, &mut seen, move |r| {
+            call(
+                &r,
+                &draft,
+                "draw",
+                &json!({"strokes":[{"points":[[1,2],[30,40]]}]}),
+            )
+        })
+        .unwrap();
         let mut edited = store.document.clone();
         edited.elements.push(Element::new("rect", 1.0, 1.0));
         store.commit(edited.clone()).unwrap();
         let mut last = Value::Null;
         for _ in 0..2 {
             let draft = id.clone();
-            last = serve_while(&w, &mut store, &mut seen, move |r| call(&r, &draft, "finish", &json!({}))).unwrap();
+            last = serve_while(&w, &mut store, &mut seen, move |r| {
+                call(&r, &draft, "finish", &json!({}))
+            })
+            .unwrap();
         }
         assert_eq!(last["isError"], true);
         assert_eq!(store.document, edited);
@@ -745,13 +909,28 @@ mod tests {
         let id = opened(&w, &mut store, &mut seen);
         let target = windows(&w.directory).pop().unwrap();
         w.bridge.disable();
-        assert!(call(&target, &id, "draw", &json!({"strokes":[{"points":[[1,2],[30,40]]}]})).is_err());
+        assert!(
+            call(
+                &target,
+                &id,
+                "draw",
+                &json!({"strokes":[{"points":[[1,2],[30,40]]}]})
+            )
+            .is_err()
+        );
         assert!(windows(&w.directory).is_empty());
-        assert!(matches!(w.bridge.next_event(), Some(LiveEvent::Ended { .. })));
+        assert!(matches!(
+            w.bridge.next_event(),
+            Some(LiveEvent::Ended { .. })
+        ));
         // On again is a new permission: the old draft stays gone.
         w.bridge.enable("x").unwrap();
         let target = windows(&w.directory).pop().unwrap();
-        assert!(call(&target, &id, "draw", &json!({})).unwrap_err().contains("ended"));
+        assert!(
+            call(&target, &id, "draw", &json!({}))
+                .unwrap_err()
+                .contains("ended")
+        );
         w.bridge.end("Stop");
         assert!(w.bridge.is_enabled());
     }
@@ -766,15 +945,24 @@ mod tests {
             move || open(&target, "chat", "", "draw")
         });
         match w.bridge.wait_event(Duration::from_secs(5)) {
-            Some(LiveEvent::Open { reply, .. }) => reply.send(Err("Finish your text first".into())).unwrap(),
+            Some(LiveEvent::Open { reply, .. }) => {
+                reply.send(Err("Finish your text first".into())).unwrap()
+            }
             other => panic!("{other:?}"),
         }
-        assert_eq!(client.join().unwrap().unwrap_err(), "Finish your text first");
+        assert_eq!(
+            client.join().unwrap().unwrap_err(),
+            "Finish your text first"
+        );
         assert!(w.bridge.drawing().is_none());
         let mut dead = target;
         dead.pid = u32::MAX - 1;
         dead.window = "dead".into();
-        write_private(&w.directory.join("dead.json"), &serde_json::to_vec(&dead).unwrap()).unwrap();
+        write_private(
+            &w.directory.join("dead.json"),
+            &serde_json::to_vec(&dead).unwrap(),
+        )
+        .unwrap();
         #[cfg(target_os = "linux")]
         {
             assert_eq!(windows(&w.directory).len(), 1);

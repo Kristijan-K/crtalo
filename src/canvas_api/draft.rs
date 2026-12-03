@@ -61,12 +61,19 @@ impl Scope {
         for id in edits {
             match existing.get(id) {
                 Some(e) if !self.may_edit(id) => {
-                    return Err(format!("{} is outside what this request may change: {}", e.id, self.describe()));
+                    return Err(format!(
+                        "{} is outside what this request may change: {}",
+                        e.id,
+                        self.describe()
+                    ));
                 }
                 Some(e) if e.locked => return Err(format!("{} is locked", e.id)),
                 Some(_) => {}
                 None if !self.add => {
-                    return Err(format!("New elements are not allowed here: {}", self.describe()));
+                    return Err(format!(
+                        "New elements are not allowed here: {}",
+                        self.describe()
+                    ));
                 }
                 None => {}
             }
@@ -89,16 +96,28 @@ impl Scope {
         if patch.base_revision != store.revision {
             return Err("Canvas changed while AI was working".into());
         }
-        let next = self.apply(&store.document, patch)?;
-        store.commit(next)
+        // The existing Store patch path is equivalent once scope and locks are checked;
+        // older documents still need the v2 upgrade performed by apply().
+        if store.document.version >= VERSION {
+            self.check(&store.document, patch)?;
+            store.patch(patch, &[], false)
+        } else {
+            let next = self.apply(&store.document, patch)?;
+            store.commit(next)
+        }
     }
 
     pub fn describe(&self) -> String {
         match (&self.edit, self.add) {
             (Edit::All, true) => "add, change and delete anything".into(),
             (Edit::All, false) => "change and delete existing elements".into(),
-            (Edit::Only(ids), true) if ids.is_empty() => "add new elements; leave existing ones alone".into(),
-            (Edit::Only(ids), true) => format!("add new elements and change the {} selected or own ones", ids.len()),
+            (Edit::Only(ids), true) if ids.is_empty() => {
+                "add new elements; leave existing ones alone".into()
+            }
+            (Edit::Only(ids), true) => format!(
+                "add new elements and change the {} selected or own ones",
+                ids.len()
+            ),
             (Edit::Only(ids), false) => format!("change only the {} selected elements", ids.len()),
         }
     }
@@ -164,7 +183,11 @@ impl Draft {
             revision,
             profile,
             mode,
-            scope: if profile == Profile::Headless { Scope::everything() } else { Scope::default() },
+            scope: if profile == Profile::Headless {
+                Scope::everything()
+            } else {
+                Scope::default()
+            },
             canvas: [0.0, 0.0, 1200.0, 800.0],
             dark: false,
             paper: None,
@@ -263,7 +286,12 @@ impl Draft {
 
     /// The stored form of a group name. On a shared canvas names are kept apart from other groups.
     pub fn group(&self, name: &str) -> String {
-        let exists = |id: &str| self.document.elements.iter().any(|e| e.group.as_deref() == Some(id));
+        let exists = |id: &str| {
+            self.document
+                .elements
+                .iter()
+                .any(|e| e.group.as_deref() == Some(id))
+        };
         if self.profile == Profile::Headless || (name.contains(':') && exists(name)) {
             return name.to_owned();
         }
@@ -284,26 +312,37 @@ impl Draft {
         let mut seen: HashSet<String> = HashSet::new();
         for (i, name) in names.iter().enumerate() {
             let group = self.group(name);
-            let preferred_exists = self.document.elements.iter().any(|e| e.group.as_deref() == Some(group.as_str()));
+            let preferred_exists = self
+                .document
+                .elements
+                .iter()
+                .any(|e| e.group.as_deref() == Some(group.as_str()));
             let found: Vec<String> = if self.element(name).is_some() {
                 vec![name.clone()]
             } else {
                 self.document
                     .elements
                     .iter()
-                    .filter(|e| e.group.as_deref() == Some(group.as_str()) || (!preferred_exists && group != *name && e.group.as_deref() == Some(name.as_str())))
+                    .filter(|e| {
+                        e.group.as_deref() == Some(group.as_str())
+                            || (!preferred_exists
+                                && group != *name
+                                && e.group.as_deref() == Some(name.as_str()))
+                    })
                     .map(|e| e.id.clone())
                     .collect()
             };
             if found.is_empty() {
-                let known = self
-                    .document
-                    .elements
-                    .iter()
-                    .flat_map(|e| std::iter::once(e.id.as_str()).chain(e.group.as_deref().map(|g| self.group_name(g))));
+                let known = self.document.elements.iter().flat_map(|e| {
+                    std::iter::once(e.id.as_str())
+                        .chain(e.group.as_deref().map(|g| self.group_name(g)))
+                });
                 let hint = super::args::closest(name, known)
                     .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
-                problems.add(super::args::at(path, i), format!("no element or group named {name:?}{hint}"));
+                problems.add(
+                    super::args::at(path, i),
+                    format!("no element or group named {name:?}{hint}"),
+                );
             }
             out.extend(found.into_iter().filter(|id| seen.insert(id.clone())));
         }
@@ -311,7 +350,12 @@ impl Draft {
     }
 
     /// Adds elements on top, or behind a given element where the order may change.
-    pub fn insert(&self, next: &mut Document, elements: Vec<Element>, before: Option<&str>) -> bool {
+    pub fn insert(
+        &self,
+        next: &mut Document,
+        elements: Vec<Element>,
+        before: Option<&str>,
+    ) -> bool {
         let first_new = next
             .elements
             .iter()
@@ -336,7 +380,13 @@ impl Draft {
             return refuse(format!("a drawing may hold about {MAX_ELEMENTS} elements"));
         }
         if next.elements.iter().map(|e| e.points.len()).sum::<usize>() > MAX_POINTS
-            || next.elements.iter().filter_map(|e| e.d.as_ref()).map(String::len).sum::<usize>() > MAX_PATH_BYTES
+            || next
+                .elements
+                .iter()
+                .filter_map(|e| e.d.as_ref())
+                .map(String::len)
+                .sum::<usize>()
+                > MAX_PATH_BYTES
         {
             return refuse("the drawing has too many points; simplify its strokes".into());
         }
@@ -470,16 +520,34 @@ mod tests {
         let mut store = Store::new(base.clone()).unwrap();
         store.revision = 7;
         let mut draft = editor(base.clone(), Mode::Draw, &[]);
-        run(&mut draft, "draw", json!({"stage":"contour","group":"fox","strokes":[{"d":"M100 300 Q300 100 500 300"},{"points":[[1,2],[9,30],[40,60]]}]}));
-        run(&mut draft, "fill", json!({"region":[[100,300],[300,200],[500,300]],"color":"orange"}));
-        run(&mut draft, "draw", json!({"stage":"detail","strokes":[{"points":[[5,5],[6,9]]}]}));
+        run(
+            &mut draft,
+            "draw",
+            json!({"stage":"contour","group":"fox","strokes":[{"d":"M100 300 Q300 100 500 300"},{"points":[[1,2],[9,30],[40,60]]}]}),
+        );
+        run(
+            &mut draft,
+            "fill",
+            json!({"region":[[100,300],[300,200],[500,300]],"color":"orange"}),
+        );
+        run(
+            &mut draft,
+            "draw",
+            json!({"stage":"detail","strokes":[{"points":[[5,5],[6,9]]}]}),
+        );
         let last = draft.document.elements.last().unwrap().id.clone();
         run(&mut draft, "revise", json!({"delete":[last]}));
         let patch = draft.patch("Fox").unwrap();
-        assert_eq!(store.document, base, "tool calls never touch the live document");
+        assert_eq!(
+            store.document, base,
+            "tool calls never touch the live document"
+        );
         assert!(draft.scope.commit(&mut store, &patch).unwrap());
         assert_eq!(store.document.elements.len(), 6);
-        assert_eq!(store.document.elements, draft.document.elements, "order survives the patch");
+        assert_eq!(
+            store.document.elements, draft.document.elements,
+            "order survives the patch"
+        );
         assert!(store.undo());
         assert_eq!(store.document, base);
         assert!(!store.undo(), "exactly one undo step");
@@ -489,19 +557,34 @@ mod tests {
     fn a_stale_revision_or_changed_scope_applies_nothing() {
         let base = two_boxes();
         let mut draft = editor(base.clone(), Mode::Draw, &[]);
-        run(&mut draft, "draw", json!({"strokes":[{"points":[[1,2],[9,30]]}]}));
+        run(
+            &mut draft,
+            "draw",
+            json!({"strokes":[{"points":[[1,2],[9,30]]}]}),
+        );
         let patch = draft.patch("x").unwrap();
         let mut store = Store::new(base.clone()).unwrap();
         store.revision = 8;
         assert!(draft.scope.commit(&mut store, &patch).is_err());
         store.revision = 7;
-        let closed = Scope { add: false, edit: Edit::Only(HashSet::new()) };
+        let closed = Scope {
+            add: false,
+            edit: Edit::Only(HashSet::new()),
+        };
         assert!(closed.commit(&mut store, &patch).is_err());
         assert_eq!(store.document, base);
         assert!(!store.undo());
-        let error = fails(&mut draft, "draw", json!({"revision":6,"strokes":[{"points":[[1,2],[9,30]]}]}));
+        let error = fails(
+            &mut draft,
+            "draw",
+            json!({"revision":6,"strokes":[{"points":[[1,2],[9,30]]}]}),
+        );
         assert!(error.contains("revision 7"), "{error}");
-        run(&mut draft, "draw", json!({"revision":"7","strokes":[{"points":[[1,2],[9,30]]}]}));
+        run(
+            &mut draft,
+            "draw",
+            json!({"revision":"7","strokes":[{"points":[[1,2],[9,30]]}]}),
+        );
     }
 
     #[test]
@@ -509,24 +592,70 @@ mod tests {
         // Draw adds, and leaves what it was not given alone.
         let mut draft = editor(two_boxes(), Mode::Draw, &[]);
         assert!(fails(&mut draft, "revise", json!({"delete":["a"]})).contains("outside"));
-        assert!(fails(&mut draft, "revise", json!({"move":[{"ids":["b"],"by":[10,0]}]})).contains("outside"));
+        assert!(
+            fails(
+                &mut draft,
+                "revise",
+                json!({"move":[{"ids":["b"],"by":[10,0]}]})
+            )
+            .contains("outside")
+        );
         // A selection may be changed, and nothing else.
         let mut draft = editor(two_boxes(), Mode::Draw, &["a"]);
-        run(&mut draft, "revise", json!({"move":[{"ids":["a"],"by":[10,0]}]}));
-        assert!(fails(&mut draft, "revise", json!({"move":[{"ids":["b"],"by":[10,0]}]})).contains("outside"));
+        run(
+            &mut draft,
+            "revise",
+            json!({"move":[{"ids":["a"],"by":[10,0]}]}),
+        );
+        assert!(
+            fails(
+                &mut draft,
+                "revise",
+                json!({"move":[{"ids":["b"],"by":[10,0]}]})
+            )
+            .contains("outside")
+        );
         // Annotate never changes what it marks, even when selected.
         let mut draft = editor(two_boxes(), Mode::Annotate, &["a"]);
-        assert!(fails(&mut draft, "revise", json!({"move":[{"ids":["a"],"by":[10,0]}]})).contains("outside"));
+        assert!(
+            fails(
+                &mut draft,
+                "revise",
+                json!({"move":[{"ids":["a"],"by":[10,0]}]})
+            )
+            .contains("outside")
+        );
         // Tidy with a selection edits it and adds nothing.
         let mut draft = editor(two_boxes(), Mode::Tidy, &["a"]);
-        run(&mut draft, "revise", json!({"style":[{"ids":["a"],"color":"#112233"}]}));
-        assert!(fails(&mut draft, "shapes", json!({"shapes":[{"kind":"rect","at":[0,0],"box":[50,50]}]})).contains("not allowed"));
+        run(
+            &mut draft,
+            "revise",
+            json!({"style":[{"ids":["a"],"color":"#112233"}]}),
+        );
+        assert!(
+            fails(
+                &mut draft,
+                "shapes",
+                json!({"shapes":[{"kind":"rect","at":[0,0],"box":[50,50]}]})
+            )
+            .contains("not allowed")
+        );
         assert!(fails(&mut draft, "revise", json!({"delete":["b"]})).contains("outside"));
         // Tidy without one may do anything.
         let mut draft = editor(two_boxes(), Mode::Tidy, &[]);
         run(&mut draft, "revise", json!({"delete":["b"]}));
-        assert!(draft.patch("x").unwrap().upsert_elements.is_empty(), "a detached connector belongs to the deletion");
-        assert_eq!(draft.scope.apply(&draft.base, &draft.patch("x").unwrap()).unwrap().elements, draft.document.elements);
+        assert!(
+            draft.patch("x").unwrap().upsert_elements.is_empty(),
+            "a detached connector belongs to the deletion"
+        );
+        assert_eq!(
+            draft
+                .scope
+                .apply(&draft.base, &draft.patch("x").unwrap())
+                .unwrap()
+                .elements,
+            draft.document.elements
+        );
     }
 
     #[test]
@@ -542,9 +671,23 @@ mod tests {
         let mut doc = two_boxes();
         doc.elements[0].locked = true;
         let mut draft = editor(doc, Mode::Tidy, &[]);
-        assert!(fails(&mut draft, "revise", json!({"move":[{"ids":["a"],"by":[1,1]}]})).contains("locked"));
+        assert!(
+            fails(
+                &mut draft,
+                "revise",
+                json!({"move":[{"ids":["a"],"by":[1,1]}]})
+            )
+            .contains("locked")
+        );
         let mut draft = editor(two_boxes(), Mode::Annotate, &[]);
-        assert!(fails(&mut draft, "layout_align", json!({"ids":["a"],"mode":"grid"})).contains("not available in annotate"));
+        assert!(
+            fails(
+                &mut draft,
+                "layout_align",
+                json!({"ids":["a"],"mode":"grid"})
+            )
+            .contains("not available in annotate")
+        );
     }
 
     #[test]
@@ -552,7 +695,12 @@ mod tests {
         let mut draft = editor(two_boxes(), Mode::Draw, &[]);
         let before = draft.clone();
         let mut host = Recorder::default();
-        let result = call(&mut draft, "draw", &json!({"strokes":[{"points":[[1,2],[3,4]]},{"points":[[1,2],[3,"x"]]}]}), &mut host);
+        let result = call(
+            &mut draft,
+            "draw",
+            &json!({"strokes":[{"points":[[1,2],[3,4]]},{"points":[[1,2],[3,"x"]]}]}),
+            &mut host,
+        );
         assert!(result.error && host.changes.is_empty());
         assert_eq!(draft.document, before.document);
         assert_eq!(draft.steps, before.steps);
@@ -563,26 +711,58 @@ mod tests {
         let mut doc = two_boxes();
         doc.elements[0].group = Some("head".into());
         let mut draft = editor(doc, Mode::Draw, &[]);
-        run(&mut draft, "draw", json!({"group":"head","strokes":[{"points":[[1,2],[3,4]]}]}));
+        run(
+            &mut draft,
+            "draw",
+            json!({"group":"head","strokes":[{"points":[[1,2],[3,4]]}]}),
+        );
         let added: Vec<_> = draft.added().cloned().collect();
         assert_ne!(added[0].group.as_deref(), Some("head"));
         let mut problems = Problems::default();
-        assert_eq!(draft.resolve(&["head".into()], "ids", &mut problems), [added[0].id.clone()]);
+        assert_eq!(
+            draft.resolve(&["head".into()], "ids", &mut problems),
+            [added[0].id.clone()]
+        );
         assert!(problems.is_empty());
         draft.resolve(&["haed".into()], "ids", &mut problems);
         assert!(problems.to_string().contains("did you mean `head`"));
-        assert!(fails(&mut draft, "draw", json!({"strokes":[{"id":"a","points":[[1,2],[3,4]]}]})).contains("already used"));
+        assert!(
+            fails(
+                &mut draft,
+                "draw",
+                json!({"strokes":[{"id":"a","points":[[1,2],[3,4]]}]})
+            )
+            .contains("already used")
+        );
     }
 
     #[test]
     fn patches_reproduce_the_draft_for_every_kind_of_change() {
         let base = two_boxes();
         let mut draft = editor(base.clone(), Mode::Tidy, &[]);
-        run(&mut draft, "draw", json!({"strokes":[{"id":"n1","points":[[1,2],[3,4]]},{"id":"n2","points":[[1,2],[9,4]]}]}));
-        run(&mut draft, "revise", json!({"move":[{"ids":["a"],"by":[5,5]}],"delete":["b"],"back":["n2"]}));
+        run(
+            &mut draft,
+            "draw",
+            json!({"strokes":[{"id":"n1","points":[[1,2],[3,4]]},{"id":"n2","points":[[1,2],[9,4]]}]}),
+        );
+        run(
+            &mut draft,
+            "revise",
+            json!({"move":[{"ids":["a"],"by":[5,5]}],"delete":["b"],"back":["n2"]}),
+        );
         let patch = draft.patch("x").unwrap();
-        assert_eq!(draft.scope.apply(&base, &patch).unwrap().elements, draft.document.elements);
+        assert_eq!(
+            draft.scope.apply(&base, &patch).unwrap().elements,
+            draft.document.elements
+        );
         assert_eq!(patch.delete_ids, ["b"]);
-        assert_eq!(patch.upsert_elements.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["a", "n2", "n1"]);
+        assert_eq!(
+            patch
+                .upsert_elements
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            ["a", "n2", "n1"]
+        );
     }
 }
