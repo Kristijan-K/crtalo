@@ -450,12 +450,7 @@ fn prompt_document(s: &Service, prompt: &str) -> Result<Document, String> {
     let doc = Document::default();
     let (tx, rx) = std::sync::mpsc::channel();
     let id = client.submit(
-        doc.clone(),
-        0,
-        vec![],
-        [600.0, 400.0],
-        prompt.to_owned(),
-        true,
+        ai::Request { document: doc.clone(), revision: 0, selection: vec![], pointer: [600.0, 400.0], window: [1200.0, 800.0], dark: false, text: prompt.to_owned(), mode: ai::Mode::guess(prompt), assets: None },
         tx,
         Arc::new(Mutex::new(None)),
     )?;

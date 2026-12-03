@@ -377,12 +377,13 @@ impl AppState {
             return;
         };
         let request = client.submit(
-            self.store.document.clone(),
-            self.store.revision,
-            self.selected.clone(),
-            self.cursor_world(),
-            self.prompt.text.clone(),
-            !self.cleanup,
+            ai::Request {
+                document: self.store.document.clone(), revision: self.store.revision,
+                selection: self.selected.clone(), pointer: self.cursor_world(), window: self.canvas_size,
+                dark: false, text: self.prompt.text.clone(),
+                mode: if self.cleanup { ai::Mode::Tidy } else { ai::Mode::guess(&self.prompt.text) },
+                assets: self.file.as_ref().map(|p| p.with_extension("assets")),
+            },
             self.tx.clone(),
             self.waker.clone(),
         );

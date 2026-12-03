@@ -188,12 +188,12 @@ pub fn transform_path(d: &str, affine: Affine) -> Option<String> {
 pub fn flatten(path: &BezPath) -> Vec<Point> {
     let mut out: Vec<Point> = Vec::new();
     let mut start = None;
-    let mut push = |p: kurbo::Point, out: &mut Vec<Point>| {
+    let push = |p: kurbo::Point, out: &mut Vec<Point>| {
         if out.len() < 100_000 {
             out.push([p.x as f32, p.y as f32]);
         }
     };
-    path.flatten(0.5, |el| match el {
+    kurbo::flatten(path.elements().iter().copied(), 0.5, |el| match el {
         PathEl::MoveTo(p) => {
             start = Some(p);
             push(p, &mut out);

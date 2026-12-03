@@ -387,8 +387,10 @@ mod tests {
         let error = fails(&mut d, "shapes", json!({
             "shapes":[{"kind":"hexagon","at":[0,0]},{"kind":"rect"},{"kind":"rect","at":[0,0],"lable":"x"}],
             "arrows":[{"from":"aa","to":"b"},{"from":"a"},{"from":"a","to":"a"}]}));
-        for expected in ["hexagon", "shapes[1]: needs at", "did you mean `label`", "no element \\\"aa\\\"; did you mean `a`", "arrows[1].to", "same element"] {
-            assert!(error.contains(expected), "missing {expected}: {error}");
+        let problems: Value = serde_json::from_str(&error).unwrap();
+        let problems = problems["problems"].as_array().unwrap();
+        for (path, expected) in [("shapes[0].kind", "hexagon"), ("shapes[1]", "needs at"), ("shapes[2].lable", "did you mean `label`"), ("arrows[0].from", "did you mean `a`"), ("arrows[1].to", "required"), ("arrows[2]", "same element")] {
+            assert!(problems.iter().any(|p| p["path"] == path && p["problem"].as_str().is_some_and(|s| s.contains(expected))), "missing {path}: {expected}: {error}");
         }
     }
 

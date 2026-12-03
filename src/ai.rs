@@ -34,7 +34,7 @@ pub fn wake(waker: &SharedWake) {
 }
 
 /// How long a run may work, not counting time the person paused it.
-const RUN_LIMIT: Duration = Duration::from_secs(1_800);
+const RUN_LIMIT: Duration = Duration::from_secs(900);
 /// Model steps in one turn. Drawing takes many small calls.
 const STEPS: u32 = 120;
 /// Sessions that can still be followed up.
@@ -696,7 +696,7 @@ impl Client {
                     let message = if run.control.is_paused() {
                         "Paused".to_owned()
                     } else {
-                        format!("Working\u2026 {}s", elapsed.as_secs())
+                        format!("Working… {}s", elapsed.as_secs())
                     };
                     let _ = run.tx.send(Event::Progress {
                         session_id: id.clone(),
@@ -953,13 +953,14 @@ fn wait_for_completion(
     timeout: Duration,
 ) -> Result<(), String> {
     let start = std::time::Instant::now();
+    let pause_at_start = paused();
     let mut failures = 0;
     loop {
         if !active() {
             interrupt();
             return Err("Cancelled".into());
         }
-        if start.elapsed() >= timeout {
+        if start.elapsed().saturating_sub(paused().saturating_sub(pause_at_start)) >= timeout {
             interrupt();
             return Err(
                 "OpenCode did not finish within 15 minutes; the request was interrupted.".into(),
@@ -976,7 +977,7 @@ fn wait_for_completion(
                 }
             }
         }
-        progress(start.elapsed());
+        progress(start.elapsed().saturating_sub(paused().saturating_sub(pause_at_start)));
         pause();
     }
 }
@@ -1029,13 +1030,14 @@ fn finish_archive(
     }
 }
 
-fn permissions() -> Value {
-    json!([
-        {"action":"*","resource":"*","effect":"deny"},
-        {"action":"opendraw_canvas_get_state","resource":"*","effect":"allow"},
-        {"action":"opendraw_canvas_layout_align","resource":"*","effect":"allow"},
-        {"action":"opendraw_canvas_apply_patch","resource":"*","effect":"allow"}
-    ])
+fn permissions(mode: Mode) -> Value {
+    let mut rules = vec![json!({"action":"*","resource":"*","effect":"deny"})];
+    for name in mode.allowed().iter().copied().chain([
+        "canvas_get_state", "canvas_layout_align", "canvas_apply_patch",
+    ]) {
+        rules.push(json!({"action":format!("opendraw_{name}"),"resource":"*","effect":"allow"}));
+    }
+    json!(rules)
 }
 
 fn api(
@@ -1234,29 +1236,6 @@ fn recover_owned_sessions(settings: &Settings) {
     }
 }
 
-fn private_directory(path: &Path) -> Result<(), String> {
-    fs::create_dir_all(path).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    let mut options = OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path).map_err(|e| e.to_string())?;
-    file.write_all(bytes).map_err(|e| e.to_string())?;
-    file.sync_all().map_err(|e| e.to_string())
-}
-
 /// An opt-in integration check against the configured live OpenCode service.
 pub fn smoke() -> Result<(), String> {
     let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
@@ -1267,9 +1246,8 @@ pub fn smoke() -> Result<(), String> {
     let client = Client::start(settings)?;
     let (tx, rx) = std::sync::mpsc::channel();
     let id = client.submit(
-        Document::default(), 0, Vec::new(), [500.0, 360.0],
-        "Create a simple left-to-right checkout diagram with three labelled boxes: Browser, Checkout API, Payments. Connect them with arrows.".into(),
-        true, tx, Arc::new(Mutex::new(None)),
+        Request { document: Document::default(), revision: 0, selection: Vec::new(), pointer: [500.0, 360.0], window: [1200.0, 800.0], dark: false, text: "Create a simple left-to-right checkout diagram with three labelled boxes: Browser, Checkout API, Payments. Connect them with arrows.".into(), mode: Mode::Diagram, assets: None },
+        tx, Arc::new(Mutex::new(None)),
     )?;
     println!("OpenDraw live AI check started: {id}");
     loop {
@@ -1293,7 +1271,7 @@ pub fn smoke() -> Result<(), String> {
                 return Err("AI completed without a canvas patch".into());
             }
             Ok(Event::Failed { message, .. }) => return Err(message),
-            Ok(Event::Exported(_)) | Ok(Event::Models { .. }) | Ok(Event::Progress { .. }) => {}
+            Ok(_) => {}
             Err(_) => {
                 client.cancel(&id);
                 return Err("AI smoke test timed out".into());
@@ -1399,6 +1377,7 @@ mod tests {
             || interrupted.set(true),
             |_| {},
             || {},
+            || Duration::ZERO,
             Duration::from_secs(10),
         );
         assert!(result.is_ok());
@@ -1410,6 +1389,7 @@ mod tests {
             || interrupted.set(true),
             |_| {},
             || {},
+            || Duration::ZERO,
             Duration::from_secs(10),
         );
         assert_eq!(result.unwrap_err(), "Cancelled");

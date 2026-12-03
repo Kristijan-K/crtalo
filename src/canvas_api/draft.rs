@@ -284,13 +284,14 @@ impl Draft {
         let mut seen: HashSet<String> = HashSet::new();
         for (i, name) in names.iter().enumerate() {
             let group = self.group(name);
+            let preferred_exists = self.document.elements.iter().any(|e| e.group.as_deref() == Some(group.as_str()));
             let found: Vec<String> = if self.element(name).is_some() {
                 vec![name.clone()]
             } else {
                 self.document
                     .elements
                     .iter()
-                    .filter(|e| e.group.as_deref() == Some(group.as_str()))
+                    .filter(|e| e.group.as_deref() == Some(group.as_str()) || (!preferred_exists && group != *name && e.group.as_deref() == Some(name.as_str())))
                     .map(|e| e.id.clone())
                     .collect()
             };
@@ -472,7 +473,8 @@ mod tests {
         run(&mut draft, "draw", json!({"stage":"contour","group":"fox","strokes":[{"d":"M100 300 Q300 100 500 300"},{"points":[[1,2],[9,30],[40,60]]}]}));
         run(&mut draft, "fill", json!({"region":[[100,300],[300,200],[500,300]],"color":"orange"}));
         run(&mut draft, "draw", json!({"stage":"detail","strokes":[{"points":[[5,5],[6,9]]}]}));
-        run(&mut draft, "revise", json!({"delete":[draft.document.elements.last().unwrap().id]}));
+        let last = draft.document.elements.last().unwrap().id.clone();
+        run(&mut draft, "revise", json!({"delete":[last]}));
         let patch = draft.patch("Fox").unwrap();
         assert_eq!(store.document, base, "tool calls never touch the live document");
         assert!(draft.scope.commit(&mut store, &patch).unwrap());
@@ -518,7 +520,7 @@ mod tests {
         // Tidy with a selection edits it and adds nothing.
         let mut draft = editor(two_boxes(), Mode::Tidy, &["a"]);
         run(&mut draft, "revise", json!({"style":[{"ids":["a"],"color":"#112233"}]}));
-        assert!(fails(&mut draft, "shapes", json!({"shapes":[{"kind":"rect","at":[0,0],"size":[50,50]}]})).contains("not allowed"));
+        assert!(fails(&mut draft, "shapes", json!({"shapes":[{"kind":"rect","at":[0,0],"box":[50,50]}]})).contains("not allowed"));
         assert!(fails(&mut draft, "revise", json!({"delete":["b"]})).contains("outside"));
         // Tidy without one may do anything.
         let mut draft = editor(two_boxes(), Mode::Tidy, &[]);

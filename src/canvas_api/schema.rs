@@ -465,7 +465,6 @@ pub fn tools(profile: Profile) -> Vec<Value> {
                 "description": tool.description,
                 "inputSchema": tool.schema,
                 "annotations": {
-                    "title": tool.title,
                     "readOnlyHint": tool.read_only,
                     "destructiveHint": tool.destructive,
                     "idempotentHint": tool.read_only,

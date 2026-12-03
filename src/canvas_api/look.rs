@@ -104,7 +104,7 @@ pub fn decode(bytes: &[u8]) -> Result<(RgbaImage, ImageFormat), String> {
     }
     let format = image::guess_format(bytes).map_err(|_| "Not a PNG, JPEG or WebP image")?;
     if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP) {
-        return Err("Only PNG, JPEG and WebP images are supported".into());
+        return Err("Not a PNG, JPEG or WebP image; only those formats are supported".into());
     }
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
     let mut limits = image::Limits::default();
@@ -430,7 +430,8 @@ mod tests {
         let (image, _) = decode(&result.pictures[0].bytes).unwrap();
         assert_eq!(json!([image.width(), image.height()]), result.value["shows"]["pixels"]);
         let tail = run(&mut d, "look", json!({"crop":"tail","grid":"true"}));
-        assert!(tail["shows"]["world"][0].as_i64().unwrap() > 700 || tail["shows"]["world"][2].as_i64().unwrap() > 900);
+        let world: Vec<f32> = tail["shows"]["world"].as_array().unwrap().iter().map(|n| n.as_f64().unwrap() as f32).collect();
+        assert!(world[0] <= 100.0 && world[0] + world[2] >= 900.0, "{tail}");
         let crop = run(&mut d, "look", json!({"crop":[790,590,120,80],"scale":4}));
         assert_eq!(crop["shows"]["pixels"], json!([480, 320]));
         assert!(fails(&mut d, "look", json!({"crop":"tial"})).contains("crop"));

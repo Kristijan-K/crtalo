@@ -114,8 +114,8 @@ pub fn asked(brief: &str) -> Vec<&'static str> {
 
 pub fn belongs(colour: &str, family: &str) -> bool {
     let Some(hsl) = hsl(colour) else {
-        // Auto ink is black on light paper and white on dark paper.
-        return colour == "auto" && matches!(family, "black" | "white");
+        // Theme-dependent default ink is not an explicitly requested colour.
+        return false;
     };
     FAMILIES
         .iter()
