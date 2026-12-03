@@ -1,0 +1,118 @@
+//! Inserting, deleting, styling and text edits, each one undoable commit.
+use super::{AppState, Modal, Mode};
+use crate::scene::Element;
+use rune::TextEdit;
+
+impl AppState {
+    pub fn insert(&mut self, kind: &str) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let [x, y] = self.cursor_world();
+        let element = Element::new(kind, x, y);
+        let id = element.id.clone();
+        let mut next = self.store.document.clone();
+        next.elements.push(element);
+        self.commit(next);
+        self.selected = vec![id];
+        self.mode = Mode::Select;
+    }
+
+    pub fn open_text(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let [x, y] = self.cursor_world();
+        let e = Element::new("text", x, y);
+        self.edit_id = None;
+        self.draft_text = Some(e);
+        self.edit = TextEdit::new("");
+        self.edit.focused = true;
+        self.modal = Modal::Text;
+    }
+
+    pub fn finish_text(&mut self, cancel: bool) {
+        let id = self.edit_id.clone();
+        let draft = self.draft_text.clone();
+        let mut next = self.store.document.clone();
+        if !cancel {
+            let value = self.edit.text.trim().to_owned();
+            if let Some(mut e) = draft.filter(|_| !value.is_empty()) {
+                e.label = Some(value.clone());
+                next.elements.push(e);
+            } else if let Some(id) = id {
+                if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+                    e.label = (!value.is_empty()).then_some(value);
+                } else {
+                    self.error = Some(
+                        "The edited element no longer exists; copy the text before cancelling."
+                            .into(),
+                    );
+                    return;
+                }
+            }
+            if let Err(e) = next.validate() {
+                self.error = Some(format!("Text could not be saved: {e}"));
+                return;
+            }
+            if let Some(e) = self
+                .draft_text
+                .as_ref()
+                .filter(|_| !self.edit.text.trim().is_empty())
+            {
+                self.selected = vec![e.id.clone()];
+            } else if let Some(id) = &self.edit_id {
+                self.selected = vec![id.clone()];
+            }
+            self.commit(next);
+        }
+        self.edit_id = None;
+        self.draft_text = None;
+        self.modal = Modal::None;
+        self.edit.focused = false;
+    }
+
+    pub fn undo(&mut self, redo: bool) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let changed = if redo {
+            self.store.redo()
+        } else {
+            self.store.undo()
+        };
+        if changed {
+            self.selected.clear();
+            self.preview = None;
+            self.queue_save();
+        }
+    }
+
+    pub fn delete_selected(&mut self) {
+        if self.selected.is_empty() || self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let ids = self.selected.clone();
+        let deleted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        next.elements.retain(|e| !ids.contains(&e.id));
+        for e in &mut next.elements {
+            crate::scene::detach_deleted(&self.store.document, e, &deleted);
+        }
+        self.commit(next);
+        self.selected.clear();
+    }
+
+    pub fn set_fill(&mut self, fill: &str) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        for e in &mut next.elements {
+            if self.selected.contains(&e.id) {
+                e.style.fill = fill.to_owned();
+            }
+        }
+        self.commit(next);
+    }
+}

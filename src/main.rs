@@ -7,6 +7,7 @@ mod ink;
 mod linux_backend;
 mod mcp;
 mod persistence;
+mod render;
 mod replay;
 mod scene;
 mod service;

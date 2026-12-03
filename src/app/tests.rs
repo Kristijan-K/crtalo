@@ -1,0 +1,777 @@
+use super::document::*;
+use super::*;
+use crate::ai::Event;
+use crate::persistence::{self, Event as SaveEvent};
+use crate::view;
+use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
+
+fn state() -> AppState {
+    let (tx, rx) = mpsc::channel();
+    AppState {
+        store: Store::new(Document::default()).unwrap(),
+        selected: Vec::new(),
+        mode: Mode::Select,
+        modal: Modal::None,
+        prompt: TextEdit::new(""),
+        edit: TextEdit::new(""),
+        edit_id: None,
+        draft_text: None,
+        settings_model: TextEdit::new(""),
+        settings_server: TextEdit::new(""),
+        models: Vec::new(),
+        default_model: None,
+        model_index: 0,
+        model_message: String::new(),
+        settings: Settings::default(),
+        cleanup: false,
+        cursor: None,
+        canvas_size: [1200.0, 800.0],
+        status: String::new(),
+        error: None,
+        saving: false,
+        file: None,
+        snapshot_only: true,
+        canvas_only: false,
+        replay: None,
+        client: None,
+        active_session: None,
+        preview: None,
+        spinner: 0,
+        spinner_started: None,
+        waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
+        frozen_selection: Vec::new(),
+        frozen_generation: false,
+        gesture: None,
+        pending_action: None,
+        persistence: None,
+        tx,
+        rx,
+    }
+}
+
+fn key(key: Key) -> KeyEvent {
+    KeyEvent {
+        key,
+        mods: Mods::default(),
+    }
+}
+
+fn test_directory(name: &str) -> PathBuf {
+    std::env::temp_dir().join(format!("opendraw-{name}-{}", uuid::Uuid::new_v4().simple()))
+}
+
+#[test]
+fn startup_is_blank_unless_a_document_was_explicitly_requested() {
+    let (document, file, error) = startup_document(None);
+    assert_eq!(document, Document::default());
+    assert!(file.is_none() && error.is_none());
+
+    let dir = test_directory("startup");
+    let path = dir.join("existing.json");
+    let mut existing = Document::default();
+    existing.elements.push(Element::new("rect", 100.0, 100.0));
+    persistence::create_new(&path, &existing).unwrap().unwrap();
+    let (loaded, file, error) = startup_document(Some(path.clone()));
+    assert_eq!(loaded, existing);
+    assert_eq!(file.unwrap().0, path);
+    assert!(error.is_none());
+    let (blank, file, error) = startup_document(Some(dir.join("missing.json")));
+    assert_eq!(blank, Document::default());
+    assert!(file.is_none() && error.is_some());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn default_save_uses_date_and_unique_index_then_autosaves() {
+    let dir = test_directory("default-save");
+    std::fs::create_dir_all(&dir).unwrap();
+    let existing = dir.join("2026-12-03-1.rune-canvas.json");
+    std::fs::write(&existing, b"unrelated file").unwrap();
+    let mut s = state();
+    s.insert("rect");
+    assert!(s.file.is_none() && s.persistence.is_none());
+    assert_eq!(s.status, UNSAVED_STATUS);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+    s.save_default_in(&dir, "2026-12-03").unwrap();
+    let first = dir.join("2026-12-03-2.rune-canvas.json");
+    assert_eq!(s.file.as_ref(), Some(&first));
+    assert_eq!(persistence::load(&first).unwrap().0, s.store.document);
+    assert_eq!(std::fs::read(&existing).unwrap(), b"unrelated file");
+
+    s.insert("ellipse");
+    s.persistence.as_ref().unwrap().flush().unwrap();
+    assert_eq!(persistence::load(&first).unwrap().0, s.store.document);
+    s.save_current().unwrap();
+    assert_eq!(s.file.as_ref(), Some(&first));
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+
+    let mut other = state();
+    other.save_default_in(&dir, "2026-12-03").unwrap();
+    assert_eq!(other.file, Some(dir.join("2026-12-03-3.rune-canvas.json")));
+    drop(other);
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn failed_first_save_stays_unsaved_and_never_activates_autosave() {
+    let dir = test_directory("failed-save");
+    std::fs::create_dir_all(&dir).unwrap();
+    let not_a_directory = dir.join("file");
+    std::fs::write(&not_a_directory, b"keep me").unwrap();
+    let mut s = state();
+    s.insert("rect");
+    assert!(s.save_default_in(&not_a_directory, "2026-12-03").is_err());
+    assert!(s.file.is_none() && s.persistence.is_none());
+    assert_eq!(std::fs::read(&not_a_directory).unwrap(), b"keep me");
+    close(&mut s, &mut Tx::default());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn save_as_preserves_original_and_switches_autosave_only_on_success() {
+    let dir = test_directory("save-as");
+    let first = dir.join("first.json");
+    let second = dir.join("second.json");
+    let occupied = dir.join("occupied.json");
+    let mut s = state();
+    s.insert("rect");
+    s.save_named(first.clone()).unwrap();
+    let before = persistence::load(&first).unwrap().0;
+    std::fs::write(&occupied, b"keep me").unwrap();
+    assert!(s.save_named(occupied.clone()).is_err());
+    assert_eq!(s.file.as_ref(), Some(&first));
+    assert_eq!(std::fs::read(&occupied).unwrap(), b"keep me");
+
+    s.save_named(second.clone()).unwrap();
+    s.insert("ellipse");
+    s.persistence.as_ref().unwrap().flush().unwrap();
+    assert_eq!(persistence::load(&first).unwrap().0, before);
+    assert_eq!(persistence::load(&second).unwrap().0, s.store.document);
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn save_as_recovers_from_an_external_conflict() {
+    let dir = test_directory("save-conflict");
+    let original = dir.join("original.json");
+    let copy = dir.join("copy.json");
+    let mut s = state();
+    s.insert("rect");
+    s.save_named(original.clone()).unwrap();
+    let mut external = Document::default();
+    external.meta.title = "External".into();
+    std::fs::write(&original, serde_json::to_vec(&external).unwrap()).unwrap();
+    s.insert("ellipse");
+    assert!(s.save_current().is_err());
+    s.save_named(copy.clone()).unwrap();
+    assert_eq!(persistence::load(&original).unwrap().0, external);
+    assert_eq!(persistence::load(&copy).unwrap().0, s.store.document);
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn newly_saved_file_tracks_the_current_revision_for_external_changes() {
+    let dir = test_directory("external-revision");
+    let path = dir.join("drawing.json");
+    let mut s = state();
+    s.insert("rect");
+    s.insert("ellipse");
+    s.save_named(path.clone()).unwrap();
+    let mut external = s.store.document.clone();
+    external.meta.title = "External".into();
+    std::fs::write(&path, serde_json::to_vec(&external).unwrap()).unwrap();
+    assert!(matches!(
+        s.persistence
+            .as_ref()
+            .unwrap()
+            .events
+            .recv_timeout(Duration::from_secs(4))
+            .unwrap(),
+        SaveEvent::External { base_revision, .. } if base_revision == s.store.revision
+    ));
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn new_warns_before_discard_and_does_not_autosave_the_new_canvas() {
+    let dir = test_directory("new");
+    let path = dir.join("saved.json");
+    let mut s = state();
+    s.insert("rect");
+    let unsaved = s.store.document.clone();
+    s.new_document();
+    assert!(s.modal == Modal::ConfirmDiscard);
+    s.cancel_document_action();
+    assert_eq!(s.store.document, unsaved);
+    s.new_document();
+    s.confirm_document_action(false);
+    assert_eq!(s.store.document, Document::default());
+    assert!(s.persistence.is_none() && s.file.is_none());
+
+    s.insert("rect");
+    s.save_named(path.clone()).unwrap();
+    s.insert("ellipse");
+    let saved = s.store.document.clone();
+    s.new_document();
+    assert_eq!(persistence::load(&path).unwrap().0, saved);
+    assert_eq!(s.store.document, Document::default());
+    assert!(s.persistence.is_none() && s.file.is_none());
+    s.insert("rect");
+    close(&mut s, &mut Tx::default());
+    assert_eq!(persistence::load(&path).unwrap().0, saved);
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn spinner_advances_by_elapsed_time_not_poll_frequency() {
+    let mut s = state();
+    let start = Instant::now();
+    s.spinner_started = Some(start);
+    for _ in 0..100 {
+        assert!(!s.advance_spinner(start + Duration::from_millis(349)));
+    }
+    assert_eq!(s.spinner, 0);
+    assert!(s.advance_spinner(start + Duration::from_millis(350)));
+    assert_eq!(s.spinner, 1);
+    assert!(!s.advance_spinner(start + Duration::from_millis(699)));
+    assert!(s.advance_spinner(start + Duration::from_millis(700)));
+    assert_eq!(s.spinner, 2);
+    assert!(s.advance_spinner(start + Duration::from_millis(1400)));
+    assert_eq!(s.spinner, 0);
+}
+
+#[test]
+fn keyboard_and_dialogs_route_new_open_and_save_as() {
+    let dir = test_directory("shortcuts");
+    let target = dir.join("named.rune-canvas.json");
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.key(key(Key::Text("r".into())));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Command('s'),
+        mods: Mods {
+            cmd: true,
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.file_dialog().unwrap().0, rune::FileDialogKind::Save);
+    rt.resolve_file_dialog(Some(dir.join("named"))).unwrap();
+    rt.frame(0.016);
+    assert_eq!(rt.state.file.as_ref(), Some(&target));
+    assert!(target.exists());
+    rt.key(KeyEvent {
+        key: Key::Command('n'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.store.document, Document::default());
+    assert!(rt.state.file.is_none());
+    rt.key(key(Key::Text("o".into())));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Command('o'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.file_dialog().unwrap().0, rune::FileDialogKind::Open);
+    rt.resolve_file_dialog(Some(target.clone())).unwrap();
+    rt.frame(0.016);
+    assert!(rt.state.modal == Modal::ConfirmDiscard);
+    assert_eq!(rt.state.store.document.elements[0].kind, "ellipse");
+    rt.key(key(Key::Escape));
+    rt.frame(0.016);
+    assert!(rt.state.modal == Modal::None);
+    assert_eq!(rt.state.store.document.elements[0].kind, "ellipse");
+    rt.key(KeyEvent {
+        key: Key::Command('o'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    rt.resolve_file_dialog(Some(target.clone())).unwrap();
+    rt.frame(0.016);
+    rt.state.confirm_document_action(false);
+    assert_eq!(rt.state.store.document.elements[0].kind, "rect");
+    assert_eq!(rt.state.file.as_ref(), Some(&target));
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn save_shortcut_commits_an_active_text_label() {
+    let dir = test_directory("save-text");
+    let path = dir.join("drawing.json");
+    let mut s = state();
+    s.save_named(path.clone()).unwrap();
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.key(key(Key::Text("t".into())));
+    rt.frame(0.016);
+    rt.key(key(Key::Text("Label in progress".into())));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Command('s'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(rt.state.modal == Modal::None);
+    assert_eq!(
+        persistence::load(&path).unwrap().0.elements[0]
+            .label
+            .as_deref(),
+        Some("Label in progress")
+    );
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn headless_cursor_anchored_insert_and_undo() {
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.pointer_move(430.0, 340.0);
+    rt.frame(0.016);
+    rt.key(key(Key::Text("r".into())));
+    rt.frame(0.016);
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    let e = &rt.state.store.document.elements[0];
+    assert!((e.x + e.w / 2.0 - 430.0).abs() < 0.1);
+    assert!((e.y + e.h / 2.0 - 340.0).abs() < 0.1);
+    rt.key(KeyEvent {
+        key: Key::Command('z'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(rt.state.store.document.elements.is_empty());
+}
+
+#[test]
+fn prompt_input_receives_typing_without_triggering_canvas_hotkeys() {
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.key(KeyEvent {
+        key: Key::Command('k'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(rt.state.modal == Modal::Prompt);
+    rt.key(key(Key::Text("r".into())));
+    rt.frame(0.016);
+    assert_eq!(rt.state.prompt.text, "r");
+    assert!(rt.state.store.document.elements.is_empty());
+}
+
+#[test]
+fn cancelling_new_text_does_not_change_history() {
+    let mut s = state();
+    s.open_text();
+    s.edit.replace_text("temporary");
+    s.finish_text(true);
+    assert!(s.store.document.elements.is_empty());
+    assert!(!s.store.undo());
+}
+
+#[test]
+fn native_input_path_draws_one_undoable_stroke() {
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.key(key(Key::Text("d".into())));
+    rt.pointer_down(220.0, 260.0);
+    rt.pointer_move(270.0, 280.0);
+    rt.pointer_move(340.0, 300.0);
+    rt.pointer_up(340.0, 300.0);
+    rt.frame(0.016);
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    assert_eq!(rt.state.store.document.elements[0].kind, "freehand");
+    assert!(rt.state.store.undo());
+    assert!(rt.state.store.document.elements.is_empty());
+}
+
+#[test]
+fn pointer_can_select_pen_and_draw_a_stroke() {
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.frame(0.0);
+    rt.frame(1.0);
+    // The middle of the Pen button in the 1200x800 toolbar.
+    rt.pointer_move(650.0, 42.0);
+    rt.pointer_down(650.0, 42.0);
+    rt.pointer_up(650.0, 42.0);
+    rt.frame(0.016);
+    assert!(rt.state.mode == Mode::Pen);
+    rt.pointer_move(300.0, 300.0);
+    rt.pointer_down(300.0, 300.0);
+    rt.pointer_move(350.0, 330.0);
+    rt.pointer_move(400.0, 360.0);
+    rt.pointer_up(400.0, 360.0);
+    rt.frame(0.016);
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    assert_eq!(rt.state.store.document.elements[0].kind, "freehand");
+    assert!(rt.state.store.undo());
+    assert!(rt.state.store.document.elements.is_empty());
+}
+
+#[test]
+fn canvas_edits_do_not_move_or_fade_the_toolbar() {
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.frame(1.0);
+    let rects = |rt: &Runtime<AppState>| {
+        [
+            "tool-select",
+            "tool-rect",
+            "tool-ellipse",
+            "tool-arrow",
+            "open-ai",
+            "open",
+        ]
+        .into_iter()
+        .map(|key| {
+            let e = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .expect(key);
+            (key, e.rect, e.opacity)
+        })
+        .collect::<Vec<_>>()
+    };
+    let before = rects(&rt);
+    let check = |rt: &mut Runtime<AppState>| {
+        for _ in 0..15 {
+            rt.frame(1.0 / 60.0);
+            for ((name, old, _), (_, rect, opacity)) in before.iter().zip(rects(rt)) {
+                assert!(
+                    old.iter().zip(rect).all(|(a, b)| (a - b).abs() < 0.05),
+                    "{name} moved: {old:?} -> {rect:?}"
+                );
+                assert!(opacity > 0.99, "{name} faded to {opacity}");
+            }
+        }
+    };
+    rt.pointer_move(610.0, 200.0);
+    rt.frame(0.0);
+    rt.key(key(Key::Text("r".into())));
+    check(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Command('z'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    check(&mut rt);
+    rt.key(KeyEvent {
+        key: Key::Command('z'),
+        mods: Mods {
+            cmd: true,
+            shift: true,
+            ..Default::default()
+        },
+    });
+    check(&mut rt);
+    rt.key(key(Key::Text("d".into())));
+    rt.frame(0.016);
+    rt.pointer_down(300.0, 500.0);
+    rt.pointer_move(350.0, 520.0);
+    rt.frame(0.016);
+    rt.pointer_up(350.0, 520.0);
+    check(&mut rt);
+    rt.key(key(Key::Escape));
+    check(&mut rt);
+}
+
+#[test]
+fn tracking_pointer_does_not_rebuild_the_view() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static BUILDS: AtomicUsize = AtomicUsize::new(0);
+    fn counted_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> rune::El {
+        BUILDS.fetch_add(1, Ordering::SeqCst);
+        view::view(s, cx)
+    }
+    BUILDS.store(0, Ordering::SeqCst);
+    let mut rt = Runtime::new(
+        state(),
+        counted_view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let before = BUILDS.load(Ordering::SeqCst);
+    rt.pointer_move(450.0, 300.0);
+    rt.frame(0.016);
+    rt.pointer_move(470.0, 315.0);
+    rt.frame(0.016);
+    assert_eq!(
+        BUILDS.load(Ordering::SeqCst),
+        before,
+        "pointer tracking alone rebuilt the view"
+    );
+    rt.key(key(Key::Text("r".into())));
+    rt.frame(0.016);
+    let e = &rt.state.store.document.elements[0];
+    assert_eq!([e.x + e.w / 2.0, e.y + e.h / 2.0], [470.0, 315.0]);
+}
+
+#[test]
+fn switching_documents_invalidates_queued_ai_results() {
+    let mut s = state();
+    s.active_session = Some("ses_old".into());
+    let patch = crate::scene::Patch {
+        base_revision: 0,
+        operation_id: "old".into(),
+        summary: "old".into(),
+        delete_ids: vec![],
+        upsert_elements: vec![Element::new("rect", 100.0, 100.0)],
+    };
+    s.tx.send(Event::Finished {
+        session_id: "ses_old".into(),
+        patch: Some(patch),
+    })
+    .unwrap();
+    let mut other = Document::default();
+    other.meta.title = "Other".into();
+    let path = std::env::temp_dir().join(format!(
+        "opendraw-switch-{}.json",
+        uuid::Uuid::new_v4().simple()
+    ));
+    s.perform_document_action(DocumentAction::Open {
+        path,
+        document: other.clone(),
+        bytes: None,
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    assert_eq!(s.store.document, other);
+    assert!(s.active_session.is_none());
+}
+
+#[test]
+fn ai_completion_during_a_gesture_is_discarded() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(Element::new("rect", 100.0, 100.0));
+    s.store = Store::new(doc.clone()).unwrap();
+    s.gesture = Some(Gesture::Move {
+        before: doc.clone(),
+        ids: vec![doc.elements[0].id.clone()],
+        origin: [0.0, 0.0],
+    });
+    s.store.document.elements[0].x += 50.0;
+    s.active_session = Some("ses_old".into());
+    let patch = crate::scene::Patch {
+        base_revision: 0,
+        operation_id: "p".into(),
+        summary: "p".into(),
+        delete_ids: vec![],
+        upsert_elements: vec![Element::new("rect", 300.0, 100.0)],
+    };
+    s.tx.send(Event::Finished {
+        session_id: "ses_old".into(),
+        patch: Some(patch),
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    assert_eq!(s.store.document.elements.len(), 1);
+    s.cancel_gesture();
+    assert_eq!(s.store.document, doc);
+    assert!(!s.store.undo());
+}
+
+#[test]
+fn wheel_during_cancelled_move_never_persists_intermediate_geometry() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(Element::new("rect", 100.0, 100.0));
+    s.store = Store::new(doc.clone()).unwrap();
+    let dir = std::env::temp_dir().join(format!("opendraw-move-{}", uuid::Uuid::new_v4().simple()));
+    let path = dir.join("drawing.json");
+    s.persistence = Some(Persistence::start(path.clone(), None, s.waker.clone()));
+    s.persistence.as_ref().unwrap().save(doc.clone(), 0);
+    s.persistence.as_ref().unwrap().flush().unwrap();
+    s.gesture = Some(Gesture::Move {
+        before: doc.clone(),
+        ids: vec![doc.elements[0].id.clone()],
+        origin: [0.0, 0.0],
+    });
+    s.store.document.elements[0].x += 80.0;
+    s.wheel(WheelEvent::new(0.0, 50.0));
+    s.cancel_gesture();
+    s.persistence.as_ref().unwrap().flush().unwrap();
+    assert_eq!(persistence::load(&path).unwrap().0, doc);
+    drop(s);
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_dir(dir);
+}
+
+#[test]
+fn text_validation_keeps_the_editor_and_clearing_a_label_commits() {
+    let mut s = state();
+    let mut e = Element::new("rect", 100.0, 100.0);
+    e.label = Some("Old".into());
+    s.store.document.elements.push(e.clone());
+    s.modal = Modal::Text;
+    s.edit_id = Some(e.id);
+    s.edit = TextEdit::new("x".repeat(50_001));
+    s.finish_text(false);
+    assert!(s.modal == Modal::Text);
+    assert_eq!(s.edit.text.len(), 50_001);
+    assert_eq!(s.store.document.elements[0].label.as_deref(), Some("Old"));
+    s.edit = TextEdit::new("");
+    s.finish_text(false);
+    assert!(s.modal == Modal::None);
+    assert_eq!(s.store.document.elements[0].label, None);
+}
+
+#[test]
+fn modal_backdrop_prevents_toolbar_edits() {
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.state.modal = Modal::Help;
+    rt.frame(0.0);
+    rt.pointer_down(445.0, 42.0);
+    rt.pointer_up(445.0, 42.0);
+    rt.frame(0.016);
+    assert!(rt.state.store.document.elements.is_empty());
+    assert!(rt.state.modal == Modal::Help);
+}
+
+#[test]
+fn toolbar_pointer_movement_preserves_last_canvas_position() {
+    let mut s = state();
+    s.track_canvas_cursor(500.0, 350.0);
+    s.track_canvas_cursor(445.0, 42.0);
+    s.insert("rect");
+    let e = &s.store.document.elements[0];
+    assert_eq!([e.x + e.w / 2.0, e.y + e.h / 2.0], [500.0, 350.0]);
+}
+
+#[test]
+fn resizing_a_freehand_path_scales_its_points() {
+    let mut s = state();
+    let mut path = Element::new("freehand", 0.0, 0.0);
+    path.x = 300.0;
+    path.y = 250.0;
+    path.w = 100.0;
+    path.h = 80.0;
+    path.points = vec![[0.0, 0.0], [100.0, 80.0]];
+    s.selected = vec![path.id.clone()];
+    s.store.document.elements.push(path);
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.frame(0.0);
+    rt.pointer_down(400.0, 330.0);
+    rt.pointer_move(460.0, 380.0);
+    rt.pointer_up(460.0, 380.0);
+    rt.frame(0.016);
+    let e = &rt.state.store.document.elements[0];
+    assert_eq!(e.points[1], [160.0, 130.0]);
+}

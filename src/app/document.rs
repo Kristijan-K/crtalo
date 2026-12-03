@@ -1,0 +1,391 @@
+//! Opening, saving, exporting and closing documents.
+use super::{AppState, DocumentAction, Modal, Mode, UNSAVED_STATUS};
+use crate::ai::{self, Event};
+use crate::persistence::{self, Persistence};
+use crate::scene::{Document, Store};
+use rune::{FileDialogOptions, Tx};
+use std::path::{Path, PathBuf};
+
+pub(super) type OpenedDocument = (PathBuf, Vec<u8>);
+
+pub(super) fn app_data() -> PathBuf {
+    std::env::var_os("XDG_DATA_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
+        })
+        .join("opendraw")
+}
+
+pub(super) fn startup_document(
+    path: Option<PathBuf>,
+) -> (Document, Option<OpenedDocument>, Option<String>) {
+    let Some(path) = path else {
+        return (Document::default(), None, None);
+    };
+    let path = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    match persistence::load(&path) {
+        Ok((document, Some(bytes))) => (document, Some((path, bytes)), None),
+        Ok((_, None)) => (
+            Document::default(),
+            None,
+            Some(format!(
+                "Cannot open {}: file does not exist.",
+                path.display()
+            )),
+        ),
+        Err(e) => (Document::default(), None, Some(e)),
+    }
+}
+
+fn drawings_directory() -> Result<PathBuf, String> {
+    let dirs = directories::UserDirs::new().ok_or("Cannot determine your home directory")?;
+    Ok(dirs
+        .picture_dir()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| dirs.home_dir().join("Pictures"))
+        .join("OpenDraw"))
+}
+
+impl AppState {
+    pub(super) fn commit_without_save(&mut self, document: Document) {
+        if let Err(e) = self.store.commit(document) {
+            self.error = Some(e);
+        }
+    }
+
+    pub(super) fn queue_save(&mut self) {
+        if let Some(p) = &self.persistence {
+            self.saving = true;
+            self.status = "Saving…".into();
+            p.save(self.store.document.clone(), self.store.revision);
+        } else {
+            self.saving = false;
+            self.status = UNSAVED_STATUS.into();
+        }
+    }
+
+    pub(super) fn perform_document_action(&mut self, action: DocumentAction) -> Result<(), String> {
+        let (document, opened) = match action {
+            DocumentAction::New => (Document::default(), None),
+            DocumentAction::Open {
+                path,
+                document,
+                bytes,
+            } => (document, Some((path, bytes))),
+        };
+        let next = Store::new(document)?;
+        if let Some(p) = &self.persistence {
+            p.flush()
+                .map_err(|e| format!("Save the current drawing as a copy before switching: {e}"))?;
+        }
+        // Revisions and AI requests are local to a document.
+        self.cancel_ai();
+        self.store = next;
+        self.persistence = opened.as_ref().map(|(path, bytes)| {
+            Persistence::start(path.clone(), bytes.clone(), self.waker.clone())
+        });
+        self.file = opened.map(|(path, _)| path);
+        self.selected.clear();
+        self.mode = Mode::Select;
+        self.cursor = None;
+        self.preview = None;
+        self.saving = false;
+        self.error = None;
+        self.status = if self.file.is_some() {
+            "Opened"
+        } else {
+            UNSAVED_STATUS
+        }
+        .into();
+        Ok(())
+    }
+
+    pub(super) fn request_document_action(&mut self, action: DocumentAction) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        if self.persistence.is_none() && self.store.revision > 0 {
+            self.pending_action = Some(action);
+            self.error = None;
+            self.modal = Modal::ConfirmDiscard;
+        } else if let Err(e) = self.perform_document_action(action) {
+            self.error = Some(e);
+        }
+    }
+
+    pub fn new_document(&mut self) {
+        self.request_document_action(DocumentAction::New);
+    }
+
+    pub fn cancel_document_action(&mut self) {
+        self.pending_action = None;
+        self.modal = Modal::None;
+        self.error = None;
+    }
+
+    pub fn confirm_document_action(&mut self, save: bool) {
+        if save && let Err(e) = self.save_current() {
+            self.error = Some(e);
+            return;
+        }
+        if let Some(action) = self.pending_action.take() {
+            self.modal = Modal::None;
+            if let Err(e) = self.perform_document_action(action) {
+                self.error = Some(e);
+            }
+        }
+    }
+
+    pub fn open_file(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        tx.open_file(
+            FileDialogOptions {
+                title: "Open drawing".into(),
+                ..Default::default()
+            }
+            .filter("OpenDraw", &["json"]),
+            |s: &mut AppState, result, _| match result {
+                Ok(Some(path)) => {
+                    // Flush before reading, including when reopening the current file.
+                    if let Some(p) = &s.persistence
+                        && let Err(e) = p.flush()
+                    {
+                        s.error = Some(format!(
+                            "Save the current drawing as a copy before switching: {e}"
+                        ));
+                        return;
+                    }
+                    match persistence::load(&path) {
+                        Ok((document, Some(bytes))) => {
+                            s.request_document_action(DocumentAction::Open {
+                                path,
+                                document,
+                                bytes: Some(bytes),
+                            })
+                        }
+                        Ok((_, None)) => {
+                            s.error = Some("The selected drawing no longer exists.".into())
+                        }
+                        Err(e) => s.error = Some(e),
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => s.error = Some(e.to_string()),
+            },
+        );
+    }
+
+    pub(super) fn adopt_saved_file(&mut self, path: PathBuf, bytes: Vec<u8>) {
+        self.persistence = Some(Persistence::start_at_revision(
+            path.clone(),
+            Some(bytes),
+            self.store.revision,
+            self.waker.clone(),
+        ));
+        self.file = Some(path.clone());
+        self.saving = false;
+        self.error = None;
+        self.status = format!("Saved: {}", path.display());
+    }
+
+    pub(super) fn save_default_in(&mut self, directory: &Path, date: &str) -> Result<(), String> {
+        for index in 1u64..=u64::MAX {
+            let path = directory.join(format!("{date}-{index}.rune-canvas.json"));
+            if let Some(bytes) = persistence::create_new(&path, &self.store.document)? {
+                self.adopt_saved_file(path, bytes);
+                return Ok(());
+            }
+        }
+        Err("No available filename for today's drawing".into())
+    }
+
+    pub(super) fn save_current(&mut self) -> Result<(), String> {
+        if let Some(p) = &self.persistence {
+            p.save(self.store.document.clone(), self.store.revision);
+            p.flush()?;
+            self.saving = false;
+            self.error = None;
+            self.status = "Saved locally".into();
+            Ok(())
+        } else {
+            let directory = drawings_directory()?;
+            let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+            self.save_default_in(&directory, &date)
+        }
+    }
+
+    pub fn save_drawing(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        if let Err(e) = self.save_current() {
+            self.error = Some(e);
+            self.saving = false;
+            self.status = if self.persistence.is_some() {
+                "Autosave paused"
+            } else {
+                UNSAVED_STATUS
+            }
+            .into();
+        }
+    }
+
+    pub(super) fn save_named(&mut self, path: PathBuf) -> Result<(), String> {
+        if self.file.as_ref() == Some(&path) {
+            return self.save_current();
+        }
+        if let Some(p) = &self.persistence {
+            // Save As is also the escape hatch for a conflicted original.
+            let _ = p.flush();
+        }
+        let bytes = persistence::create_new(&path, &self.store.document)?
+            .ok_or("Choose a new file to avoid overwriting an existing drawing.")?;
+        self.adopt_saved_file(path, bytes);
+        Ok(())
+    }
+
+    pub fn save_as(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        tx.save_file(
+            FileDialogOptions {
+                title: "Save drawing as".into(),
+                directory: drawings_directory().ok().filter(|p| p.is_dir()),
+                file_name: Some("drawing.rune-canvas.json".into()),
+                ..Default::default()
+            }
+            .filter("OpenDraw", &["json"]),
+            |s: &mut AppState, result, _| match result {
+                Ok(Some(mut path)) => {
+                    if path.extension().is_none() {
+                        path.set_extension("rune-canvas.json");
+                    }
+                    if let Err(e) = s.save_named(path) {
+                        s.error = Some(e);
+                    }
+                }
+                Ok(None) => {}
+                Err(e) => s.error = Some(e.to_string()),
+            },
+        );
+    }
+
+    pub fn export_png(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        tx.save_file(
+            FileDialogOptions {
+                title: "Export PNG".into(),
+                file_name: Some("drawing.png".into()),
+                ..Default::default()
+            }
+            .filter("PNG image", &["png"]),
+            |s: &mut AppState, result, _| match result {
+                Ok(Some(path)) => {
+                    if path.exists() {
+                        s.error = Some(
+                            "Choose a new PNG file to avoid overwriting an existing file.".into(),
+                        );
+                        return;
+                    }
+                    let document = s.store.document.clone();
+                    let tx = s.tx.clone();
+                    let waker = s.waker.clone();
+                    s.status = "Exporting PNG…".into();
+                    std::thread::spawn(move || {
+                        let result = export_png_worker(&document, path);
+                        let _ = tx.send(Event::Exported(result));
+                        ai::wake(&waker);
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => s.error = Some(e.to_string()),
+            },
+        );
+    }
+}
+
+fn export_png_worker(document: &Document, path: PathBuf) -> Result<PathBuf, String> {
+    let parent = path.parent().ok_or("PNG has no parent directory")?;
+    let temp_png = parent.join(format!(".opendraw-{}.png", uuid::Uuid::new_v4().simple()));
+    let temp_dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("opendraw-export");
+    std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+    }
+    let scene = temp_dir.join(format!("{}.json", uuid::Uuid::new_v4().simple()));
+    let result = (|| -> Result<PathBuf, String> {
+        std::fs::write(
+            &scene,
+            serde_json::to_vec(document).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let output =
+            std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+                .args([
+                    "--headless-document",
+                    &scene.to_string_lossy(),
+                    "--canvas-only",
+                    "--snap",
+                    &temp_png.to_string_lossy(),
+                    "--size",
+                    "1200x800",
+                    "--scale",
+                    "1",
+                    "--frames",
+                    "1",
+                ])
+                .env_remove("DISPLAY")
+                .env_remove("WAYLAND_DISPLAY")
+                .output()
+                .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err("Could not render the PNG with Rune".into());
+        }
+        // A hard link is atomic and refuses to replace a file created after the dialog closed.
+        std::fs::hard_link(&temp_png, &path).map_err(|e| format!("Cannot save PNG: {e}"))?;
+        Ok(path)
+    })();
+    let _ = std::fs::remove_file(scene);
+    let _ = std::fs::remove_file(temp_png);
+    result
+}
+
+pub fn close(s: &mut AppState, _: &mut Tx) {
+    s.cancel_gesture();
+    if s.modal == Modal::Text {
+        s.finish_text(false);
+        if s.modal == Modal::Text && s.persistence.is_some() {
+            match persistence::save_text_recovery(&app_data().join("recovery"), &s.edit.text) {
+                Ok(path) => eprintln!("OpenDraw: unsaved text recovered to {}", path.display()),
+                Err(e) => eprintln!("OpenDraw: could not recover unsaved text: {e}"),
+            }
+        }
+    }
+    // An untitled drawing is never written until the user explicitly saves it.
+    let result = s.persistence.as_ref().map_or(Ok(()), Persistence::flush);
+    if let Err(e) = result {
+        match persistence::save_recovery(&app_data().join("recovery"), &s.store.document) {
+            Ok(path) => eprintln!("OpenDraw: {e}; recovered the drawing to {}", path.display()),
+            Err(recovery) => {
+                eprintln!("OpenDraw: {e}; could not write a recovery copy: {recovery}")
+            }
+        }
+    }
+    s.cancel_ai();
+}
