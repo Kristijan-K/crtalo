@@ -3,6 +3,8 @@
 
 mod build;
 mod colour;
+mod detect;
+mod language;
 mod graph;
 mod layout;
 mod mermaid;
@@ -50,12 +52,19 @@ pub struct Imported {
 const MAX_SOURCE: usize = 500_000;
 
 /// Detect likely paste formats, most likely first.
-pub fn detect(text: &str, _html: Option<&str>) -> Vec<Candidate> {
-    if text.trim().is_empty() { return vec![]; }
-    vec![Candidate { format: Format::Text, detail: "Plain text".into(), confidence: 0.25 }]
+pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
+    detect::detect(text, html)
 }
 
-pub fn guess_language(_text: &str) -> Option<&'static str> { None }
+pub fn guess_language(text: &str) -> Option<&'static str> { language::guess(text) }
+
+/// A bounded prefix ending on a character boundary.
+fn sample(text: &str, max: usize) -> &str {
+    if text.len() <= max { return text; }
+    let mut end = max;
+    while !text.is_char_boundary(end) { end -= 1; }
+    &text[..end]
+}
 
 /// Import untrusted content, creating fresh IDs and placing it around the requested point.
 pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported, String> {
