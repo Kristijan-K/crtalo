@@ -10,6 +10,7 @@ mod layout;
 mod mermaid;
 mod route;
 mod sql;
+mod table;
 mod text;
 
 use crate::scene::{Author, Document, Element, Hand, SourceData};
@@ -78,6 +79,7 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
     let mut canvas = match format {
         Format::Mermaid => mermaid::import(source, options.hand)?,
         Format::Sql => sql::import(source, options.hand)?,
+        Format::Table => table::import(source, options.hand)?,
         Format::OpenDraw => opendraw(source, options.hand)?,
         Format::Text | Format::Prose | Format::Url => {
             let mut canvas = build::Canvas::new(options.hand);
