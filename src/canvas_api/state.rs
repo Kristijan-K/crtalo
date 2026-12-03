@@ -261,6 +261,17 @@ pub(super) fn legacy_apply_patch(
     arguments: &Value,
     host: &mut dyn Host,
 ) -> Outcome {
+    if let Some(existing) = &draft.receipt
+        && let Some(source) = &draft.receipt_source
+    {
+        return Ok(if source == arguments {
+            ToolResult::ok(
+                json!({"accepted":true,"operation_id":existing.operation_id,"replayed":true}),
+            )
+        } else {
+            ToolResult::error("A patch has already been accepted for this request")
+        });
+    }
     let mut problems = Problems::default();
     let call = Object::read(
         arguments,
@@ -291,7 +302,7 @@ pub(super) fn legacy_apply_patch(
     let mut upsert_elements = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
         let id = item.get("id").and_then(Value::as_str).unwrap_or("");
-        let existing = draft.base.elements.iter().find(|e| e.id == id);
+        let existing = draft.document.elements.iter().find(|e| e.id == id);
         upsert_elements.extend(legacy::element(
             item,
             &at("upsert_elements", i),
@@ -327,11 +338,15 @@ pub(super) fn legacy_apply_patch(
             ToolResult::error("A patch has already been accepted for this request")
         });
     }
-    let next: Document = match draft.scope.apply(&draft.base, &patch) {
+    if let Err(error) = draft.scope.check(&draft.base, &patch) {
+        return Ok(ToolResult::error(error));
+    }
+    let next: Document = match crate::scene::apply_patch(&draft.document, &patch, &[], false) {
         Ok(next) => next,
         Err(e) => return Ok(ToolResult::error(e)),
     };
     draft.receipt = Some(patch.clone());
+    draft.receipt_source = Some(arguments.clone());
     draft.accept(next, None, host)?;
     Ok(ToolResult::ok(
         json!({"accepted":true,"operation_id":patch.operation_id,"note":"Staged; the app commits it after successful completion."}),
@@ -360,6 +375,28 @@ mod tests {
         d.scope = mode.scope(&d.selection, &[]);
         d.pointer = Some([10.0, 20.0]);
         d
+    }
+
+    #[test]
+    fn legacy_patch_preserves_prior_stages_and_retry_is_stable() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Editor, Mode::Draw);
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"id":"stroke","points":[[0,0],[20,20]]}]}),
+        );
+        let patch = json!({"base_revision":0,"operation_id":"once","summary":"Add a box","delete_ids":[],"upsert_elements":[{"id":"box","kind":"rect","x":10,"y":10,"w":40,"h":40}]});
+        run(&mut d, "canvas_apply_patch", patch.clone());
+        assert!(d.element("stroke").is_some() && d.element("box").is_some());
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":["box"],"by":[10,0]}]}),
+        );
+        let before = d.document.clone();
+        let again = run(&mut d, "canvas_apply_patch", patch);
+        assert_eq!(again["replayed"], true);
+        assert_eq!(d.document, before);
     }
 
     #[test]

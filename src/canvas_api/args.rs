@@ -200,6 +200,9 @@ pub fn points(value: &Value, path: &str, problems: &mut Problems) -> Vec<[f32; 2
     let mut out = Vec::with_capacity(list.len());
     let mut bad = 0;
     for (i, item) in list.iter().enumerate() {
+        if item.is_object() {
+            Object::read(item, &at(path, i), &[("x", &[]), ("y", &[])], problems);
+        }
         match point(item) {
             Some(p) => out.push(p),
             None => {
@@ -541,6 +544,14 @@ impl<'a> Object<'a> {
 
     pub fn point(&self, name: &str, problems: &mut Problems) -> Option<[f32; 2]> {
         let value = unwrap_text(self.get(name)?);
+        if value.is_object() {
+            Object::read(
+                &value,
+                &self.path(name),
+                &[("x", &[]), ("y", &[])],
+                problems,
+            );
+        }
         match point(&value) {
             Some(p) => Some(p),
             None => {
@@ -561,6 +572,19 @@ impl<'a> Object<'a> {
         problems: &mut Problems,
     ) -> Option<[f32; 2]> {
         let value = unwrap_text(self.get(name)?);
+        if value.is_object() {
+            Object::read(
+                &value,
+                &self.path(name),
+                &[
+                    ("x", &[]),
+                    ("y", &[]),
+                    ("w", &["width"]),
+                    ("h", &["height"]),
+                ],
+                problems,
+            );
+        }
         let pair = number(&value)
             .map(|n| [n, n])
             .or_else(|| match value.as_ref() {
@@ -599,6 +623,19 @@ impl<'a> Object<'a> {
     /// A world rectangle [x,y,w,h].
     pub fn rect(&self, name: &str, problems: &mut Problems) -> Option<[f32; 4]> {
         let value = unwrap_text(self.get(name)?);
+        if value.is_object() {
+            Object::read(
+                &value,
+                &self.path(name),
+                &[
+                    ("x", &[]),
+                    ("y", &[]),
+                    ("w", &["width"]),
+                    ("h", &["height"]),
+                ],
+                problems,
+            );
+        }
         let rect = match value.as_ref() {
             Value::Array(list) if list.len() == 4 => {
                 let n: Vec<f32> = list.iter().filter_map(number).collect();
@@ -685,6 +722,9 @@ pub fn end(value: &Value, path: &str, problems: &mut Problems) -> Option<End> {
     if let Some(p) = point(&value)
         && !matches!(value.as_ref(), Value::String(_))
     {
+        if value.is_object() {
+            Object::read(&value, path, &[("x", &[]), ("y", &[])], problems);
+        }
         return Some(End::Point(p));
     }
     match value.as_ref() {
@@ -772,6 +812,16 @@ mod tests {
                 .to_string()
                 .contains("known fields: color, size, points")
         );
+    }
+
+    #[test]
+    fn unknown_point_fields_are_reported_with_paths() {
+        let mut problems = Problems::default();
+        let value = json!([{"x":1,"y":2,"z":3}, {"x":4,"y":5,"xx":6}]);
+        points(&value, "strokes[0].points", &mut problems);
+        assert_eq!(problems.len(), 2);
+        assert!(problems.to_string().contains("strokes[0].points[0].z"));
+        assert!(problems.to_string().contains("strokes[0].points[1].xx"));
     }
 
     #[test]

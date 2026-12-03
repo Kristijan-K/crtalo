@@ -895,7 +895,7 @@ pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             ("stage", &[]),
             ("group", &["layer"]),
             ("on", &["parent", "attach_to"]),
-            ("id", &[]),
+            ("id", &["element_id"]),
         ],
         &mut problems,
     );

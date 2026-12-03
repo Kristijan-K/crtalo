@@ -48,7 +48,7 @@ const FIELDS: &[Field] = &[
     ("highlight", &[]),
     ("alt", &[]),
     ("hand", &[]),
-    ("id", &[]),
+    ("id", &["element_id"]),
     ("group", &[]),
 ];
 

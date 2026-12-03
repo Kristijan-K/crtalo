@@ -77,6 +77,28 @@ fn staged(shot: &Shot) -> Document {
     if let Some(paper) = shot.paper.filter(|p| *p != "none") {
         document.meta.paper = Some(paper.to_owned());
     }
+    // Older renderers only know polylines. Keep d intact for the new renderer, but add
+    // a temporary flattened path to this private render copy so previews do not show a diagonal.
+    for element in &mut document.elements {
+        if element.points.is_empty()
+            && let Some(path) = element
+                .d
+                .as_deref()
+                .and_then(|d| geometry::parse_path(d).ok())
+        {
+            let mut points = geometry::flatten(&path);
+            while points.len() > 50_000 {
+                let last = points.last().copied();
+                points = points.into_iter().step_by(2).collect();
+                if let Some(last) = last
+                    && points.last() != Some(&last)
+                {
+                    points.push(last);
+                }
+            }
+            element.points = points;
+        }
+    }
     if !shot.only.is_empty() {
         let routes: Vec<(String, Vec<[f32; 2]>)> = document
             .elements
@@ -359,8 +381,22 @@ pub fn read_image_file(path: &Path) -> Result<Vec<u8>, String> {
     if !path.is_absolute() {
         return Err("The image path must be absolute".into());
     }
-    let metadata =
-        fs::metadata(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let link =
+        fs::symlink_metadata(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    if !link.file_type().is_file() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(0o400000); // O_NOFOLLOW: do not follow a link swapped in after lstat.
+    }
+    let file = options
+        .open(path)
+        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
     if !metadata.is_file() {
         return Err(format!("{} is not a regular file", path.display()));
     }
@@ -370,7 +406,14 @@ pub fn read_image_file(path: &Path) -> Result<Vec<u8>, String> {
             look::MAX_SOURCE_BYTES / 1_000_000
         ));
     }
-    let bytes = read_limited(path)?;
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    file.take(look::MAX_SOURCE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Cannot read the image: {e}"))?;
+    if bytes.len() > look::MAX_SOURCE_BYTES {
+        return Err("The image is too large".into());
+    }
     look::decode(&bytes).map(|_| bytes)
 }
 
@@ -514,6 +557,19 @@ mod tests {
     }
 
     #[test]
+    fn path_preview_falls_back_to_polyline_without_changing_the_document() {
+        let mut document = Document::default();
+        let mut element = Element::new("freehand", 100.0, 100.0);
+        element.d = Some("M0 50 Q50 -50 100 50".into());
+        document.elements.push(element);
+        let frame = look::frame([0.0, 0.0, 400.0, 300.0], None, 1000);
+        let staged = staged(&shot(&document, frame));
+        assert!(staged.elements[0].points.len() > 2);
+        assert_eq!(staged.elements[0].d, document.elements[0].d);
+        assert!(document.elements[0].points.is_empty());
+    }
+
+    #[test]
     fn the_viewport_fallback_shows_the_same_rectangle() {
         let mut document = Document::default();
         for (id, x) in [("a", 100.0), ("b", 500.0)] {
@@ -558,6 +614,12 @@ mod tests {
         let file = dir.join("ok.png");
         fs::write(&file, &png).unwrap();
         assert_eq!(read_image_file(&file).unwrap(), png);
+        #[cfg(unix)]
+        {
+            let symlink = dir.join("link.png");
+            std::os::unix::fs::symlink(&file, &symlink).unwrap();
+            assert!(read_image_file(&symlink).is_err());
+        }
         let secret = dir.join("secret.png");
         fs::write(&secret, "password=1").unwrap();
         for bad in [

@@ -798,9 +798,8 @@ impl Client {
             .filter(|r| Arc::ptr_eq(&r.control, &turn.control))
             .ok_or("Cancelled")?;
         run.draft.vision = vision;
-        if pictures.is_empty() {
-            run.draft.snapshot = None;
-        }
+        // Keep the frame metadata even for text-only models or failed renders. It still
+        // describes the frozen viewport, selection and any whole-canvas overview.
         run.draft.attached = Arc::new(pictures);
         Ok(files)
     }
@@ -823,10 +822,10 @@ impl Client {
             } else {
                 ("canvas", "what the person sees")
             };
-            let [x, y, w, h] = geometry::report(frame.world);
+            let [x, y, w, h] = frame.world.map(geometry::round);
             text.push_str(&format!(
                 "\nAttached picture {name} shows {what}: world [{x},{y},{w},{h}] at {} pixels per unit.",
-                geometry::round(frame.scale)
+                frame.scale
             ));
             let uri = reqwest::Url::from_file_path(path)
                 .map_err(|_| "Invalid canvas preview path")?
@@ -932,6 +931,18 @@ fn context(draft: &Draft, follow_up: bool) -> String {
     }
     if follow_up {
         text.push_str(" This continues the same drawing on the canvas as it is now; what you drew before may have been edited. Call get_state first.");
+    }
+    if let Some(snapshot) = draft.snapshot {
+        text.push_str(&format!(
+            " Frozen main picture rectangle: {:?}.",
+            geometry::report(snapshot.main.world)
+        ));
+        if let Some(overview) = snapshot.overview {
+            text.push_str(&format!(
+                " Whole-canvas thumbnail rectangle: {:?}.",
+                geometry::report(overview.world)
+            ));
+        }
     }
     if !draft.vision {
         text.push_str(" You cannot see pictures in this run; work from get_state and measured bounds, and skip look.");
@@ -1458,6 +1469,42 @@ mod tests {
     }
 
     #[test]
+    fn text_only_context_keeps_both_frozen_world_rectangles() {
+        let mut document = Document::default();
+        let mut element = Element::new("rect", 5000.0, 100.0);
+        element.id = "far".into();
+        document.elements.push(element);
+        let request = Request {
+            document,
+            revision: 1,
+            selection: vec![],
+            pointer: [900.0, 400.0],
+            window: [1200.0, 800.0],
+            dark: false,
+            text: "draw".into(),
+            mode: Mode::Draw,
+            assets: None,
+        };
+        let mut frozen = draft(&request, Mode::Draw, &Scope::default());
+        frozen.vision = false;
+        assert!(frozen.snapshot.unwrap().overview.is_some());
+        let text = context(&frozen, false);
+        assert!(
+            text.contains("Frozen main picture rectangle")
+                && text.contains("Whole-canvas thumbnail rectangle")
+        );
+        let result = canvas_api::call(
+            &mut frozen,
+            "get_state",
+            &json!({}),
+            &mut crate::canvas_api::testing::Recorder::default(),
+        );
+        assert!(result.value["pictures"]["main"]["world"].is_array());
+        assert!(result.value["pictures"]["whole_canvas"]["world"].is_array());
+        assert!(result.pictures.is_empty());
+    }
+
+    #[test]
     fn each_mode_uses_an_explicit_least_privilege_allowlist() {
         for mode in Mode::ALL {
             let rules = permissions(mode);
@@ -1573,11 +1620,11 @@ mod tests {
             || {},
             |_| {},
             || {
-                std::thread::sleep(Duration::from_millis(5));
+                std::thread::sleep(Duration::from_millis(60));
                 paused.set(paused.get() + Duration::from_secs(1));
             },
             || paused.get(),
-            Duration::from_millis(3),
+            Duration::from_millis(50),
         );
         assert!(outcome.is_ok());
     }

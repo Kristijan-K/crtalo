@@ -168,6 +168,8 @@ pub struct Draft {
     pub(super) asked_to_look: bool,
     /// The accepted legacy patch and its operation.
     pub receipt: Option<Patch>,
+    /// Original arguments, so an idempotent retry is stable even after later staged edits.
+    pub receipt_source: Option<serde_json::Value>,
     next: u32,
 }
 
@@ -206,6 +208,7 @@ impl Draft {
             finished: None,
             asked_to_look: false,
             receipt: None,
+            receipt_source: None,
             next: 0,
         }
     }
@@ -680,6 +683,20 @@ mod tests {
             .contains("locked")
         );
         let mut draft = editor(two_boxes(), Mode::Annotate, &[]);
+        assert!(
+            fails(
+                &mut draft,
+                "layout_align",
+                json!({"ids":["a"],"mode":"grid"})
+            )
+            .contains("not available in annotate")
+        );
+    }
+
+    #[test]
+    fn live_runs_enforce_the_same_mode_allowlist() {
+        let mut draft = Draft::new(two_boxes(), 7, Profile::Live, Mode::Annotate);
+        draft.scope = Mode::Annotate.scope(&[], &[]);
         assert!(
             fails(
                 &mut draft,

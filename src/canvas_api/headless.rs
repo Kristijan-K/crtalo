@@ -320,7 +320,7 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     if matches!(
         name,
         "draw" | "fill" | "letter" | "shapes" | "revise" | "place" | "layout_align"
-    ) && rest.get("revision").is_none()
+    ) && rest.get("revision").is_none_or(Value::is_null)
     {
         return Err(failure(
             "revision is required for edits; use the revision returned by canvas_open or the last edit",

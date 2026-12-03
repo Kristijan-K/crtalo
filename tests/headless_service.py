@@ -30,7 +30,8 @@ def stat_mode(path):
 
 
 def main():
-    with tempfile.TemporaryDirectory(prefix="opendraw-test-") as temp:
+    temp_parent = "/tmp/opencode" if pathlib.Path("/tmp/opencode").is_dir() else None
+    with tempfile.TemporaryDirectory(prefix="opendraw-test-", dir=temp_parent) as temp:
         root = pathlib.Path(temp)
         token = "c" * 64  # Disposable test credential, never the user's token.
         token_file = root / "token"
@@ -122,6 +123,8 @@ def main():
             assert "world" in seen["shows"] and any(item["type"] == "image" for item in raw["content"])
             missing, _ = tool("draw", {"id":drawing,"strokes":[{"points":[[1,1],[2,2]]}]}, True)
             assert "revision is required" in str(missing)
+            null_revision, _ = tool("draw", {"id":drawing,"revision":None,"strokes":[{"points":[[1,1],[2,2]]}]}, True)
+            assert "revision is required" in str(null_revision)
             stale, _ = tool("draw", {"id":drawing,"revision":0,"strokes":[{"points":[[1,1],[2,2]]}]}, True)
             assert "revision" in str(stale)
             fractional, _ = tool("draw", {"id":drawing,"revision":1.9,"strokes":[{"points":[[1,1],[2,2]]}]}, True)
@@ -134,6 +137,18 @@ def main():
             assert revised["revision"] == 2
             placed, _ = tool("place", {"id":drawing,"revision":2,"image":base64.b64encode(tiny_png()).decode(),"at":[5,5]})
             assert placed["revision"] == 3
+            image_file = root / "synthetic.png"
+            image_file.write_bytes(tiny_png())
+            placed_file, _ = tool("place", {"id":drawing,"revision":3,"image":{"path":str(image_file)},"at":[20,20],"element_id":"reference"})
+            assert placed_file["revision"] == 4
+            assert any(item["id"] == "reference" for item in json.loads(pathlib.Path(opened["document_path"]).read_text())["elements"])
+            filled, _ = tool("fill", {"id":drawing,"revision":4,"region":"M200 220 L360 220 L300 350 Z","color":"#f08c00"})
+            assert filled["revision"] == 5
+            lettered, _ = tool("letter", {"id":drawing,"revision":5,"element_id":"caption","text":"A","at":[50,100],"size":24})
+            assert lettered["revision"] == 6 and "lettering_fallback" in str(lettered)
+            shaped, _ = tool("shapes", {"id":drawing,"revision":6,"shapes":[{"id":"box_a","kind":"rect","at":[700,100],"box":[120,80]}]})
+            assert shaped["revision"] == 7
+            tool("open_in_editor", {"id":"../../outside"}, True)
             svg, _ = tool("export", {"id":drawing,"format":"svg"}, True)
             assert "not available" in str(svg).lower()
             live, _ = tool("canvas_open", {"live":True}, True)
@@ -143,6 +158,15 @@ def main():
             assert pathlib.Path(preview["export"]["path"]).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
             info, raw = tool("wait", {"id":drawing,"seconds":1})
             assert info["status"] == "succeeded" and any(item["type"] == "image" for item in raw["content"])
+            started, _ = tool("export", {"id":drawing,"format":"mp4","seconds":2})
+            assert started["status"] == "running"
+            for _ in range(120):
+                exported, _ = tool("wait", {"id":drawing,"seconds":1})
+                if exported["status"] != "running":
+                    break
+            assert exported["status"] == "succeeded" and pathlib.Path(exported["mp4_path"]).is_file(), exported
+            video = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,nb_frames", "-of", "json", exported["mp4_path"]]))["streams"][0]
+            assert video["codec_name"] == "h264" and video["nb_frames"] == "60", video
             assert stat_mode(pathlib.Path(opened["document_path"])) & 0o077 == 0
             process.terminate()
             process.wait(timeout=10)
@@ -154,7 +178,7 @@ def main():
                 except (OSError, urllib.error.URLError):
                     time.sleep(0.1)
             reopened, _ = tool("canvas_open", {"id":drawing})
-            assert reopened["revision"] == 3 and reopened["title"] == "Synthetic fox", reopened
+            assert reopened["revision"] == 7 and reopened["title"] == "Synthetic fox", reopened
             plan = {
                 "title": "Headless integration",
                 "elements": [
@@ -166,6 +190,10 @@ def main():
                      "style": {"stroke": "#ff0000", "stroke_width": 6, "fill": "transparent"}},
                 ],
             }
+            bad_plan = json.loads(json.dumps(plan))
+            bad_plan["elements"][1]["style"]["stroke_colr"] = "red"
+            problems, _ = tool("create_drawing", {"plan":bad_plan}, True)
+            assert "stroke_colr" in str(problems) and "did you mean" in str(problems)
             reply = rpc("tools/call", {"name": "create_drawing", "arguments": {
                 "plan": plan, "video": {"duration_seconds": 3, "show_tip": True},
             }})

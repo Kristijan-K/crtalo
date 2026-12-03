@@ -233,9 +233,9 @@ fn shapes() -> Tool {
 
 fn place(profile: Profile) -> Tool {
     let description = if profile == Profile::Headless {
-        r##"Put existing content on the canvas: an image (absolute path or base64), a code card, or a mermaid, svg, sql or table source as editable shapes. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"code":"fn main() {}","lang":"rust","at":[80,80]}"##
+        r##"Put an image (absolute path or base64) or code card on the canvas. Mermaid, svg, sql and table import is not available until the import adapter is connected. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"code":"fn main() {}","lang":"rust","at":[80,80]}"##
     } else {
-        r##"Put existing content on the canvas: an image (base64), a code card, or a mermaid, svg, sql or table source as editable shapes. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]}"##
+        r##"Put an image (base64) or code card on the canvas. Mermaid, svg, sql and table import is not available until the import adapter is connected. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]}"##
     };
     Tool {
         name: "place",
@@ -246,7 +246,7 @@ fn place(profile: Profile) -> Tool {
         schema: object(
             &[],
             json!({
-                "image": {"type":"string"},
+                "image": {"anyOf":[{"type":"string"},{"type":"object","properties":{"path":{"type":"string"},"data":{"type":"string"},"id":{"type":"string"}}}]},
                 "code": {"type":"string"},
                 "mermaid": {"type":"string"},
                 "svg": {"type":"string"},
@@ -510,6 +510,9 @@ pub fn tools(profile: Profile) -> Vec<Value> {
         .map(|mut tool| {
             if profile == Profile::Headless && !own.contains(&tool.name) {
                 tool.schema["properties"]["id"] = text("Drawing id from canvas_open");
+                if matches!(tool.name, "place" | "letter") {
+                    tool.schema["properties"]["element_id"] = text("Optional id for the new element");
+                }
                 if !tool.read_only {
                     tool.schema["properties"]["revision"] =
                         json!({"type":"integer","description":"Refuse if the drawing changed since this revision"});

@@ -354,7 +354,7 @@ fn open_draft(
     }
     let mode = Mode::ALL
         .into_iter()
-        .find(|m| m.name() == mode && *m != Mode::Tidy)
+        .find(|m| m.name() == mode)
         .unwrap_or(Mode::Draw);
     let id = format!("live-{}", Uuid::new_v4().simple());
     let (reply, scene) = sync_channel(1);
@@ -452,6 +452,7 @@ fn run_tool(
     }
     // The draft is copied so that nothing is locked while a picture renders.
     let (mut draft, ..) = current(shared)?;
+    let steps = draft.steps;
     let mut host = LocalHost::new(shared.directory.clone(), assets.clone(), &draft.assets);
     let result = call_tool(&mut draft, tool, arguments, &mut host);
     match control.wait(CALL_WAIT) {
@@ -489,6 +490,14 @@ fn run_tool(
         shared.send(LiveEvent::Canvas(ai::Event::Look {
             session_id: id.into(),
             world,
+        }));
+    }
+    if draft.steps != steps
+        && let Some(patch) = draft.patch("Live drawing")
+    {
+        shared.send(LiveEvent::Canvas(ai::Event::Preview {
+            session_id: id.into(),
+            patch,
         }));
     }
     if !finished {

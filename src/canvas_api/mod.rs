@@ -334,7 +334,10 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
             );
         }
     }
-    if draft.profile == Profile::Editor && !legacy && !draft.mode.allowed().contains(&name) {
+    if matches!(draft.profile, Profile::Editor | Profile::Live)
+        && !legacy
+        && !draft.mode.allowed().contains(&name)
+    {
         return ToolResult::error(format!(
             "{name} is not available in {} mode. Use: {}",
             draft.mode.name(),

@@ -27,7 +27,7 @@ pub struct Frame {
 
 impl Frame {
     pub fn describe(&self) -> Value {
-        json!({"world":geometry::report(self.world),"pixels":self.px,"scale":geometry::round(self.scale)})
+        json!({"world":self.world.map(geometry::round),"pixels":self.px,"scale":self.scale})
     }
 }
 
@@ -338,7 +338,7 @@ pub(super) fn look(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     };
     let mut value = json!({
         "shows": frame.describe(),
-        "note": format!("Picture pixel (px,py) is world ({:.0}+px/{:.2}, {:.0}+py/{:.2}).", frame.world[0], frame.scale, frame.world[1], frame.scale),
+        "note": format!("Picture pixel (px,py) is world ({:.2}+px/{:.5}, {:.2}+py/{:.5}).", frame.world[0], frame.scale, frame.world[1], frame.scale),
     });
     let png = match host.look(&request) {
         Ok(png) => png,
@@ -528,7 +528,20 @@ mod tests {
         );
         let mut host = Recorder::default();
         let result = call(&mut d, "look", &json!({}), &mut host);
-        assert_eq!(result.value["shows"]["world"], json!([0, 0, 1200, 800]));
+        let actual: Vec<f32> = result.value["shows"]["world"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_f64().unwrap() as f32)
+            .collect();
+        assert!(geometry::inside(
+            [0.0, 0.0, 1200.0, 800.0],
+            [actual[0], actual[1], actual[2], actual[3]],
+            0.1
+        ));
+        assert!(
+            (result.value["shows"]["scale"].as_f64().unwrap() - 1000.0 / 1200.0).abs() < 0.0001
+        );
         assert_eq!((d.looks, d.strokes_since_look, host.looks.len()), (1, 0, 1));
         let (image, _) = decode(&result.pictures[0].bytes).unwrap();
         assert_eq!(
