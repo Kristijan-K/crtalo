@@ -914,9 +914,12 @@ fn the_pen_records_timing_and_the_person() {
     rt.frame(0.0);
     rt.key(key(Key::Text("p".into())));
     rt.pointer_down(220.0, 260.0);
+    // Rune dispatches queued drag events during a frame, not at pointer_move().
+    rt.frame(0.016);
     for i in 1..6 {
         std::thread::sleep(Duration::from_millis(3));
         rt.pointer_move(220.0 + i as f32 * 20.0, 280.0);
+        rt.frame(0.016);
     }
     rt.pointer_up(320.0, 280.0);
     rt.frame(0.016);

@@ -261,10 +261,14 @@ impl AppState {
                             self.commit(after);
                         }
                     }
-                    Some(Gesture::Stroke(pen)) if !drag.cancelled() && pen.points.len() > 1 => {
-                        let mut next = self.store.document.clone();
-                        next.elements.push(pen.element());
-                        self.commit(next);
+                    Some(Gesture::Stroke(mut pen)) if !drag.cancelled() => {
+                        // A release can be the first event at its final position.
+                        pen.move_to(point);
+                        if pen.points.len() > 1 {
+                            let mut next = self.store.document.clone();
+                            next.elements.push(pen.element());
+                            self.commit(next);
+                        }
                     }
                     Some(Gesture::Arrow {
                         start,
