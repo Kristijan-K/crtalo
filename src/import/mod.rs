@@ -6,6 +6,7 @@ mod colour;
 mod code;
 mod compose;
 mod detect;
+mod excalidraw;
 mod language;
 mod graph;
 mod layout;
@@ -84,6 +85,7 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
         Format::Table => table::import(source, options.hand)?,
         Format::Code => code::import(text, options.hand, options.dark),
         Format::Compose => compose::import(source, options.hand)?,
+        Format::Excalidraw => excalidraw::import(source, options.hand)?,
         Format::OpenDraw => opendraw(source, options.hand)?,
         Format::Text | Format::Prose | Format::Url => {
             let mut canvas = build::Canvas::new(options.hand);
