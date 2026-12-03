@@ -2,7 +2,6 @@
 use super::{AppState, Modal, SPINNER_FRAME};
 use crate::ai::{self, Client, Event};
 use crate::persistence::Event as SaveEvent;
-use crate::scene::apply_patch;
 use rune::{TextEdit, Tx};
 use std::time::{Duration, Instant};
 
@@ -27,12 +26,21 @@ impl AppState {
             return;
         };
         let request = client.submit(
-            self.store.document.clone(),
-            self.store.revision,
-            self.selected.clone(),
-            self.cursor_world(),
-            self.prompt.text.clone(),
-            !self.cleanup,
+            ai::Request {
+                document: self.store.document.clone(),
+                revision: self.store.revision,
+                selection: self.selected.clone(),
+                pointer: self.cursor_world(),
+                window: self.canvas_size,
+                dark: self.dark.get(),
+                text: self.prompt.text.clone(),
+                mode: if self.cleanup {
+                    ai::Mode::Tidy
+                } else {
+                    ai::Mode::guess(&self.prompt.text)
+                },
+                assets: Some(self.assets.folder().to_path_buf()),
+            },
             self.tx.clone(),
             self.waker.clone(),
         );
@@ -41,8 +49,6 @@ impl AppState {
                 self.active_session = Some(id);
                 self.spinner = 0;
                 self.spinner_started = Some(Instant::now());
-                self.frozen_selection = self.selected.clone();
-                self.frozen_generation = !self.cleanup;
                 self.modal = Modal::None;
                 self.prompt.focused = false;
                 self.status = "Working…".into();
@@ -198,13 +204,20 @@ impl AppState {
                     if self.active_session.as_deref() == Some(&session_id) =>
                 {
                     if self.store.revision == patch.base_revision && self.gesture.is_none() {
-                        self.preview = apply_patch(
-                            &self.store.document,
-                            &patch,
-                            &self.frozen_selection,
-                            self.frozen_generation,
-                        )
-                        .ok();
+                        self.preview = self.client.as_ref().and_then(|client| {
+                            client
+                                .scope(&session_id)
+                                .apply(&self.store.document, &patch)
+                                .ok()
+                        });
+                    }
+                }
+                Event::Assets { session_id, files }
+                    if self.active_session.as_deref() == Some(&session_id) =>
+                {
+                    if let Err(e) = ai::install_assets(&files, &self.assets) {
+                        self.cancel_ai();
+                        self.error = Some(format!("AI image was not applied: {e}"));
                     }
                 }
                 Event::Finished { session_id, patch }
@@ -221,11 +234,13 @@ impl AppState {
                         continue;
                     }
                     match patch {
-                        Some(patch) => match self.store.patch(
-                            &patch,
-                            &self.frozen_selection,
-                            self.frozen_generation,
-                        ) {
+                        Some(patch) => match self
+                            .client
+                            .as_ref()
+                            .ok_or_else(|| "AI client unavailable".to_owned())
+                            .and_then(|client| {
+                                client.scope(&session_id).commit(&mut self.store, &patch)
+                            }) {
                             Ok(true) => {
                                 self.selected.clear();
                                 self.queue_save();

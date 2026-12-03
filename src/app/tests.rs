@@ -42,8 +42,6 @@ fn state() -> AppState {
         spinner: 0,
         spinner_started: None,
         waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
-        frozen_selection: Vec::new(),
-        frozen_generation: false,
         gesture: None,
         pending_action: None,
         persistence: None,
