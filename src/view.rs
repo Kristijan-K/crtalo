@@ -255,13 +255,23 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 row()
                     .padding(3.0)
                     .child(
+                        button(&p, "New", false)
+                            .key("new")
+                            .on_press(|s: &mut AppState| s.new_document()),
+                    )
+                    .child(
                         button(&p, "Open", false)
                             .key("open")
                             .on_press_tx(|s: &mut AppState, tx| s.open_file(tx)),
                     )
                     .child(
-                        button(&p, "Save as", false)
+                        button(&p, "Save", false)
                             .key("save")
+                            .on_press(|s: &mut AppState| s.save_drawing()),
+                    )
+                    .child(
+                        button(&p, "Save as", false)
+                            .key("save-as")
                             .on_press_tx(|s: &mut AppState, tx| s.save_as(tx)),
                     )
                     .child(
@@ -387,7 +397,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     .on_press(|s: &mut AppState| s.cancel_ai()),
             )
     } else {
-        row().gap(8.0).child(small(&p, s.status.clone()))
+        let label = if s.file.is_none() && !s.status.contains("Unsaved") {
+            format!("{} · Unsaved", s.status)
+        } else {
+            s.status.clone()
+        };
+        row().gap(8.0).child(small(&p, label))
     };
     root = root.child(
         panel(&p)
@@ -780,8 +795,43 @@ fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 p,
                 "Ctrl+Z  Undo                     Ctrl+Shift+Z  Redo",
             ))
-            .child(small(p, "Ctrl+O  Open                     Ctrl+S  Save as"))
+            .child(small(
+                p,
+                "Ctrl+N  New          Ctrl+O  Open          Ctrl+S  Save",
+            ))
+            .child(small(p, "Ctrl+Shift+S  Save as"))
             .child(button(p, "Close", true).on_press(|s: &mut AppState| s.modal = Modal::None)),
+        Modal::ConfirmDiscard => {
+            let mut body = body
+                .child(small(p, "UNSAVED DRAWING"))
+                .child(title(p, "Save your drawing first?"))
+                .child(small(
+                    p,
+                    "Your unsaved drawing will be lost if you continue without saving.",
+                ));
+            if let Some(error) = &s.error {
+                body = body.child(text(error.clone()).wrap().font(type_::LABEL).color(p.ink));
+            }
+            body.child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        button(p, "Cancel", false)
+                            .key("discard-cancel")
+                            .on_press(|s: &mut AppState| s.cancel_document_action()),
+                    )
+                    .child(
+                        button(p, "Discard", false)
+                            .key("discard-confirm")
+                            .on_press(|s: &mut AppState| s.confirm_document_action(false)),
+                    )
+                    .child(
+                        button(p, "Save & continue", true)
+                            .key("discard-save")
+                            .on_press(|s: &mut AppState| s.confirm_document_action(true)),
+                    ),
+            )
+        }
         Modal::None => body,
     };
     shade = shade.child(body);
