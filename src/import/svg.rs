@@ -100,7 +100,7 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
         }
         for a in n.attributes() {
             let val = a.value().trim();
-            if a.name().starts_with("on") || a.name() == "href" && !val.starts_with('#') && !val.is_empty()
+            if a.name().starts_with("on") || matches!(a.name(), "href" | "src" | "srcset") && !val.starts_with('#') && !val.is_empty()
                 || val.to_ascii_lowercase().contains("@import")
                 || external_url(val) {
                 return Err("SVG external references and scripts are not allowed".into());
@@ -166,8 +166,22 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
         let local = Affine::translate((-bounds.x0, -bounds.y0)) * path;
         let d = local.to_svg();
         if d.len() > 200_000 { warn(&mut canvas.warnings, "An SVG path was too large"); continue; }
-        let e = canvas.add("freehand", [bounds.x0 as f32, bounds.y0 as f32, bounds.width() as f32, bounds.height() as f32]);
-        e.d = Some(d); e.closed = closed;
+        let [_, b, c, _, _, _] = mat.as_coeffs();
+        let axis_aligned = b.abs() < 1e-10 && c.abs() < 1e-10;
+        let rect = [bounds.x0 as f32, bounds.y0 as f32, bounds.width() as f32, bounds.height() as f32];
+        let kind = if axis_aligned && tag == "rect" { "rect" }
+            else if axis_aligned && matches!(tag, "circle" | "ellipse") { "ellipse" }
+            else if tag == "line" { "line" } else { "freehand" };
+        let e = if kind == "line" {
+            let from = mat * Point::new(number(n.attribute("x1"),0.0), number(n.attribute("y1"),0.0));
+            let to = mat * Point::new(number(n.attribute("x2"),0.0), number(n.attribute("y2"),0.0));
+            canvas.path("line", &[[from.x as f32, from.y as f32], [to.x as f32, to.y as f32]], false)
+        } else { canvas.add(kind, rect) };
+        if kind == "freehand" { e.d = Some(d); e.closed = closed; }
+        if kind == "rect" {
+            let rx = number(n.attribute("rx"), number(n.attribute("ry"), 0.0));
+            e.style.corner_radius = (rx * mat.as_coeffs()[0].abs()).clamp(0.0, f64::from(rect[2].min(rect[3]) / 2.0)) as f32;
+        }
         e.style.fill = paint.fill; e.style.stroke = paint.stroke; e.style.stroke_width = paint.width;
         e.style.opacity = paint.opacity; e.style.dash = paint.dash;
     }

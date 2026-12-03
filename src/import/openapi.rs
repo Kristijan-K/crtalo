@@ -51,11 +51,11 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
         heading.parent = Some(parent.clone());
         for (i, op) in operations.iter().enumerate() {
             let row_y = y + 44.0 + 39.0 * i as f32;
-            let pill = canvas.shape("rect", [x+12.0,row_y,62.0,28.0], swatch(&op.method), &op.method);
+            let pill = canvas.shape("rect", [x+12.0,row_y,76.0,28.0], swatch(&op.method), &op.method);
             pill.parent = Some(parent.clone()); pill.style.font_size = Some(11.0); pill.style.corner_radius = 6.0;
             let label = if op.summary.is_empty() { op.path.clone() } else { format!("{}  ·  {}", op.path, op.summary) };
             let label = text::clip(&label, 130);
-            let e = canvas.text_in([x+84.0,row_y+3.0,card_width-100.0,24.0], &label, 13.0, "auto");
+            let e = canvas.text_in([x+98.0,row_y+3.0,card_width-114.0,24.0], &label, 13.0, "auto");
             e.parent = Some(parent.clone()); e.style.align = Some(Align::Left);
         }
         heights[col] += h + 26.0;
