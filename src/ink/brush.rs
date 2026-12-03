@@ -157,6 +157,15 @@ const fn response(brush: Brush) -> Response {
     }
 }
 
+/// A recorded tap has no direction or speed, but its pressure still matters.
+pub(super) fn recorded_dot_width(brush: Brush, size: f64, pressure: f32) -> f64 {
+    let p = f64::from(pressure).clamp(0.0, 1.0);
+    let [least, most] = look(brush).width.map(f64::from);
+    size * (0.2 + 1.05 * p.powf(0.8))
+        .powf(response(brush).gamma)
+        .clamp(least, most)
+}
+
 /// Line width at each sample.
 #[allow(clippy::too_many_arguments)] // One call site; a struct would only rename these.
 pub fn widths(
@@ -233,7 +242,11 @@ pub fn widths(
                     .fold(f64::INFINITY, f64::min);
                 force = 1.0 + (force - 1.0) * smooth(distance / (size * 2.0));
             }
-            let uneven = 1.0 + answer.vary * hand.pressure * vary.at(s[i]);
+            let uneven = if natural {
+                1.0
+            } else {
+                1.0 + answer.vary * hand.pressure * vary.at(s[i])
+            };
             // The taper is not affected by the pen also being slow there.
             let force = if pressure.is_none() && answer.taper > 0.0 {
                 let near = smooth(s[i] / into).min(smooth((total - s[i]) / out));

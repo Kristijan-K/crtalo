@@ -229,17 +229,28 @@ fn dot(
     hand: &profile::Sane,
     rng: &mut Rng,
 ) -> InkStroke {
-    let reach = if input.natural || hand.is_clean() {
-        0.05
-    } else {
-        size * rng.range(0.15, 0.3)
-    };
+    if input.natural || hand.is_clean() {
+        let width = input
+            .pressure
+            .first()
+            .copied()
+            .filter(|p| input.natural && p.is_finite())
+            .map_or(size, |p| brush::recorded_dot_width(input.brush, size, p));
+        let sample = Sample {
+            x: p[0] as f32,
+            y: p[1] as f32,
+            width: width as f32,
+            t: 0.0,
+        };
+        return InkStroke {
+            samples: vec![sample, Sample { t: 0.06, ..sample }],
+            duration: 0.06,
+            corners: Vec::new(),
+        };
+    }
+    let reach = size * rng.range(0.15, 0.3);
     let angle = rng.range(0.5, 1.1);
-    let width = if input.natural || hand.is_clean() {
-        size
-    } else {
-        size * rng.range(0.94, 1.08)
-    };
+    let width = size * rng.range(0.94, 1.08);
     let seconds = rng.range(0.05, 0.085);
     let sample = |k: f64| Sample {
         x: (p[0] + (k - 0.5) * reach * angle.cos()) as f32,

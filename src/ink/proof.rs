@@ -342,6 +342,30 @@ fn clean_is_exact_and_hands_are_repeatable_but_different() {
         let edge = s.x.min(100.0 - s.x).min(s.y).min(80.0 - s.y);
         assert!(edge.abs() < 1e-4);
     }
+    let tap = draw(
+        &[[3.0, 4.0]],
+        Brush::Ink,
+        &profile(Hand::Clean),
+        3.0,
+        false,
+        "a",
+    );
+    assert!(
+        tap.samples
+            .iter()
+            .all(|s| [s.x, s.y, s.width] == [3.0, 4.0, 3.0])
+    );
+    assert_eq!(
+        tap,
+        draw(
+            &[[3.0, 4.0]],
+            Brush::Ink,
+            &profile(Hand::Clean),
+            3.0,
+            false,
+            "b"
+        )
+    );
     let sketch = profile(Hand::Sketch);
     let a = draw(&points, Brush::Ink, &sketch, 3.0, true, "a");
     assert_eq!(a, draw(&points, Brush::Ink, &sketch, 3.0, true, "a"));
@@ -393,6 +417,58 @@ fn recorded_strokes_keep_their_shape_time_and_pressure() {
     assert_eq!(other.samples[50].x, stroke.samples[50].x);
     // Pressure steps in from the part before a pause too.
     assert!(stroke.slice(0.4).samples.len() < stroke.samples.len());
+}
+
+#[test]
+fn constant_recorded_pressure_is_not_replaced_by_simulated_pressure() {
+    let points = [[0.0, 0.0], [100.0, 0.0], [200.0, 0.0]];
+    let hand = profile(Hand::Loose);
+    let input = StrokeInput {
+        points: &points,
+        d: None,
+        closed: false,
+        brush: Brush::Ink,
+        hand: &hand,
+        size: 4.0,
+        pressure: &[0.25; 3],
+        time_ms: &[0, 100, 200],
+        seed: "first",
+        natural: true,
+    };
+    let light = ink(&input);
+    let firm = ink(&StrokeInput {
+        pressure: &[0.8; 3],
+        ..input
+    });
+    let other_seed = ink(&StrokeInput {
+        seed: "other",
+        ..input
+    });
+    assert_eq!(
+        light, other_seed,
+        "recorded pressure must not depend on a seed"
+    );
+    let middle = light.samples.len() / 2;
+    assert!(firm.samples[middle].width > light.samples[middle].width * 1.5);
+    assert!((light.duration - 0.2).abs() < 1e-5);
+
+    let tap_points = [[3.0, 4.0]];
+    let tap = ink(&StrokeInput {
+        points: &tap_points,
+        pressure: &[0.25],
+        time_ms: &[100],
+        ..input
+    });
+    let heavy_tap = ink(&StrokeInput {
+        points: &tap_points,
+        pressure: &[0.8],
+        time_ms: &[100],
+        seed: "other",
+        ..input
+    });
+    assert!(tap.samples.iter().all(|s| [s.x, s.y] == tap_points[0]));
+    assert!(heavy_tap.samples[0].width > tap.samples[0].width * 1.5);
+    assert_eq!(tap.duration, heavy_tap.duration);
 }
 
 #[test]

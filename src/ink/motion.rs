@@ -172,9 +172,12 @@ pub fn recorded_time(line: &Fitted, points: usize, time_ms: &[u32]) -> Option<Mo
     Some(Moves { t, v })
 }
 
-/// Pressure as recorded, lightly smoothed, or `None` when the device reported a constant.
+/// Pressure as recorded and lightly smoothed, or `None` if no valid pressure was recorded.
 pub fn recorded_pressure(line: &Fitted, points: usize, pressure: &[f32]) -> Option<Vec<f64>> {
     if pressure.len() != points || points < 2 {
+        return None;
+    }
+    if !pressure.iter().any(|p| p.is_finite()) {
         return None;
     }
     let clean = |i: usize| {
@@ -185,12 +188,6 @@ pub fn recorded_pressure(line: &Fitted, points: usize, pressure: &[f32]) -> Opti
             0.5
         }
     };
-    let (low, high) = (0..points)
-        .map(clean)
-        .fold((1.0f64, 0.0f64), |(l, h), p| (l.min(p), h.max(p)));
-    if high - low < 0.02 {
-        return None;
-    }
     let raw: Vec<f64> = line
         .u
         .iter()
