@@ -158,11 +158,8 @@ impl Scene {
                     .map(|d| d.join(name))
                     .find(|p| p.is_file())
                 {
-                    #[cfg(unix)]
-                    let copied = std::os::unix::fs::symlink(&from, &to);
-                    #[cfg(not(unix))]
-                    let copied = fs::copy(&from, &to).map(|_| ());
-                    copied.map_err(|e| e.to_string())?;
+                    // The renderer refuses symlinks inside an asset folder.
+                    fs::copy(&from, &to).map_err(|e| e.to_string())?;
                 }
             }
         }

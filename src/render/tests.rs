@@ -1,0 +1,297 @@
+use super::*;
+use crate::scene::{Arrowhead, Bindings, Route};
+use rune::{Cx, Env, Runtime, TextEdit};
+
+fn theme(paper: Option<&str>, dark: bool) -> Theme {
+    Theme::on_paper(paper, dark)
+}
+
+#[test]
+fn only_auto_follows_the_theme() {
+    let (light, dark) = (theme(None, false), theme(None, true));
+    for colour in [
+        "#000000",
+        "#111111",
+        "#3a241a",
+        "#5541bf",
+        "#fff",
+        "#12345680",
+    ] {
+        assert_eq!(light.color(colour), dark.color(colour), "{colour}");
+        assert_eq!(dark.color(colour), rune::color::hex(colour).unwrap());
+    }
+    assert!(light.color("auto").luminance() < 0.1);
+    assert!(dark.color("auto").luminance() > 0.7);
+    assert_eq!(dark.color("transparent").a, 0.0);
+}
+
+#[test]
+fn paper_decides_what_auto_means() {
+    assert!(
+        theme(Some("#fbf8f1"), true).ink.luminance() < 0.1,
+        "dark ink on light paper"
+    );
+    assert!(
+        theme(Some("#1b2a22"), false).ink.luminance() > 0.7,
+        "light ink on dark paper"
+    );
+    assert_eq!(
+        theme(Some("#fbf8f1"), true).paper,
+        rune::color::hex("#fbf8f1").unwrap()
+    );
+    assert_eq!(theme(Some("transparent"), false).paper.a, 0.0);
+    assert!(
+        theme(Some("transparent"), true).dark,
+        "clear paper follows the app"
+    );
+    assert_eq!(theme(Some("auto"), true), theme(None, true));
+}
+
+#[test]
+fn text_colour_wins_then_contrast_then_auto() {
+    let dark = theme(None, true);
+    let mut e = Element::new("rect", 0.0, 0.0);
+    assert!(
+        dark.label(&e).luminance() < 0.1,
+        "dark on a pale fill, in any theme"
+    );
+    e.style.fill = "#282839".into();
+    assert_eq!(dark.label(&e), Color::WHITE);
+    e.style.fill = "transparent".into();
+    assert_eq!(dark.label(&e), dark.ink);
+    e.style.text_color = Some("#c2255c".into());
+    assert_eq!(dark.label(&e), rune::color::hex("#c2255c").unwrap());
+    let mut text = Element::new("text", 0.0, 0.0);
+    assert_eq!(dark.label(&text), dark.ink);
+    text.style.stroke = Style::default().stroke;
+    assert_eq!(dark.label(&text), rune::color::hex("#5541bf").unwrap());
+    text.style.stroke = "#0b7285".into();
+    assert_eq!(dark.label(&text), rune::color::hex("#0b7285").unwrap());
+    // A barely there fill does not decide.
+    let mut faint = Element::new("rect", 0.0, 0.0);
+    faint.style.fill = "#ffffff08".into();
+    assert_eq!(dark.label(&faint), dark.ink);
+    faint.style.fill = "#ffffff40".into();
+    assert_eq!(
+        dark.label(&faint),
+        Color::WHITE,
+        "a faint white on dark paper is still dark"
+    );
+}
+
+#[test]
+fn new_strokes_and_text_are_auto() {
+    for kind in ["freehand", "arrow", "line", "text"] {
+        let e = Element::new(kind, 0.0, 0.0);
+        assert_eq!(
+            (e.style.stroke.as_str(), e.style.fill.as_str()),
+            ("auto", "transparent")
+        );
+    }
+    for kind in crate::scene::KINDS.iter().filter(|k| **k != "image") {
+        let mut d = Document::default();
+        d.elements.push(Element::new(kind, 0.0, 0.0));
+        d.validate().unwrap();
+    }
+}
+
+struct Canvas {
+    document: Document,
+    viewport: Viewport,
+    only: Option<HashSet<String>>,
+    assets: Assets,
+    note: TextEdit,
+}
+
+impl Canvas {
+    fn new(document: Document) -> Self {
+        Self {
+            document,
+            viewport: Viewport::default(),
+            only: None,
+            assets: Assets::at("/nonexistent/opendraw.assets".into()).blocking(),
+            note: TextEdit::new(""),
+        }
+    }
+    fn runtime(self) -> Runtime<Canvas> {
+        let env = Env {
+            system_dark: false,
+            scale: 1.0,
+        };
+        let mut rt = Runtime::new(self, view, (1200.0, 800.0), env);
+        rt.frame(0.0);
+        rt.frame(0.016);
+        rt
+    }
+}
+
+fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
+    let mut context = RenderContext::new(
+        &s.viewport,
+        [1200.0, 800.0],
+        cx.env().system_dark,
+        &s.assets,
+    );
+    context.only = s.only.as_ref();
+    let root = el().key("root").w_full().h_full().instant_changes();
+    super::document(root, &s.document, &context).child(rune::text(s.note.text.clone()).key("note"))
+}
+
+fn shown(rt: &Runtime<Canvas>) -> Vec<String> {
+    rt.elements()
+        .into_iter()
+        .filter_map(|e| e.key)
+        .filter_map(|k| k.strip_prefix("element-").map(str::to_owned))
+        .collect()
+}
+
+fn showcase() -> Document {
+    serde_json::from_str(include_str!("../../tests/fixtures/showcase.json")).unwrap()
+}
+
+#[test]
+fn the_showcase_draws_in_both_themes_at_any_zoom() {
+    let mut rt = Canvas::new(showcase()).runtime();
+    assert_eq!(shown(&rt).len(), showcase().elements.len() - 1);
+    assert!(!shown(&rt).contains(&"hidden".to_string()));
+    for (zoom, dark) in [
+        (0.02, false),
+        (0.3, true),
+        (1.0, true),
+        (4.0, false),
+        (40.0, true),
+    ] {
+        rt.set_system_dark(dark);
+        rt.update(move |s, _| s.viewport.zoom = zoom);
+        rt.frame(0.016);
+    }
+}
+
+#[test]
+fn offscreen_hidden_and_filtered_elements_are_not_built() {
+    let mut d = Document::default();
+    for (id, x) in [("near", 100.0), ("far", 5_000.0)] {
+        let mut e = Element::new("rect", x, 100.0);
+        e.id = id.into();
+        d.elements.push(e);
+    }
+    // A bound arrow is where its targets are, whatever its stored box says.
+    let mut arrow = Element::new("arrow", -9_000.0, -9_000.0);
+    arrow.id = "arrow".into();
+    arrow.bindings = Some(Bindings {
+        start_id: Some("near".into()),
+        end_id: Some("far".into()),
+        ..Bindings::default()
+    });
+    d.elements.push(arrow);
+    let mut rt = Canvas::new(d).runtime();
+    assert_eq!(shown(&rt), ["near", "arrow"]);
+    rt.update(|s, _| s.viewport.pan_x = -4_800.0);
+    rt.frame(0.016);
+    assert_eq!(shown(&rt), ["far", "arrow"]);
+    rt.update(|s, _| s.only = Some(["far".to_string()].into()));
+    rt.frame(0.016);
+    assert_eq!(shown(&rt), ["far"]);
+}
+
+#[test]
+fn fingerprints_change_with_anything_drawn_but_not_with_place() {
+    let hash = |e: &Element| {
+        let mut h = DefaultHasher::new();
+        fingerprint(e, &mut h);
+        h.finish()
+    };
+    let base = Element::new("rect", 100.0, 100.0);
+    let same = |change: fn(&mut Element)| {
+        let mut e = base.clone();
+        change(&mut e);
+        hash(&e) == hash(&base)
+    };
+    assert!(same(|e| (e.x, e.y) = (5.0, 7.0)));
+    assert!(same(|e| e.group = Some("g".into())));
+    assert!(
+        same(|e| e.style.opacity = 0.4),
+        "applied outside the cached drawing"
+    );
+    assert!(!same(|e| e.w += 1.0));
+    assert!(!same(|e| e.rotation = 3.0));
+    assert!(!same(|e| e.label = Some("x".into())));
+    assert!(!same(|e| e.style.text_color = Some("auto".into())));
+    assert!(!same(|e| e.style.arrow_end = Some(Arrowhead::Bar)));
+    assert!(!same(|e| e.style.route = Route::Elbow));
+    assert!(!same(|e| e.style.font_size = Some(20.0)));
+    assert!(!same(|e| e.points.push([1.0, 2.0])));
+    assert!(!same(|e| e.style.fill_angle = Some(0.0)));
+}
+
+#[test]
+fn hostile_sizes_draw_without_panicking() {
+    let mut d = Document::default();
+    for kind in crate::scene::KINDS {
+        for (w, h) in [(0.0, 0.0), (1e6, 1e6), (0.001, 900_000.0)] {
+            let mut e = Element::new(kind, 0.0, 0.0);
+            (e.w, e.h) = (w, h);
+            e.label = Some("A label\n\twith  odd   spacing ".into());
+            e.style.font_size = Some(2_000.0);
+            e.rotation = 1e9;
+            if *kind == "image" {
+                e.image = Some(crate::scene::ImageData {
+                    asset: format!("sha256-{}.png", "0".repeat(64)),
+                    natural: [1.0, 1.0],
+                    crop: Some([0.5, 0.5, 0.0, 0.0]),
+                    ..Default::default()
+                });
+            }
+            if let Some(code) = &mut e.code {
+                code.text = "x\n".repeat(5_000);
+                code.highlight = vec![0, 1, 99_999];
+            }
+            if let Some(table) = &mut e.table {
+                table.rows.push(Vec::new());
+                table.rows.push(vec!["long ".repeat(200); 40]);
+            }
+            d.elements.push(e);
+        }
+    }
+    d.validate().unwrap();
+    let mut rt = Canvas::new(d).runtime();
+    rt.update(|s, _| s.viewport.zoom = 4.0);
+    rt.frame(0.016);
+}
+
+#[test]
+fn unrelated_changes_reuse_every_drawing() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static DRAWN: AtomicUsize = AtomicUsize::new(0);
+    fn counted(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
+        let before = super::DRAWN.get();
+        let out = view(s, cx);
+        DRAWN.fetch_add(super::DRAWN.get() - before, Ordering::SeqCst);
+        out
+    }
+    let env = Env {
+        system_dark: false,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new(Canvas::new(showcase()), counted, (1200.0, 800.0), env);
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let settled = DRAWN.load(Ordering::SeqCst);
+    assert!(settled >= 60);
+    rt.update(|s, _| s.note = TextEdit::new("typing"));
+    rt.frame(0.016);
+    rt.update(|s, _| s.viewport.pan_x += 3.0);
+    rt.frame(0.016);
+    assert_eq!(
+        DRAWN.load(Ordering::SeqCst),
+        settled,
+        "panning and typing redraw nothing"
+    );
+    rt.update(|s, _| s.document.elements[0].style.fill = "#ffffff".into());
+    rt.frame(0.016);
+    assert_eq!(
+        DRAWN.load(Ordering::SeqCst),
+        settled + 1,
+        "one change redraws one element"
+    );
+}

@@ -1,5 +1,6 @@
 //! Debounced, conflict-aware atomic persistence. No worker holds Rune or scene locks.
 use crate::ai::{SharedWake, wake};
+use crate::assets::{self, Assets};
 use crate::scene::Document;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -116,6 +117,7 @@ fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
 /// `Ok(None)` means the destination was already taken.
 pub fn create_new(path: &Path, document: &Document) -> Result<Option<Vec<u8>>, String> {
     let bytes = document_bytes(document)?;
+    ensure_assets(path, document)?;
     let parent = path.parent().ok_or("Document has no parent directory")?;
     fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
     let temp = parent.join(format!(".opendraw-{}.tmp", Uuid::new_v4().simple()));
@@ -181,11 +183,26 @@ fn save_if_unchanged(
     if read_bytes(path)? != *last_seen {
         return Err("File changed before save; autosave paused".into());
     }
+    ensure_assets(path, document)?;
     atomic_write(path, &bytes)?;
     Ok(bytes)
 }
 
-pub fn save_recovery(directory: &Path, document: &Document) -> Result<PathBuf, String> {
+/// A saved document must not introduce or retain references to missing assets.
+fn ensure_assets(path: &Path, document: &Document) -> Result<(), String> {
+    if assets::missing(document, &assets::folder_for(path)).is_empty() {
+        Ok(())
+    } else {
+        Err("An image in this drawing is missing; save paused".into())
+    }
+}
+
+/// Write a recovery copy, copying images before the document.
+pub fn save_recovery(
+    directory: &Path,
+    document: &Document,
+    images: Option<&Assets>,
+) -> Result<PathBuf, String> {
     fs::create_dir_all(directory).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
@@ -197,6 +214,10 @@ pub fn save_recovery(directory: &Path, document: &Document) -> Result<PathBuf, S
         "recovered-{}.rune-canvas.json",
         Uuid::new_v4().simple()
     ));
+    if let Some(images) = images {
+        images.copy_to(&assets::folder_for(&path), document, [])?;
+    }
+    ensure_assets(&path, document)?;
     atomic_write(&path, &document_bytes(document)?)?;
     Ok(path)
 }
@@ -459,7 +480,7 @@ mod tests {
         p.save(document.clone(), 2);
         assert!(p.flush().is_err());
         assert_eq!(load(&path).unwrap().0.meta.title, "Outside");
-        let recovered = save_recovery(&dir.join("recovery"), &document).unwrap();
+        let recovered = save_recovery(&dir.join("recovery"), &document, None).unwrap();
         assert_eq!(load(&recovered).unwrap().0.meta.title, "Unsaved local");
         drop(p);
         let _ = fs::remove_file(path);

@@ -1287,9 +1287,8 @@ fn recover_owned_sessions(settings: &Settings) {
     }
 }
 
-/// Copy only validated, content-addressed image assets beside a saved drawing.
-pub fn install_assets(files: &[PathBuf], document: &Path) -> Result<(), String> {
-    let target = document.with_extension("assets");
+/// Copy only validated, content-addressed images into the window's drawing.
+pub fn install_assets(files: &[PathBuf], assets: &crate::assets::Assets) -> Result<(), String> {
     for path in files {
         let name = path
             .file_name()
@@ -1299,9 +1298,7 @@ pub fn install_assets(files: &[PathBuf], document: &Path) -> Result<(), String> 
             return Err("Invalid image asset".into());
         }
         let bytes = render::read_image_file(path)?;
-        let (_, format) = look::decode(&bytes)?;
-        let installed = render::store_asset(&target, &bytes, look::extension(format))?;
-        if installed != name {
+        if assets.add_bytes(&bytes)?.name != name {
             return Err("Image asset hash does not match its name".into());
         }
     }

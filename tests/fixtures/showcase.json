@@ -1,0 +1,1910 @@
+{
+ "version": 2,
+ "meta": {
+  "title": "Showcase",
+  "grid_size": 16
+ },
+ "viewport": {
+  "pan_x": 0,
+  "pan_y": 0,
+  "zoom": 1
+ },
+ "elements": [
+  {
+   "id": "rect",
+   "kind": "rect",
+   "x": 20,
+   "y": 20,
+   "w": 150,
+   "h": 70,
+   "style": {
+    "stroke": "#5541bf",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "Browser"
+  },
+  {
+   "id": "ellipse",
+   "kind": "ellipse",
+   "x": 190,
+   "y": 20,
+   "w": 300,
+   "h": 110,
+   "style": {
+    "stroke": "#1971c2",
+    "fill": "#d0ebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "An ellipse, 300 by 110, whose label wraps inside the curve"
+  },
+  {
+   "id": "diamond",
+   "kind": "diamond",
+   "x": 510,
+   "y": 20,
+   "w": 150,
+   "h": 100,
+   "style": {
+    "stroke": "#e67700",
+    "fill": "#fff3bf",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "Is it paid?"
+  },
+  {
+   "id": "rotated",
+   "kind": "rect",
+   "x": 690,
+   "y": 30,
+   "w": 120,
+   "h": 60,
+   "style": {
+    "stroke": "#c2255c",
+    "fill": "#ffdeeb",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "Turned 20°",
+   "rotation": 20
+  },
+  {
+   "id": "dashed",
+   "kind": "rect",
+   "x": 840,
+   "y": 20,
+   "w": 100,
+   "h": 50,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "dash": "dashed"
+   },
+   "label": "Dashed"
+  },
+  {
+   "id": "dotted",
+   "kind": "ellipse",
+   "x": 840,
+   "y": 80,
+   "w": 100,
+   "h": 50,
+   "style": {
+    "stroke": "#2b8a3e",
+    "fill": "#d3f9d8",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "dash": "dotted"
+   },
+   "label": "Dotted"
+  },
+  {
+   "id": "fade1",
+   "kind": "rect",
+   "x": 960,
+   "y": 20,
+   "w": 70,
+   "h": 60,
+   "style": {
+    "stroke": "#c92a2a",
+    "fill": "#ff8787",
+    "stroke_width": 6,
+    "corner_radius": 12,
+    "roughness": 0,
+    "opacity": 0.5
+   }
+  },
+  {
+   "id": "fade2",
+   "kind": "ellipse",
+   "x": 1000,
+   "y": 50,
+   "w": 90,
+   "h": 70,
+   "style": {
+    "stroke": "#364fc7",
+    "fill": "#4c6ef5",
+    "stroke_width": 6,
+    "corner_radius": 12,
+    "roughness": 0,
+    "opacity": 0.5
+   },
+   "label": "50%"
+  },
+  {
+   "id": "hidden",
+   "kind": "rect",
+   "x": 0,
+   "y": 0,
+   "w": 1200,
+   "h": 800,
+   "style": {
+    "stroke": "#5541bf",
+    "fill": "#ff0000",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "hidden": true
+  },
+  {
+   "id": "turned-ellipse",
+   "kind": "ellipse",
+   "x": 1100,
+   "y": 40,
+   "w": 80,
+   "h": 40,
+   "style": {
+    "stroke": "#862e9c",
+    "fill": "#f3d9fa",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "rotation": -30,
+   "label": "-30°"
+  },
+  {
+   "id": "head-arrow",
+   "kind": "arrow",
+   "x": 20,
+   "y": 150,
+   "w": 56,
+   "h": 0,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "arrow_end": "arrow",
+    "arrow_start": "none"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     56,
+     0
+    ]
+   ]
+  },
+  {
+   "id": "head-triangle",
+   "kind": "arrow",
+   "x": 92,
+   "y": 150,
+   "w": 56,
+   "h": 0,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "arrow_end": "triangle",
+    "arrow_start": "triangle"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     56,
+     0
+    ]
+   ]
+  },
+  {
+   "id": "head-dot",
+   "kind": "arrow",
+   "x": 164,
+   "y": 150,
+   "w": 56,
+   "h": 0,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "arrow_end": "dot",
+    "arrow_start": "none"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     56,
+     0
+    ]
+   ]
+  },
+  {
+   "id": "head-bar",
+   "kind": "arrow",
+   "x": 236,
+   "y": 150,
+   "w": 56,
+   "h": 0,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "arrow_end": "bar",
+    "arrow_start": "bar"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     56,
+     0
+    ]
+   ]
+  },
+  {
+   "id": "head-diamond",
+   "kind": "arrow",
+   "x": 308,
+   "y": 150,
+   "w": 56,
+   "h": 0,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "arrow_end": "diamond",
+    "arrow_start": "none"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     56,
+     0
+    ]
+   ]
+  },
+  {
+   "id": "head-one",
+   "kind": "arrow",
+   "x": 380,
+   "y": 150,
+   "w": 56,
+   "h": 0,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "arrow_end": "one",
+    "arrow_start": "one"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     56,
+     0
+    ]
+   ]
+  },
+  {
+   "id": "head-many",
+   "kind": "arrow",
+   "x": 452,
+   "y": 150,
+   "w": 56,
+   "h": 0,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "arrow_end": "many",
+    "arrow_start": "none"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     56,
+     0
+    ]
+   ]
+  },
+  {
+   "id": "head-none",
+   "kind": "arrow",
+   "x": 524,
+   "y": 150,
+   "w": 56,
+   "h": 0,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "arrow_end": "none",
+    "arrow_start": "none"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     56,
+     0
+    ]
+   ]
+  },
+  {
+   "id": "a",
+   "kind": "rect",
+   "x": 20,
+   "y": 190,
+   "w": 80,
+   "h": 44,
+   "style": {
+    "stroke": "#5541bf",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "A"
+  },
+  {
+   "id": "b",
+   "kind": "ellipse",
+   "x": 190,
+   "y": 180,
+   "w": 90,
+   "h": 60,
+   "style": {
+    "stroke": "#1971c2",
+    "fill": "#d0ebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "B"
+  },
+  {
+   "id": "ab",
+   "kind": "arrow",
+   "x": 60,
+   "y": 212,
+   "w": 200,
+   "h": 0,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     200,
+     0
+    ]
+   ],
+   "bindings": {
+    "start_id": "a",
+    "end_id": "b"
+   },
+   "label": "calls"
+  },
+  {
+   "id": "c",
+   "kind": "diamond",
+   "x": 20,
+   "y": 290,
+   "w": 80,
+   "h": 60,
+   "style": {
+    "stroke": "#e67700",
+    "fill": "#fff3bf",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "C"
+  },
+  {
+   "id": "d",
+   "kind": "rect",
+   "x": 200,
+   "y": 290,
+   "w": 80,
+   "h": 44,
+   "style": {
+    "stroke": "#5541bf",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "D"
+  },
+  {
+   "id": "bc",
+   "kind": "arrow",
+   "x": 60,
+   "y": 212,
+   "w": 200,
+   "h": 0,
+   "style": {
+    "stroke": "#c2255c",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "route": "straight"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     200,
+     0
+    ]
+   ],
+   "bindings": {
+    "start_id": "b",
+    "end_id": "c"
+   }
+  },
+  {
+   "id": "cd",
+   "kind": "arrow",
+   "x": 60,
+   "y": 212,
+   "w": 200,
+   "h": 0,
+   "style": {
+    "stroke": "#2b8a3e",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "route": "curved",
+    "arrow_end": "triangle"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     200,
+     0
+    ]
+   ],
+   "bindings": {
+    "start_id": "c",
+    "end_id": "d"
+   }
+  },
+  {
+   "id": "bd",
+   "kind": "arrow",
+   "x": 60,
+   "y": 212,
+   "w": 200,
+   "h": 0,
+   "style": {
+    "stroke": "#862e9c",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "route": "elbow",
+    "dash": "dashed"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     200,
+     0
+    ]
+   ],
+   "bindings": {
+    "start_id": "b",
+    "end_id": "d",
+    "start_anchor": {
+     "at": [
+      1,
+      0.5
+     ]
+    },
+    "end_anchor": {
+     "at": [
+      1,
+      0.5
+     ]
+    }
+   }
+  },
+  {
+   "id": "free-curve",
+   "kind": "arrow",
+   "x": 330,
+   "y": 180,
+   "w": 90,
+   "h": 70,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "route": "curved"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     90,
+     70
+    ]
+   ]
+  },
+  {
+   "id": "free-elbow",
+   "kind": "arrow",
+   "x": 330,
+   "y": 270,
+   "w": 90,
+   "h": 70,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "route": "elbow",
+    "arrow_end": "dot"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     90,
+     70
+    ]
+   ]
+  },
+  {
+   "id": "way",
+   "kind": "line",
+   "x": 440,
+   "y": 180,
+   "w": 130,
+   "h": 60,
+   "style": {
+    "stroke": "#e8590c",
+    "fill": "transparent",
+    "stroke_width": 3,
+    "corner_radius": 12,
+    "roughness": 0,
+    "route": "curved"
+   },
+   "points": [
+    [
+     0,
+     60
+    ],
+    [
+     40,
+     0
+    ],
+    [
+     80,
+     60
+    ],
+    [
+     130,
+     10
+    ]
+   ]
+  },
+  {
+   "id": "dot-line",
+   "kind": "line",
+   "x": 440,
+   "y": 270,
+   "w": 130,
+   "h": 60,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 4,
+    "corner_radius": 12,
+    "roughness": 0,
+    "dash": "dotted"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     130,
+     60
+    ]
+   ]
+  },
+  {
+   "id": "rot-arrow",
+   "kind": "arrow",
+   "x": 440,
+   "y": 300,
+   "w": 120,
+   "h": 0,
+   "style": {
+    "stroke": "#0b7285",
+    "fill": "transparent",
+    "stroke_width": 4,
+    "corner_radius": 12,
+    "roughness": 0,
+    "arrow_end": "triangle"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     120,
+     0
+    ]
+   ],
+   "rotation": -25
+  },
+  {
+   "id": "t-left",
+   "kind": "text",
+   "x": 610,
+   "y": 150,
+   "w": 170,
+   "h": 60,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "font": "serif",
+    "font_size": 16,
+    "align": "left"
+   },
+   "label": "Left aligned serif text that wraps in its own box"
+  },
+  {
+   "id": "t-right",
+   "kind": "text",
+   "x": 610,
+   "y": 225,
+   "w": 170,
+   "h": 40,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "font": "mono",
+    "font_size": 12,
+    "align": "right",
+    "text_color": "#c2255c"
+   },
+   "label": "Right, mono, explicit colour"
+  },
+  {
+   "id": "t-big",
+   "kind": "text",
+   "x": 610,
+   "y": 270,
+   "w": 200,
+   "h": 50,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "font_size": 34,
+    "align": "left"
+   },
+   "label": "Heading"
+  },
+  {
+   "id": "long-label",
+   "kind": "rect",
+   "x": 610,
+   "y": 330,
+   "w": 170,
+   "h": 56,
+   "style": {
+    "stroke": "#5541bf",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "A label much too long for this box shrinks first and is then cut with an ellipsis so that it never leaves the box at all, whatever is written in it"
+  },
+  {
+   "id": "note",
+   "kind": "sticky",
+   "x": 20,
+   "y": 380,
+   "w": 130,
+   "h": 120,
+   "style": {
+    "stroke": "transparent",
+    "fill": "#ffe99a",
+    "stroke_width": 2,
+    "corner_radius": 4,
+    "roughness": 0
+   },
+   "label": "Ask the payments team about retries before Friday"
+  },
+  {
+   "id": "note2",
+   "kind": "sticky",
+   "x": 165,
+   "y": 380,
+   "w": 110,
+   "h": 120,
+   "style": {
+    "stroke": "transparent",
+    "fill": "#b2f2bb",
+    "stroke_width": 2,
+    "corner_radius": 4,
+    "roughness": 0,
+    "align": "center"
+   },
+   "label": "Turned",
+   "rotation": -6
+  },
+  {
+   "id": "table",
+   "kind": "table",
+   "x": 300,
+   "y": 380,
+   "w": 290,
+   "h": 150,
+   "style": {
+    "stroke": "auto",
+    "fill": "#eeebff",
+    "stroke_width": 1,
+    "corner_radius": 8,
+    "roughness": 0
+   },
+   "table": {
+    "rows": [
+     [
+      "Method",
+      "Path",
+      "Notes"
+     ],
+     [
+      "GET",
+      "/orders/:id",
+      "Cached for a minute"
+     ],
+     [
+      "POST",
+      "/orders",
+      "A much longer note that has to wrap over several lines"
+     ],
+     [
+      "DELETE",
+      "/orders/:id",
+      ""
+     ]
+    ]
+   }
+  },
+  {
+   "id": "row-arrow",
+   "kind": "arrow",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "style": {
+    "stroke": "#c2255c",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "route": "curved"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "bindings": {
+    "start_id": "note2",
+    "end_id": "table",
+    "end_anchor": {
+     "row": 2
+    }
+   }
+  },
+  {
+   "id": "code",
+   "kind": "code",
+   "x": 610,
+   "y": 400,
+   "w": 360,
+   "h": 190,
+   "style": {
+    "stroke": "auto",
+    "fill": "auto",
+    "stroke_width": 2,
+    "corner_radius": 8,
+    "roughness": 0
+   },
+   "code": {
+    "text": "async fn charge(req: Order) -> Result<Id> {\n    for attempt in 0..3 {\n        match api.post(&req).await {\n            Ok(id) => return Ok(id),\n            Err(e) if e.retryable() => backoff(attempt),\n            Err(e) => return Err(e),\n        }  // TODO idempotency key\n    }\n}",
+    "lang": "rust",
+    "title": "retry.rs",
+    "highlight": [
+     4
+    ],
+    "link": "src/retry.rs:10-18",
+    "theme": "dark",
+    "start_line": 10
+   }
+  },
+  {
+   "id": "queue",
+   "kind": "rect",
+   "x": 1050,
+   "y": 420,
+   "w": 110,
+   "h": 50,
+   "style": {
+    "stroke": "#2b8a3e",
+    "fill": "#d3f9d8",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "Queue"
+  },
+  {
+   "id": "line-arrow",
+   "kind": "arrow",
+   "x": 0,
+   "y": 0,
+   "w": 1,
+   "h": 1,
+   "style": {
+    "stroke": "#c2255c",
+    "fill": "transparent",
+    "stroke_width": 3,
+    "corner_radius": 12,
+    "roughness": 0,
+    "route": "elbow"
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     1,
+     1
+    ]
+   ],
+   "bindings": {
+    "start_id": "code",
+    "end_id": "queue",
+    "start_anchor": {
+     "line": 4
+    }
+   }
+  },
+  {
+   "id": "code-auto",
+   "kind": "code",
+   "x": 990,
+   "y": 490,
+   "w": 190,
+   "h": 100,
+   "style": {
+    "stroke": "auto",
+    "fill": "auto",
+    "stroke_width": 2,
+    "corner_radius": 8,
+    "roughness": 0
+   },
+   "code": {
+    "text": "{\n\t\"ok\": true,\n\t\"n\": 3\n}",
+    "lang": "json",
+    "title": "reply.json"
+   }
+  },
+  {
+   "id": "child",
+   "kind": "ellipse",
+   "x": 40,
+   "y": 570,
+   "w": 90,
+   "h": 60,
+   "style": {
+    "stroke": "#1971c2",
+    "fill": "#d0ebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "Child",
+   "parent": "frame"
+  },
+  {
+   "id": "frame",
+   "kind": "frame",
+   "x": 20,
+   "y": 550,
+   "w": 260,
+   "h": 110,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 1,
+    "corner_radius": 4,
+    "roughness": 0
+   },
+   "label": "Frame · behind its children"
+  },
+  {
+   "id": "frame2",
+   "kind": "frame",
+   "x": 300,
+   "y": 570,
+   "w": 120,
+   "h": 90,
+   "style": {
+    "stroke": "#e67700",
+    "fill": "#fff9db",
+    "stroke_width": 1.5,
+    "corner_radius": 4,
+    "roughness": 0,
+    "dash": "dashed"
+   },
+   "label": "Dashed frame"
+  },
+  {
+   "id": "child2",
+   "kind": "rect",
+   "x": 150,
+   "y": 580,
+   "w": 100,
+   "h": 50,
+   "style": {
+    "stroke": "#5541bf",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "Child 2",
+   "parent": "frame",
+   "group": "g"
+  },
+  {
+   "id": "star",
+   "kind": "freehand",
+   "x": 440,
+   "y": 560,
+   "w": 100,
+   "h": 100,
+   "style": {
+    "stroke": "#e67700",
+    "fill": "#ffd43b",
+    "stroke_width": 3,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "points": [
+    [
+     50,
+     0
+    ],
+    [
+     79.38926261462366,
+     90.45084971874738
+    ],
+    [
+     2.447174185242318,
+     34.549150281252636
+    ],
+    [
+     97.55282581475768,
+     34.54915028125262
+    ],
+    [
+     20.610737385376353,
+     90.45084971874738
+    ]
+   ],
+   "closed": true
+  },
+  {
+   "id": "blob",
+   "kind": "freehand",
+   "x": 20,
+   "y": 680,
+   "w": 100,
+   "h": 100,
+   "style": {
+    "stroke": "#862e9c",
+    "fill": "#e599f780",
+    "stroke_width": 8,
+    "corner_radius": 12,
+    "roughness": 0,
+    "opacity": 0.8
+   },
+   "points": [
+    [
+     88,
+     50
+    ],
+    [
+     92.02,
+     56.65
+    ],
+    [
+     93.83,
+     64.24
+    ],
+    [
+     92.66,
+     71.74
+    ],
+    [
+     88.44,
+     77.93
+    ],
+    [
+     81.87,
+     81.87
+    ],
+    [
+     74.15,
+     83.24
+    ],
+    [
+     66.54,
+     82.46
+    ],
+    [
+     59.93,
+     80.55
+    ],
+    [
+     54.55,
+     78.73
+    ],
+    [
+     50,
+     78
+    ],
+    [
+     45.45,
+     78.73
+    ],
+    [
+     40.07,
+     80.55
+    ],
+    [
+     33.46,
+     82.46
+    ],
+    [
+     25.85,
+     83.24
+    ],
+    [
+     18.13,
+     81.87
+    ],
+    [
+     11.56,
+     77.93
+    ],
+    [
+     7.34,
+     71.74
+    ],
+    [
+     6.17,
+     64.24
+    ],
+    [
+     7.98,
+     56.65
+    ],
+    [
+     12,
+     50
+    ],
+    [
+     16.95,
+     44.77
+    ],
+    [
+     21.55,
+     40.76
+    ],
+    [
+     24.94,
+     37.23
+    ],
+    [
+     26.95,
+     33.25
+    ],
+    [
+     28.13,
+     28.13
+    ],
+    [
+     29.48,
+     21.76
+    ],
+    [
+     32.04,
+     14.75
+    ],
+    [
+     36.44,
+     8.27
+    ],
+    [
+     42.66,
+     3.67
+    ],
+    [
+     50,
+     2
+    ],
+    [
+     57.34,
+     3.67
+    ],
+    [
+     63.56,
+     8.27
+    ],
+    [
+     67.96,
+     14.75
+    ],
+    [
+     70.52,
+     21.76
+    ],
+    [
+     71.87,
+     28.13
+    ],
+    [
+     73.05,
+     33.25
+    ],
+    [
+     75.06,
+     37.23
+    ],
+    [
+     78.45,
+     40.76
+    ],
+    [
+     83.05,
+     44.77
+    ],
+    [
+     88,
+     50
+    ]
+   ]
+  },
+  {
+   "id": "hatch",
+   "kind": "freehand",
+   "x": 130,
+   "y": 680,
+   "w": 100,
+   "h": 100,
+   "style": {
+    "stroke": "#c92a2a",
+    "fill": "#ff8787",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "fill_style": "hatch"
+   },
+   "points": [
+    [
+     88,
+     50
+    ],
+    [
+     92.02,
+     56.65
+    ],
+    [
+     93.83,
+     64.24
+    ],
+    [
+     92.66,
+     71.74
+    ],
+    [
+     88.44,
+     77.93
+    ],
+    [
+     81.87,
+     81.87
+    ],
+    [
+     74.15,
+     83.24
+    ],
+    [
+     66.54,
+     82.46
+    ],
+    [
+     59.93,
+     80.55
+    ],
+    [
+     54.55,
+     78.73
+    ],
+    [
+     50,
+     78
+    ],
+    [
+     45.45,
+     78.73
+    ],
+    [
+     40.07,
+     80.55
+    ],
+    [
+     33.46,
+     82.46
+    ],
+    [
+     25.85,
+     83.24
+    ],
+    [
+     18.13,
+     81.87
+    ],
+    [
+     11.56,
+     77.93
+    ],
+    [
+     7.34,
+     71.74
+    ],
+    [
+     6.17,
+     64.24
+    ],
+    [
+     7.98,
+     56.65
+    ],
+    [
+     12,
+     50
+    ],
+    [
+     16.95,
+     44.77
+    ],
+    [
+     21.55,
+     40.76
+    ],
+    [
+     24.94,
+     37.23
+    ],
+    [
+     26.95,
+     33.25
+    ],
+    [
+     28.13,
+     28.13
+    ],
+    [
+     29.48,
+     21.76
+    ],
+    [
+     32.04,
+     14.75
+    ],
+    [
+     36.44,
+     8.27
+    ],
+    [
+     42.66,
+     3.67
+    ],
+    [
+     50,
+     2
+    ],
+    [
+     57.34,
+     3.67
+    ],
+    [
+     63.56,
+     8.27
+    ],
+    [
+     67.96,
+     14.75
+    ],
+    [
+     70.52,
+     21.76
+    ],
+    [
+     71.87,
+     28.13
+    ],
+    [
+     73.05,
+     33.25
+    ],
+    [
+     75.06,
+     37.23
+    ],
+    [
+     78.45,
+     40.76
+    ],
+    [
+     83.05,
+     44.77
+    ],
+    [
+     88,
+     50
+    ]
+   ],
+   "closed": true
+  },
+  {
+   "id": "marker",
+   "kind": "freehand",
+   "x": 240,
+   "y": 680,
+   "w": 100,
+   "h": 100,
+   "style": {
+    "stroke": "#e8590c",
+    "fill": "#ffa94d",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0,
+    "fill_style": "marker"
+   },
+   "points": [
+    [
+     88,
+     50
+    ],
+    [
+     92.02,
+     56.65
+    ],
+    [
+     93.83,
+     64.24
+    ],
+    [
+     92.66,
+     71.74
+    ],
+    [
+     88.44,
+     77.93
+    ],
+    [
+     81.87,
+     81.87
+    ],
+    [
+     74.15,
+     83.24
+    ],
+    [
+     66.54,
+     82.46
+    ],
+    [
+     59.93,
+     80.55
+    ],
+    [
+     54.55,
+     78.73
+    ],
+    [
+     50,
+     78
+    ],
+    [
+     45.45,
+     78.73
+    ],
+    [
+     40.07,
+     80.55
+    ],
+    [
+     33.46,
+     82.46
+    ],
+    [
+     25.85,
+     83.24
+    ],
+    [
+     18.13,
+     81.87
+    ],
+    [
+     11.56,
+     77.93
+    ],
+    [
+     7.34,
+     71.74
+    ],
+    [
+     6.17,
+     64.24
+    ],
+    [
+     7.98,
+     56.65
+    ],
+    [
+     12,
+     50
+    ],
+    [
+     16.95,
+     44.77
+    ],
+    [
+     21.55,
+     40.76
+    ],
+    [
+     24.94,
+     37.23
+    ],
+    [
+     26.95,
+     33.25
+    ],
+    [
+     28.13,
+     28.13
+    ],
+    [
+     29.48,
+     21.76
+    ],
+    [
+     32.04,
+     14.75
+    ],
+    [
+     36.44,
+     8.27
+    ],
+    [
+     42.66,
+     3.67
+    ],
+    [
+     50,
+     2
+    ],
+    [
+     57.34,
+     3.67
+    ],
+    [
+     63.56,
+     8.27
+    ],
+    [
+     67.96,
+     14.75
+    ],
+    [
+     70.52,
+     21.76
+    ],
+    [
+     71.87,
+     28.13
+    ],
+    [
+     73.05,
+     33.25
+    ],
+    [
+     75.06,
+     37.23
+    ],
+    [
+     78.45,
+     40.76
+    ],
+    [
+     83.05,
+     44.77
+    ],
+    [
+     88,
+     50
+    ]
+   ],
+   "closed": true
+  },
+  {
+   "id": "path",
+   "kind": "freehand",
+   "x": 350,
+   "y": 690,
+   "w": 90,
+   "h": 80,
+   "style": {
+    "stroke": "#0b7285",
+    "fill": "#99e9f2",
+    "stroke_width": 2.5,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "d": "M0 80 C 20 0, 70 0, 90 80 S 40 60 45 40 Z",
+   "closed": true
+  },
+  {
+   "id": "open",
+   "kind": "freehand",
+   "x": 450,
+   "y": 690,
+   "w": 100,
+   "h": 70,
+   "style": {
+    "stroke": "auto",
+    "fill": "#ff0000",
+    "stroke_width": 6,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "points": [
+    [
+     0,
+     70
+    ],
+    [
+     20,
+     0
+    ],
+    [
+     40,
+     70
+    ],
+    [
+     60,
+     0
+    ],
+    [
+     80,
+     70
+    ],
+    [
+     100,
+     0
+    ]
+   ]
+  },
+  {
+   "id": "alpha",
+   "kind": "freehand",
+   "x": 560,
+   "y": 690,
+   "w": 100,
+   "h": 70,
+   "style": {
+    "stroke": "#2f9e4480",
+    "fill": "transparent",
+    "stroke_width": 14,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "points": [
+    [
+     0,
+     70
+    ],
+    [
+     50,
+     0
+    ],
+    [
+     100,
+     70
+    ],
+    [
+     0,
+     20
+    ],
+    [
+     100,
+     20
+    ]
+   ]
+  },
+  {
+   "id": "img",
+   "kind": "image",
+   "x": 690,
+   "y": 620,
+   "w": 150,
+   "h": 100,
+   "style": {
+    "stroke": "transparent",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 8,
+    "roughness": 0
+   },
+   "image": {
+    "asset": "sha256-a5354e8f04af7c4dcfd5b1e8102ae82394a00e231bd4872a156a9f0b84b97671.png",
+    "natural": [
+     240,
+     160
+    ],
+    "alt": "An orange disc"
+   }
+  },
+  {
+   "id": "crop",
+   "kind": "image",
+   "x": 690,
+   "y": 730,
+   "w": 90,
+   "h": 60,
+   "style": {
+    "stroke": "auto",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 0,
+    "roughness": 0
+   },
+   "image": {
+    "asset": "sha256-a5354e8f04af7c4dcfd5b1e8102ae82394a00e231bd4872a156a9f0b84b97671.png",
+    "natural": [
+     240,
+     160
+    ],
+    "crop": [
+     0.25,
+     0.25,
+     0.5,
+     0.5
+    ],
+    "redact": [
+     [
+      0.4,
+      0.4,
+      0.2,
+      0.1
+     ]
+    ]
+   }
+  },
+  {
+   "id": "svg",
+   "kind": "image",
+   "x": 860,
+   "y": 620,
+   "w": 120,
+   "h": 80,
+   "style": {
+    "stroke": "transparent",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "image": {
+    "asset": "sha256-d751a7db0e502ada1f2ab7f863809dba8e2e60e10f8aa1776ccf6a2421696563.svg",
+    "natural": [
+     120,
+     80
+    ]
+   },
+   "rotation": 10
+  },
+  {
+   "id": "missing",
+   "kind": "image",
+   "x": 800,
+   "y": 735,
+   "w": 160,
+   "h": 50,
+   "style": {
+    "stroke": "transparent",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 6,
+    "roughness": 0
+   },
+   "image": {
+    "asset": "sha256-0000000000000000000000000000000000000000000000000000000000000000.png",
+    "natural": [
+     160,
+     50
+    ],
+    "alt": "Team photo"
+   }
+  },
+  {
+   "id": "h1",
+   "kind": "ui_button",
+   "x": 1010,
+   "y": 620,
+   "w": 130,
+   "h": 40,
+   "style": {
+    "stroke": "#5541bf",
+    "fill": "#5541bf",
+    "stroke_width": 2,
+    "corner_radius": 8,
+    "roughness": 0
+   },
+   "label": "Pay now"
+  },
+  {
+   "id": "h2",
+   "kind": "ui_input",
+   "x": 1010,
+   "y": 680,
+   "w": 170,
+   "h": 40,
+   "style": {
+    "stroke": "auto",
+    "fill": "auto",
+    "stroke_width": 2,
+    "corner_radius": 8,
+    "roughness": 0,
+    "align": "left"
+   },
+   "label": "Enter text…"
+  },
+  {
+   "id": "dark-on",
+   "kind": "rect",
+   "x": 1010,
+   "y": 740,
+   "w": 170,
+   "h": 44,
+   "style": {
+    "stroke": "#111111",
+    "fill": "#282839",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "label": "Dark fill, light label"
+  }
+ ]
+}

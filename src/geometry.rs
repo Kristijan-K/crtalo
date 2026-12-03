@@ -1,0 +1,1124 @@
+//! Where everything in a document really is, in world coordinates.
+//!
+//! Rendering, hit-testing, bounds and replay all read this one description, so what is drawn,
+//! what is clickable and where connectors attach cannot drift apart. No Rune types.
+use crate::scene::{Align, Anchor, Arrowhead, Document, Element, Font, Route};
+use std::collections::HashMap;
+
+pub type Point = [f32; 2];
+
+/// Points kept from one flattened path.
+const MAX_PATH_POINTS: usize = 50_000;
+/// Lines drawn on one code card.
+const MAX_CODE_LINES: usize = 400;
+/// How far a connector leaves a shape before it may turn.
+const STUB: f32 = 20.0;
+
+pub const TITLE_BAR: f32 = 36.0;
+pub const FRAME_TITLE: f32 = 22.0;
+
+/// Element lookup by ID for one pass over a document.
+pub struct Index<'a> {
+    elements: HashMap<&'a str, &'a Element>,
+    version: u32,
+}
+
+impl<'a> Index<'a> {
+    pub fn new(document: &'a Document) -> Self {
+        Self {
+            version: document.version,
+            elements: document
+                .elements
+                .iter()
+                .map(|e| (e.id.as_str(), e))
+                .collect(),
+        }
+    }
+    pub fn get(&self, id: &str) -> Option<&'a Element> {
+        self.elements.get(id).copied()
+    }
+}
+
+pub fn centre(e: &Element) -> Point {
+    [e.x + e.w / 2.0, e.y + e.h / 2.0]
+}
+
+/// `p` turned clockwise by `degrees` around `about`.
+pub fn rotate(p: Point, about: Point, degrees: f32) -> Point {
+    if degrees == 0.0 {
+        return p;
+    }
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let (x, y) = (p[0] - about[0], p[1] - about[1]);
+    [about[0] + x * cos - y * sin, about[1] + x * sin + y * cos]
+}
+
+fn turned(e: &Element, p: Point) -> Point {
+    rotate(p, centre(e), e.rotation)
+}
+
+fn distance(a: Point, b: Point) -> f32 {
+    (b[0] - a[0]).hypot(b[1] - a[1])
+}
+
+pub fn is_path(e: &Element) -> bool {
+    matches!(e.kind.as_str(), "line" | "arrow" | "freehand")
+}
+
+pub fn is_connector(e: &Element) -> bool {
+    matches!(e.kind.as_str(), "line" | "arrow")
+}
+
+/// Whether the stored bottom-right corner is where the element shows it, so a handle can sit there.
+pub fn has_corner_handle(e: &Element) -> bool {
+    let bound = e
+        .bindings
+        .as_ref()
+        .is_some_and(|b| b.start_id.is_some() || b.end_id.is_some());
+    e.rotation == 0.0 && !bound
+}
+
+/// The element indices in painting order: document order, with a frame pulled behind its
+/// first child.
+pub fn draw_order(document: &Document) -> Vec<usize> {
+    let at: HashMap<&str, usize> = document
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.kind == "frame")
+        .map(|(i, e)| (e.id.as_str(), i))
+        .collect();
+    let mut placed = vec![false; document.elements.len()];
+    let mut seen = vec![0usize; document.elements.len()];
+    let mut order = Vec::with_capacity(document.elements.len());
+    for (i, element) in document.elements.iter().enumerate() {
+        // The frames this element sits in, outermost last. A cycle ends at the first repeat.
+        let mut chain = Vec::new();
+        let mut parent = element.parent.as_deref();
+        while let Some(&frame) = parent.and_then(|id| at.get(id)) {
+            if frame == i || placed[frame] || seen[frame] == i + 1 {
+                break;
+            }
+            seen[frame] = i + 1;
+            chain.push(frame);
+            parent = document.elements[frame].parent.as_deref();
+        }
+        for frame in chain.into_iter().rev().chain([i]) {
+            if !placed[frame] {
+                placed[frame] = true;
+                order.push(frame);
+            }
+        }
+    }
+    order
+}
+
+/// The outline of an ellipse or diamond, or the (rounded) box of anything else, as one closed
+/// polygon. `tolerance` is the largest allowed distance from the true curve.
+pub fn outline(e: &Element, tolerance: f32) -> Vec<Point> {
+    let points = match e.kind.as_str() {
+        "ellipse" => ellipse(centre(e), [e.w / 2.0, e.h / 2.0], tolerance),
+        "diamond" => {
+            let c = centre(e);
+            vec![
+                [c[0], e.y],
+                [e.x + e.w, c[1]],
+                [c[0], e.y + e.h],
+                [e.x, c[1]],
+            ]
+        }
+        _ => rounded_rect([e.x, e.y, e.w, e.h], e.style.corner_radius, tolerance),
+    };
+    points.into_iter().map(|p| turned(e, p)).collect()
+}
+
+fn arc_steps(radius: f32, sweep: f32, tolerance: f32) -> usize {
+    if radius <= tolerance {
+        return 1;
+    }
+    let step = 2.0 * (1.0 - tolerance / radius).clamp(-1.0, 1.0).acos();
+    ((sweep / step.max(0.01)).ceil() as usize).clamp(1, 360)
+}
+
+pub fn ellipse(c: Point, r: Point, tolerance: f32) -> Vec<Point> {
+    let n = arc_steps(r[0].max(r[1]), std::f32::consts::TAU, tolerance).max(12);
+    (0..n)
+        .map(|i| {
+            let (sin, cos) = (i as f32 / n as f32 * std::f32::consts::TAU).sin_cos();
+            [c[0] + r[0] * cos, c[1] + r[1] * sin]
+        })
+        .collect()
+}
+
+pub fn rounded_rect([x, y, w, h]: [f32; 4], radius: f32, tolerance: f32) -> Vec<Point> {
+    let r = radius.min(w / 2.0).min(h / 2.0).max(0.0);
+    if r < 0.01 {
+        return vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+    }
+    let n = arc_steps(r, std::f32::consts::FRAC_PI_2, tolerance);
+    let corners = [
+        ([x + w - r, y + r], -90.0f32),
+        ([x + w - r, y + h - r], 0.0),
+        ([x + r, y + h - r], 90.0),
+        ([x + r, y + r], 180.0),
+    ];
+    corners
+        .into_iter()
+        .flat_map(|(c, from)| {
+            (0..=n).map(move |i| {
+                let (sin, cos) = (from + 90.0 * i as f32 / n as f32).to_radians().sin_cos();
+                [c[0] + r * cos, c[1] + r * sin]
+            })
+        })
+        .collect()
+}
+
+/// The strokes of a freehand, line or arrow exactly as they are drawn. Never empty, and every
+/// stroke has at least two points.
+pub fn paths(index: &Index, e: &Element) -> Vec<Vec<Point>> {
+    if e.kind != "freehand" {
+        return vec![connector(index, e)];
+    }
+    let mut strokes: Vec<Vec<Point>> = e.d.as_deref().map(svg_path).unwrap_or_default();
+    for p in strokes.iter_mut().flatten() {
+        *p = turned(e, [e.x + p[0], e.y + p[1]]);
+    }
+    if strokes.is_empty() {
+        strokes = vec![raw_points(e)];
+    }
+    if e.closed {
+        for stroke in &mut strokes {
+            let first = stroke[0];
+            if stroke.len() >= 3 && stroke[stroke.len() - 1] != first {
+                stroke.push(first);
+            }
+        }
+    }
+    strokes
+}
+
+/// SVG path data as polylines in its own coordinates. Bad data gives nothing.
+pub fn svg_path(d: &str) -> Vec<Vec<Point>> {
+    let Ok(path) = kurbo::BezPath::from_svg(d) else {
+        return Vec::new();
+    };
+    let legal = |p: kurbo::Point| {
+        p.x.is_finite() && p.y.is_finite() && p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0
+    };
+    if path.elements().iter().any(|el| match *el {
+        kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) => !legal(p),
+        kurbo::PathEl::QuadTo(a, b) => !legal(a) || !legal(b),
+        kurbo::PathEl::CurveTo(a, b, c) => !legal(a) || !legal(b) || !legal(c),
+        kurbo::PathEl::ClosePath => false,
+    }) {
+        return Vec::new();
+    }
+    let mut strokes: Vec<Vec<Point>> = Vec::new();
+    let mut total = 0;
+    let point = |p: kurbo::Point| [p.x as f32, p.y as f32];
+    let (mut current, mut start) = (None, None);
+    for &el in path.elements() {
+        if total >= MAX_PATH_POINTS {
+            break;
+        }
+        match el {
+            kurbo::PathEl::MoveTo(p) => {
+                strokes.push(vec![point(p)]);
+                current = Some(p);
+                start = Some(p);
+                total += 1;
+            }
+            kurbo::PathEl::ClosePath => {
+                if let (Some(stroke), Some(first)) = (strokes.last_mut(), start) {
+                    if stroke.last() != Some(&point(first)) {
+                        stroke.push(point(first));
+                        total += 1;
+                    }
+                    current = Some(first);
+                }
+            }
+            _ => {
+                let Some(from) = current else { continue };
+                let end = match el {
+                    kurbo::PathEl::LineTo(p)
+                    | kurbo::PathEl::QuadTo(_, p)
+                    | kurbo::PathEl::CurveTo(_, _, p) => p,
+                    _ => unreachable!(),
+                };
+                // Flatten one bounded curve at a time; the global point cap can then stop work
+                // between segments instead of merely discarding an unbounded stream of points.
+                kurbo::flatten([kurbo::PathEl::MoveTo(from), el], 0.15, |element| {
+                    if let kurbo::PathEl::LineTo(p) = element
+                        && total < MAX_PATH_POINTS
+                        && let Some(stroke) = strokes.last_mut()
+                    {
+                        stroke.push(point(p));
+                        total += 1;
+                    }
+                });
+                current = Some(end);
+            }
+        }
+    }
+    strokes.retain(|s| s.len() >= 2 && s.iter().flatten().all(|n| n.is_finite()));
+    strokes
+}
+
+/// The regions a freehand stroke encloses, if it is closed: marked so, or ending where it began.
+pub fn regions_of(e: &Element, strokes: &[Vec<Point>]) -> Vec<Vec<Point>> {
+    let meet = (e.style.stroke_width * 2.0).max(6.0);
+    strokes
+        .iter()
+        .filter(|s| {
+            e.kind == "freehand"
+                && s.len() >= 3
+                && (e.closed || distance(s[0], s[s.len() - 1]) <= meet)
+        })
+        .cloned()
+        .collect()
+}
+
+/// Version 1 freehand never painted a fill; version 2 honours every explicit fill colour.
+pub fn has_fill(e: &Element, version: u32) -> bool {
+    version >= 2
+        && e.style.fill != "transparent"
+        && e.style.fill_style != crate::scene::FillStyle::None
+}
+
+fn raw_points(e: &Element) -> Vec<Point> {
+    let mut points: Vec<Point> = e.points.iter().map(|p| [e.x + p[0], e.y + p[1]]).collect();
+    if points.len() < 2 {
+        points = vec![[e.x, e.y], [e.x + e.w, e.y + e.h]];
+    }
+    points.into_iter().map(|p| turned(e, p)).collect()
+}
+
+// Connectors
+
+/// The actual drawn polyline after bindings, routing and rounded elbows are resolved.
+pub fn arrow_points(document: &Document, e: &Element) -> Vec<Point> {
+    connector(&Index::new(document), e)
+}
+
+/// Route vertices before an elbow's corners are rounded, for preserving an editable route.
+pub fn connector_vertices(document: &Document, e: &Element) -> Vec<Point> {
+    vertices(&Index::new(document), e)
+}
+
+fn connector(index: &Index, e: &Element) -> Vec<Point> {
+    let points = vertices(index, e);
+    if e.style.route == Route::Elbow {
+        round_corners(&points, e.style.corner_radius)
+    } else {
+        points
+    }
+}
+
+/// One resolved end of a connector.
+struct End {
+    at: Point,
+    /// The way the connector leaves, when its target decides.
+    out: Option<Point>,
+}
+
+fn vertices(index: &Index, e: &Element) -> Vec<Point> {
+    let mut points = raw_points(e);
+    let last = points.len() - 1;
+    let route = e.style.route;
+    let mut outs = [None, None];
+    if let Some(binding) = &e.bindings {
+        let find = |id: &Option<String>| {
+            id.as_deref()
+                .filter(|id| *id != e.id)
+                .and_then(|id| index.get(id))
+        };
+        let targets = [find(&binding.start_id), find(&binding.end_id)];
+        let anchors = [binding.start_anchor, binding.end_anchor];
+        // Where the other end roughly is, before its own edge is known.
+        let rough = |i: usize, points: &[Point]| match targets[i] {
+            Some(t) => anchor_point(t, anchors[i], None).unwrap_or_else(|| centre(t)),
+            None => points[if i == 0 { 0 } else { last }],
+        };
+        let towards = if last >= 2 {
+            [points[1], points[last - 1]]
+        } else {
+            [rough(1, &points), rough(0, &points)]
+        };
+        for i in 0..2 {
+            let Some(target) = targets[i] else { continue };
+            let other = if last >= 2 { None } else { targets[1 - i] };
+            let end = attach(target, anchors[i], towards[i], other, route);
+            points[if i == 0 { 0 } else { last }] = end.at;
+            outs[i] = end.out;
+        }
+    }
+    match route {
+        Route::Straight => points,
+        Route::Elbow if last >= 2 => points,
+        Route::Elbow => elbow(points[0], points[1], outs),
+        Route::Curved if last >= 2 => smooth(&points),
+        Route::Curved => curve(points[0], points[1], outs),
+    }
+}
+
+/// Where an anchor is on its target. `towards` picks the side for line and row anchors.
+fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>) -> Option<Point> {
+    let side = |y: f32| {
+        let right = towards.is_none_or(|t| rotate(t, centre(e), -e.rotation)[0] >= centre(e)[0]);
+        turned(e, [if right { e.x + e.w } else { e.x }, y])
+    };
+    match anchor? {
+        Anchor::At([fx, fy]) => Some(turned(
+            e,
+            [
+                e.x + e.w * fx.clamp(0.0, 1.0),
+                e.y + e.h * fy.clamp(0.0, 1.0),
+            ],
+        )),
+        Anchor::Line(line) => {
+            let layout = code_layout(e)?;
+            let y = layout.top + (line.max(1) as f32 - 0.5) * layout.line_height;
+            Some(side(y.min(e.y + e.h - 2.0)))
+        }
+        Anchor::Row(row) => {
+            let layout = table_layout(e)?;
+            let row = (row as usize).min(layout.rows.len().saturating_sub(2));
+            Some(side((layout.rows[row] + layout.rows[row + 1]) / 2.0))
+        }
+    }
+}
+
+fn attach(
+    target: &Element,
+    anchor: Option<Anchor>,
+    towards: Point,
+    other: Option<&Element>,
+    route: Route,
+) -> End {
+    if let Some(at) = anchor_point(target, anchor, Some(towards)) {
+        let local = rotate(at, centre(target), -target.rotation);
+        let sides = [
+            (local[0] - target.x, [-1.0, 0.0]),
+            (target.x + target.w - local[0], [1.0, 0.0]),
+            (local[1] - target.y, [0.0, -1.0]),
+            (target.y + target.h - local[1], [0.0, 1.0]),
+        ];
+        let out = sides
+            .into_iter()
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, out)| rotate(out, [0.0, 0.0], target.rotation));
+        return End { at, out };
+    }
+    if route == Route::Straight {
+        return End {
+            at: edge(target, towards),
+            out: None,
+        };
+    }
+    // Curved and elbow connectors leave from the middle of the side facing the other end.
+    let c = centre(target);
+    let o = other.map_or([towards[0], towards[1], 0.0, 0.0], |o| [o.x, o.y, o.w, o.h]);
+    let gap = |lo: f32, size: f32, other_lo: f32, other_size: f32| {
+        (other_lo - lo - size).max(lo - other_lo - other_size)
+    };
+    let horizontal = gap(target.x, target.w, o[0], o[2]) >= gap(target.y, target.h, o[1], o[3]);
+    let out = if horizontal {
+        [if o[0] + o[2] / 2.0 >= c[0] { 1.0 } else { -1.0 }, 0.0]
+    } else {
+        [0.0, if o[1] + o[3] / 2.0 >= c[1] { 1.0 } else { -1.0 }]
+    };
+    let at = [
+        c[0] + out[0] * target.w / 2.0,
+        c[1] + out[1] * target.h / 2.0,
+    ];
+    End {
+        at: turned(target, at),
+        out: Some(rotate(out, [0.0, 0.0], target.rotation)),
+    }
+}
+
+/// Where the line from the middle of `e` towards a point crosses its outline.
+pub fn edge(e: &Element, towards: Point) -> Point {
+    let (hw, hh) = ((e.w / 2.0).max(0.01), (e.h / 2.0).max(0.01));
+    let c = centre(e);
+    let local = rotate(towards, c, -e.rotation);
+    let (dx, dy) = (local[0] - c[0], local[1] - c[1]);
+    let (nx, ny) = (dx.abs() / hw, dy.abs() / hh);
+    let scale = match e.kind.as_str() {
+        "ellipse" => nx.hypot(ny),
+        "diamond" => nx + ny,
+        _ => nx.max(ny),
+    }
+    .max(0.001);
+    turned(e, [c[0] + dx / scale, c[1] + dy / scale])
+}
+
+/// The axis direction a free end leaves in.
+fn axis(from: Point, to: Point) -> Point {
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    if dx.abs() >= dy.abs() {
+        [if dx >= 0.0 { 1.0 } else { -1.0 }, 0.0]
+    } else {
+        [0.0, if dy >= 0.0 { 1.0 } else { -1.0 }]
+    }
+}
+
+fn directions(a: Point, b: Point, outs: [Option<Point>; 2]) -> [Point; 2] {
+    [
+        outs[0].unwrap_or_else(|| axis(a, b)),
+        outs[1].unwrap_or_else(|| axis(b, a)),
+    ]
+}
+
+fn elbow(a: Point, b: Point, outs: [Option<Point>; 2]) -> Vec<Point> {
+    let [da, db] = directions(a, b, outs).map(|d| axis([0.0, 0.0], d));
+    // Work with a horizontal departure; swap axes otherwise.
+    let swap = da[0] == 0.0;
+    let s = |p: Point| if swap { [p[1], p[0]] } else { p };
+    let (a, b, da, db) = (s(a), s(b), s(da), s(db));
+    let a1 = [a[0] + da[0] * STUB, a[1]];
+    let b1 = [b[0] + db[0] * STUB, b[1] + db[1] * STUB];
+    let mut points = if db[1] == 0.0 {
+        if da[0] == db[0] {
+            let x = if da[0] > 0.0 {
+                a1[0].max(b1[0])
+            } else {
+                a1[0].min(b1[0])
+            };
+            vec![a, [x, a[1]], [x, b[1]], b]
+        } else if (b[0] - a[0]) * da[0] >= STUB {
+            let x = (a[0] + b[0]) / 2.0;
+            vec![a, [x, a[1]], [x, b[1]], b]
+        } else {
+            let y = (a[1] + b[1]) / 2.0;
+            vec![a, a1, [a1[0], y], [b1[0], y], b1, b]
+        }
+    } else if (b[0] - a[0]) * da[0] >= 0.0 && (a[1] - b[1]) * db[1] >= 0.0 {
+        vec![a, [b[0], a[1]], b]
+    } else {
+        vec![a, a1, [a1[0], b1[1]], b1, b]
+    };
+    points.dedup_by(|p, q| distance(*p, *q) < 0.01);
+    if points.len() < 2 {
+        points = vec![a, b];
+    }
+    // A corner on a straight run is not a corner.
+    let mut i = 1;
+    while i + 1 < points.len() {
+        let (p, q, r) = (points[i - 1], points[i], points[i + 1]);
+        let cross = (q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]);
+        let onward = (q[0] - p[0]) * (r[0] - q[0]) + (q[1] - p[1]) * (r[1] - q[1]);
+        if cross.abs() < 0.01 && onward > 0.0 {
+            points.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    points.into_iter().map(s).collect()
+}
+
+fn round_corners(points: &[Point], radius: f32) -> Vec<Point> {
+    if points.len() < 3 || radius <= 0.0 {
+        return points.to_vec();
+    }
+    let mut out = vec![points[0]];
+    for w in points.windows(3) {
+        let (p, q, r) = (w[0], w[1], w[2]);
+        let (before, after) = (distance(p, q), distance(q, r));
+        let cut = radius.min(before / 2.0).min(after / 2.0);
+        if cut < 0.1 {
+            out.push(q);
+            continue;
+        }
+        let a = [
+            q[0] + (p[0] - q[0]) * cut / before,
+            q[1] + (p[1] - q[1]) * cut / before,
+        ];
+        let b = [
+            q[0] + (r[0] - q[0]) * cut / after,
+            q[1] + (r[1] - q[1]) * cut / after,
+        ];
+        out.extend((0..=8).map(|i| {
+            let t = i as f32 / 8.0;
+            let u = 1.0 - t;
+            [0, 1].map(|k| u * u * a[k] + 2.0 * u * t * q[k] + t * t * b[k])
+        }));
+    }
+    out.push(points[points.len() - 1]);
+    out
+}
+
+fn curve(a: Point, b: Point, outs: [Option<Point>; 2]) -> Vec<Point> {
+    let [da, db] = directions(a, b, outs);
+    let span = distance(a, b);
+    let reach = |d: Point, from: Point, to: Point| {
+        let along = (to[0] - from[0]) * d[0] + (to[1] - from[1]) * d[1];
+        (along * 0.5).max(span * 0.3)
+    };
+    let (ra, rb) = (reach(da, a, b), reach(db, b, a));
+    let c1 = [a[0] + da[0] * ra, a[1] + da[1] * ra];
+    let c2 = [b[0] + db[0] * rb, b[1] + db[1] * rb];
+    let n = ((span / 5.0) as usize).clamp(12, 96);
+    (0..=n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            let u = 1.0 - t;
+            [0, 1].map(|k| {
+                u * u * u * a[k]
+                    + 3.0 * u * u * t * c1[k]
+                    + 3.0 * u * t * t * c2[k]
+                    + t * t * t * b[k]
+            })
+        })
+        .collect()
+}
+
+/// A centripetal Catmull-Rom curve through every point.
+fn smooth(points: &[Point]) -> Vec<Point> {
+    let mut points = points.to_vec();
+    points.dedup_by(|a, b| distance(*a, *b) < 0.01);
+    if points.len() < 3 || points.len() > 2_000 {
+        return points;
+    }
+    let n = points.len();
+    let mirror = |a: Point, b: Point| [2.0 * a[0] - b[0], 2.0 * a[1] - b[1]];
+    let at = |i: isize| -> Point {
+        if i < 0 {
+            mirror(points[0], points[1])
+        } else if i as usize >= n {
+            mirror(points[n - 1], points[n - 2])
+        } else {
+            points[i as usize]
+        }
+    };
+    let mut out = vec![points[0]];
+    for i in 0..n - 1 {
+        let i = i as isize;
+        let (p0, p1, p2, p3) = (at(i - 1), at(i), at(i + 1), at(i + 2));
+        let t1 = distance(p0, p1).sqrt().max(0.01);
+        let t2 = t1 + distance(p1, p2).sqrt().max(0.01);
+        let t3 = t2 + distance(p2, p3).sqrt().max(0.01);
+        let steps = ((distance(p1, p2) / 5.0) as usize).clamp(4, 48);
+        for s in 1..=steps {
+            let t = t1 + (t2 - t1) * s as f32 / steps as f32;
+            let mix = |a: Point, b: Point, ta: f32, tb: f32| {
+                let k = (t - ta) / (tb - ta);
+                [a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k]
+            };
+            let (a1, a2, a3) = (
+                mix(p0, p1, 0.0, t1),
+                mix(p1, p2, t1, t2),
+                mix(p2, p3, t2, t3),
+            );
+            let (b1, b2) = (mix(a1, a2, 0.0, t2), mix(a2, a3, t1, t3));
+            out.push(mix(b1, b2, t1, t2));
+        }
+    }
+    out
+}
+
+/// The point `length` along a path from its start, and the total length.
+pub fn along(path: &[Point], length: f32) -> Point {
+    let mut left = length;
+    for w in path.windows(2) {
+        let d = distance(w[0], w[1]);
+        if d >= left && d > 0.0 {
+            let k = left / d;
+            return [
+                w[0][0] + (w[1][0] - w[0][0]) * k,
+                w[0][1] + (w[1][1] - w[0][1]) * k,
+            ];
+        }
+        left -= d;
+    }
+    path.last().copied().unwrap_or([0.0, 0.0])
+}
+
+pub fn path_length(path: &[Point]) -> f32 {
+    path.windows(2).map(|w| distance(w[0], w[1])).sum()
+}
+
+// Arrowheads
+
+/// An arrowhead in world coordinates, and how much of the line it covers.
+#[derive(Default)]
+pub struct Head {
+    pub strokes: Vec<Vec<Point>>,
+    pub fills: Vec<Vec<Point>>,
+    pub trim: f32,
+}
+
+pub fn heads(e: &Element) -> [Arrowhead; 2] {
+    let arrow = e.kind == "arrow";
+    [
+        e.style.arrow_start.unwrap_or(Arrowhead::None),
+        e.style.arrow_end.unwrap_or(if arrow {
+            Arrowhead::Arrow
+        } else {
+            Arrowhead::None
+        }),
+    ]
+}
+
+/// The head at the end of `path`.
+pub fn head(kind: Arrowhead, path: &[Point], width: f32) -> Head {
+    let length = path_length(path);
+    if path.len() < 2 || length <= 0.0 {
+        return Head::default();
+    }
+    let size = 10.0_f32.max(width * 3.2);
+    let tip = path[path.len() - 1];
+    // The way the last stretch runs, so a tiny final segment does not twist the head.
+    let back = along(path, (length - size.min(length)).max(0.0));
+    let angle = (tip[1] - back[1]).atan2(tip[0] - back[0]);
+    let (sin, cos) = angle.sin_cos();
+    // Local coordinates: x backwards from the tip, y to the side.
+    let at = |x: f32, y: f32| [tip[0] - x * cos - y * sin, tip[1] - x * sin + y * cos];
+    let mut head = Head::default();
+    match kind {
+        Arrowhead::None => {}
+        Arrowhead::Arrow => {
+            let (x, y) = (size * 0.5f32.cos(), size * 0.5f32.sin());
+            head.strokes = vec![vec![at(x, y), tip, at(x, -y)]];
+        }
+        Arrowhead::Triangle => {
+            head.fills = vec![vec![tip, at(size, size * 0.5), at(size, -size * 0.5)]];
+            head.trim = size * 0.8;
+        }
+        Arrowhead::Dot => {
+            let r = size * 0.38;
+            head.fills = vec![ellipse(at(r, 0.0), [r, r], 0.05)];
+            head.trim = r;
+        }
+        Arrowhead::Bar => {
+            head.strokes = vec![vec![at(0.0, size * 0.6), at(0.0, -size * 0.6)]];
+        }
+        Arrowhead::Diamond => {
+            let long = size * 1.3;
+            head.fills = vec![vec![
+                tip,
+                at(long / 2.0, size * 0.42),
+                at(long, 0.0),
+                at(long / 2.0, -size * 0.42),
+            ]];
+            head.trim = long * 0.8;
+        }
+        Arrowhead::One => {
+            head.strokes = vec![vec![
+                at(size * 0.7, size * 0.6),
+                at(size * 0.7, -size * 0.6),
+            ]];
+        }
+        Arrowhead::Many => {
+            head.strokes = vec![
+                vec![
+                    at(0.0, size * 0.6),
+                    at(size * 1.1, 0.0),
+                    at(0.0, -size * 0.6),
+                ],
+                vec![at(size * 1.1, 0.0), tip],
+            ];
+        }
+    }
+    head
+}
+
+// Code cards and tables
+
+pub struct CodeLayout {
+    pub font_size: f32,
+    pub line_height: f32,
+    /// World y of the top of line 1.
+    pub top: f32,
+    /// World x where the code starts.
+    pub left: f32,
+    /// Lines that fit in the card.
+    pub visible: usize,
+}
+
+/// Where the lines of a code card are. The font shrinks to fit when no size is set.
+pub fn code_layout(e: &Element) -> Option<CodeLayout> {
+    let code = e.code.as_ref()?;
+    let lines = code.text.split('\n').count().max(1);
+    let widest = code
+        .text
+        .split('\n')
+        .take(1_000)
+        .map(|l| {
+            l.chars()
+                .map(|c| if c == '\t' { 4 } else { 1 })
+                .sum::<usize>()
+        })
+        .max()
+        .unwrap_or(1)
+        .max(1);
+    let digits = if code.line_numbers {
+        (code.start_line as usize + lines).to_string().len().max(2) + 2
+    } else {
+        0
+    };
+    let room = (e.w - 32.0, e.h - TITLE_BAR - 12.0);
+    let font_size = e.style.font_size.unwrap_or_else(|| {
+        let wide = room.0 / ((widest + digits) as f32 * 0.6);
+        let tall = room.1 / (lines as f32 * 1.6);
+        wide.min(tall).clamp(6.0, 13.0)
+    });
+    let line_height = font_size * 1.6;
+    Some(CodeLayout {
+        font_size,
+        line_height,
+        top: e.y + TITLE_BAR,
+        left: e.x + 16.0 + digits as f32 * font_size * 0.6,
+        visible: (((room.1 + 8.0) / line_height).max(0.0).ceil() as usize).min(MAX_CODE_LINES),
+    })
+}
+
+/// Roughly how wide sans text is, in multiples of its size.
+fn estimated_ems(text: &str) -> f32 {
+    text.chars()
+        .take(400)
+        .map(|c| match c {
+            ' ' | 'i' | 'j' | 'l' | 'I' | '.' | ',' | ':' | ';' | '\'' | '|' | '!' => 0.29,
+            'f' | 't' | 'r' | '/' | '(' | ')' | '[' | ']' | '-' => 0.4,
+            'm' | 'w' | 'M' | 'W' | '@' => 0.92,
+            'A'..='Z' => 0.71,
+            c if c as u32 >= 0x2E80 => 1.0,
+            _ => 0.6,
+        })
+        .sum()
+}
+
+pub struct TableLayout {
+    /// World x of every column edge, left to right.
+    pub columns: Vec<f32>,
+    /// World y of every row edge, top to bottom.
+    pub rows: Vec<f32>,
+    pub font_size: f32,
+}
+
+/// Column and row edges, sized by how much text each holds and fitted to the element.
+pub fn table_layout(e: &Element) -> Option<TableLayout> {
+    let table = e.table.as_ref()?;
+    let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
+    let rows = table.rows.len().max(1);
+    let font_size = e.style.font_size.unwrap_or(13.0);
+    // Text widths are estimated, so the layout needs no fonts: first room for the longest word of
+    // each column, then a share of what is left by how much more each could use.
+    let mut least = vec![0.0_f32; columns];
+    let mut ideal = vec![0.0_f32; columns];
+    for (i, text) in table.rows.iter().flat_map(|row| row.iter().enumerate()) {
+        let widest = |parts: &mut dyn Iterator<Item = &str>| {
+            parts.map(estimated_ems).fold(0.0, f32::max) * font_size
+        };
+        let word = widest(&mut text.split_whitespace()).min(font_size * 10.0);
+        let line = widest(&mut text.lines()).min(font_size * 28.0);
+        least[i] = least[i].max(word + 22.0);
+        ideal[i] = ideal[i].max(line.max(word) + 22.0);
+    }
+    let total = |sizes: &[f32]| sizes.iter().sum::<f32>();
+    let (floor, wish) = (total(&least), total(&ideal));
+    let padded: Vec<f32> = if floor >= e.w || wish <= floor {
+        least.iter().map(|w| w.max(8.0)).collect()
+    } else if wish >= e.w {
+        let k = (e.w - floor) / (wish - floor);
+        least
+            .iter()
+            .zip(&ideal)
+            .map(|(l, i)| l + (i - l) * k)
+            .collect()
+    } else {
+        ideal.iter().map(|w| w.max(24.0)).collect()
+    };
+    let edges = |sizes: &[f32], start: f32, size: f32| {
+        let total: f32 = sizes.iter().sum::<f32>().max(0.001);
+        let mut at = 0.0;
+        let mut out = vec![start];
+        for s in sizes {
+            at += s;
+            out.push(start + size * at / total);
+        }
+        out
+    };
+    let xs = edges(&padded, e.x, e.w);
+    let heights: Vec<f32> = (0..rows)
+        .map(|r| {
+            let lines = table.rows.get(r).map_or(1, |row| {
+                row.iter()
+                    .enumerate()
+                    .map(|(i, cell)| {
+                        let room = ((xs[i + 1] - xs[i] - 22.0) / font_size).max(1.0);
+                        cell.split('\n')
+                            .map(|l| ((estimated_ems(l) * 1.08 / room).ceil() as usize).max(1))
+                            .sum::<usize>()
+                    })
+                    .max()
+                    .unwrap_or(1)
+            });
+            lines.clamp(1, 20) as f32 + 0.9
+        })
+        .collect();
+    Some(TableLayout {
+        rows: edges(&heights, e.y, e.h),
+        columns: xs,
+        font_size,
+    })
+}
+
+// Bounds
+
+fn bounds_of<'a>(points: impl IntoIterator<Item = &'a Point>) -> Option<[f32; 4]> {
+    let mut b = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for p in points {
+        b = [
+            b[0].min(p[0]),
+            b[1].min(p[1]),
+            b[2].max(p[0]),
+            b[3].max(p[1]),
+        ];
+    }
+    (b[0] <= b[2]).then_some(b)
+}
+
+pub fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[2].max(b[2]),
+        a[3].max(b[3]),
+    ]
+}
+
+/// The world rectangle `[left, top, right, bottom]` around an element's own geometry.
+pub fn bounds(index: &Index, e: &Element) -> [f32; 4] {
+    if is_path(e) {
+        bounds_with(e, &paths(index, e))
+    } else {
+        bounds_with(e, &[])
+    }
+}
+
+fn bounds_with(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
+    let found = if is_path(e) {
+        bounds_of(strokes.iter().flatten())
+    } else {
+        let corners = [
+            [e.x, e.y],
+            [e.x + e.w, e.y],
+            [e.x + e.w, e.y + e.h],
+            [e.x, e.y + e.h],
+        ]
+        .map(|p| turned(e, p));
+        bounds_of(&corners)
+    };
+    found.unwrap_or([e.x, e.y, e.x + e.w, e.y + e.h])
+}
+
+/// `bounds` including everything painted outside it: line width, heads, shadows and titles.
+pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
+    let mut b = bounds_with(e, strokes);
+    let width = e.style.stroke_width;
+    let grow = match e.kind.as_str() {
+        "arrow" | "line" => width + 10.0_f32.max(width * 3.2),
+        "freehand" => width / 2.0 + 1.0,
+        "sticky" | "code" | "table" => 14.0,
+        "diamond" => width,
+        "text" => e.style.font_size.unwrap_or(14.0),
+        _ => 1.0,
+    };
+    b = [b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow];
+    if e.kind == "frame" && e.label.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+        // The title is above the frame before the whole card is rotated.
+        let title = [
+            [e.x, e.y - FRAME_TITLE],
+            [e.x + e.w.max(40.0), e.y - FRAME_TITLE],
+            [e.x + e.w.max(40.0), e.y],
+            [e.x, e.y],
+        ]
+        .map(|p| turned(e, p));
+        if let Some(title) = bounds_of(&title) {
+            b = union(b, title);
+        }
+    }
+    if is_connector(e)
+        && e.label.as_deref().is_some_and(|s| !s.trim().is_empty())
+        && let Some(path) = strokes.first()
+    {
+        // Connector labels may extend beyond the line, in particular on a vertical connector.
+        // Eight lines and this width are the renderer's maximum for a connector label.
+        let size = e.style.font_size.unwrap_or(13.0);
+        let middle = along(path, path_length(path) / 2.0);
+        let half_width = 180.0_f32.max(size * 8.0) / 2.0 + 4.0;
+        let half_height = size * 1.3 * 8.0 / 2.0 + 4.0;
+        b = union(
+            b,
+            [
+                middle[0] - half_width,
+                middle[1] - half_height,
+                middle[0] + half_width,
+                middle[1] + half_height,
+            ],
+        );
+    }
+    b
+}
+
+/// The world rectangle `[left, top, right, bottom]` around everything visible.
+pub fn content_bounds(document: &Document, keep: impl Fn(&Element) -> bool) -> Option<[f32; 4]> {
+    let index = Index::new(document);
+    document
+        .elements
+        .iter()
+        .filter(|e| !e.hidden && keep(e))
+        .map(|e| {
+            let strokes = if is_path(e) {
+                paths(&index, e)
+            } else {
+                Vec::new()
+            };
+            painted_bounds(e, &strokes)
+        })
+        .reduce(union)
+}
+
+// Hit-testing
+
+fn segment_distance(p: Point, a: Point, b: Point) -> f32 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let length2 = dx * dx + dy * dy;
+    let t = if length2 < f32::EPSILON {
+        0.0
+    } else {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2).clamp(0.0, 1.0)
+    };
+    distance(p, [a[0] + t * dx, a[1] + t * dy])
+}
+
+/// Nonzero winding, the rule fills are drawn with.
+pub fn inside(p: Point, polygon: &[Point]) -> bool {
+    let mut winding = 0;
+    for (i, a) in polygon.iter().enumerate() {
+        let b = polygon[(i + 1) % polygon.len()];
+        if (a[1] <= p[1]) != (b[1] <= p[1]) {
+            let x = a[0] + (p[1] - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+            if x > p[0] {
+                winding += if b[1] > a[1] { 1 } else { -1 };
+            }
+        }
+    }
+    winding != 0
+}
+
+/// Whether a point is on an element, with `slack` world units of tolerance.
+pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
+    if is_path(e) {
+        let reach = slack.max(e.style.stroke_width / 2.0);
+        let strokes = paths(index, e);
+        let body = strokes
+            .iter()
+            .flat_map(|s| s.windows(2))
+            .any(|w| segment_distance(p, w[0], w[1]) <= reach)
+            || (has_fill(e, index.version) && regions_of(e, &strokes).iter().any(|r| inside(p, r)));
+        if body || !is_connector(e) {
+            return body;
+        }
+        let Some(path) = strokes.first() else {
+            return false;
+        };
+        let mut reversed = path.clone();
+        reversed.reverse();
+        return heads(e)
+            .into_iter()
+            .zip([&reversed, path])
+            .map(|(kind, path)| head(kind, path, e.style.stroke_width))
+            .any(|head| {
+                let on = |line: &Vec<Point>| {
+                    line.windows(2)
+                        .any(|w| segment_distance(p, w[0], w[1]) <= reach)
+                };
+                head.strokes.iter().any(on)
+                    || head.fills.iter().any(|fill| {
+                        inside(p, fill)
+                            || on(fill)
+                            || fill
+                                .first()
+                                .zip(fill.last())
+                                .is_some_and(|(a, b)| segment_distance(p, *a, *b) <= reach)
+                    })
+            });
+    }
+    contains(e, p, 0.0)
+}
+
+/// Whether a point is within `margin` of an area element's real outline.
+fn contains(e: &Element, p: Point, margin: f32) -> bool {
+    let c = centre(e);
+    let local = rotate(p, c, -e.rotation);
+    let (hw, hh) = (
+        (e.w / 2.0 + margin).max(0.01),
+        (e.h / 2.0 + margin).max(0.01),
+    );
+    let (nx, ny) = ((local[0] - c[0]).abs() / hw, (local[1] - c[1]).abs() / hh);
+    match e.kind.as_str() {
+        "ellipse" => nx * nx + ny * ny <= 1.0,
+        "diamond" => nx + ny <= 1.0,
+        _ => nx <= 1.0 && ny <= 1.0,
+    }
+}
+
+/// The topmost visible element under a point.
+pub fn hit(document: &Document, x: f32, y: f32) -> Option<String> {
+    let index = Index::new(document);
+    let slack = 8.0 / document.viewport.zoom;
+    draw_order(document)
+        .into_iter()
+        .rev()
+        .map(|i| &document.elements[i])
+        .find(|e| !e.hidden && touches(&index, e, [x, y], slack))
+        .map(|e| e.id.clone())
+}
+
+/// The topmost element a connector can attach to within `radius` of a point.
+pub fn bindable_near(document: &Document, x: f32, y: f32, radius: f32) -> Option<String> {
+    draw_order(document)
+        .into_iter()
+        .rev()
+        .map(|i| &document.elements[i])
+        .find(|e| {
+            !e.hidden
+                && !is_path(e)
+                && e.kind != "text"
+                && contains(e, [x, y], radius)
+                // Inside a frame the canvas is free; only its border takes connectors.
+                && (e.kind != "frame" || !contains(e, [x, y], -radius))
+        })
+        .map(|e| e.id.clone())
+}
+
+// Text defaults shared by drawing and bounds
+
+pub fn font_size(e: &Element) -> f32 {
+    e.style.font_size.unwrap_or(match e.kind.as_str() {
+        "sticky" => 16.0,
+        _ => 14.0,
+    })
+}
+
+pub fn align(e: &Element) -> Align {
+    e.style.align.unwrap_or(match e.kind.as_str() {
+        "sticky" | "table" | "code" => Align::Left,
+        _ => Align::Center,
+    })
+}
+
+pub fn font(e: &Element) -> Font {
+    e.style.font.unwrap_or_default()
+}
+
+#[cfg(test)]
+#[path = "geometry_tests.rs"]
+mod tests;

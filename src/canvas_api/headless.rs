@@ -79,7 +79,7 @@ fn dir(s: &Service, id: &str) -> Result<PathBuf, String> {
     Ok(canonical)
 }
 fn asset_dir(dir: &Path) -> PathBuf {
-    dir.join("drawing.rune-canvas.assets")
+    crate::assets::folder_for(&dir.join("drawing.rune-canvas.json"))
 }
 fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf), String> {
     let dir = dir(s, id)?;

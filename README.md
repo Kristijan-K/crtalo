@@ -21,7 +21,11 @@ cargo build --locked
 ./target/debug/opendraw --file /absolute/path/to/drawing.rune-canvas.json
 ```
 
-Without a file argument, OpenDraw starts with a blank, unsaved drawing. **Save** (Ctrl+S) creates an editable document in your Pictures/OpenDraw folder, named with the local date and an index, such as `2026-12-03-1.rune-canvas.json`. Once saved, changes autosave to that file. **Save as** chooses a name and location; **New** starts another blank drawing; **Open** loads an existing one; **PNG** separately exports the current 1200×800 canvas view. New and Open ask what to do with an unsaved drawing. To avoid silently replacing unrelated files, Save As and PNG export require a new path. Autosave uses a debounced atomic replacement and pauses if it detects an external conflict. When a saved drawing's close-time save fails, OpenDraw attempts to write a separate recovery copy in `~/.local/share/opendraw/recovery/`.
+Without a file argument, OpenDraw starts with a blank, unsaved drawing. **Save** (Ctrl+S) creates an editable document in your Pictures/OpenDraw folder, named with the local date and an index, such as `2026-12-03-1.rune-canvas.json`. Once saved, changes autosave to that file. **Save as** chooses a name and location; **New** starts another blank drawing; **Open** loads an existing one. **PNG** exports the visible content bounds with padding at 2×, in the window's current light or dark theme, without the dot grid. Large exports are reduced to a maximum of 8,000 pixels per side; an empty drawing cannot be exported. New and Open ask what to do with an unsaved drawing. To avoid silently replacing unrelated files, Save As and PNG export require a new path. Autosave uses a debounced atomic replacement and pauses if it detects an external conflict. When a saved drawing's close-time save fails, OpenDraw attempts to write a separate recovery copy in `~/.local/share/opendraw/recovery/`.
+
+Images belong in a folder beside the drawing: `name.rune-canvas.json` uses `name.assets/`, with files named by their SHA-256 content hash. Move or copy the folder with the JSON file. Untitled drawings keep images in a private session folder; first Save and Save As copy the required images before writing the document. Saving pauses if a referenced image is missing, including for recovery copies. Missing or broken images appear as placeholders in the canvas. The storage accepts PNG, JPEG, WebP and SVG with size and pixel limits.
+
+Version 1 drawings still open; they upgrade to version 2 on the first edit. Explicit colours are preserved in both themes, while `auto` ink follows the paper. New pen strokes record their points and elapsed milliseconds; pressure is not invented when the input device does not supply it.
 
 An untitled drawing is never written to disk automatically. **Save it before closing**: the current Rune close hook cannot prompt or prevent the window from closing, so an unsaved drawing is lost on close. Older recovery documents are not deleted or opened automatically; use Open to access one if needed.
 
@@ -41,11 +45,13 @@ An untitled drawing is never written to disk automatically. **Save it before clo
 | Ctrl/Cmd+`Z` / Ctrl/Cmd+Shift+`Z` | Undo / redo. One AI patch is one undo step. |
 | Ctrl/Cmd+`N` / Ctrl/Cmd+`O` | New / Open. |
 | Ctrl/Cmd+`S` / Ctrl/Cmd+Shift+`S` | Save / Save as. |
+| Shift+`1` / Shift+`2` | Fit all content / fit the selection. |
+| Ctrl/Cmd+`0` | Zoom to 100%, keeping the viewport centre fixed. |
 | Ctrl/Cmd+`K` | Generate from a prompt near the pointer. |
 | Ctrl/Cmd+Enter / Shift+`C` | Beautify the selected elements, or the whole canvas when nothing is selected. |
 | `?` | Show shortcuts. |
 
-Drag a selection to move it; drag its bottom-right handle to resize. Scroll to pan; Ctrl+scroll zooms at the pointer. The canvas follows the system light/dark appearance.
+Drag a selection to move it; drag its bottom-right handle to resize. Scroll to pan; Ctrl+scroll zooms at the pointer, while the zoom buttons use the viewport centre. Paper follows the system light/dark appearance unless the document specifies a paper colour. The document renderer also supports wrapped and aligned text, dashed and rotated shapes, connector routes and heads, sticky notes, frames, tables, syntax-coloured code cards and cropped images; not all of these have editor insertion controls yet.
 
 ### Drawing tablets on Linux
 
@@ -127,14 +133,27 @@ cargo build --locked && python3 tests/headless_service.py  # opt-in: GPU and ffm
   --snap /tmp/opendraw.png --theme light --size 1200x800 --scale 1 --frames 1
 ```
 
-The test suite covers the scene patch boundary, one-step undo, connector detachment, persistence conflicts and recovery, and Rune input routing. The live smoke test creates and archives a disposable synthetic session and may incur model-provider usage.
+For canvas-only headless renders, add `--canvas-only` and optionally:
+
+| Flag | Effect |
+|---|---|
+| `--view X,Y,W,H` | Fit the given world-coordinate rectangle into `--size`. |
+| `--fit [PADDING]` | Fit visible content, optionally adding padding in world units. |
+| `--paper '#rrggbb'` / `--paper none` | Override the paper colour / render a transparent background. |
+| `--plain` | Omit the dot grid. |
+| `--grid-overlay` | Draw a labelled world-coordinate grid over the content. |
+| `--only ID,ID` | Draw only the named elements; `--fit` fits those elements. |
+| `--replay` | Render the existing progressive replay; `--replay-duration` and `--replay-tip` configure it. |
+
+Pass `--theme light` or `--theme dark` explicitly for predictable results. Without the new framing flags, rendering retains the document viewport. `--until` is reserved for the upcoming replay work and is not implemented here.
+
+The test suite covers rendering and shared geometry, assets and save ordering, headless flags, editor zoom and pen recording, the scene patch boundary, one-step undo, persistence conflicts and recovery, and Rune input routing. The live smoke test creates and archives a disposable synthetic session and may incur model-provider usage.
 
 ## Current limitations
 
 - This is an early development build, not a packaged desktop release. Linux is the tested platform.
 - UI primitives are editable labelled shapes rather than a full component library. Sketch roughness is saved in the format but is not yet rendered; there is no Excalidraw import.
-- PNG export captures the current viewport at a fixed size, rather than automatically fitting the drawing.
-- The headless PNG and AI-preview renderer currently use Rune's default appearance, which may differ from the window's current light/dark theme. Replay uses simple geometric outlines and is not handwriting synthesis.
+- AI previews still use a fixed 1200×800 view and Rune's default appearance, which may differ from the window. Replay uses simple geometric outlines and is not handwriting synthesis.
 - Arrow creation currently uses a drag; a click-click connector workflow and space-drag panning remain future work.
 - External-change detection is best effort rather than multi-writer synchronization. Autosave replaces a symlink rather than following it; open the real file directly. If both saving and close-time recovery fail, the current Rune close hook cannot keep the window open; the failure is written to standard error.
 - Local editing, autosave, native pointer interaction, and a live AI generation flow have been exercised; the complete planned acceptance matrix in [DESIGN.md](DESIGN.md) is not yet finished.
