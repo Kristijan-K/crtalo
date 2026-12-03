@@ -28,7 +28,10 @@ pub struct Canvas {
 
 impl Canvas {
     pub fn new(hand: Hand) -> Self {
-        Canvas { hand, ..Canvas::default() }
+        Canvas {
+            hand,
+            ..Canvas::default()
+        }
     }
 
     /// Lettering runs wider than type.
@@ -103,7 +106,12 @@ impl Canvas {
 pub fn bounds(points: &[[f32; 2]]) -> ([f32; 4], Vec<[f32; 2]>) {
     let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
     for p in points {
-        b = [b[0].min(p[0]), b[1].min(p[1]), b[2].max(p[0]), b[3].max(p[1])];
+        b = [
+            b[0].min(p[0]),
+            b[1].min(p[1]),
+            b[2].max(p[0]),
+            b[3].max(p[1]),
+        ];
     }
     if b[0] > b[2] {
         return ([0.0; 4], vec![]);
@@ -121,12 +129,20 @@ fn natural(r: [f32; 4], toward: [f32; 2]) -> [f32; 2] {
     let (hw, hh) = (r[2] / 2.0, r[3] / 2.0);
     let c = center(r);
     let (dx, dy) = (toward[0] - c[0], toward[1] - c[1]);
-    let scale = (dx.abs() / hw.max(0.01)).max(dy.abs() / hh.max(0.01)).max(0.001);
+    let scale = (dx.abs() / hw.max(0.01))
+        .max(dy.abs() / hh.max(0.01))
+        .max(0.001);
     [c[0] + dx / scale, c[1] + dy / scale]
 }
 
 fn fraction(r: [f32; 4], p: [f32; 2]) -> Anchor {
-    let f = |v: f32, start: f32, len: f32| if len > 0.01 { ((v - start) / len).clamp(0.0, 1.0) } else { 0.5 };
+    let f = |v: f32, start: f32, len: f32| {
+        if len > 0.01 {
+            ((v - start) / len).clamp(0.0, 1.0)
+        } else {
+            0.5
+        }
+    };
     let round = |v: f32| (v * 1_000.0).round() / 1_000.0;
     Anchor::At([round(f(p[0], r[0], r[2])), round(f(p[1], r[1], r[3]))])
 }
@@ -146,7 +162,11 @@ pub fn connect<'a>(
     start: Option<Bound>,
     end: Option<Bound>,
 ) -> &'a mut Element {
-    let points = if points.len() < 2 { vec![[0.0, 0.0], [1.0, 1.0]] } else { points.to_vec() };
+    let points = if points.len() < 2 {
+        vec![[0.0, 0.0], [1.0, 1.0]]
+    } else {
+        points.to_vec()
+    };
     let (first, last) = (points[0], points[points.len() - 1]);
     let same = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).abs() < 1.0 && (a[1] - b[1]).abs() < 1.0;
     let plain = points.len() == 2
@@ -180,7 +200,11 @@ pub fn connect<'a>(
         fill: "transparent".into(),
         stroke_width: 1.75,
         corner_radius: 8.0,
-        route: if points.len() > 2 { Route::Elbow } else { Route::Straight },
+        route: if points.len() > 2 {
+            Route::Elbow
+        } else {
+            Route::Straight
+        },
         font_size: Some(text::SMALL),
         ..Style::default()
     };
@@ -205,13 +229,19 @@ fn swatch(node: &Node) -> Swatch {
         Shape::Cylinder => Some(Role::Store),
         Shape::Hexagon => Some(Role::Data),
         Shape::Subroutine => Some(Role::Worker),
-        Shape::LeanLeft | Shape::LeanRight | Shape::Trapezoid | Shape::TrapezoidAlt | Shape::Flag => {
-            Some(Role::Data)
-        }
+        Shape::LeanLeft
+        | Shape::LeanRight
+        | Shape::Trapezoid
+        | Shape::TrapezoidAlt
+        | Shape::Flag => Some(Role::Data),
         Shape::Note => Some(Role::Note),
         _ => None,
     };
-    node.role.or(shape).or_else(|| Role::guess(&node.label)).unwrap_or_default().swatch()
+    node.role
+        .or(shape)
+        .or_else(|| Role::guess(&node.label))
+        .unwrap_or_default()
+        .swatch()
 }
 
 /// Column widths of a table.
@@ -248,7 +278,12 @@ fn node_size(node: &Node, scale: f32, across: bool) -> [f32; 2] {
         Shape::Subroutine => at_least(tw + 56.0, th + 26.0, [100.0, 48.0]),
         Shape::Cylinder => at_least(tw + 40.0, th + 48.0, [100.0, 68.0]),
         Shape::Circle | Shape::DoubleCircle => {
-            let d = (tw * tw + th * th).sqrt() + if node.shape == Shape::Circle { 22.0 } else { 34.0 };
+            let d = (tw * tw + th * th).sqrt()
+                + if node.shape == Shape::Circle {
+                    22.0
+                } else {
+                    34.0
+                };
             at_least(d, d, [56.0, 56.0])
         }
         Shape::Ellipse => at_least(tw * 1.3 + 30.0, th * 1.4 + 22.0, [96.0, 52.0]),
@@ -281,7 +316,9 @@ fn node_size(node: &Node, scale: f32, across: bool) -> [f32; 2] {
 fn outline_of(shape: Shape) -> Outline {
     match shape {
         Shape::Stadium => Outline::Pill,
-        Shape::Circle | Shape::DoubleCircle | Shape::Ellipse | Shape::Start | Shape::End => Outline::Ellipse,
+        Shape::Circle | Shape::DoubleCircle | Shape::Ellipse | Shape::Start | Shape::End => {
+            Outline::Ellipse
+        }
         Shape::Diamond => Outline::Diamond,
         _ => Outline::Box,
     }
@@ -320,7 +357,8 @@ pub fn build(graph: &Graph, hand: Hand) -> Canvas {
             .map(|(e, label)| {
                 let row = |v: usize, row: Option<usize>| {
                     let rows = graph.nodes[v].rows.len();
-                    row.filter(|r| *r < rows && across).map(|r| (r as f32 + 0.5) / rows as f32)
+                    row.filter(|r| *r < rows && across)
+                        .map(|r| (r as f32 + 0.5) / rows as f32)
                 };
                 Link {
                     from: e.from,
@@ -371,7 +409,10 @@ pub fn build(graph: &Graph, hand: Hand) -> Canvas {
             continue;
         }
         let cluster = &graph.clusters[c];
-        let parent = cluster.parent.and_then(|p| cluster_ids[p].as_ref()).map(|p| p.0.clone());
+        let parent = cluster
+            .parent
+            .and_then(|p| cluster_ids[p].as_ref())
+            .map(|p| p.0.clone());
         let e = canvas.add("rect", r);
         e.style = Style {
             stroke: colour::CLUSTER.stroke.into(),
@@ -385,7 +426,12 @@ pub fn build(graph: &Graph, hand: Hand) -> Canvas {
         let id = e.id.clone();
         if !cluster.title.is_empty() {
             let color = cluster.paint.text.clone().unwrap_or_else(|| {
-                cluster.paint.fill.as_deref().map_or("auto", colour::ink_on).to_owned()
+                cluster
+                    .paint
+                    .fill
+                    .as_deref()
+                    .map_or("auto", colour::ink_on)
+                    .to_owned()
             });
             let t = canvas.text([r[0] + 14.0, r[1] + 9.0], &cluster.title, 13.0, &color);
             t.parent = Some(id.clone());
@@ -395,25 +441,30 @@ pub fn build(graph: &Graph, hand: Hand) -> Canvas {
 
     let mut ids = Vec::with_capacity(graph.nodes.len());
     for (node, r) in graph.nodes.iter().zip(&placed.items) {
-        let parent = node.cluster.and_then(|c| cluster_ids.get(c)?.as_ref()).map(|p| p.0.clone());
+        let parent = node
+            .cluster
+            .and_then(|c| cluster_ids.get(c)?.as_ref())
+            .map(|p| p.0.clone());
         ids.push(draw_node(&mut canvas, node, *r, parent));
     }
     for ((edge, label), points) in graph.edges.iter().zip(&labels).zip(&placed.routes) {
         if edge.hidden || points.len() < 2 {
             continue;
         }
-        let end = |v: usize, row: Option<usize>, cluster: Option<usize>| {
-            match cluster.and_then(|c| cluster_ids.get(c)?.as_ref()) {
-                Some((id, r)) => (id.clone(), *r, None),
-                None => (
-                    ids[v].clone(),
-                    placed.items[v],
-                    row.filter(|r| *r < graph.nodes[v].rows.len()),
-                ),
-            }
+        let end = |v: usize, row: Option<usize>, cluster: Option<usize>| match cluster
+            .and_then(|c| cluster_ids.get(c)?.as_ref())
+        {
+            Some((id, r)) => (id.clone(), *r, None),
+            None => (
+                ids[v].clone(),
+                placed.items[v],
+                row.filter(|r| *r < graph.nodes[v].rows.len()),
+            ),
         };
-        let (a, b) =
-            (end(edge.from, edge.from_row, edge.from_cluster), end(edge.to, edge.to_row, edge.to_cluster));
+        let (a, b) = (
+            end(edge.from, edge.from_row, edge.from_cluster),
+            end(edge.to, edge.to_row, edge.to_cluster),
+        );
         draw_edge(&mut canvas, edge, label.as_deref(), points, a, b);
     }
     if let Some(title) = graph.title.as_deref().filter(|t| !t.is_empty()) {
@@ -435,8 +486,16 @@ fn draw_edge(
     let e = connect(
         canvas,
         points,
-        Some(Bound { id: &a.0, rect: a.1, row: a.2 }),
-        Some(Bound { id: &b.0, rect: b.1, row: b.2 }),
+        Some(Bound {
+            id: &a.0,
+            rect: a.1,
+            row: a.2,
+        }),
+        Some(Bound {
+            id: &b.0,
+            rect: b.1,
+            row: b.2,
+        }),
     );
     e.label = label.map(str::to_owned);
     e.style.dash = edge.dash;
@@ -458,7 +517,9 @@ fn draw_edge(
     // Multiplicities sit beside the line, just off the node.
     let ends = [(&edge.from_text, false), (&edge.to_text, true)];
     for (content, last) in ends {
-        let Some(content) = content.as_deref().filter(|t| !t.is_empty()) else { continue };
+        let Some(content) = content.as_deref().filter(|t| !t.is_empty()) else {
+            continue;
+        };
         let (p, q) = if last {
             (points[points.len() - 1], points[points.len() - 2])
         } else {
@@ -470,7 +531,11 @@ fn draw_edge(
             let y = if dy > 0.0 { p[1] + 8.0 } else { p[1] - 26.0 };
             [p[0] + 8.0, y]
         } else {
-            let x = if dx > 0.0 { p[0] + 14.0 } else { p[0] - 14.0 - w };
+            let x = if dx > 0.0 {
+                p[0] + 14.0
+            } else {
+                p[0] - 14.0 - w
+            };
             [x, p[1] - 20.0]
         };
         canvas.text(at, content, text::SMALL, "auto");
@@ -501,7 +566,11 @@ pub fn add_title(canvas: &mut Canvas, title: &str) {
     let b = extent(&canvas.elements);
     let size = 18.0;
     let w = text::width(title, size * canvas.scale()) + 10.0;
-    let x = if b[2] > w { b[0] } else { b[0] + (b[2] - w) / 2.0 };
+    let x = if b[2] > w {
+        b[0]
+    } else {
+        b[0] + (b[2] - w) / 2.0
+    };
     let r = [x, b[1] - 44.0, w, 28.0];
     canvas.text_in(r, title, size, "auto");
 }
@@ -510,9 +579,18 @@ pub fn add_title(canvas: &mut Canvas, title: &str) {
 pub fn extent(elements: &[Element]) -> [f32; 4] {
     let mut b = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
     for e in elements {
-        b = [b[0].min(e.x), b[1].min(e.y), b[2].max(e.x + e.w), b[3].max(e.y + e.h)];
+        b = [
+            b[0].min(e.x),
+            b[1].min(e.y),
+            b[2].max(e.x + e.w),
+            b[3].max(e.y + e.h),
+        ];
     }
-    if b[0] > b[2] { [0.0; 4] } else { [b[0], b[1], b[2] - b[0], b[3] - b[1]] }
+    if b[0] > b[2] {
+        [0.0; 4]
+    } else {
+        [b[0], b[1], b[2] - b[0], b[3] - b[1]]
+    }
 }
 
 /// Draws one node and returns the ID arrows bind to.
@@ -522,7 +600,10 @@ fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<Strin
     let first = canvas.elements.len();
     let neutral = "#6b7280";
     if matches!(node.shape, Shape::Start | Shape::End | Shape::Bar) {
-        paint = Swatch { stroke: "#6b7280", fill: "#6b7280" };
+        paint = Swatch {
+            stroke: "#6b7280",
+            fill: "#6b7280",
+        };
     }
     let label = node.label.as_str();
     let main = match node.shape {
@@ -560,7 +641,10 @@ fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<Strin
             e.style.stroke_width = 1.5;
             e.style.align = Some(Align::Left);
             e.style.font_size = Some(13.0);
-            e.table = Some(TableData { rows: node.rows.clone(), header: true });
+            e.table = Some(TableData {
+                rows: node.rows.clone(),
+                header: true,
+            });
             e.id.clone()
         }
         Shape::Bare => {
@@ -592,7 +676,15 @@ fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<Strin
             e.style.stroke = paint.stroke.into();
             e.style.fill = paint.fill.into();
             let outline = canvas.elements.len() - 1;
-            let e = canvas.shape("rect", r, Swatch { stroke: "transparent", fill: "transparent" }, label);
+            let e = canvas.shape(
+                "rect",
+                r,
+                Swatch {
+                    stroke: "transparent",
+                    fill: "transparent",
+                },
+                label,
+            );
             e.style.text_color = Some(colour::ink_on(paint.fill).into());
             e.style.corner_radius = 0.0;
             e.style.stroke_width = 0.0;
@@ -609,15 +701,20 @@ fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<Strin
             e.parent.clone_from(&parent);
             if e.style.stroke != "transparent" {
                 apply(&mut e.style, &node.paint);
-            } else if let Some(c) =
-                node.paint.text.clone().or(node.paint.fill.as_deref().map(|f| colour::ink_on(f).into()))
+            } else if let Some(c) = node.paint.text.clone().or(node
+                .paint
+                .fill
+                .as_deref()
+                .map(|f| colour::ink_on(f).into()))
             {
                 e.style.text_color = Some(c);
             }
         } else {
             e.parent = Some(main.clone());
             if node.paint.stroke.is_some() && e.style.stroke != "transparent" {
-                e.style.stroke.clone_from(node.paint.stroke.as_ref().unwrap_or(&neutral.to_owned()));
+                e.style
+                    .stroke
+                    .clone_from(node.paint.stroke.as_ref().unwrap_or(&neutral.to_owned()));
             }
         }
     }
@@ -630,14 +727,29 @@ fn polygon(shape: Shape, [x, y, w, h]: [f32; 4]) -> Vec<[f32; 2]> {
     let local: Vec<[f32; 2]> = match shape {
         Shape::Hexagon => {
             let q = (h * 0.45).min(w * 0.22);
-            vec![[q, 0.0], [w - q, 0.0], [w, h / 2.0], [w - q, h], [q, h], [0.0, h / 2.0], [q, 0.0]]
+            vec![
+                [q, 0.0],
+                [w - q, 0.0],
+                [w, h / 2.0],
+                [w - q, h],
+                [q, h],
+                [0.0, h / 2.0],
+                [q, 0.0],
+            ]
         }
         Shape::LeanRight => vec![[lean, 0.0], [w, 0.0], [w - lean, h], [0.0, h], [lean, 0.0]],
         Shape::LeanLeft => vec![[0.0, 0.0], [w - lean, 0.0], [w, h], [lean, h], [0.0, 0.0]],
         Shape::Trapezoid => vec![[lean, 0.0], [w - lean, 0.0], [w, h], [0.0, h], [lean, 0.0]],
         Shape::TrapezoidAlt => vec![[0.0, 0.0], [w, 0.0], [w - lean, h], [lean, h], [0.0, 0.0]],
         Shape::Flag => {
-            vec![[0.0, 0.0], [w, 0.0], [w, h], [0.0, h], [lean, h / 2.0], [0.0, 0.0]]
+            vec![
+                [0.0, 0.0],
+                [w, 0.0],
+                [w, h],
+                [0.0, h],
+                [lean, h / 2.0],
+                [0.0, 0.0],
+            ]
         }
         Shape::Cylinder => {
             let cap = 9.0f32.min(h / 5.0);

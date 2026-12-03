@@ -103,38 +103,101 @@ impl Role {
     /// The role a box most likely has, from the words on it.
     pub fn guess(label: &str) -> Option<Role> {
         let lower = label.to_lowercase();
-        let words: Vec<&str> =
-            lower.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+        let words: Vec<&str> = lower
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
         let has = |list: &[&str]| {
-            words.iter().any(|w| list.contains(w) || list.contains(&w.trim_end_matches('s')))
+            words
+                .iter()
+                .any(|w| list.contains(w) || list.contains(&w.trim_end_matches('s')))
         };
         if has(&[
-            "db", "database", "postgre", "postgresql", "postgres", "mysql", "mariadb", "mongo", "mongodb",
-            "redis", "s3", "bucket", "cache", "storage", "dynamodb", "sqlite", "elasticsearch", "warehouse",
-            "snowflake", "bigquery", "valkey", "memcached", "blob", "minio", "clickhouse", "cassandra",
-            "neo4j", "opensearch", "datastore",
+            "db",
+            "database",
+            "postgre",
+            "postgresql",
+            "postgres",
+            "mysql",
+            "mariadb",
+            "mongo",
+            "mongodb",
+            "redis",
+            "s3",
+            "bucket",
+            "cache",
+            "storage",
+            "dynamodb",
+            "sqlite",
+            "elasticsearch",
+            "warehouse",
+            "snowflake",
+            "bigquery",
+            "valkey",
+            "memcached",
+            "blob",
+            "minio",
+            "clickhouse",
+            "cassandra",
+            "neo4j",
+            "opensearch",
+            "datastore",
         ]) {
             return Some(Role::Store);
         }
         if has(&[
-            "queue", "kafka", "rabbitmq", "sqs", "sns", "topic", "pubsub", "eventbridge", "nats", "broker",
-            "bus", "stream", "kinesis",
+            "queue",
+            "kafka",
+            "rabbitmq",
+            "sqs",
+            "sns",
+            "topic",
+            "pubsub",
+            "eventbridge",
+            "nats",
+            "broker",
+            "bus",
+            "stream",
+            "kinesis",
         ]) {
             return Some(Role::Queue);
         }
-        if has(&["worker", "job", "cron", "scheduler", "lambda", "consumer", "processor", "celery", "sidekiq"]) {
+        if has(&[
+            "worker",
+            "job",
+            "cron",
+            "scheduler",
+            "lambda",
+            "consumer",
+            "processor",
+            "celery",
+            "sidekiq",
+        ]) {
             return Some(Role::Worker);
         }
         if has(&[
-            "client", "browser", "user", "customer", "frontend", "mobile", "web", "spa", "ui", "website",
-            "ios", "android", "admin",
+            "client", "browser", "user", "customer", "frontend", "mobile", "web", "spa", "ui",
+            "website", "ios", "android", "admin",
         ]) {
             return Some(Role::Client);
         }
-        if has(&["api", "service", "server", "gateway", "backend", "proxy", "nginx", "microservice", "lb"]) {
+        if has(&[
+            "api",
+            "service",
+            "server",
+            "gateway",
+            "backend",
+            "proxy",
+            "nginx",
+            "microservice",
+            "lb",
+        ]) {
             return Some(Role::Service);
         }
-        if has(&["error", "fail", "failed", "failure", "reject", "rejected", "abort", "denied", "invalid"]) {
+        if has(&[
+            "error", "fail", "failed", "failure", "reject", "rejected", "abort", "denied",
+            "invalid",
+        ]) {
             return Some(Role::Alert);
         }
         None
@@ -153,7 +216,13 @@ pub struct Paint {
 impl Paint {
     /// Later settings win.
     pub fn merge(&mut self, other: &Paint) {
-        let Paint { stroke, fill, text, width, dash } = other.clone();
+        let Paint {
+            stroke,
+            fill,
+            text,
+            width,
+            dash,
+        } = other.clone();
         self.stroke = stroke.or(self.stroke.take());
         self.fill = fill.or(self.fill.take());
         self.text = text.or(self.text.take());

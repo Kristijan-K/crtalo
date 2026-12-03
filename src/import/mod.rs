@@ -2,13 +2,13 @@
 #![allow(dead_code)]
 
 mod build;
-mod colour;
 mod code;
+mod colour;
 mod compose;
 mod detect;
 mod excalidraw;
-mod language;
 mod graph;
+mod language;
 mod layout;
 mod mermaid;
 mod openapi;
@@ -23,14 +23,25 @@ use crate::scene::{Author, Document, Element, Hand, SourceData};
 use std::collections::HashMap;
 
 #[cfg(test)]
-mod tests;
-#[cfg(test)]
 mod hardening;
+#[cfg(test)]
+mod tests;
 
 /// The interpretation selected for a paste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
-    OpenDraw, Excalidraw, Svg, Mermaid, Sql, Compose, OpenApi, Table, Code, Url, Prose, Text,
+    OpenDraw,
+    Excalidraw,
+    Svg,
+    Mermaid,
+    Sql,
+    Compose,
+    OpenApi,
+    Table,
+    Code,
+    Url,
+    Prose,
+    Text,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -49,7 +60,11 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Self { at: [0.0, 0.0], hand: Hand::Clean, dark: false }
+        Self {
+            at: [0.0, 0.0],
+            hand: Hand::Clean,
+            dark: false,
+        }
     }
 }
 
@@ -66,21 +81,35 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     detect::detect(text, html)
 }
 
-pub fn guess_language(text: &str) -> Option<&'static str> { language::guess(text) }
+pub fn guess_language(text: &str) -> Option<&'static str> {
+    language::guess(text)
+}
 
 /// A bounded prefix ending on a character boundary.
 fn sample(text: &str, max: usize) -> &str {
-    if text.len() <= max { return text; }
+    if text.len() <= max {
+        return text;
+    }
     let mut end = max;
-    while !text.is_char_boundary(end) { end -= 1; }
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
     &text[..end]
 }
 
 /// Import untrusted content, creating fresh IDs and placing it around the requested point.
 pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported, String> {
-    if text.len() > MAX_SOURCE { return Err("Source exceeds the 500 KB import limit".into()); }
-    if text.trim().is_empty() { return Err("Nothing to import".into()); }
-    if options.at.iter().any(|v| !v.is_finite() || v.abs() > 900_000.0) {
+    if text.len() > MAX_SOURCE {
+        return Err("Source exceeds the 500 KB import limit".into());
+    }
+    if text.trim().is_empty() {
+        return Err("Nothing to import".into());
+    }
+    if options
+        .at
+        .iter()
+        .any(|v| !v.is_finite() || v.abs() > 900_000.0)
+    {
         return Err("Invalid import position".into());
     }
     let source = unfence(text).1;
@@ -97,7 +126,9 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
         Format::Text | Format::Prose | Format::Url => {
             let mut canvas = build::Canvas::new(options.hand);
             let clipped = text::clip(source, 8_000);
-            if clipped.len() < source.len() { canvas.warnings.push("Text was truncated".into()); }
+            if clipped.len() < source.len() {
+                canvas.warnings.push("Text was truncated".into());
+            }
             let width = text::comfortable(&clipped, 16.0).clamp(160.0, 500.0);
             let [_, h] = text::block(&clipped, 16.0, width);
             canvas.text_in([0.0, 0.0, width, h + 8.0], &clipped, 16.0, "auto");
@@ -108,21 +139,37 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
 }
 
 fn opendraw(text: &str, hand: Hand) -> Result<build::Canvas, String> {
-    let value: serde_json::Value = serde_json::from_str(text).map_err(|e| format!("Invalid OpenDraw JSON: {e}"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("Invalid OpenDraw JSON: {e}"))?;
     let elements: Vec<Element> = if value.is_array() {
         serde_json::from_value(value).map_err(|e| format!("Invalid OpenDraw elements: {e}"))?
     } else {
-        let doc: Document = serde_json::from_value(value).map_err(|e| format!("Invalid OpenDraw document: {e}"))?;
+        let doc: Document =
+            serde_json::from_value(value).map_err(|e| format!("Invalid OpenDraw document: {e}"))?;
         doc.validate()?;
         doc.elements
     };
-    let doc = Document { elements: elements.clone(), ..Document::default() };
+    let doc = Document {
+        elements: elements.clone(),
+        ..Document::default()
+    };
     doc.validate()?;
-    Ok(build::Canvas { elements, hand, warnings: vec![] })
+    Ok(build::Canvas {
+        elements,
+        hand,
+        warnings: vec![],
+    })
 }
 
-fn finish(canvas: &mut build::Canvas, format: Format, source: &str, options: &Options) -> Result<Imported, String> {
-    if canvas.elements.is_empty() { return Err("Nothing to draw".into()); }
+fn finish(
+    canvas: &mut build::Canvas,
+    format: Format,
+    source: &str,
+    options: &Options,
+) -> Result<Imported, String> {
+    if canvas.elements.is_empty() {
+        return Err("Nothing to draw".into());
+    }
     // Never trust imported IDs or references; preserve internal binding and parent relationships.
     let mut ids = HashMap::new();
     for e in &canvas.elements {
@@ -148,48 +195,128 @@ fn finish(canvas: &mut build::Canvas, format: Format, source: &str, options: &Op
         e.hand = Some(options.hand);
         e.source = None;
     }
-    canvas.elements[0].source = Some(SourceData { format: format_name(format).into(), text: source.into() });
-    let doc = Document { elements: canvas.elements.clone(), ..Document::default() };
-    doc.validate().map_err(|e| format!("Imported content is invalid: {e}"))?;
-    Ok(Imported { elements: std::mem::take(&mut canvas.elements), warnings: std::mem::take(&mut canvas.warnings) })
+    canvas.elements[0].source = Some(SourceData {
+        format: format_name(format).into(),
+        text: source.into(),
+    });
+    let doc = Document {
+        elements: canvas.elements.clone(),
+        ..Document::default()
+    };
+    doc.validate()
+        .map_err(|e| format!("Imported content is invalid: {e}"))?;
+    Ok(Imported {
+        elements: std::mem::take(&mut canvas.elements),
+        warnings: std::mem::take(&mut canvas.warnings),
+    })
 }
 
 fn format_name(format: Format) -> &'static str {
     match format {
-        Format::OpenDraw => "opendraw", Format::Excalidraw => "excalidraw", Format::Svg => "svg",
-        Format::Mermaid => "mermaid", Format::Sql => "sql", Format::Compose => "compose",
-        Format::OpenApi => "openapi", Format::Table => "table", Format::Code => "code",
-        Format::Url => "url", Format::Prose => "prose", Format::Text => "text",
+        Format::OpenDraw => "opendraw",
+        Format::Excalidraw => "excalidraw",
+        Format::Svg => "svg",
+        Format::Mermaid => "mermaid",
+        Format::Sql => "sql",
+        Format::Compose => "compose",
+        Format::OpenApi => "openapi",
+        Format::Table => "table",
+        Format::Code => "code",
+        Format::Url => "url",
+        Format::Prose => "prose",
+        Format::Text => "text",
     }
 }
 
 /// Return an optional fence label and its contents, preserving inner whitespace.
 fn unfence(text: &str) -> (Option<&str>, &str) {
     let t = text.trim();
-    let Some(rest) = t.strip_prefix("```") else { return (None, text); };
-    let Some((header, body)) = rest.split_once('\n') else { return (None, text); };
-    let Some(end) = body.rfind("```") else { return (None, text); };
-    if !body[end + 3..].trim().is_empty() { return (None, text); }
+    let Some(rest) = t.strip_prefix("```") else {
+        return (None, text);
+    };
+    let Some((header, body)) = rest.split_once('\n') else {
+        return (None, text);
+    };
+    let Some(end) = body.rfind("```") else {
+        return (None, text);
+    };
+    if !body[end + 3..].trim().is_empty() {
+        return (None, text);
+    }
     (Some(header.trim()), &body[..end])
 }
 
-pub fn to_mermaid(elements: &[Element]) -> String { to_mermaid::convert(elements) }
+pub fn to_mermaid(elements: &[Element]) -> String {
+    to_mermaid::convert(elements)
+}
 
 #[cfg(test)]
 mod api_tests {
     use super::*;
     #[test]
+    fn opendraw_roundtrip_remaps_bindings_and_other_formats_validate() {
+        let options = Options::default();
+        let initial = import(Format::Mermaid, "flowchart LR\nA-->B", &options).unwrap();
+        let doc = Document {
+            elements: initial.elements,
+            ..Document::default()
+        };
+        let json = serde_json::to_string(&doc).unwrap();
+        let copied = import(Format::OpenDraw, &json, &options).unwrap();
+        assert_ne!(doc.elements[0].id, copied.elements[0].id);
+        let arrow = copied.elements.iter().find(|e| e.kind == "arrow").unwrap();
+        let b = arrow.bindings.as_ref().unwrap();
+        assert!(
+            copied
+                .elements
+                .iter()
+                .any(|e| Some(&e.id) == b.start_id.as_ref())
+        );
+        assert!(
+            copied
+                .elements
+                .iter()
+                .any(|e| Some(&e.id) == b.end_id.as_ref())
+        );
+        for (f, input) in [
+            (Format::Text, "hello"),
+            (Format::Url, "https://example.com"),
+            (Format::Prose, "A description of the system."),
+            (Format::Code, "fn main() {}"),
+        ] {
+            let item = import(f, input, &options).unwrap();
+            Document {
+                elements: item.elements,
+                ..Document::default()
+            }
+            .validate()
+            .unwrap();
+        }
+    }
+
+    #[test]
     fn mermaid_gets_fresh_group_and_valid_centered_elements() {
-        let options = Options { at: [100.0, 200.0], hand: Hand::Sketch, dark: false };
+        let options = Options {
+            at: [100.0, 200.0],
+            hand: Hand::Sketch,
+            dark: false,
+        };
         let source = "```mermaid\nflowchart LR\nA-->B\n```";
         let a = import(Format::Mermaid, source, &options).unwrap();
         let b = import(Format::Mermaid, source, &options).unwrap();
         assert_ne!(a.elements[0].id, b.elements[0].id);
-        assert!(a.elements.iter().all(|e| e.group == a.elements[0].group && e.author == Some(Author::Import) && e.hand == Some(Hand::Sketch)));
+        assert!(a.elements.iter().all(|e| e.group == a.elements[0].group
+            && e.author == Some(Author::Import)
+            && e.hand == Some(Hand::Sketch)));
         assert_eq!(a.elements[0].source.as_ref().unwrap().text, source);
         let bounds = build::extent(&a.elements);
         assert!((bounds[0] + bounds[2] / 2.0 - 100.0).abs() < 0.01);
         assert!((bounds[1] + bounds[3] / 2.0 - 200.0).abs() < 0.01);
-        Document { elements: a.elements, ..Document::default() }.validate().unwrap();
+        Document {
+            elements: a.elements,
+            ..Document::default()
+        }
+        .validate()
+        .unwrap();
     }
 }

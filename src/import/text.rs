@@ -56,7 +56,11 @@ pub fn wrap(text: &str, size: f32, max: f32) -> Vec<String> {
         for word in line.split_whitespace() {
             let mut word = word;
             let mut w = width(word, size);
-            let space = if current.is_empty() { 0.0 } else { width(" ", size) };
+            let space = if current.is_empty() {
+                0.0
+            } else {
+                width(" ", size)
+            };
             if used + space + w > max && !current.is_empty() {
                 out.push(std::mem::take(&mut current));
                 used = 0.0;
@@ -146,12 +150,34 @@ pub fn plain(text: &str) -> String {
             && let Some(end) = rest.find('>')
         {
             let tag = rest[1..end].trim_matches('/').trim_end();
-            let name: String = tag.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+            let name: String = tag
+                .chars()
+                .take_while(|c| c.is_ascii_alphanumeric())
+                .collect();
             let name = name.to_ascii_lowercase();
             let known = matches!(
                 name.as_str(),
-                "br" | "b" | "i" | "u" | "em" | "strong" | "span" | "div" | "p" | "code" | "small"
-                    | "sub" | "sup" | "font" | "center" | "a" | "s" | "img" | "hr" | "big" | "li" | "ul"
+                "br" | "b"
+                    | "i"
+                    | "u"
+                    | "em"
+                    | "strong"
+                    | "span"
+                    | "div"
+                    | "p"
+                    | "code"
+                    | "small"
+                    | "sub"
+                    | "sup"
+                    | "font"
+                    | "center"
+                    | "a"
+                    | "s"
+                    | "img"
+                    | "hr"
+                    | "big"
+                    | "li"
+                    | "ul"
             );
             if known {
                 let breaks = matches!(name.as_str(), "br" | "hr")

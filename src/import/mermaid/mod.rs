@@ -130,7 +130,12 @@ pub fn open(text: &str) -> Option<Source> {
         None => (first, ""),
     };
     let kind = kind_of(word.trim_end_matches(':'))?;
-    Some(Source { kind, title, header: header.to_owned(), body: body.collect() })
+    Some(Source {
+        kind,
+        title,
+        header: header.to_owned(),
+        body: body.collect(),
+    })
 }
 
 fn clean_open(line: &str) -> bool {
@@ -172,14 +177,22 @@ pub fn looks_like(text: &str) -> Option<Kind> {
                 || body().any(|l| l.contains("->") || l.starts_with("participant"))
         }
         Kind::State | Kind::Class | Kind::Er => {
-            header.is_empty() || header == "{" || header.starts_with("direction") || header.contains("--")
+            header.is_empty()
+                || header == "{"
+                || header.starts_with("direction")
+                || header.contains("--")
         }
         Kind::Other("pie chart") => {
-            let rest_ok = header.is_empty() || header.starts_with("title") || header.starts_with("showData");
+            let rest_ok =
+                header.is_empty() || header.starts_with("title") || header.starts_with("showData");
             rest_ok && body().any(|l| l.contains(':') && l.ends_with(|c: char| c.is_ascii_digit()))
         }
         Kind::Other(_) => {
-            let camel = text.trim_start().chars().take(24).any(|c| c == '-' || c.is_ascii_uppercase());
+            let camel = text
+                .trim_start()
+                .chars()
+                .take(24)
+                .any(|c| c == '-' || c.is_ascii_uppercase());
             source.body.len() >= 2 && (header.is_empty() || camel && header.len() < 60)
         }
     };
@@ -193,27 +206,47 @@ pub fn import(text: &str, hand: Hand) -> Result<Canvas, String> {
     match source.kind {
         Kind::Flowchart => {
             let graph = flowchart::parse(&source);
-            if graph.nodes.is_empty() { Err(empty()) } else { Ok(build::build(&graph, hand)) }
+            if graph.nodes.is_empty() {
+                Err(empty())
+            } else {
+                Ok(build::build(&graph, hand))
+            }
         }
         Kind::State => {
             let graph = state::parse(&source);
-            if graph.nodes.is_empty() { Err(empty()) } else { Ok(build::build(&graph, hand)) }
+            if graph.nodes.is_empty() {
+                Err(empty())
+            } else {
+                Ok(build::build(&graph, hand))
+            }
         }
         Kind::Class => {
             let graph = class::parse(&source);
-            if graph.nodes.is_empty() { Err(empty()) } else { Ok(build::build(&graph, hand)) }
+            if graph.nodes.is_empty() {
+                Err(empty())
+            } else {
+                Ok(build::build(&graph, hand))
+            }
         }
         Kind::Er => {
             let graph = er::parse(&source);
-            if graph.nodes.is_empty() { Err(empty()) } else { Ok(build::build(&graph, hand)) }
+            if graph.nodes.is_empty() {
+                Err(empty())
+            } else {
+                Ok(build::build(&graph, hand))
+            }
         }
         Kind::Sequence => {
             let sequence = sequence::parse(&source);
-            if sequence.people.is_empty() { Err(empty()) } else { Ok(sequence::draw(&sequence, hand)) }
+            if sequence.people.is_empty() {
+                Err(empty())
+            } else {
+                Ok(sequence::draw(&sequence, hand))
+            }
         }
-        Kind::Other(name) => {
-            Err(format!("A Mermaid {name} cannot become shapes. Paste it as a picture or as code."))
-        }
+        Kind::Other(name) => Err(format!(
+            "A Mermaid {name} cannot become shapes. Paste it as a picture or as code."
+        )),
     }
 }
 
@@ -229,7 +262,9 @@ pub fn statements(line: &str) -> Vec<&str> {
             ';' if !quoted && depth <= 0 => {
                 let entity = line[start..i].rfind(['#', '&']).is_some_and(|h| {
                     let name = &line[start + h + 1..i];
-                    !name.is_empty() && name.len() < 8 && name.bytes().all(|b| b.is_ascii_alphanumeric())
+                    !name.is_empty()
+                        && name.len() < 8
+                        && name.bytes().all(|b| b.is_ascii_alphanumeric())
                 });
                 if !entity {
                     out.push(line[start..i].trim());
@@ -286,7 +321,8 @@ impl<'a> Cursor<'a> {
         let start = self.i;
         let word = |c: char| c.is_alphanumeric() || c == '_';
         while let Some(c) = self.peek() {
-            let joins = matches!(c, '-' | '.' | '/') && self.i > start && self.second().is_some_and(word);
+            let joins =
+                matches!(c, '-' | '.' | '/') && self.i > start && self.second().is_some_and(word);
             if word(c) || joins {
                 self.bump();
             } else {
@@ -322,18 +358,40 @@ pub fn commas(s: &str) -> Vec<&str> {
 pub fn paint(props: &str) -> Paint {
     let mut out = Paint::default();
     for part in commas(props).into_iter().flat_map(|p| p.split(';')) {
-        let Some((key, value)) = part.split_once(':') else { continue };
-        let value = value.trim().trim_end_matches(';').trim_end_matches("!important").trim();
+        let Some((key, value)) = part.split_once(':') else {
+            continue;
+        };
+        let value = value
+            .trim()
+            .trim_end_matches(';')
+            .trim_end_matches("!important")
+            .trim();
         match key.trim() {
-            "fill" | "background" | "background-color" => out.fill = colour::css(value).or(out.fill),
+            "fill" | "background" | "background-color" => {
+                out.fill = colour::css(value).or(out.fill)
+            }
             "stroke" | "border-color" => out.stroke = colour::css(value).or(out.stroke),
-            "color" => out.text = colour::css(value).filter(|c| c != "transparent").or(out.text),
+            "color" => {
+                out.text = colour::css(value)
+                    .filter(|c| c != "transparent")
+                    .or(out.text)
+            }
             "stroke-width" | "border-width" => {
-                let number: String = value.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
-                out.width = number.parse::<f32>().ok().map(|w| w.clamp(0.0, 12.0)).or(out.width);
+                let number: String = value
+                    .chars()
+                    .take_while(|c| c.is_ascii_digit() || *c == '.')
+                    .collect();
+                out.width = number
+                    .parse::<f32>()
+                    .ok()
+                    .map(|w| w.clamp(0.0, 12.0))
+                    .or(out.width);
             }
             "stroke-dasharray" => {
-                let first = value.split([' ', ',']).find_map(|v| v.parse::<f32>().ok()).unwrap_or(5.0);
+                let first = value
+                    .split([' ', ','])
+                    .find_map(|v| v.parse::<f32>().ok())
+                    .unwrap_or(5.0);
                 out.dash = Some(if value == "0" || value == "none" {
                     Dash::Solid
                 } else if first <= 3.0 {
@@ -359,29 +417,56 @@ pub struct Sheet {
 impl Sheet {
     /// `classDef a,b fill:#fff`
     pub fn define(&mut self, rest: &str) {
-        let Some((names, props)) = rest.trim().split_once(char::is_whitespace) else { return };
+        let Some((names, props)) = rest.trim().split_once(char::is_whitespace) else {
+            return;
+        };
         let style = paint(props);
-        for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()).take(50) {
+        for name in names
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .take(50)
+        {
             if self.classes.len() < 500 {
-                self.classes.entry(name.to_owned()).or_default().merge(&style);
+                self.classes
+                    .entry(name.to_owned())
+                    .or_default()
+                    .merge(&style);
             }
         }
     }
     /// `class a,b name`
     pub fn assign(&mut self, rest: &str) {
-        let Some((ids, class)) = rest.trim().rsplit_once(char::is_whitespace) else { return };
-        for id in ids.split(',').map(str::trim).filter(|n| !n.is_empty()).take(500) {
+        let Some((ids, class)) = rest.trim().rsplit_once(char::is_whitespace) else {
+            return;
+        };
+        for id in ids
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .take(500)
+        {
             self.add(id, class.trim().trim_end_matches(';'));
         }
     }
     pub fn add(&mut self, id: &str, class: &str) {
-        self.uses.entry(id.to_owned()).or_default().push(class.to_owned());
+        self.uses
+            .entry(id.to_owned())
+            .or_default()
+            .push(class.to_owned());
     }
     /// `style a,b fill:#fff`
     pub fn style(&mut self, rest: &str) {
-        let Some((ids, props)) = rest.trim().split_once(char::is_whitespace) else { return };
+        let Some((ids, props)) = rest.trim().split_once(char::is_whitespace) else {
+            return;
+        };
         let style = paint(props);
-        for id in ids.split(',').map(str::trim).filter(|n| !n.is_empty()).take(500) {
+        for id in ids
+            .split(',')
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .take(500)
+        {
             self.direct.entry(id.to_owned()).or_default().merge(&style);
         }
     }
@@ -413,14 +498,17 @@ impl Quiet {
             self.block = !line.contains('}');
             return true;
         }
-        let word = line.split(|c: char| c.is_whitespace() || c == ':' || c == '{').next().unwrap_or("");
+        let word = line
+            .split(|c: char| c.is_whitespace() || c == ':' || c == '{')
+            .next()
+            .unwrap_or("");
         match word {
             "accTitle" | "accDescr" => {
                 self.block = line.contains('{') && !line.contains('}');
                 true
             }
-            "click" | "callback" | "link" | "links" | "href" | "cssClass" | "hide" | "properties"
-            | "details" => true,
+            "click" | "callback" | "link" | "links" | "href" | "cssClass" | "hide"
+            | "properties" | "details" => true,
             _ => false,
         }
     }
@@ -472,7 +560,10 @@ mod tests {
     #[test]
     fn semicolons_split_but_entities_do_not() {
         assert_eq!(statements("A-->B; B-->C;"), ["A-->B", "B-->C"]);
-        assert_eq!(statements("A[#quot;x#quot;] --> B"), ["A[#quot;x#quot;] --> B"]);
+        assert_eq!(
+            statements("A[#quot;x#quot;] --> B"),
+            ["A[#quot;x#quot;] --> B"]
+        );
         assert_eq!(statements("A[\"a; b\"] --> B"), ["A[\"a; b\"] --> B"]);
     }
 

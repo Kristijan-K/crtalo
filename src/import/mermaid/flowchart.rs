@@ -22,11 +22,22 @@ struct Parser {
 }
 
 pub fn parse(source: &Source) -> Graph {
-    let (word, rest) = source.header.split_once([' ', ';', '\t']).unwrap_or((&source.header, ""));
+    let (word, rest) = source
+        .header
+        .split_once([' ', ';', '\t'])
+        .unwrap_or((&source.header, ""));
     let direction = Direction::parse(word.trim_end_matches(';'));
-    let rest = if direction.is_some() { rest } else { source.header.as_str() };
+    let rest = if direction.is_some() {
+        rest
+    } else {
+        source.header.as_str()
+    };
     let mut p = Parser {
-        g: Graph { title: source.title.clone(), direction: direction.unwrap_or_default(), ..Graph::default() },
+        g: Graph {
+            title: source.title.clone(),
+            direction: direction.unwrap_or_default(),
+            ..Graph::default()
+        },
         ids: HashMap::new(),
         explicit: HashSet::new(),
         cluster_ids: vec![],
@@ -69,7 +80,8 @@ impl Parser {
         }
         if self.skipped > 0 {
             let s = if self.skipped == 1 { "" } else { "s" };
-            self.g.warn(format!("{} line{s} could not be read", self.skipped));
+            self.g
+                .warn(format!("{} line{s} could not be read", self.skipped));
         }
         self.clusters_as_ends();
         self.g
@@ -79,7 +91,9 @@ impl Parser {
     fn clusters_as_ends(&mut self) {
         let mut members: HashMap<usize, (usize, usize, usize)> = HashMap::new();
         for c in 0..self.g.clusters.len() {
-            let Some(id) = &self.cluster_ids[c] else { continue };
+            let Some(id) = &self.cluster_ids[c] else {
+                continue;
+            };
             let Some(&v) = self.ids.get(id) else { continue };
             if self.explicit.contains(&v) {
                 continue;
@@ -101,7 +115,12 @@ impl Parser {
         if members.is_empty() {
             return;
         }
-        let Graph { nodes, edges, clusters, .. } = &mut self.g;
+        let Graph {
+            nodes,
+            edges,
+            clusters,
+            ..
+        } = &mut self.g;
         let within = |v: usize, c: usize| {
             let mut at = match members.get(&v) {
                 Some(m) => Some(m.2),
@@ -149,14 +168,19 @@ impl Parser {
     }
 
     fn statement(&mut self, s: &str) -> Option<()> {
-        let word = s.split(|c: char| c.is_whitespace() || c == ':').next().unwrap_or("");
+        let word = s
+            .split(|c: char| c.is_whitespace() || c == ':')
+            .next()
+            .unwrap_or("");
         let rest = s[word.len()..].trim();
         match word {
             "subgraph" => self.subgraph(rest),
             "end" if rest.is_empty() => {
                 self.stack.pop();
             }
-            "title" if !rest.is_empty() && !rest.starts_with(['-', '=', '[', '(', '{', '<', '&']) => {
+            "title"
+                if !rest.is_empty() && !rest.starts_with(['-', '=', '[', '(', '{', '<', '&']) =>
+            {
                 self.g.title = Some(plain(unquote(rest)));
             }
             "direction" if Direction::parse(rest).is_some() => {
@@ -174,7 +198,10 @@ impl Parser {
                 let (targets, props) = rest.split_once(char::is_whitespace)?;
                 let props = props.trim();
                 let props = match props.strip_prefix("interpolate") {
-                    Some(p) => p.trim_start().split_once(char::is_whitespace).map_or("", |p| p.1),
+                    Some(p) => p
+                        .trim_start()
+                        .split_once(char::is_whitespace)
+                        .map_or("", |p| p.1),
                     None => props,
                 };
                 let style = paint(props);
@@ -195,10 +222,15 @@ impl Parser {
         let (id, title) = match rest.find('[') {
             Some(i) if rest.ends_with(']') => {
                 let id = unquote(&rest[..i]);
-                (Some(id).filter(|i| !i.is_empty()), plain(unquote(&rest[i + 1..rest.len() - 1])))
+                (
+                    Some(id).filter(|i| !i.is_empty()),
+                    plain(unquote(&rest[i + 1..rest.len() - 1])),
+                )
             }
             _ => {
-                let bare = !rest.starts_with('"') && !rest.contains(char::is_whitespace) && !rest.is_empty();
+                let bare = !rest.starts_with('"')
+                    && !rest.contains(char::is_whitespace)
+                    && !rest.is_empty();
                 (bare.then_some(rest), plain(unquote(rest)))
             }
         };
@@ -207,7 +239,11 @@ impl Parser {
             self.stack.push(parent);
             return;
         }
-        let c = self.g.cluster(Cluster { title, parent, ..Cluster::default() });
+        let c = self.g.cluster(Cluster {
+            title,
+            parent,
+            ..Cluster::default()
+        });
         if c.is_some() {
             self.cluster_ids.push(id.map(str::to_owned));
         }
@@ -234,15 +270,21 @@ impl Parser {
             c.space();
             groups.push(group(&mut c)?);
         }
-        let groups: Vec<Vec<usize>> =
-            groups.into_iter().map(|g| g.into_iter().filter_map(|n| self.node(n)).collect()).collect();
+        let groups: Vec<Vec<usize>> = groups
+            .into_iter()
+            .map(|g| g.into_iter().filter_map(|n| self.node(n)).collect())
+            .collect();
         for (link, pair) in links.into_iter().zip(groups.windows(2)) {
             if let Some(id) = &link.id {
                 self.edge_ids.insert(id.clone());
             }
             for &from in &pair[0] {
                 for &to in &pair[1] {
-                    self.g.edge(Edge { from, to, ..link.edge.clone() });
+                    self.g.edge(Edge {
+                        from,
+                        to,
+                        ..link.edge.clone()
+                    });
                 }
             }
         }
@@ -257,7 +299,11 @@ impl Parser {
         let v = match self.ids.get(n.id) {
             Some(&v) => v,
             None => {
-                let v = self.g.node(Node { label: n.id.to_owned(), cluster, ..Node::default() })?;
+                let v = self.g.node(Node {
+                    label: n.id.to_owned(),
+                    cluster,
+                    ..Node::default()
+                })?;
                 self.ids.insert(n.id.to_owned(), v);
                 v
             }
@@ -373,7 +419,9 @@ fn shape(c: &mut Cursor) -> Option<(Option<String>, Shape)> {
             }
         }
     }
-    let &(open, close, shape) = SHAPES.iter().find(|(open, ..)| c.rest().starts_with(open))?;
+    let &(open, close, shape) = SHAPES
+        .iter()
+        .find(|(open, ..)| c.rest().starts_with(open))?;
     let body = &c.rest()[open.len()..];
     let Some(end) = find_close(body, open, close) else {
         // An opener without its closer: the rest is the label.
@@ -392,7 +440,9 @@ fn at_shape(c: &mut Cursor) -> Option<(Option<String>, Shape)> {
     let end = find_close(body, "{", "}")?;
     let (mut label, mut shape) = (None, Shape::Rect);
     for part in commas(&body[..end]) {
-        let Some((key, value)) = part.split_once(':') else { continue };
+        let Some((key, value)) = part.split_once(':') else {
+            continue;
+        };
         let value = unquote(value);
         match key.trim() {
             "shape" => shape = named(&value.to_ascii_lowercase()),
@@ -408,10 +458,21 @@ fn named(name: &str) -> Shape {
     match name {
         "rounded" | "event" => Shape::Round,
         "stadium" | "pill" | "terminal" => Shape::Stadium,
-        "subproc" | "fr-rect" | "subprocess" | "subroutine" | "framed-rectangle" | "procs" | "st-rect"
-        | "processes" | "stacked-rectangle" => Shape::Subroutine,
-        "cyl" | "cylinder" | "database" | "db" | "lin-cyl" | "disk" | "das" | "h-cyl"
-        | "lined-cylinder" | "horizontal-cylinder" | "datastore" | "bow-rect" | "stored-data" => Shape::Cylinder,
+        "subproc" | "fr-rect" | "subprocess" | "subroutine" | "framed-rectangle" | "procs"
+        | "st-rect" | "processes" | "stacked-rectangle" => Shape::Subroutine,
+        "cyl"
+        | "cylinder"
+        | "database"
+        | "db"
+        | "lin-cyl"
+        | "disk"
+        | "das"
+        | "h-cyl"
+        | "lined-cylinder"
+        | "horizontal-cylinder"
+        | "datastore"
+        | "bow-rect"
+        | "stored-data" => Shape::Cylinder,
         "circle" | "circ" | "sm-circ" | "small-circle" => Shape::Circle,
         "dbl-circ" | "double-circle" => Shape::DoubleCircle,
         "start" => Shape::Start,
@@ -433,7 +494,10 @@ fn named(name: &str) -> Shape {
 
 fn run<'a>(c: &mut Cursor<'a>) -> &'a str {
     let start = c.i;
-    while c.peek().is_some_and(|ch| matches!(ch, '-' | '=' | '.' | '~')) {
+    while c
+        .peek()
+        .is_some_and(|ch| matches!(ch, '-' | '=' | '.' | '~'))
+    {
         c.bump();
     }
     &c.s[start..c.i]
@@ -447,7 +511,11 @@ fn end_head(c: &mut Cursor) -> Option<Arrowhead> {
         }
         Some(ch @ ('o' | 'x')) if c.second().is_none_or(|n| n.is_whitespace() || n == '|') => {
             c.bump();
-            Some(if ch == 'o' { Arrowhead::Dot } else { Arrowhead::Bar })
+            Some(if ch == 'o' {
+                Arrowhead::Dot
+            } else {
+                Arrowhead::Bar
+            })
         }
         _ => None,
     }
@@ -528,7 +596,16 @@ fn link(c: &mut Cursor) -> Option<Link> {
     } else {
         c.i = save;
     }
-    let edge = Edge { label, start, end, dash, thick, hidden, span: span.clamp(1, 8), ..Edge::default() };
+    let edge = Edge {
+        label,
+        start,
+        end,
+        dash,
+        thick,
+        hidden,
+        span: span.clamp(1, 8),
+        ..Edge::default()
+    };
     Some(Link { id, edge })
 }
 
@@ -541,10 +618,16 @@ mod tests {
         parse(&open(text).unwrap())
     }
     fn at<'a>(g: &'a Graph, label: &str) -> &'a Node {
-        g.nodes.iter().find(|n| n.label == label).unwrap_or_else(|| panic!("no node {label}"))
+        g.nodes
+            .iter()
+            .find(|n| n.label == label)
+            .unwrap_or_else(|| panic!("no node {label}"))
     }
     fn pairs(g: &Graph) -> Vec<(String, String)> {
-        g.edges.iter().map(|e| (g.nodes[e.from].label.clone(), g.nodes[e.to].label.clone())).collect()
+        g.edges
+            .iter()
+            .map(|e| (g.nodes[e.from].label.clone(), g.nodes[e.to].label.clone()))
+            .collect()
     }
 
     #[test]
@@ -583,7 +666,10 @@ mod tests {
             g.edges[0].clone()
         };
         let e = one("-->|yes please|");
-        assert_eq!((e.label.as_deref(), e.end), (Some("yes please"), Some(Arrowhead::Arrow)));
+        assert_eq!(
+            (e.label.as_deref(), e.end),
+            (Some("yes please"), Some(Arrowhead::Arrow))
+        );
         let e = one("-- text here -->");
         assert_eq!(e.label.as_deref(), Some("text here"));
         let e = one("--no-->");
@@ -595,13 +681,19 @@ mod tests {
         assert_eq!(one("---").end, None);
         assert_eq!(one("-.->").dash, Dash::Dashed);
         let e = one("<-->");
-        assert_eq!((e.start, e.end), (Some(Arrowhead::Arrow), Some(Arrowhead::Arrow)));
+        assert_eq!(
+            (e.start, e.end),
+            (Some(Arrowhead::Arrow), Some(Arrowhead::Arrow))
+        );
         assert_eq!(one("--o").end, Some(Arrowhead::Dot));
         assert_eq!(one("--x").end, Some(Arrowhead::Bar));
         assert!(one("~~~").hidden);
         assert_eq!(one("---->").span, 3);
         assert_eq!(one("e1@-->").end, Some(Arrowhead::Arrow));
-        assert_eq!(one("-->|\"quoted | pipe\"|").label.as_deref(), Some("quoted | pipe"));
+        assert_eq!(
+            one("-->|\"quoted | pipe\"|").label.as_deref(),
+            Some("quoted | pipe")
+        );
     }
 
     #[test]
@@ -629,7 +721,9 @@ mod tests {
 
     #[test]
     fn labels_lose_quotes_and_breaks() {
-        let g = read("graph TD\nA[\"Say #quot;hi#quot;<br/>there\"] --> B[Load (fast) data]\nC[/api/v1]");
+        let g = read(
+            "graph TD\nA[\"Say #quot;hi#quot;<br/>there\"] --> B[Load (fast) data]\nC[/api/v1]",
+        );
         assert_eq!(g.nodes[0].label, "Say \"hi\"\nthere");
         assert_eq!(g.nodes[1].label, "Load (fast) data");
         assert_eq!(g.nodes[2].label, "/api/v1");

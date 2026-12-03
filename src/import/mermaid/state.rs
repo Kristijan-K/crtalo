@@ -21,7 +21,10 @@ struct Parser {
 
 pub fn parse(source: &Source) -> Graph {
     let mut p = Parser {
-        g: Graph { title: source.title.clone(), ..Graph::default() },
+        g: Graph {
+            title: source.title.clone(),
+            ..Graph::default()
+        },
         ids: HashMap::new(),
         composites: HashMap::new(),
         stack: vec![],
@@ -96,7 +99,11 @@ impl Parser {
         }
         let c = match self.composites.get(id) {
             Some(&c) => Some(c),
-            None => self.g.cluster(Cluster { title: plain(&label), parent, ..Cluster::default() }),
+            None => self.g.cluster(Cluster {
+                title: plain(&label),
+                parent,
+                ..Cluster::default()
+            }),
         };
         if let Some(c) = c {
             self.composites.insert(id.to_owned(), c);
@@ -115,7 +122,10 @@ impl Parser {
             self.divide();
             return;
         }
-        let word = s.split(|c: char| c.is_whitespace() || c == ':').next().unwrap_or("");
+        let word = s
+            .split(|c: char| c.is_whitespace() || c == ':')
+            .next()
+            .unwrap_or("");
         let rest = s[word.len()..].trim();
         match word {
             "title" => self.g.title = Some(plain(unquote(rest.trim_start_matches(':')))),
@@ -133,7 +143,10 @@ impl Parser {
             "scale" | "skinparam" => {}
             "state" => {
                 let (head, kind) = match rest.find("<<").or_else(|| rest.find("[[")) {
-                    Some(at) => (rest[..at].trim(), rest[at + 2..].trim_end_matches(['>', ']']).trim()),
+                    Some(at) => (
+                        rest[..at].trim(),
+                        rest[at + 2..].trim_end_matches(['>', ']']).trim(),
+                    ),
                     None => (rest, ""),
                 };
                 let (label, id) = alias(head);
@@ -160,11 +173,16 @@ impl Parser {
 
     /// Concurrent regions become clusters of their own.
     fn divide(&mut self) {
-        let Some(&(Some(top), region)) = self.stack.last() else { return };
+        let Some(&(Some(top), region)) = self.stack.last() else {
+            return;
+        };
         if region {
             let parent = self.g.clusters[top].parent;
             self.stack.pop();
-            if let Some(c) = self.g.cluster(Cluster { parent, ..Cluster::default() }) {
+            if let Some(c) = self.g.cluster(Cluster {
+                parent,
+                ..Cluster::default()
+            }) {
                 self.stack.push((Some(c), true));
             } else {
                 self.stack.push((Some(top), true));
@@ -172,7 +190,12 @@ impl Parser {
             return;
         }
         // What came before the first divider is the first region.
-        let Some(first) = self.g.cluster(Cluster { parent: Some(top), ..Cluster::default() }) else { return };
+        let Some(first) = self.g.cluster(Cluster {
+            parent: Some(top),
+            ..Cluster::default()
+        }) else {
+            return;
+        };
         for node in &mut self.g.nodes {
             if node.cluster == Some(top) {
                 node.cluster = Some(first);
@@ -188,7 +211,10 @@ impl Parser {
                 self.points.insert((Some(first), is_end), v);
             }
         }
-        if let Some(c) = self.g.cluster(Cluster { parent: Some(top), ..Cluster::default() }) {
+        if let Some(c) = self.g.cluster(Cluster {
+            parent: Some(top),
+            ..Cluster::default()
+        }) {
             self.stack.push((Some(c), true));
         }
     }
@@ -211,7 +237,11 @@ impl Parser {
             let text = plain(unquote(text.trim_start_matches(':')));
             if !text.is_empty() {
                 let node = &mut self.g.nodes[v];
-                node.label = if node.label == id { text } else { format!("{}\n{text}", node.label) };
+                node.label = if node.label == id {
+                    text
+                } else {
+                    format!("{}\n{text}", node.label)
+                };
             }
             return Some(());
         };
@@ -245,7 +275,11 @@ impl Parser {
                 return Some(v);
             }
             let shape = if target { Shape::End } else { Shape::Start };
-            let v = self.g.node(Node { shape, cluster: scope, ..Node::default() })?;
+            let v = self.g.node(Node {
+                shape,
+                cluster: scope,
+                ..Node::default()
+            })?;
             self.points.insert((scope, target), v);
             return Some(v);
         }
@@ -282,12 +316,19 @@ impl Parser {
 
     fn begin_note(&mut self, rest: &str) {
         let lower = rest.to_ascii_lowercase();
-        let target = ["left of ", "right of ", "over "].iter().find_map(|p| lower.strip_prefix(p).map(|_| &rest[p.len()..]));
+        let target = ["left of ", "right of ", "over "]
+            .iter()
+            .find_map(|p| lower.strip_prefix(p).map(|_| &rest[p.len()..]));
         let Some(target) = target else {
             // `note "text" as N1`
             if let Some((text, _)) = rest.rsplit_once(" as ") {
                 let label = plain(unquote(text));
-                self.g.node(Node { label, shape: Shape::Note, cluster: self.scope(), ..Node::default() });
+                self.g.node(Node {
+                    label,
+                    shape: Shape::Note,
+                    cluster: self.scope(),
+                    ..Node::default()
+                });
             }
             return;
         };
@@ -299,10 +340,23 @@ impl Parser {
 
     fn add_note(&mut self, target: &str, text: &str) {
         let label = plain(text);
-        let Some(to) = self.state(target).filter(|_| !label.is_empty()) else { return };
+        let Some(to) = self.state(target).filter(|_| !label.is_empty()) else {
+            return;
+        };
         let cluster = self.g.nodes[to].cluster;
-        if let Some(from) = self.g.node(Node { label, shape: Shape::Note, cluster, ..Node::default() }) {
-            self.g.edge(Edge { from, to, dash: Dash::Dotted, span: 1, ..Edge::default() });
+        if let Some(from) = self.g.node(Node {
+            label,
+            shape: Shape::Note,
+            cluster,
+            ..Node::default()
+        }) {
+            self.g.edge(Edge {
+                from,
+                to,
+                dash: Dash::Dotted,
+                span: 1,
+                ..Edge::default()
+            });
         }
     }
 
@@ -321,8 +375,12 @@ impl Parser {
                 .filter(|&m| m != v && self.g.chain(self.g.nodes[m].cluster).contains(&c))
                 .filter(|&m| self.g.nodes[m].shape != Shape::Note)
                 .collect();
-            let start = inside.iter().find(|&&m| self.g.nodes[m].shape == Shape::Start);
-            let end = inside.iter().find(|&&m| self.g.nodes[m].shape == Shape::End);
+            let start = inside
+                .iter()
+                .find(|&&m| self.g.nodes[m].shape == Shape::Start);
+            let end = inside
+                .iter()
+                .find(|&&m| self.g.nodes[m].shape == Shape::End);
             if let (Some(first), Some(last)) = (start.or(inside.first()), end.or(inside.last())) {
                 stand_ins.push((v, c, *first, *last));
             }
@@ -333,7 +391,9 @@ impl Parser {
             let mut v = v;
             let mut border = None;
             for _ in 0..=stand_ins.len() {
-                let Some(s) = stand_ins.iter().find(|s| s.0 == v) else { break };
+                let Some(s) = stand_ins.iter().find(|s| s.0 == v) else {
+                    break;
+                };
                 border = border.or(Some(s.1));
                 v = if entry { s.2 } else { s.3 };
             }
@@ -377,7 +437,8 @@ impl Parser {
         });
         if self.skipped > 0 {
             let s = if self.skipped == 1 { "" } else { "s" };
-            self.g.warn(format!("{} line{s} could not be read", self.skipped));
+            self.g
+                .warn(format!("{} line{s} could not be read", self.skipped));
         }
         self.g
     }
@@ -412,7 +473,9 @@ mod tests {
 
     #[test]
     fn states_transitions_and_points() {
-        let g = read("stateDiagram-v2\n[*] --> Still\nStill --> [*]\nStill --> Moving : go now\nMoving --> Still\nMoving --> Crash\nCrash --> [*]");
+        let g = read(
+            "stateDiagram-v2\n[*] --> Still\nStill --> [*]\nStill --> Moving : go now\nMoving --> Still\nMoving --> Crash\nCrash --> [*]",
+        );
         assert_eq!(g.nodes.len(), 5);
         assert_eq!(g.nodes.iter().filter(|n| n.shape == Shape::End).count(), 1);
         assert_eq!(g.edges[2].label.as_deref(), Some("go now"));
@@ -420,7 +483,9 @@ mod tests {
 
     #[test]
     fn composites_become_clusters_and_meet_their_border() {
-        let g = read("stateDiagram-v2\n[*] --> First\nstate First {\n [*] --> second\n second --> [*]\n}\nFirst --> Done");
+        let g = read(
+            "stateDiagram-v2\n[*] --> First\nstate First {\n [*] --> second\n second --> [*]\n}\nFirst --> Done",
+        );
         assert_eq!(g.clusters.len(), 1);
         assert!(g.nodes.iter().all(|n| n.label != "First"));
         assert_eq!(g.edges[0].to_cluster, Some(0));
@@ -430,9 +495,14 @@ mod tests {
 
     #[test]
     fn choices_forks_notes_descriptions_and_regions() {
-        let g = read("stateDiagram-v2\nstate if_state <<choice>>\nstate fork1 <<fork>>\nstate \"Long name\" as s2\ns3 : About three\nif_state --> s2: yes\nif_state --> s3: no\nnote right of s2 : short\nnote left of s3\n several\n lines\nend note\nstate Par {\n a --> b\n --\n c --> d\n}");
+        let g = read(
+            "stateDiagram-v2\nstate if_state <<choice>>\nstate fork1 <<fork>>\nstate \"Long name\" as s2\ns3 : About three\nif_state --> s2: yes\nif_state --> s3: no\nnote right of s2 : short\nnote left of s3\n several\n lines\nend note\nstate Par {\n a --> b\n --\n c --> d\n}",
+        );
         let shape = |s: Shape| g.nodes.iter().filter(|n| n.shape == s).count();
-        assert_eq!((shape(Shape::Diamond), shape(Shape::Bar), shape(Shape::Note)), (1, 1, 2));
+        assert_eq!(
+            (shape(Shape::Diamond), shape(Shape::Bar), shape(Shape::Note)),
+            (1, 1, 2)
+        );
         assert!(g.nodes.iter().any(|n| n.label == "Long name"));
         assert!(g.nodes.iter().any(|n| n.label == "About three"));
         assert!(g.nodes.iter().any(|n| n.label == "several\nlines"));

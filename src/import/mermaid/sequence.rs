@@ -33,12 +33,21 @@ pub struct Message {
 pub enum Event {
     Message(Message),
     /// Over a span of participants, or beside one.
-    Note { first: usize, last: usize, side: i8, text: String },
+    Note {
+        first: usize,
+        last: usize,
+        side: i8,
+        text: String,
+    },
     Activate(usize),
     Deactivate(usize),
     Create(usize),
     Destroy(usize),
-    Open { kind: String, text: String, fill: Option<String> },
+    Open {
+        kind: String,
+        text: String,
+        fill: Option<String>,
+    },
     Else(String),
     End,
 }
@@ -78,7 +87,10 @@ struct Parser {
 
 pub fn parse(source: &Source) -> Sequence {
     let mut p = Parser {
-        s: Sequence { title: source.title.clone(), ..Sequence::default() },
+        s: Sequence {
+            title: source.title.clone(),
+            ..Sequence::default()
+        },
         ids: HashMap::new(),
         depth: 0,
         group: None,
@@ -100,11 +112,13 @@ pub fn parse(source: &Source) -> Sequence {
         p.s.events.push(Event::End);
     }
     if p.full {
-        p.s.warnings.push(format!("Only the first {MAX_EVENTS} steps were drawn"));
+        p.s.warnings
+            .push(format!("Only the first {MAX_EVENTS} steps were drawn"));
     }
     if p.skipped > 0 {
         let s = if p.skipped == 1 { "" } else { "s" };
-        p.s.warnings.push(format!("{} line{s} could not be read", p.skipped));
+        p.s.warnings
+            .push(format!("{} line{s} could not be read", p.skipped));
     }
     p.s
 }
@@ -124,7 +138,9 @@ impl Parser {
     }
 
     fn line(&mut self, line: &str) -> Option<()> {
-        let (word, rest) = line.split_once(char::is_whitespace).map_or((line, ""), |(w, r)| (w, r.trim()));
+        let (word, rest) = line
+            .split_once(char::is_whitespace)
+            .map_or((line, ""), |(w, r)| (w, r.trim()));
         match word.trim_end_matches(':') {
             "participant" | "actor" => {
                 self.declare(rest, word == "actor")?;
@@ -139,7 +155,9 @@ impl Parser {
                 self.event(Event::Destroy(v));
             }
             "title" => {
-                self.s.title = Some(plain(unquote(line["title".len()..].trim_start_matches(':'))));
+                self.s.title = Some(plain(unquote(
+                    line["title".len()..].trim_start_matches(':'),
+                )));
             }
             "autonumber" => {
                 let mut numbers = rest.split_whitespace().filter_map(|n| n.parse().ok());
@@ -160,14 +178,22 @@ impl Parser {
                     return None;
                 }
                 let kind = if word == "par_over" { "par" } else { word };
-                self.event(Event::Open { kind: kind.into(), text: plain(rest), fill: None });
+                self.event(Event::Open {
+                    kind: kind.into(),
+                    text: plain(rest),
+                    fill: None,
+                });
             }
             "rect" => {
                 if self.depth >= MAX_DEPTH {
                     return None;
                 }
                 let fill = colour::css(rest).unwrap_or_else(|| colour::CLUSTER.fill.into());
-                self.event(Event::Open { kind: String::new(), text: String::new(), fill: Some(fill) });
+                self.event(Event::Open {
+                    kind: String::new(),
+                    text: String::new(),
+                    fill: Some(fill),
+                });
             }
             "else" | "and" | "option" => self.event(Event::Else(plain(rest))),
             "box" => {
@@ -231,7 +257,11 @@ impl Parser {
             }
             return None;
         }
-        self.s.people.push(Person { label: plain(id), actor: false, group: self.group });
+        self.s.people.push(Person {
+            label: plain(id),
+            actor: false,
+            group: self.group,
+        });
         self.ids.insert(id.to_owned(), self.s.people.len() - 1);
         Some(self.s.people.len() - 1)
     }
@@ -248,10 +278,18 @@ impl Parser {
         } else {
             return None;
         };
-        let people: Vec<usize> =
-            names.split(',').map(str::trim).map(|n| self.person(n)).collect::<Option<_>>()?;
+        let people: Vec<usize> = names
+            .split(',')
+            .map(str::trim)
+            .map(|n| self.person(n))
+            .collect::<Option<_>>()?;
         let (first, last) = (*people.iter().min()?, *people.iter().max()?);
-        self.event(Event::Note { first, last, side, text: plain(text) });
+        self.event(Event::Note {
+            first,
+            last,
+            side,
+            text: plain(text),
+        });
         Some(())
     }
 
@@ -260,7 +298,12 @@ impl Parser {
         // The earliest arrow, and the longest that starts there.
         let (at, arrow) = (0..head.len())
             .filter(|i| head.is_char_boundary(*i))
-            .find_map(|i| ARROWS.iter().find(|a| head[i..].starts_with(a.0)).map(|a| (i, a)))?;
+            .find_map(|i| {
+                ARROWS
+                    .iter()
+                    .find(|a| head[i..].starts_with(a.0))
+                    .map(|a| (i, a))
+            })?;
         let from = head[..at].trim();
         let mut to = head[at + arrow.0.len()..].trim();
         let (mut activate, mut deactivate) = (false, false);
@@ -278,11 +321,24 @@ impl Parser {
         let to = self.person(to)?;
         let mut text = plain(text);
         if let Some((n, step)) = &mut self.number {
-            text = if text.is_empty() { format!("{n}") } else { format!("{n}. {text}") };
+            text = if text.is_empty() {
+                format!("{n}")
+            } else {
+                format!("{n}. {text}")
+            };
             *n = n.saturating_add(*step);
         }
         let (_, dashed, head, both) = *arrow;
-        self.event(Event::Message(Message { from, to, text, dashed, head, both, activate, deactivate }));
+        self.event(Event::Message(Message {
+            from,
+            to,
+            text,
+            dashed,
+            head,
+            both,
+            activate,
+            deactivate,
+        }));
         Some(())
     }
 }
@@ -348,7 +404,9 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
     let head_h = heads.iter().map(|h| h[1]).fold(44.0, f32::max);
 
     // Columns: every label and note must fit between the lifelines it spans.
-    let mut gaps: Vec<f32> = (1..n).map(|i| (heads[i - 1][0] + heads[i][0]) / 2.0 + 44.0).collect();
+    let mut gaps: Vec<f32> = (1..n)
+        .map(|i| (heads[i - 1][0] + heads[i][0]) / 2.0 + 44.0)
+        .collect();
     let mut ends = [0.0f32; 2];
     let mut need = |a: usize, b: usize, room: f32| {
         let span = b - a;
@@ -368,14 +426,20 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
                 need(a, b, label_size(&label(m))[0] + 46.0);
             }
             Event::Message(m) => {
-                let room = loop_reach(label_size(&label(m))[0]) + label_size(&label(m))[0] / 2.0 + 16.0;
+                let room =
+                    loop_reach(label_size(&label(m))[0]) + label_size(&label(m))[0] / 2.0 + 16.0;
                 if m.from + 1 < n {
                     need(m.from, m.from + 1, room + 14.0);
                 } else {
                     ends[1] = ends[1].max(room);
                 }
             }
-            Event::Note { first, last, side, text } => {
+            Event::Note {
+                first,
+                last,
+                side,
+                text,
+            } => {
                 let w = note_size(text, 220.0)[0];
                 match side {
                     -1 if *first > 0 => need(first - 1, *first, w + 34.0),
@@ -439,7 +503,13 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
     };
     let begin = |bars: &mut Vec<Bar>, open: &mut Vec<Vec<usize>>, v: usize, top: f32| {
         open[v].push(bars.len());
-        bars.push(Bar { person: v, depth: open[v].len() - 1, top, bottom: None, id: build::fresh() });
+        bars.push(Bar {
+            person: v,
+            depth: open[v].len() - 1,
+            top,
+            bottom: None,
+            id: build::fresh(),
+        });
     };
     for e in &s.events {
         match e {
@@ -452,7 +522,12 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
                     y += (heads[m.to][1] / 2.0 - 14.0).max(0.0);
                     born[m.to] = Some(y + heads[m.to][1] / 2.0);
                 }
-                let mut wire = Wire { message: m.clone(), y, bars: [None, None], creates };
+                let mut wire = Wire {
+                    message: m.clone(),
+                    y,
+                    bars: [None, None],
+                    creates,
+                };
                 wire.bars[0] = open_bars[m.from].last().copied();
                 if m.activate {
                     begin(&mut bars, &mut open_bars, m.to, y);
@@ -467,7 +542,13 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
                 } else {
                     [24.0, 24.0]
                 };
-                touch(&mut frames, &open_frames, m.from.min(m.to), m.from.max(m.to), reach);
+                touch(
+                    &mut frames,
+                    &open_frames,
+                    m.from.min(m.to),
+                    m.from.max(m.to),
+                    reach,
+                );
                 wires.push(wire);
                 if m.from == m.to {
                     y += 28.0;
@@ -486,11 +567,29 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
                         }
                     }
                 }
-                y += 40.0 + (size[1] / 2.0 - 8.0).max(0.0) + if creates { heads[m.to][1] / 2.0 - 8.0 } else { 0.0 };
+                y += 40.0
+                    + (size[1] / 2.0 - 8.0).max(0.0)
+                    + if creates {
+                        heads[m.to][1] / 2.0 - 8.0
+                    } else {
+                        0.0
+                    };
             }
-            Event::Note { first, last, side, text } => {
+            Event::Note {
+                first,
+                last,
+                side,
+                text,
+            } => {
                 let span = x[*last] - x[*first];
-                let [w, h] = note_size(text, if *side == 0 { (span + 40.0).max(220.0) } else { 220.0 });
+                let [w, h] = note_size(
+                    text,
+                    if *side == 0 {
+                        (span + 40.0).max(220.0)
+                    } else {
+                        220.0
+                    },
+                );
                 let left = match side {
                     -1 => x[*first] - w - 16.0,
                     1 => x[*last] + 16.0,
@@ -499,11 +598,21 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
                         (x[*first] + x[*last] - w) / 2.0
                     }
                 };
-                let w = if *side == 0 && first != last { w.max(span + 56.0) } else { w };
+                let w = if *side == 0 && first != last {
+                    w.max(span + 56.0)
+                } else {
+                    w
+                };
                 y -= 14.0;
                 notes.push(([left, y, w, h], text.clone()));
                 let reach = [x[*first] - left + 8.0, left + w - x[*last] + 8.0];
-                touch(&mut frames, &open_frames, *first, *last, [reach[0].max(24.0), reach[1].max(24.0)]);
+                touch(
+                    &mut frames,
+                    &open_frames,
+                    *first,
+                    *last,
+                    [reach[0].max(24.0), reach[1].max(24.0)],
+                );
                 y += h + 30.0;
             }
             Event::Activate(v) => {
@@ -573,7 +682,12 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
         let Some((lo, hi)) = g else { continue };
         let head = if title.is_empty() { 14.0 } else { 34.0 };
         let fill = fill.clone().unwrap_or_else(|| colour::CLUSTER.fill.into());
-        let e = canvas.shape("rect", [lo - 14.0, -head, hi - lo + 28.0, bottom + head + 12.0], colour::CLUSTER, "");
+        let e = canvas.shape(
+            "rect",
+            [lo - 14.0, -head, hi - lo + 28.0, bottom + head + 12.0],
+            colour::CLUSTER,
+            "",
+        );
         e.style.stroke_width = 1.0;
         e.style.fill = colour::fade(&fill, if fill.len() == 7 { 0.35 } else { 1.0 });
         let id = e.id.clone();
@@ -583,13 +697,24 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
         }
     }
     let extent = |f: &Frame, frames: &[Frame]| {
-        let (first, last) = if f.first == usize::MAX { (0, n - 1) } else { (f.first, f.last) };
+        let (first, last) = if f.first == usize::MAX {
+            (0, n - 1)
+        } else {
+            (f.first, f.last)
+        };
         // A frame holds the frames inside it.
-        let inner = frames.iter().filter(|g| g.top > f.top && g.bottom < f.bottom).map(|g| g.depth).max();
+        let inner = frames
+            .iter()
+            .filter(|g| g.top > f.top && g.bottom < f.bottom)
+            .map(|g| g.depth)
+            .max();
         let pad = inner.map_or(0.0, |d| 12.0 * (d - f.depth) as f32);
         let mut lo = x[first] - f.reach[0].max(24.0) - pad - 12.0;
         let mut hi = x[last] + f.reach[1].max(24.0) + pad + 12.0;
-        for g in frames.iter().filter(|g| g.top > f.top && g.bottom < f.bottom && g.first != usize::MAX) {
+        for g in frames
+            .iter()
+            .filter(|g| g.top > f.top && g.bottom < f.bottom && g.first != usize::MAX)
+        {
             lo = lo.min(x[g.first] - g.reach[0] - 12.0 * (1 + g.depth - f.depth) as f32);
             hi = hi.max(x[g.last] + g.reach[1] + 12.0 * (1 + g.depth - f.depth) as f32);
         }
@@ -599,25 +724,45 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
     for f in frames.iter().filter(|f| f.kind.is_empty()) {
         let (lo, hi) = extent(f, &frames);
         let e = canvas.add("rect", [lo, f.top, hi - lo, f.bottom - f.top]);
-        e.style.fill = f.fill.clone().map_or_else(String::new, |c| colour::fade(&c, if c.len() == 7 { 0.45 } else { 1.0 }));
+        e.style.fill = f.fill.clone().map_or_else(String::new, |c| {
+            colour::fade(&c, if c.len() == 7 { 0.45 } else { 1.0 })
+        });
         e.style.stroke = "transparent".into();
         e.style.stroke_width = 0.0;
         e.style.corner_radius = 8.0;
     }
     for f in frames.iter().filter(|f| !f.kind.is_empty()) {
         let (lo, hi) = extent(f, &frames);
-        let e = canvas.shape("rect", [lo, f.top, hi - lo, f.bottom - f.top], colour::CLUSTER, "");
+        let e = canvas.shape(
+            "rect",
+            [lo, f.top, hi - lo, f.bottom - f.top],
+            colour::CLUSTER,
+            "",
+        );
         e.style.stroke_width = 1.25;
         e.style.corner_radius = 8.0;
         let id = e.id.clone();
         let w = text::width(&f.kind, 12.0 * scale) + 20.0;
-        let tab = canvas.shape("rect", [lo, f.top, w, 22.0], Swatch { stroke: colour::CLUSTER.stroke, fill: colour::GREY.fill }, &f.kind);
+        let tab = canvas.shape(
+            "rect",
+            [lo, f.top, w, 22.0],
+            Swatch {
+                stroke: colour::CLUSTER.stroke,
+                fill: colour::GREY.fill,
+            },
+            &f.kind,
+        );
         tab.style.stroke_width = 1.25;
         tab.style.corner_radius = 6.0;
         tab.style.font_size = Some(text::SMALL);
         tab.parent = Some(id.clone());
         if !f.text.is_empty() {
-            let t = canvas.text([lo + w + 10.0, f.top + 3.0], &format!("[{}]", f.text), text::SMALL, "auto");
+            let t = canvas.text(
+                [lo + w + 10.0, f.top + 3.0],
+                &format!("[{}]", f.text),
+                text::SMALL,
+                "auto",
+            );
             t.parent = Some(id.clone());
         }
         for (y, t) in &f.parts {
@@ -627,7 +772,12 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
             line.style.dash = Dash::Dashed;
             line.parent = Some(id.clone());
             if !t.is_empty() {
-                let t = canvas.text([lo + 14.0, *y - 6.0], &format!("[{t}]"), text::SMALL, "auto");
+                let t = canvas.text(
+                    [lo + 14.0, *y - 6.0],
+                    &format!("[{t}]"),
+                    text::SMALL,
+                    "auto",
+                );
                 t.parent = Some(id.clone());
             }
         }
@@ -640,7 +790,11 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
         let [w, h] = heads[i];
         let base = born[i].unwrap_or(head_h);
         let r = [x[i] - w / 2.0, base - h, w, h];
-        let swatch = if p.actor { colour::GREEN } else { Role::guess(&p.label).unwrap_or_default().swatch() };
+        let swatch = if p.actor {
+            colour::GREEN
+        } else {
+            Role::guess(&p.label).unwrap_or_default().swatch()
+        };
         let e = canvas.shape("rect", r, swatch, &p.label);
         e.style.corner_radius = if p.actor { h / 2.0 } else { 8.0 };
         let id = e.id.clone();
@@ -650,10 +804,20 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
         line.style.stroke_width = 1.25;
         line.style.dash = Dash::Dashed;
         line.parent = Some(id.clone());
-        lives.push((line.id.clone(), [x[i], base, 0.0, end.max(base + 1.0) - base]));
+        lives.push((
+            line.id.clone(),
+            [x[i], base, 0.0, end.max(base + 1.0) - base],
+        ));
         if died[i].is_some() {
             for flip in [-1.0, 1.0] {
-                let cross = canvas.path("line", &[[x[i] - 7.0, end - 7.0 * flip], [x[i] + 7.0, end + 7.0 * flip]], false);
+                let cross = canvas.path(
+                    "line",
+                    &[
+                        [x[i] - 7.0, end - 7.0 * flip],
+                        [x[i] + 7.0, end + 7.0 * flip],
+                    ],
+                    false,
+                );
                 cross.style.stroke = colour::RED.stroke.into();
                 cross.parent = Some(id.clone());
             }
@@ -681,7 +845,9 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
         let m = &w.message;
         // Where this end meets its lifeline: an open activation's side, or the line itself.
         let meet = |v: usize, bar: Option<usize>, right: bool, y: f32| {
-            let bar = bar.map(|b| &bars[b]).filter(|b| y >= b.top - 0.5 && y <= b.bottom.unwrap_or(y) + 0.5);
+            let bar = bar
+                .map(|b| &bars[b])
+                .filter(|b| y >= b.top - 0.5 && y <= b.bottom.unwrap_or(y) + 0.5);
             match bar {
                 Some(b) => {
                     let r = bar_rect(b);
@@ -692,7 +858,10 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
         };
         let text = label(m);
         let (points, a, b) = if m.from == m.to {
-            let (a, b) = (meet(m.from, w.bars[0], true, w.y), meet(m.to, w.bars[1], true, w.y + 26.0));
+            let (a, b) = (
+                meet(m.from, w.bars[0], true, w.y),
+                meet(m.to, w.bars[1], true, w.y + 26.0),
+            );
             let reach = x[m.from] + loop_reach(label_size(&text)[0]);
             (vec![a.0, [reach, w.y], [reach, w.y + 26.0], b.0], a, b)
         } else {
@@ -700,7 +869,11 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
             let a = meet(m.from, w.bars[0], right, w.y);
             let b = if w.creates {
                 let (id, r) = &boxes[m.to];
-                ([if right { r[0] } else { r[0] + r[2] }, w.y], id.clone(), *r)
+                (
+                    [if right { r[0] } else { r[0] + r[2] }, w.y],
+                    id.clone(),
+                    *r,
+                )
             } else {
                 meet(m.to, w.bars[1], !right, w.y)
             };
@@ -709,14 +882,26 @@ pub fn draw(s: &Sequence, hand: Hand) -> Canvas {
         let e = build::connect(
             &mut canvas,
             &points,
-            Some(Bound { id: &a.1, rect: a.2, row: None }),
-            Some(Bound { id: &b.1, rect: b.2, row: None }),
+            Some(Bound {
+                id: &a.1,
+                rect: a.2,
+                row: None,
+            }),
+            Some(Bound {
+                id: &b.1,
+                rect: b.2,
+                row: None,
+            }),
         );
         pin(&mut e.bindings, a.2, a.0, b.2, b.0);
         e.label = Some(text).filter(|t| !t.is_empty());
         e.style.dash = if m.dashed { Dash::Dashed } else { Dash::Solid };
         let start = m.both.then_some(Arrowhead::Arrow);
-        build::heads(&mut e.style, start, Some(m.head).filter(|h| *h != Arrowhead::None));
+        build::heads(
+            &mut e.style,
+            start,
+            Some(m.head).filter(|h| *h != Arrowhead::None),
+        );
     }
     if let Some(t) = s.title.as_deref().filter(|t| !t.is_empty()) {
         build::add_title(&mut canvas, t);
@@ -732,7 +917,13 @@ fn loop_reach(label: f32) -> f32 {
 /// Messages always hold their height on a lifeline.
 fn pin(bindings: &mut Option<Bindings>, a: [f32; 4], p: [f32; 2], b: [f32; 4], q: [f32; 2]) {
     let at = |r: [f32; 4], p: [f32; 2]| {
-        let f = |v: f32, s: f32, l: f32| if l > 0.01 { ((v - s) / l).clamp(0.0, 1.0) } else { 0.5 };
+        let f = |v: f32, s: f32, l: f32| {
+            if l > 0.01 {
+                ((v - s) / l).clamp(0.0, 1.0)
+            } else {
+                0.5
+            }
+        };
         Anchor::At([f(p[0], r[0], r[2]), f(p[1], r[1], r[3])])
     };
     if let Some(bindings) = bindings {
@@ -752,10 +943,25 @@ mod tests {
 
     #[test]
     fn participants_messages_and_activation() {
-        let s = read("sequenceDiagram\nautonumber\nactor U as Customer\nparticipant A as API\nU->>+A: GET /x\nA-->>-U: 200: ok\nA-xB: lost\nA-)B: async\nA->>A: think");
-        assert_eq!(s.people.iter().map(|p| p.label.as_str()).collect::<Vec<_>>(), ["Customer", "API", "B"]);
+        let s = read(
+            "sequenceDiagram\nautonumber\nactor U as Customer\nparticipant A as API\nU->>+A: GET /x\nA-->>-U: 200: ok\nA-xB: lost\nA-)B: async\nA->>A: think",
+        );
+        assert_eq!(
+            s.people
+                .iter()
+                .map(|p| p.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Customer", "API", "B"]
+        );
         assert!(s.people[0].actor);
-        let m: Vec<&Message> = s.events.iter().filter_map(|e| match e { Event::Message(m) => Some(m), _ => None }).collect();
+        let m: Vec<&Message> = s
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Message(m) => Some(m),
+                _ => None,
+            })
+            .collect();
         assert_eq!(m.len(), 5);
         assert!(m[0].activate && m[1].deactivate && m[1].dashed);
         assert_eq!(m[1].text, "2. 200: ok");
@@ -765,18 +971,31 @@ mod tests {
 
     #[test]
     fn frames_notes_boxes_and_lives() {
-        let s = read("sequenceDiagram\nbox Aqua Team\nparticipant A\nend\nparticipant B\nloop Every minute\nA->>B: hi\nalt ok\nB->>A: yes\nelse bad\nB->>A: no\nend\nend\nNote over A,B: both\nNote right of B: one\nrect rgb(200, 255, 200)\nA->B: x\nend\ncreate participant C\nA->>C: new\ndestroy C\nC->>A: bye");
+        let s = read(
+            "sequenceDiagram\nbox Aqua Team\nparticipant A\nend\nparticipant B\nloop Every minute\nA->>B: hi\nalt ok\nB->>A: yes\nelse bad\nB->>A: no\nend\nend\nNote over A,B: both\nNote right of B: one\nrect rgb(200, 255, 200)\nA->B: x\nend\ncreate participant C\nA->>C: new\ndestroy C\nC->>A: bye",
+        );
         assert_eq!(s.groups, [("Team".to_owned(), Some("#00ffff".to_owned()))]);
         assert_eq!(s.people[0].group, Some(0));
         assert_eq!(s.people[1].group, None);
-        assert_eq!(s.events.iter().filter(|e| matches!(e, Event::Open { .. })).count(), 3);
-        assert_eq!(s.events.iter().filter(|e| matches!(e, Event::End)).count(), 3);
+        assert_eq!(
+            s.events
+                .iter()
+                .filter(|e| matches!(e, Event::Open { .. }))
+                .count(),
+            3
+        );
+        assert_eq!(
+            s.events.iter().filter(|e| matches!(e, Event::End)).count(),
+            3
+        );
         assert!(s.warnings.is_empty(), "{:?}", s.warnings);
     }
 
     #[test]
     fn drawn_messages_are_bound_and_level() {
-        let s = read("sequenceDiagram\nA->>+B: one\nB->>C: two\nC-->>B: three\nB-->>-A: four\nA->>A: self");
+        let s = read(
+            "sequenceDiagram\nA->>+B: one\nB->>C: two\nC-->>B: three\nB-->>-A: four\nA->>A: self",
+        );
         let c = draw(&s, Hand::Clean);
         let arrows: Vec<_> = c.elements.iter().filter(|e| e.kind == "arrow").collect();
         assert_eq!(arrows.len(), 5);

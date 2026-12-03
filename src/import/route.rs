@@ -56,7 +56,11 @@ type Path = Vec<[f32; 2]>;
 
 impl Job {
     fn ends(&self) -> [&End; 2] {
-        if self.reversed { [&self.to, &self.from] } else { [&self.from, &self.to] }
+        if self.reversed {
+            [&self.to, &self.from]
+        } else {
+            [&self.from, &self.to]
+        }
     }
     fn is_loop(&self) -> bool {
         self.from.item == self.to.item
@@ -115,8 +119,9 @@ fn center(r: [f32; 4]) -> [f32; 2] {
 
 impl Router<'_> {
     fn run(&mut self) {
-        let drawn: Vec<usize> =
-            (0..self.jobs.len()).filter(|&j| !self.jobs[j].hidden && !self.jobs[j].is_loop()).collect();
+        let drawn: Vec<usize> = (0..self.jobs.len())
+            .filter(|&j| !self.jobs[j].hidden && !self.jobs[j].is_loop())
+            .collect();
         for &j in &drawn {
             self.outs[self.jobs[j].ends()[0].item] += 1;
         }
@@ -149,7 +154,10 @@ impl Router<'_> {
             }
             let r = self.scene.rects[job.from.item];
             let c = center(r);
-            let nth = self.jobs[..j].iter().filter(|o| o.is_loop() && o.from.item == job.from.item).count();
+            let nth = self.jobs[..j]
+                .iter()
+                .filter(|o| o.is_loop() && o.from.item == job.from.item)
+                .count();
             let reach = (r[2] - c[0]) + LOOP + 12.0 * nth as f32;
             let half = ((r[3] - r[1]) * 0.25).clamp(6.0, 18.0);
             let at = |dy: f32| [r[2] - inset(job.from.outline, r, dy), c[1] + dy];
@@ -184,7 +192,11 @@ impl Router<'_> {
         let r = self.scene.rects[end.item];
         let c = center(r);
         let (hw, hh) = ((r[2] - r[0]) / 2.0, (r[3] - r[1]) / 2.0);
-        let t = if hw > 0.0 { ((x - c[0]) / hw).clamp(-1.0, 1.0) } else { 0.0 };
+        let t = if hw > 0.0 {
+            ((x - c[0]) / hw).clamp(-1.0, 1.0)
+        } else {
+            0.0
+        };
         let depth = match end.outline {
             Outline::Box | Outline::Pill => hh,
             Outline::Ellipse => hh * (1.0 - t * t).max(0.0).sqrt(),
@@ -219,26 +231,41 @@ impl Router<'_> {
                     }
                     let aim = |j: usize| {
                         let job = &self.jobs[j];
-                        let column = if k == 0 { job.columns.first() } else { job.columns.last() };
+                        let column = if k == 0 {
+                            job.columns.first()
+                        } else {
+                            job.columns.last()
+                        };
                         match column {
                             Some(c) if !job.adjacent() => c[0],
                             _ => self.ports[j][1 - k],
                         }
                     };
                     let rank = |j: usize| {
-                        let column =
-                            if k == 0 { self.jobs[j].columns.first() } else { self.jobs[j].columns.last() };
+                        let column = if k == 0 {
+                            self.jobs[j].columns.first()
+                        } else {
+                            self.jobs[j].columns.last()
+                        };
                         (aim(j), column.map_or(0.0, |c| c[0]))
                     };
                     list.sort_by(|&a, &b| {
                         let (p, q) = (rank(a), rank(b));
-                        let first = if (p.0 - q.0).abs() < 1.0 { std::cmp::Ordering::Equal } else { p.0.total_cmp(&q.0) };
+                        let first = if (p.0 - q.0).abs() < 1.0 {
+                            std::cmp::Ordering::Equal
+                        } else {
+                            p.0.total_cmp(&q.0)
+                        };
                         first.then(p.1.total_cmp(&q.1)).then(a.cmp(&b))
                     });
                     let end = self.jobs[list[0]].ends()[k];
                     let (lo, hi) = self.reach(end, list.len() > 1);
                     let middle = (lo + hi) / 2.0;
-                    let gap = if list.len() > 1 { ((hi - lo) / (list.len() - 1) as f32).min(18.0) } else { 0.0 };
+                    let gap = if list.len() > 1 {
+                        ((hi - lo) / (list.len() - 1) as f32).min(18.0)
+                    } else {
+                        0.0
+                    };
                     let mut want = Vec::new();
                     let mut weight = Vec::new();
                     for &j in list.iter() {
@@ -249,11 +276,11 @@ impl Router<'_> {
                     }
                     let mut placed = isotonic(&want, &weight, &vec![gap; list.len() - 1]);
                     let last = placed.len() - 1;
-                    for i in 0..placed.len() {
-                        placed[i] = placed[i].max(lo + i as f32 * gap);
+                    for (i, position) in placed.iter_mut().enumerate() {
+                        *position = position.max(lo + i as f32 * gap);
                     }
-                    for i in (0..placed.len()).rev() {
-                        placed[i] = placed[i].min(hi - (last - i) as f32 * gap);
+                    for (i, position) in placed.iter_mut().enumerate().rev() {
+                        *position = position.min(hi - (last - i) as f32 * gap);
                     }
                     for (&j, x) in list.iter().zip(placed) {
                         self.ports[j][k] = x;
@@ -264,7 +291,11 @@ impl Router<'_> {
     }
 
     fn level_of(&self, y: f32) -> usize {
-        self.scene.levels.iter().position(|l| y <= l.bottom + 0.5).unwrap_or(self.scene.levels.len().max(1) - 1)
+        self.scene
+            .levels
+            .iter()
+            .position(|l| y <= l.bottom + 0.5)
+            .unwrap_or(self.scene.levels.len().max(1) - 1)
     }
 
     /// Heights in the gaps between two nodes where a sideways run may lie, per gap.
@@ -277,9 +308,14 @@ impl Router<'_> {
             let room = (b - a - 32.0).max(0.0);
             let count = ((room / 11.0) as usize + 1).min(if coarse { 3 } else { 9 });
             let middle = (a + b) / 2.0;
-            let step = if count > 1 { (room / (count - 1) as f32).min(16.0) } else { 0.0 };
-            let mut list: Vec<f32> =
-                (0..count).map(|i| middle + (i as f32 - (count - 1) as f32 / 2.0) * step).collect();
+            let step = if count > 1 {
+                (room / (count - 1) as f32).min(16.0)
+            } else {
+                0.0
+            };
+            let mut list: Vec<f32> = (0..count)
+                .map(|i| middle + (i as f32 - (count - 1) as f32 / 2.0) * step)
+                .collect();
             list.sort_by(|p, q| (p - middle).abs().total_cmp(&(q - middle).abs()));
             out.push(list);
         }
@@ -289,20 +325,28 @@ impl Router<'_> {
     fn best(&self, j: usize) -> (Path, [bool; 2]) {
         let job = &self.jobs[j];
         let ends = job.ends();
-        let rects = [self.scene.rects[ends[0].item], self.scene.rects[ends[1].item]];
+        let rects = [
+            self.scene.rects[ends[0].item],
+            self.scene.rects[ends[1].item],
+        ];
         let start = self.meet(ends[0], self.ports[j][0], true);
         let stop = self.meet(ends[1], self.ports[j][1], false);
         let centers = [center(rects[0]), center(rects[1])];
         let levels = [self.level_of(centers[0][1]), self.level_of(centers[1][1])];
         let mut tries: Vec<(Path, [bool; 2], f32)> = Vec::new();
-        let mut add = |path: Path, sides: [bool; 2], extra: f32| tries.push((tidy(path), sides, extra));
+        let mut add =
+            |path: Path, sides: [bool; 2], extra: f32| tries.push((tidy(path), sides, extra));
         let slots = self.slots(start[1], stop[1], levels[0], levels[1].max(levels[0]));
         // Straight, or one sideways run in any gap.
         if (start[0] - stop[0]).abs() < 0.5 {
             add(vec![start, [start[0], stop[1]]], [false; 2], 0.0);
         } else {
             for y in slots.iter().flatten() {
-                add(vec![start, [start[0], *y], [stop[0], *y], stop], [false; 2], 0.0);
+                add(
+                    vec![start, [start[0], *y], [stop[0], *y], stop],
+                    [false; 2],
+                    0.0,
+                );
             }
         }
         if job.adjacent() && slots.is_empty() {
@@ -314,12 +358,20 @@ impl Router<'_> {
             columns.sort_by(f32::total_cmp);
             columns.dedup_by(|a, b| (*a - *b).abs() < 4.0);
             if columns.len() > 3 {
-                columns = vec![columns[0], columns[columns.len() / 2], columns[columns.len() - 1]];
+                columns = vec![
+                    columns[0],
+                    columns[columns.len() / 2],
+                    columns[columns.len() - 1],
+                ];
             }
             for &x in &columns {
                 for a in slots[0].iter().take(4) {
                     for b in slots[slots.len() - 1].iter().take(4) {
-                        add(vec![start, [start[0], *a], [x, *a], [x, *b], [stop[0], *b], stop], [false; 2], 0.0);
+                        add(
+                            vec![start, [start[0], *a], [x, *a], [x, *b], [stop[0], *b], stop],
+                            [false; 2],
+                            0.0,
+                        );
                     }
                 }
             }
@@ -364,24 +416,42 @@ impl Router<'_> {
             }
         };
         for right in [false, true] {
-            let beyond = |x: f32, k: usize| if right { x - rects[k][2] } else { rects[k][0] - x };
+            let beyond = |x: f32, k: usize| {
+                if right {
+                    x - rects[k][2]
+                } else {
+                    rects[k][0] - x
+                }
+            };
             if free(0) && beyond(stop[0], 0) >= 18.0 {
                 for &dy in nudges(0) {
                     let a = side(0, right, dy);
-                    add(vec![a, [stop[0], a[1]], stop], [true, false], side_cost(0) + dy.abs() * 0.2);
+                    add(
+                        vec![a, [stop[0], a[1]], stop],
+                        [true, false],
+                        side_cost(0) + dy.abs() * 0.2,
+                    );
                 }
             }
             if free(1) && beyond(start[0], 1) >= 18.0 {
                 for &dy in nudges(1) {
                     let b = side(1, right, dy);
-                    add(vec![start, [start[0], b[1]], b], [false, true], side_cost(1) + dy.abs() * 0.2);
+                    add(
+                        vec![start, [start[0], b[1]], b],
+                        [false, true],
+                        side_cost(1) + dy.abs() * 0.2,
+                    );
                 }
             }
             if !free(0) && !free(1) {
                 continue;
             }
             let mut columns: Vec<f32> = job.columns.iter().map(|c| c[0]).collect();
-            let outer = if right { rects[0][2].max(rects[1][2]) + 26.0 } else { rects[0][0].min(rects[1][0]) - 26.0 };
+            let outer = if right {
+                rects[0][2].max(rects[1][2]) + 26.0
+            } else {
+                rects[0][0].min(rects[1][0]) - 26.0
+            };
             columns.extend([outer, if right { outer + 14.0 } else { outer - 14.0 }]);
             for &x in &columns {
                 if free(0) && free(1) && beyond(x, 0) >= 16.0 && beyond(x, 1) >= 16.0 {
@@ -396,13 +466,21 @@ impl Router<'_> {
                 if free(0) && beyond(x, 0) >= 16.0 && !job.adjacent() {
                     let a = side(0, right, 0.0);
                     for y in slots.last().into_iter().flatten().take(3) {
-                        add(vec![a, [x, a[1]], [x, *y], [stop[0], *y], stop], [true, false], side_cost(0));
+                        add(
+                            vec![a, [x, a[1]], [x, *y], [stop[0], *y], stop],
+                            [true, false],
+                            side_cost(0),
+                        );
                     }
                 }
                 if free(1) && beyond(x, 1) >= 16.0 && !job.adjacent() {
                     let b = side(1, right, 0.0);
                     for y in slots.first().into_iter().flatten().take(3) {
-                        add(vec![start, [start[0], *y], [x, *y], [x, b[1]], b], [false, true], side_cost(1));
+                        add(
+                            vec![start, [start[0], *y], [x, *y], [x, b[1]], b],
+                            [false, true],
+                            side_cost(1),
+                        );
                     }
                 }
             }
@@ -411,17 +489,39 @@ impl Router<'_> {
         // What each try could touch.
         let mut area = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
         for p in tries.iter().flat_map(|t| &t.0) {
-            area = [area[0].min(p[0]), area[1].min(p[1]), area[2].max(p[0]), area[3].max(p[1])];
+            area = [
+                area[0].min(p[0]),
+                area[1].min(p[1]),
+                area[2].max(p[0]),
+                area[3].max(p[1]),
+            ];
         }
         let label = job.label.unwrap_or([0.0, 0.0]);
         let margin = [label[0] / 2.0 + 12.0, label[1] / 2.0 + 12.0];
-        let area = [area[0] - margin[0], area[1] - margin[1], area[2] + margin[0], area[3] + margin[1]];
-        let near = |r: &[f32; 4]| r[0] <= area[2] && r[2] >= area[0] && r[1] <= area[3] && r[3] >= area[1];
-        let blocks: Vec<(usize, [f32; 4])> =
-            self.scene.rects.iter().copied().enumerate().filter(|(_, r)| near(r)).collect();
+        let area = [
+            area[0] - margin[0],
+            area[1] - margin[1],
+            area[2] + margin[0],
+            area[3] + margin[1],
+        ];
+        let near =
+            |r: &[f32; 4]| r[0] <= area[2] && r[2] >= area[0] && r[1] <= area[3] && r[3] >= area[1];
+        let blocks: Vec<(usize, [f32; 4])> = self
+            .scene
+            .rects
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, r)| near(r))
+            .collect();
         let titles: Vec<[f32; 4]> = self.scene.titles.iter().copied().filter(near).collect();
-        let frames: Vec<[f32; 4]> =
-            self.scene.frames.iter().copied().filter(|r| r[0] <= r[2] && near(r)).collect();
+        let frames: Vec<[f32; 4]> = self
+            .scene
+            .frames
+            .iter()
+            .copied()
+            .filter(|r| r[0] <= r[2] && near(r))
+            .collect();
         let mut lines = Vec::new();
         let mut labels = Vec::new();
         for (i, path) in self.paths.iter().enumerate() {
@@ -429,7 +529,12 @@ impl Router<'_> {
                 continue;
             }
             lines.extend(path.windows(2).map(|w| (w[0], w[1])).filter(|(a, b)| {
-                near(&[a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])])
+                near(&[
+                    a[0].min(b[0]),
+                    a[1].min(b[1]),
+                    a[0].max(b[0]),
+                    a[1].max(b[1]),
+                ])
             }));
             if let Some(size) = self.jobs[i].label {
                 labels.push(around(middle(path), size));
@@ -442,7 +547,10 @@ impl Router<'_> {
             lines,
             labels,
             skip: [ends[0].item, ends[1].item],
-            own: [ends[0].frame.map(|f| self.scene.frames[f]), ends[1].frame.map(|f| self.scene.frames[f])],
+            own: [
+                ends[0].frame.map(|f| self.scene.frames[f]),
+                ends[1].frame.map(|f| self.scene.frames[f]),
+            ],
         };
         let mut best: Option<(f32, usize)> = None;
         for (i, (path, _, extra)) in tries.iter().enumerate() {
@@ -502,13 +610,18 @@ impl Held {
             for (v, r) in &self.blocks {
                 if *v == self.skip[0] || *v == self.skip[1] {
                     // The ends may only be touched by the pieces that reach them.
-                    let touching = (*v == self.skip[0] && i == 0) || (*v == self.skip[1] && i == last);
+                    let touching =
+                        (*v == self.skip[0] && i == 0) || (*v == self.skip[1] && i == last);
                     let inner = [r[0] + 1.0, r[1] + 1.0, r[2] - 1.0, r[3] - 1.0];
                     if !touching && hits(a, b, inner) {
                         cost += 500.0;
                     }
                 } else if !self.own.iter().flatten().any(|f| inside(*r, *f))
-                    && hits(a, b, [r[0] - CLEAR, r[1] - CLEAR, r[2] + CLEAR, r[3] + CLEAR])
+                    && hits(
+                        a,
+                        b,
+                        [r[0] - CLEAR, r[1] - CLEAR, r[2] + CLEAR, r[3] + CLEAR],
+                    )
                 {
                     cost += if hits(a, b, *r) { 500.0 } else { 120.0 };
                 }
@@ -571,13 +684,25 @@ fn meet(a: [f32; 2], b: [f32; 2], c: [f32; 2], d: [f32; 2]) -> f32 {
             }
             let lo = a[k].min(b[k]).max(c[k].min(d[k]));
             let hi = a[k].max(b[k]).min(c[k].max(d[k]));
-            if hi - lo > 1.0 { 16.0 + (hi - lo) * 0.25 } else { 0.0 }
+            if hi - lo > 1.0 {
+                16.0 + (hi - lo) * 0.25
+            } else {
+                0.0
+            }
         }
         (first, _) => {
-            let (h, v) = if first { ((a, b), (c, d)) } else { ((c, d), (a, b)) };
+            let (h, v) = if first {
+                ((a, b), (c, d))
+            } else {
+                ((c, d), (a, b))
+            };
             let (x, y) = (v.0[0], h.0[1]);
             let within = |t: f32, p: f32, q: f32| t > p.min(q) + 0.5 && t < p.max(q) - 0.5;
-            if within(x, h.0[0], h.1[0]) && within(y, v.0[1], v.1[1]) { 9.0 } else { 0.0 }
+            if within(x, h.0[0], h.1[0]) && within(y, v.0[1], v.1[1]) {
+                9.0
+            } else {
+                0.0
+            }
         }
     }
 }
@@ -631,7 +756,12 @@ fn inside(a: [f32; 4], b: [f32; 4]) -> bool {
 }
 
 pub fn around(p: [f32; 2], size: [f32; 2]) -> [f32; 4] {
-    [p[0] - size[0] / 2.0, p[1] - size[1] / 2.0, p[0] + size[0] / 2.0, p[1] + size[1] / 2.0]
+    [
+        p[0] - size[0] / 2.0,
+        p[1] - size[1] / 2.0,
+        p[0] + size[0] / 2.0,
+        p[1] + size[1] / 2.0,
+    ]
 }
 
 /// The point half way along a path, where labels sit.
@@ -643,7 +773,10 @@ pub fn middle(path: &[[f32; 2]]) -> [f32; 2] {
         let d = dist(w[0], w[1]);
         if d >= left && d > 0.0 {
             let t = left / d;
-            return [w[0][0] + (w[1][0] - w[0][0]) * t, w[0][1] + (w[1][1] - w[0][1]) * t];
+            return [
+                w[0][0] + (w[1][0] - w[0][0]) * t,
+                w[0][1] + (w[1][1] - w[0][1]) * t,
+            ];
         }
         left -= d;
     }
@@ -654,7 +787,10 @@ pub fn middle(path: &[[f32; 2]]) -> [f32; 2] {
 pub fn tidy(path: Path) -> Path {
     let mut out: Path = Vec::with_capacity(path.len());
     for p in path {
-        if out.last().is_some_and(|q| (q[0] - p[0]).abs() < 0.25 && (q[1] - p[1]).abs() < 0.25) {
+        if out
+            .last()
+            .is_some_and(|q| (q[0] - p[0]).abs() < 0.25 && (q[1] - p[1]).abs() < 0.25)
+        {
             continue;
         }
         while out.len() >= 2 {
@@ -684,7 +820,9 @@ fn clip_start(path: &mut Path, f: [f32; 4]) {
     if path.len() < 2 || !within(path[0]) {
         return;
     }
-    let Some(out) = path.iter().position(|p| !within(*p)) else { return };
+    let Some(out) = path.iter().position(|p| !within(*p)) else {
+        return;
+    };
     let (a, b) = (path[out - 1], path[out]);
     let mut t = 1.0f32;
     for k in 0..2 {
@@ -708,13 +846,22 @@ mod tests {
 
     #[test]
     fn the_middle_is_half_the_length() {
-        assert_eq!(middle(&[[0.0, 0.0], [0.0, 10.0], [30.0, 10.0]]), [10.0, 10.0]);
+        assert_eq!(
+            middle(&[[0.0, 0.0], [0.0, 10.0], [30.0, 10.0]]),
+            [10.0, 10.0]
+        );
         assert_eq!(middle(&[]), [0.0, 0.0]);
     }
 
     #[test]
     fn tidying_keeps_corners() {
-        let p = tidy(vec![[0.0, 0.0], [0.0, 5.0], [0.0, 9.0], [4.0, 9.0], [4.0, 9.0]]);
+        let p = tidy(vec![
+            [0.0, 0.0],
+            [0.0, 5.0],
+            [0.0, 9.0],
+            [4.0, 9.0],
+            [4.0, 9.0],
+        ]);
         assert_eq!(p, vec![[0.0, 0.0], [0.0, 9.0], [4.0, 9.0]]);
     }
 
@@ -730,6 +877,9 @@ mod tests {
         let cross = meet([0.0, 5.0], [10.0, 5.0], [5.0, 0.0], [5.0, 10.0]);
         let along = meet([0.0, 5.0], [10.0, 5.0], [0.0, 6.0], [10.0, 6.0]);
         assert!(cross > 0.0 && along > cross);
-        assert_eq!(meet([0.0, 5.0], [10.0, 5.0], [20.0, 0.0], [20.0, 10.0]), 0.0);
+        assert_eq!(
+            meet([0.0, 5.0], [10.0, 5.0], [20.0, 0.0], [20.0, 10.0]),
+            0.0
+        );
     }
 }

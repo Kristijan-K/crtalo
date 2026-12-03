@@ -94,7 +94,10 @@ pub fn layout(input: &Input) -> Placed {
     for part in &parts {
         sheets.push(Sheet::solve(input, part));
     }
-    let offsets = pack(&sheets.iter().map(|s| s.size).collect::<Vec<_>>(), input.gap.max(48.0));
+    let offsets = pack(
+        &sheets.iter().map(|s| s.size).collect::<Vec<_>>(),
+        input.gap.max(48.0),
+    );
     for ((sheet, part), at) in sheets.into_iter().zip(&parts).zip(offsets) {
         for (&v, r) in part.items.iter().zip(&sheet.items) {
             placed.items[v] = [r[0] + at[0], r[1] + at[1], r[2], r[3]];
@@ -103,11 +106,17 @@ pub fn layout(input: &Input) -> Placed {
             placed.groups[c] = [r[0] + at[0], r[1] + at[1], r[2], r[3]];
         }
         for (&l, points) in part.links.iter().zip(sheet.routes) {
-            placed.routes[l] = points.iter().map(|p| [p[0] + at[0], p[1] + at[1]]).collect();
+            placed.routes[l] = points
+                .iter()
+                .map(|p| [p[0] + at[0], p[1] + at[1]])
+                .collect();
         }
     }
     placed
 }
+
+type ClusterMembers = (Option<usize>, Vec<(usize, f32)>);
+type KeyedGroup = (f32, Option<usize>, Vec<usize>);
 
 struct Component {
     items: Vec<usize>,
@@ -149,7 +158,11 @@ fn components(input: &Input) -> Vec<Component> {
     for v in 0..n {
         let r = find(&mut root, v);
         let at = *index.entry(r).or_insert_with(|| {
-            parts.push(Component { items: vec![], links: vec![], groups: vec![] });
+            parts.push(Component {
+                items: vec![],
+                links: vec![],
+                groups: vec![],
+            });
             parts.len() - 1
         });
         parts[at].items.push(v);
@@ -256,14 +269,19 @@ impl Sheet {
         }
         let n = part.items.len();
         // Self links need room beside their node.
-        let mut sizes: Vec<[f32; 2]> = part.items.iter().map(|&v| swap(input.items[v].size)).collect();
+        let mut sizes: Vec<[f32; 2]> = part
+            .items
+            .iter()
+            .map(|&v| swap(input.items[v].size))
+            .collect();
         let boxes = sizes.clone();
         for &l in &part.links {
             let link = &input.links[l];
             if link.from == link.to && !link.hidden {
                 let label = link.label.map_or(0.0, |s| swap(s)[0]);
                 let v = item_of[&link.from];
-                sizes[v][0] = sizes[v][0].max(boxes[v][0] + 2.0 * (route::LOOP + label / 2.0 + 10.0));
+                sizes[v][0] =
+                    sizes[v][0].max(boxes[v][0] + 2.0 * (route::LOOP + label / 2.0 + 10.0));
             }
         }
         let frames: Vec<Frame> = part
@@ -271,20 +289,33 @@ impl Sheet {
             .iter()
             .map(|&c| {
                 let group = &input.groups[c];
-                let title = if group.title[1] > 0.0 { group.title[1] + 6.0 } else { 0.0 };
+                let title = if group.title[1] > 0.0 {
+                    group.title[1] + 6.0
+                } else {
+                    0.0
+                };
                 let (lead, tail) = match input.direction {
                     Direction::Down => ([0.0, title], 0.0),
                     Direction::Up => ([0.0, 0.0], title),
                     Direction::Right | Direction::Left => ([title, 0.0], 0.0),
                 };
                 let min = swap([group.title[0] + 2.0 * PAD, 0.0]);
-                Frame { parent: group.parent.and_then(|p| group_of.get(&p).copied()), lead, tail, min }
+                Frame {
+                    parent: group.parent.and_then(|p| group_of.get(&p).copied()),
+                    lead,
+                    tail,
+                    min,
+                }
             })
             .collect();
         let clusters: Vec<Option<usize>> = part
             .items
             .iter()
-            .map(|&v| input.items[v].cluster.and_then(|c| group_of.get(&c).copied()))
+            .map(|&v| {
+                input.items[v]
+                    .cluster
+                    .and_then(|c| group_of.get(&c).copied())
+            })
             .collect();
         let mut wires: Vec<Wire> = part
             .links
@@ -318,7 +349,12 @@ impl Sheet {
         let rects: Vec<[f32; 4]> = (0..n)
             .map(|v| {
                 let (c, s) = (center(v), boxes[v]);
-                [c[0] - s[0] / 2.0, c[1] - s[1] / 2.0, c[0] + s[0] / 2.0, c[1] + s[1] / 2.0]
+                [
+                    c[0] - s[0] / 2.0,
+                    c[1] - s[1] / 2.0,
+                    c[0] + s[0] / 2.0,
+                    c[1] + s[1] / 2.0,
+                ]
             })
             .collect();
         let levels: Vec<Level> = grid.levels(n);
@@ -371,7 +407,15 @@ impl Sheet {
                 }
             })
             .collect();
-        let mut routes = route::routes(&route::Scene { rects: &rects, frames: &frames, titles: &titles, levels: &levels }, &jobs);
+        let mut routes = route::routes(
+            &route::Scene {
+                rects: &rects,
+                frames: &frames,
+                titles: &titles,
+                levels: &levels,
+            },
+            &jobs,
+        );
 
         // Normalise, then turn to the screen.
         let mut low = [f32::MAX; 2];
@@ -406,7 +450,12 @@ impl Sheet {
                 return [0.0; 4];
             }
             let (a, b) = (turn([r[0], r[1]]), turn([r[2], r[3]]));
-            [a[0].min(b[0]), a[1].min(b[1]), (a[0] - b[0]).abs(), (a[1] - b[1]).abs()]
+            [
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                (a[0] - b[0]).abs(),
+                (a[1] - b[1]).abs(),
+            ]
         };
         for points in &mut routes {
             points.iter_mut().for_each(|p| *p = turn(*p));
@@ -466,7 +515,13 @@ fn rank(n: usize, wires: &mut [Wire], cells: &[Cell], undirected: bool) -> Vec<u
     if undirected {
         balance(n, wires, cells);
     }
-    let ends = |w: &Wire| if w.reversed { (w.to, w.from) } else { (w.from, w.to) };
+    let ends = |w: &Wire| {
+        if w.reversed {
+            (w.to, w.from)
+        } else {
+            (w.from, w.to)
+        }
+    };
     let span = |w: &Wire| 2 * w.span;
     let mut up: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut down: Vec<Vec<usize>> = vec![Vec::new(); n];
@@ -480,7 +535,8 @@ fn rank(n: usize, wires: &mut [Wire], cells: &[Cell], undirected: bool) -> Vec<u
         }
     }
     let mut topo = Vec::with_capacity(n);
-    let mut ready: std::collections::VecDeque<usize> = (0..n).filter(|&v| waiting[v] == 0).collect();
+    let mut ready: std::collections::VecDeque<usize> =
+        (0..n).filter(|&v| waiting[v] == 0).collect();
     while let Some(v) = ready.pop_front() {
         topo.push(v);
         for &i in &down[v] {
@@ -502,7 +558,10 @@ fn rank(n: usize, wires: &mut [Wire], cells: &[Cell], undirected: bool) -> Vec<u
         let mut moved = false;
         for &v in topo.iter().rev() {
             if down[v].len() > up[v].len()
-                && let Some(most) = down[v].iter().map(|&i| rank[ends(&wires[i]).1] - span(&wires[i])).min()
+                && let Some(most) = down[v]
+                    .iter()
+                    .map(|&i| rank[ends(&wires[i]).1] - span(&wires[i]))
+                    .min()
                 && most > rank[v]
             {
                 rank[v] = most;
@@ -511,7 +570,10 @@ fn rank(n: usize, wires: &mut [Wire], cells: &[Cell], undirected: bool) -> Vec<u
         }
         for &v in &topo {
             if up[v].len() >= down[v].len() {
-                let least = up[v].iter().map(|&i| rank[ends(&wires[i]).0] + span(&wires[i])).max();
+                let least = up[v]
+                    .iter()
+                    .map(|&i| rank[ends(&wires[i]).0] + span(&wires[i]))
+                    .max();
                 if let Some(least) = least
                     && least < rank[v]
                 {
@@ -531,7 +593,13 @@ fn rank(n: usize, wires: &mut [Wire], cells: &[Cell], undirected: bool) -> Vec<u
 
 /// For diagrams without a flow: a node many others point at gets neighbours on both sides.
 fn balance(n: usize, wires: &mut [Wire], cells: &[Cell]) {
-    let ends = |w: &Wire| if w.reversed { (w.to, w.from) } else { (w.from, w.to) };
+    let ends = |w: &Wire| {
+        if w.reversed {
+            (w.to, w.from)
+        } else {
+            (w.from, w.to)
+        }
+    };
     let mut degree = vec![0usize; n];
     for w in wires.iter().filter(|w| w.from != w.to) {
         degree[w.from] += 1;
@@ -626,11 +694,25 @@ impl Grid {
             .collect();
         let reach = vec![None; frames.len()];
         let extra = vec![0.0; frames.len()];
-        Grid { cells, frames, chains, layers: vec![], x: vec![], y: vec![], gap, rank_gap, reach, sides: vec![], extra }
+        Grid {
+            cells,
+            frames,
+            chains,
+            layers: vec![],
+            x: vec![],
+            y: vec![],
+            gap,
+            rank_gap,
+            reach,
+            sides: vec![],
+            extra,
+        }
     }
 
     fn chain(&self, v: usize) -> &[usize] {
-        self.cells[v].cluster.map_or(&[], |c| self.chains[c].as_slice())
+        self.cells[v]
+            .cluster
+            .map_or(&[], |c| self.chains[c].as_slice())
     }
 
     /// Splits long edges into a point per rank, and holds clusters' places.
@@ -640,7 +722,11 @@ impl Grid {
             if w.from == w.to {
                 continue;
             }
-            let (a, b) = if w.reversed { (w.to, w.from) } else { (w.from, w.to) };
+            let (a, b) = if w.reversed {
+                (w.to, w.from)
+            } else {
+                (w.from, w.to)
+            };
             let (ra, rb) = (self.cells[a].rank, self.cells[b].rank);
             w.chain = vec![a];
             if rb <= ra || rb - ra - 1 > budget {
@@ -648,7 +734,12 @@ impl Grid {
                 continue;
             }
             budget -= rb - ra - 1;
-            let common = self.chain(a).iter().zip(self.chain(b)).take_while(|(x, y)| x == y).count();
+            let common = self
+                .chain(a)
+                .iter()
+                .zip(self.chain(b))
+                .take_while(|(x, y)| x == y)
+                .count();
             let cluster = (common > 0).then(|| self.chain(a)[common - 1]);
             let middle = ra + (rb - ra) / 2;
             let mut last = a;
@@ -685,7 +776,9 @@ impl Grid {
             }
         }
         for c in 0..self.frames.len() {
-            let Some((lo, hi)) = self.reach[c] else { continue };
+            let Some((lo, hi)) = self.reach[c] else {
+                continue;
+            };
             let mut members: Vec<Vec<usize>> = vec![vec![]; hi - lo + 1];
             for v in 0..self.cells.len() {
                 let r = self.cells[v].rank;
@@ -743,7 +836,11 @@ impl Grid {
                         continue;
                     }
                     layers[self.cells[v].rank].push(v);
-                    let next = if start == 0 { &self.cells[v].down } else { &self.cells[v].up };
+                    let next = if start == 0 {
+                        &self.cells[v].down
+                    } else {
+                        &self.cells[v].up
+                    };
                     stack.extend(next.iter().rev().copied());
                 }
             }
@@ -779,8 +876,11 @@ impl Grid {
                 break;
             }
             let down = it % 2 == 0;
-            let order: Vec<usize> =
-                if down { (1..ranks).collect() } else { (0..ranks.saturating_sub(1)).rev().collect() };
+            let order: Vec<usize> = if down {
+                (1..ranks).collect()
+            } else {
+                (0..ranks.saturating_sub(1)).rev().collect()
+            };
             let mut at = positions(layers, self.cells.len());
             for r in order {
                 let layer = &layers[r];
@@ -790,7 +890,11 @@ impl Grid {
                     .map(|(i, &v)| {
                         let cell = &self.cells[v];
                         let near = if down { &cell.up } else { &cell.down };
-                        let near = if near.is_empty() { &cell.ghosts[usize::from(!down)] } else { near };
+                        let near = if near.is_empty() {
+                            &cell.ghosts[usize::from(!down)]
+                        } else {
+                            near
+                        };
                         if near.is_empty() {
                             i as f32
                         } else {
@@ -870,7 +974,7 @@ impl Grid {
         cluster_key: &dyn Fn(usize, f32) -> f32,
         sort: bool,
     ) -> Vec<usize> {
-        let mut groups: Vec<(Option<usize>, Vec<(usize, f32)>)> = Vec::new();
+        let mut groups: Vec<ClusterMembers> = Vec::new();
         let mut index: std::collections::HashMap<usize, usize> = std::collections::HashMap::new();
         for item in items {
             match self.chain(item.0).get(depth) {
@@ -884,7 +988,7 @@ impl Grid {
                 None => groups.push((None, vec![item])),
             }
         }
-        let mut keyed: Vec<(f32, Option<usize>, Vec<usize>)> = groups
+        let mut keyed: Vec<KeyedGroup> = groups
             .into_iter()
             .map(|(c, members)| {
                 let mean = members.iter().map(|m| m.1).sum::<f32>() / members.len() as f32;
@@ -902,8 +1006,13 @@ impl Grid {
             // Only clusters trade places, among the slots clusters hold.
             let slots: Vec<usize> = (0..keyed.len()).filter(|&i| keyed[i].1.is_some()).collect();
             let mut order = slots.clone();
-            order.sort_by(|&a, &b| keyed[a].0.total_cmp(&keyed[b].0).then(keyed[a].1.cmp(&keyed[b].1)));
-            let mut moved: Vec<Option<(f32, Option<usize>, Vec<usize>)>> = keyed.into_iter().map(Some).collect();
+            order.sort_by(|&a, &b| {
+                keyed[a]
+                    .0
+                    .total_cmp(&keyed[b].0)
+                    .then(keyed[a].1.cmp(&keyed[b].1))
+            });
+            let mut moved: Vec<Option<KeyedGroup>> = keyed.into_iter().map(Some).collect();
             let taken: Vec<_> = order.iter().map(|&i| moved[i].take()).collect();
             for (&slot, item) in slots.iter().zip(taken) {
                 moved[slot] = item;
@@ -924,14 +1033,24 @@ impl Grid {
             let len = layer.len().max(1) as f32;
             for (i, &v) in layer.iter().enumerate() {
                 // Real nodes say more about where a cluster belongs than lines passing through.
-                let weight = if self.cells[v].kind == Kind::Real { 4.0 } else { 1.0 };
+                let weight = if self.cells[v].kind == Kind::Real {
+                    4.0
+                } else {
+                    1.0
+                };
                 for &c in self.chain(v) {
                     sum[c] += weight * (i as f32 + 0.5) / len;
                     count[c] += weight;
                 }
             }
         }
-        let key = |c: usize, _: f32| if count[c] > 0.0 { sum[c] / count[c] } else { 0.0 };
+        let key = |c: usize, _: f32| {
+            if count[c] > 0.0 {
+                sum[c] / count[c]
+            } else {
+                0.0
+            }
+        };
         for layer in layers.iter_mut() {
             let items = layer.iter().map(|&v| (v, 0.0)).collect();
             *layer = self.group_level(items, 0, &key, false);
@@ -945,20 +1064,30 @@ impl Grid {
         for (r, layer) in layers.iter().enumerate() {
             let mut edges: Vec<(usize, usize)> = Vec::new();
             for &v in layer {
-                edges.extend(self.cells[v].down.iter().map(|&w| (2 * at[v] + 1, 2 * at[w] + 1)));
+                edges.extend(
+                    self.cells[v]
+                        .down
+                        .iter()
+                        .map(|&w| (2 * at[v] + 1, 2 * at[w] + 1)),
+                );
             }
             edges.sort_unstable();
             total += inversions(&edges, 2 * layers.get(r + 1).map_or(0, Vec::len) + 2);
-            let Some(next) = layers.get(r + 1) else { continue };
+            let Some(next) = layers.get(r + 1) else {
+                continue;
+            };
             for (c, reach) in self.reach.iter().enumerate() {
                 let Some((lo, hi)) = reach else { continue };
                 if r < *lo || r + 1 > *hi {
                     continue;
                 }
                 let ends = |layer: &[usize]| {
-                    let mut inside = layer.iter().enumerate().filter(|(_, v)| self.chain(**v).contains(&c));
+                    let mut inside = layer
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, v)| self.chain(**v).contains(&c));
                     let first = inside.next().map(|(i, _)| i);
-                    let last = inside.last().map(|(i, _)| i).or(first);
+                    let last = inside.next_back().map(|(i, _)| i).or(first);
                     first.zip(last)
                 };
                 if let (Some((a, b)), Some((x, y))) = (ends(layer), ends(next)) {
@@ -980,7 +1109,10 @@ impl Grid {
         let (cu, cv) = (self.chain(u), self.chain(v));
         let common = cu.iter().zip(cv).take_while(|(x, y)| x == y).count();
         let closing = (cu.len() - common) as f32 * PAD;
-        let opening: f32 = cv[common..].iter().map(|&c| PAD + self.frames[c].lead[0]).sum();
+        let opening: f32 = cv[common..]
+            .iter()
+            .map(|&c| PAD + self.frames[c].lead[0])
+            .sum();
         (a.size[0] + b.size[0]) / 2.0 + self.between(u, v) + closing + opening
     }
 
@@ -1019,8 +1151,11 @@ impl Grid {
         }
         let rounds = if self.cells.len() > 1_500 { 24 } else { 60 };
         for it in 0..rounds {
-            let order: Vec<usize> =
-                if it % 2 == 0 { (0..ranks).collect() } else { (0..ranks).rev().collect() };
+            let order: Vec<usize> = if it % 2 == 0 {
+                (0..ranks).collect()
+            } else {
+                (0..ranks).rev().collect()
+            };
             for r in order {
                 let layer = &self.layers[r];
                 let (want, weight) = self.wants(layer, it, rounds);
@@ -1122,7 +1257,11 @@ impl Grid {
         let right = |c: usize| n + 2 * c + 1;
         let mut rules = Vec::new();
         for (c, frame) in self.frames.iter().enumerate() {
-            rules.push(Rule { a: left(c), b: right(c), gap: frame.min[0] });
+            rules.push(Rule {
+                a: left(c),
+                b: right(c),
+                gap: frame.min[0],
+            });
         }
         let half = |v: usize| self.cells[v].size[0] / 2.0;
         for layer in &self.layers {
@@ -1135,7 +1274,11 @@ impl Grid {
                 let mut edge: Option<(usize, f32)> = last.map(|u| (u, half(u)));
                 for &c in before[common..].iter().rev() {
                     if let Some((e, h)) = edge {
-                        rules.push(Rule { a: e, b: right(c), gap: h + PAD });
+                        rules.push(Rule {
+                            a: e,
+                            b: right(c),
+                            gap: h + PAD,
+                        });
                     }
                     edge = Some((right(c), 0.0));
                 }
@@ -1144,20 +1287,32 @@ impl Grid {
                 let mut room = gap;
                 for &c in &chain[common..] {
                     if let Some((e, h)) = edge {
-                        rules.push(Rule { a: e, b: left(c), gap: h + room });
+                        rules.push(Rule {
+                            a: e,
+                            b: left(c),
+                            gap: h + room,
+                        });
                     }
                     edge = Some((left(c), 0.0));
                     room = PAD + self.frames[c].lead[0];
                 }
                 if let Some((e, h)) = edge {
-                    rules.push(Rule { a: e, b: v, gap: h + room + half(v) });
+                    rules.push(Rule {
+                        a: e,
+                        b: v,
+                        gap: h + room + half(v),
+                    });
                 }
                 last = Some(v);
             }
             if let Some(u) = last {
                 let mut edge = (u, half(u));
                 for &c in self.chain(u).iter().rev() {
-                    rules.push(Rule { a: edge.0, b: right(c), gap: edge.1 + PAD });
+                    rules.push(Rule {
+                        a: edge.0,
+                        b: right(c),
+                        gap: edge.1 + PAD,
+                    });
                     edge = (right(c), 0.0);
                 }
             }
@@ -1204,7 +1359,13 @@ impl Grid {
     fn nested(&self, at: impl Fn(usize) -> bool, room: impl Fn(usize) -> f32) -> f32 {
         (0..self.frames.len())
             .filter(|&c| at(c))
-            .map(|c| self.chains[c].iter().filter(|&&p| at(p)).map(|&p| room(p)).sum::<f32>())
+            .map(|c| {
+                self.chains[c]
+                    .iter()
+                    .filter(|&&p| at(p))
+                    .map(|&p| room(p))
+                    .sum::<f32>()
+            })
             .fold(0.0, f32::max)
     }
 
@@ -1225,10 +1386,16 @@ impl Grid {
 
     /// A cluster's length across layers without the room added for its title.
     fn content(&self, c: usize) -> f32 {
-        let Some((lo, hi)) = self.reach[c] else { return 0.0 };
+        let Some((lo, hi)) = self.reach[c] else {
+            return 0.0;
+        };
         let half = |r: usize| {
-            let sizes = self.layers[r].iter().filter(|&&v| self.chain(v).contains(&c));
-            sizes.map(|&v| self.cells[v].size[1] / 2.0).fold(0.0, f32::max)
+            let sizes = self.layers[r]
+                .iter()
+                .filter(|&&v| self.chain(v).contains(&c));
+            sizes
+                .map(|&v| self.cells[v].size[1] / 2.0)
+                .fold(0.0, f32::max)
         };
         self.y[hi] - self.y[lo] + half(lo) + half(hi) + 2.0 * PAD
     }
@@ -1250,7 +1417,10 @@ impl Grid {
             .collect();
         let closing: Vec<f32> = (0..ranks)
             .map(|r| {
-                self.nested(|c| self.reach[c].is_some_and(|s| s.1 == r), |c| PAD + self.frames[c].tail + self.extra[c])
+                self.nested(
+                    |c| self.reach[c].is_some_and(|s| s.1 == r),
+                    |c| PAD + self.frames[c].tail + self.extra[c],
+                )
             })
             .collect();
         let mut y = vec![0.0f32; ranks];
@@ -1271,10 +1441,17 @@ impl Grid {
     fn frames(&self) -> Vec<[f32; 4]> {
         let mut boxes = vec![[f32::MAX, f32::MAX, f32::MIN, f32::MIN]; self.frames.len()];
         for (v, cell) in self.cells.iter().enumerate() {
-            let (Kind::Real | Kind::Dummy(_), Some(c)) = (cell.kind, cell.cluster) else { continue };
+            let (Kind::Real | Kind::Dummy(_), Some(c)) = (cell.kind, cell.cluster) else {
+                continue;
+            };
             let (x, y, b) = (self.x[v], self.y[cell.rank], &mut boxes[c]);
             let (hw, hh) = (cell.size[0] / 2.0, cell.size[1] / 2.0);
-            *b = [b[0].min(x - hw), b[1].min(y - hh), b[2].max(x + hw), b[3].max(y + hh)];
+            *b = [
+                b[0].min(x - hw),
+                b[1].min(y - hh),
+                b[2].max(x + hw),
+                b[3].max(y + hh),
+            ];
         }
         let mut order: Vec<usize> = (0..self.frames.len()).collect();
         order.sort_by_key(|&c| std::cmp::Reverse(self.chains[c].len()));
@@ -1307,7 +1484,12 @@ impl Grid {
             boxes[c] = b;
             if let Some(p) = frame.parent {
                 let q = &mut boxes[p];
-                *q = [q[0].min(b[0]), q[1].min(b[1]), q[2].max(b[2]), q[3].max(b[3])];
+                *q = [
+                    q[0].min(b[0]),
+                    q[1].min(b[1]),
+                    q[2].max(b[2]),
+                    q[3].max(b[3]),
+                ];
             }
         }
         boxes
@@ -1322,7 +1504,10 @@ impl Grid {
         }
         bands
             .into_iter()
-            .map(|(r, h)| Level { top: self.y[r] - h / 2.0, bottom: self.y[r] + h / 2.0 })
+            .map(|(r, h)| Level {
+                top: self.y[r] - h / 2.0,
+                bottom: self.y[r] + h / 2.0,
+            })
             .collect()
     }
 }
@@ -1406,7 +1591,7 @@ fn inversions(edges: &[(usize, usize)], len: usize) -> usize {
             let mut k = edges[j].1 + 1;
             while k > 0 {
                 below += tree[k];
-                k -= k & k.wrapping_neg();
+                k -= k.isolate_lowest_one();
             }
             total += done - below;
             j += 1;
@@ -1415,7 +1600,7 @@ fn inversions(edges: &[(usize, usize)], len: usize) -> usize {
             let mut k = e.1 + 1;
             while k < tree.len() {
                 tree[k] += 1;
-                k += k & k.wrapping_neg();
+                k += k.isolate_lowest_one();
             }
             done += 1;
         }
