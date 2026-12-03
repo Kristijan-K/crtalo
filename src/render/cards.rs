@@ -3,7 +3,7 @@ use super::text::{self, Type};
 use super::{Local, Theme, shapes};
 use crate::assets::Picture;
 use crate::geometry::{self, FRAME_TITLE, TITLE_BAR};
-use crate::scene::{Align, Dash, Element, Font, Style};
+use crate::scene::{Align, Dash, Element, Font};
 use rune::tok::{Family, TextStyle};
 use rune::{Color, El, LineCap, Shape, canvas, el, rich, text as label};
 use rune_kit::syntax::{self, SyntaxTheme};
@@ -19,10 +19,6 @@ fn card(local: &Local, e: &Element) -> El {
         .radius(e.style.corner_radius * local.zoom)
 }
 
-fn unset(value: &str, default: fn(Style) -> String) -> bool {
-    value == default(Style::default())
-}
-
 pub fn sticky(local: &Local, e: &Element, theme: &Theme) -> El {
     let z = local.zoom;
     let mut note = card(local, e)
@@ -30,13 +26,16 @@ pub fn sticky(local: &Local, e: &Element, theme: &Theme) -> El {
         .shadow(2.0 * z, 8.0 * z, Color::BLACK.alpha(0.16))
         .shadow(0.5 * z, 1.5 * z, Color::BLACK.alpha(0.12));
     let ink = theme.color(&e.style.stroke);
-    if let Some(lw) =
-        shapes::line_width(e, z).filter(|_| ink.a > 0.0 && !unset(&e.style.stroke, |s| s.stroke))
-    {
+    if let Some(lw) = shapes::line_width(e, z).filter(|_| ink.a > 0.0) {
         note = note.border(lw, ink);
     }
     if let Some(placed) = text::place(e) {
-        note = note.child(placed.el(z, theme.label(e), [0.0, 0.0]));
+        note = note.child(
+            el().absolute(0.0, 0.0)
+                .size(e.w * z, e.h * z)
+                .clip_rounded(0.0)
+                .child(placed.el(z, theme.label(e), [0.0, 0.0])),
+        );
     }
     note
 }
@@ -203,16 +202,23 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     let z = local.zoom;
     let code = e.code.as_ref()?;
     let layout = geometry::code_layout(e)?;
-    let look = code_theme(match code.theme.as_deref() {
+    let app_dark = match code.theme.as_deref() {
         Some(name) => name == "dark",
         None => theme.dark,
-    });
-    let card_fill = if unset(&e.style.fill, |s| s.fill) || e.style.fill == "transparent" {
-        look.card
+    };
+    let card_fill = if e.style.fill == "auto" {
+        code_theme(app_dark).card
     } else {
         theme.color(&e.style.fill)
     };
-    let (border, lw) = if unset(&e.style.stroke, |s| s.stroke) {
+    let dark = if code.theme.is_none() && card_fill.a > 0.5 {
+        card_fill.luminance() < 0.18
+    } else {
+        app_dark
+    };
+    let look = code_theme(dark);
+    let text_color = e.style.text_color.as_deref().map(|c| theme.color(c));
+    let (border, lw) = if e.style.stroke == "auto" {
         (look.border, (1.0 * z).max(0.7))
     } else {
         (
@@ -274,7 +280,7 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
                 inner = inner.child(
                     label(title.lines().next().unwrap_or(""))
                         .font(mono(12.0))
-                        .color(look.faint)
+                        .color(text_color.unwrap_or(look.faint))
                         .truncate()
                         .w(room * z)
                         .absolute(68.0 * z, 0.0),
@@ -289,14 +295,14 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
                             .lh(TITLE_BAR * z)
                             .optical_size(11.0),
                     )
-                    .color(look.faint)
+                    .color(text_color.unwrap_or(look.faint))
                     .truncate()
                     .w((caption_width + 2.0) * z)
                     .absolute((e.w - 16.0 - caption_width) * z, 0.0),
             );
         }
         if text::drawable(layout.font_size * z) && layout.visible > 0 {
-            inner = inner.children(code_lines(local, e, &layout, &look));
+            inner = inner.children(code_lines(local, e, &layout, &look, text_color));
         }
     }
     let mut out =
@@ -320,6 +326,7 @@ fn code_lines(
     e: &Element,
     layout: &geometry::CodeLayout,
     look: &CodeTheme,
+    text_color: Option<Color>,
 ) -> Vec<El> {
     let z = local.zoom;
     let Some(code) = &e.code else {
@@ -344,9 +351,12 @@ fn code_lines(
         })
         .collect();
     let body = shown.join("\n");
-    let spans = look
-        .syntax
-        .spans(&syntax::highlight(code.lang.as_deref(), &body), 0);
+    let spans = if text_color.is_some() {
+        Vec::new()
+    } else {
+        look.syntax
+            .spans(&syntax::highlight(code.lang.as_deref(), &body), 0)
+    };
     let top = (layout.top - e.y) * z;
     let mut out = Vec::new();
     // Each line is its own text at an exact height, so anchors and bands stay on it.
@@ -373,14 +383,14 @@ fn code_lines(
                     .child(
                         label((code.start_line as usize + i).to_string())
                             .font(style)
-                            .color(look.faint),
+                            .color(text_color.unwrap_or(look.faint)),
                     ),
             );
         }
         if !line.is_empty() {
             let line = rich(line.clone(), local_spans)
                 .font(style)
-                .color(look.text)
+                .color(text_color.unwrap_or(look.text))
                 .absolute((layout.left - e.x) * z, y)
                 // Wider than any shown line, so it never wraps.
                 .w((e.w * 2.0 + 400.0) * z);
@@ -427,9 +437,7 @@ pub fn image(local: &Local, e: &Element, theme: &Theme, picture: Option<&Picture
         None => out = out.child(placeholder(e, theme, picture, z)),
     }
     let ink = theme.color(&e.style.stroke);
-    if let Some(lw) =
-        shapes::line_width(e, z).filter(|_| ink.a > 0.0 && !unset(&e.style.stroke, |s| s.stroke))
-    {
+    if let Some(lw) = shapes::line_width(e, z).filter(|_| ink.a > 0.0) {
         out = out.child(
             el().absolute(0.0, 0.0)
                 .size(w, h)
@@ -467,7 +475,12 @@ fn placeholder(e: &Element, theme: &Theme, picture: Option<&Picture>, z: f32) ->
         .border((1.5 * z).max(1.0), theme.muted.alpha(0.6))
         .border_dash(6.0 * z, 4.0 * z);
     if let Some(placed) = text::place(&stand_in) {
-        out = out.child(placed.el(z, theme.muted, [0.0, 0.0]));
+        let color = e
+            .style
+            .text_color
+            .as_deref()
+            .map_or(theme.muted, |c| theme.color(c));
+        out = out.child(placed.el(z, color, [0.0, 0.0]));
     }
     out
 }

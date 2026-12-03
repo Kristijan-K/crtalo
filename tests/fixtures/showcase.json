@@ -916,8 +916,8 @@
    "w": 360,
    "h": 190,
    "style": {
-    "stroke": "#5541bf",
-    "fill": "#eeebff",
+    "stroke": "auto",
+    "fill": "auto",
     "stroke_width": 2,
     "corner_radius": 8,
     "roughness": 0
@@ -991,8 +991,8 @@
    "w": 190,
    "h": 100,
    "style": {
-    "stroke": "#5541bf",
-    "fill": "#eeebff",
+    "stroke": "auto",
+    "fill": "auto",
     "stroke_width": 2,
     "corner_radius": 8,
     "roughness": 0

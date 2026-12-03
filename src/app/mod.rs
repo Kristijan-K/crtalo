@@ -15,7 +15,7 @@ use crate::ai::{self, Client, Event, Settings};
 use crate::assets::Assets;
 use crate::persistence::Persistence;
 use crate::render::RenderContext;
-use crate::scene::{Document, Element, Store, VERSION, Viewport};
+use crate::scene::{Document, Element, Store, Viewport};
 use document::startup_document;
 use gesture::Gesture;
 use headless::Headless;
@@ -258,10 +258,7 @@ impl AppState {
     }
 
     pub fn commit(&mut self, mut document: Document) {
-        // The first edit brings an older document up to date.
-        if document != self.store.document {
-            document.version = VERSION;
-        }
+        crate::scene::upgrade_on_edit(&self.store.document, &mut document);
         match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;

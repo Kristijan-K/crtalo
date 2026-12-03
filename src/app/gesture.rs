@@ -2,7 +2,7 @@
 use super::headless::fitted;
 use super::{AppState, Modal, Mode};
 use crate::geometry::{self, Point};
-use crate::scene::{Author, Bindings, Document, Element};
+use crate::scene::{Author, Bindings, Brush, Document, Element};
 use rune::{Drag, Phase, TextEdit, WheelEvent};
 use std::time::Instant;
 
@@ -84,6 +84,7 @@ impl Pen {
         }
         e.time_ms = self.time_ms;
         e.author = Some(Author::User);
+        e.brush = Some(Brush::Ink);
         e
     }
 }

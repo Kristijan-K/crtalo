@@ -20,11 +20,13 @@ pub const FRAME_TITLE: f32 = 22.0;
 /// Element lookup by ID for one pass over a document.
 pub struct Index<'a> {
     elements: HashMap<&'a str, &'a Element>,
+    version: u32,
 }
 
 impl<'a> Index<'a> {
     pub fn new(document: &'a Document) -> Self {
         Self {
+            version: document.version,
             elements: document
                 .elements
                 .iter()
@@ -242,12 +244,11 @@ pub fn regions_of(e: &Element, strokes: &[Vec<Point>]) -> Vec<Vec<Point>> {
         .collect()
 }
 
-/// Whether a freehand stroke's fill is meant to show. The format's default fill stands for "not
-/// set" on a stroke that only happens to end where it began.
-pub fn has_fill(e: &Element) -> bool {
-    e.style.fill != "transparent"
+/// Version 1 freehand never painted a fill; version 2 honours every explicit fill colour.
+pub fn has_fill(e: &Element, version: u32) -> bool {
+    version >= 2
+        && e.style.fill != "transparent"
         && e.style.fill_style != crate::scene::FillStyle::None
-        && (e.closed || e.style.fill != crate::scene::Style::default().fill)
 }
 
 fn raw_points(e: &Element) -> Vec<Point> {
@@ -260,8 +261,13 @@ fn raw_points(e: &Element) -> Vec<Point> {
 
 // Connectors
 
-/// The vertices of a line or arrow after its bindings and route are resolved.
+/// The actual drawn polyline after bindings, routing and rounded elbows are resolved.
 pub fn arrow_points(document: &Document, e: &Element) -> Vec<Point> {
+    connector(&Index::new(document), e)
+}
+
+/// Route vertices before an elbow's corners are rounded, for preserving an editable route.
+pub fn connector_vertices(document: &Document, e: &Element) -> Vec<Point> {
     vertices(&Index::new(document), e)
 }
 
@@ -891,29 +897,38 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
         _ => 1.0,
     };
     b = [b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow];
-    if e.kind == "frame" {
-        b[1] -= FRAME_TITLE;
-    }
-    if e.kind == "text" {
-        // Text wider than its box wraps downwards, so it can run past the bottom. Without a box it
-        // runs on.
-        let size = font_size(e);
-        let unboxed = e.w < size;
-        let per_line = if unboxed {
-            f32::INFINITY
-        } else {
-            (e.w / (size * 0.5)).max(1.0)
-        };
-        let lines: f32 = e.label.as_deref().map_or(0.0, |t| {
-            t.split('\n')
-                .map(|l| (l.chars().count() as f32 / per_line).ceil().max(1.0))
-                .sum()
-        });
-        b[3] = b[3].max(e.y + (lines * size * 1.3).min(100_000.0));
-        if unboxed && let Some(text) = &e.label {
-            let widest = text.lines().map(estimated_ems).fold(0.0, f32::max);
-            b[2] = b[2].max(e.x + widest * size * 1.1);
+    if e.kind == "frame" && e.label.as_deref().is_some_and(|s| !s.trim().is_empty()) {
+        // The title is above the frame before the whole card is rotated.
+        let title = [
+            [e.x, e.y - FRAME_TITLE],
+            [e.x + e.w.max(40.0), e.y - FRAME_TITLE],
+            [e.x + e.w.max(40.0), e.y],
+            [e.x, e.y],
+        ]
+        .map(|p| turned(e, p));
+        if let Some(title) = bounds_of(&title) {
+            b = union(b, title);
         }
+    }
+    if is_connector(e)
+        && e.label.as_deref().is_some_and(|s| !s.trim().is_empty())
+        && let Some(path) = strokes.first()
+    {
+        // Connector labels may extend beyond the line, in particular on a vertical connector.
+        // Eight lines and this width are the renderer's maximum for a connector label.
+        let size = e.style.font_size.unwrap_or(13.0);
+        let middle = along(path, path_length(path) / 2.0);
+        let half_width = 180.0_f32.max(size * 8.0) / 2.0 + 4.0;
+        let half_height = size * 1.3 * 8.0 / 2.0 + 4.0;
+        b = union(
+            b,
+            [
+                middle[0] - half_width,
+                middle[1] - half_height,
+                middle[0] + half_width,
+                middle[1] + half_height,
+            ],
+        );
     }
     b
 }
@@ -973,7 +988,8 @@ pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
             .iter()
             .flat_map(|s| s.windows(2))
             .any(|w| segment_distance(p, w[0], w[1]) <= reach)
-            || (has_fill(e) && regions_of(e, &strokes).iter().any(|r| inside(p, r)));
+            || (has_fill(e, index.version)
+                && regions_of(e, &strokes).iter().any(|r| inside(p, r)));
     }
     contains(e, p, 0.0)
 }

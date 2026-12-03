@@ -95,12 +95,10 @@ impl Theme {
         }
     }
 
-    /// The fill of an area element. `auto` is a plain surface, and a frame nobody coloured is
-    /// clear.
+    /// The fill of an area element. `auto` is a plain surface.
     fn fill(&self, e: &Element) -> Color {
         match e.style.fill.as_str() {
             "auto" => self.panel,
-            fill if e.kind == "frame" && fill == Style::default().fill => Color::TRANSPARENT,
             fill => self.color(fill),
         }
     }
@@ -130,15 +128,8 @@ impl Theme {
             return self.color(color);
         }
         match e.kind.as_str() {
-            // The format's default stroke stands for "not set" on text, which always followed
-            // the theme.
-            "text" | "line" | "arrow" => {
-                if e.kind != "text" || e.style.stroke == Style::default().stroke {
-                    self.ink
-                } else {
-                    self.color(&e.style.stroke)
-                }
-            }
+            "text" => self.color(&e.style.stroke),
+            "line" | "arrow" => self.ink,
             _ => match e.style.fill_style {
                 FillStyle::Solid => self.on(self.fill(e)),
                 FillStyle::None => self.ink,
@@ -218,6 +209,9 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         let mut version = DefaultHasher::new();
         fingerprint(e, &mut version);
         (theme, zoom.to_bits()).hash(&mut version);
+        if e.kind == "freehand" {
+            document.version.hash(&mut version);
+        }
         if geometry::is_connector(e) {
             points(&strokes, &mut version);
         }
@@ -232,7 +226,14 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
             DRAWN.set(DRAWN.get() + 1);
             el().absolute(0.0, 0.0)
                 .size(local.size[0], local.size[1])
-                .children(element(&local, e, &theme, &strokes, picture.as_ref()))
+                .children(element(
+                    &local,
+                    e,
+                    &theme,
+                    &strokes,
+                    picture.as_ref(),
+                    document.version,
+                ))
         });
         root = root.child(
             el().key(format!("element-{}", e.id))
@@ -252,10 +253,11 @@ fn element(
     theme: &Theme,
     strokes: &[Vec<Point>],
     picture: Option<&Picture>,
+    version: u32,
 ) -> Vec<El> {
     match e.kind.as_str() {
         "freehand" => {
-            let mut out = shapes::freehand(local, e, theme, strokes);
+            let mut out = shapes::freehand(local, e, theme, strokes, version);
             if e.closed {
                 out.extend(label(local, e, theme));
             }
@@ -315,6 +317,7 @@ fn label(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     Some(turn(
         el().absolute(x, y)
             .size((e.w * local.zoom).max(1.0), (e.h * local.zoom).max(1.0))
+            .clip_rounded(0.0)
             .child(content),
         e,
     ))

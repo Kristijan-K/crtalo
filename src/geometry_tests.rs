@@ -119,7 +119,8 @@ fn routes_run_from_edge_to_edge_and_are_hit_where_drawn() {
                 assert!(touches(&index, &d.elements[2], p, 1.0), "{route:?}");
             }
             if route == Route::Elbow {
-                let corners = arrow_points(&d, &d.elements[2]);
+                assert_eq!(arrow_points(&d, &d.elements[2]), *path);
+                let corners = connector_vertices(&d, &d.elements[2]);
                 for w in corners.windows(2) {
                     assert!(
                         (w[0][0] - w[1][0]).abs() < 0.01 || (w[0][1] - w[1][1]).abs() < 0.01,
@@ -264,9 +265,13 @@ fn closed_strokes_fill_and_open_ones_do_not() {
     e.style.fill = "#ffd43b".into();
     e.points.push([1.0, 2.0]);
     assert_eq!(d(&e).hit(50.0, 50.0).as_deref(), Some("s"), "its ends meet");
-    // Version 1 strokes carry the default fill and were never filled.
+    // The default colour is still an explicit colour in version 2.
     e.style.fill = crate::scene::Style::default().fill;
-    assert_eq!(d(&e).hit(50.0, 50.0), None);
+    assert_eq!(d(&e).hit(50.0, 50.0).as_deref(), Some("s"));
+    // Version 1 strokes were never filled, regardless of their stored fill.
+    let mut old = d(&e);
+    old.version = 1;
+    assert_eq!(old.hit(50.0, 50.0), None);
 }
 
 #[test]
@@ -340,6 +345,21 @@ fn content_bounds_hold_everything_painted() {
     assert!(b[0] <= 90.0 && b[2] >= 150.0 && b[2] < 160.0, "{b:?}");
     let frame = shape("f", "frame", 0.0, 0.0, 100.0, 100.0);
     assert!(content_bounds(&document([frame]), |_| true).unwrap()[1] <= -FRAME_TITLE);
+}
+
+#[test]
+fn bounds_include_connector_labels_and_turned_frame_titles() {
+    let mut line = shape("line", "line", 0.0, 0.0, 0.0, 200.0);
+    line.points = vec![[0.0, 0.0], [0.0, 200.0]];
+    line.label = Some("A connector label".into());
+    let bounds = content_bounds(&document([line]), |_| true).unwrap();
+    assert!(bounds[0] <= -90.0 && bounds[2] >= 90.0);
+    let mut frame = shape("frame", "frame", 0.0, 0.0, 200.0, 100.0);
+    frame.rotation = 90.0;
+    let title_corner = turned(&frame, [frame.x, frame.y - FRAME_TITLE]);
+    let bounds = content_bounds(&document([frame]), |_| true).unwrap();
+    assert!(title_corner[0] >= bounds[0] && title_corner[0] <= bounds[2]);
+    assert!(title_corner[1] >= bounds[1] && title_corner[1] <= bounds[3]);
 }
 
 #[test]

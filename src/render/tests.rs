@@ -64,7 +64,7 @@ fn text_colour_wins_then_contrast_then_auto() {
     let mut text = Element::new("text", 0.0, 0.0);
     assert_eq!(dark.label(&text), dark.ink);
     text.style.stroke = Style::default().stroke;
-    assert_eq!(dark.label(&text), dark.ink, "version 1 text");
+    assert_eq!(dark.label(&text), rune::color::hex("#5541bf").unwrap());
     text.style.stroke = "#0b7285".into();
     assert_eq!(dark.label(&text), rune::color::hex("#0b7285").unwrap());
     // A barely there fill does not decide.

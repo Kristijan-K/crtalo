@@ -49,11 +49,15 @@ impl Headless {
                     i += 1;
                 }
                 "--fit" => {
-                    let padding = next.and_then(|n| n.parse::<f32>().ok());
-                    if padding.is_some() {
-                        i += 1;
-                    }
-                    let padding = padding.unwrap_or(PADDING);
+                    let padding = match next.filter(|n| !n.starts_with("--")) {
+                        Some(value) => {
+                            i += 1;
+                            value
+                                .parse::<f32>()
+                                .map_err(|_| "--fit padding must be a number")?
+                        }
+                        None => PADDING,
+                    };
                     if !(0.0..=100_000.0).contains(&padding) {
                         return Err("--fit padding must be 0 or more".into());
                     }
@@ -75,14 +79,16 @@ impl Headless {
                 "--plain" => out.plain = true,
                 "--grid-overlay" => out.grid_overlay = true,
                 "--only" => {
-                    out.only = Some(
-                        needed()?
-                            .split(',')
-                            .map(str::trim)
-                            .filter(|id| !id.is_empty())
-                            .map(str::to_owned)
-                            .collect(),
-                    );
+                    let ids: HashSet<String> = needed()?
+                        .split(',')
+                        .map(str::trim)
+                        .filter(|id| !id.is_empty())
+                        .map(str::to_owned)
+                        .collect();
+                    if ids.is_empty() {
+                        return Err("--only needs at least one element ID".into());
+                    }
+                    out.only = Some(ids);
                     i += 1;
                 }
                 "--assets" => {
@@ -110,7 +116,7 @@ impl Headless {
                 .map(|b| [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]),
             (None, None) => None,
         };
-        let most = if self.view.is_some() { 200.0 } else { 8.0 };
+        let most = if self.view.is_some() { f32::MAX } else { 8.0 };
         match world {
             Some(world) => fitted(world, size, most),
             None => document.viewport.clone(),
@@ -121,10 +127,10 @@ impl Headless {
 /// The viewport showing `[left, top, right, bottom]` centred and as large as fits.
 pub fn fitted(world: [f32; 4], size: [f32; 2], most: f32) -> Viewport {
     let (w, h) = (
-        (world[2] - world[0]).max(0.01),
-        (world[3] - world[1]).max(0.01),
+        (world[2] - world[0]).max(1e-6),
+        (world[3] - world[1]).max(1e-6),
     );
-    let zoom = (size[0] / w).min(size[1] / h).clamp(0.0005, most);
+    let zoom = (size[0] / w).min(size[1] / h).clamp(1e-9, most);
     Viewport {
         pan_x: size[0] / 2.0 - (world[0] + w / 2.0) * zoom,
         pan_y: size[1] / 2.0 - (world[1] + h / 2.0) * zoom,
@@ -159,6 +165,8 @@ mod tests {
             "--view a,b,c,d",
             "--paper red",
             "--fit -3",
+            "--fit nonsense",
+            "--only ,",
             "--view",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
@@ -175,6 +183,14 @@ mod tests {
         let h = parse("--view 100,100,200,100").unwrap();
         let v = h.viewport(&document, [800.0, 800.0]);
         assert_eq!((v.zoom, v.pan_x, v.pan_y), (4.0, -400.0, -200.0));
+        let tiny = parse("--view 0,0,1,1")
+            .unwrap()
+            .viewport(&document, [800.0, 800.0]);
+        assert_eq!(tiny.zoom, 800.0);
+        let huge = parse("--view 0,0,10000000,10000000")
+            .unwrap()
+            .viewport(&document, [100.0, 100.0]);
+        assert!((huge.zoom - 0.00001).abs() < 1e-8);
         let mut a = Element::new("rect", 0.0, 0.0);
         (a.x, a.y, a.w, a.h) = (1_000.0, 1_000.0, 300.0, 100.0);
         let mut b = a.clone();

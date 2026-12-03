@@ -863,7 +863,14 @@ fn a_save_never_refers_to_a_missing_image() {
     lost.insert("rect");
     assert!(lost.save_current().is_err());
     assert_eq!(persistence::load(&path).unwrap().0.elements.len(), 1);
-    assert!(persistence::save_recovery(&dir.join("recovery"), &lost.store.document, Some(&lost.assets)).is_err());
+    assert!(
+        persistence::save_recovery(
+            &dir.join("recovery"),
+            &lost.store.document,
+            Some(&lost.assets)
+        )
+        .is_err()
+    );
     drop(lost);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -931,6 +938,7 @@ fn the_pen_records_timing_and_the_person() {
     assert!(*e.time_ms.last().unwrap() >= 10);
     assert!(e.pressure.is_empty(), "no pressure is invented");
     assert_eq!(e.author, Some(crate::scene::Author::User));
+    assert_eq!(e.brush, Some(crate::scene::Brush::Ink));
     assert_eq!(e.style.stroke, "auto");
     rt.state.store.document.validate().unwrap();
 }
@@ -1024,6 +1032,10 @@ fn a_document_becomes_version_two_when_first_edited() {
         ..Document::default()
     };
     old.elements.push(Element::new("rect", 100.0, 100.0));
+    let mut pen = Element::new("freehand", 100.0, 100.0);
+    pen.points = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 0.0]];
+    pen.style.fill = "#eeebff".into();
+    old.elements.push(pen);
     let mut s = state();
     s.store = Store::new(old.clone()).unwrap();
     s.zoom_by(1.2);
@@ -1036,6 +1048,7 @@ fn a_document_becomes_version_two_when_first_edited() {
     assert_eq!(s.store.document.version, 1);
     s.insert("ellipse");
     assert_eq!(s.store.document.version, 2);
+    assert_eq!(s.store.document.elements[1].style.fill, "transparent");
 
     // An AI change is an edit too.
     let mut store = Store::new(old).unwrap();

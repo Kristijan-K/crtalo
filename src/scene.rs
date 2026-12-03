@@ -434,7 +434,11 @@ impl Element {
                 style.stroke = "transparent".into();
                 style.corner_radius = 0.0;
             }
-            "code" => style.corner_radius = 8.0,
+            "code" => {
+                style.stroke = "auto".into();
+                style.fill = "auto".into();
+                style.corner_radius = 8.0;
+            }
             _ => {}
         }
         Self {
@@ -705,11 +709,33 @@ impl Store {
             return Err("Canvas changed while AI was working".into());
         }
         let mut next = apply_patch(&self.document, patch, selected, generation)?;
-        if next != self.document {
-            next.version = VERSION;
-        }
+        upgrade_on_edit(&self.document, &mut next);
         self.commit(next)
     }
+}
+
+/// Upgrade on a real edit without making old, formerly unfilled pen strokes suddenly fill in.
+pub fn upgrade_on_edit(previous: &Document, next: &mut Document) {
+    if *previous == *next {
+        return;
+    }
+    if previous.version == 1 {
+        let old: HashMap<&str, &Element> = previous
+            .elements
+            .iter()
+            .map(|e| (e.id.as_str(), e))
+            .collect();
+        for element in &mut next.elements {
+            if element.kind == "freehand"
+                && old.get(element.id.as_str()).is_some_and(|before| {
+                    before.kind == "freehand" && before.style.fill == element.style.fill
+                })
+            {
+                element.style.fill = "transparent".into();
+            }
+        }
+    }
+    next.version = VERSION;
 }
 
 /// Validate a patch atomically. The untrusted model never edits the live document directly.
@@ -792,7 +818,16 @@ pub fn detach_deleted(document: &Document, e: &mut Element, deleted: &HashSet<&s
     if !start && !end {
         return;
     }
-    let points = arrow_points(document, e);
+    let points = if e.style.route == Route::Elbow {
+        geometry::connector_vertices(document, e)
+    } else {
+        arrow_points(document, e)
+    };
+    if e.style.route == Route::Curved {
+        // The resolved path is already curved. Keep it as a polyline instead of smoothing it
+        // a second time after detachment.
+        e.style.route = Route::Straight;
+    }
     let min_x = points.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
     let min_y = points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
     let max_x = points

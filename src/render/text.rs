@@ -79,7 +79,7 @@ pub fn advance(line: &str, look: Type) -> f32 {
 /// an ellipsis when text remains.
 pub fn wrap(content: &str, look: Type, width: f32, limit: usize) -> Lines {
     let limit = limit.clamp(1, MAX_LINES);
-    let width = width.max(look.size * 0.5);
+    let width = width.max(0.0);
     let space = advance(" ", look);
     let mut out = Lines::default();
     'text: for paragraph in content.split('\n') {
@@ -235,9 +235,16 @@ fn fit(
     fixed: bool,
     height: f32,
     room: impl Fn(f32) -> f32,
-) -> (Lines, Type, f32) {
+) -> Option<(Lines, Type, f32)> {
     loop {
         let line = look.size * LINE;
+        if height < line {
+            if fixed || look.size <= MIN_SIZE {
+                return None;
+            }
+            look.size = (look.size - 1.0).max(MIN_SIZE);
+            continue;
+        }
         let most = ((height / line).floor() as usize).clamp(1, MAX_LINES);
         // Wide shapes narrow with every line, so try few lines first.
         let mut best = None;
@@ -252,16 +259,22 @@ fn fit(
             best = Some((wrapped, width));
             if fits {
                 let (lines, width) = best.expect("just set");
-                return (lines, look, width);
+                return Some((lines, look, width));
             }
             n += if n < 12 { 1 } else { n / 4 };
         }
         if fixed || look.size <= MIN_SIZE {
-            let (lines, width) = best.unwrap_or_else(|| {
-                let width = room(line).max(look.size);
-                (wrap(content, look, width, 1), width)
-            });
-            return (lines, look, width);
+            let (lines, width) = match best {
+                Some(best) => best,
+                None => {
+                    let width = room(line);
+                    if width <= 0.0 {
+                        return None;
+                    }
+                    (wrap(content, look, width, 1), width)
+                }
+            };
+            return Some((lines, look, width));
         }
         look.size = (look.size - 1.0).max(MIN_SIZE);
     }
@@ -276,30 +289,18 @@ pub fn place(e: &Element) -> Option<Placed> {
         weight: if e.kind == "sticky" { 450.0 } else { 550.0 },
     };
     let align = geometry::align(e);
-    if e.kind == "text" && e.w < look.size {
-        // A box with no room asks for no wrapping.
-        let lines: Vec<String> = content
-            .split('\n')
-            .take(MAX_LINES)
-            .map(|l| l.chars().take(4_000).collect())
-            .collect();
-        let width = lines.iter().map(|l| advance(l, look)).fold(1.0, f32::max);
-        return Some(Placed {
-            lines,
-            look,
-            at: [0.0, 0.0],
-            width: width.ceil(),
-            align: Align::Left,
-        });
-    }
     if e.kind == "text" {
-        let wrapped = wrap(content, look, e.w, MAX_LINES);
+        let limit = (e.h / (look.size * LINE)).floor() as usize;
+        if e.w <= 0.0 || limit == 0 {
+            return None;
+        }
+        let wrapped = wrap(content, look, e.w, limit);
         let height = wrapped.lines.len() as f32 * look.size * LINE;
         return Some(Placed {
             lines: wrapped.lines,
             look,
             at: [0.0, ((e.h - height) / 2.0).max(0.0)],
-            width: e.w.max(look.size * 0.5),
+            width: e.w,
             align,
         });
     }
@@ -307,7 +308,7 @@ pub fn place(e: &Element) -> Option<Placed> {
     if e.kind == "sticky" {
         let pad = (e.w.min(e.h) * 0.1).min(14.0);
         let width = (e.w - pad * 2.0).max(1.0);
-        let (wrapped, look, _) = fit(content, look, fixed, e.h - pad * 2.0, |_| width);
+        let (wrapped, look, _) = fit(content, look, fixed, e.h - pad * 2.0, |_| width)?;
         return Some(Placed {
             lines: wrapped.lines,
             look,
@@ -318,7 +319,7 @@ pub fn place(e: &Element) -> Option<Placed> {
     }
     let (w, h) = (e.w, e.h);
     let inner = h - (h * 0.1).min(4.0) * 2.0;
-    let (wrapped, look, width) = fit(content, look, fixed, inner, |t| room(&e.kind, w, h, t));
+    let (wrapped, look, width) = fit(content, look, fixed, inner, |t| room(&e.kind, w, h, t))?;
     let height = wrapped.lines.len() as f32 * look.size * LINE;
     Some(Placed {
         lines: wrapped.lines,
@@ -411,21 +412,30 @@ mod tests {
     #[test]
     fn text_wraps_in_its_box_and_a_set_size_is_kept() {
         let mut e = Element::new("text", 0.0, 0.0);
-        (e.w, e.h) = (100.0, 20.0);
+        (e.w, e.h) = (100.0, 78.0);
         e.style.font_size = Some(20.0);
         e.label = Some("Several words that need more than one line".into());
         let placed = place(&e).unwrap();
         assert_eq!(placed.look.size, 20.0);
-        assert!(placed.lines.len() > 2);
-        assert_eq!(placed.at, [0.0, 0.0], "starts at the top once it overflows");
+        assert_eq!(placed.lines.len(), 3);
+        assert_eq!(
+            placed.at,
+            [0.0, 0.0],
+            "starts at the top once it fills the box"
+        );
+        assert!(placed.lines.last().unwrap().ends_with('…'));
         assert!(widest(&placed.lines, placed.look) <= 100.5);
+        e.h = 20.0;
+        assert!(place(&e).is_none(), "a fixed-size line cannot fit");
         e.h = 400.0;
         assert!(place(&e).unwrap().at[1] > 0.0);
         let mut small = Element::new("rect", 0.0, 0.0);
         (small.w, small.h) = (40.0, 14.0);
         small.label = Some("Overflowing".into());
         small.style.font_size = Some(30.0);
-        assert_eq!(place(&small).unwrap().look.size, 30.0);
+        assert!(place(&small).is_none(), "the fixed-size label cannot fit");
+        (e.w, e.h) = (4.0, 100.0);
+        assert!(place(&e).unwrap().width <= e.w, "narrow boxes stay boxed");
     }
 
     #[test]

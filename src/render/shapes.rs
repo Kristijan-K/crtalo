@@ -210,9 +210,15 @@ pub fn outlined(local: &Local, e: &Element, fill: Color, ink: Color, lw: Option<
     out
 }
 
-pub fn freehand(local: &Local, e: &Element, theme: &Theme, strokes: &[Vec<Point>]) -> Vec<El> {
+pub fn freehand(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    strokes: &[Vec<Point>],
+    version: u32,
+) -> Vec<El> {
     let mut out = Vec::new();
-    if geometry::has_fill(e) {
+    if geometry::has_fill(e, version) {
         let regions: Vec<Vec<Point>> = geometry::regions_of(e, strokes)
             .iter()
             .map(|r| fill::thin(&local.all(r), STEP))
