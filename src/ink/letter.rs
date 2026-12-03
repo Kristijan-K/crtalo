@@ -486,7 +486,7 @@ fn decompose(c: char) -> Option<(char, char)> {
             let mut table = HashMap::new();
             for (mark, pairs) in COMPOSED {
                 let chars: Vec<char> = pairs.chars().collect();
-                for p in chars.chunks_exact(2) {
+                for p in chars.as_chunks::<2>().0 {
                     let base = match p[1] {
                         'i' if !matches!(mark, '\u{328}') => 'ı',
                         'j' => 'ȷ',

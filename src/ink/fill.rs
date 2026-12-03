@@ -480,8 +480,7 @@ fn trace(lines: &[f64], bands: &[Vec<[f64; 4]>], near: f64) -> Vec<Vec<P>> {
             links.push((find(k, s[1]), find(k + 1, s[3])));
         }
     }
-    for k in 0..lines.len() {
-        let (start, n) = offsets[k];
+    for (k, &(start, n)) in offsets.iter().enumerate() {
         let mut cover = vec![0u8; n];
         let above = k.checked_sub(1).and_then(|k| bands.get(k));
         for s in above.into_iter().flatten() {
@@ -1188,7 +1187,10 @@ mod tests {
         }
     }
 
-    fn regions() -> Vec<(Vec<[f32; 2]>, Vec<Vec<[f32; 2]>>)> {
+    type Ring = Vec<[f32; 2]>;
+    type RegionWithHoles = (Ring, Vec<Ring>);
+
+    fn regions() -> Vec<RegionWithHoles> {
         let u = vec![
             [0.0, 0.0],
             [60.0, 0.0],

@@ -7,6 +7,9 @@ use crate::scene::{Arrowhead, Brush, Hand, Stage};
 use serde::Deserialize;
 use std::fmt::Write;
 
+/// Timing tests must not contend with one another.
+static PERF_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 #[derive(Deserialize)]
 struct Planned {
     id: String,
@@ -493,6 +496,7 @@ fn several_subpaths_are_one_stroke_with_pen_ups() {
 
 #[test]
 fn five_hundred_strokes_are_quick() {
+    let _guard = PERF_LOCK.lock().unwrap();
     let hand = profile(Hand::Sketch);
     let points: Vec<Vec<[f32; 2]>> = (0..500)
         .map(|i| {
@@ -523,6 +527,7 @@ fn five_hundred_dense_recordings_fit_quickly_in_release() {
     if cfg!(debug_assertions) {
         return;
     }
+    let _guard = PERF_LOCK.lock().unwrap();
     let recordings: Vec<Vec<[f32; 2]>> = (0..500)
         .map(|i| {
             (0..200)
@@ -936,7 +941,7 @@ fn shapes() {
     .remove(0);
     let ring = vec![[0.0, 0.0], [240.0, 0.0], [240.0, 190.0], [0.0, 190.0]];
     let hole = vec![[80.0, 60.0], [160.0, 60.0], [160.0, 130.0], [80.0, 130.0]];
-    let cases: Vec<(Vec<[f32; 2]>, Hatch, Brush, f32, &str)> = vec![
+    let cases = [
         (
             blob.clone(),
             Hatch::marker(14.0),

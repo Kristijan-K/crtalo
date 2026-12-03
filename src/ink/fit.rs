@@ -45,7 +45,15 @@ pub fn scale(a: P, k: f64) -> P {
     [a[0] * k, a[1] * k]
 }
 pub fn len(a: P) -> f64 {
-    a[0].hypot(a[1])
+    let (x, y) = (a[0].abs(), a[1].abs());
+    // Document coordinates are bounded to 1e7, making a single square root
+    // safe and substantially cheaper than a fully scaled hypot in the hot
+    // path. Retain hypot's overflow/underflow behaviour for external callers.
+    if x < 1e100 && y < 1e100 && (x > 1e-150 || y > 1e-150 || (x == 0.0 && y == 0.0)) {
+        (x * x + y * y).sqrt()
+    } else {
+        a[0].hypot(a[1])
+    }
 }
 pub fn dist(a: P, b: P) -> f64 {
     len(sub(a, b))
@@ -192,6 +200,31 @@ fn corners(p: &[P], closed: bool, mode: Mode, size: f64) -> Vec<bool> {
             _ => 0.0,
         })
         .collect();
+    // A chord cannot turn more than the total absolute turning of the pieces
+    // it spans. Reject smooth dense windows with a linear sweep before doing
+    // the more expensive chord tests; leave a margin for floating-point error.
+    let possible_half = if !closed && n >= 32 {
+        let distance = lengths(p);
+        let mut sum = vec![0.0; n + 1];
+        for (i, angle) in turns.iter().enumerate() {
+            sum[i + 1] = sum[i] + angle.abs();
+        }
+        let (mut lo, mut hi) = (0, 0);
+        let mut possible = vec![false; n];
+        for i in 0..n {
+            while lo + 1 < i && distance[i] - distance[lo + 1] >= window * 0.5 {
+                lo += 1;
+            }
+            hi = hi.max(i);
+            while hi + 1 < n && distance[hi] - distance[i] < window * 0.5 {
+                hi += 1;
+            }
+            possible[i] = sum[hi + 1] - sum[lo] > CORNER - 1e-6;
+        }
+        Some(possible)
+    } else {
+        None
+    };
     let mut strength = vec![0.0f64; n];
     for i in 0..n {
         let (Some(a), Some(b)) = (at(i, -1, n, closed), at(i, 1, n, closed)) else {
@@ -220,10 +253,12 @@ fn corners(p: &[P], closed: bool, mode: Mode, size: f64) -> Vec<bool> {
             if sharp {
                 strength[i] = here;
             }
-        } else if let (Some(wide), Some(half)) = (
-            windowed(p, i, window, closed),
-            windowed(p, i, window * 0.5, closed),
-        ) && wide > CORNER
+        } else if possible_half.as_ref().is_none_or(|p| p[i])
+            && let (Some(wide), Some(half)) = (
+                windowed(p, i, window, closed),
+                windowed(p, i, window * 0.5, closed),
+            )
+            && wide > CORNER
             && half > CORNER
             && half > wide * 0.78
         {
@@ -299,12 +334,16 @@ fn denoise(p: &mut [P], corner: &[bool], closed: bool, mode: Mode, size: f64) {
         return;
     }
     let source = p.to_vec();
+    // At most forty neighbours on each side, plus the point itself. Reuse a
+    // stack buffer rather than allocating a vector for every recorded point.
+    let mut near = [(0.0, [0.0; 2]); 81];
     for i in 0..n {
         if corner[i] || (!closed && (i == 0 || i == n - 1)) {
             continue;
         }
         // Neighbours with their signed distance along the line, stopping at corners.
-        let mut near: Vec<(f64, P)> = vec![(0.0, source[i])];
+        near[0] = (0.0, source[i]);
+        let mut used = 1;
         let mut reached = [0.0f64; 2];
         for (side, step) in [-1isize, 1].into_iter().enumerate() {
             let (mut j, mut s) = (i, 0.0);
@@ -316,7 +355,8 @@ fn denoise(p: &mut [P], corner: &[bool], closed: bool, mode: Mode, size: f64) {
                 if s > reach || next == i {
                     break;
                 }
-                near.push((s * step as f64, source[next]));
+                near[used] = (s * step as f64, source[next]);
+                used += 1;
                 reached[side] = s;
                 j = next;
                 if corner[j] {
@@ -326,12 +366,18 @@ fn denoise(p: &mut [P], corner: &[bool], closed: bool, mode: Mode, size: f64) {
         }
         // An equal reach each way, so ends and corners do not drag the fit sideways.
         let span = reached[0].min(reached[1]);
-        near.retain(|(s, _)| s.abs() <= span * 1.0001);
-        if near.len() < 5 {
+        let mut kept = 0;
+        for k in 0..used {
+            if near[k].0.abs() <= span * 1.0001 {
+                near[kept] = near[k];
+                kept += 1;
+            }
+        }
+        if kept < 5 {
             continue;
         }
         let radius = span * 1.15;
-        let Some(q) = quadratic_at_zero(&near, radius) else {
+        let Some(q) = quadratic_at_zero(&near[..kept], radius) else {
             continue;
         };
         let d = sub(q, source[i]);
@@ -504,12 +550,13 @@ fn spline(p: &[P], u: &[f64], corner: &[bool], closed: bool, inputs: usize) -> F
         });
         Some((m, d1, d2))
     };
+    let tangents: Vec<_> = (0..n).map(tangent).collect();
     for i in 0..pieces {
         let j = (i + 1) % n;
         let (a, b) = (p[i], p[j]);
         let h = dist(a, b).sqrt();
-        let from = tangent(i).map(|(m, _, _)| add(a, scale(m, h / 3.0)));
-        let to = tangent(j).map(|(m, _, _)| sub(b, scale(m, h / 3.0)));
+        let from = tangents[i].map(|(m, _, _)| add(a, scale(m, h / 3.0)));
+        let to = tangents[j].map(|(m, _, _)| sub(b, scale(m, h / 3.0)));
         let cubic = match (from, to) {
             (Some(c1), Some(c2)) => [a, c1, c2, b],
             // A free end continues the bend of its neighbour instead of going straight.
@@ -733,6 +780,15 @@ fn spacing(run: &[P], s: &[f64], base: f64) -> Vec<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distance_remains_safe_for_extreme_values() {
+        assert_eq!(len([3.0, 4.0]), 5.0);
+        assert_eq!(len([0.0, 0.0]), 0.0);
+        assert!(len([1e300, 1e300]).is_finite());
+        assert!(len([1e-300, 1e-300]) > 0.0);
+        assert!(len([f64::INFINITY, 0.0]).is_infinite());
+    }
 
     fn circle(n: usize, r: f32, round: bool) -> Vec<[f32; 2]> {
         (0..n)
