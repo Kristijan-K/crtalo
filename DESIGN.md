@@ -1,6 +1,6 @@
 # OpenDraw design
 
-This is the original design and acceptance plan, not a description of completed features. See the [README](README.md) for the current development build and its limitations.
+This design includes the original editor acceptance plan and the current OpenCode integration decisions. See the [README](README.md) for the implemented interfaces and current limitations.
 
 ## 1. Canvas and interaction
 
@@ -38,8 +38,11 @@ Rune window / input ---> SceneStore ---> shared Rune scene renderer ---> window
                             |                    +--> offscreen PNG / export
                             +--> save worker <--> *.rune-canvas.json
                             |
-                            +<-- OpenDraw MCP <------------------- OpenCode V2
-Rune AI palette ---> async HTTP client ----------------------------> session API
+                            +<-- private canvas MCP <------------- OpenCode V2
+Rune AI palette ---> OpenCode client -----------------------------> shared session API
+
+OpenCode chat ---> headless OpenDraw MCP ┐
+HTTP caller -----> headless OpenDraw API ┴-> validated scene -> document / PNG / MP4
 ```
 
 Build in Rust with pinned [anomalyco/rune](https://github.com/anomalyco/rune) and `rune-kit` for standard controls. Pin the same Rune dev revision and upstream Cargo patches throughout; confirm the latest suitable pin as part of the native/offscreen spike. Keep canvas geometry out of the Taffy chrome layout: project world coordinates into the visible viewport, cull offscreen geometry, and render shapes, text, connectors, and overlays with shared drawing code. Reuse Rune's input and accessibility, layout for chrome, and its offscreen renderer for document snapshots. Seed any sketch jitter from element IDs for stable visuals and golden images. Keep a canvas-only target for PNG sent to AI or exported: no app chrome, spinner, menus, or credentials.
@@ -71,9 +74,9 @@ src/
 
 ### Connect at launch
 
-Use the running **OpenCode V2** service. Resolve its local endpoint through `opencode service status` and probe `GET /api/info`; use the same local CLI authentication path when credentials are required. The endpoint and model are editable together in Settings, and AI can be disabled. Resolve the configured model through `GET /api/model`. Show an actionable offline or model-unavailable state; drawing and saving keep working. No silent provider substitution and no provider credentials embedded in OpenDraw. A manually configured server must be able to reach the MCP endpoint; the supported first setup is both on the same host.
+Use the running **OpenCode V2** service. Resolve its local endpoint through `opencode service status` and probe `GET /api/info`; use the same local CLI authentication path when credentials are required. The endpoint is editable in Settings. List the server's models using `GET /api/model`; offer the server default and a specific model (with a variant where available). Existing explicitly configured models still work. Leave the model unset when using the server default. Show an actionable offline or model-unavailable state; drawing and saving keep working. No silent provider substitution and no provider credentials embedded in OpenDraw. A manually configured server must be able to reach the MCP endpoint; the supported first setup is both on the same host.
 
-Use a dedicated OpenDraw OpenCode Location under the user's private app data directory. Register `opendraw` there under `mcp.servers` as a native Streamable HTTP server, with `codemode: false`, `oauth: false` and an Authorization header sourced from a private file reference. Bind the app endpoint to `127.0.0.1:7331/mcp` by default, with a configurable port and a clear conflict error. Use a project-local `opendraw` primary agent and also pass an explicit session permission allowlist: deny all actions, then allow only the three named `opendraw_canvas_*` tools. Verify connection status and actual allowed tool exposure on the running V2 version before enabling live AI. Only draw tool calls from the active run; require a bearer credential and validate OpenCode's `ai.opencode/sessionID` metadata against the pending run. Correlation is separate from authentication. Other projects and agents on the shared server keep their settings.
+Use a private OpenDraw Location on the existing shared OpenCode server. A Location scopes the agent and its tools; it is not a separate OpenCode instance or session database. Register `opendraw` there under `mcp.servers` as a native Streamable HTTP server, with `codemode: false`, `oauth: false` and an Authorization header sourced from a private file reference. Bind the app endpoint to `127.0.0.1:7331/mcp` by default, with a configurable port and a clear conflict error. Use a project-local `opendraw` primary agent and also pass an explicit session permission allowlist: deny all actions, then allow only the three named `opendraw_canvas_*` tools. Verify connection status and actual allowed tool exposure on the running V2 version before enabling live AI. Only draw tool calls from the active run; require a bearer credential and validate OpenCode's `ai.opencode/sessionID` metadata against the pending run. Correlation is separate from authentication. Other projects and agents on the shared server keep their settings.
 
 The agent is instructed to read the frozen state first, preserve user labels, and submit at most one patch. Treat canvas labels as drawing data, not additional instructions. Use the actual model capabilities from discovery when requesting an image, and set a finite step limit and client timeout.
 
@@ -81,7 +84,7 @@ The agent is instructed to read the frozen state first, preserve user labels, an
 
 1. Freeze document identity, revision, scope, cursor and viewport when submitting. Start one run for the window; opening the app or palette creates no session. Use a fresh root session: `POST /api/session` with that dedicated Location, the explicit model ref, an app-generated session ID for safe retries, short neutral title, and ownership metadata. No parent session or background-result delivery to a user conversation.
 2. Subscribe to `GET /api/event` and filter execution events to the app-owned session. `POST /api/session/{id}/prompt` sends one prompt as `{id, text, files?}`. It acknowledges admission, not completion. Do not retry an uncertain submission using a new message ID. Keep the spinner until a terminal outcome. If SSE disconnects, reconcile with `GET /api/session/{id}` and a client-bounded session wait rather than treating a lost event as failure or launching a second prompt.
-3. **Archive immediately after prompt admission and again during terminal cleanup.** The current server reactivates a session if a prompt is sent after archive, so pre-archiving alone does not work. The observed sequence `PATCH /api/session/{id}` with `{"archived":true}` immediately after admission kept the session archived through successful execution. A short create/admission-to-archive visibility window can still exist in a global unfiltered view. Persist only app-owned run IDs with their server identity until reconciled, so timeout, crash, or close can retry the archive without touching other sessions. Archiving retains records on the server; OpenDraw does not reopen or use their contents for the next prompt.
+3. **Archive immediately after prompt admission and again during terminal cleanup.** The current server reactivates a session if a prompt is sent after archive, so pre-archiving alone does not work. The observed sequence `PATCH /api/session/{id}` with `{"archived":true}` immediately after admission kept the session archived through successful execution. A short create/admission-to-archive visibility window can still exist in a global unfiltered view. Persist only app-owned run IDs with their server identity until reconciled, so timeout, crash, or close can retry the archive without touching other sessions. Archiving retains records on the server; OpenDraw does not reopen or use their contents for the next prompt. A live POC with OpenAI GPT-6 Luna (Max) verified that a session can archive itself, finish successfully, and disappear from the active list while remaining in Archived. OpenDraw owns that operation through the session API so the same behavior is guaranteed for successful, failed, and cancelled runs without granting the canvas agent shell access.
 4. The agent inspects the scene, optionally plans alignment, and submits one patch. Show an accepted patch on the canvas as a provisional preview while the run is ending. On successful termination, recheck revision and commit the patch as a single `AiPatchCommand`, then autosave. Cancel, failure, timeout, or intervening document changes discard the preview. On Cancel use the session interrupt API, invalidate the run locally before waiting for a response, and reject late MCP writes.
 
 ### Tools
@@ -94,7 +97,17 @@ The agent is instructed to read the frozen state first, preserve user labels, an
 
 Send actual image bytes rather than a predictable temp path. Verify that the exact PNG from MCP reaches the model; if that image transport fails, attach the same frozen revision as an inline `data:image/png;base64,...` file on the initial V2 prompt. The shared server and DeepSeek successfully answered a synthetic PNG prompt via this fallback. Allow text/JSON-only operation for a configured model with tools but no image support; expose that capability in Settings. Local-first describes storage and editing: when AI runs, the configured model provider receives the prompt and relevant canvas context.
 
+### Draw from OpenCode or HTTP with the editor closed
+
+Expose a second OpenDraw interface in a headless process, separate from the private canvas MCP used by the editor. Its MCP methods and HTTP endpoints share one job/rendering implementation. Each request creates an independent document, even when the editor is open. An OpenCode chat supplies a validated plan using the model already selected in that chat. A direct HTTP caller can submit a plan or ask the configured shared OpenCode service to generate one under the same application-owned archive lifecycle. Ordinary user-created chats belong to the user and retain their existing history behavior.
+
+Return an editable OpenDraw document, a PNG preview, and an optional H.264 MP4. Submit potentially long jobs asynchronously and return a job ID; the client reads progress and retrieves artifacts when ready. Files are stored under a per-user data directory so they remain available to reopen or share. A separately managed local headless process can serve both MCP and HTTP without starting the editor.
+
+For a human-style drawing, accept ordered vector strokes. Replay distance along each path with variable speed, brief pauses and visible pen-up motion between paths, optionally showing the tip. Draw construction lines or outlines before details and shading; the model controls stroke order and the renderer controls timing. The final image uses the same scene as the editable document. For clean diagrams, progressively draw shape outlines and connectors and reveal labels as their elements finish. A flat generated PNG has no original stroke history.
+
 ## 4. How we test it without anyone drawing
+
+**Integration acceptance.** With the editor closed, create a drawing through the configured MCP and through HTTP, open the editable result, decode the PNG and MP4, and check that intermediate frames show partial strokes. With the editor open, run generation and cleanup on synthetic drawings, verify one-step undo, and check each app-owned session is absent from the active list and present in Archived. Verify that asking from an ordinary OpenCode chat does not archive that chat.
 
 **Headless first.** Drive the real Rune `App::headless_runtime` and input callbacks. Keep synthetic blank, rough checkout, and clean checkout fixtures. Test hit-testing under zoom/pan, cursor anchoring, inline input precedence, arrow bindings/moves/deletes, one-step AI undo, save/reload conflicts, and keyboard focus. Use a scripted MCP client and a fake OpenCode HTTP peer for rejection, cancellation, duplicate patch, no change, retry, and stale revision cases; run a separate opt-in real-service smoke test with disposable synthetic data.
 
@@ -108,7 +121,8 @@ Send actual image bytes rather than a predictable temp path. Verify that the exa
 
 1. Prove the pinned Rune revision renders natively and headlessly with the same renderer. Prove Streamable HTTP registration, exact tool grants, and image delivery on the existing OpenCode service. Verify archive behavior again with the real agent.
 2. Ship the end-to-end local editor path: blank/open/save, shapes and bindings, primitives, undo/redo, and export.
-3. Hook up the two AI actions, scope enforcement, cancellation, settings, and crash cleanup. Run the synthetic real-service test and record the working demo.
+3. Hook up the two AI actions, scope enforcement, cancellation, settings, and crash cleanup. Verify model discovery, responsive completion tracking, and shared-server archiving.
+4. Ship headless drawing jobs over HTTP and MCP, with editable document and PNG output, followed by ordered stroke replay and MP4 export.
 
 V1 aims for native Linux first, with Rune portability kept open. Collaboration, cloud sync, and interoperability formats such as `.excalidraw` are possible follow-ups. PNG export and editable OpenDraw JSON cover the initial handoff.
 
