@@ -315,6 +315,10 @@ fn path_data_is_flattened_and_bad_data_falls_back_to_points() {
     assert!(svg_path("M 0 0 L nonsense").is_empty());
     assert!(svg_path("").is_empty());
     assert!(svg_path("M 1e39 0 L 5 5").is_empty());
+    assert!(svg_path("M 0 0 C 1e100 0 1e100 1e100 5 5").is_empty());
+    assert!(svg_path("M 0 0 Q NaN 5 10 5").is_empty());
+    let too_many = format!("M 0 0 {}", "L 1 1 ".repeat(60_000));
+    assert!(svg_path(&too_many).iter().map(Vec::len).sum::<usize>() <= MAX_PATH_POINTS);
     let mut e = shape("s", "freehand", 5.0, 5.0, 10.0, 10.0);
     e.d = Some("nonsense".into());
     e.points = vec![[0.0, 0.0], [3.0, 4.0]];

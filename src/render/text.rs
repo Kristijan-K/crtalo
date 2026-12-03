@@ -12,6 +12,9 @@ use std::collections::HashMap;
 pub const LINE: f32 = 1.3;
 const MIN_SIZE: f32 = 9.0;
 const MAX_LINES: usize = 1_000;
+/// Never ask the text shaper to process an arbitrarily large single field.
+const MAX_WRAP_CHARS: usize = 8_192;
+const MAX_WIDTH_CACHE_BYTES: usize = 2 * 1024 * 1024;
 const SERIF: &str = "Noto Serif, Source Serif 4, Liberation Serif, DejaVu Serif, Georgia";
 
 /// Lines broken to a width, and whether any text was left out.
@@ -47,8 +50,13 @@ impl Type {
     }
 }
 
+#[derive(Default)]
+struct WidthCache {
+    entries: HashMap<(String, u32, u32, u8), f32>,
+    bytes: usize,
+}
 thread_local! {
-    static WIDTHS: RefCell<HashMap<(String, u32, u32, u8), f32>> = RefCell::default();
+    static WIDTHS: RefCell<WidthCache> = RefCell::default();
 }
 
 /// The width of one line in world units.
@@ -63,14 +71,20 @@ pub fn advance(line: &str, look: Type) -> f32 {
         look.font as u8,
     );
     WIDTHS.with_borrow_mut(|cache| {
-        if let Some(width) = cache.get(&key) {
+        if let Some(width) = cache.entries.get(&key) {
             return *width;
         }
-        if cache.len() > 8_192 {
-            cache.clear();
+        let cost = line.len() + 64;
+        if cache.entries.len() >= 8_192 || cache.bytes.saturating_add(cost) > MAX_WIDTH_CACHE_BYTES
+        {
+            cache.entries.clear();
+            cache.bytes = 0;
         }
         let width = rune::text::advance(line, look.at(1.0));
-        cache.insert(key, width);
+        if cost <= MAX_WIDTH_CACHE_BYTES {
+            cache.bytes += cost;
+            cache.entries.insert(key, width);
+        }
         width
     })
 }
@@ -78,6 +92,9 @@ pub fn advance(line: &str, look: Type) -> f32 {
 /// Break text into lines no wider than `width`, at most `limit` of them. The last is ended with
 /// an ellipsis when text remains.
 pub fn wrap(content: &str, look: Type, width: f32, limit: usize) -> Lines {
+    let end = content.char_indices().nth(MAX_WRAP_CHARS).map(|(i, _)| i);
+    let truncated = end.is_some();
+    let content = end.map_or(content, |i| &content[..i]);
     let limit = limit.clamp(1, MAX_LINES);
     let width = width.max(0.0);
     let space = advance(" ", look);
@@ -135,6 +152,7 @@ pub fn wrap(content: &str, look: Type, width: f32, limit: usize) -> Lines {
         }
         out.lines.push(line);
     }
+    out.cut |= truncated;
     if out.cut
         && let Some(last) = out.lines.last_mut()
     {
@@ -446,5 +464,16 @@ mod tests {
             let scaled = rune::text::advance(line, LOOK.at(zoom));
             assert!((scaled / zoom - base).abs() < base * 0.02, "{zoom}");
         }
+    }
+
+    #[test]
+    fn long_unbroken_untrusted_text_is_bounded_and_indicates_truncation() {
+        let text = "long_identifier".repeat(4_000);
+        let wrapped = wrap(&text, LOOK, 100.0, 3);
+        assert!(wrapped.cut);
+        assert!(wrapped.lines.len() <= 3);
+        assert!(wrapped.lines.last().unwrap().ends_with('…'));
+        assert!(widest(&wrapped.lines, LOOK) <= 100.5);
+        WIDTHS.with_borrow(|cache| assert!(cache.bytes <= MAX_WIDTH_CACHE_BYTES));
     }
 }

@@ -200,32 +200,64 @@ pub fn svg_path(d: &str) -> Vec<Vec<Point>> {
     let Ok(path) = kurbo::BezPath::from_svg(d) else {
         return Vec::new();
     };
+    let legal = |p: kurbo::Point| {
+        p.x.is_finite() && p.y.is_finite() && p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0
+    };
+    if path.elements().iter().any(|el| match *el {
+        kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) => !legal(p),
+        kurbo::PathEl::QuadTo(a, b) => !legal(a) || !legal(b),
+        kurbo::PathEl::CurveTo(a, b, c) => !legal(a) || !legal(b) || !legal(c),
+        kurbo::PathEl::ClosePath => false,
+    }) {
+        return Vec::new();
+    }
     let mut strokes: Vec<Vec<Point>> = Vec::new();
     let mut total = 0;
     let point = |p: kurbo::Point| [p.x as f32, p.y as f32];
-    kurbo::flatten(path.elements().iter().copied(), 0.15, |element| {
-        total += 1;
-        if total > MAX_PATH_POINTS {
-            return;
+    let (mut current, mut start) = (None, None);
+    for &el in path.elements() {
+        if total >= MAX_PATH_POINTS {
+            break;
         }
-        match element {
-            kurbo::PathEl::MoveTo(p) => strokes.push(vec![point(p)]),
-            kurbo::PathEl::LineTo(p) => {
-                if let Some(stroke) = strokes.last_mut() {
-                    stroke.push(point(p));
-                }
+        match el {
+            kurbo::PathEl::MoveTo(p) => {
+                strokes.push(vec![point(p)]);
+                current = Some(p);
+                start = Some(p);
+                total += 1;
             }
             kurbo::PathEl::ClosePath => {
-                if let Some(stroke) = strokes.last_mut()
-                    && let Some(&first) = stroke.first()
-                    && stroke.last() != Some(&first)
-                {
-                    stroke.push(first);
+                if let (Some(stroke), Some(first)) = (strokes.last_mut(), start) {
+                    if stroke.last() != Some(&point(first)) {
+                        stroke.push(point(first));
+                        total += 1;
+                    }
+                    current = Some(first);
                 }
             }
-            _ => {}
+            _ => {
+                let Some(from) = current else { continue };
+                let end = match el {
+                    kurbo::PathEl::LineTo(p)
+                    | kurbo::PathEl::QuadTo(_, p)
+                    | kurbo::PathEl::CurveTo(_, _, p) => p,
+                    _ => unreachable!(),
+                };
+                // Flatten one bounded curve at a time; the global point cap can then stop work
+                // between segments instead of merely discarding an unbounded stream of points.
+                kurbo::flatten([kurbo::PathEl::MoveTo(from), el], 0.15, |element| {
+                    if let kurbo::PathEl::LineTo(p) = element
+                        && total < MAX_PATH_POINTS
+                        && let Some(stroke) = strokes.last_mut()
+                    {
+                        stroke.push(point(p));
+                        total += 1;
+                    }
+                });
+                current = Some(end);
+            }
         }
-    });
+    }
     strokes.retain(|s| s.len() >= 2 && s.iter().flatten().all(|n| n.is_finite()));
     strokes
 }
