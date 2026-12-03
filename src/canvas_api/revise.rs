@@ -1,0 +1,374 @@
+//! Changing part of a drawing without resending the rest.
+use super::args::{Field, Object, Problems, at};
+use super::draw::{self, LOOK, Look, fields};
+use super::geometry::{self, Point, Rect};
+use super::{Draft, Host, Outcome, ToolResult, review};
+use crate::scene::{Document, Element, detach_deleted};
+use kurbo::Affine;
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+const IDS: Field = ("ids", &["id", "group", "elements"]);
+
+/// Moves, scales or turns an element's geometry.
+fn transform(e: &mut Element, f: impl Fn(Point) -> Point, affine: Affine) {
+    let line = e.d.is_some() || e.points.len() >= 2;
+    if line {
+        if let Some(d) = &e.d {
+            let local = Affine::translate((f64::from(e.x), f64::from(e.y)));
+            if let Some(path) = geometry::transform_path(d, affine * local).and_then(|d| geometry::parse_path(&d).ok()) {
+                let time = std::mem::take(&mut e.time_ms);
+                draw::set_line(e, &draw::Line::Path(Box::new(path)));
+                e.time_ms = time;
+            }
+            return;
+        }
+        let points: Vec<Point> = e.points.iter().map(|p| f([e.x + p[0], e.y + p[1]])).collect();
+        // Point counts must not change, or recorded pressure and time would no longer match.
+        let b = geometry::bounds(&points).unwrap_or_default().map(geometry::round);
+        [e.x, e.y, e.w, e.h] = b;
+        e.points = points.iter().map(|p| [geometry::round(p[0] - b[0]), geometry::round(p[1] - b[1])]).collect();
+        return;
+    }
+    let corners = [[e.x, e.y], [e.x + e.w, e.y + e.h]].map(f);
+    if let Some(b) = geometry::bounds(&corners) {
+        [e.x, e.y, e.w, e.h] = b.map(geometry::round);
+    }
+}
+
+fn centre(document: &Document, ids: &[String]) -> Point {
+    let b: Rect = geometry::union_all(
+        document
+            .elements
+            .iter()
+            .filter(|e| ids.contains(&e.id))
+            .map(|e| geometry::element_bounds(document, e)),
+    )
+    .unwrap_or_default();
+    [b[0] + b[2] / 2.0, b[1] + b[3] / 2.0]
+}
+
+/// Marks travel with what they are attached to.
+fn with_children(document: &Document, ids: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = ids.to_vec();
+    let mut seen: HashSet<String> = ids.iter().cloned().collect();
+    let mut i = 0;
+    while i < all.len() {
+        for e in &document.elements {
+            if e.parent.as_deref() == Some(all[i].as_str()) && seen.insert(e.id.clone()) {
+                all.push(e.id.clone());
+            }
+        }
+        i += 1;
+    }
+    all
+}
+
+pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
+    let mut problems = Problems::default();
+    let call = Object::read(
+        arguments,
+        "",
+        &[
+            ("move", &["translate"]),
+            ("scale", &["resize"]),
+            ("rotate", &["turn"]),
+            ("style", &["restyle", "recolor", "recolour"]),
+            ("replace", &["redraw", "update"]),
+            ("delete", &["remove", "delete_ids"]),
+            ("front", &["to_front"]),
+            ("back", &["to_back"]),
+        ],
+        &mut problems,
+    );
+    let mut next = draft.document.clone();
+    let mut touched: Vec<String> = Vec::new();
+
+    for (i, item) in call.list("replace", 200, &mut problems).iter().enumerate() {
+        let path = at("replace", i);
+        let own = fields(&[
+            ("id", &[]),
+            ("points", &["pts", "coords"]),
+            ("d", &["path"]),
+            ("pressure", &[]),
+            ("label", &["text"]),
+            ("at", &["position"]),
+            ("size_wh", &["box"]),
+            ("style", &[]),
+        ]);
+        let mut object = Object::read(item, &path, &own, &mut problems);
+        object.flatten("style", LOOK, &mut problems);
+        if !object.require("id", "the element to replace", &mut problems) {
+            continue;
+        }
+        let Some(name) = object.id("id", &mut problems) else { continue };
+        let found = draft.resolve(std::slice::from_ref(&name), &object.path("id"), &mut problems);
+        let [id] = found.as_slice() else {
+            if found.len() > 1 {
+                problems.add(object.path("id"), format!("{name:?} is a group of {}; replace its strokes one by one, or delete it and draw again", found.len()));
+            }
+            continue;
+        };
+        let look = Look::read(&object, &mut problems);
+        let line = (object.has("points") || object.has("d"))
+            .then(|| draw::read_line(&object, &mut problems))
+            .flatten();
+        let label = object.text("label", 20_000, &mut problems);
+        let position = object.point("at", &mut problems);
+        let size = object.pair("size_wh", 0.0..=20_000.0, &mut problems);
+        let Some(e) = next.elements.iter_mut().find(|e| &e.id == id) else { continue };
+        if let Some(line) = &line {
+            if !matches!(e.kind.as_str(), "freehand" | "line" | "arrow") {
+                problems.add(&object.path, format!("{id} is a {}, which has no points", e.kind));
+                continue;
+            }
+            draw::set_line(e, line);
+        }
+        if let Some(label) = label {
+            e.label = (!label.is_empty()).then_some(label);
+        }
+        if let Some([x, y]) = position {
+            (e.x, e.y) = (x, y);
+        }
+        if let Some([w, h]) = size {
+            (e.w, e.h) = (w, h);
+        }
+        look.apply(e, draft);
+        touched.push(id.clone());
+    }
+
+    for (i, item) in call.list("move", 100, &mut problems).iter().enumerate() {
+        let path = at("move", i);
+        let object = Object::read(item, &path, &[IDS, ("by", &["delta", "offset", "d"]), ("to", &[])], &mut problems);
+        let ids = target(draft, &object, &mut problems);
+        let by = match (object.point("by", &mut problems), object.point("to", &mut problems)) {
+            (Some(by), _) => Some(by),
+            (None, Some(to)) => {
+                let c = centre(&next, &ids);
+                Some([to[0] - c[0], to[1] - c[1]])
+            }
+            (None, None) => {
+                if !object.has("by") && !object.has("to") {
+                    problems.add(&path, "needs by [dx,dy], or to [x,y] for the new centre");
+                }
+                None
+            }
+        };
+        let Some([dx, dy]) = by else { continue };
+        for id in with_children(&next, &ids) {
+            if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+                e.x = geometry::round(e.x + dx);
+                e.y = geometry::round(e.y + dy);
+                touched.push(id);
+            }
+        }
+    }
+
+    for (i, item) in call.list("scale", 100, &mut problems).iter().enumerate() {
+        let path = at("scale", i);
+        let object = Object::read(item, &path, &[IDS, ("by", &["factor"]), ("about", &["around", "origin"])], &mut problems);
+        let ids = target(draft, &object, &mut problems);
+        object.require("by", "a factor such as 1.3, or [sx,sy]", &mut problems);
+        let by = object.pair("by", 0.01..=100.0, &mut problems);
+        let about = object.point("about", &mut problems).unwrap_or_else(|| centre(&next, &ids));
+        let Some([sx, sy]) = by else { continue };
+        let affine = Affine::new([f64::from(sx), 0.0, 0.0, f64::from(sy), f64::from(about[0] * (1.0 - sx)), f64::from(about[1] * (1.0 - sy))]);
+        for id in with_children(&next, &ids) {
+            if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+                transform(e, |p| [about[0] + (p[0] - about[0]) * sx, about[1] + (p[1] - about[1]) * sy], affine);
+                if let Some(size) = e.style.font_size {
+                    e.style.font_size = Some((size * sx.min(sy)).clamp(1.0, 2_000.0));
+                }
+                touched.push(id);
+            }
+        }
+    }
+
+    for (i, item) in call.list("rotate", 100, &mut problems).iter().enumerate() {
+        let path = at("rotate", i);
+        let object = Object::read(item, &path, &[IDS, ("degrees", &["by", "angle"]), ("about", &["around", "origin"])], &mut problems);
+        let ids = target(draft, &object, &mut problems);
+        object.require("degrees", "clockwise degrees", &mut problems);
+        let about = object.point("about", &mut problems).unwrap_or_else(|| centre(&next, &ids));
+        let Some(degrees) = object.number("degrees", -360.0..=360.0, &mut problems) else { continue };
+        let (sin, cos) = degrees.to_radians().sin_cos();
+        let turn = |p: Point| {
+            let (x, y) = (p[0] - about[0], p[1] - about[1]);
+            [about[0] + x * cos - y * sin, about[1] + x * sin + y * cos]
+        };
+        let pivot = kurbo::Point::new(f64::from(about[0]), f64::from(about[1]));
+        let affine = Affine::rotate_about(f64::from(degrees).to_radians(), pivot);
+        for id in with_children(&next, &ids) {
+            if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+                if e.d.is_some() || e.points.len() >= 2 {
+                    transform(e, turn, affine);
+                } else {
+                    let c = turn([e.x + e.w / 2.0, e.y + e.h / 2.0]);
+                    (e.x, e.y) = (geometry::round(c[0] - e.w / 2.0), geometry::round(c[1] - e.h / 2.0));
+                    e.rotation = (e.rotation + degrees).rem_euclid(360.0);
+                }
+                touched.push(id);
+            }
+        }
+    }
+
+    for (i, item) in call.list("style", 100, &mut problems).iter().enumerate() {
+        let path = at("style", i);
+        // Here "group" moves elements to another group, so it cannot also pick them.
+        let own = fields(&[("ids", &["id", "elements"]), ("label", &["text"])]);
+        let object = Object::read(item, &path, &own, &mut problems);
+        let ids = target(draft, &object, &mut problems);
+        let look = Look::read(&object, &mut problems);
+        let label = object.text("label", 20_000, &mut problems);
+        for id in ids {
+            if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+                // A coloured region's colour is its fill; its outline is deliberately invisible.
+                if e.kind == "freehand" && e.style.stroke == "transparent" && look.fill.is_none() {
+                    let mut look = look.clone();
+                    look.fill = look.color.take();
+                    look.apply(e, draft);
+                } else {
+                    look.apply(e, draft);
+                }
+                if let Some(label) = &label {
+                    e.label = (!label.is_empty()).then(|| label.clone());
+                }
+                touched.push(id);
+            }
+        }
+    }
+
+    let names = call.strings("delete", 2_000, &mut problems);
+    let gone = draft.resolve(&names, "delete", &mut problems);
+    if !gone.is_empty() {
+        let deleted: HashSet<&str> = gone.iter().map(String::as_str).collect();
+        let before = next.clone();
+        next.elements.retain(|e| !deleted.contains(e.id.as_str()));
+        for e in &mut next.elements {
+            // A connector that was already there keeps the end it had, so the deletion explains it.
+            let untouched = draft.base.elements.iter().find(|b| b.id == e.id).is_some_and(|b| b == e);
+            detach_deleted(if untouched && draft.is_fixed(&e.id) { &draft.base } else { &before }, e, &deleted);
+        }
+        touched.retain(|id| !deleted.contains(id.as_str()));
+    }
+
+    for (name, front) in [("back", false), ("front", true)] {
+        let names = call.strings(name, 500, &mut problems);
+        let ids = draft.resolve(&names, name, &mut problems);
+        if let Some(id) = ids.iter().find(|id| draft.is_fixed(id)) {
+            problems.add(name, format!("{id} was already on the canvas, so its place in the order cannot change"));
+            continue;
+        }
+        if ids.is_empty() {
+            continue;
+        }
+        let (moved, mut rest): (Vec<Element>, Vec<Element>) = next.elements.into_iter().partition(|e| ids.contains(&e.id));
+        let index = if front {
+            rest.len()
+        } else {
+            rest.iter().position(|e| !draft.is_fixed(&e.id)).unwrap_or(rest.len())
+        };
+        touched.extend(moved.iter().map(|e| e.id.clone()));
+        rest.splice(index..index, moved);
+        next.elements = rest;
+    }
+
+    if problems.is_empty() && touched.is_empty() && gone.is_empty() {
+        problems.add("arguments", "nothing to do: give move, scale, rotate, style, replace, delete, front or back");
+    }
+    problems.check()?;
+    draft.accept(next, None, host)?;
+    touched.sort();
+    touched.dedup();
+    let mut warnings = review::off_canvas(draft, &touched);
+    warnings.extend(review::general(draft));
+    let mut result: ToolResult = draw::receipt(draft, &touched, warnings);
+    if !gone.is_empty() {
+        result.value["deleted"] = json!(gone.len());
+    }
+    Ok(result)
+}
+
+fn target(draft: &Draft, object: &Object, problems: &mut Problems) -> Vec<String> {
+    if !object.require("ids", "element ids or group names", problems) {
+        return Vec::new();
+    }
+    let names = object.strings("ids", 2_000, problems);
+    draft.resolve(&names, &object.path("ids"), problems)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{fails, run};
+    use super::super::{Draft, Mode, Profile};
+    use super::*;
+
+    fn drawing() -> Draft {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(&mut d, "draw", json!({"group":"tail","strokes":[
+            {"id":"t1","points":[[100,100],[200,100],[200,200]],"pressure":[0.1,0.5,0.9]},
+            {"id":"t2","d":"M100 100 C100 150 150 200 200 200"}]}));
+        run(&mut d, "draw", json!({"group":"body","color":"#111111","strokes":[{"id":"b1","points":[[400,100],[500,300]]}]}));
+        run(&mut d, "fill", json!({"id":"f1","region":"M0 0 L100 0 L100 100 Z","color":"#ffaa00"}));
+        d
+    }
+
+    #[test]
+    fn parts_move_scale_and_turn_with_exact_bounds() {
+        let mut d = drawing();
+        run(&mut d, "revise", json!({"move":[{"ids":["tail"],"by":[50,-20]}]}));
+        let t1 = d.element("t1").unwrap();
+        assert_eq!([t1.x, t1.y, t1.w, t1.h], [150.0, 80.0, 100.0, 100.0]);
+        run(&mut d, "revise", json!({"scale":[{"ids":"tail","by":2,"about":[150,80]}]}));
+        for id in ["t1", "t2"] {
+            let e = d.element(id).unwrap();
+            assert_eq!([e.x, e.y, e.w, e.h], [150.0, 80.0, 200.0, 200.0], "{id}");
+        }
+        assert_eq!(d.element("t1").unwrap().pressure, [0.1, 0.5, 0.9], "recorded pressure survives");
+        run(&mut d, "revise", json!({"rotate":[{"ids":["t1"],"degrees":90,"about":[150,80]}]}));
+        let t1 = d.element("t1").unwrap();
+        assert_eq!([t1.x, t1.y], [-50.0, 80.0]);
+        run(&mut d, "revise", json!({"move":[{"ids":["b1"],"to":[600,400]}]}));
+        let b1 = d.element("b1").unwrap();
+        assert_eq!([b1.x + b1.w / 2.0, b1.y + b1.h / 2.0], [600.0, 400.0]);
+    }
+
+    #[test]
+    fn strokes_are_redrawn_restyled_reordered_and_removed_in_one_call() {
+        let mut d = drawing();
+        let value = run(&mut d, "revise", json!({
+            "replace":[{"id":"b1","d":"M400 100 Q450 200 500 300","size":6}],
+            "style":[{"ids":["tail"],"color":"brown","brush":"pencil"},{"ids":["f1"],"color":"#00ff00"}],
+            "delete":["t2"],"front":["f1"]}));
+        assert_eq!(value["deleted"], 1);
+        let b1 = d.element("b1").unwrap();
+        assert!(b1.points.is_empty() && b1.d.is_some());
+        assert_eq!((b1.style.stroke.as_str(), b1.style.stroke_width), ("#111111", 6.0), "unmentioned style stays");
+        assert_eq!(d.element("t1").unwrap().style.stroke, "#8b5a2b");
+        let f1 = d.element("f1").unwrap();
+        assert_eq!((f1.style.fill.as_str(), f1.style.stroke.as_str()), ("#00ff00", "transparent"));
+        assert_eq!(d.document.elements.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["t1", "b1", "f1"]);
+    }
+
+    #[test]
+    fn every_revision_problem_is_reported_together() {
+        let mut d = drawing();
+        let error = fails(&mut d, "revise", json!({
+            "move":[{"ids":["tial"],"by":[1,1]},{"ids":["b1"]}],
+            "scale":[{"ids":["b1"],"by":0}],
+            "replace":[{"id":"tail","d":"M0 0 L1 1"},{"d":"M0 0 L1 1"}],
+            "delete":["ghost"],"mvoe":[]}));
+        for expected in ["did you mean `tail`", "move[1]", "scale[0].by", "is a group of 2", "replace[1].id", "delete[0]", "did you mean `move`"] {
+            assert!(error.contains(expected), "missing {expected}: {error}");
+        }
+        assert!(fails(&mut d, "revise", json!({})).contains("nothing to do"));
+    }
+
+    #[test]
+    fn marks_move_with_what_they_are_attached_to() {
+        let mut d = drawing();
+        run(&mut d, "draw", json!({"on":"b1","strokes":[{"id":"mark","points":[[410,110],[420,120]]}]}));
+        run(&mut d, "revise", json!({"move":[{"ids":["b1"],"by":[100,0]}]}));
+        assert_eq!(d.element("mark").unwrap().x, 510.0);
+    }
+}

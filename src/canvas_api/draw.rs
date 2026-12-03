@@ -1,0 +1,973 @@
+//! Pen strokes, colouring and lettering.
+use super::args::{self, Field, Object, Problems, at};
+use super::geometry::{self, Point};
+use super::{Draft, Host, Mode, Outcome, Profile, ToolResult, review};
+use crate::scene::{Align, Brush, Dash, Element, FillStyle, Font, Hand, Stage};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+const MAX_STROKES: usize = 200;
+
+pub(super) const LOOK: &[Field] = &[
+    ("brush", &["tool", "pen"]),
+    ("color", &["stroke", "colour", "stroke_color", "strokeColor", "stroke_colour", "ink"]),
+    ("size", &["width", "stroke_width", "strokeWidth", "thickness", "line_width"]),
+    ("hand", &[]),
+    ("fill", &["fill_color", "fillColor", "fill_colour"]),
+    ("fill_style", &["fillStyle"]),
+    ("fill_angle", &["fillAngle", "angle"]),
+    ("opacity", &["alpha"]),
+    ("dash", &["line_style"]),
+    ("stage", &[]),
+    ("group", &["layer", "object"]),
+    ("closed", &["close"]),
+];
+
+/// The look fields plus a tool's own.
+pub(super) fn fields(own: &[Field]) -> Vec<Field> {
+    own.iter().chain(LOOK).copied().collect()
+}
+
+/// Everything a call can say about how something looks. Absent fields keep their default.
+#[derive(Default, Clone)]
+pub(super) struct Look {
+    pub brush: Option<Brush>,
+    pub color: Option<String>,
+    pub size: Option<f32>,
+    pub hand: Option<Hand>,
+    pub fill: Option<String>,
+    pub fill_style: Option<FillStyle>,
+    pub fill_angle: Option<f32>,
+    pub opacity: Option<f32>,
+    pub dash: Option<Dash>,
+    pub stage: Option<Stage>,
+    pub group: Option<String>,
+    pub closed: Option<bool>,
+}
+
+impl Look {
+    pub fn read(object: &Object, problems: &mut Problems) -> Self {
+        Self {
+            brush: object.brush(problems),
+            color: object.colour("color", problems),
+            size: object.number("size", 0.1..=100.0, problems),
+            hand: object.hand(problems),
+            fill: object.colour("fill", problems),
+            fill_style: object.fill_style("fill_style", problems),
+            fill_angle: object.number("fill_angle", -360.0..=360.0, problems),
+            opacity: object.number("opacity", 0.0..=1.0, problems),
+            dash: object.one_of("dash", Dash::NAMES, Dash::parse, &[], problems),
+            stage: object.stage(problems),
+            group: object.id("group", problems),
+            closed: object.flag("closed", problems),
+        }
+    }
+
+    pub fn or(self, base: &Look) -> Look {
+        Look {
+            brush: self.brush.or(base.brush),
+            color: self.color.or_else(|| base.color.clone()),
+            size: self.size.or(base.size),
+            hand: self.hand.or(base.hand),
+            fill: self.fill.or_else(|| base.fill.clone()),
+            fill_style: self.fill_style.or(base.fill_style),
+            fill_angle: self.fill_angle.or(base.fill_angle),
+            opacity: self.opacity.or(base.opacity),
+            dash: self.dash.or(base.dash),
+            stage: self.stage.or(base.stage),
+            group: self.group.or_else(|| base.group.clone()),
+            closed: self.closed.or(base.closed),
+        }
+    }
+
+    /// Writes only the fields that were given.
+    pub fn apply(&self, e: &mut Element, draft: &Draft) {
+        if let Some(v) = self.brush {
+            e.brush = Some(v);
+        }
+        if let Some(v) = &self.color {
+            if e.kind == "text" {
+                e.style.text_color = Some(v.clone());
+            }
+            e.style.stroke = v.clone();
+        }
+        if let Some(v) = self.size {
+            if e.kind == "text" {
+                e.style.font_size = Some(v.max(1.0));
+            } else {
+                e.style.stroke_width = v;
+            }
+        }
+        if let Some(v) = self.hand {
+            e.hand = Some(v);
+        }
+        if let Some(v) = &self.fill {
+            e.style.fill = v.clone();
+            if e.style.fill_style == FillStyle::None {
+                e.style.fill_style = FillStyle::Solid;
+            }
+        }
+        if let Some(v) = self.fill_style {
+            e.style.fill_style = v;
+        }
+        if let Some(v) = self.fill_angle {
+            e.style.fill_angle = Some(v);
+        }
+        if let Some(v) = self.opacity {
+            e.style.opacity = v;
+        }
+        if let Some(v) = self.dash {
+            e.style.dash = v;
+        }
+        if let Some(v) = self.stage {
+            e.stage = Some(v);
+        }
+        if let Some(v) = &self.group {
+            e.group = Some(draft.group(v));
+        }
+        if let Some(v) = self.closed {
+            e.closed = v;
+        }
+    }
+}
+
+pub(super) fn default_size(brush: Brush) -> f32 {
+    match brush {
+        Brush::Ink => 3.0,
+        Brush::Pencil => 2.2,
+        Brush::Brush => 6.0,
+        Brush::Marker => 14.0,
+        Brush::Highlighter => 18.0,
+    }
+}
+
+pub(super) fn default_opacity(brush: Brush) -> f32 {
+    match brush {
+        Brush::Highlighter => 0.35,
+        Brush::Marker => 0.8,
+        _ => 1.0,
+    }
+}
+
+/// The line of a stroke as given by a model, in world coordinates.
+pub(super) enum Line {
+    Points(Vec<Point>, Vec<f32>),
+    Path(Box<kurbo::BezPath>),
+}
+
+pub(super) fn read_line(object: &Object, problems: &mut Problems) -> Option<Line> {
+    match (object.has("points"), object.has("d")) {
+        (true, true) => {
+            problems.add(object.path("d"), "give points or d, not both");
+            None
+        }
+        (false, false) => {
+            problems.add(&object.path, "needs points [[x,y],…] or an SVG path d, in world coordinates");
+            None
+        }
+        (false, true) => {
+            let d = object.text("d", geometry::MAX_PATH_BYTES, problems)?;
+            match geometry::parse_path(&d) {
+                Ok(path) => Some(Line::Path(Box::new(path))),
+                Err(e) => {
+                    problems.add(object.path("d"), e);
+                    None
+                }
+            }
+        }
+        (true, false) => {
+            let path = object.path("points");
+            // A path in the points field is unambiguous, so take it.
+            if let Some(Value::String(text)) = object.get("points")
+                && text.trim_start().starts_with(['M', 'm'])
+            {
+                return match geometry::parse_path(text) {
+                    Ok(path) => Some(Line::Path(Box::new(path))),
+                    Err(e) => {
+                        problems.add(path, e);
+                        None
+                    }
+                };
+            }
+            let before = problems.len();
+            let points = args::points(object.get("points")?, &path, problems);
+            if problems.len() > before {
+                return None;
+            }
+            if points.is_empty() {
+                problems.add(path, "needs at least two points");
+                return None;
+            }
+            if points.len() > geometry::MAX_STROKE_POINTS {
+                problems.add(path, format!("has {} points; use at most {} per stroke", points.len(), geometry::MAX_STROKE_POINTS));
+                return None;
+            }
+            let mut pressure: Vec<f32> = Vec::new();
+            if object.has("pressure") {
+                for (i, v) in object.list("pressure", geometry::MAX_STROKE_POINTS, problems).iter().enumerate() {
+                    match args::number(v).filter(|n| (0.0..=1.0).contains(n)) {
+                        Some(n) => pressure.push(n),
+                        None => problems.add(at(&object.path("pressure"), i), "expected 0–1"),
+                    }
+                }
+                if pressure.len() != points.len() && problems.len() == before {
+                    problems.add(object.path("pressure"), format!("has {} values for {} points", pressure.len(), points.len()));
+                }
+            }
+            if problems.len() > before {
+                return None;
+            }
+            Some(Line::Points(points, pressure))
+        }
+    }
+}
+
+/// Writes a line into an element. Bounds always come from the line itself.
+pub(super) fn set_line(e: &mut Element, line: &Line) {
+    match line {
+        Line::Path(path) => {
+            let b = geometry::path_bounds(path).map(geometry::round);
+            [e.x, e.y, e.w, e.h] = b;
+            e.d = Some(geometry::local_path(path, e.x, e.y));
+            e.points.clear();
+            e.pressure.clear();
+        }
+        Line::Points(points, pressure) => {
+            let mut kept: Vec<Point> = Vec::with_capacity(points.len());
+            let mut weights = Vec::new();
+            for (i, p) in points.iter().enumerate() {
+                if kept.last() != Some(p) {
+                    kept.push(*p);
+                    weights.extend(pressure.get(i));
+                }
+            }
+            if kept.len() == 1 {
+                // A dot, such as an eye.
+                kept.push([kept[0][0] + 0.5, kept[0][1] + 0.5]);
+                weights.extend(weights.first().copied());
+            }
+            let b = geometry::bounds(&kept).unwrap_or_default().map(geometry::round);
+            [e.x, e.y, e.w, e.h] = b;
+            e.points = kept
+                .iter()
+                .map(|p| [geometry::round(p[0] - e.x), geometry::round(p[1] - e.y)])
+                .collect();
+            e.pressure = weights;
+            e.d = None;
+        }
+    }
+    e.time_ms.clear();
+}
+
+fn is_closed_path(line: &Line) -> bool {
+    match line {
+        Line::Path(path) => geometry::ends_closed(path),
+        Line::Points(points, _) => points.len() > 3 && points.first() == points.last(),
+    }
+}
+
+pub(super) fn check_id(draft: &Draft, id: &str, path: String, fresh: &mut HashSet<String>, problems: &mut Problems) {
+    if id.starts_with('-') || id.contains([',', '"', '\\']) {
+        problems.add(path, "ids may not start with - or contain , \" or \\");
+    } else if draft.taken(id) {
+        problems.add(path, format!("{id:?} is already used; leave id out, or change that element with revise"));
+    } else if !fresh.insert(id.to_owned()) {
+        problems.add(path, format!("{id:?} is used twice in this call"));
+    }
+}
+
+/// The element new marks belong to, so they move with it.
+pub(super) fn parent(draft: &Draft, object: &Object, problems: &mut Problems) -> Option<String> {
+    let id = object.id("on", problems)?;
+    if draft.element(&id).is_none() {
+        let hint = args::closest(&id, draft.document.elements.iter().map(|e| e.id.as_str()))
+            .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
+        problems.add(object.path("on"), format!("no element {id:?}{hint}"));
+        return None;
+    }
+    Some(id)
+}
+
+/// Marks made while annotating attach to the image, code or table under them.
+fn anchor(draft: &Draft, e: &Element) -> Option<String> {
+    if draft.mode != Mode::Annotate {
+        return None;
+    }
+    let centre = [e.x + e.w / 2.0, e.y + e.h / 2.0];
+    draft
+        .document
+        .elements
+        .iter()
+        .rev()
+        .find(|t| {
+            matches!(t.kind.as_str(), "image" | "code" | "table" | "frame")
+                && geometry::contains([t.x, t.y, t.w, t.h], centre)
+        })
+        .map(|t| t.id.clone())
+}
+
+/// The first element, in drawing order, of a "behind" reference.
+fn behind(draft: &Draft, object: &Object, problems: &mut Problems) -> Option<String> {
+    let name = object.id("behind", problems)?;
+    let ids = draft.resolve(&[name], &object.path("behind"), problems);
+    draft
+        .document
+        .elements
+        .iter()
+        .find(|e| ids.contains(&e.id))
+        .map(|e| e.id.clone())
+}
+
+pub(super) fn draw(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
+    let mut problems = Problems::default();
+    let call = Object::read(
+        arguments,
+        "",
+        &fields(&[("strokes", &["stroke_list", "paths", "lines", "elements"]), ("behind", &["under", "below"]), ("on", &["parent", "attach_to"])]),
+        &mut problems,
+    );
+    let defaults = Look::read(&call, &mut problems);
+    call.require("strokes", "a list of strokes", &mut problems);
+    let strokes = call.list("strokes", MAX_STROKES, &mut problems);
+    let on = parent(draft, &call, &mut problems);
+    let before = behind(draft, &call, &mut problems);
+    let own = fields(&[
+        ("id", &[]),
+        ("points", &["pts", "coords", "coordinates"]),
+        ("d", &["path", "svg", "svg_path"]),
+        ("pressure", &["pressures"]),
+        ("style", &[]),
+        ("kind", &["type"]),
+        ("label", &["name", "comment"]),
+        ("x", &[]),
+        ("y", &[]),
+        ("w", &[]),
+        ("h", &[]),
+    ]);
+    let mut made: Vec<Element> = Vec::new();
+    let mut ignored_boxes = 0;
+    let mut coloured = 0;
+    let mut fresh = HashSet::new();
+    for (i, value) in strokes.iter().enumerate() {
+        let path = at("strokes", i);
+        // A bare list of points is a stroke with the call's defaults.
+        let wrapped;
+        let value = match value {
+            Value::Array(_) => {
+                wrapped = json!({"points": value});
+                &wrapped
+            }
+            Value::String(_) => {
+                wrapped = json!({"d": value});
+                &wrapped
+            }
+            other => other,
+        };
+        let mut object = Object::read(value, &path, &own, &mut problems);
+        object.flatten("style", LOOK, &mut problems);
+        if let Some(kind) = object.text("kind", 64, &mut problems)
+            && !matches!(kind.as_str(), "freehand" | "stroke" | "path" | "line" | "pen")
+        {
+            problems.add(
+                object.path("kind"),
+                format!("draw makes pen strokes; use shapes for a {kind}, or draw its outline"),
+            );
+        }
+        if ["x", "y", "w", "h"].iter().any(|f| object.has(f)) {
+            ignored_boxes += 1;
+        }
+        let look = Look::read(&object, &mut problems).or(&defaults);
+        let line = read_line(&object, &mut problems);
+        let id = object.id("id", &mut problems);
+        if let Some(id) = &id {
+            check_id(draft, id, object.path("id"), &mut fresh, &mut problems);
+        }
+        let Some(line) = line else { continue };
+        if look.color.is_some() {
+            coloured += 1;
+        }
+        // Lifting the pen inside one path starts another stroke, unless the parts are one filled region.
+        let lines = match line {
+            Line::Path(path) if look.fill.is_none() => geometry::subpaths(&path)
+                .into_iter()
+                .map(|p| Line::Path(Box::new(p)))
+                .collect(),
+            other => vec![other],
+        };
+        let several = lines.len() > 1;
+        for (part, line) in lines.into_iter().enumerate() {
+            let id = match &id {
+                Some(id) if several => format!("{id}.{}", part + 1),
+                Some(id) => id.clone(),
+                None => draft.new_id(),
+            };
+            let mut e = stroke(id, &line, &look, draft);
+            e.parent = on.clone().or_else(|| anchor(draft, &e));
+            made.push(e);
+        }
+    }
+    if strokes.is_empty() && call.has("strokes") && problems.is_empty() {
+        problems.add("strokes", "is empty");
+    }
+    problems.check()?;
+    let mut next = draft.document.clone();
+    let ids: Vec<String> = made.iter().map(|e| e.id.clone()).collect();
+    let stage = made.iter().rev().find_map(|e| e.stage).or(defaults.stage);
+    let in_order = draft.insert(&mut next, made, before.as_deref());
+    draft.accept(next, stage, host)?;
+    let mut warnings = review::strokes(draft, &ids);
+    if ignored_boxes > 0 {
+        warnings.push(json!({"code":"box_ignored","say":"x, y, w and h are ignored: points and d are world coordinates and bounds are measured."}));
+    }
+    if !in_order {
+        warnings.push(json!({"code":"on_top","say":"These could not go behind elements that were already on the canvas, so they are on top."}));
+    }
+    if coloured == 0 {
+        warnings.extend(review::colour_missing(draft));
+    }
+    Ok(receipt(draft, &ids, warnings))
+}
+
+fn stroke(id: String, line: &Line, look: &Look, draft: &Draft) -> Element {
+    let brush = look.brush.unwrap_or(Brush::Ink);
+    let mut e = Element::new("freehand", 0.0, 0.0);
+    e.id = id;
+    set_line(&mut e, line);
+    e.author = Some(crate::scene::Author::Ai);
+    e.stage = Some(look.stage.or(draft.stage).unwrap_or(Stage::Contour));
+    e.brush = Some(brush);
+    e.hand = Some(look.hand.unwrap_or(draft.mode.hand()));
+    e.style.stroke = "auto".into();
+    e.style.fill = "transparent".into();
+    e.style.fill_style = FillStyle::None;
+    e.style.stroke_width = default_size(brush);
+    e.style.opacity = default_opacity(brush);
+    look.apply(&mut e, draft);
+    if look.fill.is_some() && look.fill_style.is_none() {
+        e.style.fill_style = FillStyle::Solid;
+    }
+    if look.closed.is_none() {
+        let all = geometry::lines(&draft.document, &e);
+        let near = all.first().is_some_and(|l| {
+            let m = geometry::measure(l);
+            l.len() > 3 && geometry::distance(l[0], l[l.len() - 1]) <= (m.length * 0.03).max(4.0)
+        });
+        e.closed = is_closed_path(line) || (look.fill.is_some() && near);
+    }
+    e
+}
+
+/// What every drawing call reports back.
+pub(super) fn receipt(draft: &Draft, ids: &[String], warnings: Vec<Value>) -> ToolResult {
+    let mut per_element = serde_json::Map::new();
+    let mut rects = Vec::new();
+    for e in draft.document.elements.iter().filter(|e| ids.contains(&e.id)) {
+        let b = geometry::element_bounds(&draft.document, e);
+        rects.push(b);
+        if per_element.len() < 60 {
+            per_element.insert(e.id.clone(), json!(geometry::report(b)));
+        }
+    }
+    let mut value = json!({
+        "revision": draft.revision,
+        "elements": per_element,
+        "counts": draft.counts(),
+        "total": draft.added().count(),
+    });
+    if let Some(b) = geometry::union_all(rects) {
+        value["bounds"] = json!(geometry::report(b));
+    }
+    if let Some(coverage) = draft.coverage() {
+        value["coverage"] = json!((coverage * 100.0).round() / 100.0);
+    }
+    if ids.len() > 60 {
+        value["not_listed"] = json!(ids.len() - 60);
+    }
+    if !warnings.is_empty() {
+        value["warnings"] = json!(warnings);
+    }
+    ToolResult::ok(value)
+}
+
+enum Region {
+    Elements(Vec<String>),
+    Outline(Vec<Point>),
+    Path(Box<kurbo::BezPath>),
+}
+
+const FILL: &[Field] = &[
+    ("region", &["ids", "strokes", "of", "area"]),
+    ("d", &["path"]),
+    ("points", &["polygon"]),
+    ("style", &["fill_style", "fillStyle"]),
+    ("color", &["colour", "fill", "stroke"]),
+    ("angle", &["fill_angle"]),
+    ("size", &["width"]),
+    ("opacity", &["alpha"]),
+    ("group", &["layer"]),
+    ("stage", &[]),
+    ("hand", &[]),
+    ("id", &[]),
+];
+
+fn read_region(draft: &Draft, object: &Object, problems: &mut Problems) -> Option<Region> {
+    if object.has("d") || object.has("points") {
+        return match read_line(object, problems)? {
+            Line::Path(p) => Some(Region::Path(p)),
+            Line::Points(p, _) => Some(Region::Outline(p)),
+        };
+    }
+    if !object.require("region", "stroke ids, a group name, or an SVG path", problems) {
+        return None;
+    }
+    let path = object.path("region");
+    match object.get("region")? {
+        Value::String(text) if text.trim_start().starts_with(['M', 'm']) && text.trim().contains([' ', ',']) => {
+            match geometry::parse_path(text) {
+                Ok(p) => Some(Region::Path(Box::new(p))),
+                Err(e) => {
+                    problems.add(path, e);
+                    None
+                }
+            }
+        }
+        Value::Array(list) if list.first().is_some_and(|v| !v.is_string()) => {
+            let points = args::points(object.get("region")?, &path, problems);
+            Some(Region::Outline(points))
+        }
+        _ => {
+            let names = object.strings("region", 200, problems);
+            let ids = draft.resolve(&names, &path, problems);
+            (!ids.is_empty()).then_some(Region::Elements(ids))
+        }
+    }
+}
+
+/// The outlines to colour: closed strokes each on their own, open ones joined end to end.
+fn outlines(draft: &Draft, ids: &[String]) -> (Vec<Vec<Point>>, f32, Vec<String>) {
+    let all: Vec<&Element> = draft
+        .document
+        .elements
+        .iter()
+        .filter(|e| ids.contains(&e.id) && e.style.stroke != "transparent")
+        .collect();
+    let contour: Vec<&Element> = all
+        .iter()
+        .copied()
+        .filter(|e| e.stage == Some(Stage::Contour) || e.stage.is_none())
+        .collect();
+    let chosen = if contour.is_empty() || all.len() == ids.len().min(1) { all } else { contour };
+    let closed: Vec<&Element> = chosen
+        .iter()
+        .copied()
+        .filter(|e| e.closed || !matches!(e.kind.as_str(), "freehand" | "line" | "arrow"))
+        .collect();
+    let used = if closed.is_empty() { &chosen } else { &closed };
+    let names = used.iter().map(|e| e.id.clone()).collect();
+    let lines: Vec<Vec<Point>> = used
+        .iter()
+        .flat_map(|e| geometry::lines(&draft.document, e))
+        .collect();
+    if !closed.is_empty() {
+        return (lines, 0.0, names);
+    }
+    let (outline, gap) = geometry::chain(lines);
+    (vec![outline], gap, names)
+}
+
+pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
+    let mut problems = Problems::default();
+    let several = arguments.get("fills").is_some();
+    let outer: Vec<Field> = if several {
+        vec![("fills", &[]), ("stage", &[]), ("group", &[])]
+    } else {
+        FILL.to_vec()
+    };
+    let call = Object::read(arguments, "", &outer, &mut problems);
+    let items: Vec<Value> = if several {
+        call.list("fills", 100, &mut problems)
+    } else {
+        vec![arguments.clone()]
+    };
+    let stage = call.stage(&mut problems).unwrap_or(Stage::Colour);
+    let group = call.id("group", &mut problems);
+    let mut next = draft.document.clone();
+    let mut ids = Vec::new();
+    let mut warnings = Vec::new();
+    let mut fresh = HashSet::new();
+    for (i, item) in items.iter().enumerate() {
+        let path = if several { at("fills", i) } else { String::new() };
+        let object = Object::read(item, &path, FILL, &mut Problems::default());
+        if several {
+            Object::read(item, &path, FILL, &mut problems);
+        }
+        object.require("color", "#rrggbb", &mut problems);
+        let color = object.colour("color", &mut problems);
+        let style = object.fill_style("style", &mut problems).unwrap_or(FillStyle::Solid);
+        let angle = object.number("angle", -360.0..=360.0, &mut problems);
+        let opacity = object.number("opacity", 0.0..=1.0, &mut problems);
+        let size = object.number("size", 0.1..=100.0, &mut problems);
+        let hand = object.hand(&mut problems);
+        let id = object.id("id", &mut problems);
+        if let Some(id) = &id {
+            check_id(draft, id, object.path("id"), &mut fresh, &mut problems);
+        }
+        let item_stage = if several { object.stage(&mut problems).unwrap_or(stage) } else { stage };
+        let item_group = if several { object.id("group", &mut problems) } else { None }.or_else(|| group.clone());
+        let region = read_region(draft, &object, &mut problems);
+        if !problems.is_empty() {
+            continue;
+        }
+        let (Some(color), Some(region)) = (color, region) else {
+            continue;
+        };
+        let mut parts: Vec<Line> = Vec::new();
+        let mut before: Option<String> = None;
+        let mut inherited = None;
+        match region {
+            Region::Path(p) => parts.push(Line::Path(p)),
+            Region::Outline(p) => parts.push(Line::Points(p, Vec::new())),
+            Region::Elements(names) => {
+                // Shapes carry their own fill.
+                let mut strokes = Vec::new();
+                for name in names {
+                    let Some(e) = next.elements.iter_mut().find(|e| e.id == name) else { continue };
+                    if matches!(e.kind.as_str(), "freehand" | "line" | "arrow") {
+                        strokes.push(name);
+                    } else {
+                        e.style.fill = color.clone();
+                        e.style.fill_style = style;
+                        e.style.fill_angle = angle.or(e.style.fill_angle);
+                        if let Some(hand) = hand {
+                            e.hand = Some(hand);
+                        }
+                        ids.push(name);
+                    }
+                }
+                if !strokes.is_empty() {
+                    let (found, gap, used) = outlines(draft, &strokes);
+                    let largest = found.iter().filter_map(|o| geometry::bounds(o)).map(geometry::diagonal).fold(0.0, f32::max);
+                    if gap > (largest * 0.08).max(6.0) {
+                        warnings.push(json!({"code":"open_region","ids":used,"say":format!("The outline has a {}-unit gap that was closed with a straight line. Join the strokes, or pass a path that traces the region.", gap.round())}));
+                    }
+                    before = draft.document.elements.iter().find(|e| used.contains(&e.id)).map(|e| e.id.clone());
+                    inherited = before.as_ref().and_then(|id| draft.element(id)).and_then(|e| e.group.clone());
+                    parts.extend(found.into_iter().filter(|o| o.len() > 2).map(|o| Line::Points(thin(o), Vec::new())));
+                    if parts.is_empty() {
+                        problems.add(join_region(&object), "these strokes enclose nothing; pass a closed path");
+                    }
+                }
+            }
+        }
+        let count = parts.len();
+        for (part, line) in parts.iter().enumerate() {
+            let mut e = Element::new("freehand", 0.0, 0.0);
+            e.id = match &id {
+                Some(id) if count > 1 => format!("{id}.{}", part + 1),
+                Some(id) => id.clone(),
+                None => draft.new_id(),
+            };
+            set_line(&mut e, line);
+            let outline = geometry::lines(&draft.document, &e);
+            if outline.iter().map(|o| geometry::polygon_area(o)).fold(0.0, f32::max) < 4.0 {
+                problems.add(join_region(&object), "encloses no area");
+            }
+            e.author = Some(crate::scene::Author::Ai);
+            e.stage = Some(item_stage);
+            e.group = item_group.as_ref().map(|g| draft.group(g)).or_else(|| inherited.clone());
+            e.closed = true;
+            e.hand = Some(hand.unwrap_or(draft.mode.hand()));
+            e.brush = (style == FillStyle::Marker).then_some(Brush::Marker);
+            e.style.stroke = "transparent".into();
+            e.style.stroke_width = size.unwrap_or(match style {
+                FillStyle::Marker => 12.0,
+                FillStyle::Hatch => 2.0,
+                _ => 1.0,
+            });
+            e.style.fill = color.clone();
+            e.style.fill_style = style;
+            e.style.fill_angle = angle;
+            e.style.opacity = opacity.unwrap_or(if style == FillStyle::Marker { 0.85 } else { 1.0 });
+            e.parent = anchor(draft, &e);
+            ids.push(e.id.clone());
+            if !draft.insert(&mut next, vec![e], before.as_deref()) {
+                warnings.push(json!({"code":"over_lines","say":"The outline was already on the canvas, so this colour lies over it. Use opacity below 0.6 or a highlighter look so the lines stay visible."}));
+            }
+        }
+    }
+    if several && items.is_empty() {
+        problems.add("fills", "is empty");
+    }
+    problems.check()?;
+    draft.accept(next, Some(stage), host)?;
+    warnings.extend(review::general(draft));
+    Ok(receipt(draft, &ids, warnings))
+}
+
+fn join_region(object: &Object) -> String {
+    object.path("region")
+}
+
+/// Outlines traced from curves carry more points than a fill needs.
+fn thin(points: Vec<Point>) -> Vec<Point> {
+    if points.len() <= geometry::MAX_STROKE_POINTS {
+        return points;
+    }
+    let step = points.len().div_ceil(geometry::MAX_STROKE_POINTS);
+    points.into_iter().step_by(step).collect()
+}
+
+/// Width of handwritten text, good enough to place it before it is drawn.
+pub(super) fn text_width(text: &str, size: f32, font: Font) -> f32 {
+    let per = match font {
+        Font::Mono => 0.6,
+        Font::Hand => 0.56,
+        _ => 0.54,
+    };
+    text.chars()
+        .map(|c| match c {
+            'i' | 'l' | 'j' | 't' | 'f' | '.' | ',' | '\'' | '!' | '|' | ' ' if font != Font::Mono => per * 0.55,
+            'm' | 'w' | 'M' | 'W' if font != Font::Mono => per * 1.45,
+            c if c.is_uppercase() && font != Font::Mono => per * 1.2,
+            _ => per,
+        })
+        .sum::<f32>()
+        * size
+}
+
+fn wrap(text: &str, width: f32, size: f32, font: Font) -> Vec<String> {
+    let mut out = Vec::new();
+    for paragraph in text.split('\n') {
+        let mut line = String::new();
+        for word in paragraph.split(' ') {
+            let tried = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
+            if !line.is_empty() && text_width(&tried, size, font) > width {
+                out.push(std::mem::replace(&mut line, word.to_owned()));
+            } else {
+                line = tried;
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
+pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
+    let mut problems = Problems::default();
+    let call = Object::read(
+        arguments,
+        "",
+        &[
+            ("text", &["label", "content"]),
+            ("at", &["position", "pos", "xy"]),
+            ("size", &["font_size", "fontSize"]),
+            ("color", &["stroke", "colour", "text_color"]),
+            ("hand", &[]),
+            ("font", &[]),
+            ("align", &[]),
+            ("width", &["max_width", "w"]),
+            ("stage", &[]),
+            ("group", &["layer"]),
+            ("on", &["parent", "attach_to"]),
+            ("id", &[]),
+        ],
+        &mut problems,
+    );
+    call.require("text", "what to write", &mut problems);
+    call.require("at", "[x,y] of the top left corner", &mut problems);
+    let text = call.text("text", 20_000, &mut problems);
+    let position = call.point("at", &mut problems);
+    let size = call.number("size", 4.0..=400.0, &mut problems).unwrap_or(24.0);
+    let width = call.number("width", 10.0..=20_000.0, &mut problems);
+    let font = call
+        .one_of("font", Font::NAMES, Font::parse, &[("handwritten", "hand")], &mut problems)
+        .unwrap_or(Font::Hand);
+    let align = call.align(&mut problems);
+    let hand = call.hand(&mut problems);
+    let color = call.colour("color", &mut problems);
+    let stage = call.stage(&mut problems).unwrap_or(Stage::Detail);
+    let group = call.id("group", &mut problems);
+    let on = parent(draft, &call, &mut problems);
+    let id = call.id("id", &mut problems);
+    if let Some(id) = &id {
+        check_id(draft, id, "id".into(), &mut HashSet::new(), &mut problems);
+    }
+    if text.as_ref().is_some_and(|t| t.trim().is_empty()) {
+        problems.add("text", "is empty");
+    }
+    problems.check()?;
+    let (Some(text), Some([x, y])) = (text, position) else {
+        return Ok(ToolResult::error("text and at are required"));
+    };
+    let lines = match width {
+        Some(width) => wrap(&text, width, size, font),
+        None => text.split('\n').map(str::to_owned).collect(),
+    };
+    let longest = lines.iter().map(|l| text_width(l, size, font)).fold(0.0, f32::max);
+    let mut e = Element::new("text", 0.0, 0.0);
+    e.id = match id {
+        Some(id) => id,
+        None => draft.new_id(),
+    };
+    (e.x, e.y) = (x, y);
+    e.w = geometry::round(width.unwrap_or(longest + size * 0.2));
+    e.h = geometry::round(lines.len() as f32 * size * 1.3);
+    e.label = Some(text);
+    e.author = Some(crate::scene::Author::Ai);
+    e.stage = Some(stage);
+    e.hand = Some(hand.unwrap_or(draft.mode.hand()));
+    e.group = group.map(|g| draft.group(&g));
+    e.style.font = Some(font);
+    e.style.font_size = Some(size);
+    e.style.align = Some(align.unwrap_or(Align::Left));
+    let color = color.unwrap_or_else(|| "auto".into());
+    e.style.stroke = color.clone();
+    e.style.text_color = Some(color);
+    e.style.fill = "transparent".into();
+    e.style.fill_style = FillStyle::None;
+    e.parent = on.or_else(|| anchor(draft, &e));
+    let ids = vec![e.id.clone()];
+    let mut next = draft.document.clone();
+    draft.insert(&mut next, vec![e], None);
+    draft.accept(next, Some(stage), host)?;
+    let mut warnings = review::off_canvas(draft, &ids);
+    if draft.mode == Mode::Draw && draft.profile != Profile::Live && !wants_words(&draft.brief) {
+        warnings.push(json!({"code":"unasked_label","say":"The request did not ask for words. Remove this unless the drawing needs it."}));
+    }
+    Ok(receipt(draft, &ids, warnings))
+}
+
+fn wants_words(brief: &str) -> bool {
+    let lower = brief.to_lowercase();
+    brief.is_empty()
+        || brief.contains(['"', '“', '\''])
+        || ["label", "text", "word", "write", "letter", "title", "caption", "sign", "name", "say", "note", "number", "logo", "poster", "comic", "speech", "diagram", "map"]
+            .iter()
+            .any(|w| lower.contains(w))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{fails, run};
+    use super::super::{Mode, Profile};
+    use super::*;
+    use crate::scene::{Author, Document};
+
+    fn draft() -> Draft {
+        Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw)
+    }
+
+    #[test]
+    fn world_strokes_become_elements_with_measured_bounds() {
+        let mut d = draft();
+        let value = run(&mut d, "draw", json!({
+            "stage":"contour","group":"body","color":"#3a241a",
+            "strokes":[
+                {"points":[[300,200],[340,180],[400,260]],"size":4.6},
+                {"d":"M100 100 C100 0 300 0 300 100 Z","brush":"brush","closed":true},
+                {"points":[[500,500]]},
+                {"points":[[10,10],[20,20]],"x":999,"y":999,"w":400,"h":300}
+            ]}));
+        let e = &d.document.elements[0];
+        assert_eq!([e.x, e.y, e.w, e.h], [300.0, 180.0, 100.0, 80.0]);
+        assert_eq!(e.points, [[0.0, 20.0], [40.0, 0.0], [100.0, 80.0]]);
+        assert_eq!((e.author, e.stage, e.brush, e.hand), (Some(Author::Ai), Some(Stage::Contour), Some(Brush::Ink), Some(Hand::Sketch)));
+        assert_eq!((e.style.stroke.as_str(), e.style.stroke_width, e.style.fill.as_str()), ("#3a241a", 4.6, "transparent"));
+        let curve = &d.document.elements[1];
+        assert_eq!([curve.x, curve.y, curve.w, curve.h], [100.0, 25.0, 200.0, 75.0]);
+        assert!(curve.closed && curve.d.as_deref().unwrap().starts_with("M0 75C0 -25"), "{:?}", curve.d);
+        assert_eq!(d.document.elements[2].points.len(), 2, "a dot is a stroke");
+        assert_eq!(value["counts"]["contour"], 4);
+        assert_eq!(value["elements"]["s1"], json!([300, 180, 100, 80]));
+        assert!(value["warnings"].to_string().contains("box_ignored"));
+        assert_eq!(value["revision"], 1);
+    }
+
+    #[test]
+    fn models_may_vary_the_spelling_but_not_invent_fields() {
+        let mut d = draft();
+        run(&mut d, "draw", json!({"strokes": "[{\"path\":\"M0 0 L10 10\",\"stroke\":\"red\",\"width\":\"4\"}]"}));
+        run(&mut d, "draw", json!({"strokes": [[[0,0],[5,5]], "M0 0 L9 9", {"pts":[0,0,8,8],"style":{"stroke":"#123456","stroke_width":7}}]}));
+        assert_eq!(d.document.elements[0].style.stroke, "#e03131");
+        assert_eq!(d.document.elements[3].style.stroke_width, 7.0);
+        let error = fails(&mut d, "draw", json!({
+            "stage":"outlines","colur":"red",
+            "strokes":[
+                {"points":[[0,0],[1,1]],"opactiy":0.5,"brush":"charcoal"},
+                {"points":[[0,0],["a",1]]},
+                {"d":"M0 0","points":[[0,0],[1,1]]},
+                {"kind":"ellipse","points":[[0,0],[1,1]]},
+                {"style":{"stroke_colr":"red"},"points":[[0,0],[1,1]]}
+            ]}));
+        for expected in ["colur", "did you mean `color`", "strokes[0].opactiy", "did you mean `opacity`", "strokes[0].brush", "strokes[1].points[1]", "not both", "use shapes for a ellipse", "strokes[4].style.stroke_colr", "outlines"] {
+            assert!(error.contains(expected), "missing {expected}: {error}");
+        }
+        assert_eq!(d.document.elements.len(), 4, "nothing from a bad call is drawn");
+        assert!(fails(&mut d, "draw", json!({"strokes":[]})).contains("is empty"));
+        assert!(fails(&mut d, "draw", json!({})).contains("required"));
+        assert!(fails(&mut d, "draw", json!({"strokes":"not json"})).contains("strokes[0].d"));
+    }
+
+    #[test]
+    fn a_path_with_pen_lifts_becomes_several_strokes() {
+        let mut d = draft();
+        run(&mut d, "draw", json!({"strokes":[{"id":"w","d":"M0 0 L50 10 M0 20 L50 30 M0 40 L50 50"}]}));
+        let ids: Vec<_> = d.document.elements.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(ids, ["w.1", "w.2", "w.3"]);
+    }
+
+    #[test]
+    fn fills_lie_under_their_outline_and_keep_its_group() {
+        let mut d = draft();
+        run(&mut d, "draw", json!({"group":"far","strokes":[{"id":"hill","points":[[0,400],[600,380],[1200,400]]}]}));
+        run(&mut d, "draw", json!({"group":"head","strokes":[{"id":"left","points":[[300,300],[250,200],[300,100]]},{"id":"right","points":[[302,101],[350,200],[301,299]]}]}));
+        let value = run(&mut d, "fill", json!({"region":["left","right"],"color":"orange","style":"hatch","angle":45}));
+        let order: Vec<_> = d.document.elements.iter().map(|e| e.id.as_str()).collect();
+        assert_eq!(order[0], "hill");
+        assert_eq!(&order[2..], ["left", "right"]);
+        let fill = &d.document.elements[1];
+        assert_eq!((fill.group.as_deref(), fill.stage, fill.closed), (Some("head"), Some(Stage::Colour), true));
+        assert_eq!((fill.style.stroke.as_str(), fill.style.fill_style, fill.style.fill_angle), ("transparent", FillStyle::Hatch, Some(45.0)));
+        assert!(value.get("warnings").is_none_or(|w| !w.to_string().contains("open_region")), "{value}");
+        let value = run(&mut d, "fill", json!({"region":"hill","color":"green"}));
+        assert!(value["warnings"].to_string().contains("open_region"));
+        run(&mut d, "fill", json!({"fills":[{"region":"M0 0 L90 0 L90 90 Z","color":"#eee"},{"region":[[0,0],[50,0],[50,50]],"color":"#ddd","style":"marker"}]}));
+        assert!(fails(&mut d, "fill", json!({"region":["nothing"],"color":"red"})).contains("no element or group"));
+        assert!(fails(&mut d, "fill", json!({"region":"M0 0 L9 0","color":"rad"})).contains("not a colour"));
+        assert!(fails(&mut d, "fill", json!({"region":"M0 0 L90 0","color":"red"})).contains("encloses no area"));
+        assert!(fails(&mut d, "fill", json!({"fills":[{"region":"head","color":"red","stile":"hatch"}]})).contains("fills[0].stile"));
+    }
+
+    #[test]
+    fn drawing_behind_keeps_the_nearer_thing_on_top() {
+        let mut d = draft();
+        run(&mut d, "draw", json!({"group":"cat","strokes":[{"id":"cat","points":[[0,0],[10,10]]}]}));
+        run(&mut d, "draw", json!({"behind":"cat","strokes":[{"id":"sofa","points":[[0,0],[10,10]]}]}));
+        assert_eq!(d.document.elements.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["sofa", "cat"]);
+    }
+
+    #[test]
+    fn annotations_attach_to_what_they_mark() {
+        let mut doc = Document::default();
+        let mut code = Element::new("code", 300.0, 300.0);
+        code.id = "card".into();
+        code.code = Some(crate::scene::CodeData { text: "x".into(), ..Default::default() });
+        doc.elements.push(code);
+        let mut d = Draft::new(doc, 0, Profile::Editor, Mode::Annotate);
+        run(&mut d, "draw", json!({"strokes":[{"points":[[300,300],[320,310]]},{"points":[[900,900],[950,950]]}]}));
+        let added: Vec<_> = d.added().map(|e| e.parent.clone()).collect();
+        assert_eq!(added, [Some("card".to_owned()), None]);
+    }
+
+    #[test]
+    fn letters_are_editable_handwriting_with_a_measured_box() {
+        let mut d = draft();
+        d.brief = "a fox".into();
+        let value = run(&mut d, "letter", json!({"text":"Fox den","at":[100,50],"size":30,"width":60}));
+        let e = &d.document.elements[0];
+        assert_eq!((e.kind.as_str(), e.style.font, e.label.as_deref()), ("text", Some(Font::Hand), Some("Fox den")));
+        assert_eq!((e.w, e.h), (60.0, 78.0), "wrapped to two lines");
+        assert!(value["warnings"].to_string().contains("unasked_label"));
+        assert!(fails(&mut d, "letter", json!({"text":" "})).contains("at"));
+    }
+}

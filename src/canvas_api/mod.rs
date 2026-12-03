@@ -1,2 +1,369 @@
-//! Drawing tools shared by the editor MCP, the headless MCP and HTTP: see docs/next/contract.md.
-#![allow(dead_code)]
+//! Drawing tools shared by the editor MCP, the headless MCP, HTTP and the live canvas bridge: see
+//! docs/next/contract.md. Nothing here knows about Rune windows; rendering, files and delivery are
+//! behind [Host], so the tools can be tested as plain functions.
+pub mod args;
+pub mod colour;
+pub mod control;
+mod draft;
+mod draw;
+pub mod geometry;
+pub mod legacy;
+pub mod live;
+pub mod look;
+mod place;
+pub mod render;
+mod review;
+mod revise;
+pub mod rpc;
+mod schema;
+mod shapes;
+mod state;
+
+pub use args::Problems;
+pub use draft::{Change, Draft, Edit, Scope};
+pub use schema::{guide, instructions, prompt, prompts, system, tools};
+
+use crate::scene::{Document, Hand};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+
+/// Which server offers the tools. It decides the tool list, scope rules and image sources.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Profile {
+    /// Independent drawings on disk, used by chats and HTTP.
+    Headless,
+    /// A private run started from the editor.
+    Editor,
+    /// An open window that a chat was allowed to draw in.
+    Live,
+}
+
+/// What a person asked for. Each mode has its own instructions, tools and scope.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// Pen strokes in stages, as a person draws.
+    #[default]
+    Draw,
+    /// Marks over images, code or drawings, which stay as they are.
+    Annotate,
+    /// Shapes with bound connectors.
+    Diagram,
+    /// Clean up what is there.
+    Tidy,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 4] = [Mode::Draw, Mode::Annotate, Mode::Diagram, Mode::Tidy];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Draw => "draw",
+            Mode::Annotate => "annotate",
+            Mode::Diagram => "diagram",
+            Mode::Tidy => "tidy",
+        }
+    }
+
+    /// The OpenCode agent that runs this mode.
+    pub fn agent(self) -> String {
+        format!("opendraw-{}", self.name())
+    }
+
+    /// Picks a mode for a request that did not choose one.
+    pub fn guess(request: &str) -> Mode {
+        let words: Vec<String> = request
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .map(str::to_owned)
+            .collect();
+        let any = |list: &[&str]| words.iter().any(|w| list.contains(&w.as_str()));
+        if any(&["annotate", "annotation", "annotations", "callout", "callouts"]) {
+            Mode::Annotate
+        } else if any(&[
+            "diagram", "flowchart", "flow", "chart", "architecture", "wireframe", "mockup", "boxes",
+            "box", "schema", "erd", "sequence", "timeline", "mindmap", "graph", "pipeline", "org",
+            "ui", "dashboard", "modal", "login", "table", "kanban", "swimlane", "uml",
+        ]) {
+            Mode::Diagram
+        } else {
+            Mode::Draw
+        }
+    }
+
+    pub fn hand(self) -> Hand {
+        match self {
+            Mode::Draw | Mode::Annotate => Hand::Sketch,
+            Mode::Diagram | Mode::Tidy => Hand::Clean,
+        }
+    }
+
+    /// The tools a run in this mode may call.
+    pub fn allowed(self) -> &'static [&'static str] {
+        match self {
+            Mode::Draw => &[
+                "get_state", "draw", "fill", "letter", "look", "revise", "shapes", "place", "finish",
+            ],
+            Mode::Annotate => &[
+                "get_state", "draw", "fill", "letter", "look", "revise", "shapes", "finish",
+            ],
+            Mode::Diagram => &[
+                "get_state", "shapes", "letter", "look", "revise", "place", "layout_align", "draw",
+                "fill", "finish",
+            ],
+            Mode::Tidy => &[
+                "get_state", "revise", "layout_align", "shapes", "draw", "fill", "letter", "look",
+                "finish",
+            ],
+        }
+    }
+
+    /// What a run in this mode may touch. `owned` are elements an earlier turn of the same
+    /// session added, which a follow-up may change.
+    pub fn scope(self, selection: &[String], owned: &[String]) -> Scope {
+        let only = |ids: &[&[String]]| Edit::Only(ids.iter().flat_map(|l| l.iter().cloned()).collect());
+        match self {
+            Mode::Draw | Mode::Diagram => Scope {
+                add: true,
+                edit: only(&[selection, owned]),
+            },
+            Mode::Annotate => Scope {
+                add: true,
+                edit: only(&[owned]),
+            },
+            Mode::Tidy if selection.is_empty() => Scope {
+                add: true,
+                edit: Edit::All,
+            },
+            Mode::Tidy => Scope {
+                add: false,
+                edit: only(&[selection]),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Picture {
+    pub mime: &'static str,
+    pub bytes: Vec<u8>,
+}
+
+/// What a tool sends back to the model.
+#[derive(Clone, Debug, Default)]
+pub struct ToolResult {
+    pub value: Value,
+    pub pictures: Vec<Picture>,
+    pub error: bool,
+}
+
+impl ToolResult {
+    pub fn ok(value: Value) -> Self {
+        Self {
+            value,
+            ..Self::default()
+        }
+    }
+    pub fn error(message: impl Into<String>) -> Self {
+        Self {
+            value: json!({"error": message.into()}),
+            error: true,
+            ..Self::default()
+        }
+    }
+    /// MCP tool result content.
+    pub fn to_mcp(&self) -> Value {
+        let mut content = vec![json!({"type":"text","text":self.value.to_string()})];
+        for picture in &self.pictures {
+            content.push(json!({"type":"image","data":STANDARD.encode(&picture.bytes),"mimeType":picture.mime}));
+        }
+        let mut value = json!({"content":content});
+        if self.error {
+            value["isError"] = json!(true);
+        }
+        value
+    }
+}
+
+impl From<Problems> for ToolResult {
+    fn from(problems: Problems) -> Self {
+        Self {
+            value: problems.to_json(),
+            error: true,
+            ..Self::default()
+        }
+    }
+}
+
+/// A picture of part of the canvas.
+pub struct LookRequest<'a> {
+    pub document: &'a Document,
+    pub assets: &'a [PathBuf],
+    pub frame: look::Frame,
+    pub dark: bool,
+    pub paper: Option<String>,
+    pub grid: bool,
+    /// Draw only these elements. Empty draws everything.
+    pub only: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    Png,
+    Svg,
+    Mp4,
+    Gif,
+}
+
+pub struct ExportRequest {
+    pub format: ExportFormat,
+    pub frame: look::Frame,
+    pub dark: bool,
+    pub paper: Option<String>,
+    pub seconds: f64,
+    pub show_tip: bool,
+}
+
+/// Where an image comes from.
+pub enum ImageSource {
+    Bytes(Vec<u8>),
+    /// An absolute path on this computer. Only some hosts allow it.
+    Path(PathBuf),
+    /// An asset already used by the drawing.
+    Asset(String),
+}
+
+/// Rendering, files and delivery for one draft.
+pub trait Host {
+    /// Renders PNG bytes.
+    fn look(&mut self, request: &LookRequest) -> Result<Vec<u8>, String>;
+    /// Writes a file and describes it.
+    fn export(&mut self, _document: &Document, _request: &ExportRequest) -> Result<Value, String> {
+        Err("Export is not available here".into())
+    }
+    fn read_image(&mut self, source: &ImageSource) -> Result<Vec<u8>, String>;
+    /// Stores an image beside the drawing and returns its asset name.
+    fn place_image(&mut self, bytes: &[u8], extension: &str) -> Result<String, String>;
+    /// Called after a change was accepted into the draft.
+    fn strokes_added(&mut self, change: &Change);
+    fn looked(&mut self, _world: geometry::Rect) {}
+}
+
+/// Runs one tool against a draft. The draft changes only when the result is not an error.
+pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Host) -> ToolResult {
+    let mut arguments = args::arguments(arguments);
+    let legacy = name.starts_with("canvas_");
+    if !legacy
+        && let Some(map) = arguments.as_object_mut()
+        && let Some(expected) = map.remove("revision").filter(|v| !v.is_null())
+        && args::number(&expected).map(|n| n as u64) != Some(draft.revision)
+    {
+        return ToolResult::error(format!(
+            "The drawing is at revision {}, not {expected}: it changed since you last saw it. Look again, then repeat the call with the new revision.",
+            draft.revision
+        ));
+    }
+    if draft.finished.is_some() && !matches!(name, "get_state" | "look" | "canvas_get_state") {
+        // A repeated patch is answered with its receipt, so a retry stays harmless.
+        if !(name == "canvas_apply_patch" && draft.receipt.is_some()) {
+            return ToolResult::error("This drawing was already finished. Do not call more tools; end your turn.");
+        }
+    }
+    if draft.profile == Profile::Editor && !legacy && !draft.mode.allowed().contains(&name) {
+        return ToolResult::error(format!(
+            "{name} is not available in {} mode. Use: {}",
+            draft.mode.name(),
+            draft.mode.allowed().join(", ")
+        ));
+    }
+    let before = draft.clone();
+    let result = match name {
+        "draw" => draw::draw(draft, &arguments, host),
+        "fill" => draw::fill(draft, &arguments, host),
+        "letter" => draw::letter(draft, &arguments, host),
+        "look" => look::look(draft, &arguments, host),
+        "revise" => revise::revise(draft, &arguments, host),
+        "shapes" => shapes::shapes(draft, &arguments, host),
+        "layout_align" => shapes::layout_align(draft, &arguments, host, true),
+        "place" => place::place(draft, &arguments, host),
+        "get_state" => state::get_state(draft, &arguments),
+        "finish" => state::finish(draft, &arguments),
+        "canvas_get_state" => state::legacy_get_state(draft, &arguments),
+        "canvas_layout_align" => shapes::layout_align(draft, &arguments, host, false),
+        "canvas_apply_patch" => state::legacy_apply_patch(draft, &arguments, host),
+        other => Ok(ToolResult::error(format!("Unknown tool {other}"))),
+    };
+    match result {
+        Ok(result) => {
+            if result.error {
+                *draft = before;
+            }
+            result
+        }
+        Err(problems) => {
+            *draft = before;
+            problems.into()
+        }
+    }
+}
+
+type Outcome = Result<ToolResult, Problems>;
+
+#[cfg(test)]
+pub(crate) mod testing {
+    use super::*;
+
+    /// A host that renders nothing and remembers what it was told.
+    #[derive(Default)]
+    pub struct Recorder {
+        pub changes: Vec<Change>,
+        pub looks: Vec<geometry::Rect>,
+        pub fail_render: bool,
+        pub images: Vec<Vec<u8>>,
+    }
+
+    pub fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(w, h, image::Rgba([200, 220, 240, 255]))
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    impl Host for Recorder {
+        fn look(&mut self, request: &LookRequest) -> Result<Vec<u8>, String> {
+            if self.fail_render {
+                return Err("no GPU".into());
+            }
+            Ok(png(request.frame.px[0], request.frame.px[1]))
+        }
+        fn read_image(&mut self, source: &ImageSource) -> Result<Vec<u8>, String> {
+            match source {
+                ImageSource::Bytes(b) => Ok(b.clone()),
+                _ => Err("not readable here".into()),
+            }
+        }
+        fn place_image(&mut self, bytes: &[u8], extension: &str) -> Result<String, String> {
+            self.images.push(bytes.to_vec());
+            Ok(format!("sha256-{}.{extension}", "a".repeat(64)))
+        }
+        fn strokes_added(&mut self, change: &Change) {
+            self.changes.push(change.clone());
+        }
+        fn looked(&mut self, world: geometry::Rect) {
+            self.looks.push(world);
+        }
+    }
+
+    pub fn run(draft: &mut Draft, name: &str, args: Value) -> Value {
+        let result = call(draft, name, &args, &mut Recorder::default());
+        assert!(!result.error, "{name}: {}", result.value);
+        result.value
+    }
+
+    pub fn fails(draft: &mut Draft, name: &str, args: Value) -> String {
+        let result = call(draft, name, &args, &mut Recorder::default());
+        assert!(result.error, "{name} should have failed: {}", result.value);
+        result.value.to_string()
+    }
+}
