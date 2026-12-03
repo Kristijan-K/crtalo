@@ -267,7 +267,7 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     } else {
         text::advance(&caption, small).min(e.w * 0.4)
     };
-    if z * 11.0 >= 1.5 {
+    if text::drawable(z * 11.0) {
         if let Some(title) = code.title.as_deref() {
             let room = e.w - 84.0 - caption_width;
             if room > 20.0 {
@@ -295,7 +295,7 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
                     .absolute((e.w - 16.0 - caption_width) * z, 0.0),
             );
         }
-        if layout.font_size * z >= 1.5 && layout.visible > 0 {
+        if text::drawable(layout.font_size * z) && layout.visible > 0 {
             inner = inner.children(code_lines(local, e, &layout, &look));
         }
     }

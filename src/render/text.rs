@@ -183,6 +183,12 @@ impl Placed {
     }
 }
 
+/// Whether text of this many points is worth drawing: smaller is unreadable and slow to shape,
+/// larger than any window only fills memory.
+pub fn drawable(points: f32) -> bool {
+    (1.5..=1_600.0).contains(&points)
+}
+
 /// Lines one under another in a column `width` world units wide.
 pub fn lines(
     content: &[String],
@@ -195,8 +201,7 @@ pub fn lines(
     let style = look.at(zoom);
     let height = look.size * LINE * zoom;
     let mut column = col().w(width * zoom);
-    // Too small to read and slow to shape.
-    if look.size * zoom < 1.5 {
+    if !drawable(look.size * zoom) {
         return column;
     }
     column = match align {
