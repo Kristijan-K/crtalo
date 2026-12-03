@@ -17,6 +17,7 @@ mod sql;
 mod svg;
 mod table;
 mod text;
+mod to_mermaid;
 
 use crate::scene::{Author, Document, Element, Hand, SourceData};
 use std::collections::HashMap;
@@ -100,7 +101,6 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
             canvas.text_in([0.0, 0.0, width, h + 8.0], &clipped, 16.0, "auto");
             canvas
         }
-        _ => return Err(format!("{format:?} import is not available")),
     };
     finish(&mut canvas, format, text, options)
 }
@@ -171,7 +171,7 @@ fn unfence(text: &str) -> (Option<&str>, &str) {
     (Some(header.trim()), &body[..end])
 }
 
-pub fn to_mermaid(_elements: &[Element]) -> String { String::new() }
+pub fn to_mermaid(elements: &[Element]) -> String { to_mermaid::convert(elements) }
 
 #[cfg(test)]
 mod api_tests {
