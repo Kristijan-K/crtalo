@@ -86,7 +86,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .fill(p.paper)
         .on_layout(|s: &mut AppState, r| s.canvas_size = [r[2], r[3]])
         .on_pointer_move(|s: &mut AppState, p| {
-            s.cursor = Some([p.x, p.y]);
+            s.track_canvas_cursor(p.x, p.y);
         })
         .on_drag(|s: &mut AppState, d, tx| s.drag(d, tx.mods()))
         .on_wheel(|s: &mut AppState, e, _| s.wheel(e));
@@ -136,7 +136,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(
             button(&p, "↖  Select", s.mode == Mode::Select)
                 .key("tool-select")
-                .on_press(|s: &mut AppState| s.mode = Mode::Select),
+                .on_press(|s: &mut AppState| {
+                    if s.modal == Modal::None {
+                        s.mode = Mode::Select
+                    }
+                }),
         )
         .child(
             button(&p, "□  Box", false)
@@ -151,12 +155,20 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(
             button(&p, "↗  Arrow", s.mode == Mode::Arrow)
                 .key("tool-arrow")
-                .on_press(|s: &mut AppState| s.mode = Mode::Arrow),
+                .on_press(|s: &mut AppState| {
+                    if s.modal == Modal::None {
+                        s.mode = Mode::Arrow
+                    }
+                }),
         )
         .child(
             button(&p, "Pen", s.mode == Mode::Pen)
                 .key("tool-pen")
-                .on_press(|s: &mut AppState| s.mode = Mode::Pen),
+                .on_press(|s: &mut AppState| {
+                    if s.modal == Modal::None {
+                        s.mode = Mode::Pen
+                    }
+                }),
         )
         .child(
             button(&p, "T  Text", false)
@@ -166,7 +178,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .child(
             button(&p, "UI", false)
                 .key("tool-ui")
-                .on_press(|s: &mut AppState| s.modal = Modal::Picker),
+                .on_press(|s: &mut AppState| {
+                    if s.modal == Modal::None {
+                        s.modal = Modal::Picker
+                    }
+                }),
         );
     root = root
         .child(
@@ -192,6 +208,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                             .key("settings")
                             .label("Settings")
                             .on_press(|s: &mut AppState| {
+                                if s.modal != Modal::None {
+                                    return;
+                                }
                                 s.settings_model = rune::TextEdit::new(s.settings.model.clone());
                                 s.settings_server = rune::TextEdit::new(s.settings.server.clone());
                                 s.settings_model.focused = true;
@@ -230,8 +249,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                         button(&p, "−", false)
                             .key("zoom-out")
                             .on_press(|s: &mut AppState| {
-                                s.store.document.viewport.zoom =
-                                    (s.store.document.viewport.zoom / 1.2).max(0.1);
+                                s.zoom_by(1.0 / 1.2);
                             }),
                     )
                     .child(button(
@@ -243,8 +261,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                         button(&p, "+", false)
                             .key("zoom-in")
                             .on_press(|s: &mut AppState| {
-                                s.store.document.viewport.zoom =
-                                    (s.store.document.viewport.zoom * 1.2).min(4.0);
+                                s.zoom_by(1.2);
                             }),
                     )
                     .child(
@@ -274,7 +291,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                         button(&p, "?", false)
                             .key("help")
                             .label("Keyboard shortcuts")
-                            .on_press(|s: &mut AppState| s.modal = Modal::Help),
+                            .on_press(|s: &mut AppState| {
+                                if s.modal == Modal::None {
+                                    s.modal = Modal::Help
+                                }
+                            }),
                     ),
             ),
         );
@@ -373,7 +394,10 @@ fn draw_document(mut root: El, s: &AppState, doc: &Document, w: f32, h: f32, p: 
         let [x, y] = s.world_to_screen(element.x, element.y);
         let width = element.w * v.zoom;
         let height = element.h * v.zoom;
-        if x > w + 200.0 || y > h + 200.0 || x + width < -200.0 || y + height < -200.0 {
+        // Bound arrows can move far outside their original stored bounds.
+        if element.kind != "arrow"
+            && (x > w + 200.0 || y > h + 200.0 || x + width < -200.0 || y + height < -200.0)
+        {
             continue;
         }
         let mut stroke = color(&element.style.stroke, p.accent);
@@ -508,11 +532,12 @@ fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let mut shade = el()
         .absolute(0.0, 0.0)
         .size(w, h)
-        .fill(Color::BLACK.alpha(0.30));
+        .fill(Color::BLACK.alpha(0.30))
+        .on_press(|_: &mut AppState| {});
     let width = 560.0_f32.min(w - 32.0);
     let left = (w - width) / 2.0;
     let top = (h - 300.0) / 2.0;
-    let mut body = panel(&p)
+    let mut body = panel(p)
         .absolute(left, top)
         .size(width, 300.0)
         .padding(22.0)
@@ -531,9 +556,9 @@ fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             } else {
                 "Generate near cursor".into()
             };
-            body.child(small(&p, "OPENDRAW  /  AI"))
-                .child(title(&p, heading))
-                .child(small(&p, scope))
+            body.child(small(p, "OPENDRAW  /  AI"))
+                .child(title(p, heading))
+                .child(small(p, scope))
                 .child(
                     text_input(&s.prompt, type_::BODY)
                         .key("prompt-input")
@@ -555,22 +580,22 @@ fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .child(
                     row()
                         .gap(8.0)
-                        .child(button(&p, "Cancel", false).key("prompt-cancel").on_press(
+                        .child(button(p, "Cancel", false).key("prompt-cancel").on_press(
                             |s: &mut AppState| {
                                 s.modal = Modal::None;
                                 s.prompt.focused = false;
                             },
                         ))
                         .child(
-                            button(&p, "Run  ↵", true)
+                            button(p, "Run  ↵", true)
                                 .key("prompt-run")
                                 .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
                         ),
                 )
         }
         Modal::Text => body
-            .child(small(&p, "TEXT"))
-            .child(title(&p, "Add a label"))
+            .child(small(p, "TEXT"))
+            .child(title(p, "Add a label"))
             .child(
                 text_input(&s.edit, type_::BODY)
                     .key("text-input")
@@ -590,40 +615,39 @@ fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 row()
                     .gap(8.0)
                     .child(
-                        button(&p, "Cancel", false)
-                            .on_press(|s: &mut AppState| s.finish_text(true)),
+                        button(p, "Cancel", false).on_press(|s: &mut AppState| s.finish_text(true)),
                     )
                     .child(
-                        button(&p, "Add text", true)
+                        button(p, "Add text", true)
                             .on_press(|s: &mut AppState| s.finish_text(false)),
                     ),
             ),
         Modal::Picker => body
-            .child(small(&p, "UI PRIMITIVES"))
-            .child(title(&p, "Add a component"))
-            .child(small(&p, "Placed under your pointer"))
+            .child(small(p, "UI PRIMITIVES"))
+            .child(title(p, "Add a component"))
+            .child(small(p, "Placed under your pointer"))
             .child(
                 row()
                     .gap(8.0)
-                    .child(button(&p, "Button  B", false).key("ui-button").on_press(
+                    .child(button(p, "Button  B", false).key("ui-button").on_press(
                         |s: &mut AppState| {
                             s.modal = Modal::None;
                             s.insert("ui_button");
                         },
                     ))
-                    .child(button(&p, "Input  I", false).key("ui-input").on_press(
+                    .child(button(p, "Input  I", false).key("ui-input").on_press(
                         |s: &mut AppState| {
                             s.modal = Modal::None;
                             s.insert("ui_input");
                         },
                     ))
-                    .child(button(&p, "Card  K", false).key("ui-card").on_press(
+                    .child(button(p, "Card  K", false).key("ui-card").on_press(
                         |s: &mut AppState| {
                             s.modal = Modal::None;
                             s.insert("ui_card");
                         },
                     ))
-                    .child(button(&p, "Navbar  N", false).key("ui-navbar").on_press(
+                    .child(button(p, "Navbar  N", false).key("ui-navbar").on_press(
                         |s: &mut AppState| {
                             s.modal = Modal::None;
                             s.insert("ui_navbar");
@@ -631,7 +655,7 @@ fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     )),
             )
             .child(
-                button(&p, "Modal", false)
+                button(p, "Modal", false)
                     .key("ui-modal")
                     .on_press(|s: &mut AppState| {
                         s.modal = Modal::None;
@@ -639,9 +663,9 @@ fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     }),
             ),
         Modal::Settings => body
-            .child(small(&p, "SETTINGS"))
-            .child(title(&p, "OpenCode connection"))
-            .child(small(&p, "Model  ·  provider/model"))
+            .child(small(p, "SETTINGS"))
+            .child(title(p, "OpenCode connection"))
+            .child(small(p, "Model  ·  provider/model"))
             .child(
                 text_input(&s.settings_model, type_::BODY)
                     .key("settings-model")
@@ -657,7 +681,7 @@ fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     .fill(p.wash),
             )
             .child(small(
-                &p,
+                p,
                 "Server URL  ·  leave blank to use the existing service",
             ))
             .child(
@@ -678,39 +702,36 @@ fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 row()
                     .gap(8.0)
                     .child(
-                        button(&p, "Cancel", false)
+                        button(p, "Cancel", false)
                             .on_press(|s: &mut AppState| s.modal = Modal::None),
                     )
                     .child(
-                        button(&p, "Save settings", true)
+                        button(p, "Save settings", true)
                             .key("settings-save")
                             .on_press(|s: &mut AppState| s.apply_settings()),
                     ),
             ),
         Modal::Help => body
-            .child(small(&p, "SHORTCUTS"))
-            .child(title(&p, "Draw without breaking flow"))
+            .child(small(p, "SHORTCUTS"))
+            .child(title(p, "Draw without breaking flow"))
             .child(small(
-                &p,
+                p,
                 "R  Rectangle      O  Ellipse       D / P  Pen       A  Arrow",
             ))
             .child(small(
-                &p,
+                p,
                 "T  Text                 U  UI primitive                 V  Select",
             ))
             .child(small(
-                &p,
+                p,
                 "Ctrl+K  Generate              Ctrl+Enter / Shift+C  Beautify",
             ))
             .child(small(
-                &p,
+                p,
                 "Ctrl+Z  Undo                     Ctrl+Shift+Z  Redo",
             ))
-            .child(small(
-                &p,
-                "Ctrl+O  Open                     Ctrl+S  Save as",
-            ))
-            .child(button(&p, "Close", true).on_press(|s: &mut AppState| s.modal = Modal::None)),
+            .child(small(p, "Ctrl+O  Open                     Ctrl+S  Save as"))
+            .child(button(p, "Close", true).on_press(|s: &mut AppState| s.modal = Modal::None)),
         Modal::None => body,
     };
     shade = shade.child(body);

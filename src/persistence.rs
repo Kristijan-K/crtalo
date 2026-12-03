@@ -2,7 +2,7 @@
 use crate::ai::{SharedWake, wake};
 use crate::scene::Document;
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -72,16 +72,35 @@ pub fn load(path: &Path) -> Result<(Document, Option<Vec<u8>>), String> {
 }
 
 fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    match fs::metadata(path) {
-        Ok(meta) if meta.len() > MAX_DOCUMENT_BYTES => {
-            Err("Document exceeds the 20 MiB safety limit".into())
+    match fs::File::open(path) {
+        Ok(file) => {
+            let mut bytes = Vec::new();
+            file.take(MAX_DOCUMENT_BYTES + 1)
+                .read_to_end(&mut bytes)
+                .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+            if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
+                return Err("Document exceeds the 20 MiB safety limit".into());
+            }
+            Ok(Some(bytes))
         }
-        Ok(_) => fs::read(path)
-            .map(Some)
-            .map_err(|e| format!("Cannot read {}: {e}", path.display())),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(format!("Cannot inspect {}: {e}", path.display())),
+        Err(e) => Err(format!("Cannot read {}: {e}", path.display())),
     }
+}
+
+// Every persisted canvas, including recovery files and the worker's disconnect path,
+// must satisfy the same validation and size limit as load().
+fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
+    document.validate()?;
+    let pretty = serde_json::to_vec_pretty(document).map_err(|e| e.to_string())?;
+    if pretty.len() as u64 <= MAX_DOCUMENT_BYTES {
+        return Ok(pretty);
+    }
+    let compact = serde_json::to_vec(document).map_err(|e| e.to_string())?;
+    if compact.len() as u64 <= MAX_DOCUMENT_BYTES {
+        return Ok(compact);
+    }
+    Err("Document exceeds the 20 MiB safety limit; cannot save a reopenable copy".into())
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -116,7 +135,7 @@ fn save_if_unchanged(
     last_seen: &Option<Vec<u8>>,
     document: &Document,
 ) -> Result<Vec<u8>, String> {
-    let bytes = serde_json::to_vec_pretty(document).map_err(|e| e.to_string())?;
+    let bytes = document_bytes(document)?;
     if read_bytes(path)? != *last_seen {
         return Err("File changed before save; autosave paused".into());
     }
@@ -136,10 +155,21 @@ pub fn save_recovery(directory: &Path, document: &Document) -> Result<PathBuf, S
         "recovered-{}.rune-canvas.json",
         Uuid::new_v4().simple()
     ));
-    atomic_write(
-        &path,
-        &serde_json::to_vec_pretty(document).map_err(|e| e.to_string())?,
-    )?;
+    atomic_write(&path, &document_bytes(document)?)?;
+    Ok(path)
+}
+
+/// Preserve text that cannot be committed as a valid canvas during an unavoidable close.
+pub fn save_text_recovery(directory: &Path, text: &str) -> Result<PathBuf, String> {
+    fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+    }
+    let path = directory.join(format!("recovered-text-{}.txt", Uuid::new_v4().simple()));
+    atomic_write(&path, text.as_bytes())?;
     Ok(path)
 }
 
@@ -208,12 +238,11 @@ fn worker(
                 continue;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                if let Some((doc, _, _)) = pending {
-                    if !paused && read_bytes(&path).ok().flatten() == last_seen {
-                        if let Ok(bytes) = serde_json::to_vec_pretty(&doc) {
-                            let _ = atomic_write(&path, &bytes);
-                        }
-                    }
+                if let Some((doc, _, _)) = pending
+                    && !paused
+                    && let Err(e) = save_if_unchanged(&path, &last_seen, &doc)
+                {
+                    eprintln!("OpenDraw: could not save on worker shutdown: {e}");
                 }
                 break;
             }
@@ -360,6 +389,22 @@ mod tests {
         let _ = fs::remove_file(path);
         let _ = fs::remove_file(recovered);
         let _ = fs::remove_dir(dir.join("recovery"));
+        let _ = fs::remove_dir(dir);
+    }
+
+    #[test]
+    fn oversized_canvas_never_replaces_the_original() {
+        let dir = std::env::temp_dir().join(format!("opendraw-size-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("drawing.json");
+        let original = Document::default();
+        let bytes = document_bytes(&original).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        let mut huge = original;
+        huge.meta.title = "a".repeat(MAX_DOCUMENT_BYTES as usize + 1);
+        assert!(save_if_unchanged(&path, &Some(bytes.clone()), &huge).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        let _ = fs::remove_file(path);
         let _ = fs::remove_dir(dir);
     }
 }

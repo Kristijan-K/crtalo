@@ -184,6 +184,27 @@ impl AppState {
         self.screen_to_world(c[0], c[1])
     }
 
+    pub fn track_canvas_cursor(&mut self, x: f32, y: f32) {
+        if self.modal != Modal::None {
+            return;
+        }
+        let [w, h] = self.canvas_size;
+        let toolbar_width = 545.0_f32.min((w - 250.0).max(360.0));
+        let toolbar_x = ((w - toolbar_width) / 2.0).max(155.0);
+        let over_toolbar = (y < 75.0 && x >= toolbar_x && x <= toolbar_x + toolbar_width)
+            || (x < 200.0
+                && y < if self.selected.is_empty() {
+                    125.0
+                } else {
+                    240.0
+                })
+            || (x > w - 120.0 && y < 75.0)
+            || (y > h - 75.0 && (x < 240.0 || x > w - 180.0));
+        if !over_toolbar {
+            self.cursor = Some([x, y]);
+        }
+    }
+
     pub fn commit(&mut self, document: Document) {
         match self.store.commit(document) {
             Ok(true) => {
@@ -200,6 +221,9 @@ impl AppState {
     }
 
     pub fn insert(&mut self, kind: &str) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
         let [x, y] = self.cursor_world();
         let element = Element::new(kind, x, y);
         let id = element.id.clone();
@@ -211,6 +235,9 @@ impl AppState {
     }
 
     pub fn open_text(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
         let [x, y] = self.cursor_world();
         let e = Element::new("text", x, y);
         self.edit_id = None;
@@ -221,29 +248,48 @@ impl AppState {
     }
 
     pub fn finish_text(&mut self, cancel: bool) {
-        let id = self.edit_id.take();
-        let draft = self.draft_text.take();
+        let id = self.edit_id.clone();
+        let draft = self.draft_text.clone();
         let mut next = self.store.document.clone();
         if !cancel {
             let value = self.edit.text.trim().to_owned();
             if let Some(mut e) = draft.filter(|_| !value.is_empty()) {
                 e.label = Some(value.clone());
-                self.selected = vec![e.id.clone()];
                 next.elements.push(e);
             } else if let Some(id) = id {
                 if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
                     e.label = (!value.is_empty()).then_some(value);
-                    self.selected = vec![id];
+                } else {
+                    self.error = Some(
+                        "The edited element no longer exists; copy the text before cancelling."
+                            .into(),
+                    );
+                    return;
                 }
+            }
+            if let Err(e) = next.validate() {
+                self.error = Some(format!("Text could not be saved: {e}"));
+                return;
+            }
+            if let Some(e) = self
+                .draft_text
+                .as_ref()
+                .filter(|_| !self.edit.text.trim().is_empty())
+            {
+                self.selected = vec![e.id.clone()];
+            } else if let Some(id) = &self.edit_id {
+                self.selected = vec![id.clone()];
             }
             self.commit(next);
         }
+        self.edit_id = None;
+        self.draft_text = None;
         self.modal = Modal::None;
         self.edit.focused = false;
     }
 
     pub fn show_prompt(&mut self, cleanup: bool) {
-        if self.active_session.is_some() {
+        if self.active_session.is_some() || self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
         self.cleanup = cleanup;
@@ -253,6 +299,9 @@ impl AppState {
     }
 
     pub fn submit_prompt(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() {
+            return;
+        }
         let Some(client) = &self.client else {
             self.error =
                 Some("AI is offline. Check the MCP port and OpenCode installation.".into());
@@ -294,6 +343,12 @@ impl AppState {
     }
 
     pub fn apply_settings(&mut self) {
+        if self.active_session.is_some() {
+            self.error = Some(
+                "Wait for the AI request to finish or cancel it before changing settings.".into(),
+            );
+            return;
+        }
         let model = self.settings_model.text.trim().to_owned();
         if !model.contains('/') || model.ends_with('/') {
             self.error = Some("Model must be provider/model".into());
@@ -331,7 +386,7 @@ impl AppState {
                 Event::Preview { session_id, patch }
                     if self.active_session.as_deref() == Some(&session_id) =>
                 {
-                    if self.store.revision == patch.base_revision {
+                    if self.store.revision == patch.base_revision && self.gesture.is_none() {
                         self.preview = apply_patch(
                             &self.store.document,
                             &patch,
@@ -346,6 +401,13 @@ impl AppState {
                 {
                     self.active_session = None;
                     self.preview = None;
+                    if self.gesture.is_some() {
+                        self.status = "No changes".into();
+                        self.error = Some(
+                            "The canvas was being edited; the AI result was discarded.".into(),
+                        );
+                        continue;
+                    }
                     match patch {
                         Some(patch) => match self.store.patch(
                             &patch,
@@ -404,7 +466,10 @@ impl AppState {
                     document,
                     base_revision,
                 } => {
-                    if self.store.revision == base_revision && self.gesture.is_none() {
+                    if self.store.revision == base_revision
+                        && self.gesture.is_none()
+                        && self.modal != Modal::Text
+                    {
                         self.commit_without_save(document);
                         if let Some(p) = &self.persistence {
                             p.accept_external(self.store.revision);
@@ -439,6 +504,9 @@ impl AppState {
     }
 
     pub fn undo(&mut self, redo: bool) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
         let changed = if redo {
             self.store.redo()
         } else {
@@ -455,7 +523,7 @@ impl AppState {
     }
 
     pub fn delete_selected(&mut self) {
-        if self.selected.is_empty() {
+        if self.selected.is_empty() || self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
         let mut next = self.store.document.clone();
@@ -470,6 +538,9 @@ impl AppState {
     }
 
     pub fn set_fill(&mut self, fill: &str) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
         let mut next = self.store.document.clone();
         for e in &mut next.elements {
             if self.selected.contains(&e.id) {
@@ -480,83 +551,93 @@ impl AppState {
     }
 
     pub fn drag(&mut self, drag: &mut Drag, mods: rune::Mods) {
+        if self.modal != Modal::None {
+            return;
+        }
         self.cursor = Some([drag.x, drag.y]);
         let point = self.screen_to_world(drag.x, drag.y);
         match drag.phase {
-            Phase::Down => match self.mode {
-                Mode::Select => {
-                    let resize = self.selected.iter().find_map(|id| {
-                        self.store
-                            .document
-                            .elements
-                            .iter()
-                            .find(|e| &e.id == id)
-                            .filter(|e| {
-                                (point[0] - e.x - e.w).abs()
-                                    <= 10.0 / self.store.document.viewport.zoom
-                                    && (point[1] - e.y - e.h).abs()
-                                        <= 10.0 / self.store.document.viewport.zoom
-                            })
-                            .map(|e| e.id.clone())
-                    });
-                    if let Some(id) = resize {
-                        self.gesture = Some(Gesture::Resize {
-                            before: self.store.document.clone(),
-                            id,
-                            origin: point,
-                        });
-                    } else if let Some(id) = self.store.document.hit(point[0], point[1]) {
-                        if mods.shift {
-                            if self.selected.contains(&id) {
-                                self.selected.retain(|selected| selected != &id);
-                                return;
-                            }
-                            self.selected.push(id.clone());
-                        } else if !self.selected.contains(&id) {
-                            self.selected = vec![id.clone()];
-                        }
-                        if drag.clicks >= 2 {
-                            let value = self
-                                .store
+            Phase::Down => {
+                // A gesture mutates the working copy before it is committed. Invalidate
+                // any in-flight result before that temporary state becomes visible.
+                if self.active_session.is_some() {
+                    self.cancel_ai();
+                }
+                match self.mode {
+                    Mode::Select => {
+                        let resize = self.selected.iter().find_map(|id| {
+                            self.store
                                 .document
                                 .elements
                                 .iter()
-                                .find(|e| e.id == id)
-                                .and_then(|e| e.label.clone())
-                                .unwrap_or_default();
-                            self.edit_id = Some(id);
-                            self.draft_text = None;
-                            self.edit = TextEdit::new(value);
-                            self.edit.focused = true;
-                            self.modal = Modal::Text;
-                        } else {
-                            self.gesture = Some(Gesture::Move {
+                                .find(|e| &e.id == id)
+                                .filter(|e| {
+                                    (point[0] - e.x - e.w).abs()
+                                        <= 10.0 / self.store.document.viewport.zoom
+                                        && (point[1] - e.y - e.h).abs()
+                                            <= 10.0 / self.store.document.viewport.zoom
+                                })
+                                .map(|e| e.id.clone())
+                        });
+                        if let Some(id) = resize {
+                            self.gesture = Some(Gesture::Resize {
                                 before: self.store.document.clone(),
-                                ids: self.selected.clone(),
+                                id,
                                 origin: point,
                             });
+                        } else if let Some(id) = self.store.document.hit(point[0], point[1]) {
+                            if mods.shift {
+                                if self.selected.contains(&id) {
+                                    self.selected.retain(|selected| selected != &id);
+                                    return;
+                                }
+                                self.selected.push(id.clone());
+                            } else if !self.selected.contains(&id) {
+                                self.selected = vec![id.clone()];
+                            }
+                            if drag.clicks >= 2 {
+                                let value = self
+                                    .store
+                                    .document
+                                    .elements
+                                    .iter()
+                                    .find(|e| e.id == id)
+                                    .and_then(|e| e.label.clone())
+                                    .unwrap_or_default();
+                                self.edit_id = Some(id);
+                                self.draft_text = None;
+                                self.edit = TextEdit::new(value);
+                                self.edit.focused = true;
+                                self.modal = Modal::Text;
+                            } else {
+                                self.gesture = Some(Gesture::Move {
+                                    before: self.store.document.clone(),
+                                    ids: self.selected.clone(),
+                                    origin: point,
+                                });
+                            }
+                        } else {
+                            self.selected.clear();
                         }
-                    } else {
-                        self.selected.clear();
+                    }
+                    Mode::Pen => {
+                        self.gesture = Some(Gesture::Stroke {
+                            points: vec![point],
+                        })
+                    }
+                    Mode::Arrow => {
+                        self.gesture = Some(Gesture::Arrow {
+                            start: point,
+                            current: point,
+                            start_id: self.store.document.bindable_near(
+                                point[0],
+                                point[1],
+                                12.0 / self.store.document.viewport.zoom,
+                            ),
+                        })
                     }
                 }
-                Mode::Pen => {
-                    self.gesture = Some(Gesture::Stroke {
-                        points: vec![point],
-                    })
-                }
-                Mode::Arrow => {
-                    self.gesture = Some(Gesture::Arrow {
-                        start: point,
-                        current: point,
-                        start_id: self.store.document.bindable_near(
-                            point[0],
-                            point[1],
-                            12.0 / self.store.document.viewport.zoom,
-                        ),
-                    })
-                }
-            },
+            }
             Phase::Move => match &mut self.gesture {
                 Some(Gesture::Move {
                     before,
@@ -587,6 +668,19 @@ impl AppState {
                     ) {
                         e.w = (old.w + point[0] - origin[0]).max(12.0);
                         e.h = (old.h + point[1] - origin[1]).max(12.0);
+                        if matches!(e.kind.as_str(), "freehand" | "line" | "arrow") {
+                            let sx = if old.w.abs() > f32::EPSILON {
+                                e.w / old.w
+                            } else {
+                                1.0
+                            };
+                            let sy = if old.h.abs() > f32::EPSILON {
+                                e.h / old.h
+                            } else {
+                                1.0
+                            };
+                            e.points = old.points.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
+                        }
                     }
                 }
                 Some(Gesture::Stroke { points }) => {
@@ -638,35 +732,35 @@ impl AppState {
                         start,
                         current,
                         start_id,
-                    }) if !drag.cancelled() => {
-                        if (current[0] - start[0]).abs() + (current[1] - start[1]).abs() > 5.0 {
-                            let end_id = self
-                                .store
-                                .document
-                                .bindable_near(
-                                    current[0],
-                                    current[1],
-                                    12.0 / self.store.document.viewport.zoom,
-                                )
-                                .filter(|id| Some(id) != start_id.as_ref());
-                            let mut e = Element::new("arrow", start[0], start[1]);
-                            e.x = start[0].min(current[0]);
-                            e.y = start[1].min(current[1]);
-                            e.w = (start[0] - current[0]).abs();
-                            e.h = (start[1] - current[1]).abs();
-                            e.points = vec![
-                                [start[0] - e.x, start[1] - e.y],
-                                [current[0] - e.x, current[1] - e.y],
-                            ];
-                            e.bindings = Some(Bindings { start_id, end_id });
-                            e.style.fill = "transparent".into();
-                            let id = e.id.clone();
-                            let mut next = self.store.document.clone();
-                            next.elements.push(e);
-                            self.commit(next);
-                            self.selected = vec![id];
-                            self.mode = Mode::Select;
-                        }
+                    }) if !drag.cancelled()
+                        && (current[0] - start[0]).abs() + (current[1] - start[1]).abs() > 5.0 =>
+                    {
+                        let end_id = self
+                            .store
+                            .document
+                            .bindable_near(
+                                current[0],
+                                current[1],
+                                12.0 / self.store.document.viewport.zoom,
+                            )
+                            .filter(|id| Some(id) != start_id.as_ref());
+                        let mut e = Element::new("arrow", start[0], start[1]);
+                        e.x = start[0].min(current[0]);
+                        e.y = start[1].min(current[1]);
+                        e.w = (start[0] - current[0]).abs();
+                        e.h = (start[1] - current[1]).abs();
+                        e.points = vec![
+                            [start[0] - e.x, start[1] - e.y],
+                            [current[0] - e.x, current[1] - e.y],
+                        ];
+                        e.bindings = Some(Bindings { start_id, end_id });
+                        e.style.fill = "transparent".into();
+                        let id = e.id.clone();
+                        let mut next = self.store.document.clone();
+                        next.elements.push(e);
+                        self.commit(next);
+                        self.selected = vec![id];
+                        self.mode = Mode::Select;
                     }
                     _ => {}
                 }
@@ -675,6 +769,10 @@ impl AppState {
     }
 
     pub fn wheel(&mut self, e: WheelEvent) -> bool {
+        // Never serialize the uncommitted geometry of a drag.
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return true;
+        }
         if e.mods.cmd || e.mods.ctrl {
             let old = self.store.document.viewport.clone();
             let zoom = (old.zoom * (1.0 + e.dy * 0.003)).clamp(0.1, 4.0);
@@ -692,6 +790,25 @@ impl AppState {
         true
     }
 
+    pub fn zoom_by(&mut self, factor: f32) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        self.store.document.viewport.zoom =
+            (self.store.document.viewport.zoom * factor).clamp(0.1, 4.0);
+        if let Some(p) = &self.persistence {
+            p.save(self.store.document.clone(), self.store.revision);
+        }
+    }
+
+    fn cancel_gesture(&mut self) {
+        if let Some(Gesture::Move { before, .. } | Gesture::Resize { before, .. }) =
+            self.gesture.take()
+        {
+            self.store.document = before;
+        }
+    }
+
     pub fn gesture_points(&self) -> Option<Vec<[f32; 2]>> {
         match &self.gesture {
             Some(Gesture::Stroke { points }) => Some(points.clone()),
@@ -700,7 +817,35 @@ impl AppState {
         }
     }
 
+    fn switch_document(
+        &mut self,
+        path: PathBuf,
+        doc: Document,
+        bytes: Option<Vec<u8>>,
+    ) -> Result<(), String> {
+        if let Some(p) = &self.persistence {
+            p.flush().map_err(|e| {
+                format!("Save the current drawing as a copy before opening another: {e}")
+            })?;
+        } else if self.store.revision > 0 {
+            return Err("Save the current drawing as a copy before opening another.".into());
+        }
+        let next = Store::new(doc)?;
+        // A revision is local to a document: never let the old request target the new one.
+        self.cancel_ai();
+        self.store = next;
+        self.persistence = Some(Persistence::start(path.clone(), bytes, self.waker.clone()));
+        self.file = path;
+        self.selected.clear();
+        self.error = None;
+        self.status = "Opened".into();
+        Ok(())
+    }
+
     pub fn open_file(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
         tx.open_file(
             FileDialogOptions {
                 title: "Open drawing".into(),
@@ -710,26 +855,9 @@ impl AppState {
             |s: &mut AppState, result, _| match result {
                 Ok(Some(path)) => match persistence::load(&path) {
                     Ok((doc, bytes)) => {
-                        if let Some(p) = &s.persistence {
-                            if let Err(e) = p.flush() {
-                                s.error = Some(format!(
-                                    "Save the current drawing as a copy before opening another: {e}"
-                                ));
-                                return;
-                            }
-                        } else if s.store.revision > 0 {
-                            s.error = Some(
-                                "Save the current drawing as a copy before opening another.".into(),
-                            );
-                            return;
+                        if let Err(e) = s.switch_document(path, doc, bytes) {
+                            s.error = Some(e);
                         }
-                        s.store = Store::new(doc).expect("document validated");
-                        s.persistence =
-                            Some(Persistence::start(path.clone(), bytes, s.waker.clone()));
-                        s.file = path;
-                        s.selected.clear();
-                        s.error = None;
-                        s.status = "Opened".into();
                     }
                     Err(e) => s.error = Some(e),
                 },
@@ -740,6 +868,9 @@ impl AppState {
     }
 
     pub fn save_as(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
         tx.save_file(
             FileDialogOptions {
                 title: "Save drawing".into(),
@@ -787,6 +918,9 @@ impl AppState {
     }
 
     pub fn export_png(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
         tx.save_file(
             FileDialogOptions {
                 title: "Export PNG".into(),
@@ -872,6 +1006,12 @@ fn export_png_worker(document: &Document, path: PathBuf) -> Result<PathBuf, Stri
 }
 
 pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.gesture.is_some() {
+        if matches!(ev.key, Key::Escape) {
+            s.cancel_gesture();
+        }
+        return true;
+    }
     if matches!(ev.key, Key::Escape) {
         match s.modal {
             Modal::Text => s.finish_text(true),
@@ -888,20 +1028,20 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
-    if s.modal == Modal::Picker {
-        if let Key::Text(c) = &ev.key {
-            let kind = match c.as_str() {
-                "b" => Some("ui_button"),
-                "i" => Some("ui_input"),
-                "k" => Some("ui_card"),
-                "n" => Some("ui_navbar"),
-                _ => None,
-            };
-            if let Some(kind) = kind {
-                s.modal = Modal::None;
-                s.insert(kind);
-                return true;
-            }
+    if s.modal == Modal::Picker
+        && let Key::Text(c) = &ev.key
+    {
+        let kind = match c.as_str() {
+            "b" => Some("ui_button"),
+            "i" => Some("ui_input"),
+            "k" => Some("ui_card"),
+            "n" => Some("ui_navbar"),
+            _ => None,
+        };
+        if let Some(kind) = kind {
+            s.modal = Modal::None;
+            s.insert(kind);
+            return true;
         }
     }
     if s.modal != Modal::None {
@@ -981,8 +1121,15 @@ pub fn setup(s: &mut AppState, waker: rune::Waker) {
     }
 }
 pub fn close(s: &mut AppState, _: &mut Tx) {
-    if s.modal == Modal::Text && !s.edit.text.trim().is_empty() {
+    s.cancel_gesture();
+    if s.modal == Modal::Text {
         s.finish_text(false);
+        if s.modal == Modal::Text {
+            match persistence::save_text_recovery(&app_data().join("recovery"), &s.edit.text) {
+                Ok(path) => eprintln!("OpenDraw: unsaved text recovered to {}", path.display()),
+                Err(e) => eprintln!("OpenDraw: could not recover unsaved text: {e}"),
+            }
+        }
     }
     let result = if let Some(p) = &s.persistence {
         p.flush()
@@ -1145,5 +1292,170 @@ mod tests {
         assert_eq!(rt.state.store.document.elements[0].kind, "freehand");
         assert!(rt.state.store.undo());
         assert!(rt.state.store.document.elements.is_empty());
+    }
+
+    #[test]
+    fn switching_documents_invalidates_queued_ai_results() {
+        let mut s = state();
+        s.active_session = Some("ses_old".into());
+        let patch = crate::scene::Patch {
+            base_revision: 0,
+            operation_id: "old".into(),
+            summary: "old".into(),
+            delete_ids: vec![],
+            upsert_elements: vec![Element::new("rect", 100.0, 100.0)],
+        };
+        s.tx.send(Event::Finished {
+            session_id: "ses_old".into(),
+            patch: Some(patch),
+        })
+        .unwrap();
+        let mut other = Document::default();
+        other.meta.title = "Other".into();
+        let path = std::env::temp_dir().join(format!(
+            "opendraw-switch-{}.json",
+            uuid::Uuid::new_v4().simple()
+        ));
+        s.switch_document(path, other.clone(), None).unwrap();
+        s.poll(&mut Tx::default());
+        assert_eq!(s.store.document, other);
+        assert!(s.active_session.is_none());
+    }
+
+    #[test]
+    fn ai_completion_during_a_gesture_is_discarded() {
+        let mut s = state();
+        let mut doc = Document::default();
+        doc.elements.push(Element::new("rect", 100.0, 100.0));
+        s.store = Store::new(doc.clone()).unwrap();
+        s.gesture = Some(Gesture::Move {
+            before: doc.clone(),
+            ids: vec![doc.elements[0].id.clone()],
+            origin: [0.0, 0.0],
+        });
+        s.store.document.elements[0].x += 50.0;
+        s.active_session = Some("ses_old".into());
+        let patch = crate::scene::Patch {
+            base_revision: 0,
+            operation_id: "p".into(),
+            summary: "p".into(),
+            delete_ids: vec![],
+            upsert_elements: vec![Element::new("rect", 300.0, 100.0)],
+        };
+        s.tx.send(Event::Finished {
+            session_id: "ses_old".into(),
+            patch: Some(patch),
+        })
+        .unwrap();
+        s.poll(&mut Tx::default());
+        assert_eq!(s.store.document.elements.len(), 1);
+        s.cancel_gesture();
+        assert_eq!(s.store.document, doc);
+        assert!(!s.store.undo());
+    }
+
+    #[test]
+    fn wheel_during_cancelled_move_never_persists_intermediate_geometry() {
+        let mut s = state();
+        let mut doc = Document::default();
+        doc.elements.push(Element::new("rect", 100.0, 100.0));
+        s.store = Store::new(doc.clone()).unwrap();
+        let dir =
+            std::env::temp_dir().join(format!("opendraw-move-{}", uuid::Uuid::new_v4().simple()));
+        let path = dir.join("drawing.json");
+        s.persistence = Some(Persistence::start(path.clone(), None, s.waker.clone()));
+        s.persistence.as_ref().unwrap().save(doc.clone(), 0);
+        s.persistence.as_ref().unwrap().flush().unwrap();
+        s.gesture = Some(Gesture::Move {
+            before: doc.clone(),
+            ids: vec![doc.elements[0].id.clone()],
+            origin: [0.0, 0.0],
+        });
+        s.store.document.elements[0].x += 80.0;
+        s.wheel(WheelEvent::new(0.0, 50.0));
+        s.cancel_gesture();
+        s.persistence.as_ref().unwrap().flush().unwrap();
+        assert_eq!(persistence::load(&path).unwrap().0, doc);
+        drop(s);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_dir(dir);
+    }
+
+    #[test]
+    fn text_validation_keeps_the_editor_and_clearing_a_label_commits() {
+        let mut s = state();
+        let mut e = Element::new("rect", 100.0, 100.0);
+        e.label = Some("Old".into());
+        s.store.document.elements.push(e.clone());
+        s.modal = Modal::Text;
+        s.edit_id = Some(e.id);
+        s.edit = TextEdit::new("x".repeat(50_001));
+        s.finish_text(false);
+        assert!(s.modal == Modal::Text);
+        assert_eq!(s.edit.text.len(), 50_001);
+        assert_eq!(s.store.document.elements[0].label.as_deref(), Some("Old"));
+        s.edit = TextEdit::new("");
+        s.finish_text(false);
+        assert!(s.modal == Modal::None);
+        assert_eq!(s.store.document.elements[0].label, None);
+    }
+
+    #[test]
+    fn modal_backdrop_prevents_toolbar_edits() {
+        let mut rt = Runtime::new(
+            state(),
+            view::view,
+            (1200.0, 800.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.state.modal = Modal::Help;
+        rt.frame(0.0);
+        rt.pointer_down(445.0, 42.0);
+        rt.pointer_up(445.0, 42.0);
+        rt.frame(0.016);
+        assert!(rt.state.store.document.elements.is_empty());
+        assert!(rt.state.modal == Modal::Help);
+    }
+
+    #[test]
+    fn toolbar_pointer_movement_preserves_last_canvas_position() {
+        let mut s = state();
+        s.track_canvas_cursor(500.0, 350.0);
+        s.track_canvas_cursor(445.0, 42.0);
+        s.insert("rect");
+        let e = &s.store.document.elements[0];
+        assert_eq!([e.x + e.w / 2.0, e.y + e.h / 2.0], [500.0, 350.0]);
+    }
+
+    #[test]
+    fn resizing_a_freehand_path_scales_its_points() {
+        let mut s = state();
+        let mut path = Element::new("freehand", 0.0, 0.0);
+        path.x = 300.0;
+        path.y = 250.0;
+        path.w = 100.0;
+        path.h = 80.0;
+        path.points = vec![[0.0, 0.0], [100.0, 80.0]];
+        s.selected = vec![path.id.clone()];
+        s.store.document.elements.push(path);
+        let mut rt = Runtime::new(
+            s,
+            view::view,
+            (1200.0, 800.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        rt.pointer_down(400.0, 330.0);
+        rt.pointer_move(460.0, 380.0);
+        rt.pointer_up(460.0, 380.0);
+        rt.frame(0.016);
+        let e = &rt.state.store.document.elements[0];
+        assert_eq!(e.points[1], [160.0, 130.0]);
     }
 }

@@ -4,7 +4,7 @@ use crate::scene::{Document, Element, Patch, apply_patch};
 use axum::{
     Json, Router,
     body::Bytes,
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     routing::post,
@@ -12,6 +12,8 @@ use axum::{
 use serde_json::{Value, json};
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, mpsc::Sender};
+
+const MAX_REQUEST_BYTES: usize = 5_000_000;
 
 #[derive(Clone)]
 pub struct ServerState {
@@ -21,6 +23,7 @@ pub struct ServerState {
 
 pub struct Run {
     pub session_id: String,
+    pub settings: crate::ai::Settings,
     pub document: Document,
     pub revision: u64,
     pub selection: Vec<String>,
@@ -40,38 +43,39 @@ pub fn start(token: String, port: u16) -> Result<ServerState, String> {
         token,
         active: Arc::new(Mutex::new(None)),
     };
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(2)
+        .build()
+        .map_err(|e| format!("Cannot start OpenDraw MCP runtime: {e}"))?;
+    let listener = {
+        let _guard = runtime.enter();
+        tokio::net::TcpListener::from_std(listener)
+            .map_err(|e| format!("Cannot start OpenDraw MCP listener: {e}"))?
+    };
     let server_state = state.clone();
-    std::thread::spawn(move || {
-        let runtime = match tokio::runtime::Builder::new_multi_thread()
-            .enable_all()
-            .worker_threads(2)
-            .build()
-        {
-            Ok(rt) => rt,
-            Err(e) => {
-                eprintln!("OpenDraw MCP runtime: {e}");
-                return;
-            }
-        };
-        runtime.block_on(async move {
-            let router = Router::new()
-                .route("/mcp", post(handle))
-                .with_state(server_state);
-            match tokio::net::TcpListener::from_std(listener) {
-                Ok(listener) => {
-                    if let Err(e) = axum::serve(listener, router).await {
-                        eprintln!("OpenDraw MCP: {e}");
-                    }
+    std::thread::Builder::new()
+        .name("opendraw-mcp".into())
+        .spawn(move || {
+            runtime.block_on(async move {
+                if let Err(e) = axum::serve(listener, router(server_state)).await {
+                    eprintln!("OpenDraw MCP: {e}");
                 }
-                Err(e) => eprintln!("OpenDraw MCP listener: {e}"),
-            }
-        });
-    });
+            });
+        })
+        .map_err(|e| format!("Cannot start OpenDraw MCP thread: {e}"))?;
     Ok(state)
 }
 
+fn router(state: ServerState) -> Router {
+    Router::new()
+        .route("/mcp", post(handle))
+        .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+        .with_state(state)
+}
+
 async fn handle(State(state): State<ServerState>, headers: HeaderMap, body: Bytes) -> Response {
-    if body.len() > 5_000_000 {
+    if body.len() > MAX_REQUEST_BYTES {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
     let valid_auth = headers
@@ -159,7 +163,7 @@ fn call_tool(state: &ServerState, request: &Value) -> Value {
         .pointer("/params/name")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let args = request
+    let mut args = request
         .pointer("/params/arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
@@ -178,10 +182,9 @@ fn call_tool(state: &ServerState, request: &Value) -> Value {
                 .get("include_snapshot_png")
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
+                && let Some(base64) = &run.snapshot_base64
             {
-                if let Some(base64) = &run.snapshot_base64 {
-                    content.push(json!({"type":"image","data":base64,"mimeType":"image/png"}));
-                }
+                content.push(json!({"type":"image","data":base64,"mimeType":"image/png"}));
             }
             json!({"content":content})
         }
@@ -239,6 +242,9 @@ fn call_tool(state: &ServerState, request: &Value) -> Value {
             )
         }
         "canvas_apply_patch" => {
+            if let Err(e) = merge_existing_elements(&mut args, &run.document) {
+                return error_text(e);
+            }
             let patch: Patch = match serde_json::from_value(args) {
                 Ok(p) => p,
                 Err(e) => return error_text(format!("Invalid patch: {e}")),
@@ -273,9 +279,52 @@ fn call_tool(state: &ServerState, request: &Value) -> Value {
     }
 }
 
+/// Existing elements are partial updates, not replacements with serde defaults.
+/// Null/empty values explicitly clear optional fields; omitted values are retained.
+fn merge_existing_elements(args: &mut Value, document: &Document) -> Result<(), String> {
+    let Some(elements) = args
+        .get_mut("upsert_elements")
+        .and_then(Value::as_array_mut)
+    else {
+        return Ok(()); // Let Patch deserialization validate the request shape.
+    };
+    let existing: std::collections::HashMap<&str, &Element> = document
+        .elements
+        .iter()
+        .map(|element| (element.id.as_str(), element))
+        .collect();
+    for element in elements {
+        let Some(fields) = element.as_object() else {
+            continue;
+        };
+        let Some(original) = fields
+            .get("id")
+            .and_then(Value::as_str)
+            .and_then(|id| existing.get(id))
+        else {
+            continue;
+        };
+        let mut merged = serde_json::to_value(original).map_err(|e| e.to_string())?;
+        let merged_fields = merged.as_object_mut().ok_or("Invalid existing element")?;
+        for (key, value) in fields {
+            if matches!(key.as_str(), "style" | "bindings")
+                && let (Some(Value::Object(original)), Value::Object(changes)) =
+                    (merged_fields.get_mut(key), value)
+            {
+                original.extend(changes.clone());
+                continue;
+            }
+            merged_fields.insert(key.clone(), value.clone());
+        }
+        *element = merged;
+    }
+    Ok(())
+}
+
 fn tools() -> Vec<Value> {
     let element = json!({
-        "type":"object","required":["id","kind","x","y","w","h"],
+        "type":"object","required":["id"],
+        "description":"Existing IDs are partial updates: omitted fields, including nested style and bindings, are preserved. Set label or bindings to null, individual binding IDs to null, or points to [] to clear them. New elements must include kind, x, y, w and h.",
         "properties":{
             "id":{"type":"string","description":"Stable unique ID. Generate new IDs for new elements."},
             "kind":{"type":"string","enum":["rect","ellipse","diamond","arrow","line","text","freehand","ui_button","ui_input","ui_card","ui_modal","ui_navbar"]},
@@ -293,7 +342,7 @@ fn tools() -> Vec<Value> {
     vec![
         json!({"name":"canvas_get_state","description":"Read the exact frozen scene, revision, selection, cursor and optionally a canvas PNG. Call this first.","inputSchema":{"type":"object","properties":{"include_snapshot_png":{"type":"boolean"}}}}),
         json!({"name":"canvas_layout_align","description":"Calculate an alignment proposal, without changing the canvas. Include its elements in the final patch.","inputSchema":{"type":"object","required":["ids","mode"],"properties":{"ids":{"type":"array","items":{"type":"string"}},"mode":{"type":"string","enum":["grid","row","column"]},"gap":{"type":"number"}}}}),
-        json!({"name":"canvas_apply_patch","description":"Stage exactly one atomic change. Existing element IDs must remain stable. For arrows supply local points relative to their x,y and bindings where appropriate.","inputSchema":{"type":"object","required":["base_revision","operation_id","summary","delete_ids","upsert_elements"],"properties":{"base_revision":{"type":"integer"},"operation_id":{"type":"string"},"summary":{"type":"string"},"delete_ids":{"type":"array","items":{"type":"string"}},"upsert_elements":{"type":"array","items":element}}}}),
+        json!({"name":"canvas_apply_patch","description":"Stage exactly one atomic change. Existing IDs are merged, preserving omitted fields; new elements require kind and geometry. For arrows supply local points relative to their x,y and bindings where appropriate.","inputSchema":{"type":"object","required":["base_revision","operation_id","summary","delete_ids","upsert_elements"],"properties":{"base_revision":{"type":"integer"},"operation_id":{"type":"string"},"summary":{"type":"string"},"delete_ids":{"type":"array","items":{"type":"string"}},"upsert_elements":{"type":"array","items":element}}}}),
     ]
 }
 
@@ -313,12 +362,32 @@ mod tests {
     }
 
     #[test]
+    fn partial_updates_preserve_existing_content_and_style() {
+        let mut element = Element::new("arrow", 100.0, 100.0);
+        element.label = Some("Keep me".into());
+        element.points = vec![[0.0, 0.0], [100.0, 30.0]];
+        element.style.stroke = "#123456".into();
+        let mut document = Document::default();
+        document.elements.push(element.clone());
+        let mut args =
+            json!({"upsert_elements":[{"id":element.id,"x":200,"style":{"fill":"#abcdef"}}]});
+        merge_existing_elements(&mut args, &document).unwrap();
+        let merged: Element = serde_json::from_value(args["upsert_elements"][0].clone()).unwrap();
+        assert_eq!(merged.x, 200.0);
+        assert_eq!(merged.label, element.label);
+        assert_eq!(merged.points, element.points);
+        assert_eq!(merged.style.stroke, "#123456");
+        assert_eq!(merged.style.fill, "#abcdef");
+    }
+
+    #[test]
     fn patch_requires_the_active_session_and_is_idempotent() {
         let (tx, rx) = std::sync::mpsc::channel();
         let state = ServerState {
             token: "secret".into(),
             active: Arc::new(Mutex::new(Some(Run {
                 session_id: "ses_own".into(),
+                settings: crate::ai::Settings::default(),
                 document: Document::default(),
                 revision: 3,
                 selection: vec![],

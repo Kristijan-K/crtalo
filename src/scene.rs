@@ -252,7 +252,23 @@ impl Document {
         self.elements
             .iter()
             .rev()
-            .find(|e| e.contains(x, y))
+            .find(|e| {
+                if matches!(e.kind.as_str(), "line" | "arrow" | "freehand") {
+                    let points = if e.kind == "arrow" {
+                        arrow_points(self, e)
+                    } else if e.points.len() >= 2 {
+                        e.points.iter().map(|p| [e.x + p[0], e.y + p[1]]).collect()
+                    } else {
+                        vec![[e.x, e.y], [e.x + e.w, e.y + e.h]]
+                    };
+                    let tolerance = 8.0 / self.viewport.zoom;
+                    points
+                        .windows(2)
+                        .any(|p| segment_distance([x, y], p[0], p[1]) <= tolerance)
+                } else {
+                    e.contains(x, y)
+                }
+            })
             .map(|e| e.id.clone())
     }
 
@@ -269,6 +285,18 @@ impl Document {
             })
             .map(|e| e.id.clone())
     }
+}
+
+fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let length2 = dx * dx + dy * dy;
+    let t = if length2 < f32::EPSILON {
+        0.0
+    } else {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2).clamp(0.0, 1.0)
+    };
+    ((p[0] - a[0] - t * dx).powi(2) + (p[1] - a[1] - t * dy).powi(2)).sqrt()
 }
 
 fn valid_color(s: &str) -> bool {
@@ -322,9 +350,12 @@ impl Store {
     }
 
     pub fn undo(&mut self) -> bool {
-        let Some(previous) = self.undo.pop() else {
+        let Some(mut previous) = self.undo.pop() else {
             return false;
         };
+        // Viewport changes are not undoable drawing edits. Keep the current view
+        // when navigating document history instead of restoring an old zoom/pan.
+        previous.viewport = self.document.viewport.clone();
         self.redo
             .push(std::mem::replace(&mut self.document, previous));
         self.revision = self.revision.saturating_add(1);
@@ -332,9 +363,10 @@ impl Store {
     }
 
     pub fn redo(&mut self) -> bool {
-        let Some(next) = self.redo.pop() else {
+        let Some(mut next) = self.redo.pop() else {
             return false;
         };
+        next.viewport = self.document.viewport.clone();
         self.undo.push(std::mem::replace(&mut self.document, next));
         self.revision = self.revision.saturating_add(1);
         true
@@ -386,8 +418,10 @@ pub fn apply_patch(
         if !touched.insert(e.id.as_str()) {
             return Err("Duplicate patch ID".into());
         }
-        if old.contains_key(e.id.as_str())
-            && (generation || (!selected.is_empty() && !allowed.contains(e.id.as_str())))
+        if (generation && old.contains_key(e.id.as_str()))
+            || (!generation
+                && !selected.is_empty()
+                && (!old.contains_key(e.id.as_str()) || !allowed.contains(e.id.as_str())))
         {
             return Err("Patch is outside its scope".into());
         }
@@ -572,5 +606,47 @@ mod tests {
         let remaining = &next.elements[0];
         assert_eq!(remaining.bindings.as_ref().unwrap().start_id, None);
         assert_eq!(arrow_points(&next, remaining)[0], before);
+    }
+
+    #[test]
+    fn selection_cleanup_cannot_add_outside_objects() {
+        let mut doc = Document::default();
+        let a = Element::new("rect", 100.0, 100.0);
+        doc.elements.push(a.clone());
+        let patch = Patch {
+            base_revision: 0,
+            operation_id: "x".into(),
+            summary: "x".into(),
+            delete_ids: vec![],
+            upsert_elements: vec![Element::new("rect", 900.0, 900.0)],
+        };
+        assert!(apply_patch(&doc, &patch, &[a.id], false).is_err());
+    }
+
+    #[test]
+    fn undo_preserves_the_current_viewport() {
+        let mut store = Store::new(Document::default()).unwrap();
+        let mut next = store.document.clone();
+        next.elements.push(Element::new("rect", 100.0, 100.0));
+        store.commit(next).unwrap();
+        store.document.viewport.pan_x = 123.0;
+        assert!(store.undo());
+        assert_eq!(store.document.viewport.pan_x, 123.0);
+        assert!(store.redo());
+        assert_eq!(store.document.viewport.pan_x, 123.0);
+    }
+
+    #[test]
+    fn path_hit_tests_use_the_line_not_the_bounding_box() {
+        let mut doc = Document::default();
+        let mut line = Element::new("arrow", 0.0, 0.0);
+        line.x = 0.0;
+        line.y = 0.0;
+        line.w = 200.0;
+        line.h = 200.0;
+        line.points = vec![[0.0, 0.0], [200.0, 200.0]];
+        doc.elements.push(line.clone());
+        assert_eq!(doc.hit(100.0, 100.0), Some(line.id));
+        assert_eq!(doc.hit(190.0, 10.0), None);
     }
 }

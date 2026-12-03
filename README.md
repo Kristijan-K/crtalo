@@ -6,15 +6,15 @@ OpenDraw is a local-first, GPU-rendered diagram and wireframe editor built with 
 
 ![OpenDraw running with an AI-generated checkout diagram](demo/live-app.png)
 
-[Watch the real application recording](demo/opendraw-live.mp4) · [Original design](DESIGN.md) · [Earlier fixture prototype](demo/opendraw-design-preview.mp4)
+[Watch live generation and editing (80s)](demo/opendraw-live.mp4) · [Watch live AI cleanup (85s)](demo/opendraw-editing-live.mp4) · [Original design](DESIGN.md) · [Earlier fixture prototype](demo/opendraw-design-preview.mp4)
 
-The live recording was captured from the actual application on an isolated X11 desktop. Cua Driver sent real input; the diagram came from OpenCode Go / DeepSeek, not a prerecorded fixture. The original prototype is separate and explicitly labelled.
+The two live recordings were captured from the actual development application on an isolated X11 desktop. Cua Driver sent real input; the diagrams and cleanup came from OpenCode Go / DeepSeek, not prerecorded fixtures. The first shows the safety-updated build, with an idle interval trimmed; the cleanup recording was made before those fixes. The original fixture prototype is separate and explicitly labelled.
 
 ## Build and run
 
 Requires Linux, Rust 1.98.1 or later, a Vulkan- or OpenGL-capable graphics stack, and a working X11 or Wayland desktop. Open/Save dialogs use the XDG desktop portal. AI also needs the OpenCode V2 CLI and a running, authenticated OpenCode service.
 
-````bash
+```bash
 cargo build --locked
 ./target/debug/opendraw
 # Or open an existing document:
@@ -50,9 +50,11 @@ OpenDraw uses the already-running OpenCode V2 service and defaults to **OpenCode
 
 A prompt creates a fresh root OpenCode session with only the three OpenDraw canvas tools allowed. The app renders a real Rune canvas PNG, supplies it and the scene to the model, shows a spinner rather than a chat, and commits one validated patch when the session succeeds. It archives the session after submission and again at completion. Archiving hides it from active session lists but retains it in OpenCode. Your prompt and relevant canvas content are sent to the configured model provider when AI is used; local drawing and saving work without AI.
 
+OpenDraw invokes the OpenCode CLI with the prompt in a command-line argument, which other local users may be able to inspect on a shared machine. Starting a canvas gesture cancels an active AI request to keep that gesture and the AI patch from colliding.
+
 ## Tests and headless rendering
 
-``ash
+```bash
 cargo test --locked
 ./target/debug/opendraw --smoke-ai   # opt-in: calls the real configured model
 ./target/debug/opendraw --headless-document /absolute/path/to/drawing.rune-canvas.json \
@@ -66,5 +68,7 @@ The test suite covers the scene patch boundary, one-step undo, connector detachm
 - This is an early development build, not a packaged desktop release. Linux is the tested platform.
 - UI primitives are editable labelled shapes rather than a full component library. Sketch roughness is saved in the format but is not yet rendered; there is no Excalidraw import.
 - PNG export captures the current viewport at a fixed size, rather than automatically fitting the drawing.
+- The headless PNG and AI-preview renderer currently use Rune's default appearance, which may differ from the window's current light/dark theme.
 - Arrow creation currently uses a drag; a click-click connector workflow and space-drag panning remain future work.
+- External-change detection is best effort rather than multi-writer synchronization. Autosave replaces a symlink rather than following it; open the real file directly. If both saving and close-time recovery fail, the current Rune close hook cannot keep the window open; the failure is written to standard error.
 - Local editing, autosave, native pointer interaction, and a live AI generation flow have been exercised; the complete planned acceptance matrix in [DESIGN.md](DESIGN.md) is not yet finished.
