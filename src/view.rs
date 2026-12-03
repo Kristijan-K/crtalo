@@ -84,46 +84,66 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .w_full()
         .h_full()
         .fill(p.paper)
+        // A drawing is direct manipulation, not an animated layout transition.
+        // Land inserts, removals and selection changes in the same frame.
+        .instant_changes()
         .on_layout(|s: &mut AppState, r| s.canvas_size = [r[2], r[3]])
-        .on_pointer_move(|s: &mut AppState, p| {
-            s.track_canvas_cursor(p.x, p.y);
+        .on_pointer_move_local(|s: &mut AppState, p, tx| {
+            // Cursor position affects the next command, but is not rendered.
+            s.track_canvas_cursor(p.window_x, p.window_y);
+            tx.live_only();
         })
         .on_drag(|s: &mut AppState, d, tx| s.drag(d, tx.mods()))
         .on_wheel(|s: &mut AppState, e, _| s.wheel(e));
 
-    let mut grid = Shape::new();
-    if s.store.document.viewport.zoom >= 0.35 {
-        let v = &s.store.document.viewport;
-        let spacing = (24.0 * v.zoom).max(10.0);
-        let x_offset = v.pan_x.rem_euclid(spacing);
-        let y_offset = v.pan_y.rem_euclid(spacing);
-        let mut y = y_offset;
-        while y < h {
-            let mut x = x_offset;
-            while x < w {
-                grid = grid.fill(
-                    vec![[x, y], [x + 1.35, y], [x + 1.35, y + 1.35], [x, y + 1.35]],
-                    p.border,
-                );
-                x += spacing;
+    let v = &s.store.document.viewport;
+    let grid_version = (
+        w.to_bits(),
+        h.to_bits(),
+        v.pan_x.to_bits(),
+        v.pan_y.to_bits(),
+        v.zoom.to_bits(),
+        p.dark,
+    );
+    root = root.child(rune::memo("canvas-grid", grid_version, || {
+        let mut grid = Shape::new();
+        if v.zoom >= 0.35 {
+            let spacing = (24.0 * v.zoom).max(10.0);
+            let x_offset = v.pan_x.rem_euclid(spacing);
+            let y_offset = v.pan_y.rem_euclid(spacing);
+            let mut y = y_offset;
+            while y < h {
+                let mut x = x_offset;
+                while x < w {
+                    grid = grid.fill(
+                        vec![[x, y], [x + 1.35, y], [x + 1.35, y + 1.35], [x, y + 1.35]],
+                        p.border,
+                    );
+                    x += spacing;
+                }
+                y += spacing;
             }
-            y += spacing;
         }
-    }
-    root = root.child(canvas(grid).size(w, h).absolute(0.0, 0.0));
+        canvas(grid).size(w, h).absolute(0.0, 0.0)
+    }));
+    // Keep changing document children separate from persistent toolbar siblings.
+    // Without this boundary an inserted shape can be matched to a toolbar panel.
+    let mut drawing = el().key("document-layer").size(w, h).absolute(0.0, 0.0);
     let doc = s.preview.as_ref().unwrap_or(&s.store.document);
-    root = draw_document(root, s, doc, w, h, &p);
+    drawing = draw_document(drawing, s, doc, w, h, &p);
     if let Some(points) = s.gesture_points() {
         let points: Vec<[f32; 2]> = points
             .iter()
             .map(|p| s.world_to_screen(p[0], p[1]))
             .collect();
-        root = root.child(
+        drawing = drawing.child(
             canvas(Shape::new().stroke(points, 2.0, p.accent))
+                .key("gesture-preview")
                 .size(w, h)
                 .absolute(0.0, 0.0),
         );
     }
+    root = root.child(drawing);
     if s.canvas_only {
         return root;
     }
@@ -187,40 +207,51 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = root
         .child(
             panel(&p)
+                .key("chrome-brand")
                 .absolute(20.0, 20.0)
                 .px(14.0)
                 .py(8.0)
                 .child(text("OpenDraw").font(type_::TITLE).color(p.ink))
                 .child(small(&p, s.store.document.meta.title.clone())),
         )
-        .child(panel(&p).absolute(toolbar_x, 22.0).child(tools))
         .child(
-            panel(&p).pin(None, Some(21.0), Some(20.0), None).child(
-                row()
-                    .padding(4.0)
-                    .child(
-                        button(&p, "AI", false)
-                            .key("open-ai")
-                            .on_press(|s: &mut AppState| s.show_prompt(false)),
-                    )
-                    .child(
-                        button(&p, "⚙", false)
-                            .key("settings")
-                            .label("Settings")
-                            .on_press(|s: &mut AppState| {
-                                if s.modal != Modal::None {
-                                    return;
-                                }
-                                s.settings_model = rune::TextEdit::new(s.settings.model.clone());
-                                s.settings_server = rune::TextEdit::new(s.settings.server.clone());
-                                s.settings_model.focused = true;
-                                s.modal = Modal::Settings;
-                            }),
-                    ),
-            ),
+            panel(&p)
+                .key("chrome-toolbar")
+                .absolute(toolbar_x, 22.0)
+                .child(tools),
         )
         .child(
-            panel(&p).absolute(20.0, 80.0).child(
+            panel(&p)
+                .key("chrome-settings")
+                .pin(None, Some(21.0), Some(20.0), None)
+                .child(
+                    row()
+                        .padding(4.0)
+                        .child(
+                            button(&p, "AI", false)
+                                .key("open-ai")
+                                .on_press(|s: &mut AppState| s.show_prompt(false)),
+                        )
+                        .child(
+                            button(&p, "⚙", false)
+                                .key("settings")
+                                .label("Settings")
+                                .on_press(|s: &mut AppState| {
+                                    if s.modal != Modal::None {
+                                        return;
+                                    }
+                                    s.settings_model =
+                                        rune::TextEdit::new(s.settings.model.clone());
+                                    s.settings_server =
+                                        rune::TextEdit::new(s.settings.server.clone());
+                                    s.settings_model.focused = true;
+                                    s.modal = Modal::Settings;
+                                }),
+                        ),
+                ),
+        )
+        .child(
+            panel(&p).key("chrome-files").absolute(20.0, 80.0).child(
                 row()
                     .padding(3.0)
                     .child(
@@ -242,67 +273,70 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             ),
         )
         .child(
-            panel(&p).pin(Some(20.0), None, None, Some(20.0)).child(
-                row()
-                    .padding(4.0)
-                    .child(
-                        button(&p, "−", false)
-                            .key("zoom-out")
-                            .on_press(|s: &mut AppState| {
+            panel(&p)
+                .key("chrome-navigation")
+                .pin(Some(20.0), None, None, Some(20.0))
+                .child(
+                    row()
+                        .padding(4.0)
+                        .child(button(&p, "−", false).key("zoom-out").on_press(
+                            |s: &mut AppState| {
                                 s.zoom_by(1.0 / 1.2);
-                            }),
-                    )
-                    .child(button(
-                        &p,
-                        format!("{:.0}%", s.store.document.viewport.zoom * 100.0),
-                        false,
-                    ))
-                    .child(
-                        button(&p, "+", false)
-                            .key("zoom-in")
-                            .on_press(|s: &mut AppState| {
+                            },
+                        ))
+                        .child(button(
+                            &p,
+                            format!("{:.0}%", s.store.document.viewport.zoom * 100.0),
+                            false,
+                        ))
+                        .child(button(&p, "+", false).key("zoom-in").on_press(
+                            |s: &mut AppState| {
                                 s.zoom_by(1.2);
-                            }),
-                    )
-                    .child(
-                        button(&p, "↶", false)
-                            .key("undo")
-                            .label("Undo")
-                            .on_press(|s: &mut AppState| s.undo(false)),
-                    )
-                    .child(
-                        button(&p, "↷", false)
-                            .key("redo")
-                            .label("Redo")
-                            .on_press(|s: &mut AppState| s.undo(true)),
-                    ),
-            ),
+                            },
+                        ))
+                        .child(
+                            button(&p, "↶", false)
+                                .key("undo")
+                                .label("Undo")
+                                .on_press(|s: &mut AppState| s.undo(false)),
+                        )
+                        .child(
+                            button(&p, "↷", false)
+                                .key("redo")
+                                .label("Redo")
+                                .on_press(|s: &mut AppState| s.undo(true)),
+                        ),
+                ),
         )
         .child(
-            panel(&p).pin(None, None, Some(20.0), Some(20.0)).child(
-                row()
-                    .padding(4.0)
-                    .child(
-                        button(&p, "Beautify", false)
-                            .key("beautify")
-                            .on_press(|s: &mut AppState| s.show_prompt(true)),
-                    )
-                    .child(
-                        button(&p, "?", false)
-                            .key("help")
-                            .label("Keyboard shortcuts")
-                            .on_press(|s: &mut AppState| {
-                                if s.modal == Modal::None {
-                                    s.modal = Modal::Help
-                                }
-                            }),
-                    ),
-            ),
+            panel(&p)
+                .key("chrome-assist")
+                .pin(None, None, Some(20.0), Some(20.0))
+                .child(
+                    row()
+                        .padding(4.0)
+                        .child(
+                            button(&p, "Beautify", false)
+                                .key("beautify")
+                                .on_press(|s: &mut AppState| s.show_prompt(true)),
+                        )
+                        .child(
+                            button(&p, "?", false)
+                                .key("help")
+                                .label("Keyboard shortcuts")
+                                .on_press(|s: &mut AppState| {
+                                    if s.modal == Modal::None {
+                                        s.modal = Modal::Help
+                                    }
+                                }),
+                        ),
+                ),
         );
 
     if s.store.document.elements.is_empty() && s.modal == Modal::None {
         root = root.child(
             panel(&p)
+                .key("empty-hint")
                 .absolute((w - 350.0) / 2.0, (h - 70.0) / 2.0)
                 .px(18.0)
                 .py(14.0)
@@ -312,6 +346,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if !s.selected.is_empty() && s.modal == Modal::None {
         root = root.child(
             panel(&p)
+                .key("selection-inspector")
                 .absolute(20.0, 130.0)
                 .padding(10.0)
                 .gap(5.0)
@@ -365,6 +400,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if let Some(error) = &s.error {
         root = root.child(
             panel(&p)
+                .key("error-banner")
                 .absolute(20.0, 130.0)
                 .size(360.0, 90.0)
                 .padding(12.0)
@@ -455,7 +491,12 @@ fn draw_document(mut root: El, s: &AppState, doc: &Document, w: f32, h: f32, p: 
                         stroke,
                     );
                 }
-                root = root.child(canvas(shape).size(w, h).absolute(0.0, 0.0));
+                root = root.child(
+                    canvas(shape)
+                        .key(format!("path-{}", element.id))
+                        .size(w, h)
+                        .absolute(0.0, 0.0),
+                );
             }
             "diamond" => {
                 let points = vec![
@@ -469,10 +510,16 @@ fn draw_document(mut root: El, s: &AppState, doc: &Document, w: f32, h: f32, p: 
                     lw,
                     stroke,
                 );
-                root = root.child(canvas(shape).size(w, h).absolute(0.0, 0.0));
+                root = root.child(
+                    canvas(shape)
+                        .key(format!("diamond-{}", element.id))
+                        .size(w, h)
+                        .absolute(0.0, 0.0),
+                );
                 if let Some(label) = &element.label {
                     root = root.child(
-                        el().absolute(x, y)
+                        el().key(format!("diamond-label-{}", element.id))
+                            .absolute(x, y)
                             .size(width, height)
                             .center()
                             .child(text(label.clone()).font(type_::BODY).color(label_color)),
@@ -511,13 +558,15 @@ fn draw_document(mut root: El, s: &AppState, doc: &Document, w: f32, h: f32, p: 
         }
         if s.selected.contains(&element.id) && s.preview.is_none() {
             root = root.child(
-                el().absolute(x - 6.0, y - 6.0)
+                el().key(format!("selection-outline-{}", element.id))
+                    .absolute(x - 6.0, y - 6.0)
                     .size((width + 12.0).max(12.0), (height + 12.0).max(12.0))
                     .radius(5.0)
                     .border(1.0, p.accent),
             );
             root = root.child(
-                el().absolute(x + width - 4.0, y + height - 4.0)
+                el().key(format!("selection-handle-{}", element.id))
+                    .absolute(x + width - 4.0, y + height - 4.0)
                     .size(8.0, 8.0)
                     .radius(2.0)
                     .fill(Color::WHITE)
@@ -530,6 +579,7 @@ fn draw_document(mut root: El, s: &AppState, doc: &Document, w: f32, h: f32, p: 
 
 fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let mut shade = el()
+        .key("modal-shade")
         .absolute(0.0, 0.0)
         .size(w, h)
         .fill(Color::BLACK.alpha(0.30))

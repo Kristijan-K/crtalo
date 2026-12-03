@@ -1295,6 +1295,122 @@ mod tests {
     }
 
     #[test]
+    fn canvas_edits_do_not_move_or_fade_the_toolbar() {
+        let mut rt = Runtime::new(
+            state(),
+            view::view,
+            (1200.0, 800.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        rt.frame(1.0);
+        let rects = |rt: &Runtime<AppState>| {
+            [
+                "tool-select",
+                "tool-rect",
+                "tool-ellipse",
+                "tool-arrow",
+                "open-ai",
+                "open",
+            ]
+            .into_iter()
+            .map(|key| {
+                let e = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .expect(key);
+                (key, e.rect, e.opacity)
+            })
+            .collect::<Vec<_>>()
+        };
+        let before = rects(&rt);
+        let check = |rt: &mut Runtime<AppState>| {
+            for _ in 0..15 {
+                rt.frame(1.0 / 60.0);
+                for ((name, old, _), (_, rect, opacity)) in before.iter().zip(rects(rt)) {
+                    assert!(
+                        old.iter().zip(rect).all(|(a, b)| (a - b).abs() < 0.05),
+                        "{name} moved: {old:?} -> {rect:?}"
+                    );
+                    assert!(opacity > 0.99, "{name} faded to {opacity}");
+                }
+            }
+        };
+        rt.pointer_move(610.0, 200.0);
+        rt.frame(0.0);
+        rt.key(key(Key::Text("r".into())));
+        check(&mut rt);
+        rt.key(KeyEvent {
+            key: Key::Command('z'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        check(&mut rt);
+        rt.key(KeyEvent {
+            key: Key::Command('z'),
+            mods: Mods {
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        });
+        check(&mut rt);
+        rt.key(key(Key::Text("d".into())));
+        rt.frame(0.016);
+        rt.pointer_down(300.0, 500.0);
+        rt.pointer_move(350.0, 520.0);
+        rt.frame(0.016);
+        rt.pointer_up(350.0, 520.0);
+        check(&mut rt);
+        rt.key(key(Key::Escape));
+        check(&mut rt);
+    }
+
+    #[test]
+    fn tracking_pointer_does_not_rebuild_the_view() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static BUILDS: AtomicUsize = AtomicUsize::new(0);
+        fn counted_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> rune::El {
+            BUILDS.fetch_add(1, Ordering::SeqCst);
+            view::view(s, cx)
+        }
+        BUILDS.store(0, Ordering::SeqCst);
+        let mut rt = Runtime::new(
+            state(),
+            counted_view,
+            (1200.0, 800.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        rt.frame(0.016);
+        let before = BUILDS.load(Ordering::SeqCst);
+        rt.pointer_move(450.0, 300.0);
+        rt.frame(0.016);
+        rt.pointer_move(470.0, 315.0);
+        rt.frame(0.016);
+        assert_eq!(
+            BUILDS.load(Ordering::SeqCst),
+            before,
+            "pointer tracking alone rebuilt the view"
+        );
+        rt.key(key(Key::Text("r".into())));
+        rt.frame(0.016);
+        let e = &rt.state.store.document.elements[0];
+        assert_eq!([e.x + e.w / 2.0, e.y + e.h / 2.0], [470.0, 315.0]);
+    }
+
+    #[test]
     fn switching_documents_invalidates_queued_ai_results() {
         let mut s = state();
         s.active_session = Some("ses_old".into());
