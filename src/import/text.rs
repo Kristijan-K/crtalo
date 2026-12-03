@@ -145,7 +145,7 @@ pub fn plain(text: &str) -> String {
         if c == '<'
             && let Some(end) = rest.find('>')
         {
-            let tag = rest[1..end].trim_matches('/').trim();
+            let tag = rest[1..end].trim_matches('/').trim_end();
             let name: String = tag.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
             let name = name.to_ascii_lowercase();
             let known = matches!(

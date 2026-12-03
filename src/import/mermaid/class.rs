@@ -163,6 +163,7 @@ impl Parser {
     }
 
     fn class(&mut self, id: &str) -> Option<usize> {
+        let written = id.trim();
         let id = strip(id);
         if id.is_empty() || id.len() > 200 {
             return None;
@@ -176,7 +177,7 @@ impl Parser {
         }
         let v = self.g.node(Node { shape: Shape::Table, cluster, ..Node::default() })?;
         self.ids.insert(id.to_owned(), v);
-        self.classes.insert(v, Class { label: generic(id), ..Class::default() });
+        self.classes.insert(v, Class { label: generic(written), ..Class::default() });
         Some(v)
     }
 
