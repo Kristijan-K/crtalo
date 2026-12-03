@@ -1,0 +1,240 @@
+use super::*;
+use crate::scene::{Element, ImageData};
+
+struct Folder(PathBuf);
+impl Folder {
+    fn new() -> Self {
+        let path =
+            std::env::temp_dir().join(format!("opendraw-assets-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn encoded(format: image::ImageFormat, w: u32, h: u32) -> Vec<u8> {
+    let picture = image::DynamicImage::ImageRgb8(image::RgbImage::from_fn(w, h, |x, y| {
+        image::Rgb([x as u8, y as u8, 90])
+    }));
+    let mut bytes = Cursor::new(Vec::new());
+    picture.write_to(&mut bytes, format).unwrap();
+    bytes.into_inner()
+}
+
+fn png() -> Vec<u8> {
+    encoded(image::ImageFormat::Png, 30, 20)
+}
+
+fn drawing(name: &str) -> Document {
+    let mut d = Document::default();
+    let mut e = Element::new("image", 0.0, 0.0);
+    e.image = Some(ImageData {
+        asset: name.into(),
+        natural: [30.0, 20.0],
+        ..ImageData::default()
+    });
+    d.elements.push(e);
+    d.validate().unwrap();
+    d
+}
+
+#[test]
+fn folders_are_named_after_the_document() {
+    for (file, folder) in [
+        ("/d/name.rune-canvas.json", "/d/name.assets"),
+        ("/d/name.json", "/d/name.assets"),
+        ("/d/v1.2.rune-canvas.json", "/d/v1.2.assets"),
+        ("/d/name", "/d/name.assets"),
+    ] {
+        assert_eq!(folder_for(Path::new(file)), Path::new(folder));
+    }
+}
+
+#[test]
+fn images_are_stored_once_under_their_hash() {
+    let dir = Folder::new();
+    let assets = Assets::at(dir.0.join("a.assets"));
+    let first = assets.add_bytes(&png()).unwrap();
+    assert!(valid_asset(&first.name) && first.name.ends_with(".png"));
+    assert_eq!(first.natural, [30.0, 20.0]);
+    assert_eq!(assets.add_bytes(&png()).unwrap(), first);
+    assert_eq!(assets.load(&first.name).unwrap(), png());
+    assert!(assets.path(&first.name).unwrap().is_file());
+    let jpeg = assets
+        .add_bytes(&encoded(image::ImageFormat::Jpeg, 12, 8))
+        .unwrap();
+    assert!(jpeg.name.ends_with(".jpg") && jpeg.natural == [12.0, 8.0]);
+    let webp = assets
+        .add_bytes(&encoded(image::ImageFormat::WebP, 9, 7))
+        .unwrap();
+    assert!(webp.name.ends_with(".webp") && webp.natural == [9.0, 7.0]);
+    assert_eq!(
+        fs::read_dir(assets.folder()).unwrap().count(),
+        3,
+        "no temporary files are left"
+    );
+}
+
+#[test]
+fn bad_images_are_refused() {
+    let dir = Folder::new();
+    let assets = Assets::at(dir.0.join("a.assets"));
+    let mut cut = png();
+    cut.truncate(cut.len() / 2);
+    let wide = encoded(image::ImageFormat::Png, 9_000, 1);
+    for bad in [
+        &b""[..],
+        b"hello",
+        b"GIF89a",
+        b"\x89PNG\r\n\x1a\nnope",
+        &cut,
+        &wide,
+        b"RIFF1234WEBPxxxx",
+    ] {
+        assert!(assets.add_bytes(bad).is_err());
+    }
+    assert!(!assets.folder().exists(), "nothing was written");
+}
+
+#[test]
+fn svg_is_measured_and_may_not_reach_outside() {
+    let svg = |body: &str| {
+        format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' {body}</svg>"
+        )
+    };
+    let size = |body: &str| sniff(svg(body).as_bytes()).map(|(_, size)| size);
+    assert_eq!(
+        size("width='40' height='20px'><rect/>").unwrap(),
+        [40.0, 20.0]
+    );
+    assert_eq!(size("viewBox='0 0 10 30'>").unwrap(), [10.0, 30.0]);
+    assert_eq!(
+        size("width='50' viewBox='0 0 10 30'>").unwrap(),
+        [50.0, 150.0]
+    );
+    assert_eq!(
+        size("width='100%' height='1in' viewBox='0,0,10,20'>").unwrap(),
+        [48.0, 96.0]
+    );
+    assert!(
+        size("viewBox='0 0 9 9'><use href='#a'/><image href='data:image/png;base64,AAAA'/>")
+            .is_ok()
+    );
+    for bad in [
+        "width='9' height='9'><image href='/etc/passwd'/>",
+        "width='9' height='9'><image xlink:href='file:///etc/passwd'/>",
+        "width='9' height='9'><use href='http://example.com/a.svg#x'/>",
+        "width='9' height='9'><style>@IMPORT url(x.css)</style>",
+        "width='0' height='0'>",
+    ] {
+        let found = size(bad);
+        assert!(found.is_err() || bad.contains("width='0'"), "{bad}");
+    }
+    assert!(sniff(b"<html><body/></html>").is_err());
+    let entities =
+        "<!DOCTYPE svg [<!ENTITY a 'b'>]><svg xmlns='http://www.w3.org/2000/svg'>&a;</svg>";
+    assert!(sniff(entities.as_bytes()).is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn links_and_changed_files_are_never_read() {
+    use std::os::unix::fs::symlink;
+    let dir = Folder::new();
+    let assets = Assets::at(dir.0.join("a.assets"));
+    let name = assets.add_bytes(&png()).unwrap().name;
+    let path = assets.path(&name).unwrap();
+    // Outside names cannot be asked for.
+    for bad in ["../secret.png", "/etc/passwd", "sha256-abc.png", ""] {
+        assert!(assets.path(bad).is_err() && assets.load(bad).is_err());
+    }
+    // A link in place of the image, even to the same bytes.
+    let outside = dir.0.join("outside.png");
+    fs::rename(&path, &outside).unwrap();
+    symlink(&outside, &path).unwrap();
+    assert!(assets.load(&name).is_err() && assets.path(&name).is_err());
+    // Adding it again replaces the link and leaves its target alone.
+    assets.add_bytes(&png()).unwrap();
+    assert!(fs::symlink_metadata(&path).unwrap().is_file());
+    assert_eq!(fs::read(&outside).unwrap(), png());
+    fs::write(&path, b"tampered").unwrap();
+    assert!(assets.load(&name).is_err());
+    // A linked folder is not followed either.
+    let linked = Assets::at(dir.0.join("linked.assets"));
+    symlink(assets.folder(), linked.folder()).unwrap();
+    assert!(linked.path(&name).is_err());
+    assert!(linked.add_bytes(&png()).is_err());
+}
+
+#[test]
+fn copying_needs_every_image_the_drawing_uses() {
+    let dir = Folder::new();
+    let from = Assets::at(dir.0.join("from.assets"));
+    let used = from.add_bytes(&png()).unwrap().name;
+    let undone = from
+        .add_bytes(&encoded(image::ImageFormat::Png, 5, 5))
+        .unwrap()
+        .name;
+    let unused = from
+        .add_bytes(&encoded(image::ImageFormat::Png, 6, 6))
+        .unwrap()
+        .name;
+    let to = dir.0.join("to.assets");
+    let current = drawing(&used);
+    let history = [
+        drawing(&undone),
+        drawing(&format!("sha256-{}.png", "0".repeat(64))),
+    ];
+    from.copy_to(&to, &current, &history).unwrap();
+    assert!(missing(&current, &to).is_empty());
+    assert!(locate(&to, &undone).is_ok(), "undo can bring this back");
+    assert!(locate(&to, &unused).is_err());
+    let lost = drawing(&format!("sha256-{}.png", "0".repeat(64)));
+    assert!(from.copy_to(&to, &lost, []).is_err());
+    assert_eq!(missing(&lost, &to).len(), 1);
+    // Nothing is created for a drawing without images.
+    let empty = dir.0.join("empty.assets");
+    from.copy_to(&empty, &Document::default(), []).unwrap();
+    assert!(!empty.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_untitled_drawing_keeps_its_images_privately_until_it_closes() {
+    use std::os::unix::fs::PermissionsExt;
+    let assets = Assets::untitled();
+    let folder = assets.folder().to_path_buf();
+    assert!(!folder.exists(), "created only when needed");
+    let name = assets.add_bytes(&png()).unwrap().name;
+    assert_eq!(
+        fs::metadata(&folder).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert!(assets.load(&name).is_ok());
+    drop(assets);
+    assert!(!folder.exists());
+}
+
+#[test]
+fn pictures_load_or_say_why_not() {
+    let dir = Folder::new();
+    let assets = Assets::at(dir.0.join("a.assets")).blocking();
+    let name = assets.add_bytes(&png()).unwrap().name;
+    assert!(
+        matches!(assets.picture(&name), Picture::Ready(image) if image.size() == Some([30, 20]))
+    );
+    let svg = b"<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><rect width='9' height='9'/></svg>";
+    let name = assets.add_bytes(svg).unwrap().name;
+    assert!(matches!(assets.picture(&name), Picture::Ready(_)));
+    let missing = format!("sha256-{}.png", "0".repeat(64));
+    assert!(matches!(assets.picture(&missing), Picture::Broken(_)));
+    for i in 0..200 {
+        assets.picture(&format!("sha256-{i:064x}.png"));
+    }
+    assert!(assets.decoded.lock().unwrap().slots.len() <= MAX_DECODED);
+}

@@ -1,0 +1,202 @@
+//! Flags for rendering a document without a window.
+use crate::geometry;
+use crate::scene::{Document, Viewport, valid_color};
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+const PADDING: f32 = 24.0;
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Headless {
+    /// World rectangle `x, y, w, h` to show.
+    pub view: Option<[f32; 4]>,
+    /// Show all content with this padding in world units.
+    pub fit: Option<f32>,
+    pub paper: Option<String>,
+    pub plain: bool,
+    pub grid_overlay: bool,
+    pub only: Option<HashSet<String>>,
+    /// The asset folder, when it is not beside the document.
+    pub assets: Option<PathBuf>,
+}
+
+impl Headless {
+    pub fn parse(args: &[String]) -> Result<Self, String> {
+        let mut out = Self::default();
+        let mut i = 0;
+        while i < args.len() {
+            let next = args.get(i + 1);
+            let needed = || {
+                next.ok_or_else(|| format!("{} needs a value", args[i]))
+                    .cloned()
+            };
+            match args[i].as_str() {
+                "--view" => {
+                    let text = needed()?;
+                    let n: Vec<f32> = text
+                        .split(',')
+                        .map(|n| n.trim().parse::<f32>())
+                        .collect::<Result<_, _>>()
+                        .map_err(|_| format!("--view is X,Y,W,H: {text}"))?;
+                    let ok = n.len() == 4
+                        && n.iter().all(|n| n.is_finite() && n.abs() <= 1e7)
+                        && n[2] > 0.0
+                        && n[3] > 0.0;
+                    if !ok {
+                        return Err(format!("--view is X,Y,W,H with a size above 0: {text}"));
+                    }
+                    out.view = Some([n[0], n[1], n[2], n[3]]);
+                    i += 1;
+                }
+                "--fit" => {
+                    let padding = next.and_then(|n| n.parse::<f32>().ok());
+                    if padding.is_some() {
+                        i += 1;
+                    }
+                    let padding = padding.unwrap_or(PADDING);
+                    if !(0.0..=100_000.0).contains(&padding) {
+                        return Err("--fit padding must be 0 or more".into());
+                    }
+                    out.fit = Some(padding);
+                }
+                "--paper" => {
+                    let text = needed()?;
+                    let colour = if text == "none" {
+                        "transparent".to_owned()
+                    } else {
+                        text.clone()
+                    };
+                    if !valid_color(&colour) {
+                        return Err(format!("--paper is none, auto or #rrggbb: {text}"));
+                    }
+                    out.paper = Some(colour);
+                    i += 1;
+                }
+                "--plain" => out.plain = true,
+                "--grid-overlay" => out.grid_overlay = true,
+                "--only" => {
+                    out.only = Some(
+                        needed()?
+                            .split(',')
+                            .map(str::trim)
+                            .filter(|id| !id.is_empty())
+                            .map(str::to_owned)
+                            .collect(),
+                    );
+                    i += 1;
+                }
+                "--assets" => {
+                    out.assets = Some(needed()?.into());
+                    i += 1;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        Ok(out)
+    }
+
+    pub fn transparent(&self) -> bool {
+        self.paper.as_deref() == Some("transparent")
+    }
+
+    /// The viewport to draw `document` with in a picture of `size`.
+    pub fn viewport(&self, document: &Document, size: [f32; 2]) -> Viewport {
+        let keep =
+            |e: &crate::scene::Element| self.only.as_ref().is_none_or(|only| only.contains(&e.id));
+        let world = match (self.view, self.fit) {
+            (Some([x, y, w, h]), _) => Some([x, y, x + w, y + h]),
+            (None, Some(pad)) => geometry::content_bounds(document, keep)
+                .map(|b| [b[0] - pad, b[1] - pad, b[2] + pad, b[3] + pad]),
+            (None, None) => None,
+        };
+        let most = if self.view.is_some() { 200.0 } else { 8.0 };
+        match world {
+            Some(world) => fitted(world, size, most),
+            None => document.viewport.clone(),
+        }
+    }
+}
+
+/// The viewport showing `[left, top, right, bottom]` centred and as large as fits.
+pub fn fitted(world: [f32; 4], size: [f32; 2], most: f32) -> Viewport {
+    let (w, h) = (
+        (world[2] - world[0]).max(0.01),
+        (world[3] - world[1]).max(0.01),
+    );
+    let zoom = (size[0] / w).min(size[1] / h).clamp(0.0005, most);
+    Viewport {
+        pan_x: size[0] / 2.0 - (world[0] + w / 2.0) * zoom,
+        pan_y: size[1] / 2.0 - (world[1] + h / 2.0) * zoom,
+        zoom,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Element;
+
+    fn parse(text: &str) -> Result<Headless, String> {
+        Headless::parse(&text.split(' ').map(str::to_owned).collect::<Vec<_>>())
+    }
+
+    #[test]
+    fn flags_parse_and_bad_values_are_refused() {
+        let h = parse(
+            "--snap out.png --view -20,0,400,300.5 --plain --grid-overlay --only a,b --paper none",
+        )
+        .unwrap();
+        assert_eq!(h.view, Some([-20.0, 0.0, 400.0, 300.5]));
+        assert!(h.plain && h.grid_overlay && h.transparent());
+        assert_eq!(h.only.unwrap().len(), 2);
+        assert_eq!(parse("--fit --plain").unwrap().fit, Some(PADDING));
+        assert_eq!(parse("--fit 8").unwrap().fit, Some(8.0));
+        assert_eq!(parse("--size 10x10").unwrap(), Headless::default());
+        for bad in [
+            "--view 1,2,3",
+            "--view 0,0,0,5",
+            "--view a,b,c,d",
+            "--paper red",
+            "--fit -3",
+            "--view",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn views_and_fits_are_centred() {
+        let mut document = Document::default();
+        assert_eq!(
+            Headless::default().viewport(&document, [800.0, 600.0]),
+            document.viewport
+        );
+        let h = parse("--view 100,100,200,100").unwrap();
+        let v = h.viewport(&document, [800.0, 800.0]);
+        assert_eq!((v.zoom, v.pan_x, v.pan_y), (4.0, -400.0, -200.0));
+        let mut a = Element::new("rect", 0.0, 0.0);
+        (a.x, a.y, a.w, a.h) = (1_000.0, 1_000.0, 300.0, 100.0);
+        let mut b = a.clone();
+        b.id = "b".into();
+        b.x = -4_000.0;
+        document.elements = vec![a.clone(), b];
+        let h = Headless {
+            fit: Some(10.0),
+            only: Some([a.id].into()),
+            ..Headless::default()
+        };
+        let v = h.viewport(&document, [640.0, 480.0]);
+        let left = 1_000.0 * v.zoom + v.pan_x;
+        let right = 1_300.0 * v.zoom + v.pan_x;
+        assert!(left > 0.0 && right < 640.0 && (left + right - 640.0).abs() < 0.1);
+        assert_eq!(
+            Headless {
+                fit: Some(5.0),
+                ..Headless::default()
+            }
+            .viewport(&Document::default(), [1.0, 1.0]),
+            Viewport::default()
+        );
+    }
+}

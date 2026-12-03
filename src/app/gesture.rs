@@ -1,7 +1,15 @@
 //! Pointer gestures and viewport changes.
+use super::headless::fitted;
 use super::{AppState, Modal, Mode};
-use crate::scene::{Bindings, Document, Element};
+use crate::geometry::{self, Point};
+use crate::scene::{Author, Bindings, Document, Element};
 use rune::{Drag, Phase, TextEdit, WheelEvent};
+use std::time::Instant;
+
+const MAX_PEN_POINTS: usize = 50_000;
+const ZOOM: std::ops::RangeInclusive<f32> = 0.1..=4.0;
+/// Room left around content that is fitted to the window, clear of the toolbars.
+const FIT_MARGIN: f32 = 100.0;
 
 pub(super) enum Gesture {
     Move {
@@ -14,14 +22,70 @@ pub(super) enum Gesture {
         id: String,
         origin: [f32; 2],
     },
-    Stroke {
-        points: Vec<[f32; 2]>,
-    },
+    Stroke(Pen),
     Arrow {
         start: [f32; 2],
         current: [f32; 2],
         start_id: Option<String>,
     },
+}
+
+/// A pen stroke as it happened.
+pub(super) struct Pen {
+    started: Instant,
+    points: Vec<Point>,
+    time_ms: Vec<u32>,
+    /// Pressure per point, from 0 to 1, when the device reports it. Rune's pointer events do not.
+    pressure: Vec<f32>,
+}
+
+impl Pen {
+    fn start(at: Point) -> Self {
+        Self {
+            started: Instant::now(),
+            points: vec![at],
+            time_ms: vec![0],
+            pressure: Vec::new(),
+        }
+    }
+
+    fn move_to(&mut self, at: Point) {
+        let far = self
+            .points
+            .last()
+            .is_none_or(|p| (p[0] - at[0]).abs() + (p[1] - at[1]).abs() > 1.0);
+        if far && self.points.len() < MAX_PEN_POINTS {
+            self.points.push(at);
+            let ms = self.started.elapsed().as_millis();
+            self.time_ms.push(u32::try_from(ms).unwrap_or(u32::MAX));
+        }
+    }
+
+    /// The finished stroke, exactly as recorded.
+    fn element(self) -> Element {
+        let low = |k: usize| {
+            self.points
+                .iter()
+                .map(|p| p[k])
+                .fold(f32::INFINITY, f32::min)
+        };
+        let high = |k: usize| {
+            self.points
+                .iter()
+                .map(|p| p[k])
+                .fold(f32::NEG_INFINITY, f32::max)
+        };
+        let (x, y) = (low(0), low(1));
+        let mut e = Element::new("freehand", x, y);
+        (e.x, e.y, e.w, e.h) = (x, y, high(0) - x, high(1) - y);
+        e.points = self.points.iter().map(|p| [p[0] - x, p[1] - y]).collect();
+        if self.pressure.len() == e.points.len() {
+            e.pressure = self.pressure;
+        }
+        e.time_ms = self.time_ms;
+        e.author = Some(Author::User);
+        e
+    }
 }
 
 impl AppState {
@@ -64,8 +128,9 @@ impl AppState {
                                 .iter()
                                 .find(|e| &e.id == id)
                                 .filter(|e| {
-                                    (point[0] - e.x - e.w).abs()
-                                        <= 10.0 / self.store.document.viewport.zoom
+                                    geometry::has_corner_handle(e)
+                                        && (point[0] - e.x - e.w).abs()
+                                            <= 10.0 / self.store.document.viewport.zoom
                                         && (point[1] - e.y - e.h).abs()
                                             <= 10.0 / self.store.document.viewport.zoom
                                 })
@@ -112,11 +177,7 @@ impl AppState {
                             self.selected.clear();
                         }
                     }
-                    Mode::Pen => {
-                        self.gesture = Some(Gesture::Stroke {
-                            points: vec![point],
-                        })
-                    }
+                    Mode::Pen => self.gesture = Some(Gesture::Stroke(Pen::start(point))),
                     Mode::Arrow => {
                         self.gesture = Some(Gesture::Arrow {
                             start: point,
@@ -172,17 +233,22 @@ impl AppState {
                                 1.0
                             };
                             e.points = old.points.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
+                            // Path data cannot be stretched in place, so it becomes points.
+                            if let Some(stroke) = old
+                                .d
+                                .as_deref()
+                                .map(geometry::svg_path)
+                                .filter(|strokes| strokes.len() == 1)
+                                .and_then(|mut strokes| strokes.pop())
+                            {
+                                e.d = None;
+                                e.points = stroke.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
+                                (e.pressure, e.time_ms) = (Vec::new(), Vec::new());
+                            }
                         }
                     }
                 }
-                Some(Gesture::Stroke { points }) => {
-                    if points
-                        .last()
-                        .is_none_or(|p| (p[0] - point[0]).abs() + (p[1] - point[1]).abs() > 1.0)
-                    {
-                        points.push(point);
-                    }
-                }
+                Some(Gesture::Stroke(pen)) => pen.move_to(point),
                 Some(Gesture::Arrow { current, .. }) => *current = point,
                 None => {}
             },
@@ -195,29 +261,9 @@ impl AppState {
                             self.commit(after);
                         }
                     }
-                    Some(Gesture::Stroke { points }) if !drag.cancelled() && points.len() > 1 => {
-                        let minx = points.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
-                        let miny = points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
-                        let maxx = points
-                            .iter()
-                            .map(|p| p[0])
-                            .fold(f32::NEG_INFINITY, f32::max);
-                        let maxy = points
-                            .iter()
-                            .map(|p| p[1])
-                            .fold(f32::NEG_INFINITY, f32::max);
-                        let mut e = Element::new("freehand", minx, miny);
-                        e.x = minx;
-                        e.y = miny;
-                        e.w = maxx - minx;
-                        e.h = maxy - miny;
-                        e.points = points
-                            .into_iter()
-                            .map(|p| [p[0] - minx, p[1] - miny])
-                            .collect();
-                        e.style.fill = "transparent".into();
+                    Some(Gesture::Stroke(pen)) if !drag.cancelled() && pen.points.len() > 1 => {
                         let mut next = self.store.document.clone();
-                        next.elements.push(e);
+                        next.elements.push(pen.element());
                         self.commit(next);
                     }
                     Some(Gesture::Arrow {
@@ -250,7 +296,7 @@ impl AppState {
                             end_id,
                             ..Bindings::default()
                         });
-                        e.style.fill = "transparent".into();
+                        e.author = Some(Author::User);
                         let id = e.id.clone();
                         let mut next = self.store.document.clone();
                         next.elements.push(e);
@@ -270,12 +316,8 @@ impl AppState {
             return true;
         }
         if e.mods.cmd || e.mods.ctrl {
-            let old = self.store.document.viewport.clone();
-            let zoom = (old.zoom * (1.0 + e.dy * 0.003)).clamp(0.1, 4.0);
-            let world = self.screen_to_world(e.x, e.y);
-            self.store.document.viewport.zoom = zoom;
-            self.store.document.viewport.pan_x = e.x - world[0] * zoom;
-            self.store.document.viewport.pan_y = e.y - world[1] * zoom;
+            let zoom = self.store.document.viewport.zoom * (1.0 + e.dy * 0.003);
+            self.zoom_about([e.x, e.y], zoom);
         } else {
             self.store.document.viewport.pan_x += e.dx;
             self.store.document.viewport.pan_y += e.dy;
@@ -284,12 +326,48 @@ impl AppState {
         true
     }
 
-    pub fn zoom_by(&mut self, factor: f32) {
+    /// Change the zoom, keeping what is under a screen point where it is.
+    fn zoom_about(&mut self, at: Point, zoom: f32) {
+        let world = self.screen_to_world(at[0], at[1]);
+        let zoom = zoom.clamp(*ZOOM.start(), *ZOOM.end());
+        let viewport = &mut self.store.document.viewport;
+        viewport.zoom = zoom;
+        viewport.pan_x = at[0] - world[0] * zoom;
+        viewport.pan_y = at[1] - world[1] * zoom;
+    }
+
+    /// Zoom around the middle of the window.
+    pub fn zoom_to(&mut self, zoom: f32) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        self.store.document.viewport.zoom =
-            (self.store.document.viewport.zoom * factor).clamp(0.1, 4.0);
+        let middle = [self.canvas_size[0] / 2.0, self.canvas_size[1] / 2.0];
+        self.zoom_about(middle, zoom);
+        self.queue_save();
+    }
+
+    pub fn zoom_by(&mut self, factor: f32) {
+        self.zoom_to(self.store.document.viewport.zoom * factor);
+    }
+
+    /// Show everything, or only the selection, as large as fits.
+    pub fn fit(&mut self, selection: bool) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let selected = &self.selected;
+        let Some(world) = geometry::content_bounds(&self.store.document, |e| {
+            !selection || selected.contains(&e.id)
+        }) else {
+            return;
+        };
+        let [w, h] = self.canvas_size;
+        let margin = FIT_MARGIN.min(w / 4.0).min(h / 4.0);
+        let mut next = fitted(world, [w - margin * 2.0, h - margin * 2.0], *ZOOM.end());
+        next.zoom = next.zoom.max(*ZOOM.start());
+        next.pan_x = w / 2.0 - (world[0] + world[2]) / 2.0 * next.zoom;
+        next.pan_y = h / 2.0 - (world[1] + world[3]) / 2.0 * next.zoom;
+        self.store.document.viewport = next;
         self.queue_save();
     }
 
@@ -303,7 +381,7 @@ impl AppState {
 
     pub fn gesture_points(&self) -> Option<Vec<[f32; 2]>> {
         match &self.gesture {
-            Some(Gesture::Stroke { points }) => Some(points.clone()),
+            Some(Gesture::Stroke(pen)) => Some(pen.points.clone()),
             Some(Gesture::Arrow { start, current, .. }) => Some(vec![*start, *current]),
             _ => None,
         }

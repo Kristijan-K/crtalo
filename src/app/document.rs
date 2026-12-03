@@ -1,6 +1,8 @@
 //! Opening, saving, exporting and closing documents.
 use super::{AppState, DocumentAction, Modal, Mode, UNSAVED_STATUS};
 use crate::ai::{self, Event};
+use crate::assets::{self, Assets};
+use crate::geometry;
 use crate::persistence::{self, Persistence};
 use crate::scene::{Document, Store};
 use rune::{FileDialogOptions, Tx};
@@ -90,6 +92,11 @@ impl AppState {
             Persistence::start(path.clone(), bytes.clone(), self.waker.clone())
         });
         self.file = opened.map(|(path, _)| path);
+        self.assets = match &self.file {
+            Some(path) => Assets::for_document(path),
+            None => Assets::untitled(),
+        }
+        .with_waker_of(&self.assets);
         self.selected.clear();
         self.mode = Mode::Select;
         self.cursor = None;
@@ -189,15 +196,30 @@ impl AppState {
             self.store.revision,
             self.waker.clone(),
         ));
+        // The images were copied beside the new file before it was written.
+        self.assets = Assets::for_document(&path).with_waker_of(&self.assets);
         self.file = Some(path.clone());
         self.saving = false;
         self.error = None;
         self.status = format!("Saved: {}", path.display());
     }
 
+    /// Put every image the drawing needs beside a file that is about to be written.
+    fn copy_assets(&self, path: &Path) -> Result<(), String> {
+        self.assets.copy_to(
+            &assets::folder_for(path),
+            &self.store.document,
+            self.store.history(),
+        )
+    }
+
     pub(super) fn save_default_in(&mut self, directory: &Path, date: &str) -> Result<(), String> {
         for index in 1u64..=u64::MAX {
             let path = directory.join(format!("{date}-{index}.rune-canvas.json"));
+            if path.exists() {
+                continue;
+            }
+            self.copy_assets(&path)?;
             if let Some(bytes) = persistence::create_new(&path, &self.store.document)? {
                 self.adopt_saved_file(path, bytes);
                 return Ok(());
@@ -245,6 +267,10 @@ impl AppState {
             // Save As is also the escape hatch for a conflicted original.
             let _ = p.flush();
         }
+        if path.exists() {
+            return Err("Choose a new file to avoid overwriting an existing drawing.".into());
+        }
+        self.copy_assets(&path)?;
         let bytes = persistence::create_new(&path, &self.store.document)?
             .ok_or("Choose a new file to avoid overwriting an existing drawing.")?;
         self.adopt_saved_file(path, bytes);
@@ -298,11 +324,13 @@ impl AppState {
                         return;
                     }
                     let document = s.store.document.clone();
+                    let folder = s.assets.folder().to_path_buf();
+                    let dark = s.dark.get();
                     let tx = s.tx.clone();
                     let waker = s.waker.clone();
                     s.status = "Exporting PNG…".into();
                     std::thread::spawn(move || {
-                        let result = export_png_worker(&document, path);
+                        let result = export_png_worker(&document, &folder, dark, path);
                         let _ = tx.send(Event::Exported(result));
                         ai::wake(&waker);
                     });
@@ -314,7 +342,40 @@ impl AppState {
     }
 }
 
-fn export_png_worker(document: &Document, path: PathBuf) -> Result<PathBuf, String> {
+/// The picture an export makes: the content with a margin, at twice its size unless that is too
+/// large for the GPU.
+struct Export {
+    view: [f32; 4],
+    size: [f32; 2],
+    scale: f32,
+}
+
+const EXPORT_PADDING: f32 = 32.0;
+const MAX_EXPORT_SIDE: f32 = 8_000.0;
+
+fn export_area(document: &Document) -> Result<Export, String> {
+    let b =
+        geometry::content_bounds(document, |_| true).ok_or("There is nothing to export yet.")?;
+    let [x, y] = [b[0] - EXPORT_PADDING, b[1] - EXPORT_PADDING].map(f32::floor);
+    let w = (b[2] + EXPORT_PADDING - x).ceil().max(64.0);
+    let h = (b[3] + EXPORT_PADDING - y).ceil().max(64.0);
+    // Huge drawings shrink to fit; very large ones also lose the double resolution.
+    let shrink = (MAX_EXPORT_SIDE / w.max(h)).min(1.0);
+    let size = [(w * shrink).round().max(1.0), (h * shrink).round().max(1.0)];
+    Ok(Export {
+        view: [x, y, w, h],
+        size,
+        scale: (MAX_EXPORT_SIDE / size[0].max(size[1])).clamp(1.0, 2.0),
+    })
+}
+
+fn export_png_worker(
+    document: &Document,
+    assets: &Path,
+    dark: bool,
+    path: PathBuf,
+) -> Result<PathBuf, String> {
+    let area = export_area(document)?;
     let parent = path.parent().ok_or("PNG has no parent directory")?;
     let temp_png = parent.join(format!(".opendraw-{}.png", uuid::Uuid::new_v4().simple()));
     let temp_dir = std::env::var_os("XDG_RUNTIME_DIR")
@@ -343,13 +404,20 @@ fn export_png_worker(document: &Document, path: PathBuf) -> Result<PathBuf, Stri
                     "--canvas-only",
                     "--snap",
                     &temp_png.to_string_lossy(),
-                    "--size",
-                    "1200x800",
-                    "--scale",
-                    "1",
                     "--frames",
                     "1",
+                    "--theme",
+                    if dark { "dark" } else { "light" },
+                    "--plain",
+                    "--view",
+                    &area.view.map(|n| n.to_string()).join(","),
+                    "--size",
+                    &format!("{}x{}", area.size[0], area.size[1]),
+                    "--scale",
+                    &area.scale.to_string(),
                 ])
+                .arg("--assets")
+                .arg(assets)
                 .env_remove("DISPLAY")
                 .env_remove("WAYLAND_DISPLAY")
                 .output()
@@ -380,7 +448,11 @@ pub fn close(s: &mut AppState, _: &mut Tx) {
     // An untitled drawing is never written until the user explicitly saves it.
     let result = s.persistence.as_ref().map_or(Ok(()), Persistence::flush);
     if let Err(e) = result {
-        match persistence::save_recovery(&app_data().join("recovery"), &s.store.document) {
+        match persistence::save_recovery(
+            &app_data().join("recovery"),
+            &s.store.document,
+            Some(&s.assets),
+        ) {
             Ok(path) => eprintln!("OpenDraw: {e}; recovered the drawing to {}", path.display()),
             Err(recovery) => {
                 eprintln!("OpenDraw: {e}; could not write a recovery copy: {recovery}")
@@ -388,4 +460,6 @@ pub fn close(s: &mut AppState, _: &mut Tx) {
         }
     }
     s.cancel_ai();
+    // Removes the private image folder of a drawing that was never saved.
+    drop(std::mem::replace(&mut s.assets, Assets::untitled()));
 }

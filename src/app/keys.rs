@@ -70,6 +70,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.save_drawing();
             true
         }
+        Key::Command('0') => {
+            s.zoom_to(1.0);
+            true
+        }
         Key::Command('n') => {
             s.new_document();
             true
@@ -88,6 +92,15 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Text(c) if c.eq_ignore_ascii_case("c") && ev.mods.shift => {
             s.show_prompt(true);
+            true
+        }
+        // Shift turns the digit into a symbol that depends on the keyboard layout.
+        Key::Text(c) if c == "!" || (c == "1" && ev.mods.shift) => {
+            s.fit(false);
+            true
+        }
+        Key::Text(c) if matches!(c.as_str(), "@" | "\"") || (c == "2" && ev.mods.shift) => {
+            s.fit(true);
             true
         }
         Key::Text(c) if c == "r" => {

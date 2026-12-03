@@ -5,6 +5,7 @@ mod inspector;
 mod modal;
 
 use crate::app::{AppState, Modal};
+use crate::render::{Theme, overlay};
 use rune::tok::{self, type_};
 use rune::{Color, Cx, El, col, el, text};
 
@@ -15,7 +16,6 @@ pub(super) struct Palette {
     pub(super) accent: Color,
     pub(super) border: Color,
     pub(super) wash: Color,
-    pub(super) paper: Color,
     pub(super) shadow: Color,
     pub(super) panel: Color,
     pub(super) dark: bool,
@@ -31,7 +31,6 @@ impl Palette {
             accent: c("#5541bf", "#bda9ff"),
             border: c("#e2dfef", "#494358"),
             wash: c("#eeebff", "#40345d"),
-            paper: c("#f9f8fd", "#18161f"),
             panel: c("#ffffff", "#282530"),
             shadow: c("#c8c1df", "#000000").alpha(if dark { 0.4 } else { 0.25 }),
             dark,
@@ -78,13 +77,23 @@ pub(super) fn title(p: &Palette, s: impl Into<String>) -> El {
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = Palette::new(cx.env().system_dark);
     let layout = cx.layout("root").unwrap_or([0.0, 0.0, 1200.0, 800.0]);
-    let w = layout[2].max(420.0);
-    let h = layout[3].max(350.0);
+    // The editor's panels need some room; a picture is exactly the size asked for.
+    let least = if s.canvas_only {
+        [1.0, 1.0]
+    } else {
+        [420.0, 350.0]
+    };
+    let w = layout[2].max(least[0]);
+    let h = layout[3].max(least[1]);
+    s.dark.set(p.dark);
+    let viewport = s.drawn_viewport([w, h]);
+    let context = s.render_context(&viewport, [w, h], p.dark);
+    let theme = Theme::new(s.drawn_document(), &context);
     let mut root = el()
         .key("root")
         .w_full()
         .h_full()
-        .fill(p.paper)
+        .fill(theme.paper)
         // A drawing is direct manipulation, not an animated layout transition.
         // Land inserts, removals and selection changes in the same frame.
         .instant_changes()
@@ -97,8 +106,15 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .on_drag(|s: &mut AppState, d, tx| s.drag(d, tx.mods()))
         .on_wheel(|s: &mut AppState, e, _| s.wheel(e));
 
-    root = root.child(canvas::grid(s, w, h, &p));
-    root = root.child(canvas::document(s, w, h, &p));
+    // The canvas follows its paper, which need not match the app's theme.
+    let canvas_palette = Palette::new(theme.dark);
+    if !(s.canvas_only && s.headless.plain) {
+        root = root.child(canvas::grid(&context, &canvas_palette));
+    }
+    root = root.child(canvas::document(s, &context, &theme, &canvas_palette));
+    if s.canvas_only && s.headless.grid_overlay {
+        root = root.child(overlay::grid(&viewport, [w, h]));
+    }
     if s.canvas_only {
         return root;
     }

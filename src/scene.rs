@@ -1,4 +1,6 @@
 //! Document model and the single, transactional mutation path.
+use crate::geometry;
+pub use crate::geometry::arrow_points;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
@@ -403,8 +405,38 @@ impl Element {
             "ui_card" => Some("Card".into()),
             "ui_modal" => Some("Modal".into()),
             "ui_navbar" => Some("Navigation".into()),
+            "frame" => Some("Frame".into()),
             _ => None,
         };
+        let mut style = Style::default();
+        match kind {
+            "freehand" | "line" | "arrow" | "text" => {
+                style.stroke = "auto".into();
+                style.fill = "transparent".into();
+            }
+            "sticky" => {
+                style.stroke = "transparent".into();
+                style.fill = "#ffe99a".into();
+                style.corner_radius = 4.0;
+            }
+            "frame" => {
+                style.stroke = "auto".into();
+                style.fill = "transparent".into();
+                style.stroke_width = 1.0;
+                style.corner_radius = 4.0;
+            }
+            "table" => {
+                style.stroke = "auto".into();
+                style.stroke_width = 1.0;
+                style.corner_radius = 8.0;
+            }
+            "image" => {
+                style.stroke = "transparent".into();
+                style.corner_radius = 0.0;
+            }
+            "code" => style.corner_radius = 8.0,
+            _ => {}
+        }
         Self {
             id: format!("el_{}", Uuid::new_v4().simple()),
             kind: kind.into(),
@@ -413,21 +445,18 @@ impl Element {
             w,
             h,
             label,
-            style: Style::default(),
+            style,
+            code: (kind == "code").then(|| CodeData {
+                line_numbers: true,
+                start_line: 1,
+                ..CodeData::default()
+            }),
+            table: (kind == "table").then(|| TableData {
+                rows: vec![vec![String::new(); 3]; 4],
+                header: true,
+            }),
             ..Self::default()
         }
-    }
-
-    pub fn contains(&self, x: f32, y: f32) -> bool {
-        let padding = if matches!(self.kind.as_str(), "line" | "arrow" | "freehand") {
-            8.0
-        } else {
-            0.0
-        };
-        x >= self.x - padding
-            && x <= self.x + self.w + padding
-            && y >= self.y - padding
-            && y <= self.y + self.h + padding
     }
 }
 
@@ -513,55 +542,14 @@ impl Document {
         Ok(())
     }
 
+    /// The topmost visible element under a world point.
     pub fn hit(&self, x: f32, y: f32) -> Option<String> {
-        self.elements
-            .iter()
-            .rev()
-            .find(|e| {
-                if matches!(e.kind.as_str(), "line" | "arrow" | "freehand") {
-                    let points = if e.kind == "arrow" {
-                        arrow_points(self, e)
-                    } else if e.points.len() >= 2 {
-                        e.points.iter().map(|p| [e.x + p[0], e.y + p[1]]).collect()
-                    } else {
-                        vec![[e.x, e.y], [e.x + e.w, e.y + e.h]]
-                    };
-                    let tolerance = 8.0 / self.viewport.zoom;
-                    points
-                        .windows(2)
-                        .any(|p| segment_distance([x, y], p[0], p[1]) <= tolerance)
-                } else {
-                    e.contains(x, y)
-                }
-            })
-            .map(|e| e.id.clone())
+        geometry::hit(self, x, y)
     }
 
     pub fn bindable_near(&self, x: f32, y: f32, radius: f32) -> Option<String> {
-        self.elements
-            .iter()
-            .rev()
-            .find(|e| {
-                !matches!(e.kind.as_str(), "line" | "arrow" | "freehand" | "text")
-                    && x >= e.x - radius
-                    && x <= e.x + e.w + radius
-                    && y >= e.y - radius
-                    && y <= e.y + e.h + radius
-            })
-            .map(|e| e.id.clone())
+        geometry::bindable_near(self, x, y, radius)
     }
-}
-
-fn segment_distance(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
-    let dx = b[0] - a[0];
-    let dy = b[1] - a[1];
-    let length2 = dx * dx + dy * dy;
-    let t = if length2 < f32::EPSILON {
-        0.0
-    } else {
-        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2).clamp(0.0, 1.0)
-    };
-    ((p[0] - a[0] - t * dx).powi(2) + (p[1] - a[1] - t * dy).powi(2)).sqrt()
 }
 
 fn valid_stroke(e: &Element) -> bool {
@@ -665,6 +653,11 @@ impl Store {
         })
     }
 
+    /// Every document undo and redo can reach.
+    pub fn history(&self) -> impl Iterator<Item = &Document> {
+        self.undo.iter().chain(&self.redo)
+    }
+
     pub fn commit(&mut self, next: Document) -> Result<bool, String> {
         next.validate()?;
         if self.document == next {
@@ -711,7 +704,10 @@ impl Store {
         if patch.base_revision != self.revision {
             return Err("Canvas changed while AI was working".into());
         }
-        let next = apply_patch(&self.document, patch, selected, generation)?;
+        let mut next = apply_patch(&self.document, patch, selected, generation)?;
+        if next != self.document {
+            next.version = VERSION;
+        }
         self.commit(next)
     }
 }
@@ -779,48 +775,6 @@ pub fn apply_patch(
     Ok(next)
 }
 
-/// Resolve bound arrow endpoints in world coordinates, so moving a shape moves its connector.
-pub fn arrow_points(document: &Document, e: &Element) -> Vec<[f32; 2]> {
-    let mut points: Vec<_> = e.points.iter().map(|p| [e.x + p[0], e.y + p[1]]).collect();
-    if points.len() < 2 {
-        points = vec![[e.x, e.y], [e.x + e.w, e.y + e.h]];
-    }
-    if let Some(binding) = &e.bindings {
-        let last = points.len() - 1;
-        let start = binding
-            .start_id
-            .as_ref()
-            .and_then(|id| document.elements.iter().find(|e| &e.id == id));
-        let end = binding
-            .end_id
-            .as_ref()
-            .and_then(|id| document.elements.iter().find(|e| &e.id == id));
-        let toward_start = end
-            .map(|e| [e.x + e.w / 2.0, e.y + e.h / 2.0])
-            .unwrap_or(points[last]);
-        let toward_end = start
-            .map(|e| [e.x + e.w / 2.0, e.y + e.h / 2.0])
-            .unwrap_or(points[0]);
-        if let Some(start) = start {
-            points[0] = edge(start, toward_start);
-        }
-        if let Some(end) = end {
-            points[last] = edge(end, toward_end);
-        }
-    }
-    points
-}
-
-fn edge(e: &Element, toward: [f32; 2]) -> [f32; 2] {
-    let (hw, hh) = (e.w / 2.0, e.h / 2.0);
-    let center = [e.x + hw, e.y + hh];
-    let (dx, dy) = (toward[0] - center[0], toward[1] - center[1]);
-    let scale = (dx.abs() / hw.max(0.01))
-        .max(dy.abs() / hh.max(0.01))
-        .max(0.001);
-    [center[0] + dx / scale, center[1] + dy / scale]
-}
-
 /// Keep an arrow's visible endpoint in place when its bound shape is deleted.
 pub fn detach_deleted(document: &Document, e: &mut Element, deleted: &HashSet<&str>) {
     if e.parent.as_deref().is_some_and(|id| deleted.contains(id)) {
@@ -853,6 +807,8 @@ pub fn detach_deleted(document: &Document, e: &mut Element, deleted: &HashSet<&s
     e.y = min_y;
     e.w = max_x - min_x;
     e.h = max_y - min_y;
+    // The resolved points already include the rotation.
+    e.rotation = 0.0;
     e.points = points
         .into_iter()
         .map(|p| [p[0] - min_x, p[1] - min_y])

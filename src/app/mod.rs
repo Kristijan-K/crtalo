@@ -3,6 +3,7 @@ mod assist;
 mod document;
 mod edit;
 mod gesture;
+pub mod headless;
 mod keys;
 #[cfg(test)]
 mod tests;
@@ -11,11 +12,15 @@ pub use document::close;
 pub use keys::on_key;
 
 use crate::ai::{self, Client, Event, Settings};
+use crate::assets::Assets;
 use crate::persistence::Persistence;
-use crate::scene::{Document, Element, Store};
+use crate::render::RenderContext;
+use crate::scene::{Document, Element, Store, VERSION, Viewport};
 use document::startup_document;
 use gesture::Gesture;
+use headless::Headless;
 use rune::{TextEdit, Tx};
+use std::cell::Cell;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -75,6 +80,10 @@ pub struct AppState {
     pub file: Option<PathBuf>,
     pub snapshot_only: bool,
     pub canvas_only: bool,
+    pub headless: Headless,
+    pub assets: Assets,
+    /// The theme last drawn, for work that happens outside the view.
+    pub dark: Cell<bool>,
     replay: Option<(Document, f64, bool)>,
     pub client: Option<Client>,
     pub active_session: Option<String>,
@@ -124,6 +133,19 @@ impl AppState {
                 .then(|| Persistence::start(path.clone(), Some(bytes.clone()), waker.clone()))
         });
         let file = opened.map(|(path, _)| path);
+        let headless = Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
+            .unwrap_or_else(|e| {
+                eprintln!("OpenDraw: {e}");
+                std::process::exit(2);
+            });
+        let mut assets = match (&headless.assets, &file) {
+            (Some(folder), _) => Assets::at(folder.clone()),
+            (None, Some(path)) => Assets::for_document(path),
+            (None, None) => Assets::untitled(),
+        };
+        if snapshot_only {
+            assets = assets.blocking();
+        }
         let status = if file.is_some() {
             "Opened"
         } else {
@@ -166,6 +188,9 @@ impl AppState {
             file,
             snapshot_only,
             canvas_only,
+            headless,
+            assets,
+            dark: Cell::new(false),
             replay,
             client,
             active_session: None,
@@ -200,7 +225,43 @@ impl AppState {
         self.screen_to_world(c[0], c[1])
     }
 
-    pub fn commit(&mut self, document: Document) {
+    /// The viewport to draw with: the window's, or what headless flags ask for.
+    pub fn drawn_viewport(&self, size: [f32; 2]) -> Viewport {
+        if !self.canvas_only {
+            return self.store.document.viewport.clone();
+        }
+        // A replay fits the finished drawing, not the part drawn so far.
+        let document = self
+            .replay
+            .as_ref()
+            .map_or(&self.store.document, |replay| &replay.0);
+        self.headless.viewport(document, size)
+    }
+
+    /// What the canvas shows: the document, or a provisional AI change to it.
+    pub fn drawn_document(&self) -> &Document {
+        self.preview.as_ref().unwrap_or(&self.store.document)
+    }
+
+    pub fn render_context<'a>(
+        &'a self,
+        viewport: &'a Viewport,
+        size: [f32; 2],
+        dark: bool,
+    ) -> RenderContext<'a> {
+        let mut context = RenderContext::new(viewport, size, dark, &self.assets);
+        if self.canvas_only {
+            context.paper = self.headless.paper.as_deref();
+            context.only = self.headless.only.as_ref();
+        }
+        context
+    }
+
+    pub fn commit(&mut self, mut document: Document) {
+        // The first edit brings an older document up to date.
+        if document != self.store.document {
+            document.version = VERSION;
+        }
         match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;
@@ -221,6 +282,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     s.poll(tx)
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
+    s.assets.set_waker(waker.clone());
     if let Ok(mut slot) = s.waker.lock() {
         *slot = Some(waker);
     }

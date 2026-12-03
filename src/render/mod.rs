@@ -1,169 +1,426 @@
 //! Draws a document. Knows nothing about the editor.
-use crate::scene::{Document, Viewport};
-use rune::tok;
-use rune::tok::type_;
-use rune::{Color, El, Shape, canvas, el, text};
+pub mod fill;
+pub mod overlay;
+
+mod cards;
+mod shapes;
+mod text;
+
+use crate::assets::{Assets, Picture};
+use crate::geometry::{self, Index, Point};
+use crate::scene::{Document, Element, FillStyle, Style, Viewport};
+use rune::{Color, El, el};
+use std::collections::HashSet;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub struct RenderContext<'a> {
     pub viewport: &'a Viewport,
     pub size: [f32; 2],
+    /// The app's theme. The paper decides when the document or caller sets one.
     pub dark: bool,
+    pub assets: &'a Assets,
+    /// Replaces the document's paper.
+    pub paper: Option<&'a str>,
+    /// Draw only these elements.
+    pub only: Option<&'a HashSet<String>>,
 }
 
-impl RenderContext<'_> {
-    fn to_screen(&self, x: f32, y: f32) -> [f32; 2] {
+impl<'a> RenderContext<'a> {
+    pub fn new(viewport: &'a Viewport, size: [f32; 2], dark: bool, assets: &'a Assets) -> Self {
+        Self {
+            viewport,
+            size,
+            dark,
+            assets,
+            paper: None,
+            only: None,
+        }
+    }
+
+    fn to_screen(&self, p: Point) -> Point {
         let v = self.viewport;
-        [x * v.zoom + v.pan_x, y * v.zoom + v.pan_y]
+        [p[0] * v.zoom + v.pan_x, p[1] * v.zoom + v.pan_y]
     }
 }
 
-fn color(s: &str, fallback: Color) -> Color {
-    if s == "transparent" {
-        Color::TRANSPARENT
-    } else {
-        rune::color::hex(s).unwrap_or(fallback)
-    }
+/// The colours a drawing is made with. Explicit colours pass through untouched; only `auto` and
+/// the parts no colour was given for follow the paper.
+#[derive(Clone, Copy, Debug, Hash, PartialEq)]
+pub struct Theme {
+    pub dark: bool,
+    pub ink: Color,
+    pub muted: Color,
+    pub paper: Color,
+    pub panel: Color,
 }
 
-pub fn document(mut root: El, doc: &Document, context: &RenderContext) -> El {
-    let v = context.viewport;
-    let [w, h] = context.size;
-    let hex = |light: &str, dark: &str| {
-        rune::color::hex(if context.dark { dark } else { light }).unwrap()
-    };
-    let ink = hex("#282839", "#f0eef8");
-    let accent = hex("#5541bf", "#bda9ff");
-    let wash = hex("#eeebff", "#40345d");
-    for element in &doc.elements {
-        let [x, y] = context.to_screen(element.x, element.y);
-        let width = element.w * v.zoom;
-        let height = element.h * v.zoom;
-        // Bound arrows can move far outside their original stored bounds.
-        if element.kind != "arrow"
-            && (x > w + 200.0 || y > h + 200.0 || x + width < -200.0 || y + height < -200.0)
-        {
-            continue;
+fn hex(text: &str) -> Color {
+    rune::color::hex(text).unwrap_or(Color::BLACK)
+}
+
+impl Theme {
+    pub fn new(document: &Document, context: &RenderContext) -> Self {
+        Self::on_paper(
+            context.paper.or(document.meta.paper.as_deref()),
+            context.dark,
+        )
+    }
+
+    pub fn on_paper(paper: Option<&str>, app_dark: bool) -> Self {
+        let explicit = paper
+            .filter(|p| *p != "auto" && *p != "transparent")
+            .map(hex);
+        let dark = explicit
+            .filter(|p| p.a > 0.5)
+            .map_or(app_dark, |p| p.luminance() < 0.18);
+        let base = if dark { "#18161f" } else { "#f9f8fd" };
+        Self {
+            dark,
+            ink: hex(if dark { "#f0eef8" } else { "#282839" }),
+            muted: hex(if dark { "#b8b2ca" } else { "#656378" }),
+            paper: match paper {
+                Some("transparent") => Color::TRANSPARENT,
+                _ => explicit.unwrap_or_else(|| hex(base)),
+            },
+            panel: hex(if dark { "#282530" } else { "#ffffff" }),
         }
-        let mut stroke = color(&element.style.stroke, accent);
-        let fill = color(&element.style.fill, wash);
-        if context.dark
-            && matches!(element.kind.as_str(), "arrow" | "line" | "freehand")
-            && stroke.luminance() < 0.1
-        {
-            stroke = accent;
+    }
+
+    /// A document colour.
+    pub fn color(&self, text: &str) -> Color {
+        match text {
+            "transparent" => Color::TRANSPARENT,
+            "auto" => self.ink,
+            _ => rune::color::hex(text).unwrap_or(self.ink),
         }
-        let label_color = if element.kind == "text" || fill.a < 0.1 {
-            ink
-        } else if fill.luminance() > 0.3 {
-            rune::color::hex("#282839").unwrap()
+    }
+
+    /// The fill of an area element. `auto` is a plain surface, and a frame nobody coloured is
+    /// clear.
+    fn fill(&self, e: &Element) -> Color {
+        match e.style.fill.as_str() {
+            "auto" => self.panel,
+            fill if e.kind == "frame" && fill == Style::default().fill => Color::TRANSPARENT,
+            fill => self.color(fill),
+        }
+    }
+
+    /// Readable ink on a colour.
+    fn on(&self, fill: Color) -> Color {
+        if fill.a < 0.1 {
+            return self.ink;
+        }
+        let base = if self.paper.a > 0.5 {
+            self.paper
+        } else if self.dark {
+            Color::BLACK
         } else {
             Color::WHITE
         };
-        let lw = (element.style.stroke_width * v.zoom).max(0.7);
-        match element.kind.as_str() {
-            "freehand" | "line" | "arrow" => {
-                let mut pts: Vec<[f32; 2]> = if element.kind == "arrow" {
-                    crate::scene::arrow_points(doc, element)
-                        .iter()
-                        .map(|p| context.to_screen(p[0], p[1]))
-                        .collect()
-                } else {
-                    element
-                        .points
-                        .iter()
-                        .map(|p| [x + p[0] * v.zoom, y + p[1] * v.zoom])
-                        .collect()
-                };
-                if pts.len() < 2 {
-                    pts = vec![[x, y], [x + width, y + height]];
-                }
-                let mut shape = Shape::new().stroke(pts.clone(), lw, stroke);
-                if element.kind == "arrow" {
-                    let a = pts[pts.len() - 2];
-                    let b = pts[pts.len() - 1];
-                    let angle = (b[1] - a[1]).atan2(b[0] - a[0]);
-                    let size = 10.0 * v.zoom;
-                    shape = shape.stroke(
-                        vec![
-                            [
-                                b[0] - size * (angle - 0.5).cos(),
-                                b[1] - size * (angle - 0.5).sin(),
-                            ],
-                            b,
-                            [
-                                b[0] - size * (angle + 0.5).cos(),
-                                b[1] - size * (angle + 0.5).sin(),
-                            ],
-                        ],
-                        lw,
-                        stroke,
-                    );
-                }
-                root = root.child(
-                    canvas(shape)
-                        .key(format!("path-{}", element.id))
-                        .size(w, h)
-                        .absolute(0.0, 0.0),
-                );
-            }
-            "diamond" => {
-                let points = vec![
-                    [x + width / 2.0, y],
-                    [x + width, y + height / 2.0],
-                    [x + width / 2.0, y + height],
-                    [x, y + height / 2.0],
-                ];
-                let shape = Shape::new().fill(points.clone(), fill).stroke(
-                    vec![points[0], points[1], points[2], points[3], points[0]],
-                    lw,
-                    stroke,
-                );
-                root = root.child(
-                    canvas(shape)
-                        .key(format!("diamond-{}", element.id))
-                        .size(w, h)
-                        .absolute(0.0, 0.0),
-                );
-                if let Some(label) = &element.label {
-                    root = root.child(
-                        el().key(format!("diamond-label-{}", element.id))
-                            .absolute(x, y)
-                            .size(width, height)
-                            .center()
-                            .child(text(label.clone()).font(type_::BODY).color(label_color)),
-                    );
-                }
-            }
-            _ => {
-                let radius = if element.kind == "ellipse" {
-                    width.max(height)
-                } else {
-                    element.style.corner_radius * v.zoom
-                };
-                let base = el()
-                    .absolute(x, y)
-                    .size(width.max(1.0), height.max(1.0))
-                    .radius(radius)
-                    .fill(if element.kind == "text" {
-                        Color::TRANSPARENT
-                    } else {
-                        fill
-                    })
-                    .border(if element.kind == "text" { 0.0 } else { lw }, stroke)
-                    .center()
-                    .key(format!("element-{}", element.id));
-                let base = if let Some(label) = &element.label {
-                    base.child(
-                        text(label.clone())
-                            .font(tok::TextStyle::new((14.0 * v.zoom).clamp(7.0, 40.0), 550.0))
-                            .color(label_color),
-                    )
-                } else {
-                    base
-                };
-                root = root.child(base);
-            }
+        if base.mix(fill.alpha(1.0), fill.a).luminance() > 0.3 {
+            hex("#282839")
+        } else {
+            Color::WHITE
         }
+    }
+
+    /// The colour of an element's own text.
+    fn label(&self, e: &Element) -> Color {
+        if let Some(color) = &e.style.text_color {
+            return self.color(color);
+        }
+        match e.kind.as_str() {
+            // The format's default stroke stands for "not set" on text, which always followed
+            // the theme.
+            "text" | "line" | "arrow" => {
+                if e.kind != "text" || e.style.stroke == Style::default().stroke {
+                    self.ink
+                } else {
+                    self.color(&e.style.stroke)
+                }
+            }
+            _ => match e.style.fill_style {
+                FillStyle::Solid => self.on(self.fill(e)),
+                FillStyle::None => self.ink,
+                // Half of the paper shows through.
+                _ => {
+                    let fill = self.fill(e);
+                    self.on(fill.alpha(fill.a * 0.4))
+                }
+            },
+        }
+    }
+}
+
+/// From world coordinates to points inside an element's wrapper.
+struct Local {
+    origin: Point,
+    zoom: f32,
+    size: [f32; 2],
+}
+
+impl Local {
+    fn at(&self, p: Point) -> Point {
+        [
+            (p[0] - self.origin[0]) * self.zoom,
+            (p[1] - self.origin[1]) * self.zoom,
+        ]
+    }
+    fn all(&self, points: &[Point]) -> Vec<Point> {
+        points.iter().map(|p| self.at(*p)).collect()
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Elements drawn rather than reused.
+    static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Draw every visible element onto `root`, in painting order.
+pub fn document(mut root: El, document: &Document, context: &RenderContext) -> El {
+    let theme = Theme::new(document, context);
+    let index = Index::new(document);
+    let zoom = context.viewport.zoom;
+    for i in geometry::draw_order(document) {
+        let e = &document.elements[i];
+        if e.hidden || context.only.is_some_and(|only| !only.contains(&e.id)) {
+            continue;
+        }
+        let strokes = if geometry::is_path(e) {
+            geometry::paths(&index, e)
+        } else {
+            Vec::new()
+        };
+        let b = geometry::painted_bounds(e, &strokes);
+        let [x, y] = context.to_screen([b[0], b[1]]);
+        let local = Local {
+            origin: [b[0], b[1]],
+            zoom,
+            size: [
+                ((b[2] - b[0]) * zoom).max(1.0),
+                ((b[3] - b[1]) * zoom).max(1.0),
+            ],
+        };
+        if x > context.size[0]
+            || y > context.size[1]
+            || x + local.size[0] < 0.0
+            || y + local.size[1] < 0.0
+        {
+            continue;
+        }
+        let picture = e
+            .image
+            .as_ref()
+            .filter(|_| e.kind == "image")
+            .map(|image| context.assets.picture(&image.asset));
+        // What else the drawing depends on: a connector's targets, and an image's state.
+        let mut version = DefaultHasher::new();
+        fingerprint(e, &mut version);
+        (theme, zoom.to_bits()).hash(&mut version);
+        if geometry::is_connector(e) {
+            points(&strokes, &mut version);
+        }
+        match &picture {
+            None => 0.hash(&mut version),
+            Some(Picture::Loading) => 1.hash(&mut version),
+            Some(Picture::Ready(image)) => image.id().hash(&mut version),
+            Some(Picture::Broken(why)) => why.hash(&mut version),
+        }
+        let body = rune::memo(format!("draw-{}", e.id), version.finish(), || {
+            #[cfg(test)]
+            DRAWN.set(DRAWN.get() + 1);
+            el().absolute(0.0, 0.0)
+                .size(local.size[0], local.size[1])
+                .children(element(&local, e, &theme, &strokes, picture.as_ref()))
+        });
+        root = root.child(
+            el().key(format!("element-{}", e.id))
+                .absolute(x, y)
+                .size(local.size[0], local.size[1])
+                .layer_opacity(e.style.opacity)
+                .child(body),
+        );
     }
     root
 }
+
+/// The parts of one element, in painting order.
+fn element(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    strokes: &[Vec<Point>],
+    picture: Option<&Picture>,
+) -> Vec<El> {
+    match e.kind.as_str() {
+        "freehand" => {
+            let mut out = shapes::freehand(local, e, theme, strokes);
+            if e.closed {
+                out.extend(label(local, e, theme));
+            }
+            out
+        }
+        "line" | "arrow" => strokes
+            .first()
+            .map(|path| shapes::connector(local, e, theme, path))
+            .unwrap_or_default(),
+        "ellipse" | "diamond" => {
+            let mut out = shapes::outlined(
+                local,
+                e,
+                theme.fill(e),
+                theme.color(&e.style.stroke),
+                shapes::line_width(e, local.zoom),
+            );
+            out.extend(label(local, e, theme));
+            out
+        }
+        "text" => label(local, e, theme).into_iter().collect(),
+        "sticky" => vec![turn(cards::sticky(local, e, theme), e)],
+        "frame" => vec![turn(cards::frame(local, e, theme), e)],
+        "table" => cards::table(local, e, theme)
+            .map(|c| turn(c, e))
+            .into_iter()
+            .collect(),
+        "code" => cards::code(local, e, theme)
+            .map(|c| turn(c, e))
+            .into_iter()
+            .collect(),
+        "image" => cards::image(local, e, theme, picture)
+            .map(|c| turn(c, e))
+            .into_iter()
+            .collect(),
+        _ => {
+            let mut out = shapes::boxed(local, e, theme);
+            out.extend(label(local, e, theme));
+            out
+        }
+    }
+}
+
+/// Turn an upright box the size of the element around its middle.
+fn turn(card: El, e: &Element) -> El {
+    if e.rotation == 0.0 {
+        card
+    } else {
+        card.rotate(e.rotation.to_radians())
+    }
+}
+
+fn label(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
+    let placed = text::place(e)?;
+    let [x, y] = local.at([e.x, e.y]);
+    let content = placed.el(local.zoom, theme.label(e), [0.0, 0.0]);
+    Some(turn(
+        el().absolute(x, y)
+            .size((e.w * local.zoom).max(1.0), (e.h * local.zoom).max(1.0))
+            .child(content),
+        e,
+    ))
+}
+
+fn points(strokes: &[Vec<Point>], state: &mut impl Hasher) {
+    for stroke in strokes {
+        stroke.len().hash(state);
+        for p in stroke {
+            (p[0].to_bits(), p[1].to_bits()).hash(state);
+        }
+    }
+}
+
+/// Hash everything an element's picture depends on. Destructured so that a new field cannot be
+/// forgotten.
+fn fingerprint(e: &Element, state: &mut impl Hasher) {
+    let Element {
+        id,
+        kind,
+        // Drawn relative to itself, so moving reuses the drawing.
+        x: _,
+        y: _,
+        w,
+        h,
+        label,
+        style,
+        points: own,
+        bindings: _,
+        rotation,
+        group: _,
+        parent: _,
+        locked: _,
+        hidden: _,
+        author: _,
+        stage: _,
+        brush,
+        hand,
+        closed,
+        d,
+        pressure,
+        time_ms,
+        image,
+        code,
+        table,
+        source: _,
+    } = e;
+    let Style {
+        stroke,
+        fill,
+        stroke_width,
+        corner_radius,
+        roughness,
+        // Applied outside the cached drawing.
+        opacity: _,
+        fill_style,
+        fill_angle,
+        dash,
+        route,
+        arrow_start,
+        arrow_end,
+        font,
+        font_size,
+        align,
+        text_color,
+    } = style;
+    let bits = |v: &Option<f32>| v.map(f32::to_bits);
+    (id, kind, label, brush, hand, closed, d, time_ms).hash(state);
+    [w, h, rotation, stroke_width, corner_radius, roughness]
+        .map(|v| v.to_bits())
+        .hash(state);
+    (
+        stroke,
+        fill,
+        fill_style,
+        dash,
+        route,
+        arrow_start,
+        arrow_end,
+    )
+        .hash(state);
+    (font, align, text_color, bits(fill_angle), bits(font_size)).hash(state);
+    points(std::slice::from_ref(own), state);
+    for p in pressure {
+        p.to_bits().hash(state);
+    }
+    if let Some(image) = image {
+        (&image.asset, &image.alt).hash(state);
+        for v in image.crop.iter().chain(&image.redact).flatten() {
+            v.to_bits().hash(state);
+        }
+    }
+    if let Some(code) = code {
+        (&code.text, &code.lang, &code.title, &code.theme).hash(state);
+        (
+            &code.link,
+            &code.highlight,
+            code.line_numbers,
+            code.start_line,
+        )
+            .hash(state);
+    }
+    if let Some(table) = table {
+        (&table.rows, table.header).hash(state);
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,435 @@
+//! Text that breaks in the same places at every zoom.
+//!
+//! Lines are broken here, in world units, and each is drawn unwrapped at the zoomed size. Letting
+//! the layout wrap instead would reflow text as you zoom.
+use crate::geometry::{self, Point};
+use crate::scene::{Align, Element, Font};
+use rune::tok::{Family, TextStyle};
+use rune::{Color, El, col, el, text};
+use std::cell::RefCell;
+use std::collections::HashMap;
+
+pub const LINE: f32 = 1.3;
+const MIN_SIZE: f32 = 9.0;
+const MAX_LINES: usize = 1_000;
+const SERIF: &str = "Noto Serif, Source Serif 4, Liberation Serif, DejaVu Serif, Georgia";
+
+/// Lines broken to a width, and whether any text was left out.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lines {
+    pub lines: Vec<String>,
+    pub cut: bool,
+    /// A word had to be split to fit.
+    pub split: bool,
+}
+
+/// How a run of text looks, independent of zoom.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Type {
+    pub font: Font,
+    pub size: f32,
+    pub weight: f32,
+}
+
+impl Type {
+    /// `size * zoom` points with the metrics of `size`, so widths scale exactly.
+    pub fn at(self, zoom: f32) -> TextStyle {
+        let family = match self.font {
+            // Handwriting is drawn as strokes by the ink engine; until then it reads as sans.
+            Font::Sans | Font::Hand => Family::Sans,
+            Font::Mono => Family::Mono,
+            Font::Serif => Family::Named(SERIF),
+        };
+        TextStyle::new(self.size * zoom, self.weight)
+            .family(family)
+            .lh(self.size * LINE * zoom)
+            .optical_size(self.size)
+    }
+}
+
+thread_local! {
+    static WIDTHS: RefCell<HashMap<(String, u32, u32, u8), f32>> = RefCell::default();
+}
+
+/// The width of one line in world units.
+pub fn advance(line: &str, look: Type) -> f32 {
+    if line.is_empty() {
+        return 0.0;
+    }
+    let key = (
+        line.to_owned(),
+        look.size.to_bits(),
+        look.weight.to_bits(),
+        look.font as u8,
+    );
+    WIDTHS.with_borrow_mut(|cache| {
+        if let Some(width) = cache.get(&key) {
+            return *width;
+        }
+        if cache.len() > 8_192 {
+            cache.clear();
+        }
+        let width = rune::text::advance(line, look.at(1.0));
+        cache.insert(key, width);
+        width
+    })
+}
+
+/// Break text into lines no wider than `width`, at most `limit` of them. The last is ended with
+/// an ellipsis when text remains.
+pub fn wrap(content: &str, look: Type, width: f32, limit: usize) -> Lines {
+    let limit = limit.clamp(1, MAX_LINES);
+    let width = width.max(look.size * 0.5);
+    let space = advance(" ", look);
+    let mut out = Lines::default();
+    'text: for paragraph in content.split('\n') {
+        let paragraph = paragraph.trim_end_matches('\r').replace('\t', "    ");
+        let indent = paragraph.len() - paragraph.trim_start_matches(' ').len();
+        let mut line = paragraph[..indent].to_owned();
+        let mut used = space * indent as f32;
+        let mut empty = true;
+        for word in paragraph[indent..].split(' ') {
+            if out.lines.len() >= limit {
+                out.cut = true;
+                break 'text;
+            }
+            let size = advance(word, look);
+            let gap = if empty { 0.0 } else { space };
+            if used + gap + size <= width + 0.01 {
+                if !empty {
+                    line.push(' ');
+                }
+                line.push_str(word);
+                used += gap + size;
+                empty = false;
+                continue;
+            }
+            if !empty {
+                out.lines.push(std::mem::take(&mut line));
+            } else {
+                line.clear();
+            }
+            used = 0.0;
+            empty = true;
+            let mut rest = word;
+            // A word wider than a whole line breaks inside.
+            while advance(rest, look) > width && rest.chars().nth(1).is_some() {
+                if out.lines.len() >= limit {
+                    out.cut = true;
+                    break 'text;
+                }
+                let cut = prefix(rest, look, width);
+                out.lines.push(rest[..cut].to_owned());
+                out.split = true;
+                rest = &rest[cut..];
+            }
+            if !rest.is_empty() {
+                line.push_str(rest);
+                used = advance(rest, look);
+                empty = false;
+            }
+        }
+        if out.lines.len() >= limit {
+            out.cut = true;
+            break;
+        }
+        out.lines.push(line);
+    }
+    if out.cut
+        && let Some(last) = out.lines.last_mut()
+    {
+        let room = (width - advance("…", look)).max(0.0);
+        if advance(last, look) > room {
+            let cut = prefix(last, look, room);
+            last.truncate(cut);
+        }
+        last.push('…');
+    }
+    out
+}
+
+/// The byte length of the longest start of `line` that fits, at least one character.
+fn prefix(line: &str, look: Type, width: f32) -> usize {
+    let ends: Vec<usize> = line
+        .char_indices()
+        .map(|(i, c)| i + c.len_utf8())
+        .take(4_000)
+        .collect();
+    let fits = ends.partition_point(|&end| advance(&line[..end], look) <= width);
+    ends.get(fits.saturating_sub(1))
+        .copied()
+        .unwrap_or(line.len())
+}
+
+/// Text placed in a box, in world units relative to the box.
+pub struct Placed {
+    pub lines: Vec<String>,
+    pub look: Type,
+    pub at: Point,
+    pub width: f32,
+    pub align: Align,
+}
+
+impl Placed {
+    pub fn height(&self) -> f32 {
+        self.lines.len() as f32 * self.look.size * LINE
+    }
+
+    pub fn el(&self, zoom: f32, color: Color, offset: Point) -> El {
+        lines(&self.lines, self.look, color, self.align, self.width, zoom).absolute(
+            (offset[0] + self.at[0]) * zoom,
+            (offset[1] + self.at[1]) * zoom,
+        )
+    }
+}
+
+/// Lines one under another in a column `width` world units wide.
+pub fn lines(
+    content: &[String],
+    look: Type,
+    color: Color,
+    align: Align,
+    width: f32,
+    zoom: f32,
+) -> El {
+    let style = look.at(zoom);
+    let height = look.size * LINE * zoom;
+    let mut column = col().w(width * zoom);
+    // Too small to read and slow to shape.
+    if look.size * zoom < 1.5 {
+        return column;
+    }
+    column = match align {
+        Align::Center => column.items_center(),
+        Align::Left => column.items_start(),
+        Align::Right => column.items_end(),
+    };
+    for line in content {
+        column = column.child(
+            el().h(height)
+                .child(text(line.clone()).font(style).color(color)),
+        );
+    }
+    column
+}
+
+/// The usable width of a shape for a text block `height` tall in its middle.
+fn room(kind: &str, w: f32, h: f32, height: f32) -> f32 {
+    let share = (height / h.max(0.01)).min(1.0);
+    match kind {
+        "ellipse" => w * (1.0 - share * share).sqrt() - 4.0,
+        "diamond" => w * (1.0 - share) - 2.0,
+        _ => w - (w * 0.1).min(8.0) * 2.0,
+    }
+}
+
+/// Fit text in a box: as large as its size allows, then smaller, then cut with an ellipsis.
+fn fit(
+    content: &str,
+    mut look: Type,
+    fixed: bool,
+    height: f32,
+    room: impl Fn(f32) -> f32,
+) -> (Lines, Type, f32) {
+    loop {
+        let line = look.size * LINE;
+        let most = ((height / line).floor() as usize).clamp(1, MAX_LINES);
+        // Wide shapes narrow with every line, so try few lines first.
+        let mut best = None;
+        let mut n = 1;
+        while n <= most {
+            let width = room(n as f32 * line);
+            if width < look.size {
+                break;
+            }
+            let wrapped = wrap(content, look, width, n);
+            let fits = !wrapped.cut && !wrapped.split;
+            best = Some((wrapped, width));
+            if fits {
+                let (lines, width) = best.expect("just set");
+                return (lines, look, width);
+            }
+            n += if n < 12 { 1 } else { n / 4 };
+        }
+        if fixed || look.size <= MIN_SIZE {
+            let (lines, width) = best.unwrap_or_else(|| {
+                let width = room(line).max(look.size);
+                (wrap(content, look, width, 1), width)
+            });
+            return (lines, look, width);
+        }
+        look.size = (look.size - 1.0).max(MIN_SIZE);
+    }
+}
+
+/// The label of a shape, sticky, frame-like box or text element.
+pub fn place(e: &Element) -> Option<Placed> {
+    let content = e.label.as_deref().filter(|t| !t.trim().is_empty())?;
+    let look = Type {
+        font: geometry::font(e),
+        size: geometry::font_size(e),
+        weight: if e.kind == "sticky" { 450.0 } else { 550.0 },
+    };
+    let align = geometry::align(e);
+    if e.kind == "text" && e.w < look.size {
+        // A box with no room asks for no wrapping.
+        let lines: Vec<String> = content
+            .split('\n')
+            .take(MAX_LINES)
+            .map(|l| l.chars().take(4_000).collect())
+            .collect();
+        let width = lines.iter().map(|l| advance(l, look)).fold(1.0, f32::max);
+        return Some(Placed {
+            lines,
+            look,
+            at: [0.0, 0.0],
+            width: width.ceil(),
+            align: Align::Left,
+        });
+    }
+    if e.kind == "text" {
+        let wrapped = wrap(content, look, e.w, MAX_LINES);
+        let height = wrapped.lines.len() as f32 * look.size * LINE;
+        return Some(Placed {
+            lines: wrapped.lines,
+            look,
+            at: [0.0, ((e.h - height) / 2.0).max(0.0)],
+            width: e.w.max(look.size * 0.5),
+            align,
+        });
+    }
+    let fixed = e.style.font_size.is_some();
+    if e.kind == "sticky" {
+        let pad = (e.w.min(e.h) * 0.1).min(14.0);
+        let width = (e.w - pad * 2.0).max(1.0);
+        let (wrapped, look, _) = fit(content, look, fixed, e.h - pad * 2.0, |_| width);
+        return Some(Placed {
+            lines: wrapped.lines,
+            look,
+            at: [pad, pad],
+            width,
+            align,
+        });
+    }
+    let (w, h) = (e.w, e.h);
+    let inner = h - (h * 0.1).min(4.0) * 2.0;
+    let (wrapped, look, width) = fit(content, look, fixed, inner, |t| room(&e.kind, w, h, t));
+    let height = wrapped.lines.len() as f32 * look.size * LINE;
+    Some(Placed {
+        lines: wrapped.lines,
+        look,
+        at: [(w - width) / 2.0, (h - height) / 2.0],
+        width,
+        align,
+    })
+}
+
+/// A connector's label, centred on `middle` in world coordinates.
+pub fn place_on_line(e: &Element, middle: Point) -> Option<Placed> {
+    let content = e.label.as_deref().filter(|t| !t.trim().is_empty())?;
+    let look = Type {
+        font: geometry::font(e),
+        size: e.style.font_size.unwrap_or(13.0),
+        weight: 500.0,
+    };
+    let wrapped = wrap(content, look, 180.0_f32.max(look.size * 8.0), 8);
+    let width = wrapped
+        .lines
+        .iter()
+        .map(|l| advance(l, look))
+        .fold(1.0, f32::max)
+        .ceil();
+    let height = wrapped.lines.len() as f32 * look.size * LINE;
+    Some(Placed {
+        lines: wrapped.lines,
+        look,
+        at: [middle[0] - width / 2.0, middle[1] - height / 2.0],
+        width,
+        align: geometry::align(e),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LOOK: Type = Type {
+        font: Font::Sans,
+        size: 14.0,
+        weight: 550.0,
+    };
+
+    fn widest(lines: &[String], look: Type) -> f32 {
+        lines.iter().map(|l| advance(l, look)).fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn wrapping_never_exceeds_the_width_and_keeps_every_word() {
+        let content = "The quick brown fox jumps over the lazy dog\n\nand_a_really_long_identifier_that_cannot_fit";
+        let wrapped = wrap(content, LOOK, 90.0, 100);
+        assert!(widest(&wrapped.lines, LOOK) <= 90.5);
+        assert!(wrapped.split && !wrapped.cut);
+        let joined: String = wrapped.lines.concat().replace(' ', "");
+        assert_eq!(joined, content.replace([' ', '\n'], ""));
+        let short = wrap(content, LOOK, 90.0, 2);
+        assert!(short.cut && short.lines.len() == 2 && short.lines[1].ends_with('…'));
+        assert!(widest(&short.lines, LOOK) <= 90.5);
+        assert_eq!(wrap("", LOOK, 50.0, 3).lines, [""]);
+    }
+
+    #[test]
+    fn labels_stay_inside_their_shape() {
+        for kind in ["rect", "ellipse", "diamond", "ui_button", "sticky"] {
+            let mut e = Element::new(kind, 0.0, 0.0);
+            (e.w, e.h) = (150.0, 70.0);
+            e.label = Some("Payment authorisation service with a long name".into());
+            let placed = place(&e).unwrap();
+            assert!(placed.height() <= e.h, "{kind}: {}", placed.height());
+            assert!(
+                widest(&placed.lines, placed.look) <= placed.width + 1.0,
+                "{kind}"
+            );
+            assert!(placed.width <= e.w, "{kind}");
+            // The corners of the block are within the outline.
+            let (hw, hh) = (
+                widest(&placed.lines, placed.look) / e.w,
+                placed.height() / e.h,
+            );
+            match kind {
+                "ellipse" => assert!(hw * hw + hh * hh <= 1.02, "{kind} {hw} {hh}"),
+                "diamond" => assert!(hw + hh <= 1.02, "{kind} {hw} {hh}"),
+                _ => {}
+            }
+        }
+    }
+
+    #[test]
+    fn text_wraps_in_its_box_and_a_set_size_is_kept() {
+        let mut e = Element::new("text", 0.0, 0.0);
+        (e.w, e.h) = (100.0, 20.0);
+        e.style.font_size = Some(20.0);
+        e.label = Some("Several words that need more than one line".into());
+        let placed = place(&e).unwrap();
+        assert_eq!(placed.look.size, 20.0);
+        assert!(placed.lines.len() > 2);
+        assert_eq!(placed.at, [0.0, 0.0], "starts at the top once it overflows");
+        assert!(widest(&placed.lines, placed.look) <= 100.5);
+        e.h = 400.0;
+        assert!(place(&e).unwrap().at[1] > 0.0);
+        let mut small = Element::new("rect", 0.0, 0.0);
+        (small.w, small.h) = (40.0, 14.0);
+        small.label = Some("Overflowing".into());
+        small.style.font_size = Some(30.0);
+        assert_eq!(place(&small).unwrap().look.size, 30.0);
+    }
+
+    #[test]
+    fn widths_scale_exactly_with_zoom() {
+        let line = "Payments 1234 gateway";
+        let base = rune::text::advance(line, LOOK.at(1.0));
+        for zoom in [0.25, 2.0, 4.0] {
+            let scaled = rune::text::advance(line, LOOK.at(zoom));
+            assert!((scaled / zoom - base).abs() < base * 0.02, "{zoom}");
+        }
+    }
+}

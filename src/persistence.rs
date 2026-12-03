@@ -1,5 +1,6 @@
 //! Debounced, conflict-aware atomic persistence. No worker holds Rune or scene locks.
 use crate::ai::{SharedWake, wake};
+use crate::assets::{self, Assets};
 use crate::scene::Document;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
@@ -181,11 +182,29 @@ fn save_if_unchanged(
     if read_bytes(path)? != *last_seen {
         return Err("File changed before save; autosave paused".into());
     }
+    // Never write a reference to an image that is not there. One that was already missing from
+    // the file on disk stays as it is, so other edits can still be saved.
+    let missing = assets::missing(document, &assets::folder_for(path));
+    if !missing.is_empty() {
+        let before: Option<Document> = last_seen
+            .as_ref()
+            .and_then(|bytes| serde_json::from_slice(bytes).ok());
+        let known = before.as_ref().map(assets::referenced).unwrap_or_default();
+        if missing.iter().any(|name| !known.contains(name)) {
+            return Err("An image in this drawing is missing; autosave paused".into());
+        }
+    }
     atomic_write(path, &bytes)?;
     Ok(bytes)
 }
 
-pub fn save_recovery(directory: &Path, document: &Document) -> Result<PathBuf, String> {
+/// Write a recovery copy. Images are copied first when they can be, but a drawing is worth
+/// recovering without them.
+pub fn save_recovery(
+    directory: &Path,
+    document: &Document,
+    images: Option<&Assets>,
+) -> Result<PathBuf, String> {
     fs::create_dir_all(directory).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
@@ -197,6 +216,9 @@ pub fn save_recovery(directory: &Path, document: &Document) -> Result<PathBuf, S
         "recovered-{}.rune-canvas.json",
         Uuid::new_v4().simple()
     ));
+    if let Some(images) = images {
+        let _ = images.copy_to(&assets::folder_for(&path), document, []);
+    }
     atomic_write(&path, &document_bytes(document)?)?;
     Ok(path)
 }
@@ -459,7 +481,7 @@ mod tests {
         p.save(document.clone(), 2);
         assert!(p.flush().is_err());
         assert_eq!(load(&path).unwrap().0.meta.title, "Outside");
-        let recovered = save_recovery(&dir.join("recovery"), &document).unwrap();
+        let recovered = save_recovery(&dir.join("recovery"), &document, None).unwrap();
         assert_eq!(load(&recovered).unwrap().0.meta.title, "Unsaved local");
         drop(p);
         let _ = fs::remove_file(path);

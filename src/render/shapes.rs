@@ -1,0 +1,388 @@
+//! Outlines, strokes, fills, connectors and heads as Rune shapes.
+use super::{Local, Theme, fill, text};
+use crate::geometry::{self, Point};
+use crate::scene::{Dash, Element, FillStyle};
+use rune::{Color, El, LineCap, Shape, canvas, el};
+
+/// Smallest distance between drawn points, in screen points.
+const STEP: f32 = 0.35;
+const MAX_DASHES: f32 = 4_000.0;
+
+/// The drawn width of a stroke, or `None` when there is no line.
+pub fn line_width(e: &Element, zoom: f32) -> Option<f32> {
+    (e.style.stroke_width > 0.0).then(|| (e.style.stroke_width * zoom).max(0.7))
+}
+
+/// A canvas the size of the element's wrapper. Translucent colours fade the whole canvas once, so
+/// overlapping pieces do not double up.
+fn layer(local: &Local, color: Color, build: impl FnOnce(Color) -> Shape) -> Option<El> {
+    if color.a <= 0.0 {
+        return None;
+    }
+    let shape = build(color.alpha(1.0));
+    (!shape.is_empty()).then(|| {
+        canvas(shape)
+            .size(local.size[0], local.size[1])
+            .absolute(0.0, 0.0)
+            .layer_opacity(color.a)
+    })
+}
+
+/// Colour a closed region given in wrapper coordinates.
+fn region(
+    local: &Local,
+    e: &Element,
+    regions: &[Vec<Point>],
+    convex: bool,
+    color: Color,
+) -> Option<El> {
+    let zoom = local.zoom;
+    match e.style.fill_style {
+        FillStyle::None => None,
+        FillStyle::Solid => layer(local, color, |color| {
+            let mut shape = Shape::new();
+            if convex {
+                for r in regions {
+                    shape = shape.fill(r.clone(), color);
+                }
+                return shape;
+            }
+            let filled = fill::fill(regions);
+            for [a, b] in filled.seams {
+                shape = shape.line(a, b, 1.6, LineCap::Butt, color);
+            }
+            for polygon in filled.polygons {
+                shape = shape.fill(polygon, color);
+            }
+            shape
+        }),
+        style => {
+            let marker = style == FillStyle::Marker;
+            let (gap, width, alpha) = if marker {
+                (9.0, 10.0, 0.55)
+            } else {
+                (7.0, 1.6, 1.0)
+            };
+            let angle = e.style.fill_angle.unwrap_or(-45.0);
+            layer(local, color.alpha(color.a * alpha), |color| {
+                let mut shape = Shape::new();
+                for [a, b] in fill::hatch(regions, gap * zoom, angle) {
+                    // Round ends stay inside the outline.
+                    let (reach, half) = ((b[0] - a[0]).hypot(b[1] - a[1]), width * zoom / 2.0);
+                    if reach <= half * 2.0 {
+                        continue;
+                    }
+                    let k = half / reach;
+                    let mix =
+                        |p: Point, q: Point| [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
+                    let (a, b) = (mix(a, b), mix(b, a));
+                    shape = shape.line(a, b, width * zoom, LineCap::Round, color);
+                }
+                shape
+            })
+        }
+    }
+}
+
+/// Cut a polyline into dashes.
+fn dashes(points: &[Point], on: f32, off: f32) -> Option<Vec<Vec<Point>>> {
+    let total = geometry::path_length(points);
+    if total / (on + off) > MAX_DASHES {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut part = vec![*points.first()?];
+    let (mut drawing, mut left) = (true, on);
+    for w in points.windows(2) {
+        let span = (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        let mut done = 0.0;
+        while span - done > left {
+            done += left;
+            let k = done / span;
+            let p = [
+                w[0][0] + (w[1][0] - w[0][0]) * k,
+                w[0][1] + (w[1][1] - w[0][1]) * k,
+            ];
+            if drawing {
+                part.push(p);
+                out.push(std::mem::take(&mut part));
+            } else {
+                part = vec![p];
+            }
+            drawing = !drawing;
+            left = if drawing { on } else { off };
+        }
+        left -= span - done;
+        if drawing {
+            part.push(w[1]);
+        }
+    }
+    if drawing && part.len() >= 2 {
+        out.push(part);
+    }
+    Some(out)
+}
+
+/// The part of a polyline between two lengths along it.
+pub fn slice(points: &[Point], from: f32, to: f32) -> Vec<Point> {
+    let mut out = vec![geometry::along(points, from)];
+    let mut done = 0.0;
+    for w in points.windows(2) {
+        done += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
+        if done > from && done < to {
+            out.push(w[1]);
+        }
+    }
+    out.push(geometry::along(points, to));
+    out
+}
+
+/// Add a polyline to a shape with the element's dash pattern.
+fn stroke(
+    shape: Shape,
+    points: &[Point],
+    closed: bool,
+    dash: Dash,
+    lw: f32,
+    color: Color,
+) -> Shape {
+    if dash == Dash::Solid {
+        return shape.stroke_with(points.to_vec(), closed, lw, LineCap::Round, color);
+    }
+    let mut ring = points.to_vec();
+    if closed && let Some(&first) = points.first() {
+        ring.push(first);
+    }
+    let unit = lw.max(1.0);
+    let (on, off) = match dash {
+        Dash::Dotted => (0.02, unit * 2.4),
+        _ => (unit * 3.0 + 2.0, unit * 2.6 + 2.0),
+    };
+    match dashes(&ring, on, off) {
+        Some(parts) => parts.into_iter().fold(shape, |shape, part| {
+            shape.stroke_with(part, false, lw, LineCap::Round, color)
+        }),
+        None => shape.stroke_with(ring, false, lw, LineCap::Round, color),
+    }
+}
+
+/// Rectangles and UI boxes.
+pub fn boxed(local: &Local, e: &Element, theme: &Theme) -> Vec<El> {
+    let fill = theme.fill(e);
+    let ink = theme.color(&e.style.stroke);
+    let lw = line_width(e, local.zoom);
+    // An ordinary box is a Rune box, whose edges snap to device pixels.
+    if e.rotation == 0.0 && e.style.dash == Dash::Solid && e.style.fill_style == FillStyle::Solid {
+        let [x, y] = local.at([e.x, e.y]);
+        return vec![
+            el().absolute(x, y)
+                .size((e.w * local.zoom).max(1.0), (e.h * local.zoom).max(1.0))
+                .radius(e.style.corner_radius * local.zoom)
+                .fill(fill)
+                .border(lw.unwrap_or(0.0), ink),
+        ];
+    }
+    outlined(local, e, fill, ink, lw)
+}
+
+/// An ellipse, diamond or turned box: its real outline, filled and stroked.
+pub fn outlined(local: &Local, e: &Element, fill: Color, ink: Color, lw: Option<f32>) -> Vec<El> {
+    let tolerance = 0.06 / local.zoom;
+    let shape = local.all(&geometry::outline(e, tolerance));
+    let mut out = Vec::new();
+    out.extend(region(local, e, std::slice::from_ref(&shape), true, fill));
+    if let Some(lw) = lw {
+        // Lines sit inside the bounds of boxes and ellipses, and on those of diamonds.
+        let line = if e.kind == "diamond" {
+            shape
+        } else {
+            let inset = (e.style.stroke_width / 2.0).min(e.w / 2.0).min(e.h / 2.0);
+            let mut inner = e.clone();
+            (inner.x, inner.y) = (e.x + inset, e.y + inset);
+            (inner.w, inner.h) = (e.w - inset * 2.0, e.h - inset * 2.0);
+            inner.style.corner_radius = (e.style.corner_radius - inset).max(0.0);
+            local.all(&geometry::outline(&inner, tolerance))
+        };
+        out.extend(layer(local, ink, |color| {
+            stroke(Shape::new(), &line, true, e.style.dash, lw, color)
+        }));
+    }
+    out
+}
+
+pub fn freehand(local: &Local, e: &Element, theme: &Theme, strokes: &[Vec<Point>]) -> Vec<El> {
+    let mut out = Vec::new();
+    if geometry::has_fill(e) {
+        let regions: Vec<Vec<Point>> = geometry::regions_of(e, strokes)
+            .iter()
+            .map(|r| fill::thin(&local.all(r), STEP))
+            .collect();
+        if !regions.is_empty() {
+            out.extend(region(
+                local,
+                e,
+                &regions,
+                false,
+                theme.color(&e.style.fill),
+            ));
+        }
+    }
+    if let Some(lw) = line_width(e, local.zoom) {
+        out.extend(layer(local, theme.color(&e.style.stroke), |color| {
+            strokes.iter().fold(Shape::new(), |shape, s| {
+                let points = fill::thin(&local.all(s), STEP);
+                let points = if points.len() < 2 {
+                    local.all(s)
+                } else {
+                    points
+                };
+                stroke(shape, &points, false, e.style.dash, lw, color)
+            })
+        }));
+    }
+    out
+}
+
+pub fn connector(local: &Local, e: &Element, theme: &Theme, path: &[Point]) -> Vec<El> {
+    let total = geometry::path_length(path);
+    let label = text::place_on_line(e, geometry::along(path, total / 2.0));
+    let kinds = geometry::heads(e);
+    let mut back = path.to_vec();
+    back.reverse();
+    let heads = [
+        geometry::head(kinds[0], &back, e.style.stroke_width),
+        geometry::head(kinds[1], path, e.style.stroke_width),
+    ];
+    let mut out = Vec::new();
+    if let Some(lw) = line_width(e, local.zoom) {
+        out.extend(layer(local, theme.color(&e.style.stroke), |color| {
+            let [start, end] = [0, 1].map(|i| heads[i].trim.min(total * 0.45));
+            let body = if start > 0.0 || end > 0.0 {
+                slice(path, start, total - end)
+            } else {
+                path.to_vec()
+            };
+            let gap = label.as_ref().map(|l| {
+                let pad = 4.0;
+                [
+                    l.at[0] - pad,
+                    l.at[1] - pad / 2.0,
+                    l.at[0] + l.width + pad,
+                    l.at[1] + l.height() + pad / 2.0,
+                ]
+            });
+            let parts = match gap {
+                // Leave room for the label rather than painting over what is behind it.
+                Some(gap) => around(&body, gap),
+                None => vec![body],
+            };
+            let mut shape = Shape::new();
+            for part in parts {
+                shape = stroke(shape, &local.all(&part), false, e.style.dash, lw, color);
+            }
+            for head in &heads {
+                for s in &head.strokes {
+                    shape = shape.stroke(local.all(s), lw, color);
+                }
+                for f in &head.fills {
+                    shape = shape.fill(local.all(f), color).stroke_with(
+                        local.all(f),
+                        true,
+                        (lw * 0.4).min(1.5),
+                        LineCap::Round,
+                        color,
+                    );
+                }
+            }
+            shape
+        }));
+    }
+    if let Some(label) = label {
+        out.push(label.el(
+            local.zoom,
+            theme.label(e),
+            [-local.origin[0], -local.origin[1]],
+        ));
+    }
+    out
+}
+
+/// The parts of a polyline outside a rectangle `[left, top, right, bottom]`.
+fn around(path: &[Point], r: [f32; 4]) -> Vec<Vec<Point>> {
+    let mut out: Vec<Vec<Point>> = Vec::new();
+    let mut current: Vec<Point> = Vec::new();
+    for w in path.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let d = [b[0] - a[0], b[1] - a[1]];
+        // Liang-Barsky: the stretch of this segment inside the rectangle.
+        let (mut t0, mut t1) = (0.0_f32, 1.0_f32);
+        let mut crosses = true;
+        for (p, q) in [
+            (-d[0], a[0] - r[0]),
+            (d[0], r[2] - a[0]),
+            (-d[1], a[1] - r[1]),
+            (d[1], r[3] - a[1]),
+        ] {
+            if p == 0.0 {
+                crosses &= q >= 0.0;
+            } else if p < 0.0 {
+                t0 = t0.max(q / p);
+            } else {
+                t1 = t1.min(q / p);
+            }
+        }
+        if current.is_empty() {
+            current.push(a);
+        }
+        if !crosses || t0 >= t1 {
+            current.push(b);
+            continue;
+        }
+        let at = |t: f32| [a[0] + d[0] * t, a[1] + d[1] * t];
+        if t0 > 0.0 {
+            current.push(at(t0));
+        }
+        if current.len() >= 2 {
+            out.push(std::mem::take(&mut current));
+        }
+        current.clear();
+        if t1 < 1.0 {
+            current = vec![at(t1), b];
+        }
+    }
+    if current.len() >= 2 {
+        out.push(current);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dashes_cover_the_line_without_passing_its_end() {
+        let line = [[0.0, 0.0], [100.0, 0.0]];
+        let parts = dashes(&line, 10.0, 5.0).unwrap();
+        assert_eq!(parts.len(), 7);
+        assert!(parts.iter().flatten().all(|p| p[0] <= 100.001));
+        assert_eq!(parts[0], [[0.0, 0.0], [10.0, 0.0]]);
+        assert!(dashes(&[[0.0, 0.0], [1e6, 0.0]], 1.0, 1.0).is_none());
+    }
+
+    #[test]
+    fn a_line_opens_around_its_label() {
+        let parts = around(&[[0.0, 0.0], [100.0, 0.0]], [40.0, -5.0, 60.0, 5.0]);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0], [[0.0, 0.0], [40.0, 0.0]]);
+        assert!((parts[1][0][0] - 60.0).abs() < 0.01);
+        assert_eq!(parts[1][1], [100.0, 0.0]);
+        let clear = around(&[[0.0, 0.0], [100.0, 0.0]], [40.0, 5.0, 60.0, 15.0]);
+        assert_eq!(clear.len(), 1);
+        let path = [[0.0, 0.0], [50.0, 0.0], [50.0, 100.0]];
+        let parts = around(&path, [40.0, 40.0, 60.0, 60.0]);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].last(), Some(&[50.0, 40.0]));
+        assert!((parts[1][0][1] - 60.0).abs() < 0.01);
+    }
+}

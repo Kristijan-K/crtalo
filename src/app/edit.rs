@@ -1,6 +1,6 @@
 //! Inserting, deleting, styling and text edits, each one undoable commit.
 use super::{AppState, Modal, Mode};
-use crate::scene::Element;
+use crate::scene::{Author, Element};
 use rune::TextEdit;
 
 impl AppState {
@@ -9,7 +9,8 @@ impl AppState {
             return;
         }
         let [x, y] = self.cursor_world();
-        let element = Element::new(kind, x, y);
+        let mut element = Element::new(kind, x, y);
+        element.author = Some(Author::User);
         let id = element.id.clone();
         let mut next = self.store.document.clone();
         next.elements.push(element);
@@ -23,7 +24,8 @@ impl AppState {
             return;
         }
         let [x, y] = self.cursor_world();
-        let e = Element::new("text", x, y);
+        let mut e = Element::new("text", x, y);
+        e.author = Some(Author::User);
         self.edit_id = None;
         self.draft_text = Some(e);
         self.edit = TextEdit::new("");

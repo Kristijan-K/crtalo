@@ -1,13 +1,15 @@
 //! The canvas layer: grid, document, gesture preview and selection.
 use super::Palette;
 use crate::app::AppState;
-use crate::render::{self, RenderContext};
+use crate::geometry::{self, Index};
+use crate::render::{self, RenderContext, Theme};
 use crate::scene::Document;
 use rune::{Color, El, Shape, canvas, el};
 
-pub(super) fn grid(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
-    let v = &s.store.document.viewport;
-    let grid_version = (
+pub(super) fn grid(context: &RenderContext, p: &Palette) -> El {
+    let v = context.viewport;
+    let [w, h] = context.size;
+    let version = (
         w.to_bits(),
         h.to_bits(),
         v.pan_x.to_bits(),
@@ -15,7 +17,7 @@ pub(super) fn grid(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         v.zoom.to_bits(),
         p.dark,
     );
-    rune::memo("canvas-grid", grid_version, || {
+    rune::memo("canvas-grid", version, || {
         let mut grid = Shape::new();
         if v.zoom >= 0.35 {
             let spacing = (24.0 * v.zoom).max(10.0);
@@ -38,20 +40,13 @@ pub(super) fn grid(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     })
 }
 
-pub(super) fn document(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: &Palette) -> El {
+    let [w, h] = context.size;
     // Keep changing document children separate from persistent toolbar siblings.
     // Without this boundary an inserted shape can be matched to a toolbar panel.
     let mut drawing = el().key("document-layer").size(w, h).absolute(0.0, 0.0);
-    let doc = s.preview.as_ref().unwrap_or(&s.store.document);
-    drawing = render::document(
-        drawing,
-        doc,
-        &RenderContext {
-            viewport: &s.store.document.viewport,
-            size: [w, h],
-            dark: p.dark,
-        },
-    );
+    let doc = s.drawn_document();
+    drawing = render::document(drawing, doc, context);
     if s.preview.is_none() {
         drawing = selection(drawing, s, doc, p);
     }
@@ -60,8 +55,9 @@ pub(super) fn document(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             .iter()
             .map(|p| s.world_to_screen(p[0], p[1]))
             .collect();
+        let width = (2.0 * context.viewport.zoom).max(0.7);
         drawing = drawing.child(
-            canvas(Shape::new().stroke(points, 2.0, p.accent))
+            canvas(Shape::new().stroke(points, width, theme.ink))
                 .key("gesture-preview")
                 .size(w, h)
                 .absolute(0.0, 0.0),
@@ -71,26 +67,46 @@ pub(super) fn document(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
 }
 
 fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette) -> El {
-    let v = &s.store.document.viewport;
+    if s.selected.is_empty() {
+        return root;
+    }
+    let zoom = s.store.document.viewport.zoom;
+    let index = Index::new(doc);
     for element in doc.elements.iter().filter(|e| s.selected.contains(&e.id)) {
-        let [x, y] = s.world_to_screen(element.x, element.y);
-        let width = element.w * v.zoom;
-        let height = element.h * v.zoom;
-        root = root.child(
-            el().key(format!("selection-outline-{}", element.id))
-                .absolute(x - 6.0, y - 6.0)
-                .size((width + 12.0).max(12.0), (height + 12.0).max(12.0))
-                .radius(5.0)
-                .border(1.0, p.accent),
-        );
-        root = root.child(
-            el().key(format!("selection-handle-{}", element.id))
-                .absolute(x + width - 4.0, y + height - 4.0)
-                .size(8.0, 8.0)
-                .radius(2.0)
-                .fill(Color::WHITE)
-                .border(1.5, p.accent),
-        );
+        let [left, top, right, bottom] = if geometry::is_path(element) {
+            geometry::bounds(&index, element)
+        } else {
+            [
+                element.x,
+                element.y,
+                element.x + element.w,
+                element.y + element.h,
+            ]
+        };
+        let [x, y] = s.world_to_screen(left, top);
+        let width = (right - left) * zoom;
+        let height = (bottom - top) * zoom;
+        let mut outline = el()
+            .key(format!("selection-outline-{}", element.id))
+            .absolute(x - 6.0, y - 6.0)
+            .size((width + 12.0).max(12.0), (height + 12.0).max(12.0))
+            .radius(5.0)
+            .border(1.0, p.accent);
+        if !geometry::is_path(element) && element.rotation != 0.0 {
+            outline = outline.rotate(element.rotation.to_radians());
+        }
+        root = root.child(outline);
+        if geometry::has_corner_handle(element) {
+            let [x, y] = s.world_to_screen(element.x + element.w, element.y + element.h);
+            root = root.child(
+                el().key(format!("selection-handle-{}", element.id))
+                    .absolute(x - 4.0, y - 4.0)
+                    .size(8.0, 8.0)
+                    .radius(2.0)
+                    .fill(Color::WHITE)
+                    .border(1.5, p.accent),
+            );
+        }
     }
     root
 }
