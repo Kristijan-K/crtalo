@@ -2,9 +2,12 @@ use crate::ai::{self, Client, Event, Settings};
 use crate::persistence::{self, Event as SaveEvent, Persistence};
 use crate::scene::{Bindings, Document, Element, Store, apply_patch};
 use rune::{Drag, FileDialogOptions, Key, KeyEvent, Phase, TextEdit, Tx, WheelEvent};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const SPINNER_FRAME: Duration = Duration::from_millis(350);
+const UNSAVED_STATUS: &str = "Unsaved · Ctrl+S to save";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
@@ -21,6 +24,16 @@ pub enum Modal {
     Picker,
     Settings,
     Help,
+    ConfirmDiscard,
+}
+
+enum DocumentAction {
+    New,
+    Open {
+        path: PathBuf,
+        document: Document,
+        bytes: Option<Vec<u8>>,
+    },
 }
 
 enum Gesture {
@@ -62,17 +75,19 @@ pub struct AppState {
     pub status: String,
     pub error: Option<String>,
     pub saving: bool,
-    pub file: PathBuf,
+    pub file: Option<PathBuf>,
     pub snapshot_only: bool,
     pub canvas_only: bool,
     pub client: Option<Client>,
     pub active_session: Option<String>,
     pub preview: Option<Document>,
     pub spinner: usize,
+    spinner_started: Option<Instant>,
     waker: ai::SharedWake,
     frozen_selection: Vec<String>,
     frozen_generation: bool,
     gesture: Option<Gesture>,
+    pending_action: Option<DocumentAction>,
     persistence: Option<Persistence>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
@@ -92,6 +107,40 @@ fn arg_value(flag: &str) -> Option<String> {
     args.windows(2).find(|a| a[0] == flag).map(|a| a[1].clone())
 }
 
+type OpenedDocument = (PathBuf, Vec<u8>);
+
+fn startup_document(path: Option<PathBuf>) -> (Document, Option<OpenedDocument>, Option<String>) {
+    let Some(path) = path else {
+        return (Document::default(), None, None);
+    };
+    let path = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    match persistence::load(&path) {
+        Ok((document, Some(bytes))) => (document, Some((path, bytes)), None),
+        Ok((_, None)) => (
+            Document::default(),
+            None,
+            Some(format!(
+                "Cannot open {}: file does not exist.",
+                path.display()
+            )),
+        ),
+        Err(e) => (Document::default(), None, Some(e)),
+    }
+}
+
+fn drawings_directory() -> Result<PathBuf, String> {
+    let dirs = directories::UserDirs::new().ok_or("Cannot determine your home directory")?;
+    Ok(dirs
+        .picture_dir()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| dirs.home_dir().join("Pictures"))
+        .join("OpenDraw"))
+}
+
 impl AppState {
     pub fn new() -> Self {
         let snapshot_only = std::env::args()
@@ -99,26 +148,18 @@ impl AppState {
         let canvas_only = std::env::args().any(|a| a == "--canvas-only");
         let path = arg_value("--headless-document")
             .or_else(|| arg_value("--file"))
-            .map(PathBuf::from)
-            .unwrap_or_else(|| app_data().join("recovery.rune-canvas.json"));
-        let path = if path.is_absolute() {
-            path
-        } else {
-            std::env::current_dir().unwrap_or_default().join(path)
-        };
-        let (document, bytes, error) = match persistence::load(&path) {
-            Ok((document, bytes)) => (document, bytes, None),
-            Err(e) => (
-                Document::default(),
-                None,
-                Some(format!("{e}. Autosave disabled to protect the file.")),
-            ),
-        };
+            .map(PathBuf::from);
+        let (document, opened, error) = startup_document(path);
         let waker = std::sync::Arc::new(std::sync::Mutex::new(None));
-        let persistence = if snapshot_only || error.is_some() {
-            None
+        let persistence = opened.as_ref().and_then(|(path, bytes)| {
+            (!snapshot_only)
+                .then(|| Persistence::start(path.clone(), Some(bytes.clone()), waker.clone()))
+        });
+        let file = opened.map(|(path, _)| path);
+        let status = if file.is_some() {
+            "Opened"
         } else {
-            Some(Persistence::start(path.clone(), bytes, waker.clone()))
+            UNSAVED_STATUS
         };
         let settings = Settings::load();
         let client_result = if snapshot_only {
@@ -147,20 +188,22 @@ impl AppState {
             cleanup: false,
             cursor: None,
             canvas_size: [1200.0, 800.0],
-            status: "Saved locally".into(),
+            status: status.into(),
             error: error.or(ai_error),
             saving: false,
-            file: path,
+            file,
             snapshot_only,
             canvas_only,
             client,
             active_session: None,
             preview: None,
             spinner: 0,
+            spinner_started: None,
             waker,
             frozen_selection: Vec::new(),
             frozen_generation: false,
             gesture: None,
+            pending_action: None,
             persistence,
             tx,
             rx,
@@ -192,12 +235,8 @@ impl AppState {
         let toolbar_width = 545.0_f32.min((w - 250.0).max(360.0));
         let toolbar_x = ((w - toolbar_width) / 2.0).max(155.0);
         let over_toolbar = (y < 75.0 && x >= toolbar_x && x <= toolbar_x + toolbar_width)
-            || (x < 200.0
-                && y < if self.selected.is_empty() {
-                    125.0
-                } else {
-                    240.0
-                })
+            || (x < 380.0 && (80.0..125.0).contains(&y))
+            || (x < 200.0 && (y < 80.0 || (!self.selected.is_empty() && y < 240.0)))
             || (x > w - 120.0 && y < 75.0)
             || (y > h - 75.0 && (x < 240.0 || x > w - 180.0));
         if !over_toolbar {
@@ -209,14 +248,21 @@ impl AppState {
         match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;
-                self.saving = true;
-                self.status = "Saving…".into();
-                if let Some(p) = &self.persistence {
-                    p.save(self.store.document.clone(), self.store.revision);
-                }
+                self.queue_save();
             }
             Ok(false) => {}
             Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn queue_save(&mut self) {
+        if let Some(p) = &self.persistence {
+            self.saving = true;
+            self.status = "Saving…".into();
+            p.save(self.store.document.clone(), self.store.revision);
+        } else {
+            self.saving = false;
+            self.status = UNSAVED_STATUS.into();
         }
     }
 
@@ -320,6 +366,8 @@ impl AppState {
         match request {
             Ok(id) => {
                 self.active_session = Some(id);
+                self.spinner = 0;
+                self.spinner_started = Some(Instant::now());
                 self.frozen_selection = self.selected.clone();
                 self.frozen_generation = !self.cleanup;
                 self.modal = Modal::None;
@@ -334,6 +382,7 @@ impl AppState {
 
     pub fn cancel_ai(&mut self) {
         if let Some(id) = self.active_session.take() {
+            self.spinner_started = None;
             if let Some(client) = &self.client {
                 client.cancel(&id);
             }
@@ -400,6 +449,7 @@ impl AppState {
                     if self.active_session.as_deref() == Some(&session_id) =>
                 {
                     self.active_session = None;
+                    self.spinner_started = None;
                     self.preview = None;
                     if self.gesture.is_some() {
                         self.status = "No changes".into();
@@ -416,11 +466,7 @@ impl AppState {
                         ) {
                             Ok(true) => {
                                 self.selected.clear();
-                                self.status = "Canvas updated".into();
-                                self.saving = true;
-                                if let Some(p) = &self.persistence {
-                                    p.save(self.store.document.clone(), self.store.revision);
-                                }
+                                self.queue_save();
                             }
                             Ok(false) => self.status = "No changes".into(),
                             Err(e) => {
@@ -436,6 +482,7 @@ impl AppState {
                     message,
                 } if self.active_session.as_deref() == Some(&session_id) => {
                     self.active_session = None;
+                    self.spinner_started = None;
                     self.preview = None;
                     self.status = "AI unavailable".into();
                     self.error = Some(message);
@@ -487,14 +534,26 @@ impl AppState {
                 }
             }
         }
-        if self.active_session.is_some() {
-            self.spinner += 1;
+        if self.active_session.is_some() && self.advance_spinner(Instant::now()) {
             changed = true;
         }
         if !self.snapshot_only {
             tx.wake_after(Duration::from_millis(120));
         }
         changed
+    }
+
+    fn advance_spinner(&mut self, now: Instant) -> bool {
+        let Some(started) = self.spinner_started else {
+            return false;
+        };
+        let frame = (now.saturating_duration_since(started).as_millis() / SPINNER_FRAME.as_millis()
+            % 4) as usize;
+        if frame == self.spinner {
+            return false;
+        }
+        self.spinner = frame;
+        true
     }
 
     fn commit_without_save(&mut self, document: Document) {
@@ -515,10 +574,7 @@ impl AppState {
         if changed {
             self.selected.clear();
             self.preview = None;
-            self.status = if redo { "Redone" } else { "Undone" }.into();
-            if let Some(p) = &self.persistence {
-                p.save(self.store.document.clone(), self.store.revision);
-            }
+            self.queue_save();
         }
     }
 
@@ -784,9 +840,7 @@ impl AppState {
             self.store.document.viewport.pan_x += e.dx;
             self.store.document.viewport.pan_y += e.dy;
         }
-        if let Some(p) = &self.persistence {
-            p.save(self.store.document.clone(), self.store.revision);
-        }
+        self.queue_save();
         true
     }
 
@@ -796,9 +850,7 @@ impl AppState {
         }
         self.store.document.viewport.zoom =
             (self.store.document.viewport.zoom * factor).clamp(0.1, 4.0);
-        if let Some(p) = &self.persistence {
-            p.save(self.store.document.clone(), self.store.revision);
-        }
+        self.queue_save();
     }
 
     fn cancel_gesture(&mut self) {
@@ -817,29 +869,76 @@ impl AppState {
         }
     }
 
-    fn switch_document(
-        &mut self,
-        path: PathBuf,
-        doc: Document,
-        bytes: Option<Vec<u8>>,
-    ) -> Result<(), String> {
+    fn perform_document_action(&mut self, action: DocumentAction) -> Result<(), String> {
+        let (document, opened) = match action {
+            DocumentAction::New => (Document::default(), None),
+            DocumentAction::Open {
+                path,
+                document,
+                bytes,
+            } => (document, Some((path, bytes))),
+        };
+        let next = Store::new(document)?;
         if let Some(p) = &self.persistence {
-            p.flush().map_err(|e| {
-                format!("Save the current drawing as a copy before opening another: {e}")
-            })?;
-        } else if self.store.revision > 0 {
-            return Err("Save the current drawing as a copy before opening another.".into());
+            p.flush()
+                .map_err(|e| format!("Save the current drawing as a copy before switching: {e}"))?;
         }
-        let next = Store::new(doc)?;
-        // A revision is local to a document: never let the old request target the new one.
+        // Revisions and AI requests are local to a document.
         self.cancel_ai();
         self.store = next;
-        self.persistence = Some(Persistence::start(path.clone(), bytes, self.waker.clone()));
-        self.file = path;
+        self.persistence = opened.as_ref().map(|(path, bytes)| {
+            Persistence::start(path.clone(), bytes.clone(), self.waker.clone())
+        });
+        self.file = opened.map(|(path, _)| path);
         self.selected.clear();
+        self.mode = Mode::Select;
+        self.cursor = None;
+        self.preview = None;
+        self.saving = false;
         self.error = None;
-        self.status = "Opened".into();
+        self.status = if self.file.is_some() {
+            "Opened"
+        } else {
+            UNSAVED_STATUS
+        }
+        .into();
         Ok(())
+    }
+
+    fn request_document_action(&mut self, action: DocumentAction) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        if self.persistence.is_none() && self.store.revision > 0 {
+            self.pending_action = Some(action);
+            self.error = None;
+            self.modal = Modal::ConfirmDiscard;
+        } else if let Err(e) = self.perform_document_action(action) {
+            self.error = Some(e);
+        }
+    }
+
+    pub fn new_document(&mut self) {
+        self.request_document_action(DocumentAction::New);
+    }
+
+    pub fn cancel_document_action(&mut self) {
+        self.pending_action = None;
+        self.modal = Modal::None;
+        self.error = None;
+    }
+
+    pub fn confirm_document_action(&mut self, save: bool) {
+        if save && let Err(e) = self.save_current() {
+            self.error = Some(e);
+            return;
+        }
+        if let Some(action) = self.pending_action.take() {
+            self.modal = Modal::None;
+            if let Err(e) = self.perform_document_action(action) {
+                self.error = Some(e);
+            }
+        }
     }
 
     pub fn open_file(&mut self, tx: &mut Tx) {
@@ -853,18 +952,103 @@ impl AppState {
             }
             .filter("OpenDraw", &["json"]),
             |s: &mut AppState, result, _| match result {
-                Ok(Some(path)) => match persistence::load(&path) {
-                    Ok((doc, bytes)) => {
-                        if let Err(e) = s.switch_document(path, doc, bytes) {
-                            s.error = Some(e);
-                        }
+                Ok(Some(path)) => {
+                    // Flush before reading, including when reopening the current file.
+                    if let Some(p) = &s.persistence
+                        && let Err(e) = p.flush()
+                    {
+                        s.error = Some(format!(
+                            "Save the current drawing as a copy before switching: {e}"
+                        ));
+                        return;
                     }
-                    Err(e) => s.error = Some(e),
-                },
+                    match persistence::load(&path) {
+                        Ok((document, Some(bytes))) => {
+                            s.request_document_action(DocumentAction::Open {
+                                path,
+                                document,
+                                bytes: Some(bytes),
+                            })
+                        }
+                        Ok((_, None)) => {
+                            s.error = Some("The selected drawing no longer exists.".into())
+                        }
+                        Err(e) => s.error = Some(e),
+                    }
+                }
                 Ok(None) => {}
                 Err(e) => s.error = Some(e.to_string()),
             },
         );
+    }
+
+    fn adopt_saved_file(&mut self, path: PathBuf, bytes: Vec<u8>) {
+        self.persistence = Some(Persistence::start_at_revision(
+            path.clone(),
+            Some(bytes),
+            self.store.revision,
+            self.waker.clone(),
+        ));
+        self.file = Some(path.clone());
+        self.saving = false;
+        self.error = None;
+        self.status = format!("Saved: {}", path.display());
+    }
+
+    fn save_default_in(&mut self, directory: &Path, date: &str) -> Result<(), String> {
+        for index in 1u64..=u64::MAX {
+            let path = directory.join(format!("{date}-{index}.rune-canvas.json"));
+            if let Some(bytes) = persistence::create_new(&path, &self.store.document)? {
+                self.adopt_saved_file(path, bytes);
+                return Ok(());
+            }
+        }
+        Err("No available filename for today's drawing".into())
+    }
+
+    fn save_current(&mut self) -> Result<(), String> {
+        if let Some(p) = &self.persistence {
+            p.save(self.store.document.clone(), self.store.revision);
+            p.flush()?;
+            self.saving = false;
+            self.error = None;
+            self.status = "Saved locally".into();
+            Ok(())
+        } else {
+            let directory = drawings_directory()?;
+            let date = chrono::Local::now().format("%Y-%m-%d").to_string();
+            self.save_default_in(&directory, &date)
+        }
+    }
+
+    pub fn save_drawing(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        if let Err(e) = self.save_current() {
+            self.error = Some(e);
+            self.saving = false;
+            self.status = if self.persistence.is_some() {
+                "Autosave paused"
+            } else {
+                UNSAVED_STATUS
+            }
+            .into();
+        }
+    }
+
+    fn save_named(&mut self, path: PathBuf) -> Result<(), String> {
+        if self.file.as_ref() == Some(&path) {
+            return self.save_current();
+        }
+        if let Some(p) = &self.persistence {
+            // Save As is also the escape hatch for a conflicted original.
+            let _ = p.flush();
+        }
+        let bytes = persistence::create_new(&path, &self.store.document)?
+            .ok_or("Choose a new file to avoid overwriting an existing drawing.")?;
+        self.adopt_saved_file(path, bytes);
+        Ok(())
     }
 
     pub fn save_as(&mut self, tx: &mut Tx) {
@@ -873,42 +1057,19 @@ impl AppState {
         }
         tx.save_file(
             FileDialogOptions {
-                title: "Save drawing".into(),
+                title: "Save drawing as".into(),
+                directory: drawings_directory().ok().filter(|p| p.is_dir()),
                 file_name: Some("drawing.rune-canvas.json".into()),
                 ..Default::default()
             }
             .filter("OpenDraw", &["json"]),
             |s: &mut AppState, result, _| match result {
-                Ok(Some(path)) => {
-                    if path.exists() && path != s.file {
-                        s.error = Some(
-                            "Choose a new file to avoid overwriting an existing drawing.".into(),
-                        );
-                        return;
+                Ok(Some(mut path)) => {
+                    if path.extension().is_none() {
+                        path.set_extension("rune-canvas.json");
                     }
-                    if path != s.file {
-                        if let Some(p) = &s.persistence {
-                            // A conflicting original stays untouched; the new path is the recovery copy.
-                            let _ = p.flush();
-                        }
-                        s.persistence =
-                            Some(Persistence::start(path.clone(), None, s.waker.clone()));
-                        s.file = path;
-                    }
-                    if let Some(p) = &s.persistence {
-                        p.save(s.store.document.clone(), s.store.revision);
-                        match p.flush() {
-                            Ok(()) => {
-                                s.status = "Saved locally".into();
-                                s.saving = false;
-                            }
-                            Err(e) => {
-                                s.error = Some(e);
-                                s.status = "Autosave paused".into();
-                            }
-                        }
-                    } else {
-                        s.error = Some("Choose a new file to save a copy.".into());
+                    if let Err(e) = s.save_named(path) {
+                        s.error = Some(e);
                     }
                 }
                 Ok(None) => {}
@@ -1015,6 +1176,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(ev.key, Key::Escape) {
         match s.modal {
             Modal::Text => s.finish_text(true),
+            Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::None if s.active_session.is_some() => s.cancel_ai(),
             Modal::None => {
                 s.selected.clear();
@@ -1044,6 +1206,14 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             return true;
         }
     }
+    // Finish a label before a document command so the visible text is included
+    // in the save, or in the unsaved-changes confirmation for New/Open.
+    if s.modal == Modal::Text && matches!(ev.key, Key::Command('s' | 'n' | 'o')) {
+        s.finish_text(false);
+        if s.modal == Modal::Text {
+            return true;
+        }
+    }
     if s.modal != Modal::None {
         return false;
     }
@@ -1056,8 +1226,16 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.show_prompt(false);
             true
         }
-        Key::Command('s') => {
+        Key::Command('s') if ev.mods.shift => {
             s.save_as(tx);
+            true
+        }
+        Key::Command('s') => {
+            s.save_drawing();
+            true
+        }
+        Key::Command('n') => {
+            s.new_document();
             true
         }
         Key::Command('o') => {
@@ -1124,20 +1302,15 @@ pub fn close(s: &mut AppState, _: &mut Tx) {
     s.cancel_gesture();
     if s.modal == Modal::Text {
         s.finish_text(false);
-        if s.modal == Modal::Text {
+        if s.modal == Modal::Text && s.persistence.is_some() {
             match persistence::save_text_recovery(&app_data().join("recovery"), &s.edit.text) {
                 Ok(path) => eprintln!("OpenDraw: unsaved text recovered to {}", path.display()),
                 Err(e) => eprintln!("OpenDraw: could not recover unsaved text: {e}"),
             }
         }
     }
-    let result = if let Some(p) = &s.persistence {
-        p.flush()
-    } else if s.store.revision > 0 {
-        Err("Autosave was not available".into())
-    } else {
-        Ok(())
-    };
+    // An untitled drawing is never written until the user explicitly saves it.
+    let result = s.persistence.as_ref().map_or(Ok(()), Persistence::flush);
     if let Err(e) = result {
         match persistence::save_recovery(&app_data().join("recovery"), &s.store.document) {
             Ok(path) => eprintln!("OpenDraw: {e}; recovered the drawing to {}", path.display()),
@@ -1175,17 +1348,19 @@ mod tests {
             status: String::new(),
             error: None,
             saving: false,
-            file: PathBuf::new(),
+            file: None,
             snapshot_only: true,
             canvas_only: false,
             client: None,
             active_session: None,
             preview: None,
             spinner: 0,
+            spinner_started: None,
             waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
             frozen_selection: Vec::new(),
             frozen_generation: false,
             gesture: None,
+            pending_action: None,
             persistence: None,
             tx,
             rx,
@@ -1197,6 +1372,315 @@ mod tests {
             key,
             mods: Mods::default(),
         }
+    }
+
+    fn test_directory(name: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("opendraw-{name}-{}", uuid::Uuid::new_v4().simple()))
+    }
+
+    #[test]
+    fn startup_is_blank_unless_a_document_was_explicitly_requested() {
+        let (document, file, error) = startup_document(None);
+        assert_eq!(document, Document::default());
+        assert!(file.is_none() && error.is_none());
+
+        let dir = test_directory("startup");
+        let path = dir.join("existing.json");
+        let mut existing = Document::default();
+        existing.elements.push(Element::new("rect", 100.0, 100.0));
+        persistence::create_new(&path, &existing).unwrap().unwrap();
+        let (loaded, file, error) = startup_document(Some(path.clone()));
+        assert_eq!(loaded, existing);
+        assert_eq!(file.unwrap().0, path);
+        assert!(error.is_none());
+        let (blank, file, error) = startup_document(Some(dir.join("missing.json")));
+        assert_eq!(blank, Document::default());
+        assert!(file.is_none() && error.is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn default_save_uses_date_and_unique_index_then_autosaves() {
+        let dir = test_directory("default-save");
+        std::fs::create_dir_all(&dir).unwrap();
+        let existing = dir.join("2026-12-03-1.rune-canvas.json");
+        std::fs::write(&existing, b"unrelated file").unwrap();
+        let mut s = state();
+        s.insert("rect");
+        assert!(s.file.is_none() && s.persistence.is_none());
+        assert_eq!(s.status, UNSAVED_STATUS);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+
+        s.save_default_in(&dir, "2026-12-03").unwrap();
+        let first = dir.join("2026-12-03-2.rune-canvas.json");
+        assert_eq!(s.file.as_ref(), Some(&first));
+        assert_eq!(persistence::load(&first).unwrap().0, s.store.document);
+        assert_eq!(std::fs::read(&existing).unwrap(), b"unrelated file");
+
+        s.insert("ellipse");
+        s.persistence.as_ref().unwrap().flush().unwrap();
+        assert_eq!(persistence::load(&first).unwrap().0, s.store.document);
+        s.save_current().unwrap();
+        assert_eq!(s.file.as_ref(), Some(&first));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+
+        let mut other = state();
+        other.save_default_in(&dir, "2026-12-03").unwrap();
+        assert_eq!(other.file, Some(dir.join("2026-12-03-3.rune-canvas.json")));
+        drop(other);
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_first_save_stays_unsaved_and_never_activates_autosave() {
+        let dir = test_directory("failed-save");
+        std::fs::create_dir_all(&dir).unwrap();
+        let not_a_directory = dir.join("file");
+        std::fs::write(&not_a_directory, b"keep me").unwrap();
+        let mut s = state();
+        s.insert("rect");
+        assert!(s.save_default_in(&not_a_directory, "2026-12-03").is_err());
+        assert!(s.file.is_none() && s.persistence.is_none());
+        assert_eq!(std::fs::read(&not_a_directory).unwrap(), b"keep me");
+        close(&mut s, &mut Tx::default());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_as_preserves_original_and_switches_autosave_only_on_success() {
+        let dir = test_directory("save-as");
+        let first = dir.join("first.json");
+        let second = dir.join("second.json");
+        let occupied = dir.join("occupied.json");
+        let mut s = state();
+        s.insert("rect");
+        s.save_named(first.clone()).unwrap();
+        let before = persistence::load(&first).unwrap().0;
+        std::fs::write(&occupied, b"keep me").unwrap();
+        assert!(s.save_named(occupied.clone()).is_err());
+        assert_eq!(s.file.as_ref(), Some(&first));
+        assert_eq!(std::fs::read(&occupied).unwrap(), b"keep me");
+
+        s.save_named(second.clone()).unwrap();
+        s.insert("ellipse");
+        s.persistence.as_ref().unwrap().flush().unwrap();
+        assert_eq!(persistence::load(&first).unwrap().0, before);
+        assert_eq!(persistence::load(&second).unwrap().0, s.store.document);
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_as_recovers_from_an_external_conflict() {
+        let dir = test_directory("save-conflict");
+        let original = dir.join("original.json");
+        let copy = dir.join("copy.json");
+        let mut s = state();
+        s.insert("rect");
+        s.save_named(original.clone()).unwrap();
+        let mut external = Document::default();
+        external.meta.title = "External".into();
+        std::fs::write(&original, serde_json::to_vec(&external).unwrap()).unwrap();
+        s.insert("ellipse");
+        assert!(s.save_current().is_err());
+        s.save_named(copy.clone()).unwrap();
+        assert_eq!(persistence::load(&original).unwrap().0, external);
+        assert_eq!(persistence::load(&copy).unwrap().0, s.store.document);
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn newly_saved_file_tracks_the_current_revision_for_external_changes() {
+        let dir = test_directory("external-revision");
+        let path = dir.join("drawing.json");
+        let mut s = state();
+        s.insert("rect");
+        s.insert("ellipse");
+        s.save_named(path.clone()).unwrap();
+        let mut external = s.store.document.clone();
+        external.meta.title = "External".into();
+        std::fs::write(&path, serde_json::to_vec(&external).unwrap()).unwrap();
+        assert!(matches!(
+            s.persistence
+                .as_ref()
+                .unwrap()
+                .events
+                .recv_timeout(Duration::from_secs(4))
+                .unwrap(),
+            SaveEvent::External { base_revision, .. } if base_revision == s.store.revision
+        ));
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn new_warns_before_discard_and_does_not_autosave_the_new_canvas() {
+        let dir = test_directory("new");
+        let path = dir.join("saved.json");
+        let mut s = state();
+        s.insert("rect");
+        let unsaved = s.store.document.clone();
+        s.new_document();
+        assert!(s.modal == Modal::ConfirmDiscard);
+        s.cancel_document_action();
+        assert_eq!(s.store.document, unsaved);
+        s.new_document();
+        s.confirm_document_action(false);
+        assert_eq!(s.store.document, Document::default());
+        assert!(s.persistence.is_none() && s.file.is_none());
+
+        s.insert("rect");
+        s.save_named(path.clone()).unwrap();
+        s.insert("ellipse");
+        let saved = s.store.document.clone();
+        s.new_document();
+        assert_eq!(persistence::load(&path).unwrap().0, saved);
+        assert_eq!(s.store.document, Document::default());
+        assert!(s.persistence.is_none() && s.file.is_none());
+        s.insert("rect");
+        close(&mut s, &mut Tx::default());
+        assert_eq!(persistence::load(&path).unwrap().0, saved);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        drop(s);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn spinner_advances_by_elapsed_time_not_poll_frequency() {
+        let mut s = state();
+        let start = Instant::now();
+        s.spinner_started = Some(start);
+        for _ in 0..100 {
+            assert!(!s.advance_spinner(start + Duration::from_millis(349)));
+        }
+        assert_eq!(s.spinner, 0);
+        assert!(s.advance_spinner(start + Duration::from_millis(350)));
+        assert_eq!(s.spinner, 1);
+        assert!(!s.advance_spinner(start + Duration::from_millis(699)));
+        assert!(s.advance_spinner(start + Duration::from_millis(700)));
+        assert_eq!(s.spinner, 2);
+        assert!(s.advance_spinner(start + Duration::from_millis(1400)));
+        assert_eq!(s.spinner, 0);
+    }
+
+    #[test]
+    fn keyboard_and_dialogs_route_new_open_and_save_as() {
+        let dir = test_directory("shortcuts");
+        let target = dir.join("named.rune-canvas.json");
+        let mut rt = Runtime::new(
+            state(),
+            view::view,
+            (1200.0, 800.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        rt.key(key(Key::Text("r".into())));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Command('s'),
+            mods: Mods {
+                cmd: true,
+                shift: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.file_dialog().unwrap().0, rune::FileDialogKind::Save);
+        rt.resolve_file_dialog(Some(dir.join("named"))).unwrap();
+        rt.frame(0.016);
+        assert_eq!(rt.state.file.as_ref(), Some(&target));
+        assert!(target.exists());
+        rt.key(KeyEvent {
+            key: Key::Command('n'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.state.store.document, Document::default());
+        assert!(rt.state.file.is_none());
+        rt.key(key(Key::Text("o".into())));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Command('o'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.016);
+        assert_eq!(rt.file_dialog().unwrap().0, rune::FileDialogKind::Open);
+        rt.resolve_file_dialog(Some(target.clone())).unwrap();
+        rt.frame(0.016);
+        assert!(rt.state.modal == Modal::ConfirmDiscard);
+        assert_eq!(rt.state.store.document.elements[0].kind, "ellipse");
+        rt.key(key(Key::Escape));
+        rt.frame(0.016);
+        assert!(rt.state.modal == Modal::None);
+        assert_eq!(rt.state.store.document.elements[0].kind, "ellipse");
+        rt.key(KeyEvent {
+            key: Key::Command('o'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.016);
+        rt.resolve_file_dialog(Some(target.clone())).unwrap();
+        rt.frame(0.016);
+        rt.state.confirm_document_action(false);
+        assert_eq!(rt.state.store.document.elements[0].kind, "rect");
+        assert_eq!(rt.state.file.as_ref(), Some(&target));
+        drop(rt);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn save_shortcut_commits_an_active_text_label() {
+        let dir = test_directory("save-text");
+        let path = dir.join("drawing.json");
+        let mut s = state();
+        s.save_named(path.clone()).unwrap();
+        let mut rt = Runtime::new(
+            s,
+            view::view,
+            (1200.0, 800.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        rt.key(key(Key::Text("t".into())));
+        rt.frame(0.016);
+        rt.key(key(Key::Text("Label in progress".into())));
+        rt.frame(0.016);
+        rt.key(KeyEvent {
+            key: Key::Command('s'),
+            mods: Mods {
+                cmd: true,
+                ..Default::default()
+            },
+        });
+        rt.frame(0.016);
+        assert!(rt.state.modal == Modal::None);
+        assert_eq!(
+            persistence::load(&path).unwrap().0.elements[0]
+                .label
+                .as_deref(),
+            Some("Label in progress")
+        );
+        drop(rt);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1463,7 +1947,12 @@ mod tests {
             "opendraw-switch-{}.json",
             uuid::Uuid::new_v4().simple()
         ));
-        s.switch_document(path, other.clone(), None).unwrap();
+        s.perform_document_action(DocumentAction::Open {
+            path,
+            document: other.clone(),
+            bytes: None,
+        })
+        .unwrap();
         s.poll(&mut Tx::default());
         assert_eq!(s.store.document, other);
         assert!(s.active_session.is_none());

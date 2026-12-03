@@ -36,9 +36,17 @@ pub struct Persistence {
 
 impl Persistence {
     pub fn start(path: PathBuf, initial: Option<Vec<u8>>, waker: SharedWake) -> Self {
+        Self::start_at_revision(path, initial, 0, waker)
+    }
+    pub fn start_at_revision(
+        path: PathBuf,
+        initial: Option<Vec<u8>>,
+        revision: u64,
+        waker: SharedWake,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         let (events_tx, events) = mpsc::channel();
-        thread::spawn(move || worker(path, initial, rx, events_tx, waker));
+        thread::spawn(move || worker(path, initial, revision, rx, events_tx, waker));
         Self { tx, events }
     }
     pub fn save(&self, document: Document, revision: u64) {
@@ -101,6 +109,40 @@ fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
         return Ok(compact);
     }
     Err("Document exceeds the 20 MiB safety limit; cannot save a reopenable copy".into())
+}
+
+/// Create a new document without ever replacing an existing path, even if another
+/// process creates it after the save dialog or filename selection.
+/// `Ok(None)` means the destination was already taken.
+pub fn create_new(path: &Path, document: &Document) -> Result<Option<Vec<u8>>, String> {
+    let bytes = document_bytes(document)?;
+    let parent = path.parent().ok_or("Document has no parent directory")?;
+    fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
+    let temp = parent.join(format!(".opendraw-{}.tmp", Uuid::new_v4().simple()));
+    let result = (|| -> Result<Option<Vec<u8>>, String> {
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let mut file = options.open(&temp).map_err(|e| e.to_string())?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        file.sync_all().map_err(|e| e.to_string())?;
+        match fs::hard_link(&temp, path) {
+            Ok(()) => {
+                if let Ok(directory) = fs::File::open(parent) {
+                    let _ = directory.sync_all();
+                }
+                Ok(Some(bytes))
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
+            Err(e) => Err(format!("Cannot save {}: {e}", path.display())),
+        }
+    })();
+    let _ = fs::remove_file(temp);
+    result
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -176,12 +218,13 @@ pub fn save_text_recovery(directory: &Path, text: &str) -> Result<PathBuf, Strin
 fn worker(
     path: PathBuf,
     initial: Option<Vec<u8>>,
+    initial_revision: u64,
     rx: Receiver<Command>,
     tx: Sender<Event>,
     waker: SharedWake,
 ) {
     let mut last_seen = initial;
-    let mut last_saved_revision = 0;
+    let mut last_saved_revision = initial_revision;
     let mut pending: Option<(Document, u64, Instant)> = None;
     let mut external: Option<Vec<u8>> = None;
     let mut paused = false;
@@ -330,6 +373,39 @@ fn worker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_file_creation_is_exclusive_even_under_concurrency() {
+        let dir = std::env::temp_dir().join(format!("opendraw-create-{}", Uuid::new_v4().simple()));
+        let path = dir.join("drawing.json");
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
+        let threads: Vec<_> = (0..8)
+            .map(|index| {
+                let path = path.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    let mut doc = Document::default();
+                    doc.meta.title = format!("Drawing {index}");
+                    barrier.wait();
+                    (index, create_new(&path, &doc).unwrap().is_some())
+                })
+            })
+            .collect();
+        let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+        let winners: Vec<_> = results.iter().filter(|(_, won)| *won).collect();
+        assert_eq!(winners.len(), 1);
+        assert_eq!(
+            load(&path).unwrap().0.meta.title,
+            format!("Drawing {}", winners[0].0)
+        );
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            1,
+            "temporary files were cleaned up"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn atomic_round_trip_and_external_change_detection() {
         let dir = std::env::temp_dir().join(format!("opendraw-test-{}", Uuid::new_v4().simple()));

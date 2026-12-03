@@ -21,7 +21,9 @@ cargo build --locked
 ./target/debug/opendraw --file /absolute/path/to/drawing.rune-canvas.json
 ```
 
-Without a file argument, the app autosaves an untitled recovery document to `$XDG_DATA_HOME/opendraw/recovery.rune-canvas.json` (normally `~/.local/share/opendraw/`). **Save as** chooses a named document; **Open** loads one; **PNG** exports the current 1200×800 canvas view. To avoid silently replacing unrelated files, Save As and PNG export require a new path. Autosave uses a debounced atomic replacement and pauses if it detects an external conflict. When a close-time save fails, OpenDraw attempts to write a separate recovery copy in `~/.local/share/opendraw/recovery/`.
+Without a file argument, OpenDraw starts with a blank, unsaved drawing. **Save** (Ctrl+S) creates an editable document in your Pictures/OpenDraw folder, named with the local date and an index, such as `2026-12-03-1.rune-canvas.json`. Once saved, changes autosave to that file. **Save as** chooses a name and location; **New** starts another blank drawing; **Open** loads an existing one; **PNG** separately exports the current 1200×800 canvas view. New and Open ask what to do with an unsaved drawing. To avoid silently replacing unrelated files, Save As and PNG export require a new path. Autosave uses a debounced atomic replacement and pauses if it detects an external conflict. When a saved drawing's close-time save fails, OpenDraw attempts to write a separate recovery copy in `~/.local/share/opendraw/recovery/`.
+
+An untitled drawing is never written to disk automatically. **Save it before closing**: the current Rune close hook cannot prompt or prevent the window from closing, so an unsaved drawing is lost on close. Older recovery documents are not deleted or opened automatically; use Open to access one if needed.
 
 ## Draw
 
@@ -37,7 +39,8 @@ Without a file argument, the app autosaves an untitled recovery document to `$XD
 | Shift + click | Add/remove a shape from the selection. |
 | `Delete` | Delete the selection; bound arrows detach at their last visible positions. |
 | Ctrl/Cmd+`Z` / Ctrl/Cmd+Shift+`Z` | Undo / redo. One AI patch is one undo step. |
-| Ctrl/Cmd+`O` / Ctrl/Cmd+`S` | Open / Save as. |
+| Ctrl/Cmd+`N` / Ctrl/Cmd+`O` | New / Open. |
+| Ctrl/Cmd+`S` / Ctrl/Cmd+Shift+`S` | Save / Save as. |
 | Ctrl/Cmd+`K` | Generate from a prompt near the pointer. |
 | Ctrl/Cmd+Enter / Shift+`C` | Beautify the selected elements, or the whole canvas when nothing is selected. |
 | `?` | Show shortcuts. |
