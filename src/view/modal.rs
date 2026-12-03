@@ -1,0 +1,315 @@
+//! Dialogs.
+use super::{Palette, button, panel, small, title};
+use crate::app::{AppState, Modal};
+use rune::tok::type_;
+use rune::{Color, El, el, row, text, text_input};
+
+pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+    let mut shade = el()
+        .key("modal-shade")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .fill(Color::BLACK.alpha(0.30))
+        .on_press(|_: &mut AppState| {});
+    let width = 560.0_f32.min(w - 32.0);
+    let left = (w - width) / 2.0;
+    let height = if s.modal == Modal::Settings {
+        440.0
+    } else {
+        300.0
+    };
+    let top = (h - height) / 2.0;
+    let mut body = panel(p)
+        .absolute(left, top)
+        .size(width, height)
+        .padding(22.0)
+        .gap(11.0);
+    body = match s.modal {
+        Modal::Prompt => {
+            let heading = if s.cleanup {
+                "Correct and beautify"
+            } else {
+                "Ask OpenDraw"
+            };
+            let scope = if s.cleanup && !s.selected.is_empty() {
+                format!("Selection · {} object(s)", s.selected.len())
+            } else if s.cleanup {
+                "Whole canvas".into()
+            } else {
+                "Generate near cursor".into()
+            };
+            body.child(small(p, "OPENDRAW  /  AI"))
+                .child(title(p, heading))
+                .child(small(p, scope))
+                .child(
+                    text_input(&s.prompt, type_::BODY)
+                        .key("prompt-input")
+                        .label("AI prompt")
+                        .on_edit(|s: &mut AppState| &mut s.prompt)
+                        .on_submit(|s: &mut AppState, tx| s.submit_prompt(tx))
+                        .placeholder(
+                            "Describe a diagram, architecture, or UI wireframe…",
+                            p.muted,
+                        )
+                        .caret(p.accent, p.wash)
+                        .color(p.ink)
+                        .w_full()
+                        .h(84.0)
+                        .padding(10.0)
+                        .radius(8.0)
+                        .fill(p.wash),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(button(p, "Cancel", false).key("prompt-cancel").on_press(
+                            |s: &mut AppState| {
+                                s.modal = Modal::None;
+                                s.prompt.focused = false;
+                            },
+                        ))
+                        .child(
+                            button(p, "Run  ↵", true)
+                                .key("prompt-run")
+                                .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
+                        ),
+                )
+        }
+        Modal::Text => body
+            .child(small(p, "TEXT"))
+            .child(title(p, "Add a label"))
+            .child(
+                text_input(&s.edit, type_::BODY)
+                    .key("text-input")
+                    .label("Text")
+                    .on_edit(|s: &mut AppState| &mut s.edit)
+                    .on_submit(|s: &mut AppState, _| s.finish_text(false))
+                    .placeholder("Type your text…", p.muted)
+                    .caret(p.accent, p.wash)
+                    .color(p.ink)
+                    .w_full()
+                    .h(70.0)
+                    .padding(10.0)
+                    .radius(8.0)
+                    .fill(p.wash),
+            )
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        button(p, "Cancel", false).on_press(|s: &mut AppState| s.finish_text(true)),
+                    )
+                    .child(
+                        button(p, "Add text", true)
+                            .on_press(|s: &mut AppState| s.finish_text(false)),
+                    ),
+            ),
+        Modal::Picker => body
+            .child(small(p, "UI PRIMITIVES"))
+            .child(title(p, "Add a component"))
+            .child(small(p, "Placed under your pointer"))
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(button(p, "Button  B", false).key("ui-button").on_press(
+                        |s: &mut AppState| {
+                            s.modal = Modal::None;
+                            s.insert("ui_button");
+                        },
+                    ))
+                    .child(button(p, "Input  I", false).key("ui-input").on_press(
+                        |s: &mut AppState| {
+                            s.modal = Modal::None;
+                            s.insert("ui_input");
+                        },
+                    ))
+                    .child(button(p, "Card  K", false).key("ui-card").on_press(
+                        |s: &mut AppState| {
+                            s.modal = Modal::None;
+                            s.insert("ui_card");
+                        },
+                    ))
+                    .child(button(p, "Navbar  N", false).key("ui-navbar").on_press(
+                        |s: &mut AppState| {
+                            s.modal = Modal::None;
+                            s.insert("ui_navbar");
+                        },
+                    )),
+            )
+            .child(
+                button(p, "Modal", false)
+                    .key("ui-modal")
+                    .on_press(|s: &mut AppState| {
+                        s.modal = Modal::None;
+                        s.insert("ui_modal");
+                    }),
+            ),
+        Modal::Settings => {
+            body.child(small(p, "SETTINGS"))
+                .child(title(p, "OpenCode connection"))
+                .child(small(
+                    p,
+                    "Model · blank = server default · provider/model#variant",
+                ))
+                .child(
+                    text_input(&s.settings_model, type_::BODY)
+                        .key("settings-model")
+                        .label("Model")
+                        .single_line()
+                        .on_edit(|s: &mut AppState| &mut s.settings_model)
+                        .caret(p.accent, p.wash)
+                        .color(p.ink)
+                        .w_full()
+                        .h(36.0)
+                        .padding(8.0)
+                        .radius(6.0)
+                        .fill(p.wash),
+                )
+                .child(small(
+                    p,
+                    "Server URL  ·  leave blank to use the existing service",
+                ))
+                .child(
+                    text_input(&s.settings_server, type_::BODY)
+                        .key("settings-server")
+                        .label("Server URL")
+                        .single_line()
+                        .on_edit(|s: &mut AppState| &mut s.settings_server)
+                        .caret(p.accent, p.wash)
+                        .color(p.ink)
+                        .w_full()
+                        .h(36.0)
+                        .padding(8.0)
+                        .radius(6.0)
+                        .fill(p.wash),
+                )
+                .child(small(p, &s.model_message))
+                .child(
+                    row()
+                        .gap(4.0)
+                        .child(button(p, "Default", false).on_press(|s: &mut AppState| {
+                            s.settings_model = rune::TextEdit::new("")
+                        }))
+                        .child(
+                            button(p, "Refresh", false)
+                                .on_press(|s: &mut AppState| s.refresh_models()),
+                        )
+                        .child(button(p, "−10", false).on_press(|s: &mut AppState| {
+                            s.model_index = s.model_index.saturating_sub(10)
+                        }))
+                        .child(button(p, "‹", false).on_press(|s: &mut AppState| {
+                            s.model_index = s.model_index.saturating_sub(1)
+                        }))
+                        .child(button(p, "›", false).on_press(|s: &mut AppState| {
+                            if s.model_index + 1 < s.models.len() {
+                                s.model_index += 1;
+                            }
+                        }))
+                        .child(button(p, "+10", false).on_press(|s: &mut AppState| {
+                            if !s.models.is_empty() {
+                                s.model_index = (s.model_index + 10).min(s.models.len() - 1);
+                            }
+                        })),
+                )
+                .child(small(
+                    p,
+                    s.models
+                        .get(s.model_index)
+                        .map(|m| {
+                            format!(
+                                "{} / {} · {} · {}",
+                                s.model_index + 1,
+                                s.models.len(),
+                                m.name,
+                                m.id
+                            )
+                        })
+                        .unwrap_or_else(|| "No tool-capable models loaded".into()),
+                ))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(
+                            button(p, "Select model", false)
+                                .on_press(|s: &mut AppState| s.choose_model()),
+                        )
+                        .child(
+                            button(p, "Next variant", false)
+                                .on_press(|s: &mut AppState| s.next_variant()),
+                        ),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(
+                            button(p, "Cancel", false)
+                                .on_press(|s: &mut AppState| s.modal = Modal::None),
+                        )
+                        .child(
+                            button(p, "Save settings", true)
+                                .key("settings-save")
+                                .on_press(|s: &mut AppState| s.apply_settings()),
+                        ),
+                )
+        }
+        Modal::Help => body
+            .child(small(p, "SHORTCUTS"))
+            .child(title(p, "Draw without breaking flow"))
+            .child(small(
+                p,
+                "R  Rectangle      O  Ellipse       D / P  Pen       A  Arrow",
+            ))
+            .child(small(
+                p,
+                "T  Text                 U  UI primitive                 V  Select",
+            ))
+            .child(small(
+                p,
+                "Ctrl+K  Generate              Ctrl+Enter / Shift+C  Beautify",
+            ))
+            .child(small(
+                p,
+                "Ctrl+Z  Undo                     Ctrl+Shift+Z  Redo",
+            ))
+            .child(small(
+                p,
+                "Ctrl+N  New          Ctrl+O  Open          Ctrl+S  Save",
+            ))
+            .child(small(p, "Ctrl+Shift+S  Save as"))
+            .child(button(p, "Close", true).on_press(|s: &mut AppState| s.modal = Modal::None)),
+        Modal::ConfirmDiscard => {
+            let mut body = body
+                .child(small(p, "UNSAVED DRAWING"))
+                .child(title(p, "Save your drawing first?"))
+                .child(small(
+                    p,
+                    "Your unsaved drawing will be lost if you continue without saving.",
+                ));
+            if let Some(error) = &s.error {
+                body = body.child(text(error.clone()).wrap().font(type_::LABEL).color(p.ink));
+            }
+            body.child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        button(p, "Cancel", false)
+                            .key("discard-cancel")
+                            .on_press(|s: &mut AppState| s.cancel_document_action()),
+                    )
+                    .child(
+                        button(p, "Discard", false)
+                            .key("discard-confirm")
+                            .on_press(|s: &mut AppState| s.confirm_document_action(false)),
+                    )
+                    .child(
+                        button(p, "Save & continue", true)
+                            .key("discard-save")
+                            .on_press(|s: &mut AppState| s.confirm_document_action(true)),
+                    ),
+            )
+        }
+        Modal::None => body,
+    };
+    shade = shade.child(body);
+    shade
+}

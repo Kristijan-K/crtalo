@@ -1,14 +1,13 @@
 //! Deterministic, ordered vector replay. The final frame is the original document.
-use crate::scene::{Document, Element, arrow_points};
+use crate::geometry::{self, Index};
+use crate::scene::{Document, Element};
 
-fn path(doc: &Document, e: &Element) -> Vec<[f32; 2]> {
-    let p = |x: f32, y: f32| [e.x + x, e.y + y];
+fn path(index: &Index, e: &Element) -> Vec<[f32; 2]> {
+    if geometry::is_path(e) {
+        return geometry::paths(index, e).concat();
+    }
+    let p = |x: f32, y: f32| geometry::rotate([e.x + x, e.y + y], geometry::centre(e), e.rotation);
     match e.kind.as_str() {
-        "arrow" => arrow_points(doc, e),
-        "freehand" | "line" if e.points.len() >= 2 => {
-            e.points.iter().map(|q| p(q[0], q[1])).collect()
-        }
-        "line" | "freehand" => vec![p(0.0, 0.0), p(e.w, e.h)],
         "ellipse" => (0..=48)
             .map(|i| {
                 let a = i as f32 * std::f32::consts::TAU / 48.0;
@@ -66,7 +65,8 @@ pub fn frame(doc: &Document, progress: f32, show_tip: bool) -> Document {
     if progress >= 1.0 {
         return doc.clone();
     }
-    let paths: Vec<_> = doc.elements.iter().map(|e| path(doc, e)).collect();
+    let index = Index::new(doc);
+    let paths: Vec<_> = doc.elements.iter().map(|e| path(&index, e)).collect();
     // The short pen-up interval creates an actual pause between strokes. Weight drawing
     // time by length, with a minimum so small details remain visible.
     let weights: Vec<f32> = paths.iter().map(|p| length(p).max(80.0)).collect();
@@ -98,11 +98,18 @@ pub fn frame(doc: &Document, progress: f32, show_tip: bool) -> Document {
             let t = (t + (t * std::f32::consts::TAU).sin() * 0.06).clamp(0.0, 1.0);
             let points = partial(&paths[i], t);
             tip = points.last().copied();
-            if points.len() >= 2 && element.kind != "text" {
+            if points.len() >= 2 && element.kind != "text" && !element.hidden {
                 let mut stroke = element.clone();
                 stroke.kind = "freehand".into();
                 stroke.bindings = None;
                 stroke.label = None;
+                // The resolved points already hold these, and a partial outline has no inside.
+                stroke.d = None;
+                stroke.closed = false;
+                stroke.rotation = 0.0;
+                stroke.pressure.clear();
+                stroke.time_ms.clear();
+                stroke.style.fill = "transparent".into();
                 stroke.x = 0.0;
                 stroke.y = 0.0;
                 stroke.w = 1_000_000.0;

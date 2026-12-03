@@ -3,10 +3,13 @@
 Run after `cargo build --locked`: python3 tests/headless_service.py [binary]
 Requires headless Rune rendering, ffmpeg and ffprobe.
 """
+import base64
 import json
 import os
 import pathlib
 import socket
+import struct
+import zlib
 import subprocess
 import sys
 import tempfile
@@ -15,8 +18,20 @@ import urllib.error
 import urllib.request
 
 
+def tiny_png():
+    def chunk(name, data):
+        return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 2, 2, 8, 6, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress((b"\x00" + b"\xff\x80\x00\xff" * 2) * 2)) + chunk(b"IEND", b""))
+
+
+def stat_mode(path):
+    return path.stat().st_mode
+
+
 def main():
-    with tempfile.TemporaryDirectory(prefix="opendraw-test-") as temp:
+    temp_parent = "/tmp/opencode" if pathlib.Path("/tmp/opencode").is_dir() else None
+    with tempfile.TemporaryDirectory(prefix="opendraw-test-", dir=temp_parent) as temp:
         root = pathlib.Path(temp)
         token = "c" * 64  # Disposable test credential, never the user's token.
         token_file = root / "token"
@@ -25,20 +40,27 @@ def main():
         fake = root / "opencode"
         fake.write_text("#!/bin/sh\ntouch '" + str(root / "unexpected-model-call") + "'\nexit 1\n")
         fake.chmod(0o700)
-        with socket.socket() as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
+        while True:
+            with socket.socket() as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
+            if port != 7332:
+                break
         base = f"http://127.0.0.1:{port}"
         env = os.environ.copy()
         env.pop("DISPLAY", None)
         env.pop("WAYLAND_DISPLAY", None)
         env["PATH"] = str(root) + os.pathsep + env.get("PATH", "")
+        for name in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
+            env[name] = str(root / name.lower())
         binary = sys.argv[1] if len(sys.argv) > 1 else "./target/debug/opendraw"
-        process = subprocess.Popen(
-            [binary, "--serve", "--port", str(port), "--token-file", str(token_file),
-             "--data-dir", str(root / "jobs")],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
-        )
+        def start_service():
+            return subprocess.Popen(
+                [binary, "--serve", "--port", str(port), "--token-file", str(token_file),
+                 "--data-dir", str(root / "jobs")],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
+            )
+        process = start_service()
 
         def request(path, data=None, authenticated=True, origin=None):
             headers = {"Authorization": "Bearer " + token} if authenticated else {}
@@ -80,7 +102,83 @@ def main():
                 except urllib.error.HTTPError as error:
                     assert error.code == 401
             tools = rpc("tools/list")["tools"]
-            assert {tool["name"] for tool in tools} == {"create_drawing", "get_drawing"}
+            assert {"canvas_open", "draw", "fill", "letter", "look", "revise", "place", "shapes", "finish", "wait", "export", "list", "open_in_editor", "create_drawing", "get_drawing"} <= {tool["name"] for tool in tools}
+            assert all("annotations" in tool for tool in tools)
+            assert len(rpc("prompts/list")["prompts"]) == 3
+            assert "far" in rpc("resources/read", {"uri":"opendraw://guide/drawing"})["contents"][0]["text"]
+            def tool(name, args, error=False):
+                answer = rpc("tools/call", {"name": name, "arguments": args})
+                assert bool(answer.get("isError")) == error, answer
+                return json.loads(answer["content"][0]["text"]), answer
+
+            opened, _ = tool("canvas_open", {"title":"Synthetic fox", "brief":"an orange fox", "theme":"light", "size":[1200,800]})
+            drawing = opened["id"]
+            assert opened["revision"] == 0 and drawing != "7332"
+            drawn, _ = tool("draw", {"id":drawing, "revision":0, "stage":"contour", "group":"fox", "color":"#d87020", "strokes":[{"id":"tail", "points":[[100,200],[400,400],[700,200]]}]})
+            assert drawn["revision"] == 1, drawn
+            saved = json.loads(pathlib.Path(opened["document_path"]).read_text())
+            assert saved["elements"][0]["id"] == "tail"
+            assert saved["elements"][0]["x"] == 100 and saved["elements"][0]["w"] == 600
+            seen, raw = tool("look", {"id":drawing,"grid":True})
+            assert "world" in seen["shows"] and any(item["type"] == "image" for item in raw["content"])
+            missing, _ = tool("draw", {"id":drawing,"strokes":[{"points":[[1,1],[2,2]]}]}, True)
+            assert "revision is required" in str(missing)
+            null_revision, _ = tool("draw", {"id":drawing,"revision":None,"strokes":[{"points":[[1,1],[2,2]]}]}, True)
+            assert "revision is required" in str(null_revision)
+            stale, _ = tool("draw", {"id":drawing,"revision":0,"strokes":[{"points":[[1,1],[2,2]]}]}, True)
+            assert "revision" in str(stale)
+            fractional, _ = tool("draw", {"id":drawing,"revision":1.9,"strokes":[{"points":[[1,1],[2,2]]}]}, True)
+            assert "revision" in str(fractional)
+            bad, _ = tool("draw", {"id":drawing,"revision":1,"strokez":[],"colro":"red"}, True)
+            assert len(bad["problems"]) >= 2, bad
+            assert tool("canvas_open", {"id":drawing})[0]["revision"] == 1
+            assert any(row["id"] == drawing for row in tool("list", {"query":"fox"})[0]["drawings"])
+            revised, _ = tool("revise", {"id":drawing,"revision":1,"move":[{"ids":["tail"],"by":[10,20]}]})
+            assert revised["revision"] == 2
+            placed, _ = tool("place", {"id":drawing,"revision":2,"image":base64.b64encode(tiny_png()).decode(),"at":[5,5]})
+            assert placed["revision"] == 3
+            image_file = root / "synthetic.png"
+            image_file.write_bytes(tiny_png())
+            placed_file, _ = tool("place", {"id":drawing,"revision":3,"image":{"path":str(image_file)},"at":[20,20],"element_id":"reference"})
+            assert placed_file["revision"] == 4
+            assert any(item["id"] == "reference" for item in json.loads(pathlib.Path(opened["document_path"]).read_text())["elements"])
+            filled, _ = tool("fill", {"id":drawing,"revision":4,"region":"M200 220 L360 220 L300 350 Z","color":"#f08c00"})
+            assert filled["revision"] == 5
+            lettered, _ = tool("letter", {"id":drawing,"revision":5,"element_id":"caption","text":"A","at":[50,100],"size":24})
+            assert lettered["revision"] == 6 and "lettering_fallback" in str(lettered)
+            shaped, _ = tool("shapes", {"id":drawing,"revision":6,"shapes":[{"id":"box_a","kind":"rect","at":[700,100],"box":[120,80]}]})
+            assert shaped["revision"] == 7
+            tool("open_in_editor", {"id":"../../outside"}, True)
+            svg, _ = tool("export", {"id":drawing,"format":"svg"}, True)
+            assert "not available" in str(svg).lower()
+            live, _ = tool("canvas_open", {"live":True}, True)
+            assert "window" in str(live).lower()
+            tool("finish", {"id":drawing})
+            preview, _ = tool("export", {"id":drawing,"format":"png","theme":"light"})
+            assert pathlib.Path(preview["export"]["path"]).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+            info, raw = tool("wait", {"id":drawing,"seconds":1})
+            assert info["status"] == "succeeded" and any(item["type"] == "image" for item in raw["content"])
+            started, _ = tool("export", {"id":drawing,"format":"mp4","seconds":2})
+            assert started["status"] == "running"
+            for _ in range(120):
+                exported, _ = tool("wait", {"id":drawing,"seconds":1})
+                if exported["status"] != "running":
+                    break
+            assert exported["status"] == "succeeded" and pathlib.Path(exported["mp4_path"]).is_file(), exported
+            video = json.loads(subprocess.check_output(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,nb_frames", "-of", "json", exported["mp4_path"]]))["streams"][0]
+            assert video["codec_name"] == "h264" and video["nb_frames"] == "60", video
+            assert stat_mode(pathlib.Path(opened["document_path"])) & 0o077 == 0
+            process.terminate()
+            process.wait(timeout=10)
+            process = start_service()
+            for _ in range(40):
+                try:
+                    assert rpc("initialize")["serverInfo"]["name"] == "opendraw-headless"
+                    break
+                except (OSError, urllib.error.URLError):
+                    time.sleep(0.1)
+            reopened, _ = tool("canvas_open", {"id":drawing})
+            assert reopened["revision"] == 7 and reopened["title"] == "Synthetic fox", reopened
             plan = {
                 "title": "Headless integration",
                 "elements": [
@@ -92,6 +190,10 @@ def main():
                      "style": {"stroke": "#ff0000", "stroke_width": 6, "fill": "transparent"}},
                 ],
             }
+            bad_plan = json.loads(json.dumps(plan))
+            bad_plan["elements"][1]["style"]["stroke_colr"] = "red"
+            problems, _ = tool("create_drawing", {"plan":bad_plan}, True)
+            assert "stroke_colr" in str(problems) and "did you mean" in str(problems)
             reply = rpc("tools/call", {"name": "create_drawing", "arguments": {
                 "plan": plan, "video": {"duration_seconds": 3, "show_tip": True},
             }})
@@ -115,7 +217,7 @@ def main():
                 "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
                 "stream=codec_name,nb_frames,width,height", "-of", "json", str(mp4),
             ]))["streams"][0]
-            assert probe["codec_name"] == "h264" and probe["nb_frames"] == "36", probe
+            assert probe["codec_name"] == "h264" and probe["nb_frames"] == "90", probe
 
             def red_pixels(seconds):
                 pixels = subprocess.check_output([
@@ -131,7 +233,7 @@ def main():
             http_status = wait_for_job(http_job["id"])
             assert http_status["status"] == "succeeded", http_status
             assert not (root / "unexpected-model-call").exists()
-            print("PASS MCP + HTTP, authentication, editable scene, PNG, H.264 and progressive strokes", counts)
+            print("PASS staged MCP + legacy MCP/HTTP, persistence, revision, validation, security, PNG, H.264 and progressive strokes", counts)
         finally:
             process.terminate()
             try:

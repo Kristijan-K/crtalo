@@ -1,12 +1,15 @@
 mod ai;
 mod app;
+mod assets;
 mod canvas_api;
+mod geometry;
 mod import;
 mod ink;
 #[cfg(target_os = "linux")]
 mod linux_backend;
 mod mcp;
 mod persistence;
+mod render;
 mod replay;
 mod scene;
 mod service;
@@ -32,12 +35,28 @@ fn main() {
     #[cfg(target_os = "linux")]
     linux_backend::prefer_tablet_backend();
     rune::set_app_id("opendraw");
+    // A transparent picture needs a transparent surface. Bad flags are reported by the app state.
+    let transparent = rune::is_headless()
+        && app::headless::Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
+            .is_ok_and(|h| h.transparent());
     let spec = AppSpec {
         min_size: Some((900.0, 600.0)),
         setup: Some(app::setup),
         poll: Some(app::poll),
         on_key: Some(app::on_key),
+        // Code and tables use JetBrains Mono when it is installed, else the system's monospace.
+        families: (
+            "Inter",
+            "JetBrains Mono, JetBrainsMono Nerd Font, JetBrainsMono NF, ui-monospace",
+        ),
         ..AppSpec::new("OpenDraw", (1200.0, 800.0), app::AppState::new, view::view)
     };
-    rune::App::new(spec).on_close(app::close).run();
+    let mut app = rune::App::new(spec).on_close(app::close);
+    if transparent {
+        app = app.window_options(rune::WindowOptions {
+            transparent: true,
+            ..Default::default()
+        });
+    }
+    app.run();
 }

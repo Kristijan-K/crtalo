@@ -1,0 +1,344 @@
+//! Warnings a model can act on. None of them stop a call.
+use super::geometry::{self, Rect};
+use super::{Draft, Mode, Profile, colour};
+use crate::scene::{Element, FillStyle, Hand, Stage};
+use serde_json::{Value, json};
+use std::collections::BTreeMap;
+
+fn freehand(e: &Element) -> bool {
+    e.kind == "freehand" && e.style.stroke != "transparent"
+}
+
+fn listed(ids: &[String]) -> Vec<&String> {
+    ids.iter().take(12).collect()
+}
+
+/// Everything worth saying after strokes were drawn.
+pub fn strokes(draft: &Draft, ids: &[String]) -> Vec<Value> {
+    let mut out = off_canvas(draft, ids);
+    let diagonal = geometry::diagonal(draft.canvas).max(100.0);
+    let mut straight = Vec::new();
+    let mut sparse = Vec::new();
+    let mut open = Vec::new();
+    for e in draft
+        .document
+        .elements
+        .iter()
+        .filter(|e| ids.contains(&e.id) && freehand(e))
+    {
+        if e.style.fill_style != FillStyle::None && e.style.fill != "transparent" && !e.closed {
+            open.push(e.id.clone());
+        }
+        // Clean geometry, construction lines and curves given as paths are meant to look this way.
+        if e.d.is_some()
+            || e.hand == Some(Hand::Clean)
+            || e.stage == Some(Stage::Construct)
+            || draft.mode == Mode::Diagram
+        {
+            continue;
+        }
+        for line in geometry::lines(&draft.document, e) {
+            let m = geometry::measure(&line);
+            let turn = if m.points > 2 {
+                m.turning / (m.points - 2) as f32
+            } else {
+                0.0
+            };
+            if m.points == 2 && m.length > diagonal * 0.25 {
+                straight.push(e.id.clone());
+            } else if m.points > 2 && m.longest > (diagonal * 0.05).max(40.0) && turn > 12.0 {
+                // A long curve from a handful of points is the worse of the two.
+                if m.length / m.points as f32 > diagonal * 0.05 && m.turning > 60.0 {
+                    sparse.push(e.id.clone());
+                } else {
+                    straight.push(e.id.clone());
+                }
+            }
+        }
+    }
+    if !sparse.is_empty() {
+        out.push(json!({"code":"few_points","ids":listed(&sparse),"say":"Very few points for a long curve, so it will look angular. Use d with C or Q curves, or a point every 15–30 units."}));
+    }
+    if !straight.is_empty() {
+        out.push(json!({"code":"straight_lines","ids":listed(&straight),"say":"Long dead-straight runs. Natural outlines bend: use d with curves, or add points where the form changes."}));
+    }
+    if !open.is_empty() {
+        out.push(json!({"code":"open_region","ids":listed(&open),"say":"Filled, but the outline is not closed. End where it starts, add Z, or set closed."}));
+    }
+    out.extend(hidden_lines(draft));
+    out.extend(general(draft));
+    out
+}
+
+pub fn off_canvas(draft: &Draft, ids: &[String]) -> Vec<Value> {
+    if draft.mode == Mode::Tidy {
+        return Vec::new();
+    }
+    let out: Vec<String> = draft
+        .document
+        .elements
+        .iter()
+        .filter(|e| ids.contains(&e.id))
+        .filter(|e| {
+            let b = geometry::element_bounds(&draft.document, e);
+            !geometry::inside(b, draft.canvas, 2.0)
+        })
+        .map(|e| e.id.clone())
+        .collect();
+    if out.is_empty() {
+        return Vec::new();
+    }
+    let place = if draft.profile == Profile::Headless {
+        "the page"
+    } else {
+        "what the person can see"
+    };
+    let say = format!(
+        "Partly outside {place} {:?}. Move or scale it with revise, unless it is meant to run off the edge.",
+        geometry::report(draft.canvas)
+    );
+    vec![json!({"code":"off_canvas","ids":listed(&out),"say":say})]
+}
+
+/// Colours the request named that nothing in the drawing has.
+pub fn missing_colours(draft: &Draft) -> Vec<&'static str> {
+    let used: Vec<&str> = draft
+        .document
+        .elements
+        .iter()
+        .flat_map(|e| {
+            let fill = (e.style.fill_style != FillStyle::None).then_some(e.style.fill.as_str());
+            [
+                Some(e.style.stroke.as_str()),
+                fill,
+                e.style.text_color.as_deref(),
+            ]
+        })
+        .flatten()
+        .collect();
+    colour::asked(&draft.brief)
+        .into_iter()
+        .filter(|family| !used.iter().any(|c| colour::belongs(c, family)))
+        .collect()
+}
+
+pub fn colour_missing(draft: &Draft) -> Option<Value> {
+    let asked = colour::asked(&draft.brief);
+    (!asked.is_empty()).then(|| {
+        json!({"code":"default_colour","say":format!("No colour was given, so this is in the default ink, but the request names {}. Set color.", asked.join(", "))})
+    })
+}
+
+/// Outlines of two different objects that cross where one should hide the other.
+fn hidden_lines(draft: &Draft) -> Option<Value> {
+    if draft.mode != Mode::Draw {
+        return None;
+    }
+    let mut groups: BTreeMap<&str, Vec<&Element>> = BTreeMap::new();
+    for e in draft
+        .added()
+        .filter(|e| freehand(e) && e.stage == Some(Stage::Contour))
+    {
+        if let Some(group) = e.group.as_deref() {
+            groups.entry(group).or_default().push(e);
+        }
+    }
+    if groups.len() < 2 || groups.len() > 40 {
+        return None;
+    }
+    let solid = |group: &str| {
+        draft.added().any(|e| {
+            e.group.as_deref() == Some(group)
+                && e.style.fill != "transparent"
+                && e.style.fill_style != FillStyle::None
+                && e.style.fill_style != FillStyle::Hatch
+        })
+    };
+    let order = |group: &str| {
+        draft
+            .document
+            .elements
+            .iter()
+            .position(|e| e.group.as_deref() == Some(group))
+    };
+    let parts: Vec<(&str, Vec<Vec<geometry::Point>>, Rect)> = groups
+        .iter()
+        .filter_map(|(name, list)| {
+            let lines: Vec<_> = list
+                .iter()
+                .flat_map(|e| geometry::lines(&draft.document, e))
+                .collect();
+            let b = geometry::union_all(lines.iter().filter_map(|l| geometry::bounds(l)))?;
+            Some((*name, lines, b))
+        })
+        .collect();
+    let mut budget = 400_000;
+    let mut found = Vec::new();
+    for (i, a) in parts.iter().enumerate() {
+        for b in &parts[i + 1..] {
+            let smaller = geometry::area(a.2).min(geometry::area(b.2));
+            if smaller <= 0.0 || geometry::overlap_area(a.2, b.2) < smaller * 0.15 {
+                continue;
+            }
+            let nearer = if order(a.0) > order(b.0) { a.0 } else { b.0 };
+            if solid(nearer) {
+                continue;
+            }
+            let count = geometry::crossings(&a.1, &b.1, &mut budget);
+            if count >= 2 {
+                found.push(format!(
+                    "{} and {}",
+                    draft.group_name(a.0),
+                    draft.group_name(b.0)
+                ));
+            }
+        }
+    }
+    (!found.is_empty()).then(|| {
+        json!({"code":"overlapping_outlines","groups":found.iter().take(4).collect::<Vec<_>>(),"say":"Outlines of different things cross, so both show through. Draw far to near, stop the far lines where the near thing covers them, or fill the near thing solid."})
+    })
+}
+
+/// Warnings about the drawing as a whole.
+pub fn general(draft: &Draft) -> Vec<Value> {
+    let mut out = Vec::new();
+    let total = draft.added().count();
+    if draft.vision && total > 0 {
+        let unseen = draft.strokes_since_look;
+        if draft.looks == 0 && unseen >= 8 {
+            out.push(json!({"code":"no_look","say":"You have not looked at the drawing yet. Call look now and fix the shape before adding detail."}));
+        } else if unseen >= 40 {
+            out.push(json!({"code":"no_look","say":format!("{unseen} changes since you last looked. Call look.")}));
+        }
+    }
+    if draft.mode == Mode::Draw
+        && total >= 6
+        && (draft.profile == Profile::Headless || draft.base.elements.is_empty())
+        && let Some(coverage) = draft.coverage()
+        && coverage < 0.35
+    {
+        out.push(json!({"code":"small","say":format!("The drawing covers {}% of the canvas. Aim for 50–80%: scale it up with revise.", (coverage * 100.0).round())}));
+    }
+    out
+}
+
+/// What a careful artist would still fix before stopping.
+pub fn final_check(draft: &Draft) -> Vec<Value> {
+    let mut out = general(draft);
+    let all: Vec<String> = draft.added().map(|e| e.id.clone()).collect();
+    out.extend(off_canvas(draft, &all));
+    let missing = missing_colours(draft);
+    if !missing.is_empty() && !all.is_empty() {
+        out.push(json!({"code":"missing_colour","say":format!("The request names {} and nothing in the drawing has that colour.", missing.join(", "))}));
+    }
+    out.extend(hidden_lines(draft));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::run;
+    use super::super::{Draft, Mode, Profile};
+    use super::*;
+    use crate::scene::Document;
+
+    fn draft(brief: &str) -> Draft {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        d.brief = brief.into();
+        d
+    }
+
+    fn codes(value: &Value) -> Vec<String> {
+        value["warnings"]
+            .as_array()
+            .map(|l| {
+                l.iter()
+                    .map(|w| w["code"].as_str().unwrap().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    #[test]
+    fn stroke_problems_are_named() {
+        let mut d = draft("an orange fox");
+        let value = run(
+            &mut d,
+            "draw",
+            json!({"strokes":[
+                {"id":"out","points":[[1100,700],[1150,750],[1180,900]]},
+                {"id":"curve","points":[[100,400],[250,150],[500,160],[600,420],[350,600]]},
+                {"id":"line","points":[[0,0],[1000,700]]},
+                {"id":"open","points":[[100,100],[130,120],[160,100]],"fill":"#ffaa00"},
+                {"id":"fine","d":"M100 100 Q400 100 500 400"}
+            ]}),
+        );
+        let found = codes(&value);
+        for code in ["off_canvas", "few_points", "straight_lines", "open_region"] {
+            assert!(
+                found.contains(&code.to_owned()),
+                "{code} missing from {value}"
+            );
+        }
+        assert!(found.contains(&"default_colour".to_owned()), "{value}");
+        assert!(!value["warnings"].to_string().contains("fine"));
+        let value = run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"points":[[1,1],[20,20]],"color":"#e8833a"}]}),
+        );
+        assert!(!codes(&value).contains(&"default_colour".to_owned()));
+    }
+
+    #[test]
+    fn small_unseen_and_uncoloured_drawings_are_called_out() {
+        let mut d = draft("a brown and white dog");
+        let strokes: Vec<Value> = (0..10)
+            .map(|i| json!({"points":[[500+i,400],[520+i,420]]}))
+            .collect();
+        let value = run(&mut d, "draw", json!({"strokes":strokes}));
+        assert!(
+            codes(&value).contains(&"small".to_owned())
+                && codes(&value).contains(&"no_look".to_owned()),
+            "{value}"
+        );
+        assert_eq!(missing_colours(&d), ["brown", "white"]);
+        run(
+            &mut d,
+            "fill",
+            json!({"region":"M0 0 L1200 0 L1200 800 Z","color":"#8b5a2b"}),
+        );
+        assert_eq!(missing_colours(&d), ["white"]);
+        d.vision = false;
+        assert!(
+            !final_check(&d).iter().any(|w| w["code"] == "no_look"),
+            "a model without vision cannot look"
+        );
+    }
+
+    #[test]
+    fn crossing_outlines_warn_until_the_near_one_hides_the_far_one() {
+        let mut d = draft("");
+        run(
+            &mut d,
+            "draw",
+            json!({"stage":"contour","group":"tail","strokes":[{"d":"M200 300 C400 200 500 500 700 300"}]}),
+        );
+        let value = run(
+            &mut d,
+            "draw",
+            json!({"stage":"contour","group":"body","strokes":[{"d":"M400 200 L600 200 L600 500 L400 500 Z"}]}),
+        );
+        assert!(
+            codes(&value).contains(&"overlapping_outlines".to_owned()),
+            "{value}"
+        );
+        let value = run(&mut d, "fill", json!({"region":["body"],"color":"#f0a050"}));
+        assert!(!codes(&value).contains(&"overlapping_outlines".to_owned()));
+        assert!(
+            !final_check(&d)
+                .iter()
+                .any(|w| w["code"] == "overlapping_outlines")
+        );
+    }
+}

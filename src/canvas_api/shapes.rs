@@ -1,0 +1,564 @@
+//! Diagram shapes with bound connectors, and alignment.
+use super::args::{self, End, Field, Object, Problems, at};
+use super::draw::{Look, check_id, fields, parent, receipt, text_width};
+use super::{Draft, Host, Mode, Outcome, ToolResult, review};
+use crate::scene::{
+    Author, Bindings, Document, Element, FillStyle, Font, Hand, Route, arrow_points,
+};
+use serde_json::{Value, json};
+use std::collections::HashSet;
+
+pub const KINDS: &[&str] = &[
+    "rect",
+    "ellipse",
+    "diamond",
+    "text",
+    "sticky",
+    "frame",
+    "line",
+    "ui_button",
+    "ui_input",
+    "ui_card",
+    "ui_modal",
+    "ui_navbar",
+];
+
+const SHAPE: &[Field] = &[
+    ("id", &[]),
+    ("kind", &["type", "shape"]),
+    ("at", &["position", "pos"]),
+    ("box", &["wh", "dimensions"]),
+    ("x", &[]),
+    ("y", &[]),
+    ("w", &["width"]),
+    ("h", &["height"]),
+    ("label", &["text", "title"]),
+    ("rotation", &[]),
+    ("font_size", &["fontSize"]),
+    ("text_color", &["textColor"]),
+    ("corner_radius", &["radius"]),
+    ("style", &[]),
+    ("points", &[]),
+];
+
+const ARROW: &[Field] = &[
+    ("id", &[]),
+    ("from", &["start", "source", "start_id"]),
+    ("to", &["end", "target", "end_id"]),
+    ("label", &["text"]),
+    ("route", &["routing"]),
+    ("head", &["arrow_end", "end_head"]),
+    ("tail", &["arrow_start", "start_head"]),
+    ("via", &["points", "waypoints"]),
+    ("style", &[]),
+];
+
+const STYLE: &[Field] = &[
+    ("color", &["stroke", "colour"]),
+    ("fill", &[]),
+    ("size", &["stroke_width"]),
+    ("fill_style", &[]),
+    ("corner_radius", &[]),
+    ("opacity", &[]),
+    ("dash", &[]),
+    ("text_color", &[]),
+    ("font_size", &[]),
+    ("fill_angle", &[]),
+];
+
+/// The look fields, except that a shape's width is its size in the world, not its line.
+fn shape_fields(own: &[Field]) -> Vec<Field> {
+    let taken: HashSet<&str> = own
+        .iter()
+        .flat_map(|(n, a)| std::iter::once(*n).chain(a.iter().copied()))
+        .collect();
+    fields(&[])
+        .into_iter()
+        .map(|(name, aliases)| match name {
+            "size" => ("size", &["stroke_width", "line_width"] as &[&str]),
+            _ => (name, aliases),
+        })
+        .filter(|(name, _)| !taken.contains(name))
+        .chain(own.iter().copied())
+        .collect()
+}
+
+pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
+    let mut problems = Problems::default();
+    let call = Object::read(
+        arguments,
+        "",
+        &shape_fields(&[
+            ("shapes", &["elements", "nodes"]),
+            ("arrows", &["connectors", "edges", "links"]),
+            ("on", &["parent"]),
+        ]),
+        &mut problems,
+    );
+    let defaults = Look::read(&call, &mut problems);
+    let on = parent(draft, &call, &mut problems);
+    let list = call.list("shapes", 200, &mut problems);
+    let links = call.list("arrows", 300, &mut problems);
+    if list.is_empty() && links.is_empty() && problems.is_empty() {
+        problems.add("arguments", "give shapes, arrows or both");
+    }
+    let mut made: Vec<Element> = Vec::new();
+    let mut fresh = HashSet::new();
+    for (i, item) in list.iter().enumerate() {
+        let path = at("shapes", i);
+        let mut object = Object::read(item, &path, &shape_fields(SHAPE), &mut problems);
+        object.flatten("style", STYLE, &mut problems);
+        let look = Look::read(&object, &mut problems).or(&defaults);
+        object.require("kind", &KINDS.join(", "), &mut problems);
+        let kind = object.one_of(
+            "kind",
+            KINDS,
+            |k| KINDS.iter().copied().find(|n| *n == k),
+            &[
+                ("rectangle", "rect"),
+                ("box", "rect"),
+                ("circle", "ellipse"),
+                ("oval", "ellipse"),
+                ("rhombus", "diamond"),
+                ("decision", "diamond"),
+                ("note", "sticky"),
+                ("button", "ui_button"),
+                ("input", "ui_input"),
+                ("card", "ui_card"),
+                ("modal", "ui_modal"),
+                ("navbar", "ui_navbar"),
+                ("label", "text"),
+            ],
+            &mut problems,
+        );
+        let label = object.text("label", 20_000, &mut problems);
+        let font_size = object.number("font_size", 4.0..=400.0, &mut problems);
+        let text_color = object.colour("text_color", &mut problems);
+        let radius = object.number("corner_radius", 0.0..=1_000.0, &mut problems);
+        let rotation = object.number("rotation", -360.0..=360.0, &mut problems);
+        let id = object.id("id", &mut problems);
+        if let Some(id) = &id {
+            check_id(draft, id, object.path("id"), &mut fresh, &mut problems);
+        }
+        let limit = -args::MAX_COORDINATE..=args::MAX_COORDINATE;
+        let corner = object.point("at", &mut problems).or_else(|| {
+            Some([
+                object.number("x", limit.clone(), &mut problems)?,
+                object.number("y", limit.clone(), &mut problems)?,
+            ])
+        });
+        let size = object
+            .pair("box", 0.0..=20_000.0, &mut problems)
+            .or_else(|| {
+                Some([
+                    object.number("w", 0.0..=20_000.0, &mut problems)?,
+                    object.number("h", 0.0..=20_000.0, &mut problems)?,
+                ])
+            });
+        let Some(kind) = kind else { continue };
+        let line = (kind == "line").then(|| {
+            args::points(
+                object.get("points").unwrap_or(&Value::Null),
+                &object.path("points"),
+                &mut problems,
+            )
+        });
+        if corner.is_none() && line.is_none() {
+            problems.add(&path, "needs at [x,y], its top left corner");
+        }
+        let mut e = Element::new(kind, 0.0, 0.0);
+        if kind == "text" {
+            let size = font_size.unwrap_or(16.0);
+            let text = label.as_deref().unwrap_or("");
+            e.w = text
+                .split('\n')
+                .map(|l| text_width(l, size, Font::Sans))
+                .fold(20.0, f32::max)
+                + 12.0;
+            e.h = text.split('\n').count() as f32 * size * 1.4;
+            e.style.fill = "transparent".into();
+        }
+        if let Some([w, h]) = size {
+            (e.w, e.h) = (w, h);
+        }
+        if let Some([x, y]) = corner {
+            (e.x, e.y) = (x, y);
+        }
+        if let Some(points) = line {
+            if points.len() < 2 {
+                problems.add(object.path("points"), "a line needs at least two points");
+                continue;
+            }
+            super::draw::set_line(&mut e, &super::draw::Line::Points(points, Vec::new()));
+        }
+        e.id = match id {
+            Some(id) => id,
+            None => draft.new_id(),
+        };
+        if label.is_some() {
+            e.label = label.filter(|l| !l.is_empty());
+        }
+        e.author = Some(Author::Ai);
+        e.hand = Some(draft.mode.hand()).filter(|h| *h != Hand::Clean);
+        e.style.font_size = font_size;
+        e.style.text_color = text_color;
+        e.style.corner_radius = radius.unwrap_or(e.style.corner_radius);
+        e.rotation = rotation.unwrap_or(0.0).rem_euclid(360.0);
+        e.parent = on.clone();
+        look.apply(&mut e, draft);
+        made.push(e);
+    }
+    let made_ids: HashSet<String> = made.iter().map(|e| e.id.clone()).collect();
+    for (i, item) in links.iter().enumerate() {
+        let path = at("arrows", i);
+        let mut object = Object::read(item, &path, &shape_fields(ARROW), &mut problems);
+        object.flatten("style", STYLE, &mut problems);
+        let look = Look::read(&object, &mut problems).or(&Look {
+            fill: None,
+            fill_style: None,
+            ..defaults.clone()
+        });
+        let mut ends = Vec::new();
+        for name in ["from", "to"] {
+            object.require(name, "an element id or [x,y]", &mut problems);
+            let end = object
+                .get(name)
+                .and_then(|v| args::end(v, &object.path(name), &mut problems));
+            if let Some(End::Element(id, _)) = &end
+                && !made_ids.contains(id)
+                && draft.element(id).is_none()
+            {
+                let known = made_ids
+                    .iter()
+                    .map(String::as_str)
+                    .chain(draft.document.elements.iter().map(|e| e.id.as_str()));
+                let hint = args::closest(id, known)
+                    .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
+                problems.add(object.path(name), format!("no element {id:?}{hint}"));
+            }
+            ends.extend(end);
+        }
+        let label = object.text("label", 2_000, &mut problems);
+        let route = object.route(&mut problems);
+        let head = object.arrowhead("head", &mut problems);
+        let tail = object.arrowhead("tail", &mut problems);
+        let via = if object.has("via") {
+            args::points(
+                object.get("via").unwrap_or(&Value::Null),
+                &object.path("via"),
+                &mut problems,
+            )
+        } else {
+            Vec::new()
+        };
+        let id = object.id("id", &mut problems);
+        if let Some(id) = &id {
+            check_id(draft, id, object.path("id"), &mut fresh, &mut problems);
+        }
+        let [from, to] = ends.as_slice() else {
+            continue;
+        };
+        let mut binding = Bindings::default();
+        let place = |end: &End| match end {
+            End::Point(p) => *p,
+            End::Element(id, _) => made
+                .iter()
+                .find(|e| &e.id == id)
+                .or_else(|| draft.element(id))
+                .map_or([0.0, 0.0], |e| [e.x + e.w / 2.0, e.y + e.h / 2.0]),
+        };
+        let mut points = vec![place(from)];
+        points.extend(via);
+        points.push(place(to));
+        if let End::Element(id, anchor) = from {
+            (binding.start_id, binding.start_anchor) = (Some(id.clone()), *anchor);
+        }
+        if let End::Element(id, anchor) = to {
+            (binding.end_id, binding.end_anchor) = (Some(id.clone()), *anchor);
+        }
+        if binding.start_id.is_some() && binding.start_id == binding.end_id {
+            problems.add(&path, "an arrow cannot start and end at the same element");
+            continue;
+        }
+        let mut e = Element::new("arrow", 0.0, 0.0);
+        e.id = match id {
+            Some(id) => id,
+            None => draft.new_id(),
+        };
+        super::draw::set_line(&mut e, &super::draw::Line::Points(points, Vec::new()));
+        if binding != Bindings::default() {
+            e.bindings = Some(binding);
+        }
+        e.label = label.filter(|l| !l.is_empty());
+        e.author = Some(Author::Ai);
+        e.hand = Some(draft.mode.hand()).filter(|h| *h != Hand::Clean);
+        e.style.fill = "transparent".into();
+        e.style.fill_style = FillStyle::None;
+        e.style.route = route.unwrap_or(Route::Straight);
+        e.style.arrow_end = head;
+        e.style.arrow_start = tail;
+        e.parent = on.clone();
+        look.apply(&mut e, draft);
+        made.push(e);
+    }
+    problems.check()?;
+    let ids: Vec<String> = made.iter().map(|e| e.id.clone()).collect();
+    let mut next = draft.document.clone();
+    draft.insert(&mut next, made, None);
+    settle_arrows(&mut next, &ids);
+    draft.accept(next, defaults.stage, host)?;
+    let mut warnings = review::off_canvas(draft, &ids);
+    if let Some(overlap) = overlapping(draft, &ids) {
+        warnings.push(overlap);
+    }
+    Ok(receipt(draft, &ids, warnings))
+}
+
+/// Stores the visible route of bound connectors, so their bounds and a later detachment are right.
+fn settle_arrows(document: &mut Document, ids: &[String]) {
+    let resolved: Vec<(String, Vec<[f32; 2]>)> = document
+        .elements
+        .iter()
+        .filter(|e| ids.contains(&e.id) && e.kind == "arrow")
+        .map(|e| (e.id.clone(), arrow_points(document, e)))
+        .collect();
+    for (id, points) in resolved {
+        if let Some(e) = document.elements.iter_mut().find(|e| e.id == id) {
+            super::draw::set_line(e, &super::draw::Line::Points(points, Vec::new()));
+        }
+    }
+}
+
+/// New shapes that cover each other or something already there.
+fn overlapping(draft: &Draft, ids: &[String]) -> Option<Value> {
+    use super::geometry as g;
+    let solid = |e: &&Element| {
+        !matches!(
+            e.kind.as_str(),
+            "freehand" | "line" | "arrow" | "text" | "frame" | "image" | "code"
+        ) && !e.hidden
+    };
+    let all: Vec<&Element> = draft.document.elements.iter().filter(solid).collect();
+    let mut found = Vec::new();
+    for a in all.iter().filter(|e| ids.contains(&e.id)) {
+        for b in &all {
+            if a.id == b.id || (ids.contains(&b.id) && a.id > b.id) {
+                continue;
+            }
+            let (ra, rb) = ([a.x, a.y, a.w, a.h], [b.x, b.y, b.w, b.h]);
+            let shared = g::overlap_area(ra, rb);
+            let smaller = g::area(ra).min(g::area(rb));
+            // Something wholly inside is usually a nested component.
+            if shared > smaller * 0.05 && shared < smaller * 0.98 && found.len() < 6 {
+                found.push(json!([a.id, b.id]));
+            }
+        }
+    }
+    (!found.is_empty()).then(|| json!({"code":"shapes_overlap","pairs":found,"say":"These shapes partly cover each other. Move them apart with revise or layout_align."}))
+}
+
+pub(super) fn layout_align(
+    draft: &mut Draft,
+    arguments: &Value,
+    host: &mut dyn Host,
+    apply: bool,
+) -> Outcome {
+    let mut problems = Problems::default();
+    let call = Object::read(
+        arguments,
+        "",
+        &[
+            ("ids", &["elements"]),
+            ("mode", &["layout"]),
+            ("gap", &["spacing"]),
+        ],
+        &mut problems,
+    );
+    call.require("ids", "the elements to align", &mut problems);
+    let names = call.strings("ids", 500, &mut problems);
+    let ids = draft.resolve(&names, "ids", &mut problems);
+    let mode = call
+        .one_of(
+            "mode",
+            &["grid", "row", "column"],
+            |m| ["grid", "row", "column"].into_iter().find(|k| *k == m),
+            &[],
+            &mut problems,
+        )
+        .unwrap_or("grid");
+    let gap = call
+        .number("gap", 0.0..=1_000.0, &mut problems)
+        .unwrap_or(24.0);
+    if ids.is_empty() && call.has("ids") && problems.is_empty() {
+        problems.add("ids", "is empty");
+    }
+    if !draft.selection.is_empty()
+        && draft.mode == Mode::Tidy
+        && let Some(id) = ids.iter().find(|id| !draft.may_edit(id))
+    {
+        problems.add("ids", format!("{id} is outside the selection"));
+    }
+    problems.check()?;
+    let grid = draft.document.meta.grid_size;
+    let mut elements: Vec<Element> = ids
+        .iter()
+        .filter_map(|id| draft.element(id).cloned())
+        .collect();
+    let Some(first) = elements.first() else {
+        return Ok(ToolResult::error("Unknown or empty ids"));
+    };
+    let (mut x, mut y) = (first.x, first.y);
+    for e in &mut elements {
+        match mode {
+            "row" => {
+                (e.x, e.y) = (x, y);
+                x += e.w + gap;
+            }
+            "column" => {
+                (e.x, e.y) = (x, y);
+                y += e.h + gap;
+            }
+            _ => {
+                e.x = (e.x / grid).round() * grid;
+                e.y = (e.y / grid).round() * grid;
+            }
+        }
+    }
+    if !apply {
+        return Ok(ToolResult::ok(
+            json!({"upsert_elements":elements,"note":"This is a proposal only. Include these elements in canvas_apply_patch to apply."}),
+        ));
+    }
+    let mut next = draft.document.clone();
+    for e in elements {
+        if let Some(slot) = next.elements.iter_mut().find(|old| old.id == e.id) {
+            *slot = e;
+        }
+    }
+    draft.accept(next, None, host)?;
+    Ok(receipt(draft, &ids, review::off_canvas(draft, &ids)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{fails, run};
+    use super::super::{Draft, Mode, Profile};
+    use super::*;
+    use crate::scene::{Anchor, Arrowhead};
+
+    fn diagram() -> Draft {
+        Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram)
+    }
+
+    #[test]
+    fn shapes_and_bound_arrows_in_one_call() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({
+            "shapes":[
+                {"id":"web","kind":"rect","at":[100,100],"box":[200,80],"label":"Browser","fill":"#e7f5ff","color":"#1971c2"},
+                {"id":"api","kind":"rectangle","x":500,"y":100,"width":200,"height":80,"label":"API"}],
+            "arrows":[
+                {"id":"call","from":"web","to":"api","label":"HTTPS","head":"triangle"},
+                {"from":"api","to":[600,400],"route":"elbow"}]}),
+        );
+        let call = d.element("call").unwrap();
+        assert_eq!(
+            [call.x, call.y, call.w, call.h],
+            [300.0, 140.0, 200.0, 0.0],
+            "from edge to edge"
+        );
+        assert_eq!(
+            call.bindings.as_ref().unwrap().end_id.as_deref(),
+            Some("api")
+        );
+        assert_eq!(call.style.arrow_end, Some(Arrowhead::Triangle));
+        let api = d.element("api").unwrap();
+        assert_eq!(
+            [api.w, api.h, api.style.stroke_width],
+            [200.0, 80.0, 2.0],
+            "width is the shape's, not the line's"
+        );
+        assert!(api.hand.is_none(), "diagrams are clean by default");
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":["api"],"by":[0,200]}]}),
+        );
+        let call = d.element("call").unwrap();
+        assert!(
+            arrow_points(&d.document, call)[1][1] > 200.0,
+            "connectors follow"
+        );
+        assert_eq!(d.group("x"), "x");
+    }
+
+    #[test]
+    fn anchors_and_bad_ends() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[{"id":"a","kind":"rect","at":[0,0]},{"id":"b","kind":"ellipse","at":[300,0]}],
+            "arrows":[{"id":"l","from":{"id":"a","line":4},"to":{"id":"b","at":[0.5,0]}}]}),
+        );
+        let b = d.element("l").unwrap().bindings.clone().unwrap();
+        assert_eq!(
+            (b.start_anchor, b.end_anchor),
+            (Some(Anchor::Line(4)), Some(Anchor::At([0.5, 0.0])))
+        );
+        let error = fails(
+            &mut d,
+            "shapes",
+            json!({
+            "shapes":[{"kind":"hexagon","at":[0,0]},{"kind":"rect"},{"kind":"rect","at":[0,0],"lable":"x"}],
+            "arrows":[{"from":"aa","to":"b"},{"from":"a"},{"from":"a","to":"a"}]}),
+        );
+        let problems: Value = serde_json::from_str(&error).unwrap();
+        let problems = problems["problems"].as_array().unwrap();
+        for (path, expected) in [
+            ("shapes[0].kind", "hexagon"),
+            ("shapes[1]", "needs at"),
+            ("shapes[2].lable", "did you mean `label`"),
+            ("arrows[0].from", "did you mean `a`"),
+            ("arrows[1].to", "required"),
+            ("arrows[2]", "same element"),
+        ] {
+            assert!(
+                problems.iter().any(|p| p["path"] == path
+                    && p["problem"].as_str().is_some_and(|s| s.contains(expected))),
+                "missing {path}: {expected}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn overlapping_shapes_warn_and_alignment_applies() {
+        let mut d = diagram();
+        let value = run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[{"id":"a","kind":"rect","at":[0,0],"box":[100,50]},{"id":"b","kind":"rect","at":[60,20],"box":[100,50]}]}),
+        );
+        assert!(value["warnings"].to_string().contains("shapes_overlap"));
+        run(
+            &mut d,
+            "layout_align",
+            json!({"ids":["a","b"],"mode":"row","gap":20}),
+        );
+        assert_eq!(
+            (d.element("b").unwrap().x, d.element("b").unwrap().y),
+            (120.0, 0.0)
+        );
+        let before = d.document.clone();
+        let value = run(
+            &mut d,
+            "canvas_layout_align",
+            json!({"ids":["a","b"],"mode":"column"}),
+        );
+        assert_eq!(d.document, before, "the legacy tool only proposes");
+        assert_eq!(value["upsert_elements"].as_array().unwrap().len(), 2);
+    }
+}
