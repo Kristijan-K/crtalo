@@ -1,5 +1,7 @@
 mod ai;
 mod app;
+#[cfg(target_os = "linux")]
+mod linux_backend;
 mod mcp;
 mod persistence;
 mod scene;
@@ -15,6 +17,8 @@ fn main() {
         }
         return;
     }
+    #[cfg(target_os = "linux")]
+    linux_backend::prefer_tablet_backend();
     rune::set_app_id("opendraw");
     let spec = AppSpec {
         min_size: Some((900.0, 600.0)),

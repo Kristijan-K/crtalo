@@ -44,6 +44,12 @@ Without a file argument, the app autosaves an untitled recovery document to `$XD
 
 Drag a selection to move it; drag its bottom-right handle to resize. Scroll to pan; Ctrl+scroll zooms at the pointer. The canvas follows the system light/dark appearance.
 
+### Drawing tablets on Linux
+
+Rune's native Wayland backend does not yet receive tablet-pen events. If a drawing tablet is connected at launch and XWayland is available, OpenDraw automatically uses XWayland so the stylus can select tools and draw. Connect the tablet before starting OpenDraw, or restart the app after plugging it in. If the tablet is not detected, start with `OPENDRAW_BACKEND=x11 ./target/debug/opendraw` to request the same compatibility mode. Set `OPENDRAW_BACKEND=wayland` to keep native Wayland, or `OPENDRAW_BACKEND=auto` for the default. If XWayland is unavailable, OpenDraw continues in native Wayland and the stylus may not work.
+
+This mode treats the stylus as a pointer: pressure, tilt, and eraser support are not yet available. Fractional scaling and other XWayland behavior may differ from native Wayland.
+
 ## AI and privacy
 
 OpenDraw uses the already-running OpenCode V2 service and defaults to **OpenCode Go / DeepSeek V4.1 Flash** (`opencode-go/deepseek-v4.1-flash`). Use the gear button to configure another model or server; leave the server blank for the existing local service. A model must support tools and image input. Port `7331` is used for the local MCP server; change `mcp_port` in `~/.config/opendraw/settings.json` and restart the app if it is occupied.
