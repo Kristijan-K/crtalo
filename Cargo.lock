@@ -2340,6 +2340,7 @@ dependencies = [
  "uuid",
  "wait-timeout",
  "wgpu",
+ "x11rb",
 ]
 
 [[package]]

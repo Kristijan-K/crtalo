@@ -1295,6 +1295,37 @@ mod tests {
     }
 
     #[test]
+    fn pointer_can_select_pen_and_draw_a_stroke() {
+        let mut rt = Runtime::new(
+            state(),
+            view::view,
+            (1200.0, 800.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        rt.frame(1.0);
+        // The middle of the Pen button in the 1200x800 toolbar.
+        rt.pointer_move(650.0, 42.0);
+        rt.pointer_down(650.0, 42.0);
+        rt.pointer_up(650.0, 42.0);
+        rt.frame(0.016);
+        assert!(rt.state.mode == Mode::Pen);
+        rt.pointer_move(300.0, 300.0);
+        rt.pointer_down(300.0, 300.0);
+        rt.pointer_move(350.0, 330.0);
+        rt.pointer_move(400.0, 360.0);
+        rt.pointer_up(400.0, 360.0);
+        rt.frame(0.016);
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert_eq!(rt.state.store.document.elements[0].kind, "freehand");
+        assert!(rt.state.store.undo());
+        assert!(rt.state.store.document.elements.is_empty());
+    }
+
+    #[test]
     fn canvas_edits_do_not_move_or_fade_the_toolbar() {
         let mut rt = Runtime::new(
             state(),
