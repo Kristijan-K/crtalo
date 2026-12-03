@@ -5,7 +5,7 @@ use rune::{Color, El, LineCap, Shape, canvas, el, text};
 
 /// The smallest step of 1, 2 or 5 times a power of ten that is at least `least` wide.
 pub fn step(least: f32) -> f32 {
-    let base = 10.0_f32.powf(least.max(1e-3).log10().floor());
+    let base = 10.0_f32.powf(least.max(1e-9).log10().floor());
     [1.0, 2.0, 5.0, 10.0]
         .into_iter()
         .map(|k| k * base)
@@ -17,19 +17,23 @@ fn number(v: f32, step: f32) -> String {
     if step >= 1.0 {
         format!("{:.0}", v.round() + 0.0)
     } else {
-        format!("{v:.2}")
+        let digits = (-step.log10()).ceil().clamp(0.0, 9.0) as usize;
+        format!("{:.digits$}", v + 0.0)
     }
 }
 
 pub fn grid(viewport: &Viewport, [w, h]: [f32; 2]) -> El {
-    let zoom = viewport.zoom.max(1e-4);
+    let zoom = viewport.zoom.max(1e-9);
     let spacing = step(90.0 / zoom);
     let line = rune::color::hex("#d0006f").expect("a constant colour");
     let mut shape = Shape::new();
     let mut labels = Vec::new();
     let style = TextStyle::new(11.0, 600.0);
-    let chip = |x: f32, y: f32, content: String| {
-        el().absolute(x, y)
+    let chip = |x: f32, y: f32, content: String, right: bool| {
+        let width = rune::text::advance(&content, style) + 8.0;
+        let x = if right { x - width } else { x };
+        let x = x.clamp(0.0, (w - width).max(0.0));
+        el().absolute(x, y.clamp(0.0, (h - 18.0).max(0.0)))
             .px(3.0)
             .py(1.0)
             .radius(3.0)
@@ -61,11 +65,11 @@ pub fn grid(viewport: &Viewport, [w, h]: [f32; 2]) -> El {
             let content = number(value, spacing);
             // Both ends, clear of the corner where the axes meet.
             if axis == 0 && at > 44.0 && at < w - 44.0 {
-                labels.push(chip(at + 2.0, 2.0, format!("x {content}")));
-                labels.push(chip(at + 2.0, h - 20.0, format!("x {content}")));
+                labels.push(chip(at + 2.0, 2.0, format!("x {content}"), false));
+                labels.push(chip(at + 2.0, h - 20.0, format!("x {content}"), false));
             } else if axis == 1 && at > 22.0 && at < h - 40.0 {
-                labels.push(chip(2.0, at + 2.0, format!("y {content}")));
-                labels.push(chip(w - 48.0, at + 2.0, format!("y {content}")));
+                labels.push(chip(2.0, at + 2.0, format!("y {content}"), false));
+                labels.push(chip(w - 2.0, at + 2.0, format!("y {content}"), true));
             }
             n += 1.0;
             drawn += 1;
@@ -98,5 +102,8 @@ mod tests {
             );
         }
         assert_eq!(number(-0.0, 100.0), "0");
+        assert_eq!(number(0.005, 0.005), "0.005");
+        assert_eq!(number(-0.0, 0.001), "0.000");
+        assert!((step(0.00009) - 0.0001).abs() < 1e-8);
     }
 }

@@ -594,7 +594,9 @@ impl Assets {
                 Ok((bytes, _)) => Picture::Ready(cache.load(bytes)),
                 Err(e) => Picture::Broken(e),
             };
-            if blocking && let Picture::Ready(image) = &picture {
+            // Hold the loading permit through decode as well as file reading. Otherwise a
+            // document with many images can flood Rune's decoder queue with encoded bytes.
+            if let Picture::Ready(image) = &picture {
                 let _ = image.wait();
             }
             if let Ok(mut decoded) = slots.lock()
