@@ -5,6 +5,7 @@ pub mod overlay;
 
 mod cards;
 mod shapes;
+pub(crate) use cards::{CodeTheme, code_theme};
 pub(crate) mod text;
 
 use crate::assets::{Assets, Picture};
@@ -108,7 +109,7 @@ impl Theme {
     }
 
     /// Readable ink on a colour.
-    fn on(&self, fill: Color) -> Color {
+    pub(crate) fn on(&self, fill: Color) -> Color {
         if fill.a < 0.1 {
             return self.ink;
         }
