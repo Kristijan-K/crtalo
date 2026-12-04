@@ -215,6 +215,106 @@ const STOPWORDS: &[&str] = &[
 
 /// The fraction of whitespace-separated tokens that are common function words: high for an
 /// ordinary sentence, near zero for real code, config or data (identifiers, numbers, symbols).
+/// Whether a text reads as Markdown first: several Markdown signals, not Mermaid, and not a single
+/// fenced block or a Markdown table alone (those stay code and a table).
+pub fn markdown_first(text: &str) -> bool {
+    let t = text.trim();
+    let (fence, body) = super::unfence(t);
+    let whole_fence = fence.is_some() && (t.starts_with("```") || t.starts_with("~~~"));
+    let mermaid_fence = fence.is_some_and(|f| f.eq_ignore_ascii_case("mermaid"));
+    reads_as_markdown(t)
+        && !whole_fence
+        && !mermaid_fence
+        && mermaid::looks_like(body.trim()).is_none()
+        && !table_only(t)
+}
+
+/// Whether the paste chooser offers Markdown for a text: when it reads as Markdown, or is a table.
+pub fn markdown_offered(text: &str) -> bool {
+    let t = text.trim();
+    let body = super::unfence(t).1;
+    (reads_as_markdown(t) && mermaid::looks_like(body.trim()).is_none()) || table_only(t)
+}
+
+/// Whether a text has at least two different Markdown signals.
+fn reads_as_markdown(text: &str) -> bool {
+    let lines: Vec<&str> = text.lines().collect();
+    let signals = [
+        lines.iter().any(|l| is_heading(l)),
+        lines.iter().any(|l| is_bullet(l)),
+        lines.iter().any(|l| is_numbered(l)),
+        lines.iter().any(|l| l.trim_start().starts_with("```")),
+        has_bold(text),
+        has_link(text),
+    ];
+    signals.iter().filter(|s| **s).count() >= 2
+}
+
+/// A Markdown table and nothing else: every non-blank line is a row, and one is the separator.
+fn table_only(text: &str) -> bool {
+    let rows: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    rows.len() >= 2
+        && rows.iter().all(|l| l.contains('|'))
+        && rows.iter().any(|l| is_table_separator(l))
+}
+
+fn is_table_separator(line: &str) -> bool {
+    let t = line.trim().trim_matches('|');
+    let cells: Vec<&str> = t.split('|').collect();
+    cells.iter().all(|cell| {
+        let c = cell.trim().trim_matches(':');
+        !c.is_empty() && c.bytes().all(|b| b == b'-')
+    })
+}
+
+/// An ATX heading: one to six `#`, a space, then text.
+fn is_heading(line: &str) -> bool {
+    let hashes = line.bytes().take_while(|b| *b == b'#').count();
+    (1..=6).contains(&hashes)
+        && line
+            .get(hashes..)
+            .and_then(|rest| rest.strip_prefix(' '))
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|c| !c.is_whitespace())
+}
+
+/// A bulleted item: `-`, `*` or `+`, a space, then text.
+fn is_bullet(line: &str) -> bool {
+    let mut chars = line.trim_start().chars();
+    matches!(chars.next(), Some('-' | '*' | '+'))
+        && chars.next() == Some(' ')
+        && chars.next().is_some_and(|c| !c.is_whitespace())
+}
+
+/// A numbered item: digits, a full stop, a space, then text.
+fn is_numbered(line: &str) -> bool {
+    let t = line.trim_start();
+    let digits = t.bytes().take_while(u8::is_ascii_digit).count();
+    digits > 0
+        && t.get(digits..)
+            .and_then(|rest| rest.strip_prefix(". "))
+            .and_then(|rest| rest.chars().next())
+            .is_some_and(|c| !c.is_whitespace())
+}
+
+/// Bold text: a `**` pair with words between.
+fn has_bold(text: &str) -> bool {
+    let parts: Vec<&str> = text.split("**").collect();
+    parts.len() >= 3
+        && parts
+            .iter()
+            .enumerate()
+            .any(|(i, part)| i % 2 == 1 && i + 1 < parts.len() && !part.trim().is_empty())
+}
+
+/// A link: `[text](address)`, with text between the brackets and a closing parenthesis after.
+fn has_link(text: &str) -> bool {
+    text.match_indices("](").any(|(i, _)| {
+        let label = text[..i].rsplit_once('[').map_or("", |(_, label)| label);
+        !label.is_empty() && !label.contains(']') && text[i + 2..].contains(')')
+    })
+}
+
 fn prose_signal(text: &str) -> f32 {
     let tokens: Vec<&str> = text.split_whitespace().take(300).collect();
     if tokens.len() < 4 {
@@ -435,6 +535,9 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
             0.65,
         );
     }
+    if markdown_first(text) {
+        add(Format::Markdown, "Markdown", 0.995);
+    }
     add(Format::Text, "Plain text", 0.2);
     out.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
     let mut seen = std::collections::HashSet::new();
@@ -517,4 +620,30 @@ mod tests {
             assert_eq!(detect(input, None)[0].format, Format::Text, "{input}");
         }
     }
+}
+
+#[test]
+fn markdown_reads_first_csv_and_tables_stay_tables_and_sentences_stay_text() {
+    let readme = "# Project\n\nA small tool.\n\n## Install\n\n- one\n- two\n\nSee [the docs](https://example.com).";
+    assert_eq!(detect(readme, None)[0].format, Format::Markdown);
+    assert!(markdown_first(readme) && markdown_offered(readme));
+    let csv = "name,qty\napple,2\npear,3";
+    assert_eq!(detect(csv, None)[0].format, Format::Table);
+    assert!(
+        !detect(csv, None)
+            .iter()
+            .any(|c| c.format == Format::Markdown)
+    );
+    assert!(!markdown_offered(csv), "CSV never offers Markdown");
+    let table = "| a | b |\n|---|---|\n| 1 | 2 |";
+    assert_eq!(detect(table, None)[0].format, Format::Table);
+    assert!(!markdown_first(table) && markdown_offered(table));
+    let flow = "flowchart LR\nA-->B";
+    assert_eq!(detect(flow, None)[0].format, Format::Mermaid);
+    assert!(!markdown_offered(flow));
+    let sentence = "The graph shows how our team works.";
+    assert_eq!(detect(sentence, None)[0].format, Format::Text);
+    assert!(!markdown_offered(sentence));
+    let fenced = "```rust\n# not markdown\nfn main() {}\n```";
+    assert!(!markdown_first(fenced), "a single fenced block stays code");
 }

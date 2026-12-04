@@ -3268,3 +3268,97 @@ fn insert_markdown_makes_one_card_in_the_middle_and_opens_its_source() {
     assert!(s.store.undo());
     assert!(s.store.document.elements.is_empty());
 }
+
+#[test]
+fn text_and_markdown_files_become_notes_and_csv_and_tsv_become_tables() {
+    let dir = test_directory("paste-text-files");
+    std::fs::create_dir_all(&dir).unwrap();
+    let write = |name: &str, bytes: &[u8]| {
+        let path = dir.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        path
+    };
+    let readme = write("readme.md", b"# Title\n\nWrite **markdown**.");
+    let notes = write("notes.txt", b"# not a heading\n- kept *as* written");
+    let csv = write("data.csv", b"name,qty\napple,2\npear,3");
+    let tsv = write("data.tsv", b"a\tb\n1\t2");
+    let not_utf8 = write("bad.md", b"# \xff\xfe");
+    let unknown = write("tool.exe", b"MZ");
+    let mut s = state();
+    s.paste_files(std::slice::from_ref(&readme), [300.0, 300.0]);
+    let note = s.store.document.elements.last().unwrap().clone();
+    assert_eq!(note.kind, "markdown");
+    assert_eq!(note.w, 520.0, "a note is 520 units wide");
+    assert!((120.0..=640.0).contains(&note.h), "{}", note.h);
+    assert!(!note.markdown.as_ref().unwrap().plain);
+    s.paste_files(std::slice::from_ref(&notes), [300.0, 300.0]);
+    let plain = s
+        .store
+        .document
+        .elements
+        .last()
+        .unwrap()
+        .markdown
+        .clone()
+        .unwrap();
+    assert!(plain.plain, "a text file is a plain note");
+    assert_eq!(plain.text, "# not a heading\n- kept *as* written");
+    s.paste_files(std::slice::from_ref(&csv), [300.0, 300.0]);
+    assert_eq!(
+        s.store.document.elements.last().unwrap().kind,
+        "table",
+        "CSV is a table"
+    );
+    s.paste_files(std::slice::from_ref(&tsv), [300.0, 300.0]);
+    assert_eq!(
+        s.store.document.elements.last().unwrap().kind,
+        "table",
+        "TSV is a table"
+    );
+    let before = s.store.document.elements.len();
+    s.paste_files(std::slice::from_ref(&not_utf8), [300.0, 300.0]);
+    assert_eq!(
+        s.store.document.elements.len(),
+        before,
+        "non-UTF-8 text adds nothing"
+    );
+    assert!(s.status.contains("not UTF-8 text"), "{}", s.status);
+    s.paste_files(std::slice::from_ref(&unknown), [300.0, 300.0]);
+    assert!(s.status.contains("tool.exe"), "{}", s.status);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn pasted_markdown_becomes_a_note_first_and_the_chooser_offers_it() {
+    let text = "# Project\n\nA small tool.\n\n- one\n- two\n\nSee [the docs](https://example.com).";
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 400.0);
+    rt.frame(0.0);
+    rt.paste(text);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.store.document.elements.last().unwrap().kind,
+        "markdown"
+    );
+    let choice = rt.state.live_paste_choice().expect("the chooser opens");
+    assert_eq!(choice.chosen, crate::import::Format::Markdown);
+    assert!(
+        choice
+            .alternatives()
+            .iter()
+            .any(|(label, _)| *label == "Markdown")
+    );
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .elements
+            .last()
+            .unwrap()
+            .markdown
+            .as_ref()
+            .unwrap()
+            .text,
+        text
+    );
+}
