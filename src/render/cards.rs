@@ -3,10 +3,11 @@ use super::text::{self, Type};
 use super::{Local, Theme, shapes};
 use crate::assets::Picture;
 use crate::geometry::{self, FRAME_TITLE, TITLE_BAR};
-use crate::scene::{Align, Dash, Element, Font, LaneOrientation};
+use crate::scene::{Align, Dash, Element, Font, LaneOrientation, MarkdownData};
 use rune::tok::{Family, TextStyle};
 use rune::{Color, El, LineCap, Shape, canvas, el, rich, text as label};
 use rune_kit::syntax::{self, SyntaxTheme};
+use rune_kit::{Markdown, MarkdownStyle};
 
 /// Cells drawn in one table.
 const MAX_CELLS: usize = 2_000;
@@ -269,6 +270,186 @@ pub(crate) fn code_theme(dark: bool) -> CodeTheme {
             syntax: SyntaxTheme::neutral(false),
         }
     }
+}
+
+/// Whether a Markdown card is drawn in the dark look: the app's theme, unless its own opaque
+/// fill is set, in which case the fill decides.
+fn markdown_dark(e: &Element, theme: &Theme) -> bool {
+    if e.style.fill == "auto" {
+        return theme.dark;
+    }
+    let fill = theme.color(&e.style.fill);
+    if fill.a > 0.5 {
+        fill.luminance() < 0.18
+    } else {
+        theme.dark
+    }
+}
+
+/// The Markdown a card renders. A plain card escapes every punctuation mark, so that nothing in
+/// its text is read as syntax.
+pub fn markdown_source(md: &MarkdownData) -> String {
+    if !md.plain {
+        return md.text.clone();
+    }
+    let mut out = String::with_capacity(md.text.len() * 2);
+    for c in md.text.chars() {
+        if c.is_ascii_punctuation() {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// A text style at `size` world units, scaled to the zoom.
+fn face(size: f32, weight: f32, line: f32, z: f32) -> TextStyle {
+    TextStyle::new(size * z, weight)
+        .family(Family::Sans)
+        .lh(line * z)
+        .optical_size(size)
+}
+
+/// The Markdown look of a card: the card's own colours, with every size and space scaled by the
+/// zoom so the card reads the same at any zoom. Links read as text, since a card cannot be
+/// clicked on the canvas.
+fn markdown_style(dark: bool, look: &CodeTheme, text: Color, z: f32) -> MarkdownStyle {
+    use crate::geometry::{
+        MARKDOWN_BODY, MARKDOWN_BODY_LINE, MARKDOWN_CODE, MARKDOWN_CODE_LINE, MARKDOWN_GAP,
+        MARKDOWN_HEADINGS,
+    };
+    let mono = TextStyle::new(MARKDOWN_CODE * z, 400.0)
+        .family(Family::Mono)
+        .lh(MARKDOWN_CODE * MARKDOWN_CODE_LINE * z)
+        .optical_size(MARKDOWN_CODE);
+    let mut style = MarkdownStyle::neutral(dark)
+        .text(text)
+        .muted(look.faint)
+        .link(text)
+        .link_underline(look.faint)
+        .inline_code_bg(look.band)
+        .code_block(look.band.alpha(0.35), look.border)
+        .code_block_text(text)
+        .plain_code_text(text)
+        .code_block_padding(12.0 * z, 8.0 * z)
+        .code_block_radius(6.0 * z)
+        .inline_code_pad(3.5 * z)
+        .quote_rule(look.border)
+        .rule(look.border)
+        .list(24.0 * z, 4.0 * z)
+        .body_font(face(
+            MARKDOWN_BODY,
+            400.0,
+            MARKDOWN_BODY * MARKDOWN_BODY_LINE,
+            z,
+        ))
+        .code_block_font(mono)
+        .paragraph_margin(0.0, MARKDOWN_GAP * z)
+        .list_margin(0.0, 0.0)
+        .code_margin(MARKDOWN_GAP * z, MARKDOWN_GAP * z)
+        .quote_margin(MARKDOWN_GAP * z, MARKDOWN_GAP * z)
+        .rule_margin(MARKDOWN_GAP * z, MARKDOWN_GAP * z);
+    for (i, size) in MARKDOWN_HEADINGS.into_iter().enumerate() {
+        let level = i as u8 + 1;
+        style = style
+            .heading_font(level, face(size, 600.0, size * 1.3, z))
+            .heading_margin(level, 0.0, 0.6 * size * z);
+    }
+    style
+}
+
+/// The scroll thumb and the fade at the bottom of a scrolling Markdown card, drawn only in the
+/// window where the card can scroll further.
+pub(super) fn markdown_overlay(
+    e: &Element,
+    scroll: f32,
+    fill: Color,
+    theme: &Theme,
+    z: f32,
+) -> Vec<El> {
+    let pad = geometry::MARKDOWN_PAD;
+    let track = e.h - 2.0 * pad;
+    let content = geometry::markdown_height(e);
+    if track <= 0.0 || content <= track {
+        return Vec::new();
+    }
+    let max = content - track;
+    let length = (track * track / content).clamp(12.0, track);
+    let top = pad + (scroll / max).clamp(0.0, 1.0) * (track - length);
+    let mut out = vec![
+        el().absolute((e.w - pad + 4.0) * z, top * z)
+            .size(3.0 * z, length * z)
+            .radius(1.5 * z)
+            .fill(theme.muted.alpha(0.5)),
+    ];
+    if scroll < max - 0.5 {
+        // Six bands, each a little more opaque, fade the last 12 units into the card.
+        for i in 0..6 {
+            let y = e.h - 12.0 + 2.0 * i as f32;
+            out.push(
+                el().absolute(0.0, y * z)
+                    .size(e.w * z, 2.0 * z)
+                    .fill(fill.alpha((i as f32 + 1.0) / 6.0)),
+            );
+        }
+    }
+    out
+}
+
+/// A Markdown card: its source set as formatted text, clipped to the card. In the window, a card
+/// whose text is taller than it shows the part it is scrolled to, with a thumb and a fade.
+pub fn markdown(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
+    let z = local.zoom;
+    let md = e.markdown.as_ref()?;
+    let dark = markdown_dark(e, theme);
+    let look = code_theme(dark);
+    let card_fill = if e.style.fill == "auto" {
+        look.card
+    } else {
+        theme.color(&e.style.fill)
+    };
+    let text = e
+        .style
+        .text_color
+        .as_deref()
+        .map_or(look.text, |c| theme.color(c));
+    let (border, lw) = if e.style.stroke == "auto" {
+        (look.border, (1.0 * z).max(0.7))
+    } else {
+        (
+            theme.color(&e.style.stroke),
+            shapes::line_width(e, z).unwrap_or(0.0),
+        )
+    };
+    let (w, h) = (e.w * z, e.h * z);
+    let radius = e.style.corner_radius * z;
+    let pad = geometry::MARKDOWN_PAD * z;
+    let scroll = local.scroll.unwrap_or(0.0);
+    let body = Markdown::new(markdown_source(md))
+        .hard_breaks(md.plain)
+        .render(&markdown_style(dark, &look, text, z));
+    let mut inner = el().absolute(0.0, 0.0).size(w, h).clip_rounded(radius);
+    inner = inner.child(
+        el().absolute(pad, pad - scroll * z)
+            .w((e.w - 2.0 * geometry::MARKDOWN_PAD) * z)
+            .child(body),
+    );
+    if local.scroll.is_some() {
+        inner = inner.children(markdown_overlay(e, scroll, card_fill, theme, z));
+    }
+    let (dy, blur, alpha) = geometry::CARD_SHADOW;
+    let out = card(local, e)
+        .fill(card_fill)
+        .shadow(dy * z, blur * z, Color::BLACK.alpha(alpha))
+        .child(inner);
+    Some(
+        out.child(
+            el().absolute(0.0, 0.0)
+                .size(w, h)
+                .radius(radius)
+                .border(lw, border),
+        ),
+    )
 }
 
 pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
