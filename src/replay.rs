@@ -15,6 +15,8 @@ struct Part {
     is_fill: bool,
     /// Set for one line of a clean text label, which is written a character at a time.
     writing: Option<Writing>,
+    /// Set for a timeline's clock: its timing sweeps the now line, and it is never drawn itself.
+    clock: bool,
 }
 
 /// One line of a clean text label as it is written, left to right.
@@ -232,9 +234,45 @@ fn text_lines(e: &Element, source: usize) -> Vec<Part> {
                 at: [left, top],
                 step: WRITE_STEP,
             }),
+            clock: false,
         });
     }
     out
+}
+
+/// Seconds of replay per distinct event time on a timeline's clock.
+const CLOCK_STEP: f32 = 0.8;
+
+/// How long a timeline's clock takes to sweep from its earliest time to its latest.
+fn clock_duration(times: usize) -> f32 {
+    (CLOCK_STEP * times as f32).clamp(4.0, 20.0)
+}
+
+/// A timeline's clock: a stroke along its time axis, from the earliest time to the latest. Its
+/// timing is what the replay uses to sweep the now line. It is never drawn itself.
+fn clock_part(e: &Element, source: usize, clock: &crate::timeline::Clock) -> Part {
+    let duration = clock_duration(clock.times);
+    let sample = |p: Point, t: f32| ink::Sample {
+        x: p[0],
+        y: p[1],
+        width: 2.0,
+        t,
+    };
+    Part {
+        source,
+        stroke: ink::InkStroke {
+            duration,
+            samples: vec![sample(clock.from, 0.0), sample(clock.to, duration)],
+            corners: Vec::new(),
+        },
+        brush: Brush::Ink,
+        colour: e.style.stroke.clone(),
+        width: 2.0,
+        opacity: e.style.opacity,
+        is_fill: false,
+        writing: None,
+        clock: true,
+    }
 }
 
 /// Every element's strokes, in document order, ready for `ink::timeline`.
@@ -273,6 +311,13 @@ fn plan(
         if e.hidden || only.is_some_and(|ids| !ids.contains(&e.id)) {
             continue;
         }
+        if e.kind == "timeline" {
+            // A timeline that does not parse has no clock, and is shown whole from the start.
+            if let Some(clock) = crate::timeline::clock(e) {
+                parts.push(clock_part(e, i, &clock));
+            }
+            continue;
+        }
         let width = e.style.stroke_width.max(0.05);
         let brush = e.brush.unwrap_or(Brush::Ink);
         let hand = match e.hand.unwrap_or(Hand::Clean) {
@@ -291,6 +336,7 @@ fn plan(
                         opacity: e.style.opacity,
                         is_fill,
                         writing: None,
+                        clock: false,
                     });
                 }
             };
@@ -478,6 +524,11 @@ pub fn painted_bounds(
         }
         if b[0] > b[2] {
             continue;
+        }
+        if part.clock {
+            // A timeline is drawn inside its box, so the replay covers all of it.
+            let e = &document.elements[part.source];
+            b = [e.x, e.y, e.x + e.w, e.y + e.h];
         }
         let radius = part.width.max(0.0) / 2.0 + 1.0;
         b = [b[0] - radius, b[1] - radius, b[2] + radius, b[3] + radius];
@@ -733,7 +784,7 @@ impl ReplayPlan {
             .iter()
             .enumerate()
             .map(|(i, part)| {
-                if part.writing.is_some() {
+                if part.writing.is_some() || part.clock {
                     return None;
                 }
                 plain(part, &part.stroke, i).map(|e| tag_source(e, &document.elements[part.source]))
@@ -764,7 +815,13 @@ impl ReplayPlan {
         out.elements.clear();
         for (ei, element) in document.elements.iter().enumerate() {
             let own = &self.by_source[ei];
-            if own.is_empty() || element.hidden {
+            if element.hidden {
+                continue;
+            }
+            if own.is_empty() {
+                if element.kind == "timeline" {
+                    out.elements.push(element.clone());
+                }
                 continue;
             }
             if own.iter().all(|&i| i < pose.finished) {
@@ -796,6 +853,16 @@ impl ReplayPlan {
             for &i in own {
                 let part = &self.parts[i];
                 match solid {
+                    _ if part.clock => {
+                        if let Some(Current { stroke, time, .. }) = pose.current
+                            && stroke == i
+                            && let Some(clock) = crate::timeline::clock(element)
+                        {
+                            let f = (time / part.stroke.duration.max(1e-6)).clamp(0.0, 1.0);
+                            let until = clock.t_min + f * (clock.t_max - clock.t_min);
+                            over.push(tag_source(with_until(element, until), element));
+                        }
+                    }
                     _ if part.writing.is_some() => {
                         if let Some(writing) = &part.writing {
                             let count = writing.line.chars().count();
@@ -872,6 +939,15 @@ impl ReplayPlan {
         }
         out
     }
+}
+
+/// The timeline as it stands at a time of its replay.
+fn with_until(element: &Element, until: f32) -> Element {
+    let mut e = element.clone();
+    if let Some(timeline) = e.timeline.as_mut() {
+        timeline.until = Some(until);
+    }
+    e
 }
 
 /// A synthetic replay stroke keeps its original ID for `--only` filtering.
@@ -1801,5 +1877,98 @@ mod tests {
                 .any(|e| e.id.starts_with("opendraw-replay-shadow"))
         );
         assert_eq!(moment(&doc, 1.0, Some(1.0), true), doc);
+    }
+}
+
+#[cfg(test)]
+mod timeline_replay_tests {
+    use super::*;
+    use crate::scene::TimelineData;
+
+    fn timeline_document(text: &str) -> Document {
+        let mut e = Element::new("timeline", 380.0, 260.0);
+        e.id = "life".into();
+        e.timeline = Some(TimelineData {
+            text: text.into(),
+            until: None,
+        });
+        Document {
+            version: crate::scene::VERSION,
+            meta: crate::scene::Meta {
+                title: "clock".into(),
+                grid_size: 16.0,
+                paper: None,
+                palette: Vec::new(),
+            },
+            viewport: crate::scene::Viewport::default(),
+            elements: vec![e],
+        }
+    }
+
+    fn timeline_of(frame: &Document) -> Option<Option<f32>> {
+        frame
+            .elements
+            .iter()
+            .find(|e| e.kind == "timeline")
+            .map(|e| e.timeline.as_ref().and_then(|t| t.until))
+    }
+
+    #[test]
+    fn a_timeline_is_absent_before_its_clock_starts_and_whole_at_the_end() {
+        let doc = timeline_document(crate::timeline::EXAMPLE);
+        let plan = ReplayPlan::new(&doc, None, None);
+        let (duration, _) = plan.schedule().expect("a clock");
+        assert!(moment(&doc, 0.0, None, false).elements.is_empty());
+        assert_eq!(plan.moment(&doc, duration, false), doc);
+        assert_eq!(plan.moment(&doc, duration + 5.0, false), doc);
+    }
+
+    #[test]
+    fn at_the_middle_of_the_clock_the_timeline_stands_at_the_middle_of_its_times() {
+        let doc = timeline_document(crate::timeline::EXAMPLE);
+        let plan = ReplayPlan::new(&doc, None, None);
+        let (start, end) = plan.line.stroke(0).expect("the clock is the first stroke");
+        let frame = plan.moment(&doc, (start + end) / 2.0, false);
+        let until = timeline_of(&frame)
+            .expect("the timeline is drawn")
+            .expect("cut at a time");
+        assert!((until - 2007.5).abs() < 0.2, "{until}");
+    }
+
+    #[test]
+    fn the_clock_moves_the_cut_forward_and_each_moment_is_deterministic() {
+        let doc = timeline_document(crate::timeline::EXAMPLE);
+        let plan = ReplayPlan::new(&doc, None, None);
+        let (start, end) = plan.line.stroke(0).expect("the clock is the first stroke");
+        let mut last = f32::MIN;
+        for k in 1..10 {
+            let seconds = start + (end - start) * k as f32 / 10.0;
+            let frame = plan.moment(&doc, seconds, false);
+            let until = timeline_of(&frame).flatten().expect("a cut time");
+            assert!(until > last, "{until} does not follow {last}");
+            last = until;
+            assert_eq!(frame, plan.moment(&doc, seconds, false));
+            assert_eq!(frame, moment(&doc, seconds, None, false));
+        }
+    }
+
+    #[test]
+    fn a_timeline_paints_its_whole_box_during_the_replay() {
+        let doc = timeline_document(crate::timeline::EXAMPLE);
+        let e = &doc.elements[0];
+        let [l, t, r, b] = painted_bounds(&doc, None, |_| true, false).expect("bounds");
+        assert!(
+            l <= e.x && t <= e.y && r >= e.x + e.w && b >= e.y + e.h,
+            "{:?}",
+            [l, t, r, b]
+        );
+    }
+
+    #[test]
+    fn a_timeline_that_does_not_parse_is_shown_at_once_as_its_error() {
+        let doc = timeline_document("lane a A\nnonsense");
+        let frame = moment(&doc, 0.0, None, false);
+        assert_eq!(frame.elements.len(), 1);
+        assert_eq!(timeline_of(&frame), Some(None));
     }
 }
