@@ -19,10 +19,14 @@ pub enum Edit {
 }
 
 /// What a run may change, checked on every call and again when the app commits.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Scope {
     pub add: bool,
     pub edit: Edit,
+    /// A part of the canvas the run is confined to: `[left, top, right, bottom]` in world units.
+    /// Everything it adds or changes must stay inside, so a request about one corner of the
+    /// drawing cannot spill over the rest.
+    pub region: Option<[f32; 4]>,
 }
 
 impl Default for Scope {
@@ -31,16 +35,38 @@ impl Default for Scope {
         Self {
             add: true,
             edit: Edit::Only(HashSet::new()),
+            region: None,
         }
     }
 }
+
+/// How far an element may stick out of the region before it counts as outside: strokes have width.
+const REGION_SLACK: f32 = 2.0;
 
 impl Scope {
     pub fn everything() -> Self {
         Self {
             add: true,
             edit: Edit::All,
+            region: None,
         }
+    }
+
+    /// The same scope, confined to `region` (`[left, top, right, bottom]`).
+    pub fn within(mut self, region: Option<[f32; 4]>) -> Self {
+        self.region = region;
+        self
+    }
+
+    /// Whether an element's bounds (`[x, y, w, h]`) lie inside the region, if there is one.
+    pub fn allows_bounds(&self, bounds: Rect) -> bool {
+        let Some([left, top, right, bottom]) = self.region else {
+            return true;
+        };
+        bounds[0] >= left - REGION_SLACK
+            && bounds[1] >= top - REGION_SLACK
+            && bounds[0] + bounds[2] <= right + REGION_SLACK
+            && bounds[1] + bounds[3] <= bottom + REGION_SLACK
     }
 
     pub fn may_edit(&self, id: &str) -> bool {
@@ -78,6 +104,17 @@ impl Scope {
                 None => {}
             }
         }
+        if self.region.is_some() {
+            for e in &patch.upsert_elements {
+                if !self.allows_bounds(geometry::element_bounds(base, e)) {
+                    return Err(format!(
+                        "{} reaches outside the region this request is confined to: {}",
+                        e.id,
+                        self.describe()
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 
@@ -108,6 +145,20 @@ impl Scope {
     }
 
     pub fn describe(&self) -> String {
+        let base = self.describe_ids();
+        match self.region {
+            Some([l, t, r, b]) => format!(
+                "{base}, only inside the region [{:.0},{:.0},{:.0},{:.0}]",
+                l,
+                t,
+                r - l,
+                b - t
+            ),
+            None => base,
+        }
+    }
+
+    fn describe_ids(&self) -> String {
         match (&self.edit, self.add) {
             (Edit::All, true) => "add, change and delete anything".into(),
             (Edit::All, false) => "change and delete existing elements".into(),
@@ -579,6 +630,7 @@ mod tests {
         let closed = Scope {
             add: false,
             edit: Edit::Only(HashSet::new()),
+            region: None,
         };
         assert!(closed.commit(&mut store, &patch).is_err());
         assert_eq!(store.document, base);
@@ -665,6 +717,55 @@ mod tests {
                 .elements,
             draft.document.elements
         );
+    }
+
+    #[test]
+    fn a_region_confines_what_a_run_may_add_or_change() {
+        // two_boxes: a and b. Confine the run to a small corner around a.
+        let base = two_boxes();
+        let a = base.elements.iter().find(|e| e.id == "a").unwrap().clone();
+        let region = [a.x - 5.0, a.y - 5.0, a.x + a.w + 5.0, a.y + a.h + 5.0];
+        let mut draft = editor(base.clone(), Mode::Tidy, &["a"]);
+        draft.scope = Mode::Tidy.scope_in(&["a".to_owned()], &[], Some(region));
+        // Moving a inside the region is fine.
+        run(
+            &mut draft,
+            "revise",
+            json!({"move":[{"ids":["a"],"by":[3,0]}]}),
+        );
+        // Pushing it out of the region is refused, and so is b, which was never in scope.
+        let error = fails(
+            &mut draft,
+            "revise",
+            json!({"move":[{"ids":["a"],"by":[400,0]}]}),
+        );
+        assert!(error.contains("region"), "{error}");
+        assert!(fails(&mut draft, "revise", json!({"delete":["b"]})).contains("outside"));
+        // A Draw run in the region may add, but only inside it.
+        let mut draw = editor(base, Mode::Draw, &[]);
+        draw.scope = Mode::Draw.scope_in(&[], &[], Some(region));
+        run(
+            &mut draw,
+            "draw",
+            json!({"strokes":[{"points":[[a.x, a.y],[a.x + 10.0, a.y + 10.0]]}]}),
+        );
+        let error = fails(
+            &mut draw,
+            "draw",
+            json!({"strokes":[{"points":[[a.x + 600.0, a.y + 500.0],[a.x + 700.0, a.y + 600.0]]}]}),
+        );
+        assert!(error.contains("region"), "{error}");
+    }
+
+    #[test]
+    fn tidy_in_an_empty_region_may_not_fall_back_to_the_whole_canvas() {
+        let scope = Mode::Tidy.scope_in(&[], &[], Some([0.0, 0.0, 10.0, 10.0]));
+        assert!(!scope.may_edit("a"));
+        assert!(
+            Mode::Tidy.scope(&[], &[]).may_edit("a"),
+            "without a region it is the whole canvas"
+        );
+        assert!(scope.describe().contains("only inside the region"));
     }
 
     #[test]

@@ -290,6 +290,9 @@ pub struct Request {
     pub mode: Mode,
     /// The folder with the document's images.
     pub assets: Option<PathBuf>,
+    /// A part of the canvas the person marked, `[left, top, right, bottom]` in world units.
+    /// The run works only inside it; `selection` then holds the elements it contains.
+    pub region: Option<[f32; 4]>,
 }
 
 /// An app-owned session that can be followed up.
@@ -435,7 +438,7 @@ impl Client {
         session
             .owned
             .retain(|id| request.document.elements.iter().any(|e| &e.id == id));
-        session.scope = mode.scope(&request.selection, &session.owned);
+        session.scope = mode.scope_in(&request.selection, &session.owned, request.region);
         let draft = draft(&request, mode, &session.scope);
         let control: Arc<Control> = Arc::default();
         let turn = Turn {
@@ -888,6 +891,16 @@ fn draft(request: &Request, mode: Mode, scope: &Scope) -> Draft {
         [1200.0, 800.0]
     };
     draft.canvas = live::view(&request.document, window);
+    if let Some([left, top, right, bottom]) = request.region {
+        // The run is shown the marked part, with some room around it, and works only inside it.
+        let pad = ((right - left).max(bottom - top) * 0.05).max(24.0);
+        draft.canvas = [
+            left - pad,
+            top - pad,
+            right - left + pad * 2.0,
+            bottom - top + pad * 2.0,
+        ];
+    }
     draft.scope = scope.clone();
     draft.selection = request.selection.clone();
     draft.pointer = Some(request.pointer);
@@ -903,11 +916,15 @@ fn draft(request: &Request, mode: Mode, scope: &Scope) -> Draft {
             .filter(|e| request.selection.contains(&e.id))
             .map(|e| geometry::element_bounds(&request.document, e)),
     );
+    let pointer = match request.region {
+        Some([l, t, r, b]) => [(l + r) / 2.0, (t + b) / 2.0],
+        None => request.pointer,
+    };
     draft.snapshot = Some(look::snapshot(
         draft.canvas,
         window,
         selected,
-        request.pointer,
+        pointer,
         geometry::content_bounds(&request.document),
     ));
     draft
@@ -922,7 +939,12 @@ fn context(draft: &Draft, follow_up: bool) -> String {
         draft.mode.name(),
         draft.scope.describe()
     );
-    if let Some([px, py]) = draft.pointer {
+    if let Some([l, t, r, b]) = draft.scope.region {
+        text.push_str(&format!(
+            " The person marked the region [{:.0},{:.0},{:.0},{:.0}] (x, y, width, height). Work only inside it: anything you add or change that reaches outside is refused.",
+            l, t, r - l, b - t
+        ));
+    } else if let Some([px, py]) = draft.pointer {
         text.push_str(&format!(" Their pointer is at [{px:.0},{py:.0}]."));
     }
     if !draft.selection.is_empty() {
@@ -1317,7 +1339,7 @@ pub fn smoke() -> Result<(), String> {
     let client = Client::start(settings)?;
     let (tx, rx) = std::sync::mpsc::channel();
     let id = client.submit(
-        Request { document: Document::default(), revision: 0, selection: Vec::new(), pointer: [500.0, 360.0], window: [1200.0, 800.0], dark: false, text: "Create a simple left-to-right checkout diagram with three labelled boxes: Browser, Checkout API, Payments. Connect them with arrows.".into(), mode: Mode::Diagram, assets: None },
+        Request { document: Document::default(), revision: 0, selection: Vec::new(), pointer: [500.0, 360.0], window: [1200.0, 800.0], dark: false, text: "Create a simple left-to-right checkout diagram with three labelled boxes: Browser, Checkout API, Payments. Connect them with arrows.".into(), mode: Mode::Diagram, assets: None, region: None },
         tx, Arc::new(Mutex::new(None)),
     )?;
     println!("OpenDraw live AI check started: {id}");
@@ -1483,6 +1505,7 @@ mod tests {
             text: "draw".into(),
             mode: Mode::Draw,
             assets: None,
+            region: None,
         };
         let mut frozen = draft(&request, Mode::Draw, &Scope::default());
         frozen.vision = false;
@@ -1596,6 +1619,7 @@ mod tests {
             text: "continue".into(),
             mode: Mode::Draw,
             assets: None,
+            region: None,
         };
         let (tx, _) = std::sync::mpsc::channel();
         let error = client

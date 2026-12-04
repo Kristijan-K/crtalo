@@ -54,6 +54,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     drawing = changes(drawing, s, p, w, h);
     drawing = gesture_preview(drawing, s, context, theme, w, h);
     drawing = marquee(drawing, s, p, w, h);
+    drawing = region(drawing, s, p, w, h);
     drawing = image_drag(drawing, s, p);
     drawing = snap_guides(drawing, s, p, w, h);
     drawing = laser(drawing, s, p, w, h);
@@ -164,6 +165,66 @@ fn marquee(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
             .size((x2 - x).max(0.0), (y2 - y).max(0.0))
             .border(1.0, p.accent),
     )
+}
+
+/// The marked region: everything outside it is dimmed, and its edge is dashed with a handle at
+/// each corner. While the Region tool is dragging, the same picture follows the pointer.
+fn region(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+    let Some([left, top, right, bottom]) = s.region_world() else {
+        return root;
+    };
+    let [x0, y0] = s.world_to_screen(left, top);
+    let [x1, y1] = s.world_to_screen(right, bottom);
+    let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(w), y1.min(h));
+    if x1 <= x0 || y1 <= y0 {
+        return root;
+    }
+    let dim = rune::color::hex("#000000")
+        .unwrap_or(p.ink)
+        .alpha(if p.dark { 0.38 } else { 0.10 });
+    let rect = |a: f32, b: f32, c: f32, d: f32| vec![[a, b], [c, b], [c, d], [a, d]];
+    let mut shape = Shape::new()
+        .fill(rect(0.0, 0.0, w, y0), dim)
+        .fill(rect(0.0, y1, w, h), dim)
+        .fill(rect(0.0, y0, x0, y1), dim)
+        .fill(rect(x1, y0, w, y1), dim)
+        .fill(rect(x0, y0, x1, y1), p.accent.alpha(0.05));
+    // A dashed edge, drawn as short segments.
+    let dash = |shape: Shape, a: [f32; 2], b: [f32; 2]| {
+        let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+        let (ux, uy) = (
+            (b[0] - a[0]) / length.max(1.0),
+            (b[1] - a[1]) / length.max(1.0),
+        );
+        let mut shape = shape;
+        let mut at = 0.0;
+        while at < length {
+            let end = (at + 7.0).min(length);
+            shape = shape.line(
+                [a[0] + ux * at, a[1] + uy * at],
+                [a[0] + ux * end, a[1] + uy * end],
+                1.8,
+                LineCap::Butt,
+                p.accent,
+            );
+            at += 12.0;
+        }
+        shape
+    };
+    shape = dash(shape, [x0, y0], [x1, y0]);
+    shape = dash(shape, [x1, y0], [x1, y1]);
+    shape = dash(shape, [x1, y1], [x0, y1]);
+    shape = dash(shape, [x0, y1], [x0, y0]);
+    for [cx, cy] in [[x0, y0], [x1, y0], [x1, y1], [x0, y1]] {
+        shape = shape.fill(rect(cx - 4.0, cy - 4.0, cx + 4.0, cy + 4.0), p.accent);
+    }
+    root = root.child(
+        canvas(shape)
+            .key("region-overlay")
+            .size(w, h)
+            .absolute(0.0, 0.0),
+    );
+    root
 }
 
 fn snap_guides(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {

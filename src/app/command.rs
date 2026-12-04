@@ -25,6 +25,8 @@ pub enum Tool {
     Ui,
     Laser,
     Eyedropper,
+    /// Drag a rectangle to mark part of the canvas for Tidy or AI. See region.rs.
+    Region,
 }
 
 impl Tool {

@@ -13,6 +13,8 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
+pub mod chrome;
+
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(60);
 pub(crate) const VIDEO_TIMEOUT: Duration = Duration::from_secs(900);
 /// Renders at once. Each one is a process with its own GPU device.
@@ -295,19 +297,23 @@ pub fn gif(
     let name = Uuid::new_v4().simple().to_string();
     let video_path = directory.join(format!("render-{name}.mp4"));
     let part = directory.join(format!("render-{name}.gif"));
-    let result = video(shot, seconds, show_tip, &video_path, directory).and_then(|()| {
-        let mut command = Command::new("ffmpeg");
-        command
-            .args(["-v", "error", "-y", "-i"])
-            .arg(&video_path)
-            .args(["-vf", "fps=15,scale='min(800,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"])
-            .arg(&part);
-        run(command, &part, VIDEO_TIMEOUT)?;
-        fs::rename(&part, out).map_err(|e| e.to_string())
-    });
+    let result = video(shot, seconds, show_tip, &video_path, directory)
+        .and_then(|()| mp4_to_gif(&video_path, &part, out));
     let _ = fs::remove_file(&video_path);
     let _ = fs::remove_file(&part);
     result
+}
+
+/// Converts a finished video to a GIF at `part`, then moves it to `out`.
+pub(crate) fn mp4_to_gif(video_path: &Path, part: &Path, out: &Path) -> Result<(), String> {
+    let mut command = Command::new("ffmpeg");
+    command
+        .args(["-v", "error", "-y", "-i"])
+        .arg(video_path)
+        .args(["-vf", "fps=15,scale='min(800,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[p];[b][p]paletteuse=dither=bayer:bayer_scale=4"])
+        .arg(part);
+    run(command, part, VIDEO_TIMEOUT)?;
+    fs::rename(part, out).map_err(|e| e.to_string())
 }
 
 /// The single hook for vector export, through the renderer's --export flag.
