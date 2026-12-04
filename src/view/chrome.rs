@@ -86,16 +86,23 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                         .child(button(p, "−", false).key("zoom-out").on_press_tx(
                             |s: &mut AppState, tx| s.run(Command::ZoomBy(1.0 / 1.2), tx),
                         ))
-                        .child(button(
-                            p,
-                            format!("{:.0}%", s.store.document.viewport.zoom * 100.0),
-                            false,
-                        ))
+                        .child(
+                            button(
+                                p,
+                                format!("{:.0}%", s.store.document.viewport.zoom * 100.0),
+                                false,
+                            )
+                            .key("zoom-level")
+                            .label("Zoom level, click for 100%")
+                            .help("Click to reset the zoom to 100%")
+                            .on_press_tx(|s: &mut AppState, tx| s.run(Command::ZoomTo(1.0), tx)),
+                        )
                         .child(
                             button(p, "+", false).key("zoom-in").on_press_tx(
                                 |s: &mut AppState, tx| s.run(Command::ZoomBy(1.2), tx),
                             ),
                         )
+                        .child(nav_divider(p))
                         .child(button(p, "Fit", false).key("fit").on_press_tx(
                             |s: &mut AppState, tx| {
                                 s.run(
@@ -106,6 +113,7 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                                 )
                             },
                         ))
+                        .child(nav_divider(p))
                         .child(
                             button(p, "↶", false)
                                 .key("undo")
@@ -118,6 +126,7 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                                 .label("Redo")
                                 .on_press_tx(|s: &mut AppState, tx| s.run(Command::Redo, tx)),
                         )
+                        .child(nav_divider(p))
                         .child(
                             button(p, "Layers", s.layers_panel)
                                 .key("layers-toggle")
@@ -161,6 +170,10 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         );
     }
     root
+}
+
+fn nav_divider(p: &Palette) -> El {
+    rune::el().w(1.0).h(18.0).mx(3.0).fill(p.border)
 }
 
 pub(super) fn status(mut root: El, s: &AppState, p: &Palette) -> El {

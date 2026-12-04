@@ -158,3 +158,30 @@ fn a_wide_toolbar_shows_every_tool() {
     assert!(has(&rt, "tool-image"));
     assert!(!has(&rt, "tool-more"));
 }
+
+#[test]
+fn clicking_the_zoom_level_resets_it_to_one_hundred_percent() {
+    let mut s = state();
+    let mut doc = crate::scene::Document::default();
+    doc.viewport.zoom = 2.5;
+    s.store = crate::scene::Store::new(doc).unwrap();
+    let mut rt = rt_sized(s, 1200.0, 800.0);
+    assert!(has(&rt, "zoom-level"));
+    click(&mut rt, "zoom-level");
+    assert!((rt.state.store.document.viewport.zoom - 1.0).abs() < 1e-4);
+}
+
+#[test]
+fn the_bottom_left_bar_stays_clear_of_the_style_panel() {
+    let mut s = state();
+    s.tool = Tool::Rect;
+    let mut rt = rt_sized(s, 900.0, 600.0);
+    rt.frame(0.02);
+    let style = rect_of(&rt, "style-panel");
+    let bar = rect_of(&rt, "chrome-navigation");
+    assert!(
+        !overlaps(style, bar),
+        "style panel {style:?} covers the zoom bar {bar:?}"
+    );
+    assert!(rect_of(&rt, "zoom-level")[1] > 0.0);
+}

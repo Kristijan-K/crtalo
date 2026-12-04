@@ -396,6 +396,16 @@ pub(super) fn icon(name: &str, color: Color) -> El {
                 LineCap::Round,
                 color,
             ),
+        "eye-off" => shape()
+            .stroke_path(&circle(12.0, 12.0, 2.6), STROKE, LineCap::Round, color)
+            .stroke_with(
+                vec![[3.0, 12.0], [12.0, 6.0], [21.0, 12.0], [12.0, 18.0]],
+                true,
+                STROKE,
+                LineCap::Round,
+                color,
+            )
+            .stroke(vec![[4.0, 4.0], [20.0, 20.0]], STROKE, color),
         "trash" => shape()
             .stroke_with(
                 vec![[6.5, 7.5], [17.5, 7.5], [16.5, 19.5], [7.5, 19.5]],
