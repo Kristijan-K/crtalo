@@ -100,6 +100,13 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     let lw = shapes::line_width(e, z)
         .unwrap_or(0.0)
         .min(3.0 * z.max(1.0));
+    // A header that is a single cell spans every column, so column rules start below it.
+    let title_spans = header_rows > 0 && spans_all(&table.rows[0], &layout);
+    let rules_top = if title_spans {
+        (layout.rows[1] - e.y) * z
+    } else {
+        0.0
+    };
     if lw > 0.0 {
         let mut rules = Shape::new();
         let last = layout.rows.len() - 1;
@@ -110,7 +117,7 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
         let last = layout.columns.len() - 1;
         for x in &layout.columns[1..last] {
             let x = (x - e.x) * z;
-            rules = rules.line([x, 0.0], [x, h], lw * 0.75, LineCap::Butt, line);
+            rules = rules.line([x, rules_top], [x, h], lw * 0.75, LineCap::Butt, line);
         }
         out = out.child(canvas(rules).size(w, h).absolute(0.0, 0.0));
     }
@@ -141,8 +148,13 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
             (None, true) => theme.on(header),
             (None, false) => theme.on(theme.panel),
         };
+        let spanning = r < header_rows && spans_all(row, &layout);
         for (c, cell) in row.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
-            let (left, right) = (layout.columns[c], layout.columns[c + 1]);
+            let (left, right) = if spanning {
+                (layout.columns[0], layout.columns[layout.columns.len() - 1])
+            } else {
+                (layout.columns[c], layout.columns[c + 1])
+            };
             let pad = 10.0_f32.min((right - left) * 0.15);
             let width = right - left - pad * 2.0;
             let wrapped = text::wrap(cell, look, width, most.max(1));
@@ -164,6 +176,11 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
         );
     }
     Some(out)
+}
+
+/// A row holding one cell, in a table with more than one column: that cell spans the table.
+fn spans_all(row: &[String], layout: &geometry::TableLayout) -> bool {
+    row.len() == 1 && layout.columns.len() > 2
 }
 
 struct CodeTheme {

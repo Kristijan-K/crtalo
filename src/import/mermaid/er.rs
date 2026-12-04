@@ -45,7 +45,8 @@ pub fn entity(name: &str, columns: &[Column]) -> Node {
         }
         row
     };
-    let mut rows = vec![cells(name.to_owned(), String::new(), String::new())];
+    // The title is one cell that spans the whole table, not a row of empty cells.
+    let mut rows = vec![vec![name.to_owned()]];
     for c in columns.iter().take(MAX_ROWS) {
         rows.push(cells(c.name.clone(), c.kind.clone(), c.key()));
     }
