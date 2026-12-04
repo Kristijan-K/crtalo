@@ -102,7 +102,7 @@ fn draw() -> Tool {
 
 fn fill() -> Tool {
     let area = json!({
-        "region": {"description":"Stroke ids or a group whose outline to fill, or an SVG path","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},
+        "region": {"description":"Stroke ids, a group, or an SVG path","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},
         "color": text("#rrggbb"),
         "style": choice(&["solid", "hatch", "marker"]),
         "angle": {"type":"number","description":"Hatch direction in degrees"},
@@ -116,7 +116,7 @@ fn fill() -> Tool {
         title: "Colour a region",
         read_only: false,
         destructive: false,
-        description: r##"Colour a region already drawn: a group, stroke ids (open strokes must meet within 40 units), or an SVG path. Example: {"region":["head"],"color":"#e8833a"} or {"stage":"shade","fills":[{"region":"M610 300 Q650 380 700 390 L640 400 Z","color":"#a8521d","style":"hatch","angle":60}]}"##,
+        description: r##"Colour a region already drawn: a group, stroke ids (open strokes must meet within 40 units), or an SVG path. A path takes the group whose strokes it lies inside or matches, else a new group named in the result. Example: {"region":["head"],"color":"#e8833a"} or {"stage":"shade","fills":[{"region":"M610 300 Q650 380 700 390 L640 400 Z","color":"#a8521d","style":"hatch"}]}"##,
         schema: object(&[], whole),
     }
 }
@@ -332,7 +332,7 @@ fn headless() -> Vec<Tool> {
             title: "Open a drawing",
             read_only: false,
             destructive: false,
-            description: r##"Start a drawing, or continue one by id. Put the person's request in brief so colours can be checked. live:true draws in an open OpenDraw window whose owner allowed it. Example: {"title":"Fox","brief":"an orange fox with brown socks","size":[1200,800],"paper":"#fbf8f1"}"##,
+            description: r##"Start a drawing, or continue one by id. Put the request in brief so colours can be checked. live:true draws in an open window its owner allowed. Example: {"title":"Fox","brief":"an orange fox with brown socks","size":[1200,800],"paper":"#fbf8f1"}"##,
             schema: object(
                 &[],
                 json!({
@@ -404,7 +404,7 @@ fn headless() -> Vec<Tool> {
             title: "Open in OpenDraw",
             read_only: false,
             destructive: false,
-            description: r##"Open a drawing in the OpenDraw app on this computer, when the person asks to see or edit it. Example: {"id":"…"}"##,
+            description: r##"Open a drawing in the OpenDraw app when the person asks to see or edit it. Example: {"id":"…"}"##,
             schema: object(&["id"], json!({"id":job()})),
         },
         Tool {
