@@ -103,6 +103,12 @@ pub fn guess(text: &str) -> Option<&'static str> {
     if starts("package ") && (has("func ") || has("import (") || has(":= ") || has("fmt.println")) {
         return Some("go");
     }
+    // A function copied without its package line: `:=` and the error idiom are Go's own.
+    if (starts("func ") || has("\nfunc "))
+        && (has(":= ") || has("err != nil") || has("\n\treturn "))
+    {
+        return Some("go");
+    }
     if has("def ") && (has(":\n") || starts("def ") || has("\n    "))
         || starts("import ") && has("\nprint(")
         || has("if __name__ ==")
