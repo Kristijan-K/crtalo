@@ -1,0 +1,1799 @@
+{
+  "version": 2,
+  "meta": {
+    "title": "Real AI test",
+    "grid_size": 16.0
+  },
+  "viewport": {
+    "pan_x": 0.0,
+    "pan_y": 0.0,
+    "zoom": 1.0
+  },
+  "elements": [
+    {
+      "id": "el_f7032a781a104d08b05699aa3b1ccc83",
+      "kind": "freehand",
+      "x": 800.0,
+      "y": 283.3,
+      "w": 144.0,
+      "h": 148.20001,
+      "style": {
+        "stroke": "auto",
+        "fill": "transparent",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "points": [
+        [
+          0.0,
+          146.70001
+        ],
+        [
+          0.2999878,
+          136.30002
+        ],
+        [
+          0.5,
+          122.600006
+        ],
+        [
+          0.7999878,
+          109.70001
+        ],
+        [
+          1.0,
+          99.900024
+        ],
+        [
+          1.2999878,
+          88.5
+        ],
+        [
+          1.5,
+          74.400024
+        ],
+        [
+          1.7999878,
+          62.600006
+        ],
+        [
+          2.0,
+          53.0
+        ],
+        [
+          10.799988,
+          46.600006
+        ],
+        [
+          19.5,
+          38.100006
+        ],
+        [
+          28.299988,
+          30.400024
+        ],
+        [
+          37.0,
+          25.900024
+        ],
+        [
+          45.799988,
+          19.800018
+        ],
+        [
+          54.5,
+          10.900024
+        ],
+        [
+          63.299988,
+          4.4000244
+        ],
+        [
+          72.0,
+          0.0
+        ],
+        [
+          81.0,
+          6.600006
+        ],
+        [
+          90.0,
+          11.100006
+        ],
+        [
+          99.0,
+          16.400024
+        ],
+        [
+          108.0,
+          24.900024
+        ],
+        [
+          117.0,
+          31.800018
+        ],
+        [
+          126.0,
+          35.900024
+        ],
+        [
+          135.0,
+          42.400024
+        ],
+        [
+          144.0,
+          51.0
+        ],
+        [
+          143.59998,
+          63.30002
+        ],
+        [
+          143.29999,
+          73.600006
+        ],
+        [
+          142.90002,
+          84.70001
+        ],
+        [
+          142.5,
+          98.900024
+        ],
+        [
+          142.09998,
+          111.5
+        ],
+        [
+          141.79999,
+          121.400024
+        ],
+        [
+          141.40002,
+          133.6
+        ],
+        [
+          141.0,
+          148.0
+        ],
+        [
+          123.400024,
+          148.20001
+        ],
+        [
+          105.79999,
+          146.30002
+        ],
+        [
+          88.099976,
+          145.30002
+        ],
+        [
+          70.5,
+          147.40002
+        ],
+        [
+          52.900024,
+          147.90002
+        ],
+        [
+          35.299988,
+          145.70001
+        ],
+        [
+          17.599976,
+          145.80002
+        ],
+        [
+          0.0,
+          148.0
+        ]
+      ],
+      "author": "user",
+      "brush": "ink",
+      "time_ms": [
+        0,
+        79,
+        79,
+        79,
+        158,
+        158,
+        158,
+        224,
+        224,
+        224,
+        286,
+        286,
+        367,
+        367,
+        367,
+        432,
+        432,
+        432,
+        497,
+        497,
+        569,
+        569,
+        569,
+        645,
+        645,
+        645,
+        732,
+        732,
+        732,
+        732,
+        825,
+        825,
+        825,
+        825,
+        916,
+        916,
+        916,
+        988,
+        988,
+        988,
+        1061
+      ]
+    },
+    {
+      "id": "a4fc08-6",
+      "kind": "freehand",
+      "x": 515.0,
+      "y": 321.0,
+      "w": 81.0,
+      "h": 118.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#28a8a3",
+        "stroke_width": 1.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "points": [
+        [
+          0.0,
+          60.0
+        ],
+        [
+          27.16,
+          36.2
+        ],
+        [
+          56.38,
+          14.68
+        ],
+        [
+          81.0,
+          0.0
+        ],
+        [
+          74.77,
+          26.68
+        ],
+        [
+          64.0,
+          60.0
+        ],
+        [
+          75.53,
+          95.82
+        ],
+        [
+          81.0,
+          118.0
+        ],
+        [
+          61.59,
+          107.73
+        ],
+        [
+          41.49,
+          94.61
+        ],
+        [
+          20.79,
+          78.59
+        ],
+        [
+          0.0,
+          60.0
+        ]
+      ],
+      "group": "a4fc08:tail",
+      "author": "ai",
+      "stage": "colour",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "a4fc08-1",
+      "kind": "freehand",
+      "x": 515.0,
+      "y": 321.0,
+      "w": 81.0,
+      "h": 118.0,
+      "style": {
+        "stroke": "#174b50",
+        "fill": "transparent",
+        "stroke_width": 3.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:tail",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "clean",
+      "closed": true,
+      "d": "M0 60C23 38 54 14 81 0C77 22 70 43 64 60C70 78 77 98 81 118C51 104 23 82 0 60Z"
+    },
+    {
+      "id": "a4fc08-7",
+      "kind": "freehand",
+      "x": 393.0,
+      "y": 291.0,
+      "w": 55.0,
+      "h": 38.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#31b5ae",
+        "stroke_width": 1.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "points": [
+        [
+          0.0,
+          32.0
+        ],
+        [
+          11.03,
+          17.74
+        ],
+        [
+          22.1,
+          8.13
+        ],
+        [
+          33.32,
+          2.33
+        ],
+        [
+          45.0,
+          0.0
+        ],
+        [
+          44.16,
+          11.1
+        ],
+        [
+          45.57,
+          20.6
+        ],
+        [
+          49.41,
+          30.1
+        ],
+        [
+          55.0,
+          38.0
+        ],
+        [
+          32.33,
+          33.89
+        ],
+        [
+          14.88,
+          32.04
+        ],
+        [
+          0.0,
+          32.0
+        ]
+      ],
+      "group": "a4fc08:dorsal-fin",
+      "author": "ai",
+      "stage": "colour",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "a4fc08-2",
+      "kind": "freehand",
+      "x": 393.0,
+      "y": 291.0,
+      "w": 55.0,
+      "h": 38.0,
+      "style": {
+        "stroke": "#174b50",
+        "fill": "transparent",
+        "stroke_width": 3.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:dorsal-fin",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "clean",
+      "closed": true,
+      "d": "M0 32C11 15 26 1 45 0C42 16 47 29 55 38C36 34 17 31 0 32Z"
+    },
+    {
+      "id": "a4fc08-8",
+      "kind": "freehand",
+      "x": 414.0,
+      "y": 426.0,
+      "w": 68.0,
+      "h": 33.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#269e9c",
+        "stroke_width": 1.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "points": [
+        [
+          0.0,
+          9.0
+        ],
+        [
+          12.82,
+          20.03
+        ],
+        [
+          25.44,
+          27.9
+        ],
+        [
+          38.0,
+          33.0
+        ],
+        [
+          68.0,
+          0.0
+        ],
+        [
+          36.16,
+          6.27
+        ],
+        [
+          16.83,
+          8.68
+        ],
+        [
+          0.0,
+          9.0
+        ]
+      ],
+      "group": "a4fc08:anal-fin",
+      "author": "ai",
+      "stage": "colour",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "a4fc08-3",
+      "kind": "freehand",
+      "x": 414.0,
+      "y": 426.0,
+      "w": 68.0,
+      "h": 33.0,
+      "style": {
+        "stroke": "#174b50",
+        "fill": "transparent",
+        "stroke_width": 3.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:anal-fin",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "clean",
+      "closed": true,
+      "d": "M0 9C12 21 25 29 38 33C48 22 58 10 68 0C45 5 21 10 0 9Z"
+    },
+    {
+      "id": "a4fc08-9",
+      "kind": "freehand",
+      "x": 334.25,
+      "y": 322.84,
+      "w": 186.49,
+      "h": 112.63,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#ed8a43",
+        "stroke_width": 1.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "points": [
+        [
+          185.75,
+          57.16
+        ],
+        [
+          179.76,
+          45.56
+        ],
+        [
+          169.9,
+          34.36
+        ],
+        [
+          155.47,
+          23.4
+        ],
+        [
+          136.79,
+          13.7
+        ],
+        [
+          114.75,
+          6.16
+        ],
+        [
+          92.74,
+          1.61
+        ],
+        [
+          71.82,
+          -0.0
+        ],
+        [
+          53.95,
+          1.23
+        ],
+        [
+          38.4,
+          4.86
+        ],
+        [
+          26.12,
+          10.43
+        ],
+        [
+          15.75,
+          18.16
+        ],
+        [
+          7.03,
+          29.18
+        ],
+        [
+          1.72,
+          41.22
+        ],
+        [
+          -0.0,
+          53.25
+        ],
+        [
+          1.75,
+          66.16
+        ],
+        [
+          6.33,
+          77.02
+        ],
+        [
+          13.27,
+          86.71
+        ],
+        [
+          22.75,
+          95.34
+        ],
+        [
+          34.63,
+          102.51
+        ],
+        [
+          48.59,
+          107.86
+        ],
+        [
+          64.75,
+          111.16
+        ],
+        [
+          86.72,
+          112.63
+        ],
+        [
+          109.21,
+          110.52
+        ],
+        [
+          132.49,
+          104.86
+        ],
+        [
+          154.28,
+          96.03
+        ],
+        [
+          172.75,
+          85.16
+        ],
+        [
+          179.12,
+          78.81
+        ],
+        [
+          183.5,
+          71.11
+        ],
+        [
+          185.75,
+          63.16
+        ],
+        [
+          186.49,
+          59.07
+        ],
+        [
+          185.75,
+          57.16
+        ]
+      ],
+      "group": "a4fc08:body",
+      "author": "ai",
+      "stage": "colour",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "a4fc08-4",
+      "kind": "freehand",
+      "x": 334.25,
+      "y": 322.85,
+      "w": 186.5,
+      "h": 112.62,
+      "style": {
+        "stroke": "#174b50",
+        "fill": "transparent",
+        "stroke_width": 3.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:body",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "clean",
+      "closed": true,
+      "d": "M185.75 57.15C177.75 34.15 148.75 15.15 114.75 6.15C77.75 -3.85 37.75 -2.85 15.75 18.15C2.75 31.15 -3.25 48.15 1.75 66.15C8.75 90.15 32.75 107.15 64.75 111.15C103.75 117.15 145.75 104.15 172.75 85.15C180.75 79.15 184.75 70.15 185.75 63.15C186.75 60.15 186.75 58.15 185.75 57.15Z"
+    },
+    {
+      "id": "a4fc08-10",
+      "kind": "freehand",
+      "x": 411.0,
+      "y": 371.0,
+      "w": 45.0,
+      "h": 30.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#20a8a4",
+        "stroke_width": 1.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "points": [
+        [
+          1.0,
+          0.0
+        ],
+        [
+          13.87,
+          3.78
+        ],
+        [
+          26.6,
+          10.77
+        ],
+        [
+          37.47,
+          20.02
+        ],
+        [
+          45.0,
+          30.0
+        ],
+        [
+          31.98,
+          28.3
+        ],
+        [
+          17.55,
+          23.12
+        ],
+        [
+          4.0,
+          15.0
+        ],
+        [
+          1.03,
+          10.53
+        ],
+        [
+          0.0,
+          5.3
+        ],
+        [
+          1.0,
+          0.0
+        ]
+      ],
+      "group": "a4fc08:pectoral-fin",
+      "author": "ai",
+      "stage": "colour",
+      "hand": "sketch",
+      "closed": true
+    },
+    {
+      "id": "a4fc08-5",
+      "kind": "freehand",
+      "x": 411.0,
+      "y": 371.0,
+      "w": 45.0,
+      "h": 30.0,
+      "style": {
+        "stroke": "#174b50",
+        "fill": "transparent",
+        "stroke_width": 3.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:pectoral-fin",
+      "author": "ai",
+      "stage": "contour",
+      "brush": "ink",
+      "hand": "clean",
+      "closed": true,
+      "d": "M1 0C19 3 37 16 45 30C32 30 16 24 4 15C0 11 -1 5 1 0Z"
+    },
+    {
+      "id": "a4fc08-11",
+      "kind": "freehand",
+      "x": 345.0,
+      "y": 359.0,
+      "w": 14.0,
+      "h": 13.0,
+      "style": {
+        "stroke": "#174b50",
+        "fill": "#fff0d6",
+        "stroke_width": 1.8,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "group": "a4fc08:eye",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "closed": true,
+      "d": "M14 6C14 2 11 0 7 0C3 0 0 3 0 7C0 11 3 13 7 13C11 13 14 10 14 6Z"
+    },
+    {
+      "id": "a4fc08-12",
+      "kind": "freehand",
+      "x": 347.7,
+      "y": 361.0,
+      "w": 6.3,
+      "h": 8.0,
+      "style": {
+        "stroke": "#123a40",
+        "fill": "#123a40",
+        "stroke_width": 1.1,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "group": "a4fc08:eye",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "closed": true,
+      "d": "M6.3 4C6.3 1.5 4.8 0 3.1 0C1.3 0 -0 1.6 -0 4C-0 6.3 1.3 8 3.1 8C4.8 8 6.3 6.3 6.3 4Z"
+    },
+    {
+      "id": "a4fc08-13",
+      "kind": "freehand",
+      "x": 350.0,
+      "y": 362.3,
+      "w": 2.7,
+      "h": 2.9,
+      "style": {
+        "stroke": "#fff8e9",
+        "fill": "#fff8e9",
+        "stroke_width": 0.8,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      },
+      "group": "a4fc08:eye",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "closed": true,
+      "d": "M1 0C2 0 2.7 0.7 2.7 1.7C2.7 2.5 2.1 2.9 1.3 2.9C0.5 2.9 0 2.4 0 1.6C0 0.7 0.5 0 1 0Z"
+    },
+    {
+      "id": "a4fc08-14",
+      "kind": "freehand",
+      "x": 376.0,
+      "y": 349.0,
+      "w": 10.06,
+      "h": 51.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.7,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:gill",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0C12 11 14 32 2 51"
+    },
+    {
+      "id": "a4fc08-15",
+      "kind": "freehand",
+      "x": 335.0,
+      "y": 379.0,
+      "w": 9.0,
+      "h": 1.0,
+      "style": {
+        "stroke": "#174b50",
+        "fill": "transparent",
+        "stroke_width": 1.5,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:mouth",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q4 2 9 0"
+    },
+    {
+      "id": "a4fc08-16",
+      "kind": "freehand",
+      "x": 335.0,
+      "y": 383.0,
+      "w": 9.0,
+      "h": 1.33,
+      "style": {
+        "stroke": "#174b50",
+        "fill": "transparent",
+        "stroke_width": 1.3,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:mouth",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 1Q4 2 9 0"
+    },
+    {
+      "id": "a4fc08-17",
+      "kind": "freehand",
+      "x": 402.0,
+      "y": 347.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-18",
+      "kind": "freehand",
+      "x": 420.0,
+      "y": 345.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-19",
+      "kind": "freehand",
+      "x": 438.0,
+      "y": 345.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-20",
+      "kind": "freehand",
+      "x": 456.0,
+      "y": 348.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-21",
+      "kind": "freehand",
+      "x": 474.0,
+      "y": 352.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-22",
+      "kind": "freehand",
+      "x": 389.0,
+      "y": 358.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-23",
+      "kind": "freehand",
+      "x": 407.0,
+      "y": 358.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-24",
+      "kind": "freehand",
+      "x": 425.0,
+      "y": 358.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-25",
+      "kind": "freehand",
+      "x": 443.0,
+      "y": 358.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-26",
+      "kind": "freehand",
+      "x": 461.0,
+      "y": 359.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-27",
+      "kind": "freehand",
+      "x": 479.0,
+      "y": 362.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-28",
+      "kind": "freehand",
+      "x": 384.0,
+      "y": 371.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-29",
+      "kind": "freehand",
+      "x": 402.0,
+      "y": 371.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-30",
+      "kind": "freehand",
+      "x": 466.0,
+      "y": 372.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-31",
+      "kind": "freehand",
+      "x": 483.0,
+      "y": 374.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-32",
+      "kind": "freehand",
+      "x": 383.0,
+      "y": 384.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-33",
+      "kind": "freehand",
+      "x": 401.0,
+      "y": 384.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-34",
+      "kind": "freehand",
+      "x": 466.0,
+      "y": 385.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-35",
+      "kind": "freehand",
+      "x": 484.0,
+      "y": 386.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-36",
+      "kind": "freehand",
+      "x": 388.0,
+      "y": 397.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-37",
+      "kind": "freehand",
+      "x": 406.0,
+      "y": 397.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-38",
+      "kind": "freehand",
+      "x": 462.0,
+      "y": 398.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-39",
+      "kind": "freehand",
+      "x": 480.0,
+      "y": 398.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-40",
+      "kind": "freehand",
+      "x": 397.0,
+      "y": 409.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-41",
+      "kind": "freehand",
+      "x": 415.0,
+      "y": 412.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-42",
+      "kind": "freehand",
+      "x": 433.0,
+      "y": 413.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-43",
+      "kind": "freehand",
+      "x": 451.0,
+      "y": 411.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-44",
+      "kind": "freehand",
+      "x": 469.0,
+      "y": 407.0,
+      "w": 10.0,
+      "h": 3.5,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:scales",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 7 10 0"
+    },
+    {
+      "id": "a4fc08-45",
+      "kind": "freehand",
+      "x": 526.0,
+      "y": 332.0,
+      "w": 58.0,
+      "h": 45.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:tail-rays",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 45Q25 23 58 0"
+    },
+    {
+      "id": "a4fc08-46",
+      "kind": "freehand",
+      "x": 531.0,
+      "y": 381.0,
+      "w": 45.0,
+      "h": 0.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:tail-rays",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q23 0 45 0"
+    },
+    {
+      "id": "a4fc08-47",
+      "kind": "freehand",
+      "x": 526.0,
+      "y": 385.0,
+      "w": 58.0,
+      "h": 44.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.2,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:tail-rays",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q25 22 58 44"
+    },
+    {
+      "id": "a4fc08-48",
+      "kind": "freehand",
+      "x": 402.0,
+      "y": 297.0,
+      "w": 29.0,
+      "h": 25.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.1,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:dorsal-fin",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 25Q13 9 29 0"
+    },
+    {
+      "id": "a4fc08-49",
+      "kind": "freehand",
+      "x": 417.0,
+      "y": 297.0,
+      "w": 20.0,
+      "h": 27.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.1,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:dorsal-fin",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 27Q9 11 20 0"
+    },
+    {
+      "id": "a4fc08-50",
+      "kind": "freehand",
+      "x": 432.0,
+      "y": 304.0,
+      "w": 10.0,
+      "h": 22.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.1,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:dorsal-fin",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 22Q6 10 10 0"
+    },
+    {
+      "id": "a4fc08-51",
+      "kind": "freehand",
+      "x": 426.0,
+      "y": 438.0,
+      "w": 22.0,
+      "h": 18.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.1,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:anal-fin",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q9 10 22 18"
+    },
+    {
+      "id": "a4fc08-52",
+      "kind": "freehand",
+      "x": 440.0,
+      "y": 437.0,
+      "w": 13.0,
+      "h": 19.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.1,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:anal-fin",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q7 10 13 19"
+    },
+    {
+      "id": "a4fc08-53",
+      "kind": "freehand",
+      "x": 456.0,
+      "y": 435.0,
+      "w": 3.57,
+      "h": 15.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.1,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:anal-fin",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q5 9 3 15"
+    },
+    {
+      "id": "a4fc08-54",
+      "kind": "freehand",
+      "x": 415.0,
+      "y": 375.0,
+      "w": 26.0,
+      "h": 21.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.1,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:pectoral-fin",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q14 8 26 21"
+    },
+    {
+      "id": "a4fc08-55",
+      "kind": "freehand",
+      "x": 414.0,
+      "y": 379.0,
+      "w": 19.0,
+      "h": 19.0,
+      "style": {
+        "stroke": "#246f70",
+        "fill": "transparent",
+        "stroke_width": 1.1,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:pectoral-fin",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0Q10 10 19 19"
+    },
+    {
+      "id": "a4fc08-56",
+      "kind": "freehand",
+      "x": 356.0,
+      "y": 408.0,
+      "w": 103.0,
+      "h": 19.19,
+      "style": {
+        "stroke": "#ffc17d",
+        "fill": "transparent",
+        "stroke_width": 1.4,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "fill_style": "none"
+      },
+      "group": "a4fc08:belly-highlight",
+      "author": "ai",
+      "stage": "detail",
+      "brush": "ink",
+      "hand": "clean",
+      "d": "M0 0C25 20 65 25 103 12"
+    },
+    {
+      "id": "a4fc08-57",
+      "kind": "freehand",
+      "x": 357.0,
+      "y": 399.0,
+      "w": 126.0,
+      "h": 28.0,
+      "style": {
+        "stroke": "transparent",
+        "fill": "#b95d32",
+        "stroke_width": 1.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0,
+        "opacity": 0.18
+      },
+      "group": "a4fc08:belly-highlight",
+      "author": "ai",
+      "stage": "shade",
+      "hand": "sketch",
+      "closed": true,
+      "d": "M0 0C17 15 42 22 66 24C90 23 109 15 126 4C109 20 85 27 62 28C36 27 14 18 0 0Z"
+    }
+  ]
+}

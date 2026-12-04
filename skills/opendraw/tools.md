@@ -324,6 +324,8 @@ Writes a file of the drawing. `png` and `svg` finish at once; `mp4` and `gif` ru
 | `paper` | A colour, or `none` for a transparent background. |
 | `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`. |
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
+| `chrome` | Off by default. `true` renders the whole app window with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. |
+| `ui_script` | With `chrome`: up to 300 clicks, drags and keys played on the toolbar. See `export-and-replay.md`. |
 
 Answer for `png` and `svg`: `status` `succeeded`, and `export` with `file`, `format`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.
 
@@ -367,7 +369,7 @@ Builds a whole simple diagram or hand drawing from one plan, in one call. The dr
 | Argument | Meaning |
 |---|---|
 | `plan` | `{title, elements}`. `elements` is a list of 1 to 500 items, each with `id`, `kind`, `x`, `y`, `w`, `h`, and optionally `label`, `points`, `d`, `style` (`stroke`, `fill`, `stroke_width`, `corner_radius`) and `bindings` (`start_id`, `end_id`). |
-| `video` | `{duration_seconds, show_tip}`: makes a replay video when given. `duration_seconds` is 2 to 60. |
+| `video` | `{duration_seconds, show_tip, chrome}`: makes a replay video when given. `duration_seconds` is 2 to 60. `chrome` (off by default) replays inside the whole app window, with its toolbar and panels. |
 
 Element kinds: `rect`, `ellipse`, `diamond`, `arrow`, `line`, `text`, `freehand`, `sticky`, `frame`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`. `points` are local to `x` and `y`; an arrow or line needs at least two. Arrows, labelled boxes, frames, sticky notes and UI kinds make a clean diagram; plain shapes and freehand strokes are a hand drawing. There is no fill unless `style.fill` is set.
 

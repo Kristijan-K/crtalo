@@ -1,0 +1,46 @@
+[
+ {
+  "t": 0.8,
+  "type": "mark",
+  "name": "start"
+ },
+ {
+  "t": 1.4,
+  "type": "click",
+  "key": "tool-region"
+ },
+ {
+  "t": 2.4,
+  "type": "drag",
+  "element": "a",
+  "anchor": "top-left",
+  "pad": 24,
+  "to_element": "c",
+  "to_anchor": "bottom-right",
+  "to_pad": 24,
+  "dur": 1.4
+ },
+ {
+  "t": 4.6,
+  "type": "click",
+  "key": "region-tidy"
+ },
+ {
+  "t": 6.4,
+  "type": "key",
+  "name": "z",
+  "cmd": true
+ },
+ {
+  "t": 7.8,
+  "type": "key",
+  "name": "z",
+  "cmd": true,
+  "shift": true
+ },
+ {
+  "t": 9.2,
+  "type": "mark",
+  "name": "end"
+ }
+]

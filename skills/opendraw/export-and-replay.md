@@ -21,6 +21,29 @@ PDF is not an MCP format. The app's File menu exports PDF.
 - `paper`: a colour such as `#fbf8f1`, or `none` for a transparent background (the PNG is RGBA).
 - `seconds`: the length of a replay, from 2 to 60 (default 8), for `mp4` and `gif`.
 - `show_tip`: shows the moving pen in a replay, and widens the crop to take it in.
+- `chrome`: **off by default.** `true` renders the whole app window, with its toolbar and panels around the drawing, instead of the canvas alone. It works for `png`, `mp4` and `gif`, at 1280×800, with the drawing fitted to the free part of the window (the answer's `frame` gives the zoom and view). Use it for feature demos. An `mp4` then replays the drawing inside the window.
+- `ui_script`: with `chrome`, a list of clicks, drags and key presses played on the real toolbar, so the video shows how an option is chosen. The pointer ripples where it presses and keys show as keycaps. The video is as long as the script (up to 60 seconds) and `seconds` is ignored. See [UI scripts](#ui-scripts).
+
+## UI scripts
+
+Each event has `t` (seconds from the start) and `type`:
+
+| `type` | Fields |
+|---|---|
+| `mark` | `name` |
+| `click`, `double-click`, `secondary-click`, `move` | where: `key` (a control, such as `tool-region`, `region-tidy`, `region-ai`, `tool-pen`, `ai-mode-tidy`), or `x` and `y` (window points), or `element` (the id of a drawing element) with `anchor` (`center` by default, `top-left`, `top-right`, `bottom-left`, `bottom-right`) and `pad` (0 to 200 points outward from a corner) |
+| `drag` | the same start, then `dx` and `dy`, or `to_element` with `to_anchor` and `to_pad`; `dur` seconds (default 0.4) |
+| `key` | `name` (one letter or digit, or Escape, Enter, Tab, Space, Backspace, Delete, Left, Right, Up, Down, Home, End) and the flags `shift`, `ctrl`, `alt`, `cmd` |
+| `type` | `text` (up to 200 characters), `every` (seconds per character, default 0.05) |
+
+Up to 300 events. Anything else (files, dialogs, paste) is refused, and the AI is never started in the window. Example, marking the region around `a` and `b` and tidying only that:
+
+```json
+{"id":"…","format":"mp4","chrome":true,"ui_script":[
+  {"t":1,"type":"click","key":"tool-region"},
+  {"t":2,"type":"drag","element":"a","anchor":"top-left","pad":20,"to_element":"b","to_anchor":"bottom-right","to_pad":20,"dur":1.2},
+  {"t":4,"type":"click","key":"region-tidy"}]}
+```
 
 ## Waiting for a video
 

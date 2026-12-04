@@ -2,3 +2,5 @@
 /out/
 *.rune-canvas.json
 *.rune-canvas.json.tmp
+# Demo drawings are inputs to tests and recordings: keep them.
+!/demo/**/*.rune-canvas.json

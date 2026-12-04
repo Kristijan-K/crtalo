@@ -34,6 +34,11 @@ pub(super) enum Gesture {
         current: [f32; 2],
         additive: bool,
     },
+    /// Marking a region for Tidy or AI with the Region tool.
+    Region {
+        start: [f32; 2],
+        current: [f32; 2],
+    },
     Resize {
         before: Document,
         ids: Vec<String>,
@@ -374,6 +379,13 @@ impl AppState {
             });
             return;
         }
+        if self.tool == Tool::Region {
+            self.gesture = Some(Gesture::Region {
+                start: point,
+                current: point,
+            });
+            return;
+        }
         if self.tool == Tool::Eraser {
             self.gesture = Some(Gesture::Erase {
                 before: self.store.document.clone(),
@@ -579,6 +591,7 @@ impl AppState {
                 }
             }
             Some(Gesture::Marquee { current, .. }) => *current = point,
+            Some(Gesture::Region { current, .. }) => *current = point,
             Some(Gesture::Image { current, .. }) => *current = point,
             Some(Gesture::Pin { .. }) => {}
             Some(Gesture::Resize {
@@ -781,6 +794,10 @@ impl AppState {
                 self.finish_marquee(start, current, additive);
             }
             Some(Gesture::Marquee { .. }) => {}
+            Some(Gesture::Region { start, .. }) if !drag.cancelled() => {
+                self.finish_region(start, point);
+            }
+            Some(Gesture::Region { .. }) => {}
             Some(Gesture::Image {
                 mode, image, start, ..
             }) if !drag.cancelled() => {
@@ -1096,6 +1113,19 @@ impl AppState {
         match &self.gesture {
             Some(Gesture::Stroke(pen)) if pen.highlighter => Some(Brush::Highlighter),
             Some(Gesture::Stroke(_)) => Some(self.defaults.brush),
+            _ => None,
+        }
+    }
+
+    /// The region being dragged out right now, in world units.
+    pub fn region_draft(&self) -> Option<[f32; 4]> {
+        match &self.gesture {
+            Some(Gesture::Region { start, current }) => Some([
+                start[0].min(current[0]),
+                start[1].min(current[1]),
+                start[0].max(current[0]),
+                start[1].max(current[1]),
+            ]),
             _ => None,
         }
     }

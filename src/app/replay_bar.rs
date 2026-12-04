@@ -43,6 +43,9 @@ pub struct ReplayBar {
     pub stages: Vec<StageRange>,
     /// The moment at `position`, shown on the canvas.
     pub frame: Document,
+    /// Whether the exported MP4 shows the whole app window, with its toolbar and panels, instead
+    /// of the drawing alone. Off unless the person turns it on; for demos.
+    pub with_ui: bool,
     last: Option<Instant>,
     prepared: replay::ReplayPlan,
     mine: Option<crate::ink::HandProfile>,
@@ -61,6 +64,7 @@ impl ReplayBar {
             speed,
             stages,
             frame,
+            with_ui: false,
             last: None,
             prepared,
             mine,
@@ -151,6 +155,13 @@ impl AppState {
         }
     }
 
+    /// Turns the app window on or off in the exported MP4.
+    pub fn toggle_replay_ui(&mut self) {
+        if let Some(bar) = self.replay_bar.as_mut() {
+            bar.with_ui = !bar.with_ui;
+        }
+    }
+
     pub fn set_replay_speed(&mut self, speed: Speed) {
         if let Some(bar) = self.replay_bar.as_mut() {
             bar.set_speed(speed);
@@ -180,6 +191,7 @@ impl AppState {
             return;
         };
         let document = bar.document.clone();
+        let with_ui = bar.with_ui;
         let seconds = bar.speed.target().unwrap_or(bar.duration).max(2.0);
         tx.save_file(
             FileDialogOptions {
@@ -201,7 +213,7 @@ impl AppState {
                     s.status = "Rendering replay…".into();
                     let document = document.clone();
                     std::thread::spawn(move || {
-                        let result = render_mp4(&document, seconds, &path);
+                        let result = render_mp4(&document, seconds, with_ui, &path);
                         let _ = tx.send(crate::ai::Event::Exported(result));
                         crate::ai::wake(&waker);
                     });
@@ -215,7 +227,12 @@ impl AppState {
 
 /// Renders the replay with the app itself, as the MCP renderer does: a child process writes the
 /// video and the result is moved into place.
-fn render_mp4(document: &Document, seconds: f32, out: &Path) -> Result<PathBuf, String> {
+fn render_mp4(
+    document: &Document,
+    seconds: f32,
+    with_ui: bool,
+    out: &Path,
+) -> Result<PathBuf, String> {
     let directory = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -230,9 +247,20 @@ fn render_mp4(document: &Document, seconds: f32, out: &Path) -> Result<PathBuf, 
     let id = uuid::Uuid::new_v4().simple().to_string();
     let scene = directory.join(format!("{id}.json"));
     let part = directory.join(format!("{id}.mp4"));
+    let mut staged = document.clone();
+    if with_ui {
+        // The window draws the drawing under its toolbar, so the view is fitted to what is free.
+        let frame = crate::canvas_api::render::chrome::frame(
+            document,
+            crate::canvas_api::render::chrome::WINDOW,
+        );
+        staged.viewport.zoom = frame.scale;
+        staged.viewport.pan_x = -frame.world[0] * frame.scale;
+        staged.viewport.pan_y = -frame.world[1] * frame.scale;
+    }
     std::fs::write(
         &scene,
-        serde_json::to_vec(document).map_err(|e| e.to_string())?,
+        serde_json::to_vec(&staged).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
     let frames = (seconds * 30.0).ceil() as usize;
@@ -249,8 +277,12 @@ fn render_mp4(document: &Document, seconds: f32, out: &Path) -> Result<PathBuf, 
         .args(["--fps", "30", "--frames"])
         .arg(frames.to_string())
         .args(["--size", "1280x800", "--scale", "1", "--theme", "light"]);
+    if !with_ui {
+        // The drawing alone, fitted. The window around it is an option.
+        command.args(["--canvas-only", "--fit", "--plain"]);
+    }
     let jobs = crate::canvas_api::segments::default_jobs();
-    if jobs > 1 {
+    if jobs > 1 && !with_ui {
         command.args(["--video-jobs", &jobs.to_string()]);
     }
     let status = command.status();

@@ -184,6 +184,9 @@ struct Video {
     duration_seconds: f64,
     #[serde(default)]
     show_tip: bool,
+    /// Replay inside the whole app window, with its toolbar and panels. Off unless asked for.
+    #[serde(default)]
+    chrome: bool,
 }
 fn default_duration() -> f64 {
     8.0
@@ -560,7 +563,22 @@ fn work(s: &Service, job: &mut Job, req: JobRequest) -> Result<(), String> {
     job.png_path = Some(dir.join("preview.png").to_string_lossy().into_owned());
     if let Some(video) = req.video {
         stage(s, job, "rendering video")?;
-        render(&path, &dir.join("replay.mp4"), Some(&video))?;
+        if video.chrome {
+            // The window draws the drawing under its own toolbar, so the view is fitted for it.
+            let frame = crate::canvas_api::render::chrome::frame(
+                &doc,
+                crate::canvas_api::render::chrome::WINDOW,
+            );
+            let mut window = doc.clone();
+            window.viewport.zoom = frame.scale;
+            window.viewport.pan_x = -frame.world[0] * frame.scale;
+            window.viewport.pan_y = -frame.world[1] * frame.scale;
+            let window_path = dir.join("window.rune-canvas.json");
+            persistence::create_new(&window_path, &window)?;
+            render_window(&window_path, &dir.join("replay.mp4"), &video)?;
+        } else {
+            render(&path, &dir.join("replay.mp4"), Some(&video))?;
+        }
         job.mp4 = Some(format!("/v1/jobs/{}/files/replay.mp4", job.id));
         job.mp4_path = Some(dir.join("replay.mp4").to_string_lossy().into_owned());
     }
@@ -607,9 +625,43 @@ fn render(doc: &FsPath, out: &FsPath, video: Option<&Video>) -> Result<(), Strin
     } else {
         command.args(["--snap", &out.to_string_lossy(), "--frames", "1"]);
     }
+    finish_render(command, out, video.is_some())
+}
+/// The replay inside the app window: the document already carries the fitted view.
+fn render_window(doc: &FsPath, out: &FsPath, video: &Video) -> Result<(), String> {
+    let frames = (video.duration_seconds * 30.0).ceil() as usize;
+    let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    command
+        .args([
+            "--headless-document",
+            &doc.to_string_lossy(),
+            "--theme",
+            "light",
+            "--size",
+            "1280x800",
+            "--scale",
+            "1",
+            "--replay",
+            "--replay-duration",
+            &(video.duration_seconds - 0.5).max(1.0).to_string(),
+            "--video",
+            &out.to_string_lossy(),
+            "--fps",
+            "30",
+            "--frames",
+            &frames.to_string(),
+        ])
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY");
+    if video.show_tip {
+        command.arg("--replay-tip");
+    }
+    finish_render(command, out, true)
+}
+fn finish_render(mut command: Command, out: &FsPath, video: bool) -> Result<(), String> {
     let result = ai::output_with_timeout(
         &mut command,
-        Duration::from_secs(if video.is_some() { 600 } else { 60 }),
+        Duration::from_secs(if video { 600 } else { 60 }),
     )?;
     if !result.status.success() || !out.is_file() {
         return Err(crate::canvas_api::render::render_error(
@@ -660,6 +712,7 @@ fn prompt_document(s: &Service, prompt: &str) -> Result<Document, String> {
             text: prompt.to_owned(),
             mode: ai::Mode::guess(prompt),
             assets: None,
+            region: None,
         },
         tx,
         Arc::new(Mutex::new(None)),

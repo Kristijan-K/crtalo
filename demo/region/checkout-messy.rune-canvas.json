@@ -1,0 +1,226 @@
+{
+ "version": 2,
+ "meta": {
+  "title": "Checkout flow",
+  "grid_size": 16
+ },
+ "viewport": {
+  "pan_x": 0,
+  "pan_y": 0,
+  "zoom": 1
+ },
+ "elements": [
+  {
+   "id": "browser",
+   "kind": "rect",
+   "x": 333,
+   "y": 221,
+   "w": 141,
+   "h": 61,
+   "label": "Browser",
+   "style": {
+    "stroke": "#5541bf",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   }
+  },
+  {
+   "id": "api",
+   "kind": "rect",
+   "x": 561,
+   "y": 241,
+   "w": 147,
+   "h": 59,
+   "label": "Checkout API",
+   "style": {
+    "stroke": "#5541bf",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   }
+  },
+  {
+   "id": "pay",
+   "kind": "rect",
+   "x": 789,
+   "y": 207,
+   "w": 141,
+   "h": 62,
+   "label": "Payments",
+   "style": {
+    "stroke": "#5541bf",
+    "fill": "#eeebff",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   }
+  },
+  {
+   "id": "a1",
+   "kind": "arrow",
+   "x": 474,
+   "y": 251.5,
+   "w": 87,
+   "h": 19,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     87,
+     19
+    ]
+   ],
+   "bindings": {
+    "start_id": "browser",
+    "end_id": "api"
+   }
+  },
+  {
+   "id": "a2",
+   "kind": "arrow",
+   "x": 708,
+   "y": 238,
+   "w": 81,
+   "h": 32.5,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "points": [
+    [
+     0,
+     32.5
+    ],
+    [
+     81,
+     0
+    ]
+   ],
+   "bindings": {
+    "start_id": "api",
+    "end_id": "pay"
+   }
+  },
+  {
+   "id": "db",
+   "kind": "rect",
+   "x": 343,
+   "y": 469,
+   "w": 137,
+   "h": 71,
+   "label": "Orders DB",
+   "style": {
+    "stroke": "#e67700",
+    "fill": "#fff3bf",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   }
+  },
+  {
+   "id": "queue",
+   "kind": "rect",
+   "x": 571,
+   "y": 490,
+   "w": 149,
+   "h": 55,
+   "label": "Queue",
+   "style": {
+    "stroke": "#e67700",
+    "fill": "#fff3bf",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   }
+  },
+  {
+   "id": "worker",
+   "kind": "rect",
+   "x": 781,
+   "y": 453,
+   "w": 139,
+   "h": 66,
+   "label": "Worker",
+   "style": {
+    "stroke": "#e67700",
+    "fill": "#fff3bf",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   }
+  },
+  {
+   "id": "b1",
+   "kind": "arrow",
+   "x": 480,
+   "y": 504.5,
+   "w": 91,
+   "h": 13,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "points": [
+    [
+     0,
+     0
+    ],
+    [
+     91,
+     13
+    ]
+   ],
+   "bindings": {
+    "start_id": "db",
+    "end_id": "queue"
+   }
+  },
+  {
+   "id": "b2",
+   "kind": "arrow",
+   "x": 720,
+   "y": 486,
+   "w": 61,
+   "h": 31.5,
+   "style": {
+    "stroke": "auto",
+    "fill": "transparent",
+    "stroke_width": 2,
+    "corner_radius": 12,
+    "roughness": 0
+   },
+   "points": [
+    [
+     0,
+     31.5
+    ],
+    [
+     61,
+     0
+    ]
+   ],
+   "bindings": {
+    "start_id": "queue",
+    "end_id": "worker"
+   }
+  }
+ ]
+}
