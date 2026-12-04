@@ -213,7 +213,74 @@ fn plan(document: &Document, mine: Option<&HandProfile>) -> Vec<Part> {
 
 /// A plain, already-drawn stroke: the ink has already been computed, so the renderer need only
 /// draw its points.
-fn plain(part: &Part, stroke: &ink::InkStroke) -> Option<Element> {
+fn plain(
+    part: &Part,
+    stroke: &ink::InkStroke,
+    source: &Element,
+    part_index: usize,
+) -> Vec<Element> {
+    if source.kind == "freehand"
+        && source.closed
+        && source.style.stroke == "transparent"
+        && source.style.fill_style == FillStyle::Marker
+    {
+        // A fill-tool region has no outline of its own. Its temporary replay stroke traces the
+        // region's boundary; drawing that stroke at full width would put half the marker outside.
+        // Clip the actual partially drawn ink, not just its centreline, as for the finished fill.
+        let region: Vec<Vec<Point>> = ink::fill::region(&source.points, source.d.as_deref())
+            .into_iter()
+            .map(|ring| {
+                ring.into_iter()
+                    .map(|p| {
+                        geometry::rotate(
+                            [source.x + p[0], source.y + p[1]],
+                            geometry::centre(source),
+                            source.rotation,
+                        )
+                    })
+                    .collect()
+            })
+            .collect();
+        let mut elements = Vec::new();
+        for polygon in stroke.outlines() {
+            // Each temporary piece is its own element, so do not paint overlapping seam repairs:
+            // their alpha would be composited twice and make dark stripes during replay.
+            for piece in crate::render::fill::intersection(&region, &polygon).polygons {
+                let b = piece
+                    .iter()
+                    .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| {
+                        [
+                            b[0].min(p[0]),
+                            b[1].min(p[1]),
+                            b[2].max(p[0]),
+                            b[3].max(p[1]),
+                        ]
+                    });
+                let mut e = Element::new("freehand", 0.0, 0.0);
+                e.id = format!(
+                    "opendraw-replay-{}-{part_index}-{}",
+                    part.source,
+                    elements.len()
+                );
+                [e.x, e.y, e.w, e.h] =
+                    [b[0], b[1], (b[2] - b[0]).max(0.01), (b[3] - b[1]).max(0.01)];
+                e.points = piece
+                    .into_iter()
+                    .map(|p| [p[0] - e.x, p[1] - e.y])
+                    .collect();
+                e.closed = true;
+                e.stage = source.stage;
+                e.group = source.group.clone();
+                e.style.stroke = "transparent".into();
+                e.style.stroke_width = 0.0;
+                e.style.fill = part.colour.clone();
+                e.style.fill_style = FillStyle::Solid;
+                e.style.opacity = source.style.opacity * 0.55;
+                elements.push(e);
+            }
+        }
+        return elements;
+    }
     let points: Vec<Point> = stroke
         .samples
         .iter()
@@ -221,7 +288,7 @@ fn plain(part: &Part, stroke: &ink::InkStroke) -> Option<Element> {
         .map(|s| [s.x, s.y])
         .collect();
     if points.len() < 2 {
-        return None;
+        return Vec::new();
     }
     let b = points
         .iter()
@@ -243,7 +310,7 @@ fn plain(part: &Part, stroke: &ink::InkStroke) -> Option<Element> {
     e.style.stroke = part.colour.clone();
     e.style.stroke_width = part.width;
     e.style.fill = "transparent".into();
-    Some(e)
+    vec![e]
 }
 
 /// The tool in hand, drawn as a pencil, a pen or a marker from the brush it is using.
@@ -488,14 +555,13 @@ pub fn moment_with(
         }
         for &i in own {
             if i < pose.finished {
-                if let Some(e) = plain(&parts[i], &parts[i].stroke) {
-                    out.elements.push(e);
-                }
+                out.elements
+                    .extend(plain(&parts[i], &parts[i].stroke, element, i));
             } else if let Some(Current { stroke, time, .. }) = pose.current
                 && stroke == i
-                && let Some(e) = plain(&parts[i], &parts[i].stroke.slice(time))
             {
-                out.elements.push(e);
+                out.elements
+                    .extend(plain(&parts[i], &parts[i].stroke.slice(time), element, i));
             }
         }
     }
@@ -510,6 +576,58 @@ pub fn moment_with(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_replaying_marker_fill_does_not_draw_outside_its_region() {
+        let mut doc = Document::default();
+        let mut e = Element::new("freehand", 0.0, 0.0);
+        (e.x, e.y, e.w, e.h) = (100.0, 100.0, 120.0, 120.0);
+        e.id = "filled-region".into();
+        e.points = vec![
+            [0.0, 0.0],
+            [120.0, 0.0],
+            [120.0, 120.0],
+            [0.0, 120.0],
+            [0.0, 0.0],
+        ];
+        e.closed = true;
+        e.hand = Some(Hand::Clean);
+        e.brush = Some(Brush::Marker);
+        e.style.stroke = "transparent".into();
+        e.style.stroke_width = 12.0;
+        e.style.fill = "#ef7f27".into();
+        e.style.fill_style = FillStyle::Marker;
+        doc.elements.push(e);
+        let mut partials = 0;
+        for i in 1..30 {
+            let frame = moment(&doc, i as f32 * 0.1, Some(3.0), false);
+            for e in frame
+                .elements
+                .iter()
+                .filter(|e| e.id.starts_with("opendraw-replay-"))
+            {
+                partials += 1;
+                let radius = if e.style.stroke == "transparent" {
+                    0.0
+                } else {
+                    e.style.stroke_width / 2.0
+                };
+                for p in &e.points {
+                    let q = [e.x + p[0], e.y + p[1]];
+                    assert!(
+                        q[0] - radius >= 99.95
+                            && q[0] + radius <= 220.05
+                            && q[1] - radius >= 99.95
+                            && q[1] + radius <= 220.05,
+                        "partial marker leaked at {q:?} with radius {radius}"
+                    );
+                }
+            }
+        }
+        assert!(
+            partials > 0,
+            "examined at least one intermediate marker frame"
+        );
+    }
     #[test]
     fn replay_uses_the_connectors_scaled_arrowhead() {
         let mut arrow = Element::new("arrow", 0.0, 0.0);
