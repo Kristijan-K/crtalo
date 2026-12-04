@@ -1,5 +1,5 @@
 use super::*;
-use crate::scene::{Arrowhead, Bindings, Brush, FillStyle, Route};
+use crate::scene::{Arrowhead, Bindings, Brush, FillStyle, Hand, Route};
 use rune::{Cx, Env, Runtime, TextEdit};
 
 fn theme(paper: Option<&str>, dark: bool) -> Theme {
@@ -393,4 +393,68 @@ fn washes_are_painted_before_ink_and_keep_document_order() {
             "ink-2"
         ]
     );
+}
+
+#[test]
+fn elevated_cards_and_modals_cast_the_exports_shadow_in_both_themes() {
+    let mut d = Document::default();
+    for (id, kind, rotation, opacity) in [
+        ("card", "ui_card", 0.0, 1.0),
+        ("modal", "ui_modal", 5.0, 0.6),
+        ("sketch", "ui_card", 0.0, 1.0),
+        ("flat", "rect", 0.0, 1.0),
+    ] {
+        let mut e = Element::new(kind, 100.0, 100.0);
+        e.id = id.into();
+        e.rotation = rotation;
+        e.style.opacity = opacity;
+        // A hand-drawn outline draws its box differently, and casts the same shadow.
+        e.hand = (id == "sketch").then_some(Hand::Sketch);
+        d.elements.push(e);
+    }
+    let mut rt = Canvas::new(d).runtime();
+    for dark in [false, true] {
+        rt.set_system_dark(dark);
+        rt.frame(0.016);
+        assert!(
+            rt.presented_pose("shadow-flat").is_none(),
+            "a plain rect casts no card shadow"
+        );
+        for (id, rotation) in [("card", 0.0_f32), ("modal", 5.0), ("sketch", 0.0)] {
+            let pose = rt
+                .presented_pose(&format!("shadow-{id}"))
+                .unwrap_or_else(|| panic!("{id} casts no shadow (dark: {dark})"));
+            let shadows = pose.shadows();
+            assert_eq!(shadows.len(), 1, "{id} has one card shadow");
+            let s = &shadows[0];
+            // The export's card shadow: 2 points down, a blur of 10 and 12% black, in both themes.
+            assert!(
+                s.x.abs() < 1e-3 && (s.y - 2.0).abs() < 1e-3 && (s.blur - 10.0).abs() < 1e-3,
+                "{id}: {s:?}"
+            );
+            assert!(
+                s.spread == 0.0 && !s.inset && s.color.r == 0.0 && (s.color.a - 0.12).abs() < 1e-3,
+                "{id}: {s:?}"
+            );
+            assert!(
+                (pose.rotation() - rotation.to_radians()).abs() < 1e-4,
+                "{id} turns with its box"
+            );
+            // Drawn inside the element's own layer, which fades it with the element's opacity.
+            let elements = rt.elements();
+            let find = |key: String| {
+                elements
+                    .iter()
+                    .find(|e| e.key.as_deref() == Some(key.as_str()))
+                    .unwrap()
+            };
+            let (layer, shadow) = (find(format!("element-{id}")), find(format!("shadow-{id}")));
+            assert!(
+                shadow.path.starts_with(&format!("{}/", layer.path)),
+                "{id}'s shadow is outside its layer: {} in {}",
+                shadow.path,
+                layer.path
+            );
+        }
+    }
 }
