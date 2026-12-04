@@ -124,8 +124,13 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             s.open_context_menu(world, [p.window_x, p.window_y]);
         })
         .on_paste_content(|s: &mut AppState, content, tx| s.handle_paste_content(content, tx))
-        .on_drop_files(|s: &mut AppState, files, _tx| {
-            let at = s.cursor_world();
+        .on_drop_files(|s: &mut AppState, files, tx| {
+            // Files dropped from another app never move the pointer, so the drop's own point is
+            // where they go. Only a drop without a position falls back to the last pointer.
+            let at = match tx.drop_point() {
+                Some(p) => s.screen_to_world(p.window_x, p.window_y),
+                None => s.cursor_world(),
+            };
             s.paste_files(files, at);
         });
 

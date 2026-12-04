@@ -403,6 +403,20 @@ fn content_bounds_hold_everything_painted() {
 }
 
 #[test]
+fn elevated_boxes_bound_the_shadow_they_cast() {
+    // A UI card's shadow reaches as far as a code card's, so fit and export keep all of it.
+    let bounds = |kind: &str| {
+        content_bounds(
+            &document([shape("e", kind, 100.0, 100.0, 200.0, 100.0)]),
+            |_| true,
+        )
+        .unwrap()
+    };
+    assert_eq!(bounds("ui_card"), [86.0, 86.0, 314.0, 214.0]);
+    assert_eq!(bounds("ui_modal"), bounds("code"));
+}
+
+#[test]
 fn bounds_include_connector_labels_and_turned_frame_titles() {
     let mut line = shape("line", "line", 0.0, 0.0, 0.0, 200.0);
     line.points = vec![[0.0, 0.0], [0.0, 200.0]];

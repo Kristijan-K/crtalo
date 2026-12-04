@@ -17,6 +17,11 @@ const STUB: f32 = 20.0;
 pub const TITLE_BAR: f32 = 36.0;
 pub const FRAME_TITLE: f32 = 22.0;
 
+/// The soft shadow of code cards and elevated UI boxes, in points: a downward offset, a CSS blur
+/// (twice the Gaussian's σ) and the opacity of black. The canvas and the vector exports both draw
+/// it from here, so every picture of a drawing agrees.
+pub const CARD_SHADOW: (f32, f32, f32) = (2.0, 10.0, 0.12);
+
 /// Element lookup by ID for one pass over a document.
 pub struct Index<'a> {
     elements: HashMap<&'a str, &'a Element>,
@@ -932,7 +937,8 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
                     .unwrap_or_else(|| 10.0_f32.max(width * 3.2))
         }
         "freehand" => width / 2.0 + 1.0,
-        "sticky" | "code" | "table" => 14.0,
+        // How far their shadows reach (see `CARD_SHADOW` and the sticky's).
+        "sticky" | "code" | "table" | "ui_card" | "ui_modal" => 14.0,
         "diamond" => width,
         "text" => e.style.font_size.unwrap_or(14.0),
         _ => 1.0,

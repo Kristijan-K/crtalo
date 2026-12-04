@@ -291,8 +291,25 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
     root
 }
 
-/// The parts of one element, in painting order.
+/// The parts of one element, in painting order: an elevated box's shadow comes first.
 fn element(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    strokes: &[Vec<Point>],
+    picture: Option<&Picture>,
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+) -> Vec<El> {
+    let shadow = cards::elevation(local, e).map(|shadow| turn(shadow, e));
+    shadow
+        .into_iter()
+        .chain(parts(local, e, theme, strokes, picture, version, mine))
+        .collect()
+}
+
+/// The drawing of one element, without the shadow an elevated box casts beneath it.
+fn parts(
     local: &Local,
     e: &Element,
     theme: &Theme,
