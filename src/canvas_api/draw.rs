@@ -515,6 +515,7 @@ fn stroke(id: String, line: &Line, look: &Look, draft: &Draft) -> Element {
 /// What every drawing call reports back.
 pub(super) fn receipt(draft: &Draft, ids: &[String], warnings: Vec<Value>) -> ToolResult {
     let mut per_element = serde_json::Map::new();
+    let mut groups = serde_json::Map::new();
     let mut rects = Vec::new();
     for e in draft
         .document
@@ -526,6 +527,9 @@ pub(super) fn receipt(draft: &Draft, ids: &[String], warnings: Vec<Value>) -> To
         rects.push(b);
         if per_element.len() < 60 {
             per_element.insert(e.id.clone(), json!(geometry::report(b)));
+            if let Some(group) = &e.group {
+                groups.insert(e.id.clone(), json!(draft.group_name(group)));
+            }
         }
     }
     let mut value = json!({
@@ -536,6 +540,9 @@ pub(super) fn receipt(draft: &Draft, ids: &[String], warnings: Vec<Value>) -> To
     });
     if let Some(b) = geometry::union_all(rects) {
         value["bounds"] = json!(geometry::report(b));
+    }
+    if !groups.is_empty() {
+        value["groups"] = groups.into();
     }
     if let Some(coverage) = draft.coverage() {
         value["coverage"] = json!((coverage * 100.0).round() / 100.0);
@@ -1326,6 +1333,31 @@ mod tests {
                 .get("warnings")
                 .is_none_or(|w| !w.to_string().contains("open_region"))
         );
+    }
+
+    #[test]
+    fn a_fill_without_a_group_takes_the_group_of_its_closed_region() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"head","stage":"detail","strokes":[{"id":"ear","closed":true,"points":[[300,300],[250,200],[300,100],[350,200]]}]}),
+        );
+        let value = run(
+            &mut d,
+            "fill",
+            json!({"region":["ear"],"color":"#cc3300","style":"marker"}),
+        );
+        let fill = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.style.fill_style == FillStyle::Marker && e.id != "ear")
+            .expect("a marker fill");
+        assert_eq!(fill.group, Some(d.group("head")));
+        // Every filled element reports its group next to its box.
+        let fill_id = fill.id.clone();
+        assert_eq!(value["groups"][&fill_id], json!("head"), "{value}");
     }
 
     #[test]
