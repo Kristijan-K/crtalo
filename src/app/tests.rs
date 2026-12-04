@@ -35,6 +35,8 @@ fn state() -> AppState {
         model_message: String::new(),
         settings: Settings::default(),
         ai_panel: AiPanel::default(),
+        live: None,
+        live_draft: None,
         cursor: None,
         canvas_size: [1200.0, 800.0],
         status: String::new(),
@@ -2100,4 +2102,90 @@ fn take_the_pen_and_pause_do_nothing_without_a_run() {
     assert_eq!(s.tool, Tool::Select);
     assert!(!s.ai_panel.user_paused);
     assert!(!s.ai_paused());
+}
+
+#[test]
+fn chat_drawing_is_off_by_default_and_the_switch_removes_its_listener_when_off() {
+    let mut s = state();
+    assert!(s.live.is_none());
+    let dir = test_directory("live-switch");
+    s.set_live(true, |waker| {
+        crate::canvas_api::live::LiveBridge::in_directory(dir.clone(), waker)
+    });
+    assert!(s.live.as_ref().is_some_and(|l| l.is_enabled()));
+    let files = std::fs::read_dir(&dir).unwrap().count();
+    assert_eq!(files, 1, "one registration file while on");
+
+    s.set_live(false, |_| unreachable!());
+    assert!(s.live.is_none());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
+    use crate::canvas_api::live::{LiveEvent, LiveScene};
+    use std::sync::mpsc::sync_channel;
+
+    let mut s = state();
+    let dir = test_directory("live-chat");
+    s.set_live(true, |waker| {
+        crate::canvas_api::live::LiveBridge::in_directory(dir.clone(), waker)
+    });
+
+    // The chat asks to draw: the window answers with its scene and shows the drawing as a run.
+    let (reply, answer) = sync_channel::<Result<LiveScene, String>>(1);
+    s.handle_live(LiveEvent::Open {
+        draft_id: "draft_1".into(),
+        client: "test".into(),
+        reply,
+    });
+    assert!(answer.recv().unwrap().is_ok());
+    assert!(s.live_drawing());
+    assert_eq!(s.active_session.as_deref(), Some("draft_1"));
+
+    // A second chat is refused while this one draws.
+    let (reply, answer) = sync_channel::<Result<LiveScene, String>>(1);
+    s.handle_live(LiveEvent::Open {
+        draft_id: "draft_2".into(),
+        client: "test".into(),
+        reply,
+    });
+    assert!(answer.recv().unwrap().is_err());
+
+    // A commit from a drawing that is not the current one changes nothing.
+    let (reply, answer) = sync_channel::<Result<u64, String>>(1);
+    s.handle_live(LiveEvent::Commit {
+        draft_id: "draft_2".into(),
+        patch: crate::scene::Patch {
+            base_revision: 0,
+            operation_id: "op".into(),
+            summary: "x".into(),
+            delete_ids: vec![],
+            upsert_elements: vec![Element::new("rect", 1.0, 1.0)],
+        },
+        scope: crate::ai::Scope::default(),
+        images: vec![],
+        reply,
+    });
+    assert!(answer.recv().unwrap().is_err());
+    assert!(s.store.document.elements.is_empty());
+
+    // Stop ends the chat's drawing and commits nothing.
+    s.cancel_ai();
+    assert!(!s.live_drawing());
+    assert!(s.active_session.is_none());
+    assert!(s.store.document.elements.is_empty());
+
+    // Switching off while a chat is drawing drops its view.
+    let (reply, _answer) = sync_channel::<Result<LiveScene, String>>(1);
+    s.handle_live(LiveEvent::Open {
+        draft_id: "draft_3".into(),
+        client: "test".into(),
+        reply,
+    });
+    s.set_live(false, |_| unreachable!());
+    assert!(!s.live_drawing());
+    assert!(s.active_session.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }

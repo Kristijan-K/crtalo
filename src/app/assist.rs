@@ -1,9 +1,12 @@
 //! AI runs, their events, and the connection settings.
 use super::{AppState, Modal, SPINNER_FRAME, Tool};
+use crate::ai::Scope;
 use crate::ai::{self, Client, Event};
+use crate::canvas_api::live::{LiveBridge, LiveEvent};
 use crate::persistence::Event as SaveEvent;
-use crate::scene::{Document, Element, Stage};
+use crate::scene::{Document, Element, Patch, Stage};
 use rune::{TextEdit, Tx};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 /// What the AI panel shows and remembers while it is open.
@@ -239,6 +242,150 @@ impl AppState {
         }
     }
 
+    /// Switches drawing from OpenCode chats in this window on or off. Off by default, not saved.
+    pub fn toggle_live(&mut self) {
+        let on = self.live.is_some();
+        self.set_live(!on, LiveBridge::new);
+    }
+
+    /// Turns the switch on with the given bridge, or off (dropping any chat's drawing in view).
+    pub(crate) fn set_live(&mut self, on: bool, make: impl FnOnce(ai::SharedWake) -> LiveBridge) {
+        if !on {
+            self.live = None;
+            if let Some(id) = self.live_draft.take() {
+                if self.active_session.as_deref() == Some(id.as_str()) {
+                    self.active_session = None;
+                    self.spinner_started = None;
+                }
+                self.end_run_view();
+                self.preview = None;
+            }
+            self.status = "Chats can no longer draw here".into();
+            return;
+        }
+        if self.live.is_some() {
+            return;
+        }
+        let mut bridge = make(self.waker.clone());
+        let title = self.store.document.meta.title.clone();
+        match bridge.enable(&title) {
+            Ok(()) => {
+                self.live = Some(bridge);
+                self.error = None;
+                self.status = "Chats can draw in this window".into();
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Whether a chat is drawing in this window now.
+    pub fn live_drawing(&self) -> bool {
+        self.live_draft.is_some()
+    }
+
+    /// Answers the bridge's requests and shows a chat's drawing as a run.
+    pub(crate) fn handle_live(&mut self, event: LiveEvent) {
+        match event {
+            LiveEvent::Open {
+                draft_id,
+                client: _,
+                reply,
+            } => {
+                let answer = if self.live.is_none() {
+                    Err("Drawing from chats is off in this window.".to_owned())
+                } else if self.active_session.is_some() || self.gesture.is_some() {
+                    Err(
+                        "This window is busy with another drawing; try again when it is done."
+                            .to_owned(),
+                    )
+                } else {
+                    self.live_draft = Some(draft_id.clone());
+                    self.active_session = Some(draft_id);
+                    self.ai_panel.open = true;
+                    self.ai_panel.run = RunView::default();
+                    self.spinner = 0;
+                    self.spinner_started = Some(Instant::now());
+                    self.status = "OpenCode chat is drawing".into();
+                    self.error = None;
+                    Ok(crate::canvas_api::live::LiveScene {
+                        document: self.store.document.clone(),
+                        revision: self.store.revision,
+                        selection: self.selected.clone(),
+                        pointer: self.cursor_world(),
+                        window: self.canvas_size,
+                        dark: self.dark.get(),
+                        assets: Some(self.assets.folder().to_path_buf()),
+                    })
+                };
+                let _ = reply.send(answer);
+            }
+            // Progress from a chat is shown exactly like progress from an AI run.
+            LiveEvent::Canvas(event) => {
+                let _ = self.tx.send(event);
+            }
+            LiveEvent::Commit {
+                draft_id,
+                patch,
+                scope,
+                images,
+                reply,
+            } => {
+                let answer = self.commit_live(&draft_id, &patch, &scope, &images);
+                let _ = reply.send(answer);
+            }
+            LiveEvent::Ended { draft_id, reason } => {
+                if self.live_draft.as_deref() == Some(draft_id.as_str()) {
+                    self.live_draft = None;
+                    if self.active_session.as_deref() == Some(draft_id.as_str()) {
+                        self.active_session = None;
+                    }
+                    self.spinner_started = None;
+                    self.end_run_view();
+                    self.preview = None;
+                    self.status = reason;
+                }
+            }
+        }
+    }
+
+    /// Applies a chat's whole drawing as one undo step, if that drawing is still the current one.
+    fn commit_live(
+        &mut self,
+        draft_id: &str,
+        patch: &Patch,
+        scope: &Scope,
+        images: &[PathBuf],
+    ) -> Result<u64, String> {
+        if self.live.is_none() || self.live_draft.as_deref() != Some(draft_id) {
+            return Err("This drawing is no longer current.".to_owned());
+        }
+        if self.gesture.is_some() {
+            return Err("The canvas is being edited; try again in a moment.".to_owned());
+        }
+        ai::install_assets(images, &self.assets)?;
+        let changed = scope.commit(&mut self.store, patch)?;
+        if changed {
+            self.selected.clear();
+            self.queue_save();
+        }
+        self.live_draft = None;
+        if self.active_session.as_deref() == Some(draft_id) {
+            self.active_session = None;
+        }
+        self.spinner_started = None;
+        self.end_run_view();
+        self.preview = None;
+        self.status = if changed {
+            "Chat drawing added".into()
+        } else {
+            "No changes".into()
+        };
+        if let Some(live) = &self.live {
+            live.end("The chat's drawing was added");
+        }
+        Ok(self.store.revision)
+    }
+
     /// Whether a canvas gesture is in progress.
     pub fn drawing_now(&self) -> bool {
         self.gesture.is_some()
@@ -248,7 +395,12 @@ impl AppState {
         if let Some(id) = self.active_session.take() {
             self.spinner_started = None;
             self.end_run_view();
-            if let Some(client) = &self.client {
+            if self.live_draft.as_deref() == Some(id.as_str()) {
+                self.live_draft = None;
+                if let Some(live) = &self.live {
+                    live.end("Stopped in this window");
+                }
+            } else if let Some(client) = &self.client {
                 client.cancel(&id);
             }
             self.preview = None;
@@ -344,6 +496,14 @@ impl AppState {
 
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
+        let live_events: Vec<LiveEvent> = match &self.live {
+            Some(live) => std::iter::from_fn(|| live.next_event()).collect(),
+            None => Vec::new(),
+        };
+        for event in live_events {
+            changed = true;
+            self.handle_live(event);
+        }
         while let Ok(event) = self.rx.try_recv() {
             changed = true;
             match event {
@@ -424,8 +584,10 @@ impl AppState {
                         self.error = Some(format!("AI image was not applied: {e}"));
                     }
                 }
+                // A chat's drawing is committed through LiveEvent::Commit, not here.
                 Event::Finished { session_id, patch }
-                    if self.active_session.as_deref() == Some(&session_id) =>
+                    if self.active_session.as_deref() == Some(&session_id)
+                        && self.live_draft.as_deref() != Some(session_id.as_str()) =>
                 {
                     self.active_session = None;
                     self.spinner_started = None;

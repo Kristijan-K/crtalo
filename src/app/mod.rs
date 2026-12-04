@@ -110,6 +110,10 @@ pub struct AppState {
     pub model_message: String,
     pub settings: Settings,
     pub ai_panel: AiPanel,
+    /// The window's switch for chats drawing here, when on.
+    pub live: Option<crate::canvas_api::live::LiveBridge>,
+    /// The chat drawing in this window now, if any; its session is also `active_session`.
+    pub live_draft: Option<String>,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -236,6 +240,8 @@ impl AppState {
             model_message: String::new(),
             settings,
             ai_panel: AiPanel::default(),
+            live: None,
+            live_draft: None,
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status: status.into(),

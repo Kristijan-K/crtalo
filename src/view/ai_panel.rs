@@ -72,7 +72,13 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         .fill(p.wash);
 
     let active = s.active_session.is_some();
-    let actions = if active {
+    let actions = if active && s.live_drawing() {
+        row().gap(8.0).child(
+            button(p, "Stop", false)
+                .key("ai-stop")
+                .on_press(|s: &mut AppState| s.cancel_ai()),
+        )
+    } else if active {
         let pause_label = if s.ai_paused() { "Resume" } else { "Pause" };
         let mut controls = col().gap(8.0).w_full().child(
             row()
@@ -242,9 +248,16 @@ fn run_section(s: &AppState, p: &Palette) -> Option<El> {
         let secs = d.as_secs();
         format!("{}:{:02}", secs / 60, secs % 60)
     });
+    let label = if s.live_drawing() {
+        "OPENCODE CHAT"
+    } else if active {
+        "WORKING"
+    } else {
+        "LAST RUN"
+    };
     let heading = row()
         .gap(8.0)
-        .child(small(p, if active { "WORKING" } else { "LAST RUN" }))
+        .child(small(p, label))
         .child(small(p, elapsed));
     let mut list = col().key("ai-stages").gap(3.0).w_full();
     for stage_row in stage_rows(&s.ai_panel.run, active) {

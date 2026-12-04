@@ -14,7 +14,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let width = 560.0_f32.min(w - 32.0);
     let left = (w - width) / 2.0;
     let height = if s.modal == Modal::Settings {
-        440.0
+        480.0
     } else {
         300.0
     };
@@ -70,6 +70,20 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             Modal::Settings => body
                 .child(small(p, "SETTINGS"))
                 .child(title(p, "OpenCode connection"))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(small(p, "Let OpenCode chats draw in this window"))
+                        .child(
+                            button(
+                                p,
+                                if s.live.is_some() { "On" } else { "Off" },
+                                s.live.is_some(),
+                            )
+                            .key("live-switch")
+                            .on_press(|s: &mut AppState| s.toggle_live()),
+                        ),
+                )
                 .child(small(
                     p,
                     "Model · blank = server default · provider/model#variant",
