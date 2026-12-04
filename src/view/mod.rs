@@ -3,6 +3,7 @@ mod ai_panel;
 mod canvas;
 mod chrome;
 mod history;
+mod image_tools;
 mod inline_text;
 mod layers;
 mod modal;
@@ -135,6 +136,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if let Some(chooser) = paste_chooser::paste_chooser(s, w, h, &p) {
         root = root.child(chooser);
     }
+
     if s.canvas_only && s.headless.grid_overlay {
         root = root.child(overlay::grid(&viewport, [w, h]));
     }
@@ -152,6 +154,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = ai_panel::panel_view(root, s, w, h, &p);
     root = recovery::banner(root, s, w, &p);
     root = chrome::status(root, s, &p);
+    // Above the chrome, so the picture's tools are never hidden behind the title or toolbar.
+    if s.modal == Modal::None
+        && let Some(tools) = image_tools::bar(s, w, &p)
+    {
+        root = root.child(tools);
+    }
     if s.popover.is_some() {
         root = root.child(
             el().key("popover-scrim")

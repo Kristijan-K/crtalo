@@ -449,6 +449,21 @@ pub fn image(local: &Local, e: &Element, theme: &Theme, picture: Option<&Picture
                         .fill(Color::BLACK),
                 );
             }
+            // The spotlight leaves its area lit and dims the rest of the picture.
+            if let Some([sx, sy, sw, sh]) = data.spotlight {
+                let (l, t) = ((sx - cx) * fw, (sy - cy) * fh);
+                let (r, b) = (l + sw * fw, t + sh * fh);
+                let dim = Color::BLACK.alpha(0.55);
+                let parts = [
+                    (0.0, 0.0, w, t.max(0.0)),
+                    (0.0, b, w, (h - b).max(0.0)),
+                    (0.0, t, l.max(0.0), (b - t).max(0.0)),
+                    (r, t, (w - r).max(0.0), (b - t).max(0.0)),
+                ];
+                for (x, y, pw, ph) in parts {
+                    window = window.child(el().absolute(x, y).size(pw, ph).fill(dim));
+                }
+            }
             out = out.child(window);
         }
         None => out = out.child(placeholder(e, theme, picture, z)),

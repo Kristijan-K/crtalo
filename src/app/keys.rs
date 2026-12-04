@@ -18,6 +18,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.paste_choice.take().is_some() {
             return true;
         }
+        if s.clear_image_tool() {
+            return true;
+        }
         match s.modal {
             Modal::Text => s.finish_text(true),
             Modal::Replay => s.close_replay(),
@@ -114,6 +117,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.open_file(tx);
             true
         }
+        Key::Enter if s.crop_draft().is_some() => {
+            s.apply_crop_draft();
+            true
+        }
         Key::Enter if ev.mods.cmd || ev.mods.ctrl => {
             s.show_prompt(true);
             true
@@ -122,13 +129,23 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::Delete, tx);
             true
         }
-        Key::Text(c) if c.eq_ignore_ascii_case("c") && ev.mods.shift && !ev.mods.alt => {
+        Key::Text(c)
+            if c.eq_ignore_ascii_case("c")
+                && ev.mods.shift
+                && !ev.mods.alt
+                && !ev.mods.cmd
+                && !ev.mods.ctrl =>
+        {
             s.show_prompt(true);
             true
         }
         // Copy, cut, paste and duplicate. Plain Ctrl+V never reaches here in the real
         // windowed app (Rune reads the clipboard itself and calls the root paste hook), but
         // headless scripts and tests have no such interception, so it is handled the same way.
+        Key::Command('c') if ev.mods.shift && (ev.mods.cmd || ev.mods.ctrl) => {
+            super::annotate::copy_as_png(s, tx);
+            true
+        }
         Key::Command('c') if ev.mods.alt => {
             s.run(Command::CopyStyle, tx);
             true

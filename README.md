@@ -63,6 +63,20 @@ Rune's native Wayland backend does not yet receive tablet-pen events. If a drawi
 
 This mode treats the stylus as a pointer: pressure, tilt, and eraser support are not yet available. Fractional scaling and other XWayland behavior may differ from native Wayland.
 
+## Mark up a screenshot
+
+`opendraw annotate FILE.png` opens a new untitled drawing with the picture at 100% (fitted when it is larger than the window), selected, with the image toolbar above it. `opendraw annotate -` reads the PNG (or JPEG or WebP) from stdin, up to 32 MB.
+
+With the picture selected, the toolbar offers: **Crop** (drag a rectangle, then Enter applies it, Escape cancels), **Redact** (each drag adds a solid block that export destroys), **Trace** (35% opacity and locked, so you can draw over it; again restores it), **Steps** (click to drop numbered markers that continue from the highest existing number), **Callout** (drag from the point to where the note goes; the note is typed into a box), **Spotlight** (dims everything outside a dragged rectangle), **Lock**, **Reset** (removes the crop, redactions and spotlight) and **Renumber** (numbers the steps 1, 2, 3... in drawing order). Marks drawn over a picture belong to it: they move, scale and delete with it.
+
+**Ctrl+Shift+C** copies the selection (or the whole drawing when nothing is selected) to the clipboard as a PNG.
+
+On Omarchy, bind a screenshot region straight into the editor:
+
+```bash
+grim -g "$(slurp)" - | opendraw annotate -
+```
+
 ## AI and privacy
 
 OpenDraw connects to the existing shared OpenCode V2 service through the `opencode` CLI; it does not start a dedicated OpenCode daemon or need model-provider credentials. Leave the server blank for the local service. The gear button discovers enabled tool-capable chat models; choose **Default** to use the server default, select a discovered model, or enter `provider/model#variant`. Existing explicit model settings are preserved. Use Refresh after changing the server. OpenDraw does not substitute a different model: if the server default lacks tools, select a tool-capable model in Settings. Text-only tool models are supported; vision models additionally receive the frozen canvas PNG. A configured server must be able to reach the private per-window MCP listener and the preview file on the same host. Port `7331` is used by that listener; change `mcp_port` in `~/.config/opendraw/settings.json` and restart the app if occupied.

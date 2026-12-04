@@ -500,6 +500,76 @@ fn export_worker(
     result
 }
 
+/// The drawing, or only the elements in `only`, as PNG bytes. Drawn by this program in snapshot
+/// mode, the same way File > Export > PNG draws it.
+pub(super) fn render_png(
+    document: &Document,
+    assets: &Path,
+    dark: bool,
+    only: Option<&std::collections::HashSet<String>>,
+) -> Result<Vec<u8>, String> {
+    let keep = |e: &crate::scene::Element| only.is_none_or(|ids| ids.contains(&e.id));
+    let b = geometry::content_bounds(document, keep).ok_or("There is nothing to copy yet.")?;
+    let [x, y] = [b[0] - EXPORT_PADDING, b[1] - EXPORT_PADDING].map(f32::floor);
+    let w = (b[2] + EXPORT_PADDING - x).ceil().max(64.0);
+    let h = (b[3] + EXPORT_PADDING - y).ceil().max(64.0);
+    let shrink = (MAX_EXPORT_SIDE / w.max(h)).min(1.0);
+    let size = [(w * shrink).round().max(1.0), (h * shrink).round().max(1.0)];
+    let scale = (MAX_EXPORT_SIDE / size[0].max(size[1])).clamp(1.0, 2.0);
+    let temp_dir = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("opendraw-export");
+    std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
+    let scene = temp_dir.join(format!("{}.json", uuid::Uuid::new_v4().simple()));
+    let png = temp_dir.join(format!("{}.png", uuid::Uuid::new_v4().simple()));
+    let result = (|| -> Result<Vec<u8>, String> {
+        std::fs::write(
+            &scene,
+            serde_json::to_vec(document).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+        let mut command =
+            std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        command
+            .args([
+                "--headless-document",
+                &scene.to_string_lossy(),
+                "--canvas-only",
+                "--plain",
+                "--view",
+                &[x, y, w, h].map(|n| n.to_string()).join(","),
+                "--size",
+                &format!("{}x{}", size[0], size[1]),
+                "--theme",
+                if dark { "dark" } else { "light" },
+            ])
+            .arg("--assets")
+            .arg(assets);
+        if let Some(ids) = only {
+            let mut ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+            ids.sort_unstable();
+            command.args(["--only", &ids.join(",")]);
+        }
+        command
+            .args(["--snap", &png.to_string_lossy(), "--frames", "1", "--scale"])
+            .arg(scale.to_string());
+        let output = command
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() || !png.is_file() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            return Err(format!("Could not draw the picture: {}", error.trim()));
+        }
+        std::fs::read(&png).map_err(|e| e.to_string())
+    })();
+    let _ = std::fs::remove_file(scene);
+    let _ = std::fs::remove_file(png);
+    result
+}
+
 pub fn close(s: &mut AppState, _: &mut Tx) {
     s.cancel_gesture();
     if s.modal == Modal::Text {

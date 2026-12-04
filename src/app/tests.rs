@@ -30,6 +30,7 @@ pub(crate) fn state() -> AppState {
         paste_intent: PasteIntent::default(),
         copied: Vec::new(),
         paste_choice: None,
+        image_tool: annotate::ImageTool::default(),
         settings_model: TextEdit::new(""),
         settings_server: TextEdit::new(""),
         models: Vec::new(),
