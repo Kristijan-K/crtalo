@@ -127,9 +127,11 @@ fn open_folder(folder: &Path) -> Result<fs::File, String> {
     if !is_real_directory(folder) {
         return Err("The image folder is not a plain folder".into());
     }
-    let file = options
-        .open(folder)
-        .map_err(|e| format!("Cannot open the image folder: {e}"))?;
+    let file = options.open(folder).map_err(|e| match e.kind() {
+        // A drawing copied without its .assets folder: say what is wrong, not the OS error.
+        std::io::ErrorKind::NotFound => "The image file is missing".to_owned(),
+        _ => "The image folder cannot be read".to_owned(),
+    })?;
     if !file.metadata().map_err(|e| e.to_string())?.is_dir() {
         return Err("The image folder is not a plain folder".into());
     }
