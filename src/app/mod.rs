@@ -1,5 +1,7 @@
 //! The editor's state. Behaviour lives in the sibling modules.
+pub mod annotate;
 mod assist;
+mod changes;
 mod clipboard;
 mod command;
 mod document;
@@ -7,9 +9,12 @@ mod edit;
 mod gesture;
 pub mod hand;
 pub mod headless;
+pub mod history;
 mod keys;
 pub mod palette;
 pub mod paste;
+mod present;
+mod recovery;
 mod replay_bar;
 mod selection;
 pub mod style;
@@ -121,6 +126,8 @@ pub struct AppState {
     copied: Vec<Element>,
     /// The alternatives offered for the last foreign paste.
     pub paste_choice: Option<paste::PasteChoice>,
+    /// The image tool: what a drag over the selected picture does, and a crop waiting for Enter.
+    pub image_tool: annotate::ImageTool,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     pub models: Vec<ai::Model>,
@@ -149,6 +156,14 @@ pub struct AppState {
     pub live_draft: Option<String>,
     /// The replay being shown, while Modal::Replay is open.
     pub replay_bar: Option<ReplayBar>,
+    /// The presentation running, if any: its slide and camera. See present.rs.
+    pub slideshow: Option<present::Presenting>,
+    /// Named versions of this drawing: the History panel and a preview. See history.rs.
+    pub versions: history::VersionState,
+    /// What the last AI run changed, until the next edit. See changes.rs.
+    pub changes: changes::ChangeSet,
+    /// Recovery copies of an untitled drawing, and the banner offering one. See recovery.rs.
+    pub recovery: recovery::RecoveryState,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -248,7 +263,7 @@ impl AppState {
             None => (None, None),
         };
         let (tx, rx) = mpsc::channel();
-        Self {
+        let mut state = Self {
             store: Store::new(document).expect("loaded documents have already been validated"),
             selected: Vec::new(),
             tool: Tool::Select,
@@ -278,6 +293,7 @@ impl AppState {
             stamp_target: None,
             hand_path: None,
             calibration: hand::Calibration::default(),
+            image_tool: annotate::ImageTool::default(),
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
             models: Vec::new(),
@@ -289,6 +305,10 @@ impl AppState {
             live: None,
             live_draft: None,
             replay_bar: None,
+            slideshow: None,
+            versions: Default::default(),
+            changes: Default::default(),
+            recovery: Default::default(),
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status: status.into(),
@@ -314,7 +334,9 @@ impl AppState {
             persistence,
             tx,
             rx,
-        }
+        };
+        annotate::start(&mut state);
+        state
     }
 
     pub fn screen_to_world(&self, x: f32, y: f32) -> [f32; 2] {
@@ -336,6 +358,9 @@ impl AppState {
 
     /// The viewport to draw with: the window's, or what headless flags ask for.
     pub fn drawn_viewport(&self, size: [f32; 2]) -> Viewport {
+        if let Some(viewport) = self.presented_viewport(size, Instant::now()) {
+            return viewport;
+        }
         if !self.canvas_only {
             return self.store.document.viewport.clone();
         }
@@ -351,6 +376,9 @@ impl AppState {
     pub fn drawn_document(&self) -> &Document {
         if let Some(bar) = &self.replay_bar {
             return &bar.frame;
+        }
+        if let Some((_, document)) = &self.versions.preview {
+            return document;
         }
         self.preview.as_ref().unwrap_or(&self.store.document)
     }
@@ -371,14 +399,22 @@ impl AppState {
     }
 
     pub fn commit(&mut self, document: Document) {
+        // A version being previewed is read-only until the preview is closed.
+        if self.versions.preview.is_some() {
+            self.status = "Close the version preview to edit".into();
+            return;
+        }
         // A change to elements the run was drawing against ends the run once it is applied.
         let ends_run = self.active_session.is_some()
             && assist::touches_existing(&self.store.document, &document);
         // Any edit ends the chooser; choosing again re-opens it after its own commit.
         self.paste_choice = None;
+        // A crop waiting for Enter refers to the picture as it was.
+        self.image_tool.draft = None;
         match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;
+                self.changes = changes::ChangeSet::default();
                 self.queue_save();
             }
             Ok(false) => {}
@@ -397,10 +433,14 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         s.store.document = crate::replay::moment(document, seconds, *target, *tip);
         return true;
     }
-    s.poll(tx) || expired
+    let now = Instant::now();
+    let presenting = s.presentation_busy(now);
+    s.tick_recovery(now);
+    s.poll(tx) || expired || presenting
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());
+    s.find_recovery_offer();
     if let Ok(mut slot) = s.waker.lock() {
         *slot = Some(waker);
     }

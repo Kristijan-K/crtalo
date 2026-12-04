@@ -183,16 +183,16 @@ fn spans_all(row: &[String], layout: &geometry::TableLayout) -> bool {
     row.len() == 1 && layout.columns.len() > 2
 }
 
-struct CodeTheme {
-    card: Color,
-    border: Color,
-    text: Color,
-    faint: Color,
-    band: Color,
-    syntax: SyntaxTheme,
+pub(crate) struct CodeTheme {
+    pub(crate) card: Color,
+    pub(crate) border: Color,
+    pub(crate) text: Color,
+    pub(crate) faint: Color,
+    pub(crate) band: Color,
+    pub(crate) syntax: SyntaxTheme,
 }
 
-fn code_theme(dark: bool) -> CodeTheme {
+pub(crate) fn code_theme(dark: bool) -> CodeTheme {
     let c = |hex: &str| rune::color::hex(hex).expect("a constant colour");
     if dark {
         CodeTheme {
@@ -448,6 +448,21 @@ pub fn image(local: &Local, e: &Element, theme: &Theme, picture: Option<&Picture
                         .size(rw * fw, rh * fh)
                         .fill(Color::BLACK),
                 );
+            }
+            // The spotlight leaves its area lit and dims the rest of the picture.
+            if let Some([sx, sy, sw, sh]) = data.spotlight {
+                let (l, t) = ((sx - cx) * fw, (sy - cy) * fh);
+                let (r, b) = (l + sw * fw, t + sh * fh);
+                let dim = Color::BLACK.alpha(0.55);
+                let parts = [
+                    (0.0, 0.0, w, t.max(0.0)),
+                    (0.0, b, w, (h - b).max(0.0)),
+                    (0.0, t, l.max(0.0), (b - t).max(0.0)),
+                    (r, t, (w - r).max(0.0), (b - t).max(0.0)),
+                ];
+                for (x, y, pw, ph) in parts {
+                    window = window.child(el().absolute(x, y).size(pw, ph).fill(dim));
+                }
             }
             out = out.child(window);
         }

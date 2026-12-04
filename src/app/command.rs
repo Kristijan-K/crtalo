@@ -366,7 +366,7 @@ impl AppState {
     /// A right-click: selects the element under it (if any, and not already part of the
     /// selection) before showing the context menu at `window_point`.
     pub fn open_context_menu(&mut self, world: [f32; 2], window_point: [f32; 2]) {
-        if self.modal != Modal::None || self.gesture_active() {
+        if self.modal != Modal::None || self.gesture_active() || self.presenting() {
             return;
         }
         match self.store.document.hit(world[0], world[1]) {

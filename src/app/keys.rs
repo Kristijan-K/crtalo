@@ -18,12 +18,17 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.paste_choice.take().is_some() {
             return true;
         }
+        if s.clear_image_tool() {
+            return true;
+        }
         match s.modal {
             Modal::Text => s.finish_text(true),
             Modal::Replay => s.close_replay(),
             Modal::Calibrate => s.close_calibration(),
             Modal::StampName => s.close_stamp_name(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
+            Modal::None if s.versions.preview.is_some() => s.end_preview(),
+            Modal::None if s.presenting() => s.stop_presenting(),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.active_session.is_some() => s.cancel_ai(),
             Modal::None => s.run(Command::Deselect, tx),
@@ -69,6 +74,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.modal != Modal::None {
         return false;
     }
+    // While presenting, keys turn slides; only the laser key still reaches the editor.
+    if s.presenting() && !matches!(&ev.key, Key::Text(c) if c == "q") {
+        return s.present_key(ev);
+    }
     // Typing in the AI prompt belongs to its text field, not to the canvas shortcuts.
     if s.ai_panel.open && (s.prompt.focused || s.ai_panel.follow_up.focused) {
         return false;
@@ -88,6 +97,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('k') => {
             s.show_prompt(false);
+            true
+        }
+        Key::Command('s') if ev.mods.alt => {
+            s.save_version_now();
             true
         }
         Key::Command('s') if ev.mods.shift => {
@@ -110,6 +123,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.open_file(tx);
             true
         }
+        Key::Enter if s.crop_draft().is_some() => {
+            s.apply_crop_draft();
+            true
+        }
         Key::Enter if ev.mods.cmd || ev.mods.ctrl => {
             s.show_prompt(true);
             true
@@ -118,13 +135,23 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::Delete, tx);
             true
         }
-        Key::Text(c) if c.eq_ignore_ascii_case("c") && ev.mods.shift && !ev.mods.alt => {
+        Key::Text(c)
+            if c.eq_ignore_ascii_case("c")
+                && ev.mods.shift
+                && !ev.mods.alt
+                && !ev.mods.cmd
+                && !ev.mods.ctrl =>
+        {
             s.show_prompt(true);
             true
         }
         // Copy, cut, paste and duplicate. Plain Ctrl+V never reaches here in the real
         // windowed app (Rune reads the clipboard itself and calls the root paste hook), but
         // headless scripts and tests have no such interception, so it is handled the same way.
+        Key::Command('c') if ev.mods.shift && (ev.mods.cmd || ev.mods.ctrl) => {
+            super::annotate::copy_as_png(s, tx);
+            true
+        }
         Key::Command('c') if ev.mods.alt => {
             s.run(Command::CopyStyle, tx);
             true
@@ -293,6 +320,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Text(c) if c == "?" => {
             s.modal = Modal::Help;
+            true
+        }
+        Key::Function(5) => {
+            s.start_presenting();
             true
         }
         _ => false,

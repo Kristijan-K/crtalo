@@ -37,6 +37,7 @@ pub(crate) fn state() -> AppState {
         stamp_target: None,
         hand_path: None,
         calibration: super::hand::Calibration::default(),
+        image_tool: annotate::ImageTool::default(),
         settings_model: TextEdit::new(""),
         settings_server: TextEdit::new(""),
         models: Vec::new(),
@@ -48,6 +49,10 @@ pub(crate) fn state() -> AppState {
         live: None,
         live_draft: None,
         replay_bar: None,
+        slideshow: None,
+        versions: Default::default(),
+        changes: Default::default(),
+        recovery: Default::default(),
         cursor: None,
         canvas_size: [1200.0, 800.0],
         status: String::new(),
@@ -2114,7 +2119,7 @@ fn unsupported_mermaid_becomes_a_mermaid_code_card_with_code_and_text_readings()
     assert_eq!(code.title.as_deref(), Some("Mermaid pie"));
     let choice = rt.state.live_paste_choice().unwrap();
     let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
-    assert_eq!(rows, ["Code", "Text"]);
+    assert_eq!(rows, ["Picture", "Code", "Text"]);
     assert_eq!(
         crate::app::paste::PasteChoice::row_of(choice.chosen),
         "Code"
@@ -2608,4 +2613,49 @@ fn a_saved_stamp_is_placed_at_the_pointer_with_fresh_ids() {
     s.delete_stamp(&s.stamps[0].slug.clone());
     assert!(s.stamps.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_mermaid_diagram_that_cannot_be_shapes_offers_a_picture_row() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 400.0);
+    rt.frame(0.0);
+    rt.paste("pie showData\n  title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85");
+    rt.frame(0.02);
+    let choice = rt.state.paste_choice.clone().expect("the chooser opens");
+    assert_eq!(choice.chosen, crate::import::Format::Code);
+    let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
+    assert_eq!(rows, ["Picture", "Code", "Text"]);
+    assert_eq!(
+        crate::app::paste::PasteChoice::row_of(crate::import::Format::Picture),
+        "Picture"
+    );
+}
+
+#[test]
+fn a_flowchart_offers_shapes_not_a_picture() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 400.0);
+    rt.frame(0.0);
+    rt.paste("flowchart LR\n  A[Start] --> B[End]");
+    rt.frame(0.02);
+    let choice = rt.state.paste_choice.clone().expect("the chooser opens");
+    let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
+    assert_eq!(rows, ["Shapes", "Code", "Text"]);
+}
+
+#[test]
+fn a_picture_that_cannot_be_drawn_leaves_the_paste_as_it_was() {
+    // The drawing runs this program in its picture mode; under the test harness that fails, and
+    // the paste must stay a code card with its error shown, not half replaced.
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 400.0);
+    rt.frame(0.0);
+    rt.paste("pie showData\n  \"Dogs\" : 386\n  \"Cats\" : 85");
+    rt.frame(0.02);
+    let before = rt.state.store.document.elements.clone();
+    rt.state.choose_paste(crate::import::Format::Picture);
+    rt.frame(0.04);
+    assert_eq!(rt.state.store.document.elements, before);
+    assert!(rt.state.error.is_some());
 }

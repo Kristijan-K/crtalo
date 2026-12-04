@@ -29,6 +29,21 @@ fn main() {
         return;
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if export::mermaid::requested(&args) {
+        export::mermaid::run_picture();
+        return;
+    }
+    if args.first().map(String::as_str) == Some("annotate") {
+        match app::annotate::read_input(args.get(1).map(String::as_str)) {
+            Ok(bytes) => {
+                let _ = app::annotate::PENDING.set(bytes);
+            }
+            Err(e) => {
+                eprintln!("OpenDraw: {e}");
+                std::process::exit(2);
+            }
+        }
+    }
     if let Some(result) = export::files::run(&args) {
         if let Err(e) = result {
             eprintln!("OpenDraw export: {e}");

@@ -42,7 +42,8 @@ fn nodes(svg: &str) -> Vec<Node<'_>> {
     let mut rest = svg;
     while let Some(start) = rest.find('<') {
         let before = &rest[..start];
-        if !before.trim().is_empty() {
+        // Spaces between words are text too: a line of code is many pieces.
+        if !before.is_empty() {
             out.push(Node::Text(unescape(before)));
         }
         let Some(end) = rest[start..].find('>') else {
@@ -96,6 +97,9 @@ fn rgb(text: &str) -> Option<(f32, f32, f32)> {
     Some((part(0)?, part(2)?, part(4)?))
 }
 
+/// One run of a text: its words and its own colour, if it has one.
+type Piece = (String, Option<(f32, f32, f32)>);
+
 #[derive(Clone, Copy, PartialEq)]
 enum Family {
     Sans,
@@ -106,7 +110,8 @@ enum Family {
 impl Family {
     fn of(text: Option<&str>) -> Self {
         match text {
-            Some("monospace") => Self::Mono,
+            // A list of families ends in the generic one: "JetBrains Mono, monospace".
+            Some(t) if t.contains("monospace") => Self::Mono,
             Some("serif") => Self::Serif,
             _ => Self::Sans,
         }
@@ -417,15 +422,30 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                 }
             }
             Node::Open("text", list) => {
-                let text = match nodes.get(i + 1) {
-                    Some(Node::Text(t)) => t.clone(),
-                    _ => String::new(),
-                };
+                // The text's pieces: its own text, and the text of each tspan, in order.
+                let mut pieces: Vec<Piece> = Vec::new();
+                let mut j = i + 1;
+                while j < nodes.len() {
+                    match &nodes[j] {
+                        Node::Close("text") => break,
+                        Node::Text(t) => pieces.push((t.clone(), None)),
+                        Node::Open("tspan", inner) => {
+                            let colour = get(inner, "fill").and_then(rgb);
+                            if let Some(Node::Text(t)) = nodes.get(j + 1) {
+                                pieces.push((t.clone(), colour));
+                                j += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                    j += 1;
+                }
                 let size = number(list, "font-size").unwrap_or(13.0);
                 let family = Family::of(get(list, "font-family"));
                 let colour = get(list, "fill").and_then(rgb).unwrap_or((0.0, 0.0, 0.0));
                 let x = number(list, "x").unwrap_or(0.0);
                 let y = number(list, "y").unwrap_or(0.0);
+                let text: String = pieces.iter().map(|(t, _)| t.as_str()).collect();
                 let width = measure(family, &text, size);
                 let left = match get(list, "text-anchor") {
                     Some("middle") => x - width / 2.0,
@@ -441,15 +461,21 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                         m[0], m[1], m[2], m[3], m[4], m[5]
                     );
                 }
-                page.paint(colour, alpha, "rg");
-                let _ = writeln!(
-                    page.content,
-                    "BT /{} {size} Tf 1 0 0 -1 {left:.3} {:.3} Tm {} Tj ET\nQ",
-                    family.font(),
-                    y + size * 0.35,
-                    pdf_string(&text)
-                );
-                i += 1; // The text node itself.
+                let mut at = left;
+                for (piece, own) in &pieces {
+                    let (r, g, b) = own.unwrap_or(colour);
+                    page.paint((r, g, b), alpha, "rg");
+                    let _ = writeln!(
+                        page.content,
+                        "BT /{} {size} Tf 1 0 0 -1 {at:.3} {:.3} Tm {} Tj ET",
+                        family.font(),
+                        y + size * 0.35,
+                        pdf_string(piece)
+                    );
+                    at += measure(family, piece, size);
+                }
+                page.content.push_str("Q\n");
+                i = j;
             }
             _ => {}
         }

@@ -5,6 +5,7 @@ pub mod overlay;
 
 mod cards;
 mod shapes;
+pub(crate) use cards::{CodeTheme, code_theme};
 pub(crate) mod text;
 
 use crate::assets::{Assets, Picture};
@@ -108,7 +109,7 @@ impl Theme {
     }
 
     /// Readable ink on a colour.
-    fn on(&self, fill: Color) -> Color {
+    pub(crate) fn on(&self, fill: Color) -> Color {
         if fill.a < 0.1 {
             return self.ink;
         }
@@ -456,7 +457,13 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     }
     if let Some(image) = image {
         (&image.asset, &image.alt).hash(state);
-        for v in image.crop.iter().chain(&image.redact).flatten() {
+        for v in image
+            .crop
+            .iter()
+            .chain(&image.redact)
+            .chain(image.spotlight.iter())
+            .flatten()
+        {
             v.to_bits().hash(state);
         }
     }
