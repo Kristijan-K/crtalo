@@ -9,7 +9,6 @@ use uuid::Uuid;
 
 const MAX_CLIPBOARD_ELEMENTS: usize = 2_000;
 const MAX_CLIPBOARD_BYTES: usize = 8 * 1024 * 1024;
-const MAX_PASTED_TEXT: usize = 20_000;
 const MAGIC: &str = "opendraw-clipboard";
 
 /// Which of Ctrl+V, Ctrl+Shift+V or Ctrl+Alt+V requested the clipboard read in flight, since
@@ -183,7 +182,11 @@ impl AppState {
     }
 
     /// Remaps and inserts in one commit, for paste and the duplicate command.
-    pub(super) fn insert_elements(&mut self, elements: Vec<Element>, shift: [f32; 2]) -> Vec<String> {
+    pub(super) fn insert_elements(
+        &mut self,
+        elements: Vec<Element>,
+        shift: [f32; 2],
+    ) -> Vec<String> {
         let elements = Self::remap_elements(&elements, shift);
         if elements.is_empty() {
             return Vec::new();
@@ -270,28 +273,5 @@ impl AppState {
             self.selected = ids;
             self.tool = Tool::Select;
         }
-    }
-
-    /// What pasting anything that is not our own clipboard format does for now: plain text
-    /// becomes a text element. Recognising code, tables, Mermaid, images and the rest is
-    /// \`src/import\`'s job.
-    pub fn paste_foreign(&mut self, content: &ClipboardContent, at: [f32; 2]) {
-        if self.gesture.is_some() || self.modal != Modal::None {
-            return;
-        }
-        let text = content.text().trim();
-        if text.is_empty() {
-            return;
-        }
-        let text: String = text.chars().take(MAX_PASTED_TEXT).collect();
-        let mut e = Element::new("text", at[0], at[1]);
-        e.label = Some(text);
-        e.author = Some(Author::Import);
-        let id = e.id.clone();
-        let mut next = self.store.document.clone();
-        next.elements.push(e);
-        self.commit(next);
-        self.selected = vec![id];
-        self.tool = Tool::Select;
     }
 }

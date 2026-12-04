@@ -8,6 +8,7 @@ mod gesture;
 pub mod headless;
 mod keys;
 pub mod palette;
+mod paste;
 mod selection;
 pub mod style;
 #[cfg(test)]
