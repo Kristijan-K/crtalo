@@ -176,6 +176,9 @@ pub struct AppState {
     pub assets: Assets,
     /// The theme last drawn, for work that happens outside the view.
     pub dark: Cell<bool>,
+    /// The panels drawn over the canvas, as `[left, top, right, bottom]` window points, from the
+    /// last view. A file dropped over one is placed beside it.
+    pub chrome: std::cell::RefCell<Vec<[f32; 4]>>,
     replay: Option<(Document, bool, crate::replay::ReplayPlan)>,
     pub client: Option<Client>,
     pub active_session: Option<String>,
@@ -329,6 +332,7 @@ impl AppState {
             headless,
             assets,
             dark: Cell::new(false),
+            chrome: std::cell::RefCell::new(Vec::new()),
             replay,
             client,
             active_session: None,

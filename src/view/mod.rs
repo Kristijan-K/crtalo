@@ -88,8 +88,33 @@ pub(super) fn title(p: &Palette, s: impl Into<String>) -> El {
         .color(p.ink)
 }
 
+/// The keys of the panels drawn over the canvas. A file dropped over one of them is placed beside it.
+const CHROME_KEYS: &[&str] = &[
+    "chrome-brand",
+    "chrome-toolbar",
+    "chrome-settings",
+    "chrome-navigation",
+    "chrome-assist",
+    "status",
+    "error-banner",
+    "style-panel",
+    "layers-panel",
+    "history-panel",
+    "ai-panel",
+    "image-tools",
+    "recovery-banner",
+    "empty-hint",
+];
+
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let p = Palette::new(cx.env().system_dark);
+    // Where the panels were laid out last, so a drop over them can be placed on the canvas.
+    let chrome: Vec<[f32; 4]> = CHROME_KEYS
+        .iter()
+        .filter_map(|key| cx.window_layout(key))
+        .map(|[x, y, w, h]| [x, y, x + w, y + h])
+        .collect();
+    s.chrome.replace(chrome);
     let layout = cx.layout("root").unwrap_or([0.0, 0.0, 1200.0, 800.0]);
     // The editor's panels need some room; a picture is exactly the size asked for.
     let least = if s.canvas_only {
@@ -128,7 +153,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             // Files dropped from another app never move the pointer, so the drop's own point is
             // where they go. Only a drop without a position falls back to the last pointer.
             let at = match tx.drop_point() {
-                Some(p) => s.screen_to_world(p.window_x, p.window_y),
+                Some(p) => s.drop_world([p.window_x, p.window_y]),
                 None => s.cursor_world(),
             };
             s.paste_files(files, at);

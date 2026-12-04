@@ -429,6 +429,16 @@ impl AppState {
         self.add_elements(elements, problems);
     }
 
+    /// Where files dropped at window point `window` go, in world coordinates. A drop over one of
+    /// the panels would land under it, so it goes to the nearest point of the canvas that no panel
+    /// covers, or to the middle of the view when there is none.
+    pub fn drop_world(&self, window: [f32; 2]) -> [f32; 2] {
+        let covered = self.chrome.borrow();
+        let middle = [self.canvas_size[0] / 2.0, self.canvas_size[1] / 2.0];
+        let point = nearest_uncovered(window, self.canvas_size, &covered).unwrap_or(middle);
+        self.screen_to_world(point[0], point[1])
+    }
+
     /// The elements a single file becomes, at the origin; `share` is the part of the view a
     /// picture may fill.
     fn file_elements(&self, path: &Path, share: f32) -> Result<Vec<Element>, String> {
@@ -519,4 +529,82 @@ fn read_limited(path: &Path, max: u64) -> Result<Vec<u8>, String> {
         return Err("the file is too large".into());
     }
     Ok(bytes)
+}
+
+/// The point nearest `point` inside the window (`size`) that no covering rectangle hides. Each
+/// rectangle is `[left, top, right, bottom]`. Candidates are the point, its nearest point inside
+/// the window, and a point just beside each rectangle's sides, level with `point`. `None` when
+/// every candidate is covered.
+fn nearest_uncovered(point: [f32; 2], size: [f32; 2], covered: &[[f32; 4]]) -> Option<[f32; 2]> {
+    /// How far beside a panel a dropped file lands, so that it does not touch the panel's edge.
+    const GAP: f32 = 4.0;
+    let [w, h] = size;
+    let visible = |q: [f32; 2]| {
+        q[0] >= 0.0
+            && q[1] >= 0.0
+            && q[0] <= w
+            && q[1] <= h
+            && covered
+                .iter()
+                .all(|r| !(q[0] > r[0] && q[0] < r[2] && q[1] > r[1] && q[1] < r[3]))
+    };
+    let mut candidates = vec![point, [point[0].clamp(0.0, w), point[1].clamp(0.0, h)]];
+    for r in covered {
+        let (x, y) = (point[0].clamp(r[0], r[2]), point[1].clamp(r[1], r[3]));
+        candidates.extend([
+            [r[0] - GAP, y],
+            [r[2] + GAP, y],
+            [x, r[1] - GAP],
+            [x, r[3] + GAP],
+        ]);
+    }
+    let distance = |q: &[f32; 2]| (q[0] - point[0]).powi(2) + (q[1] - point[1]).powi(2);
+    candidates
+        .into_iter()
+        .filter(|q| visible(*q))
+        .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+}
+
+#[cfg(test)]
+mod drop_placement_tests {
+    use super::nearest_uncovered;
+
+    #[test]
+    fn a_point_that_no_panel_covers_is_kept() {
+        let panels = [[20.0, 20.0, 240.0, 90.0]];
+        assert_eq!(
+            nearest_uncovered([600.0, 400.0], [1200.0, 800.0], &panels),
+            Some([600.0, 400.0])
+        );
+    }
+
+    #[test]
+    fn a_point_under_a_panel_moves_to_the_nearest_side_of_it() {
+        // Over the toolbar, nearer its top edge: the point just above it, still in the window.
+        let toolbar = [[290.0, 22.0, 910.0, 62.0]];
+        let point = nearest_uncovered([600.0, 40.0], [1200.0, 800.0], &toolbar).unwrap();
+        assert_eq!(point, [600.0, 18.0]);
+        // Over a side panel that reaches the window's left edge: just to its right.
+        let style = [[0.0, 130.0, 200.0, 700.0]];
+        let point = nearest_uncovered([30.0, 400.0], [1200.0, 800.0], &style).unwrap();
+        assert_eq!(point, [204.0, 400.0]);
+    }
+
+    #[test]
+    fn a_point_between_panels_is_only_taken_where_it_is_uncovered() {
+        // Two panels with a gap between them: the gap is uncovered, so a point over one edge
+        // moves into the gap rather than onto the other panel.
+        let panels = [[0.0, 0.0, 100.0, 100.0], [110.0, 0.0, 200.0, 100.0]];
+        let point = nearest_uncovered([95.0, 50.0], [400.0, 400.0], &panels).unwrap();
+        assert!(
+            (104.0..=106.0).contains(&point[0]) && point[1] == 50.0,
+            "{point:?}"
+        );
+    }
+
+    #[test]
+    fn a_window_covered_everywhere_has_no_uncovered_point() {
+        let all = [[0.0, 0.0, 300.0, 300.0]];
+        assert_eq!(nearest_uncovered([10.0, 10.0], [300.0, 300.0], &all), None);
+    }
 }
