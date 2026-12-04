@@ -236,7 +236,9 @@ fn render_mp4(document: &Document, seconds: f32, out: &Path) -> Result<PathBuf, 
     )
     .map_err(|e| e.to_string())?;
     let frames = (seconds * 30.0).ceil() as usize;
-    let status = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+    let mut command =
+        std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    command
         .arg("--headless-document")
         .arg(&scene)
         .args(["--replay", "--replay-duration"])
@@ -246,8 +248,12 @@ fn render_mp4(document: &Document, seconds: f32, out: &Path) -> Result<PathBuf, 
         .arg(&part)
         .args(["--fps", "30", "--frames"])
         .arg(frames.to_string())
-        .args(["--size", "1280x800", "--scale", "1", "--theme", "light"])
-        .status();
+        .args(["--size", "1280x800", "--scale", "1", "--theme", "light"]);
+    let jobs = crate::canvas_api::segments::default_jobs();
+    if jobs > 1 {
+        command.args(["--video-jobs", &jobs.to_string()]);
+    }
+    let status = command.status();
     let _ = std::fs::remove_file(&scene);
     let ok = status.map_err(|e| e.to_string())?.success();
     if !ok {

@@ -19,6 +19,7 @@ mod review;
 mod revise;
 pub mod rpc;
 mod schema;
+pub mod segments;
 mod shapes;
 mod skill;
 mod stamp;

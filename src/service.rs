@@ -600,6 +600,10 @@ fn render(doc: &FsPath, out: &FsPath, video: Option<&Video>) -> Result<(), Strin
         if v.show_tip {
             command.arg("--replay-tip");
         }
+        let jobs = crate::canvas_api::segments::default_jobs();
+        if jobs > 1 {
+            command.args(["--video-jobs", &jobs.to_string()]);
+        }
     } else {
         command.args(["--snap", &out.to_string_lossy(), "--frames", "1"]);
     }

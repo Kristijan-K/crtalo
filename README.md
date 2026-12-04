@@ -312,6 +312,8 @@ These run without a window. They use a GPU and do not need a display.
 | `--replay` | Render the replay instead of the live drawing. `--replay-duration S`, `--replay-tip` tune it |
 | `--until S` | With `--replay`: one still of the replay at S seconds |
 | `--video OUT.mp4 --fps 30 --frames N` | Render a video with `ffmpeg` and `libx264` on PATH |
+| `--video-jobs N` | With `--video`: draw the video in up to 2N segments, N processes at a time, then join them with `ffmpeg` without re-encoding. The frames match one run's. A document with a picture or a semi-transparent element is drawn in one run, as before. The service and the replay export pass N = a quarter of the cores (1 to 4) |
+| `--replay-from S` | With `--replay`: draw nothing before S seconds. `--video-jobs` sets it for each segment |
 | `--script FILE.json` | Drive the window with scripted input (clicks, keys, paste, drags). Used for tests and demos |
 | `--keys`, `--pointer`, `--duration S` | With `--script` and `--video`: show key presses, show the pointer, set the length |
 

@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const PICTURE_TIMEOUT: Duration = Duration::from_secs(60);
-const VIDEO_TIMEOUT: Duration = Duration::from_secs(900);
+pub(crate) const VIDEO_TIMEOUT: Duration = Duration::from_secs(900);
 /// Renders at once. Each one is a process with its own GPU device.
 const SLOTS: usize = 2;
 pub const FPS: u32 = 30;
@@ -272,6 +272,11 @@ pub fn video(
         .args(["--fps", &FPS.to_string(), "--frames", &frames.to_string()]);
     if show_tip {
         command.arg("--replay-tip");
+    }
+    // Long replays are drawn as segments by several processes; the join writes `part`.
+    let jobs = super::segments::default_jobs();
+    if jobs > 1 {
+        command.args(["--video-jobs", &jobs.to_string()]);
     }
     let result = run(command, &part, VIDEO_TIMEOUT)
         .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()));

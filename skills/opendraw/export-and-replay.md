@@ -30,7 +30,7 @@ PDF is not an MCP format. The app's File menu exports PDF.
 - `stage`: where the job is (`exporting`, then `complete`).
 - `png_path`, `mp4_path`, `gif_path`, `document_path`: absolute paths of the files that exist.
 
-Rendering takes time and can be longer than one `wait`. On the machine where the examples were checked, a 12-second replay of the 63-stroke fox took about 100 seconds, so the first `wait` came back `running` and a second one finished. Call `wait` again while `status` is `running`, and shorten `seconds` if the render is too slow for you.
+Rendering takes time and can be longer than one `wait`. A 12-second replay of the 63-stroke fox took about 5 seconds on a release build on a 16-core machine, where long replays are drawn in parallel segments, and about 50 seconds on a debug build. A long replay or a slow machine can still need a second `wait`. Call `wait` again while `status` is `running`, and shorten `seconds` if the render is too slow for you.
 
 ## Where files go
 
