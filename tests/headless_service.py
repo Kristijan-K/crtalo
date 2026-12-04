@@ -7,6 +7,7 @@ import base64
 import json
 import os
 import pathlib
+import shutil
 import socket
 import struct
 import zlib
@@ -102,7 +103,7 @@ def main():
                 except urllib.error.HTTPError as error:
                     assert error.code == 401
             tools = rpc("tools/list")["tools"]
-            assert {"canvas_open", "draw", "fill", "letter", "look", "revise", "place", "shapes", "finish", "wait", "export", "list", "open_in_editor", "create_drawing", "get_drawing"} <= {tool["name"] for tool in tools}
+            assert {"canvas_open", "get_state", "draw", "fill", "letter", "look", "revise", "place", "shapes", "diagram", "finish", "wait", "export", "list", "open_in_editor", "create_drawing", "get_drawing"} <= {tool["name"] for tool in tools}
             assert all("annotations" in tool for tool in tools)
             assert len(rpc("prompts/list")["prompts"]) == 3
             assert "far" in rpc("resources/read", {"uri":"opendraw://guide/drawing"})["contents"][0]["text"]
@@ -110,6 +111,72 @@ def main():
                 answer = rpc("tools/call", {"name": name, "arguments": args})
                 assert bool(answer.get("isError")) == error, answer
                 return json.loads(answer["content"][0]["text"]), answer
+
+            # A real MCP transport, including revisions, structured edits, field bindings,
+            # parented moves, persistence and both raster/vector rendering.
+            arch, _ = tool("canvas_open", {"title":"Architecture regression", "mode":"diagram", "size":[1400,900]})
+            aid = arch["id"]
+            made, _ = tool("shapes", {"id":aid, "revision":0, "shapes":[
+                {"id":"sales", "kind":"lane", "orientation":"horizontal", "at":[50,60], "box":[1280,170], "label":"Sales"},
+                {"id":"ops", "kind":"lane", "orientation":"horizontal", "at":[50,230], "box":[1280,170], "label":"Operations"},
+                {"id":"web", "kind":"rect", "at":[220,110], "box":[180,70], "label":"Web portal", "parent":"sales"},
+                {"id":"api", "kind":"rect", "at":[520,110], "box":[180,70], "label":"API", "parent":"sales"},
+                {"id":"worker", "kind":"rect", "at":[520,280], "box":[180,70], "label":"Worker", "parent":"ops"},
+                {"id":"store", "kind":"database", "at":[930,265], "box":[160,100], "label":"Database", "parent":"ops"},
+                {"id":"customers", "kind":"erd_table", "at":[190,510], "box":[300,155], "label":"Customers", "fields":[
+                    {"id":"customer_id", "name":"id", "type":"uuid", "key":"PK"},
+                    {"id":"name", "name":"name", "type":"text"}]},
+                {"id":"orders", "kind":"erd_table", "at":[790,510], "box":[320,155], "label":"Orders", "fields":[
+                    {"id":"order_id", "name":"id", "type":"uuid", "key":"PK"},
+                    {"id":"customer_fk", "name":"customer_id", "type":"uuid", "key":"FK"}]}
+                ], "arrows":[
+                    {"id":"request", "from":"web", "to":"api"},
+                    {"id":"queue", "from":"api", "to":"worker", "route":"elbow"},
+                    {"id":"write", "from":"worker", "to":"store"},
+                    {"id":"relation", "from":{"id":"customers","field":"customer_id"}, "to":{"id":"orders","field":"customer_fk"}, "tail":"one", "head":"many"}
+                ]})
+            assert made["revision"] == 1
+            state, _ = tool("get_state", {"id":aid, "detail":"full", "ids":["orders"]})
+            assert state["full_elements"][0]["table"]["row_ids"] == ["__title", "order_id", "customer_fk"]
+            changed, _ = tool("diagram", {"id":aid, "revision":1, "tables":[{"id":"orders", "title":"Orders", "fields":[
+                {"id":"customer_fk", "name":"customer_id", "type":"uuid", "key":"FK"},
+                {"id":"order_id", "name":"id", "type":"uuid", "key":"PK"}]}]})
+            assert changed["revision"] == 2
+            bad, _ = tool("diagram", {"id":aid,"revision":2,"tables":[{"id":"orders","title":"Orders","fields":[{"id":"order_id","name":"id"}]}]}, True)
+            assert "relationship" in str(bad)
+            moved, _ = tool("revise", {"id":aid,"revision":2,"move":[{"ids":["ops"],"by":[0,20]}]})
+            assert moved["revision"] == 3
+            document = json.loads(pathlib.Path(arch["document_path"]).read_text())
+            elements = {e["id"]:e for e in document["elements"]}
+            assert elements["store"]["parent"] == "ops" and elements["store"]["y"] == 285
+            assert elements["relation"]["bindings"]["end_anchor"] == {"row":1}
+            svg, _ = tool("export", {"id":aid, "format":"svg"})
+            png, _ = tool("export", {"id":aid, "format":"png", "theme":"light"})
+            assert b"Customers" in pathlib.Path(svg["export"]["path"]).read_bytes()
+            assert pathlib.Path(png["export"]["path"]).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+            if os.environ.get("OPENDRAW_ARCH_ARTIFACTS"):
+                dest = pathlib.Path(os.environ["OPENDRAW_ARCH_ARTIFACTS"])
+                dest.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(arch["document_path"], dest / "architecture.rune-canvas.json")
+                shutil.copyfile(svg["export"]["path"], dest / "architecture.svg")
+                shutil.copyfile(png["export"]["path"], dest / "architecture.png")
+            tool("finish", {"id":aid})
+
+            vertical, _ = tool("canvas_open", {"title":"Vertical lanes", "mode":"diagram", "size":[1000,700]})
+            vid = vertical["id"]
+            tool("shapes", {"id":vid,"revision":0,"shapes":[
+                {"id":"a","kind":"lane","orientation":"vertical","at":[80,60],"box":[270,560],"label":"Customer"},
+                {"id":"b","kind":"lane","orientation":"vertical","at":[350,60],"box":[270,560],"label":"Service"},
+                {"id":"c","kind":"lane","orientation":"vertical","at":[620,60],"box":[270,560],"label":"Storage"},
+                {"id":"start","kind":"rect","at":[120,180],"box":[190,70],"label":"Request","parent":"a"},
+                {"id":"logic","kind":"rect","at":[390,300],"box":[190,70],"label":"Process","parent":"b"},
+                {"id":"data","kind":"database","at":[660,435],"box":[190,95],"label":"Records","parent":"c"}
+            ],"arrows":[{"from":"start","to":"logic","route":"elbow"},{"from":"logic","to":"data","route":"elbow"}]})
+            vp, _ = tool("export", {"id":vid,"format":"png","theme":"light"})
+            assert pathlib.Path(vp["export"]["path"]).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+            if os.environ.get("OPENDRAW_ARCH_ARTIFACTS"):
+                shutil.copyfile(vertical["document_path"], dest / "vertical.rune-canvas.json")
+                shutil.copyfile(vp["export"]["path"], dest / "vertical.png")
 
             opened, _ = tool("canvas_open", {"title":"Synthetic fox", "brief":"an orange fox", "theme":"light", "size":[1200,800]})
             drawing = opened["id"]

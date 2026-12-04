@@ -82,6 +82,141 @@ pub(crate) fn state() -> AppState {
     }
 }
 
+#[test]
+fn architecture_editor_insert_edit_and_undo() {
+    let mut s = state();
+    s.insert_lanes(crate::scene::LaneOrientation::Horizontal);
+    assert_eq!(s.store.document.elements.len(), 3);
+    assert!(s.store.document.elements.iter().all(|e| e.kind == "lane"));
+    s.undo(false);
+    assert!(
+        s.store.document.elements.is_empty(),
+        "three lanes are one undo step"
+    );
+    s.insert("database");
+    assert_eq!(s.store.document.elements[0].kind, "database");
+    s.insert_erd();
+    let id = s.selected[0].clone();
+    let initial = s
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == id)
+        .unwrap();
+    assert_eq!(initial.table.as_ref().unwrap().rows[0][0], "Entity");
+    s.edit_id = Some(id.clone());
+    s.edit = TextEdit::new("Accounts\nname | text | \nid | uuid | PK");
+    s.modal = Modal::Text;
+    s.finish_text(false);
+    let table = s
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == id)
+        .unwrap()
+        .table
+        .as_ref()
+        .unwrap();
+    assert_eq!(table.rows[0][0], "Accounts");
+    assert_eq!(table.rows[1][0], "name");
+    s.undo(false);
+    assert_eq!(
+        s.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .table
+            .as_ref()
+            .unwrap()
+            .rows[0][0],
+        "Entity"
+    );
+}
+
+#[test]
+fn architecture_drag_adopts_a_shape_and_lane_drag_carries_it() {
+    let mut s = state();
+    let mut lane = crate::architecture::lane(
+        550.0,
+        375.0,
+        crate::scene::LaneOrientation::Horizontal,
+        "Team",
+    );
+    lane.id = "lane".into();
+    s.store.document.elements.push(lane);
+    s.store
+        .document
+        .elements
+        .push(rect_at("node", 300.0, 160.0));
+    let mut rt = rt_for(s);
+    rt.pointer_down(380.0, 210.0);
+    rt.pointer_move(380.0, 350.0);
+    rt.pointer_up(380.0, 350.0);
+    rt.frame(0.02);
+    let node = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "node")
+        .unwrap();
+    assert_eq!(node.parent.as_deref(), Some("lane"));
+    let node_x = node.x;
+    let lane_x = rt.state.store.document.elements[0].x;
+    rt.pointer_down(lane_x + 40.0, 375.0);
+    rt.pointer_move(lane_x + 140.0, 375.0);
+    rt.pointer_up(lane_x + 140.0, 375.0);
+    rt.frame(0.04);
+    let lane = &rt.state.store.document.elements[0];
+    let node = &rt.state.store.document.elements[1];
+    assert!((lane.x - lane_x).abs() > 20.0);
+    assert!((node.x - node_x - (lane.x - lane_x)).abs() < 0.01);
+}
+
+#[test]
+fn dragging_an_arrow_from_an_erd_field_binds_its_row() {
+    let mut s = state();
+    let fields = vec![crate::architecture::Field {
+        id: "key".into(),
+        name: "id".into(),
+        field_type: "uuid".into(),
+        key: "PK".into(),
+    }];
+    let mut table = crate::architecture::erd("Users", &fields, 430.0, 350.0).unwrap();
+    table.id = "table".into();
+    let layout = crate::geometry::table_layout(&table).unwrap();
+    let row_y = (layout.rows[1] + layout.rows[2]) / 2.0;
+    let row_x = table.x + table.w - 8.0;
+    s.store.document.elements.push(table);
+    s.store
+        .document
+        .elements
+        .push(rect_at("target", 760.0, 300.0));
+    s.tool = Tool::Arrow;
+    let mut rt = rt_for(s);
+    rt.pointer_down(row_x, row_y);
+    rt.pointer_move(780.0, 350.0);
+    rt.pointer_up(780.0, 350.0);
+    rt.frame(0.02);
+    let arrow = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.kind == "arrow")
+        .unwrap();
+    let b = arrow.bindings.as_ref().unwrap();
+    assert_eq!(b.start_id.as_deref(), Some("table"));
+    assert_eq!(b.start_anchor, Some(crate::scene::Anchor::Row(1)));
+    assert_eq!(b.end_id.as_deref(), Some("target"));
+}
+
 fn key(key: Key) -> KeyEvent {
     KeyEvent {
         key,

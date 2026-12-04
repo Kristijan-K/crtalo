@@ -15,6 +15,9 @@ pub const KINDS: &[&str] = &[
     "text",
     "sticky",
     "frame",
+    "lane",
+    "database",
+    "erd_table",
     "line",
     "ui_button",
     "ui_input",
@@ -39,6 +42,9 @@ const SHAPE: &[Field] = &[
     ("corner_radius", &["radius"]),
     ("style", &[]),
     ("points", &[]),
+    ("parent", &[]),
+    ("orientation", &[]),
+    ("fields", &[]),
 ];
 
 const ARROW: &[Field] = &[
@@ -103,6 +109,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         problems.add("arguments", "give shapes, arrows or both");
     }
     let mut made: Vec<Element> = Vec::new();
+    let mut lane_parents: Vec<(String, String)> = Vec::new();
     let mut fresh = HashSet::new();
     for (i, item) in list.iter().enumerate() {
         let path = at("shapes", i);
@@ -128,6 +135,9 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 ("modal", "ui_modal"),
                 ("navbar", "ui_navbar"),
                 ("label", "text"),
+                ("cylinder", "database"),
+                ("swimlane", "lane"),
+                ("erd", "erd_table"),
             ],
             &mut problems,
         );
@@ -166,7 +176,52 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         if corner.is_none() && line.is_none() {
             problems.add(&path, "needs at [x,y], its top left corner");
         }
-        let mut e = Element::new(kind, 0.0, 0.0);
+        let orientation = object
+            .one_of(
+                "orientation",
+                &["horizontal", "vertical"],
+                |v| match v {
+                    "horizontal" => Some(crate::scene::LaneOrientation::Horizontal),
+                    "vertical" => Some(crate::scene::LaneOrientation::Vertical),
+                    _ => None,
+                },
+                &[],
+                &mut problems,
+            )
+            .unwrap_or_default();
+        let shape_parent = object.id("parent", &mut problems);
+        let mut e = if kind == "lane" {
+            crate::architecture::lane(0.0, 0.0, orientation, label.as_deref().unwrap_or("Lane"))
+        } else if kind == "erd_table" {
+            let fields: Vec<crate::architecture::Field> = match serde_json::from_value(
+                object.get("fields").cloned().unwrap_or_else(|| json!([])),
+            ) {
+                Ok(v) => v,
+                Err(err) => {
+                    problems.add(
+                        object.path("fields"),
+                        format!("expected fields with id, name, type and key: {err}"),
+                    );
+                    continue;
+                }
+            };
+            match crate::architecture::erd(label.as_deref().unwrap_or("Entity"), &fields, 0.0, 0.0)
+            {
+                Ok(e) => e,
+                Err(err) => {
+                    problems.add(&path, err);
+                    continue;
+                }
+            }
+        } else {
+            Element::new(kind, 0.0, 0.0)
+        };
+        if kind != "lane" && object.has("orientation") {
+            problems.add(object.path("orientation"), "only lanes have an orientation");
+        }
+        if kind != "erd_table" && object.has("fields") {
+            problems.add(object.path("fields"), "fields are only for erd_table");
+        }
         if kind == "text" {
             let size = font_size.unwrap_or(16.0);
             let text = label.as_deref().unwrap_or("");
@@ -195,7 +250,7 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             Some(id) => id,
             None => draft.new_id(),
         };
-        if label.is_some() {
+        if label.is_some() && kind != "erd_table" {
             e.label = label.filter(|l| !l.is_empty());
         }
         e.author = Some(Author::Ai);
@@ -204,11 +259,54 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         e.style.text_color = text_color;
         e.style.corner_radius = radius.unwrap_or(e.style.corner_radius);
         e.rotation = rotation.unwrap_or(0.0).rem_euclid(360.0);
-        e.parent = on.clone();
+        if let Some(parent) = &shape_parent {
+            lane_parents.push((e.id.clone(), parent.clone()));
+        }
+        e.parent = shape_parent.or_else(|| on.clone());
         look.apply(&mut e, draft);
         made.push(e);
     }
     let made_ids: HashSet<String> = made.iter().map(|e| e.id.clone()).collect();
+    for (child, parent) in lane_parents {
+        if !made
+            .iter()
+            .chain(draft.document.elements.iter())
+            .any(|e| e.id == parent && e.kind == "lane")
+        {
+            problems.add(
+                "shapes.parent",
+                format!(
+                    "{parent:?} must be a lane (for other parents use the call-level on field)"
+                ),
+            );
+        }
+        if made
+            .iter()
+            .any(|e| e.id == child && matches!(e.kind.as_str(), "lane" | "line" | "arrow"))
+        {
+            problems.add(
+                "shapes.parent",
+                "lanes and connectors cannot belong to a lane",
+            );
+        }
+    }
+    for e in &made {
+        if let Some(id) = &e.parent {
+            let target = made
+                .iter()
+                .find(|other| &other.id == id)
+                .or_else(|| draft.element(id));
+            if target.is_none() {
+                problems.add("shapes.parent", format!("no parent {id:?}"));
+            }
+            if e.id == *id {
+                problems.add("shapes.parent", "an element cannot be its own parent");
+            }
+            if target.is_some_and(|p| p.kind == "lane") && e.kind == "lane" {
+                problems.add("shapes.parent", "lanes cannot be nested in lanes");
+            }
+        }
+    }
     for (i, item) in links.iter().enumerate() {
         let path = at("arrows", i);
         let mut object = Object::read(item, &path, &shape_fields(ARROW), &mut problems);
@@ -221,9 +319,46 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let mut ends = Vec::new();
         for name in ["from", "to"] {
             object.require(name, "an element id or [x,y]", &mut problems);
-            let end = object
-                .get(name)
-                .and_then(|v| args::end(v, &object.path(name), &mut problems));
+            let end = object.get(name).and_then(|v| {
+                // Stable ERD field IDs are converted to the ordinary row anchor used by all
+                // existing rendering and persistence code.
+                if let Some(field) = v.get("field") {
+                    if v.get("row").is_some() || v.get("line").is_some() || v.get("at").is_some() {
+                        problems.add(
+                            object.path(name),
+                            "field cannot be combined with row, line or at",
+                        );
+                        return None;
+                    }
+                    let Some(field) = field.as_str() else {
+                        problems.add(object.path(name), "field must be an id");
+                        return None;
+                    };
+                    let Some(id) = v.get("id").and_then(Value::as_str) else {
+                        problems.add(object.path(name), "field anchor needs an element id");
+                        return None;
+                    };
+                    let table = made
+                        .iter()
+                        .find(|e| e.id == id)
+                        .or_else(|| draft.element(id));
+                    let row = table
+                        .and_then(|e| e.table.as_ref())
+                        .and_then(|t| t.row_ids.iter().position(|f| f == field));
+                    let Some(row) = row else {
+                        problems.add(object.path(name), format!("no field {field:?} on {id:?}"));
+                        return None;
+                    };
+                    let mut value = v.clone();
+                    if let Some(map) = value.as_object_mut() {
+                        map.remove("field");
+                        map.insert("row".into(), json!(row));
+                    }
+                    args::end(&value, &object.path(name), &mut problems)
+                } else {
+                    args::end(v, &object.path(name), &mut problems)
+                }
+            });
             if let Some(End::Element(id, _)) = &end
                 && !made_ids.contains(id)
                 && draft.element(id).is_none()
@@ -335,7 +470,7 @@ fn overlapping(draft: &Draft, ids: &[String]) -> Option<Value> {
     let solid = |e: &&Element| {
         !matches!(
             e.kind.as_str(),
-            "freehand" | "line" | "arrow" | "text" | "frame" | "image" | "code"
+            "freehand" | "line" | "arrow" | "text" | "frame" | "lane" | "image" | "code"
         ) && !e.hidden
     };
     let all: Vec<&Element> = draft.document.elements.iter().filter(solid).collect();
@@ -424,19 +559,27 @@ pub(super) fn layout_align(
             }
         }
     }
-    if !apply {
-        return Ok(ToolResult::ok(
-            json!({"upsert_elements":elements,"note":"This is a proposal only. Include these elements in canvas_apply_patch to apply."}),
-        ));
-    }
     let mut next = draft.document.clone();
     for e in elements {
         if let Some(slot) = next.elements.iter_mut().find(|old| old.id == e.id) {
             *slot = e;
         }
     }
+    let carried = crate::architecture::carry_moved_lanes(&draft.document, &mut next, &ids)
+        .map_err(|error| Problems::one("ids", error))?;
+    if !apply {
+        let all: Vec<_> = next
+            .elements
+            .iter()
+            .filter(|e| ids.contains(&e.id) || carried.contains(&e.id))
+            .collect();
+        return Ok(ToolResult::ok(
+            json!({"upsert_elements":all,"note":"This is a proposal only. Include these elements in canvas_apply_patch to apply."}),
+        ));
+    }
     draft.accept(next, None, host)?;
-    Ok(receipt(draft, &ids, review::off_canvas(draft, &ids)))
+    let all: Vec<String> = ids.iter().cloned().chain(carried).collect();
+    Ok(receipt(draft, &all, review::off_canvas(draft, &all)))
 }
 
 #[cfg(test)]

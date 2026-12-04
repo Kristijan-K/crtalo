@@ -153,6 +153,44 @@ fn a_narrow_toolbar_keeps_the_rare_tools_in_a_more_flyout() {
 }
 
 #[test]
+fn insert_diagram_menu_creates_editable_shapes() {
+    let mut rt = rt_sized(state(), 900.0, 600.0);
+    click(&mut rt, "diagram-menu-trigger");
+    assert!(has(&rt, "insert-horizontal-lanes"));
+    click(&mut rt, "insert-horizontal-lanes");
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "lane")
+            .count(),
+        3
+    );
+    click(&mut rt, "diagram-menu-trigger");
+    click(&mut rt, "insert-database");
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.kind == "database")
+    );
+    click(&mut rt, "diagram-menu-trigger");
+    click(&mut rt, "insert-erd");
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.table.as_ref().is_some_and(|t| !t.row_ids.is_empty()))
+    );
+}
+
+#[test]
 fn a_wide_toolbar_shows_every_tool() {
     let rt = rt_sized(state(), 1440.0, 900.0);
     assert!(has(&rt, "tool-image"));

@@ -1,5 +1,6 @@
 mod ai;
 mod app;
+mod architecture;
 mod assets;
 mod canvas_api;
 mod export;

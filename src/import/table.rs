@@ -246,7 +246,11 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
     }
     let [w, h] = build::table_size(&rows, canvas.scale());
     let e = canvas.shape("table", [0.0, 0.0, w, h], colour::BLUE, "");
-    e.table = Some(TableData { rows, header: true });
+    e.table = Some(TableData {
+        rows,
+        header: true,
+        row_ids: Vec::new(),
+    });
     e.style.align = Some(Align::Left);
     e.style.font_size = Some(13.0);
     Ok(canvas)

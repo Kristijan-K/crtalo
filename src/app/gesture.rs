@@ -480,7 +480,7 @@ impl AppState {
                     .elements
                     .iter()
                     .find(|e| e.id == id)
-                    .and_then(|e| e.label.clone())
+                    .and_then(|e| crate::architecture::editor_text(e).or_else(|| e.label.clone()))
                     .unwrap_or_default();
                 self.edit_id = Some(id);
                 self.draft_text = None;
@@ -631,6 +631,9 @@ impl AppState {
                     .document
                     .bindable_near(point[0], point[1], 12.0 / zoom)
                     .filter(|other| other != id);
+                let anchor = bind_id
+                    .as_deref()
+                    .and_then(|id| table_row_at(&self.store.document, id, point));
                 if let Some(e) = self
                     .store
                     .document
@@ -650,8 +653,10 @@ impl AppState {
                     let bindings = e.bindings.get_or_insert_with(Bindings::default);
                     if *end {
                         bindings.end_id = bind_id;
+                        bindings.end_anchor = anchor;
                     } else {
                         bindings.start_id = bind_id;
+                        bindings.start_anchor = anchor;
                     }
                 }
             }
@@ -718,9 +723,17 @@ impl AppState {
         self.snap_guides.clear();
         let gesture = self.gesture.take();
         match gesture {
+            Some(Gesture::Move { before, ids, .. }) => {
+                let mut after = std::mem::replace(&mut self.store.document, before);
+                if !drag.cancelled() {
+                    crate::architecture::adopt(&mut after, &ids);
+                    self.commit(after);
+                } else {
+                    self.selected.clear();
+                }
+            }
             Some(
-                Gesture::Move { before, .. }
-                | Gesture::Resize { before, .. }
+                Gesture::Resize { before, .. }
                 | Gesture::Rotate { before, .. }
                 | Gesture::ConnectorPoint { before, .. },
             ) => {
@@ -735,6 +748,7 @@ impl AppState {
                 let mut after = std::mem::replace(&mut self.store.document, before);
                 if !drag.cancelled() {
                     annotate::adopt(&mut after, std::slice::from_ref(&id));
+                    crate::architecture::adopt(&mut after, std::slice::from_ref(&id));
                     self.commit(after);
                     self.selected = vec![id];
                     self.tool = Tool::Select;
@@ -835,6 +849,12 @@ impl AppState {
                     [current[0] - e.x, current[1] - e.y],
                 ];
                 e.bindings = Some(Bindings {
+                    start_anchor: start_id
+                        .as_deref()
+                        .and_then(|id| table_row_at(&self.store.document, id, start)),
+                    end_anchor: end_id
+                        .as_deref()
+                        .and_then(|id| table_row_at(&self.store.document, id, current)),
                     start_id,
                     end_id,
                     ..Bindings::default()
@@ -1111,6 +1131,20 @@ impl AppState {
             client.resume(id);
         }
     }
+}
+
+fn table_row_at(document: &Document, id: &str, point: Point) -> Option<crate::scene::Anchor> {
+    let e = document
+        .elements
+        .iter()
+        .find(|e| e.id == id && e.table.is_some())?;
+    let p = geometry::rotate(point, geometry::centre(e), -e.rotation);
+    let layout = geometry::table_layout(e)?;
+    layout
+        .rows
+        .windows(2)
+        .position(|r| p[1] >= r[0] && p[1] <= r[1])
+        .map(|r| crate::scene::Anchor::Row(r as u32))
 }
 
 fn angle(about: Point, p: Point) -> f32 {

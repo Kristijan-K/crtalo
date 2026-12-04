@@ -48,7 +48,31 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                                 }),
                         ),
                 )
-                .child(small(p, s.store.document.meta.title.clone())),
+                .child(small(p, s.store.document.meta.title.clone()))
+                .child(
+                    row()
+                        .key("diagram-menu-trigger")
+                        .px(6.0)
+                        .py(2.0)
+                        .radius(5.0)
+                        .fill(if s.popover == Some(Popover::DiagramMenu) {
+                            p.wash
+                        } else {
+                            rune::Color::TRANSPARENT
+                        })
+                        .role("button")
+                        .label("Insert diagram")
+                        .focusable(true)
+                        .help("Insert diagram — swimlanes, database, ERD table")
+                        .child(text("Insert ▾").font(type_::LABEL).color(p.muted))
+                        .on_press(|s: &mut AppState| {
+                            s.popover = if s.popover == Some(Popover::DiagramMenu) {
+                                None
+                            } else {
+                                Some(Popover::DiagramMenu)
+                            };
+                        }),
+                ),
         )
         .child(
             panel(p)

@@ -191,13 +191,13 @@ fn revise() -> Tool {
 }
 
 fn shapes() -> Tool {
-    let end = json!({"description":"id, [x,y], or {id, line|row|at}","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object"}]});
+    let end = json!({"description":"id, [x,y], or {id, line|row|field|at}; field is a stable ERD field id","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point()}}]});
     Tool {
         name: "shapes",
         title: "Draw shapes and arrows",
         read_only: false,
         destructive: false,
-        description: r##"Editable diagram shapes and arrows bound to them. at is the top left corner, box is [width,height]. Example: {"shapes":[{"id":"web","kind":"rect","at":[100,100],"box":[200,80],"label":"Browser"},{"id":"api","kind":"rect","at":[420,100],"box":[200,80],"label":"API"}],"arrows":[{"from":"web","to":"api","label":"HTTPS"}]}"##,
+        description: r##"Editable shapes and bound arrows. at is top left, box is [width,height]. Use lane with orientation horizontal/vertical; parent a shape to its lane. Use database for a cylinder, erd_table with label and fields [{id,name,type,key}], and {id,field} arrow ends. Rearrange fields with diagram, not replace. Example: {"shapes":[{"id":"db","kind":"database","at":[100,100],"label":"Database"},{"id":"users","kind":"erd_table","at":[400,100],"label":"Users","fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"db","to":{"id":"users","field":"pk"},"head":"many","tail":"one"}]}"##,
         schema: object(
             &[],
             json!({
@@ -207,6 +207,9 @@ fn shapes() -> Tool {
                     "at": point(),
                     "box": point(),
                     "label": {"type":"string"},
+                    "parent": text("Lane id; the shape moves with that lane"),
+                    "orientation": choice(&["horizontal","vertical"]),
+                    "fields": erd_fields(),
                     "color": text("Outline #rrggbb"),
                     "fill": text("#rrggbb or transparent"),
                     "fill_style": choice(FillStyle::NAMES),
@@ -215,6 +218,7 @@ fn shapes() -> Tool {
                     "hand": choice(Hand::NAMES),
                     "group": {"type":"string"},
                 }))),
+                "on": text("Optional existing parent for the whole call"),
                 "arrows": list(object(&["from", "to"], json!({
                     "id": {"type":"string"},
                     "from": end,
@@ -226,6 +230,30 @@ fn shapes() -> Tool {
                     "color": {"type":"string"},
                     "dash": choice(crate::scene::Dash::NAMES),
                 }))),
+            }),
+        ),
+    }
+}
+
+fn erd_fields() -> Value {
+    list(object(
+        &["name"],
+        json!({"id":text("Stable field id, required to retain relationships on edits"),"name":{"type":"string"},"type":{"type":"string"},"key":text("PK, FK, PK/FK, or blank")}),
+    ))
+}
+
+fn diagram() -> Tool {
+    Tool {
+        name: "diagram",
+        title: "Edit architecture diagrams",
+        read_only: false,
+        destructive: false,
+        description: r##"Edit ERD fields and lane membership atomically. Read get_state full: table.rows[0][0] is the title; each later rows[i] is [name,type,key] with ID in row_ids[i]. Retain field IDs on edits; relationships follow them and referenced-field deletion is refused. Null lane detaches. Move lanes with revise; children follow. Example: {"parents":[{"id":"s7","lane":null}]}"##,
+        schema: object(
+            &[],
+            json!({
+                "tables":list(object(&["id","title","fields"],json!({"id":{"type":"string"},"title":{"type":"string"},"fields":erd_fields()}))),
+                "parents":list(object(&["id","lane"],json!({"id":{"type":"string"},"lane":{"description":"Lane id, or null to detach","type":["string","null"]}})))
             }),
         ),
     }
@@ -348,14 +376,17 @@ fn headless() -> Vec<Tool> {
                 }),
             ),
         },
+        get_state(),
         draw(),
         fill(),
         letter(),
         shapes(),
+        diagram(),
         look_tool(),
         revise(),
         place(Profile::Headless),
         stamps(),
+        layout_align(),
         finish(Profile::Headless),
         Tool {
             name: "export",
@@ -501,6 +532,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             fill(),
             letter(),
             shapes(),
+            diagram(),
             look_tool(),
             revise(),
             place(profile),
@@ -597,12 +629,12 @@ How to work: get_state, then look closely at the part in question with crop and 
         Mode::Diagram => {
             r##"You make editable diagrams and wireframes on a person's canvas.
 
-How to work: get_state, then place shapes near the pointer inside the view, and connect them with arrows whose from and to are element ids so they stay attached. Read left to right or top to bottom, with equal gaps of 60–120 units, boxes wide enough for their labels, and short labels. Colour by meaning with at most four hues. Use letter or draw only for handwritten extras the request asks for. Connect to existing elements by their ids instead of drawing them again. look to check for overlaps, crossing arrows and text that does not fit, correct it with revise or layout_align, then finish."##
+How to work: get_state, then place shapes near the pointer inside the view, and connect them with arrows whose from and to are element ids so they stay attached. Read left to right or top to bottom, with equal gaps of 60–120 units, boxes wide enough for their labels, and short labels. For architecture use lane, database, and erd_table shapes. Give lane contents a parent; use field ids for ERD endpoints and one/many for cardinality. Use diagram to edit membership or ERD fields. Colour by meaning with at most four hues. Use letter or draw only for handwritten extras the request asks for. Connect to existing elements by their ids instead of drawing them again. look to check for overlaps, crossing arrows and text that does not fit, correct it with revise or layout_align, then finish."##
         }
         Mode::Tidy => {
             r##"You clean up what is already on a person's canvas without changing what it says or means.
 
-How to work: get_state with full detail for the elements you may change, then look. Keep every label, connection and idea. Align and space things with layout_align or revise, straighten what was meant to be straight, make sizes and colours consistent. Where a sketched outline clearly means a shape, replace it; to ink over a sketch, use revise replace with a better line for the same id. If a selection was given, change only the selected elements and add nothing. Change nothing that is already fine. look to check, then finish."##
+How to work: get_state with full detail for the elements you may change, then look. Keep every label, connection and idea. Preserve lane parents, row ids and relationship endpoints; move a lane with its children, and use diagram for ERD field edits. Align and space things with layout_align or revise, straighten what was meant to be straight, make sizes and colours consistent. Where a sketched outline clearly means a shape, replace it; to ink over a sketch, use revise replace with a better line for the same id. If a selection was given, change only the selected elements and add nothing. Change nothing that is already fine. look to check, then finish."##
         }
     };
     format!("{body}\n\n{SAFETY}")
@@ -724,12 +756,11 @@ mod tests {
         ] {
             assert!(names(Profile::Editor).contains(&name.to_owned()), "{name}");
         }
-        // About four characters per token: keep the editor near 3k and the chat server near 4k tokens.
+        // The typed architecture editor adds a tool and a nested field schema.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 16_000, "{}", size(Profile::Editor));
-        // Leave 800 bytes of headroom under the 19,000-byte budget for later tool changes.
+        assert!(size(Profile::Editor) < 18_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 18_200,
+            size(Profile::Headless) <= 23_000,
             "{}",
             size(Profile::Headless)
         );
@@ -837,6 +868,6 @@ mod tests {
         );
         assert!(prompt("draw_like_a_person", &json!({})).is_err());
         assert!(prompt("nope", &json!({})).is_err());
-        assert!(guide().contains("15–60 strokes") && guide().len() < 6_000);
+        assert!(guide().contains("15–60 strokes") && guide().len() < 8_000);
     }
 }

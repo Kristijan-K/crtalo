@@ -81,7 +81,7 @@ pub fn draw_order(document: &Document) -> Vec<usize> {
         .elements
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.kind == "frame")
+        .filter(|(_, e)| matches!(e.kind.as_str(), "frame" | "lane"))
         .map(|(i, e)| (e.id.as_str(), i))
         .collect();
     let mut placed = vec![false; document.elements.len()];
@@ -1264,7 +1264,7 @@ pub fn bindable_near(document: &Document, x: f32, y: f32, radius: f32) -> Option
                 && e.kind != "text"
                 && contains(e, [x, y], radius)
                 // Inside a frame the canvas is free; only its border takes connectors.
-                && (e.kind != "frame" || !contains(e, [x, y], -radius))
+                && (!matches!(e.kind.as_str(), "frame" | "lane") || !contains(e, [x, y], -radius))
         })
         .map(|e| e.id.clone())
 }

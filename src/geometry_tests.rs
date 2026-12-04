@@ -177,6 +177,7 @@ fn anchors_resolve_on_shapes_code_lines_and_table_rows() {
     table.table = Some(TableData {
         rows: vec![vec!["h".into()], vec!["one".into()], vec!["two".into()]],
         header: true,
+        row_ids: Vec::new(),
     });
     let far = shape("far", "rect", 900.0, 100.0, 100.0, 100.0);
     let mut c = arrow("c", Some("code"), Some("far"));
@@ -482,7 +483,10 @@ fn code_shrinks_to_fit_unless_a_size_is_set() {
 #[test]
 fn the_showcase_is_valid_and_hit_where_it_is_drawn() {
     let text = include_str!("../tests/fixtures/showcase.json");
-    let d: Document = serde_json::from_str(text).unwrap();
+    let mut d: Document = serde_json::from_str(text).unwrap();
+    // Keep the historical showcase stable while also exercising the new diagram kinds.
+    d.elements.push(Element::new("lane", 1500.0, 200.0));
+    d.elements.push(Element::new("database", 1800.0, 400.0));
     d.validate().unwrap();
     let index = Index::new(&d);
     for e in d.elements.iter().filter(|e| !e.hidden && is_path(e)) {

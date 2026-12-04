@@ -799,6 +799,13 @@ fn element_svg(
         "text" => label_text(out, e, theme),
         "image" => image_element(out, e, assets),
         "table" => cards::table(out, e, theme),
+        "lane" => cards::lane(out, e, theme),
+        "database" => {
+            let (body, rim) = crate::architecture::database_paths(e);
+            freehand(out, &body, theme, mine);
+            freehand(out, &rim, theme, mine);
+            label_text(out, e, theme);
+        }
         "code" => cards::code(out, e, theme),
         "frame" => {
             let mut r = e.clone();

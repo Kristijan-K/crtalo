@@ -37,6 +37,10 @@ The **style panel** sets stroke, fill, width, opacity, dash and fill style for n
 
 Rectangles, ellipses, diamonds, lines, arrows, text, sticky notes, frames and UI pieces (button, input, card, navbar) are all editable. Arrows bind to shapes at their ends and follow them when they move. Selection has handles for resizing and rotation. Snapping, alignment, distribution and grouping help with layout. Layers lists everything in order, and you can reorder frames there.
 
+**Insert → Diagram** adds horizontal swimlane rows (left-to-right flow), vertical swimlane columns (top-to-bottom flow), a database cylinder or an ERD table. The three lanes are separate editable elements: double-click a name, resize with handles, duplicate a lane to add one, or drag it to reorder. Dropping a shape in a lane makes it a member; moving the lane moves its members. Drag a member out to detach it or into another lane to move it. Cross-lane arrows stay bound to the shapes rather than either lane.
+
+Double-click a newly inserted ERD table to edit its title and fields: first line is the title, then one `name | type | PK/FK` field per line. Ctrl+Enter saves; Esc cancels. Drag an arrow to a table row to bind it to that row. Reordering or renaming fields preserves their relationships; a referenced field cannot be removed until its relationship is detached or deleted. Existing imported tables remain unchanged and use the same renderer. Arrow-end styles **one** and **many** provide the basic ERD cardinality marks.
+
 ### Paste anything
 
 Paste at the pointer with Ctrl+V. OpenDraw reads what you pasted, places its best guess and shows a small chooser (for example **Shapes**, **Code**, **Picture** or **Text**) so you can switch the reading. It understands:
@@ -155,6 +159,8 @@ The service binds **only** `127.0.0.1` and needs a bearer token on every route. 
 ```
 
 Then check `opencode mcp list`. An example chat request: "Use OpenDraw to create an editable three-box checkout diagram, and make a short drawing replay video. Return the document and preview." For a diagram the model calls `opendraw-headless_create_drawing` with a plan, then `opendraw-headless_get_drawing` until the job completes. For a hand drawing the model should use `canvas_open` and the staged tools (`draw`, `fill`, `look`, `finish`, `export`), which draw stroke by stroke: pencil construction, ink, marker colour, shading. A `create_drawing` plan with no arrows, frames, sticky notes, UI kinds, bound lines or labelled shapes is also drawn as a hand drawing: smoothed ink, thin light-grey strokes as pencil construction without fill, and fills as marker colouring after their outlines. Elements without `style.fill` get no fill. After installing a new build, restart the service and reconnect OpenCode to it; chats that were already open keep their old tool list. `include_preview: true` returns a PNG in the result when it is at most 2 MB. The result has authenticated artifact URLs and absolute local paths. The returned document opens in OpenDraw.
+
+For architecture, use `canvas_open` in `diagram` mode, then `shapes` with `lane`, `database` and `erd_table` kinds. ERD fields take `{id,name,type,key}`; arrow ends can use `{id,field}`. Use `diagram` to change lane membership or edit/reorder fields without losing relationships, `revise` to move lanes with their contents, and `get_state` with full detail to inspect field IDs. Each headless edit requires the latest `revision`; the same shapes and diagram tools are available to the in-editor Diagram and Tidy agents. See the `opendraw://guide/drawing` resource for the complete workflow.
 
 **Over HTTP.** `POST /v1/jobs` returns HTTP 202 and a job ID. Send exactly one of `plan` or `prompt`:
 
@@ -346,6 +352,7 @@ Autosave replaces the file with a new one, so it does not follow a symlink. Open
 - **Marker colour** is clipped to its region. Very complex regions that exceed the clipping budget lose their marker passes without a warning. Shade is lighter than the prototype because Rune layers have no multiply blend. Hatch-filled shapes export as a solid colour in SVG/PDF.
 - **Exports.** SVG and PDF draw soft card shadows and exact rounded corners. PDF uses the non-embedded standard fonts with WinAnsi encoding, so other Unicode characters become `?`.
 - **Connectors.** Arrows are created by dragging. A click-click connector workflow and space-drag panning are still to do.
+- **Architecture.** Lane resize/reorder is manual; rotating a lane does not rotate or reassign its contents. ERD fields use a simple pipe-delimited editor (literal `|` in a field is not supported there). Cardinality exposes `one` and `many`, not the complete optionality notation. Existing CSV, SQL and Mermaid tables do not automatically acquire stable ERD field IDs. Excalidraw flattens tables and architecture-specific semantics; keep the OpenDraw document as the editable source. Older OpenDraw builds cannot read the new lane and database kinds.
 - **External changes** are detected on a best-effort basis. This is not multi-writer synchronisation.
 - **Close-time failures.** If both saving and the close-time recovery copy fail, the current Rune close hook cannot keep the window open. The failure is written to standard error.
 - **Acceptance.** Local editing, autosave, pointer interaction and a live AI generation flow have been exercised. The full acceptance matrix in [DESIGN.md](DESIGN.md) is not finished.

@@ -19,7 +19,17 @@ impl AppState {
         let name = name.trim();
         let mut next = self.store.document.clone();
         if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
-            e.label = (!name.is_empty()).then(|| name.to_owned());
+            if let Some(table) = e.table.as_mut().filter(|t| !t.row_ids.is_empty()) {
+                if name.is_empty() || name.len() > 2_000 {
+                    self.error = Some("An ERD table needs a title under 2000 characters".into());
+                    return;
+                }
+                if let Some(title) = table.rows.first_mut().and_then(|row| row.first_mut()) {
+                    *title = name.to_owned();
+                }
+            } else {
+                e.label = (!name.is_empty()).then(|| name.to_owned());
+            }
         } else {
             return;
         }

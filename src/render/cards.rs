@@ -3,7 +3,7 @@ use super::text::{self, Type};
 use super::{Local, Theme, shapes};
 use crate::assets::Picture;
 use crate::geometry::{self, FRAME_TITLE, TITLE_BAR};
-use crate::scene::{Align, Dash, Element, Font};
+use crate::scene::{Align, Dash, Element, Font, LaneOrientation};
 use rune::tok::{Family, TextStyle};
 use rune::{Color, El, LineCap, Shape, canvas, el, rich, text as label};
 use rune_kit::syntax::{self, SyntaxTheme};
@@ -88,6 +88,45 @@ pub fn frame(local: &Local, e: &Element, theme: &Theme) -> El {
                 .absolute(0.0, (4.0 - FRAME_TITLE) * z),
         );
     }
+    out
+}
+
+/// A lane is a translucent header and an empty body, so objects stay readable on any paper.
+pub fn lane(local: &Local, e: &Element, theme: &Theme) -> El {
+    let z = local.zoom;
+    let vertical = e
+        .lane
+        .as_ref()
+        .is_some_and(|l| l.orientation == LaneOrientation::Vertical);
+    let (bw, bh) = if vertical {
+        (e.w, e.h.min(40.0))
+    } else {
+        (e.w.min(112.0), e.h)
+    };
+    let ink = theme.color(&e.style.stroke);
+    let band = theme.color(&e.style.fill);
+    let mut out = card(local, e)
+        .child(el().absolute(0.0, 0.0).size(bw * z, bh * z).fill(band))
+        .border(shapes::line_width(e, z).unwrap_or(0.0), ink);
+    let look = Type {
+        font: geometry::font(e),
+        size: e.style.font_size.unwrap_or(13.0),
+        weight: 600.0,
+    };
+    let title = e.label.as_deref().unwrap_or("");
+    let width = (bw - 20.0).max(1.0);
+    let wrapped = text::wrap(title, look, width, 3);
+    let height = wrapped.lines.len() as f32 * look.size * text::LINE;
+    let title_color = e
+        .style
+        .text_color
+        .as_deref()
+        .map(|c| theme.color(c))
+        .unwrap_or_else(|| theme.on(band));
+    out = out.child(
+        text::lines(&wrapped.lines, look, title_color, Align::Left, width, z)
+            .absolute(10.0 * z, ((bh - height) / 2.0).max(2.0) * z),
+    );
     out
 }
 

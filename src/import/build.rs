@@ -647,6 +647,7 @@ fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<Strin
             e.table = Some(TableData {
                 rows: node.rows.clone(),
                 header: true,
+                row_ids: Vec::new(),
             });
             e.id.clone()
         }

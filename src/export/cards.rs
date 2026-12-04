@@ -5,7 +5,7 @@ use crate::geometry::{self, FRAME_TITLE, TITLE_BAR};
 use crate::render::Theme;
 use crate::render::text::{self, Type};
 use crate::render::{CodeTheme, code_theme};
-use crate::scene::{Align, Element, Font};
+use crate::scene::{Align, Element, Font, LaneOrientation};
 use rune::Color;
 use rune_kit::syntax;
 use std::fmt::Write as _;
@@ -234,6 +234,50 @@ pub(super) fn table(out: &mut String, e: &Element, theme: &Theme) {
     if lw > 0.0 {
         border(out, e, line, lw);
     }
+    if turned {
+        out.push_str("</g>\n");
+    }
+}
+
+pub(super) fn lane(out: &mut String, e: &Element, theme: &Theme) {
+    let turned = open_turned(out, e);
+    let vertical = e
+        .lane
+        .as_ref()
+        .is_some_and(|l| l.orientation == LaneOrientation::Vertical);
+    let (bw, bh) = if vertical {
+        (e.w, e.h.min(40.0))
+    } else {
+        (e.w.min(112.0), e.h)
+    };
+    let band = theme.color(&e.style.fill);
+    rect(out, e.x, e.y, bw, bh, 0.0, band);
+    border(out, e, theme.color(&e.style.stroke), e.style.stroke_width);
+    let look = Type {
+        font: geometry::font(e),
+        size: e.style.font_size.unwrap_or(13.0),
+        weight: 600.0,
+    };
+    let width = (bw - 20.0).max(1.0);
+    let wrapped = text::wrap(e.label.as_deref().unwrap_or(""), look, width, 3);
+    let height = wrapped.lines.len() as f32 * look.size * text::LINE;
+    text_block(
+        out,
+        &Block {
+            lines: &wrapped.lines,
+            look,
+            color: e
+                .style
+                .text_color
+                .as_deref()
+                .map(|c| theme.color(c))
+                .unwrap_or_else(|| theme.on(band)),
+            align: Align::Left,
+            left: e.x + 10.0,
+            width,
+            top: e.y + ((bh - height) / 2.0).max(2.0),
+        },
+    );
     if turned {
         out.push_str("</g>\n");
     }

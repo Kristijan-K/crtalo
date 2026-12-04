@@ -53,6 +53,7 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popover {
     FileMenu,
+    DiagramMenu,
     BrushFlyout,
     PaletteSets,
     MoreTools,

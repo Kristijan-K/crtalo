@@ -19,6 +19,8 @@ const AREA_KINDS: &[&str] = &[
     "diamond",
     "sticky",
     "frame",
+    "lane",
+    "database",
     "table",
     "code",
     "ui_button",
@@ -302,14 +304,20 @@ struct Wanted {
 fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
     if !kinds.is_empty() {
         let freehand = kinds.iter().any(|k| k == "freehand");
+        let hand_area = kinds.iter().any(|k| {
+            AREA_KINDS.contains(&k.as_str()) && !matches!(k.as_str(), "lane" | "database")
+        });
+        let textured_area = kinds
+            .iter()
+            .any(|k| AREA_KINDS.contains(&k.as_str()) && k != "lane");
         return Some(Wanted {
             fill: applies(kinds, AREA_KINDS),
             brush: freehand,
-            hand: freehand || applies(kinds, AREA_KINDS),
-            fill_style: applies(kinds, AREA_KINDS),
+            hand: freehand || hand_area,
+            fill_style: textured_area,
             text: applies(kinds, TEXT_KINDS),
             label: applies(kinds, AREA_KINDS),
-            dash: applies(kinds, AREA_KINDS) || applies(kinds, LINE_KINDS),
+            dash: textured_area || applies(kinds, LINE_KINDS),
             arrows: applies(kinds, LINE_KINDS),
             radius: applies(kinds, RADIUS_KINDS),
             paper: false,

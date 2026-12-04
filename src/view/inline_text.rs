@@ -5,7 +5,7 @@ use super::Palette;
 use crate::app::text::font_family;
 use crate::app::{AppState, Modal};
 use crate::scene::{Align, Font};
-use rune::{Color, El, Key, el, text_input};
+use rune::{Color, El, Key, col, el, text, text_input};
 
 fn rune_align(align: Align) -> rune::Align {
     match align {
@@ -27,8 +27,17 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
     let [x, y] = s.world_to_screen(target.x, target.y);
     let width = (target.w.max(120.0) * zoom).max(60.0);
     let font = target.style.font.unwrap_or(Font::Sans);
-    let size = target.style.font_size.unwrap_or(20.0) * zoom;
-    let align = target.style.align.unwrap_or_default();
+    let erd = crate::architecture::editor_text(target).is_some();
+    let size = target
+        .style
+        .font_size
+        .unwrap_or(if erd { 14.0 } else { 20.0 })
+        * zoom;
+    let align = if erd {
+        Align::Left
+    } else {
+        target.style.align.unwrap_or_default()
+    };
     let color = if target.style.stroke == "auto" {
         p.ink
     } else {
@@ -47,7 +56,11 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
         rune::tok::TextStyle::new(size, 500.0).family(font_family(font)),
     )
     .key("inline-text-input")
-    .label("Text")
+    .label(if erd {
+        "ERD: title, then name | type | PK/FK per line"
+    } else {
+        "Text"
+    })
     .align(rune_align(align))
     .color(color)
     .caret(p.accent, p.accent.alpha(0.25))
@@ -71,10 +84,27 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
         }
     });
 
-    root.child(scrim).child(
-        el().key("inline-text")
-            .absolute(x, y)
-            .fill(Color::TRANSPARENT)
-            .child(field),
-    )
+    if erd {
+        root.child(scrim).child(
+            col()
+                .key("inline-text")
+                .absolute(x, y)
+                .fill(p.panel)
+                .padding(8.0)
+                .gap(6.0)
+                .child(
+                    text("Title, then name | type | PK/FK per line · Ctrl+Enter to save")
+                        .font(rune::tok::type_::LABEL)
+                        .color(p.muted),
+                )
+                .child(field),
+        )
+    } else {
+        root.child(scrim).child(
+            el().key("inline-text")
+                .absolute(x, y)
+                .fill(Color::TRANSPARENT)
+                .child(field),
+        )
+    }
 }

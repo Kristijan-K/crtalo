@@ -22,6 +22,8 @@ pub const KINDS: &[&str] = &[
     "freehand",
     "sticky",
     "frame",
+    "lane",
+    "database",
     "image",
     "code",
     "table",
@@ -205,6 +207,9 @@ pub struct Element {
     pub code: Option<CodeData>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table: Option<TableData>,
+    /// Swimlane orientation. A lane is an independent parent for the content it contains.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lane: Option<LaneData>,
     /// What this element was made from, so it can be edited as source again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceData>,
@@ -303,6 +308,18 @@ pub struct TableData {
     pub rows: Vec<Vec<String>>,
     #[serde(default = "yes", skip_serializing_if = "is_true")]
     pub header: bool,
+    /// Stable row identities for ERD tables, including the title at index zero. Empty for
+    /// ordinary imported tables, preserving their existing format and behaviour.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub row_ids: Vec<String>,
+}
+
+names!(LaneOrientation { Horizontal = "horizontal", Vertical = "vertical" });
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct LaneData {
+    #[serde(default)]
+    pub orientation: LaneOrientation,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -424,6 +441,8 @@ impl Element {
             "ui_navbar" => (420.0, 64.0),
             "sticky" => (160.0, 160.0),
             "frame" => (640.0, 400.0),
+            "lane" => (640.0, 150.0),
+            "database" => (160.0, 110.0),
             "code" => (440.0, 200.0),
             "table" => (360.0, 160.0),
             _ => (160.0, 100.0),
@@ -435,6 +454,8 @@ impl Element {
             "ui_modal" => Some("Modal".into()),
             "ui_navbar" => Some("Navigation".into()),
             "frame" => Some("Frame".into()),
+            "lane" => Some("Lane".into()),
+            "database" => Some("Database".into()),
             _ => None,
         };
         let mut style = Style::default();
@@ -453,6 +474,12 @@ impl Element {
                 style.fill = "transparent".into();
                 style.stroke_width = 1.0;
                 style.corner_radius = 4.0;
+            }
+            "lane" => {
+                style.stroke = "#8e9bb3".into();
+                style.fill = "#e9eff9".into();
+                style.stroke_width = 1.0;
+                style.corner_radius = 0.0;
             }
             "table" => {
                 style.stroke = "auto".into();
@@ -487,7 +514,9 @@ impl Element {
             table: (kind == "table").then(|| TableData {
                 rows: vec![vec![String::new(); 3]; 4],
                 header: true,
+                row_ids: Vec::new(),
             }),
+            lane: (kind == "lane").then(LaneData::default),
             ..Self::default()
         }
     }
@@ -623,6 +652,7 @@ fn valid_content(e: &Element) -> bool {
         "image" => e.image.is_some(),
         "code" => e.code.is_some(),
         "table" => e.table.is_some(),
+        "lane" => e.lane.is_some(),
         _ => true,
     };
     content
@@ -651,6 +681,10 @@ fn valid_content(e: &Element) -> bool {
             t.rows.len() <= 2_000
                 && t.rows.iter().all(|r| r.len() <= 200)
                 && t.rows.iter().flatten().map(String::len).sum::<usize>() <= 500_000
+                && (t.row_ids.is_empty()
+                    || (t.row_ids.len() == t.rows.len()
+                        && t.row_ids.iter().all(|id| !id.is_empty() && id.len() <= 128)
+                        && t.row_ids.iter().collect::<HashSet<_>>().len() == t.row_ids.len()))
         })
         && e.source
             .as_ref()
