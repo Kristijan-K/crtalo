@@ -105,7 +105,7 @@ fn svg_text(document: &Document, headless: &Headless, assets: &[PathBuf]) -> Str
     let size = headless.size.unwrap_or([1200.0, 800.0]);
     let viewport = headless.viewport(document, size);
     // The same hand the window draws with: the flag's, else the one saved by calibration.
-    let mine = headless.hand.clone().or_else(crate::app::hand::saved);
+    let mine = headless.hand.or_else(crate::app::hand::saved);
     export::svg(
         document,
         &export::Options {
