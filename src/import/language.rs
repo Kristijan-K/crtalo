@@ -24,12 +24,21 @@ pub fn guess(text: &str) -> Option<&'static str> {
     if looks_like_traceback(s) {
         return Some("text");
     }
+    if log_lines(s) {
+        return Some("log");
+    }
+    if python_block(s) {
+        return Some("python");
+    }
     if starts("#!/") {
         return if has("python") {
             Some("python")
         } else {
             Some("shell")
         };
+    }
+    if starts("<?php") || starts("<?=") || has("<?php") {
+        return Some("php");
     }
     if starts("<!doctype html")
         || starts("<html")
@@ -156,7 +165,8 @@ pub fn guess(text: &str) -> Option<&'static str> {
     {
         return Some("hcl");
     }
-    if starts("$ ")
+    if shell_commands(s)
+        || starts("$ ")
         || starts("export ") && has("=")
         || starts("echo ")
         || starts("sudo ")
@@ -182,6 +192,163 @@ pub fn guess(text: &str) -> Option<&'static str> {
         return Some("yaml");
     }
     None
+}
+
+/// Whether the text is code whose shape alone is strong evidence: a Python block without braces,
+/// shell command lines, log lines or PHP. Such guesses stay confident despite prose-like words.
+pub fn strong_shape(text: &str) -> bool {
+    let s = super::sample(text.trim(), 64_000).trim();
+    python_block(s)
+        || shell_commands(s)
+        || log_lines(s)
+        || s.contains("<?php")
+        || s.starts_with("<?=")
+}
+
+/// Commands a person types at a prompt. Only the first word of each line is checked, so a
+/// sentence has to start with one of these lower-case tools and must not end like prose.
+const SHELL_TOOLS: &[&str] = &[
+    "git",
+    "cargo",
+    "npm",
+    "npx",
+    "yarn",
+    "pnpm",
+    "docker",
+    "kubectl",
+    "helm",
+    "terraform",
+    "ls",
+    "cd",
+    "grep",
+    "curl",
+    "wget",
+    "chmod",
+    "chown",
+    "mkdir",
+    "rm",
+    "cp",
+    "mv",
+    "ssh",
+    "scp",
+    "brew",
+    "apt",
+    "apt-get",
+    "pip",
+    "pip3",
+    "sudo",
+    "systemctl",
+    "journalctl",
+    "tar",
+];
+
+/// Every line (up to twelve) is a shell command with at least one argument.
+fn shell_commands(s: &str) -> bool {
+    let lines: Vec<&str> = s
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(12)
+        .collect();
+    !lines.is_empty()
+        && lines.iter().all(|line| {
+            let line = line.strip_prefix("$ ").unwrap_or(line);
+            let mut words = line.split_whitespace();
+            let Some(tool) = words.next() else {
+                return false;
+            };
+            SHELL_TOOLS.contains(&tool)
+                && words.next().is_some()
+                && !line.ends_with(['.', '?', ':', ','])
+        })
+}
+
+/// A line ending in a colon, from a Python compound statement, followed by a more indented line.
+fn python_block(s: &str) -> bool {
+    let indent = |l: &str| l.len() - l.trim_start().len();
+    s.lines().take(200).collect::<Vec<_>>().windows(2).any(|w| {
+        let head = w[0].trim_end();
+        head.ends_with(':')
+            && python_header(head.trim_start())
+            && !w[1].trim().is_empty()
+            && indent(w[1]) > indent(w[0])
+    })
+}
+
+fn python_header(head: &str) -> bool {
+    let Some(head) = head.strip_suffix(':') else {
+        return false;
+    };
+    if head.contains(['{', ';']) {
+        return false;
+    }
+    if matches!(head, "else" | "try" | "finally") {
+        return true;
+    }
+    if let Some(rest) = head.strip_prefix("for ") {
+        return rest.contains(" in ");
+    }
+    [
+        "if ", "elif ", "while ", "with ", "except ", "def ", "class ",
+    ]
+    .iter()
+    .any(|k| head.starts_with(k))
+}
+
+/// Lines such as `2026-12-04T05:59:17Z ERROR api: request failed` or `[2026-12-04 05:59:17] INFO`:
+/// most of the lines must carry a date, a time and an upper-case level.
+fn log_lines(s: &str) -> bool {
+    let lines: Vec<&str> = s
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .take(50)
+        .collect();
+    !lines.is_empty() && lines.iter().filter(|l| is_log_line(l)).count() * 2 >= lines.len()
+}
+
+fn is_log_line(line: &str) -> bool {
+    let mut words = line.split_whitespace();
+    let Some(first) = words.next() else {
+        return false;
+    };
+    let stamp = first.trim_start_matches('[');
+    let date = stamp.get(..10).unwrap_or("");
+    let dated = date.len() == 10
+        && date.bytes().enumerate().all(|(i, c)| match i {
+            4 | 7 => c == b'-',
+            _ => c.is_ascii_digit(),
+        });
+    if !dated {
+        return false;
+    }
+    let level = if stamp.len() == 10 {
+        // The time is a word of its own: `2026-12-04 05:59:17 WARN`.
+        let time = words.next().unwrap_or("");
+        if !time.contains(':') || !time.starts_with(|c: char| c.is_ascii_digit()) {
+            return false;
+        }
+        words.next()
+    } else {
+        if !stamp.contains(':') {
+            return false;
+        }
+        words.next()
+    };
+    level.is_some_and(|w| {
+        matches!(
+            w.trim_matches(|c: char| !c.is_ascii_alphabetic()),
+            "TRACE"
+                | "DEBUG"
+                | "INFO"
+                | "NOTICE"
+                | "WARN"
+                | "WARNING"
+                | "ERROR"
+                | "FATAL"
+                | "CRITICAL"
+        )
+    })
 }
 
 /// Lines that announce themselves as an RFC 822 style email header, which read as flat
