@@ -49,6 +49,24 @@ const FREE_SHARE: f32 = 0.9;
 /// The shortest and longest a transition's curve runs in the time direction, in local units.
 const MIN_SHIFT: f32 = 24.0;
 const MAX_SHIFT: f32 = 120.0;
+/// The threads style keeps its curves shorter, so a move shows close to its time.
+const THREAD_MIN_SHIFT: f32 = 12.0;
+const THREAD_MAX_SHIFT: f32 = 40.0;
+/// How far a walking track sits beside the track it walks with, in local units.
+const JOIN_GAP: f32 = 7.0;
+/// Two heads closer than this, both walking together, share one name.
+const JOINT_NEAR: f32 = 10.0;
+/// A name that clashes with another moves up by one row of this height, at most NAME_ROWS times.
+const NAME_ROW: f32 = 14.0;
+const NAME_ROWS: usize = 4;
+/// The threads style leaves this much room above its plot, so that names can rise toward the future
+/// edge: the last heads sit at that edge, and four rows of names fit above them.
+const THREAD_NAME_ROOM: f32 = 56.0;
+/// The room kept sideways between two names before they count as clashing.
+const NAME_PAD: f32 = 4.0;
+/// How many passes follow the walks. Each pass copies the partners' lines the pass before drew.
+const WALK_PASSES: usize = 3;
+
 /// Padding around a label's text for its background, and the background's corner radius.
 const BACKING_PAD_X: f32 = 3.0;
 const BACKING_PAD_Y: f32 = 1.0;
@@ -160,15 +178,47 @@ pub enum Action {
         track: usize,
         into: usize,
     },
+    /// The track walks beside the other one from now on, JOIN_GAP to one side of it.
+    Join {
+        track: usize,
+        with: usize,
+    },
+    /// The track stops walking and goes its own way: to its own slot in the lane that the other
+    /// track is in, or to the given lane. The parser fills in the other track from the walk it ends.
+    Leave {
+        track: usize,
+        with: usize,
+        lane: Option<usize>,
+    },
     End {
         track: usize,
     },
 }
 
+impl Action {
+    /// The track an event is about: the one that moves, splits, merges, joins, leaves or ends, or
+    /// the one that starts or is seen.
+    fn track(&self) -> usize {
+        match *self {
+            Action::Start { track, .. }
+            | Action::Event { track }
+            | Action::Move { track, .. }
+            | Action::Split { track, .. }
+            | Action::Merge { track, .. }
+            | Action::Join { track, .. }
+            | Action::Leave { track, .. }
+            | Action::End { track } => track,
+        }
+    }
+}
+
 /// One line of the source, once its names are resolved.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
+    /// When the event happens. For a range this is its end.
     pub t: f32,
+    /// Where a range starts. A move, join, leave or merge curves from here to t.
+    pub from: Option<f32>,
     pub action: Action,
     pub label: String,
 }
@@ -196,6 +246,8 @@ enum Verb {
     Split,
     Merge,
     End,
+    Join,
+    Leave,
 }
 
 impl Verb {
@@ -207,6 +259,8 @@ impl Verb {
             "split" => Verb::Split,
             "merge" => Verb::Merge,
             "end" => Verb::End,
+            "join" => Verb::Join,
+            "leave" => Verb::Leave,
             _ => return None,
         })
     }
@@ -219,13 +273,21 @@ impl Verb {
             Verb::Split => "split",
             Verb::Merge => "merge",
             Verb::End => "end",
+            Verb::Join => "join",
+            Verb::Leave => "leave",
         }
+    }
+
+    /// Whether the verb may take a range of times rather than a single time.
+    fn takes_range(self) -> bool {
+        matches!(self, Verb::Move | Verb::Merge | Verb::Join | Verb::Leave)
     }
 }
 
 /// An event line as read, before its names are looked up.
 struct Step {
     t: f32,
+    from: Option<f32>,
     line: usize,
     verb: Verb,
     args: String,
@@ -259,6 +321,49 @@ fn split_word(text: &str) -> (&str, &str) {
     match text.find(char::is_whitespace) {
         Some(i) => (&text[..i], text[i..].trim()),
         None => (text, ""),
+    }
+}
+
+/// Reads the time at the start of an event line: one time, or a range t1-t2 that the event spans.
+/// A '-' after the first character starts a range, so "-5" is a negative time and "-10--5" runs
+/// from -10 to -5. Returns the start of the range, if there is one, and the time of the event.
+fn read_time(line: usize, word: &str) -> Result<(Option<f32>, f32), String> {
+    let split = word
+        .char_indices()
+        .skip(1)
+        .find(|&(_, c)| c == '-')
+        .map(|(i, _)| i);
+    let Some(i) = split else {
+        return Ok((None, single_time(line, word)?));
+    };
+    let from = range_time(line, &word[..i])?;
+    let to = range_time(line, &word[i + 1..])?;
+    if from >= to {
+        return Err(format!("line {line}: a range must go forward in time"));
+    }
+    Ok((Some(from), to))
+}
+
+/// One time, which must be a finite number.
+fn single_time(line: usize, word: &str) -> Result<f32, String> {
+    let t: f64 = word
+        .parse()
+        .map_err(|_| format!("line {line}: unknown keyword '{word}'"))?;
+    let t = t as f32;
+    if t.is_finite() {
+        Ok(t)
+    } else {
+        Err(format!("line {line}: time must be a finite number"))
+    }
+}
+
+/// One end of a range, which must be a finite number.
+fn range_time(line: usize, word: &str) -> Result<f32, String> {
+    match word.parse::<f64>() {
+        Ok(t) if (t as f32).is_finite() => Ok(t as f32),
+        _ => Err(format!(
+            "line {line}: a range needs two finite times, such as 16-18"
+        )),
     }
 }
 
@@ -391,13 +496,7 @@ impl Draft {
     }
 
     fn step(&mut self, line: usize, word: &str, rest: &str) -> Result<(), String> {
-        let t: f64 = word
-            .parse()
-            .map_err(|_| format!("line {line}: unknown keyword '{word}'"))?;
-        let t = t as f32;
-        if !t.is_finite() {
-            return Err(format!("line {line}: time must be a finite number"));
-        }
+        let (from, t) = read_time(line, word)?;
         let (verb, args) = split_word(rest);
         if verb.is_empty() {
             return Err(format!("line {line}: missing action after the time"));
@@ -405,11 +504,17 @@ impl Draft {
         let Some(verb) = Verb::parse(verb) else {
             return Err(format!("line {line}: unknown keyword '{verb}'"));
         };
+        if from.is_some() && !verb.takes_range() {
+            return Err(format!(
+                "line {line}: only move, join, leave and merge take a time range"
+            ));
+        }
         if self.steps.len() >= MAX_EVENTS {
             return Err(format!("line {line}: more than {MAX_EVENTS} events"));
         }
         self.steps.push(Step {
             t,
+            from,
             line,
             verb,
             args: args.to_owned(),
@@ -479,9 +584,30 @@ impl Draft {
                 let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
                 Action::End { track }
             }
+            Verb::Join => {
+                let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
+                let with =
+                    self.track_ref(line, take(&mut rest, line, verb, "track to walk with")?)?;
+                Action::Join { track, with }
+            }
+            Verb::Leave => {
+                let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
+                // A lane id after the track sends it to that lane; anything else is the label.
+                let (word, after) = split_word(rest);
+                let lane = self.lane_ids.get(word).copied();
+                if lane.is_some() {
+                    rest = after;
+                }
+                Action::Leave {
+                    track,
+                    with: track,
+                    lane,
+                }
+            }
         };
         Ok(Event {
             t: step.t,
+            from: step.from,
             action,
             label: label_or(line, rest, "")?,
         })
@@ -496,7 +622,7 @@ impl Draft {
         }
         // A stable sort: events at the same time keep the order they were written in.
         events.sort_by(|a, b| a.1.t.total_cmp(&b.1.t));
-        check_order(&events, &self.tracks)?;
+        check_order(&mut events, &self.tracks)?;
         let events: Vec<Event> = events.into_iter().map(|(_, e)| e).collect();
         let (t_min, t_max) = events
             .iter()
@@ -531,61 +657,166 @@ impl Draft {
     }
 }
 
-/// Checks each event against the state its track is in, in time order.
-fn check_order(events: &[(usize, Event)], tracks: &[Track]) -> Result<(), String> {
+/// Checks each event against the state its track is in, in time order. A track may walk with one
+/// other track at a time, and a track that someone walks with may not walk with anyone. A leave
+/// learns here whom its track was walking with. Moving, splitting, merging or ending ends a walk.
+fn check_order(events: &mut [(usize, Event)], tracks: &[Track]) -> Result<(), String> {
     let mut state = vec![State::Waiting; tracks.len()];
-    let alive = |state: &[State], line: usize, track: usize| match state[track] {
+    let mut walking: Vec<Option<usize>> = vec![None; tracks.len()];
+    let mut last: Vec<Option<f32>> = vec![None; tracks.len()];
+    for (line, event) in events.iter_mut() {
+        let line = *line;
+        if let Some(from) = event.from {
+            let track = event.action.track();
+            if let Some(prev) = last[track] {
+                if from < prev {
+                    return Err(format!(
+                        "line {line}: the range starts before {}'s previous event at {}",
+                        tracks[track].id,
+                        format_time(prev)
+                    ));
+                }
+            }
+        }
+        check_action(line, &mut event.action, &mut state, &mut walking, tracks)?;
+        match &event.action {
+            Action::Split { track, new, .. } => {
+                last[*track] = Some(event.t);
+                last[*new] = Some(event.t);
+            }
+            action => last[action.track()] = Some(event.t),
+        }
+    }
+    Ok(())
+}
+
+/// Checks one event against the state of the tracks and updates the state. A leave fills in the
+/// track it was walking with.
+fn check_action(
+    line: usize,
+    action: &mut Action,
+    state: &mut [State],
+    walking: &mut [Option<usize>],
+    tracks: &[Track],
+) -> Result<(), String> {
+    let name = |track: usize| tracks[track].id.as_str();
+    match action {
+        Action::Start { track, .. } => {
+            if state[*track] != State::Waiting {
+                return Err(format!(
+                    "line {line}: track {} has already started",
+                    name(*track)
+                ));
+            }
+            state[*track] = State::Alive;
+        }
+        Action::Event { track } => alive(state, tracks, line, *track)?,
+        Action::Move { track, .. } => {
+            alive(state, tracks, line, *track)?;
+            walking[*track] = None;
+        }
+        Action::Split { track, new, .. } => {
+            alive(state, tracks, line, *track)?;
+            walking[*track] = None;
+            if state[*new] != State::Waiting {
+                return Err(format!(
+                    "line {line}: track {} has already started",
+                    name(*new)
+                ));
+            }
+            state[*new] = State::Alive;
+        }
+        Action::Merge { track, into } => {
+            alive(state, tracks, line, *track)?;
+            if *track == *into {
+                return Err(format!(
+                    "line {line}: track {} cannot merge into itself",
+                    name(*track)
+                ));
+            }
+            alive(state, tracks, line, *into)?;
+            end_track(state, walking, *track);
+        }
+        Action::Join { track, with } => {
+            let (track, with) = (*track, *with);
+            alive(state, tracks, line, track)?;
+            alive(state, tracks, line, with)?;
+            if track == with {
+                return Err(format!(
+                    "line {line}: track {} cannot walk with itself",
+                    name(track)
+                ));
+            }
+            if let Some(other) = walking[track] {
+                return Err(format!(
+                    "line {line}: {} is already walking with {}; leave first",
+                    name(track),
+                    name(other)
+                ));
+            }
+            if let Some(other) = walking[with] {
+                return Err(format!(
+                    "line {line}: {} is walking with {}; join {} instead",
+                    name(with),
+                    name(other),
+                    name(other)
+                ));
+            }
+            if walking.contains(&Some(track)) {
+                return Err(format!(
+                    "line {line}: {} has someone walking with it; they must leave first",
+                    name(track)
+                ));
+            }
+            walking[track] = Some(with);
+        }
+        Action::Leave { track, with, .. } => {
+            alive(state, tracks, line, *track)?;
+            let Some(other) = walking[*track].take() else {
+                return Err(format!(
+                    "line {line}: {} is not walking with anyone",
+                    name(*track)
+                ));
+            };
+            *with = other;
+        }
+        Action::End { track } => {
+            alive(state, tracks, line, *track)?;
+            end_track(state, walking, *track);
+        }
+    }
+    Ok(())
+}
+
+/// Fails unless the track is alive: started, and not yet ended or merged.
+fn alive(state: &[State], tracks: &[Track], line: usize, track: usize) -> Result<(), String> {
+    match state[track] {
         State::Alive => Ok(()),
         State::Waiting => Err(format!(
             "line {line}: track {} has not started",
             tracks[track].id
         )),
         State::Ended => Err(format!("line {line}: track {} has ended", tracks[track].id)),
-    };
-    for (line, event) in events {
-        let line = *line;
-        match event.action {
-            Action::Start { track, .. } => {
-                if state[track] != State::Waiting {
-                    return Err(format!(
-                        "line {line}: track {} has already started",
-                        tracks[track].id
-                    ));
-                }
-                state[track] = State::Alive;
-            }
-            Action::Event { track } | Action::Move { track, .. } => alive(&state, line, track)?,
-            Action::Split { track, new, .. } => {
-                alive(&state, line, track)?;
-                if state[new] != State::Waiting {
-                    return Err(format!(
-                        "line {line}: track {} has already started",
-                        tracks[new].id
-                    ));
-                }
-                state[new] = State::Alive;
-            }
-            Action::Merge { track, into } => {
-                alive(&state, line, track)?;
-                if track == into {
-                    return Err(format!(
-                        "line {line}: track {} cannot merge into itself",
-                        tracks[track].id
-                    ));
-                }
-                alive(&state, line, into)?;
-                state[track] = State::Ended;
-            }
-            Action::End { track } => {
-                alive(&state, line, track)?;
-                state[track] = State::Ended;
-            }
+    }
+}
+
+/// Ends a track. It stops walking, and anyone walking with it leaves at once.
+fn end_track(state: &mut [State], walking: &mut [Option<usize>], track: usize) {
+    state[track] = State::Ended;
+    walking[track] = None;
+    for partner in walking.iter_mut() {
+        if *partner == Some(track) {
+            *partner = None;
         }
     }
-    Ok(())
 }
 
 /// Parses timeline source. Errors name the 1-based line they come from.
+///
+/// An event line starts with its time, or with a range such as `1990-1995`. Only move, join, leave
+/// and merge take a range: the event happens at the end of it, and its curve runs across all of it.
+/// `join <track> <other>` makes a track walk beside another from then on, and `leave <track>` ends
+/// that walk. A track that walks with another moves with it, through its moves, until it leaves.
 pub fn parse(text: &str) -> Result<Timeline, String> {
     if text.chars().count() > MAX_CHARS {
         return Err(format!("timeline is longer than {MAX_CHARS} characters"));
@@ -703,6 +934,27 @@ pub struct Layout {
     pub lanes_declared: bool,
     /// Per track, the y spans where its lines bend. The threads style keeps its waves off them.
     pub bends: Vec<Vec<(f32, f32)>>,
+    /// Per track, the stretches of its line where it walks with another track.
+    pub walks: Vec<Vec<Walk>>,
+}
+
+/// A stretch of a track's line, between two heights, where the track walks with another track.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Walk {
+    pub lo: f32,
+    pub hi: f32,
+    pub with: usize,
+}
+
+impl Layout {
+    /// The track that a track walks with at a height, if it is walking then.
+    pub fn walking_with(&self, track: usize, y: f32) -> Option<usize> {
+        self.walks
+            .get(track)?
+            .iter()
+            .find(|w| y >= w.lo - 1e-3 && y <= w.hi + 1e-3)
+            .map(|w| w.with)
+    }
 }
 
 /// Which slot each track has in each lane, and how many slots each lane has.
@@ -733,7 +985,8 @@ impl Slots {
 }
 
 /// The lane each event happens in, and the slots of every track. Slots are fixed by the events
-/// alone, so a track's line never moves while it stays in one lane.
+/// alone, so a track's line never moves while it stays in one lane. A walking track has no slot of
+/// its own: it sits beside its partner. When it leaves, it takes a slot in the lane it goes to.
 fn settle(tl: &Timeline) -> (Vec<usize>, Slots) {
     let mut now = vec![0usize; tl.tracks.len()];
     let mut slots = Slots {
@@ -752,6 +1005,16 @@ fn settle(tl: &Timeline) -> (Vec<usize>, Slots) {
                 let lane = lane.unwrap_or(now[track]);
                 slots.enter(new, lane);
                 now[new] = lane;
+                lane
+            }
+            Action::Join { track, with } => {
+                now[track] = now[with];
+                now[with]
+            }
+            Action::Leave { track, with, lane } => {
+                let lane = lane.unwrap_or(now[with]);
+                slots.enter(track, lane);
+                now[track] = lane;
                 lane
             }
             Action::Event { track } | Action::Merge { track, .. } | Action::End { track } => {
@@ -878,7 +1141,10 @@ fn neighbours(tl: &Timeline) -> Vec<(Option<f32>, Option<f32>)> {
     for (i, event) in tl.events.iter().enumerate() {
         match event.action {
             Action::Start { track, .. } | Action::Event { track } => last[track] = Some(event.t),
-            Action::Move { track, .. } | Action::Merge { track, .. } => {
+            Action::Move { track, .. }
+            | Action::Merge { track, .. }
+            | Action::Join { track, .. }
+            | Action::Leave { track, .. } => {
                 out[i].0 = last[track];
                 last[track] = Some(event.t);
             }
@@ -895,7 +1161,10 @@ fn neighbours(tl: &Timeline) -> Vec<(Option<f32>, Option<f32>)> {
             Action::Start { track, .. } | Action::Event { track } | Action::End { track } => {
                 next[track] = Some(event.t)
             }
-            Action::Move { track, .. } | Action::Merge { track, .. } => {
+            Action::Move { track, .. }
+            | Action::Merge { track, .. }
+            | Action::Join { track, .. }
+            | Action::Leave { track, .. } => {
                 out[i].1 = next[track];
                 next[track] = Some(event.t);
             }
@@ -910,128 +1179,386 @@ fn neighbours(tl: &Timeline) -> Vec<(Option<f32>, Option<f32>)> {
 }
 
 /// How far each event's curve runs in the time direction, in local units, for the events that move a
-/// line (zero for the rest). An arriving curve, a move's or a merge's, takes its height from the gap
-/// to the track's previous event. A split's new track takes it from the gap to its next event. A
-/// curve takes 60% of its gap, within 24 and 120 units, and never more than 90% of it.
+/// line (zero for the rest). An arriving curve (a move, join, leave or merge) takes its height from the
+/// gap to the track's previous event. A split's new track takes it from the gap to its next event. A
+/// curve takes 60% of its gap, within 24 and 120 units in the chart style or 12 and 40 in the threads
+/// style, and never more than 90% of it. A curve with a time range runs exactly across that range.
 fn transition_heights(tl: &Timeline, scale: &Scale) -> Vec<f32> {
+    let (least, most) = match tl.look {
+        Look::Chart => (MIN_SHIFT, MAX_SHIFT),
+        Look::Threads => (THREAD_MIN_SHIFT, THREAD_MAX_SHIFT),
+    };
     neighbours(tl)
         .into_iter()
         .zip(&tl.events)
         .map(|((before, after), event)| {
             let y = scale.y(event.t);
+            if let Some(from) = event.from {
+                return scale.sign() * (y - scale.y(from));
+            }
             let gap = match event.action {
-                Action::Move { .. } | Action::Merge { .. } => {
-                    (y - scale.y(before.unwrap_or(tl.t_min))).abs()
-                }
+                Action::Move { .. }
+                | Action::Merge { .. }
+                | Action::Join { .. }
+                | Action::Leave { .. } => (y - scale.y(before.unwrap_or(tl.t_min))).abs(),
                 Action::Split { .. } => (scale.y(after.unwrap_or(tl.t_max)) - y).abs(),
                 Action::Start { .. } | Action::Event { .. } | Action::End { .. } => return 0.0,
             };
-            (ROOM_SHARE * gap)
-                .clamp(MIN_SHIFT, MAX_SHIFT)
-                .min(FREE_SHARE * gap)
+            (ROOM_SHARE * gap).clamp(least, most).min(FREE_SHARE * gap)
         })
         .collect()
+}
+
+/// A walk that is open: the track stays JOIN_GAP to one side of its partner until it leaves.
+#[derive(Clone, Copy, Debug)]
+struct Walking {
+    with: usize,
+    /// -1 when the track is on the earlier side of its partner, +1 when it is on the later side.
+    side: f32,
+    /// The height the walk began at.
+    start: f32,
+}
+
+/// What every pass over the events shares.
+struct Frame<'a> {
+    tl: &'a Timeline,
+    scale: Scale,
+    w: f32,
+    lane_of: Vec<usize>,
+    heights: Vec<f32>,
+    left: f32,
+    lane_w: f32,
+    slots: Slots,
+}
+
+impl Frame<'_> {
+    /// The x of a track's slot in a lane.
+    fn x_of(&self, track: usize, lane: usize) -> f32 {
+        let n = self.slots.count(lane) as f32;
+        let lane_left = self.left + lane as f32 * self.lane_w;
+        lane_left + self.lane_w * (self.slots.slot(track, lane) as f32 + 1.0) / (n + 1.0)
+    }
+}
+
+/// The lines, walks and notes that one pass over the events makes.
+struct Built {
+    paths: Vec<Vec<Point>>,
+    bends: Vec<Vec<(f32, f32)>>,
+    walks: Vec<Vec<Walk>>,
+    marks: Vec<Mark>,
+    labels: Vec<Label>,
+}
+
+/// One pass over the events. A walk copies its partner's line, so prev holds the lines the last
+/// pass drew: a partner's later moves are then known before the walk is closed.
+struct Pass<'a> {
+    frame: &'a Frame<'a>,
+    prev: Option<&'a [Vec<Point>]>,
+    alive: Vec<Option<f32>>,
+    paths: Vec<Vec<Point>>,
+    bends: Vec<Vec<(f32, f32)>>,
+    walking: Vec<Option<Walking>>,
+    walks: Vec<Vec<Walk>>,
+    notes: Notes,
+    /// Event dots on walking tracks, placed once every line is known: the track, the time, the
+    /// height and the label.
+    dots: Vec<(usize, f32, f32, String)>,
+}
+
+impl<'a> Pass<'a> {
+    fn new(frame: &'a Frame<'a>, prev: Option<&'a [Vec<Point>]>) -> Self {
+        let n = frame.tl.tracks.len();
+        Pass {
+            frame,
+            prev,
+            alive: vec![None; n],
+            paths: vec![Vec::new(); n],
+            bends: vec![Vec::new(); n],
+            walking: vec![None; n],
+            walks: vec![Vec::new(); n],
+            notes: Notes {
+                w: frame.w,
+                colours: frame.tl.tracks.iter().map(|t| t.colour.clone()).collect(),
+                marks: Vec::new(),
+                labels: Vec::new(),
+            },
+            dots: Vec::new(),
+        }
+    }
+
+    fn sign(&self) -> f32 {
+        self.frame.scale.sign()
+    }
+
+    /// The height a curve leaves its line at, when it arrives at y after h units.
+    fn depart(&self, y: f32, h: f32) -> f32 {
+        y - self.sign() * h
+    }
+
+    /// A track's line up to a height: as the last pass drew it, or as it stands so far, held
+    /// straight on to the height.
+    fn line_through(&self, track: usize, y: f32) -> Vec<Point> {
+        let mut line = match self.prev {
+            Some(prev) => prev[track].clone(),
+            None => self.paths[track].clone(),
+        };
+        if let (Some(x), Some(last)) = (self.alive[track], line.last().copied()) {
+            if (y - last[1]) * self.sign() > 0.0 {
+                line_to(&mut line, [x, y]);
+            }
+        }
+        line
+    }
+
+    /// Where a track is at a height, from the last pass or from the walk so far.
+    fn x_now(&self, track: usize, y: f32) -> Option<f32> {
+        match (self.prev, self.walking[track]) {
+            (None, Some(walk)) => {
+                let partner = x_at(&self.line_through(walk.with, y), y)?;
+                Some(partner + walk.side * JOIN_GAP)
+            }
+            (None, None) => self.alive[track],
+            (Some(_), _) => x_at(&self.line_through(track, y), y),
+        }
+    }
+
+    /// Ends a track's walk at a height. The track's line follows its partner's, offset beside it,
+    /// from the start of the walk down to the height; the track is then where that line ends.
+    fn close_walk(&mut self, track: usize, to_y: f32) {
+        let Some(walk) = self.walking[track].take() else {
+            return;
+        };
+        let (lo, hi) = span(walk.start, to_y);
+        let mut follow = clip_y(&self.line_through(walk.with, to_y), lo, hi);
+        for point in &mut follow {
+            point[0] += walk.side * JOIN_GAP;
+        }
+        if let Some(last) = follow.last() {
+            self.alive[track] = Some(last[0]);
+        }
+        self.paths[track].extend(follow);
+        self.walks[track].push(Walk {
+            lo,
+            hi,
+            with: walk.with,
+        });
+    }
+
+    /// Moves a track along a curve that leaves its line at depart and arrives at to. Returns false
+    /// when the track is not alive.
+    fn arrive(&mut self, track: usize, depart: f32, to: Point) -> bool {
+        self.close_walk(track, depart);
+        let Some(x) = self.alive[track] else {
+            return false;
+        };
+        let path = &mut self.paths[track];
+        line_to(path, [x, depart]);
+        curve_to(path, to);
+        self.bends[track].push(span(depart, to[1]));
+        self.alive[track] = Some(to[0]);
+        true
+    }
+
+    /// Holds a track at a height: its walk ends there and its line runs straight to it. Returns the
+    /// point, or None when the track is not alive.
+    fn hold(&mut self, track: usize, y: f32) -> Option<Point> {
+        self.close_walk(track, y);
+        let x = self.alive[track]?;
+        line_to(&mut self.paths[track], [x, y]);
+        Some([x, y])
+    }
+
+    /// A track has ended or merged at a height. Anyone walking with it leaves there, straight on.
+    fn retire(&mut self, track: usize, y: f32) {
+        self.alive[track] = None;
+        for other in 0..self.walking.len() {
+            if self.walking[other].is_some_and(|walk| walk.with == track) {
+                self.close_walk(other, y);
+            }
+        }
+    }
+
+    /// Runs one event: the lines it moves, and the dot or label it leaves.
+    fn event(&mut self, i: usize, event: &Event) {
+        let (t, y) = (event.t, self.frame.scale.y(event.t));
+        let lane = self.frame.lane_of.get(i).copied().unwrap_or(0);
+        let h = self.frame.heights.get(i).copied().unwrap_or(0.0);
+        let depart = self.depart(y, h);
+        let label = event.label.as_str();
+        match event.action {
+            Action::Start { track, .. } => {
+                let at = [self.frame.x_of(track, lane), y];
+                self.alive[track] = Some(at[0]);
+                self.paths[track] = vec![at];
+                self.notes.note(track, t, at, false, label, false);
+            }
+            Action::Event { track } => {
+                if self.walking[track].is_some() {
+                    self.dots.push((track, t, y, label.to_owned()));
+                } else if let Some(x) = self.alive[track] {
+                    self.notes.note(track, t, [x, y], false, label, true);
+                }
+            }
+            Action::Move { track, .. } => {
+                let to = [self.frame.x_of(track, lane), y];
+                if self.arrive(track, depart, to) {
+                    self.notes.note(track, t, to, false, label, false);
+                }
+            }
+            Action::Leave { track, .. } => {
+                let to = [self.frame.x_of(track, lane), y];
+                if self.arrive(track, depart, to) {
+                    self.notes.note(track, t, to, false, label, true);
+                }
+            }
+            Action::Join { track, with } => {
+                let (Some(x), Some(partner)) = (self.alive[track], self.x_now(with, y)) else {
+                    return;
+                };
+                let side = if x < partner { -1.0 } else { 1.0 };
+                let to = [partner + side * JOIN_GAP, y];
+                if self.arrive(track, depart, to) {
+                    self.walking[track] = Some(Walking {
+                        with,
+                        side,
+                        start: y,
+                    });
+                    self.notes.note(track, t, to, false, label, true);
+                }
+            }
+            Action::Split { track, new, .. } => {
+                let Some(at) = self.hold(track, y) else {
+                    return;
+                };
+                self.notes.note(track, t, at, false, label, false);
+                let to = [self.frame.x_of(new, lane), y + self.sign() * h];
+                self.paths[new] = vec![at];
+                curve_to(&mut self.paths[new], to);
+                self.bends[new].push(span(y, to[1]));
+                self.alive[new] = Some(to[0]);
+            }
+            Action::Merge { track, into } => {
+                let Some(x) = self.x_now(into, y) else {
+                    return;
+                };
+                let to = [x, y];
+                if self.arrive(track, depart, to) {
+                    self.notes.note(into, t, to, false, label, false);
+                    self.retire(track, y);
+                }
+            }
+            Action::End { track } => {
+                let Some(at) = self.hold(track, y) else {
+                    return;
+                };
+                self.notes.note(track, t, at, true, label, true);
+                self.retire(track, y);
+            }
+        }
+    }
+
+    /// Closes the walks still open at the last time, runs every line a little past it, and then
+    /// places the dots of the walking tracks on their finished lines.
+    fn finish(&mut self) {
+        let tail = self.frame.scale.y(self.frame.tl.t_max) + self.sign() * TAIL;
+        for track in 0..self.walking.len() {
+            self.close_walk(track, tail);
+        }
+        for track in 0..self.alive.len() {
+            let (Some(x), Some(last)) = (self.alive[track], self.paths[track].last().copied())
+            else {
+                continue;
+            };
+            if (tail - last[1]) * self.sign() > 0.0 {
+                line_to(&mut self.paths[track], [x, tail]);
+            }
+        }
+        for (track, t, y, label) in std::mem::take(&mut self.dots) {
+            let x = x_at(&self.paths[track], y).unwrap_or_default();
+            self.notes.note(track, t, [x, y], false, &label, true);
+        }
+    }
+
+    fn into_built(self) -> Built {
+        Built {
+            paths: self.paths,
+            bends: self.bends,
+            walks: self.walks,
+            marks: self.notes.marks,
+            labels: self.notes.labels,
+        }
+    }
+}
+
+/// Walks the events in time order and builds every line. prev holds the lines of the pass before.
+fn walk_events(frame: &Frame<'_>, prev: Option<&[Vec<Point>]>) -> Built {
+    let mut pass = Pass::new(frame, prev);
+    for (i, event) in frame.tl.events.iter().enumerate() {
+        pass.event(i, event);
+    }
+    pass.finish();
+    pass.into_built()
+}
+
+/// The x where a polyline crosses a height, interpolated along the segment that crosses it.
+fn x_at(points: &[Point], y: f32) -> Option<f32> {
+    if let [only] = points {
+        return ((only[1] - y).abs() <= 1e-3).then_some(only[0]);
+    }
+    points.windows(2).find_map(|pair| {
+        let (a, b) = (pair[0], pair[1]);
+        let (lo, hi) = span(a[1], b[1]);
+        if y < lo - 1e-3 || y > hi + 1e-3 {
+            return None;
+        }
+        let f = if (b[1] - a[1]).abs() <= f32::EPSILON {
+            0.0
+        } else {
+            ((y - a[1]) / (b[1] - a[1])).clamp(0.0, 1.0)
+        };
+        Some(a[0] + (b[0] - a[0]) * f)
+    })
 }
 
 /// Lays the timeline out for a box of the given size. Pure: the same input gives the same layout.
 pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
     let left = GUTTER;
     let right = (w - MARGIN).max(left + 1.0);
-    let top = HEADER;
+    let top = match tl.look {
+        Look::Chart => HEADER,
+        Look::Threads => HEADER + THREAD_NAME_ROOM,
+    };
     let bottom = (h - FOOTER).max(top + 1.0);
     let scale = Scale::new(tl, top, bottom);
     let lane_w = (right - left) / tl.lanes.len().max(1) as f32;
     let (lane_of, slots) = settle(tl);
-    let lane_left = |lane: usize| left + lane as f32 * lane_w;
-    let x_of = |track: usize, lane: usize| {
-        let n = slots.count(lane) as f32;
-        lane_left(lane) + lane_w * (slots.slot(track, lane) as f32 + 1.0) / (n + 1.0)
-    };
-    let s = scale.sign();
-    let heights = transition_heights(tl, &scale);
-    let mut notes = Notes {
+    let frame = Frame {
+        tl,
+        scale,
         w,
-        colours: tl.tracks.iter().map(|t| t.colour.clone()).collect(),
-        marks: Vec::new(),
-        labels: Vec::new(),
+        lane_of,
+        heights: transition_heights(tl, &scale),
+        left,
+        lane_w,
+        slots,
     };
-    // Each track's x while it is alive, and its line.
-    let mut alive: Vec<Option<f32>> = vec![None; tl.tracks.len()];
-    let mut paths: Vec<Vec<Point>> = vec![Vec::new(); tl.tracks.len()];
-    let mut bends: Vec<Vec<(f32, f32)>> = vec![Vec::new(); tl.tracks.len()];
-    for (i, event) in tl.events.iter().enumerate() {
-        let y = scale.y(event.t);
-        let lane = lane_of.get(i).copied().unwrap_or(0);
-        let label = event.label.as_str();
-        match event.action {
-            Action::Start { track, .. } => {
-                let at = [x_of(track, lane), y];
-                alive[track] = Some(at[0]);
-                paths[track] = vec![at];
-                notes.note(track, event.t, at, false, label, false);
-            }
-            Action::Event { track } => {
-                if let Some(x) = alive[track] {
-                    notes.note(track, event.t, [x, y], false, label, true);
-                }
-            }
-            Action::Move { track, .. } => {
-                // The curve leaves the old lane a height in the past and arrives in the new lane
-                // at the event, where the dot sits.
-                let Some(x) = alive[track] else { continue };
-                let h = heights[i];
-                let to = x_of(track, lane);
-                line_to(&mut paths[track], [x, y - s * h]);
-                curve_to(&mut paths[track], [to, y]);
-                bends[track].push(span(y - s * h, y));
-                alive[track] = Some(to);
-                notes.note(track, event.t, [to, y], false, label, false);
-            }
-            Action::Split { track, new, .. } => {
-                // The new track leaves the parent's line at the event and reaches its own lane a
-                // height in the future.
-                let Some(x) = alive[track] else { continue };
-                let at = [x, y];
-                line_to(&mut paths[track], at);
-                notes.note(track, event.t, at, false, label, false);
-                let to = x_of(new, lane);
-                let h = heights[i];
-                paths[new] = vec![at];
-                curve_to(&mut paths[new], [to, y + s * h]);
-                bends[new].push(span(y, y + s * h));
-                alive[new] = Some(to);
-            }
-            Action::Merge { track, into } => {
-                // The merging track leaves its lane a height in the past and reaches the target's
-                // lane at the event, where the dot sits.
-                let Some(x) = alive[track] else { continue };
-                let to = alive[into].unwrap_or(x);
-                let h = heights[i];
-                line_to(&mut paths[track], [x, y - s * h]);
-                curve_to(&mut paths[track], [to, y]);
-                bends[track].push(span(y - s * h, y));
-                notes.note(into, event.t, [to, y], false, label, false);
-                alive[track] = None;
-            }
-            Action::End { track } => {
-                let Some(x) = alive[track] else { continue };
-                line_to(&mut paths[track], [x, y]);
-                notes.note(track, event.t, [x, y], true, label, true);
-                alive[track] = None;
-            }
+    let mut built = walk_events(&frame, None);
+    for _ in 0..WALK_PASSES {
+        let next = walk_events(&frame, Some(built.paths.as_slice()));
+        let settled = next.paths == built.paths;
+        built = next;
+        if settled {
+            break;
         }
     }
-    // A track still alive runs on to the last time, a little past it.
-    let tail = scale.y(tl.t_max) + scale.sign() * TAIL;
-    for (track, x) in alive.iter().enumerate() {
-        let Some(x) = *x else { continue };
-        let Some(last) = paths[track].last().copied() else {
-            continue;
-        };
-        if (tail - last[1]) * scale.sign() > 0.0 {
-            line_to(&mut paths[track], [x, tail]);
-        }
-    }
+    let Built {
+        paths,
+        bends,
+        walks,
+        marks,
+        labels,
+    } = built;
+    let lane_left = |lane: usize| left + lane as f32 * lane_w;
     let runs = paths
         .into_iter()
         .enumerate()
@@ -1092,11 +1619,12 @@ pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
         span: [[AXIS_X, scale.y(tl.t_min)], [AXIS_X, scale.y(tl.t_max)]],
         ticks,
         runs,
-        marks: notes.marks,
-        labels: notes.labels,
+        marks,
+        labels,
         look: tl.look,
         lanes_declared: tl.lanes_declared,
         bends,
+        walks,
     }
 }
 
@@ -1362,14 +1890,7 @@ fn error_parts(parts: &mut Parts, w: f32, h: f32, message: &str) {
 
 /// Mixes two #rrggbb colours: `share` of the first, the rest of the second.
 fn mix(a: &str, b: &str, share: f32) -> String {
-    let channels = |c: &str| -> [f32; 3] {
-        [1, 3, 5].map(|i| {
-            c.get(i..i + 2)
-                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                .unwrap_or(0) as f32
-        })
-    };
-    let (x, y) = (channels(a), channels(b));
+    let (x, y) = (rgb(a), rgb(b));
     let [r, g, bl] = [0, 1, 2].map(|k| (x[k] * share + y[k] * (1.0 - share)).round() as u8);
     format!("#{r:02x}{g:02x}{bl:02x}")
 }
@@ -1389,7 +1910,12 @@ fn fnv(text: &str) -> u32 {
 /// How far a thread sways sideways at a height. It is full strength away from bends and fades to
 /// nothing at them, so curves still meet their dots.
 fn wave_offset(id: &str, y: f32, bends: &[(f32, f32)]) -> f32 {
-    let nearest = bends
+    wave_from(id, y, nearest_bend(bends, y))
+}
+
+/// How far a height is from the nearest bend: infinitely far when there are no bends.
+fn nearest_bend(bends: &[(f32, f32)], y: f32) -> f32 {
+    bends
         .iter()
         .map(|&(lo, hi)| {
             if y < lo {
@@ -1400,10 +1926,26 @@ fn wave_offset(id: &str, y: f32, bends: &[(f32, f32)]) -> f32 {
                 0.0
             }
         })
-        .fold(f32::INFINITY, f32::min);
+        .fold(f32::INFINITY, f32::min)
+}
+
+/// The sway of a thread with this id, at a height that is `nearest` units from a bend.
+fn wave_from(id: &str, y: f32, nearest: f32) -> f32 {
     let weight = (nearest / WAVE_BLEND).min(1.0);
     let phase = (fnv(id) % 6283) as f32 / 1000.0;
     WAVE_AMPLITUDE * (std::f32::consts::TAU * y / WAVE_PERIOD + phase).sin() * weight
+}
+
+/// The sway of a track's line at a height. While the track walks with another, both sway with the
+/// partner's thread and the bends of both, so they move together and do not tangle.
+fn sway(lay: &Layout, tl: &Timeline, track: usize, y: f32) -> f32 {
+    match lay.walking_with(track, y) {
+        Some(with) => {
+            let near = nearest_bend(&lay.bends[with], y).min(nearest_bend(&lay.bends[track], y));
+            wave_from(&tl.tracks[with].id, y, near)
+        }
+        None => wave_offset(&tl.tracks[track].id, y, &lay.bends[track]),
+    }
 }
 
 /// The parts of a polyline within the band from `lo` to `hi` in y, with each crossing put on the
@@ -1472,8 +2014,8 @@ fn head_style(fill: &str, stroke: &str) -> Style {
     }
 }
 
-/// The threads style: each track a glowing thread rising through time on a night sky, with a
-/// bright head at its tip and its name riding above the head. Every part is opaque.
+/// The threads style: each track a glowing thread rising through time on a night sky, with a bright
+/// head at its tip and its name riding above the head. Every part is opaque.
 fn draw_threads(parts: &mut Parts, tl: &Timeline, lay: &Layout, until: Option<f32>) {
     let (w, h) = (parts.owner.w, parts.owner.h);
     parts.boxed("rect", [0.0, 0.0, w, h], None, fill_style(BACKGROUND));
@@ -1501,12 +2043,10 @@ fn draw_threads(parts: &mut Parts, tl: &Timeline, lay: &Layout, until: Option<f3
     // Each thread, as far as it has got; its tip carries its head.
     let mut tips: Vec<Option<Point>> = vec![None; tl.tracks.len()];
     for run in &lay.runs {
-        let id = tl.tracks[run.track].id.as_str();
-        let bends = &lay.bends[run.track];
         let mut points: Vec<Point> = run
             .points
             .iter()
-            .map(|&p| [p[0] + wave_offset(id, p[1], bends), p[1]])
+            .map(|&p| [p[0] + sway(lay, tl, run.track, p[1]), p[1]])
             .collect();
         if let Some(cut) = until {
             points = cut_path(&points, lay.scale.y(cut), sign);
@@ -1532,11 +2072,7 @@ fn draw_threads(parts: &mut Parts, tl: &Timeline, lay: &Layout, until: Option<f3
         if !inside(y) {
             continue;
         }
-        let x = x + wave_offset(
-            &tl.tracks[mark.track].id,
-            mark.at[1],
-            &lay.bends[mark.track],
-        );
+        let x = x + sway(lay, tl, mark.track, mark.at[1]);
         if mark.bar {
             let bar = [[x - BAR, y], [x + BAR, y]];
             parts.path("line", &bar, line_style(&mark.colour, 3.0));
@@ -1570,13 +2106,15 @@ fn draw_threads(parts: &mut Parts, tl: &Timeline, lay: &Layout, until: Option<f3
         }
     }
 
-    for (track, tip) in tips.iter().enumerate() {
-        let Some([x, y]) = *tip else { continue };
-        if !inside(y) {
-            continue;
-        }
+    // The heads sit at the tips that are on screen, and the names go over them.
+    let heads: Vec<Option<Point>> = tips
+        .iter()
+        .map(|tip| tip.filter(|p| inside(p[1])))
+        .collect();
+    for (track, head) in heads.iter().enumerate() {
+        let Some([x, y]) = *head else { continue };
         let colour = tl.tracks[track].colour.as_str();
-        let head = if ended[track] {
+        let style = if ended[track] {
             head_style(&mix(colour, BACKGROUND, 0.5), colour)
         } else {
             head_style("#ffffff", colour)
@@ -1587,16 +2125,9 @@ fn draw_threads(parts: &mut Parts, tl: &Timeline, lay: &Layout, until: Option<f3
             x + HEAD_RADIUS,
             y + HEAD_RADIUS,
         ];
-        parts.boxed("ellipse", rect, None, head);
-        let name_y = y + sign * NAME_OFFSET;
-        if inside(name_y) {
-            let name = tl.tracks[track].label.clone();
-            let width = (text_width(&name, NAME_TEXT) + 12.0).min(LABEL_WIDTH);
-            let rect = [x - width / 2.0, name_y - 9.0, x + width / 2.0, name_y + 9.0];
-            let style = text_style(NAME_TEXT, Align::Center, Some(&lighten(colour, 0.35)));
-            parts.boxed("text", rect, Some(name), style);
-        }
+        parts.boxed("ellipse", rect, None, style);
     }
+    draw_names(parts, tl, lay, &heads, shift, h);
 
     // Lanes the source declared are titled small along the bottom.
     if lay.lanes_declared {
@@ -1607,6 +2138,141 @@ fn draw_threads(parts: &mut Parts, tl: &Timeline, lay: &Layout, until: Option<f3
             parts.boxed("text", rect, Some(band.title.clone()), style);
         }
     }
+}
+
+/// A name to draw above a head, or between two heads that share one name.
+struct Name {
+    /// The track the name is ordered by: the first of two that share a name.
+    index: usize,
+    x: f32,
+    /// The height of the head, or of the midpoint of two shared heads.
+    y: f32,
+    text: String,
+    colour: String,
+    /// The colour of the leader line that joins a raised name to its head.
+    leader: String,
+}
+
+/// Draws the names above the heads. A name that would overprint an earlier one is raised a row
+/// toward the future, with a thin leader down to its head. A name that still clashes after the
+/// last row is left out; its head stays.
+fn draw_names(
+    parts: &mut Parts,
+    tl: &Timeline,
+    lay: &Layout,
+    heads: &[Option<Point>],
+    shift: f32,
+    h: f32,
+) {
+    let sign = lay.scale.sign();
+    let mut names = name_candidates(tl, lay, heads, shift);
+    names.sort_by(|a, b| a.x.total_cmp(&b.x).then(a.index.cmp(&b.index)));
+    let mut placed: Vec<[f32; 4]> = Vec::new();
+    for name in &names {
+        let width = (text_width(&name.text, NAME_TEXT) + 12.0).min(LABEL_WIDTH);
+        for row in 0..=NAME_ROWS {
+            let y = name.y + sign * (NAME_OFFSET + NAME_ROW * row as f32);
+            if !(0.0..=h).contains(&y) {
+                break;
+            }
+            let rect = [name.x - width / 2.0, y - 9.0, name.x + width / 2.0, y + 9.0];
+            if placed.iter().any(|other| clashes(*other, rect)) {
+                continue;
+            }
+            placed.push(rect);
+            if row > 0 {
+                let from = [name.x, name.y + sign * (HEAD_RADIUS + 2.0)];
+                let to = [name.x, y - sign * 9.0];
+                parts.path("line", &[from, to], line_style(&name.leader, 1.0));
+            }
+            let style = text_style(NAME_TEXT, Align::Center, Some(&name.colour));
+            parts.boxed("text", rect, Some(name.text.clone()), style);
+            break;
+        }
+    }
+}
+
+/// The names to draw. Each head has one, except that two heads walking together, close enough to
+/// touch, share one name between them.
+fn name_candidates(tl: &Timeline, lay: &Layout, heads: &[Option<Point>], shift: f32) -> Vec<Name> {
+    let mut names = Vec::new();
+    let mut shared = vec![false; heads.len()];
+    for track in 0..heads.len() {
+        let Some(head) = heads[track] else { continue };
+        let Some(with) = lay.walking_with(track, head[1] - shift) else {
+            continue;
+        };
+        let Some(partner) = heads.get(with).copied().flatten() else {
+            continue;
+        };
+        if shared[track] || shared[with] || (partner[0] - head[0]).abs() >= JOINT_NEAR {
+            continue;
+        }
+        shared[track] = true;
+        shared[with] = true;
+        let (first, second) = (track.min(with), track.max(with));
+        let (before, after) = if track < with {
+            (head, partner)
+        } else {
+            (partner, head)
+        };
+        names.push(shared_name(tl, first, second, before, after));
+    }
+    for (track, head) in heads.iter().enumerate() {
+        let Some([x, y]) = *head else { continue };
+        if shared[track] {
+            continue;
+        }
+        let colour = &tl.tracks[track].colour;
+        names.push(Name {
+            index: track,
+            x,
+            y,
+            text: tl.tracks[track].label.clone(),
+            colour: lighten(colour, 0.35),
+            leader: mix(colour, BACKGROUND, 0.5),
+        });
+    }
+    names
+}
+
+/// The one name for two walking heads: both labels in declaration order, in the lighter of their
+/// two name colours, over the midpoint between the heads.
+fn shared_name(tl: &Timeline, a: usize, b: usize, head_a: Point, head_b: Point) -> Name {
+    let (ca, cb) = (
+        lighten(&tl.tracks[a].colour, 0.35),
+        lighten(&tl.tracks[b].colour, 0.35),
+    );
+    let colour = if luma(&ca) >= luma(&cb) { ca } else { cb };
+    Name {
+        index: a,
+        x: (head_a[0] + head_b[0]) / 2.0,
+        y: (head_a[1] + head_b[1]) / 2.0,
+        text: format!("{} & {}", tl.tracks[a].label, tl.tracks[b].label),
+        colour,
+        leader: mix(&tl.tracks[a].colour, BACKGROUND, 0.5),
+    }
+}
+
+/// Whether two name boxes overprint, once the first is padded sideways.
+fn clashes(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] - NAME_PAD < b[2] && b[0] < a[2] + NAME_PAD && a[1] < b[3] && b[1] < a[3]
+}
+
+/// The red, green and blue of a #rrggbb colour, each from 0 to 255. A malformed colour reads as 0.
+fn rgb(colour: &str) -> [f32; 3] {
+    [1, 3, 5].map(|i| {
+        colour
+            .get(i..i + 2)
+            .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+            .unwrap_or(0) as f32
+    })
+}
+
+/// How bright a #rrggbb colour looks, as the eye weighs its channels.
+fn luma(colour: &str) -> f32 {
+    let [r, g, b] = rgb(colour);
+    0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
 /// The ordinary elements that draw a timeline element, in world coordinates.
@@ -2411,6 +3077,373 @@ track grandpa #e6e9f2 Grandpa
                 .all(|c| c.kind != "ellipse" || (c.w - 6.0 * 2.0).abs() < 1e-3)
         );
         assert_eq!(children.iter().filter(|c| c.kind == "ellipse").count(), 6);
+    }
+
+    /// The threads example that the threads tests read: people move between lanes, one shares a lane
+    /// with another, and one walks beside another for a while.
+    const MOVES_EXAMPLE: &str = "timeline
+style threads
+lane west Split
+lane home Zagreb
+lane east Vienna
+track me #d4ff5e Me
+track ana #ff7aa8 Ana
+track ivo #7ab8ff Ivo
+track kid #ffd166 Kid
+0 start me home
+0 start ivo home
+2 start ana west
+18 move ivo east Studies abroad
+22 move ana home Moves in
+24 move ivo home Comes back
+28 move me east Job in Vienna
+29 move ana east Follows
+33 start kid east Born
+40 move ivo west Moves to the coast
+45 move me home
+45 move ana home
+45 move kid home
+60 end ivo
+";
+
+    /// The walking example from the documentation.
+    const TOGETHER_EXAMPLE: &str = "timeline
+style threads
+lane west Split
+lane home Zagreb
+lane east Vienna
+track me #d4ff5e Me
+track ana #ff7aa8 Ana
+track ivo #7ab8ff Ivo
+track kid #ffd166 Kid
+0 start me home
+0 start ivo home
+2 start ana west
+16-18 move ivo east Studies abroad
+22 join ana me Meets Me
+24 move ivo home Comes back
+27-28 move me east Job in Vienna
+33 start kid east Born
+36 join kid me
+40 move ivo west Moves to the coast
+44-45 move me home Back home
+50 leave kid Own way
+60 end ivo
+";
+
+    fn track_index(tl: &Timeline, id: &str) -> usize {
+        tl.tracks
+            .iter()
+            .position(|t| t.id == id)
+            .expect("a declared track")
+    }
+
+    /// The name texts of the threads style: its text at the name size.
+    fn names_of(children: &[Element]) -> Vec<&Element> {
+        children
+            .iter()
+            .filter(|c| c.kind == "text" && c.style.font_size == Some(NAME_TEXT))
+            .collect()
+    }
+
+    fn mark_at(lay: &Layout, t: f32) -> Mark {
+        lay.marks
+            .iter()
+            .find(|m| m.t == t)
+            .cloned()
+            .expect("a mark at that time")
+    }
+
+    fn line_of(lay: &Layout, track: usize) -> Vec<Point> {
+        lay.runs
+            .iter()
+            .find(|r| r.track == track)
+            .map(|r| r.points.clone())
+            .expect("a line for that track")
+    }
+
+    fn overlaps(a: &Element, b: &Element) -> bool {
+        a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+    }
+
+    /// The error a source gives, which must be one.
+    fn refused(text: &str) -> String {
+        parse(text).expect_err("refused")
+    }
+
+    #[test]
+    fn a_range_is_two_times_and_a_negative_time_is_still_one_time() {
+        let tl = parse(
+            "lane a A\nlane b B\ntrack x X\n-10 start x a\n-10--5 move x b Moves\n-5 event x",
+        )
+        .expect("parses");
+        assert_eq!(tl.events[0].from, None);
+        assert_eq!(tl.events[0].t, -10.0);
+        assert_eq!(tl.events[1].from, Some(-10.0));
+        assert_eq!(tl.events[1].t, -5.0);
+        let tl = parse(
+            "lane a A\nlane b B\ntrack x X\n1990 start x a\n1996-1998 move x b Moves\n2025 event x",
+        )
+        .expect("parses");
+        assert_eq!((tl.events[1].from, tl.events[1].t), (Some(1996.0), 1998.0));
+    }
+
+    #[test]
+    fn every_range_error_names_its_line() {
+        assert_eq!(
+            refused("lane a A\nlane b B\ntrack x X\n1990 start x a\n1995-1990 move x b"),
+            "line 5: a range must go forward in time"
+        );
+        assert_eq!(
+            refused("lane a A\ntrack x X\n1990-1995 start x a"),
+            "line 3: only move, join, leave and merge take a time range"
+        );
+        assert_eq!(
+            refused("lane a A\ntrack x X\n1990 start x a\n1995-2000 event x"),
+            "line 4: only move, join, leave and merge take a time range"
+        );
+        assert_eq!(
+            refused("lane a A\ntrack x X\n1990-x start x a"),
+            "line 3: a range needs two finite times, such as 16-18"
+        );
+        assert_eq!(
+            refused("lane a A\nlane b B\ntrack x X\n1990 start x a\n1980-1995 move x b"),
+            "line 5: the range starts before x's previous event at 1990"
+        );
+    }
+
+    #[test]
+    fn join_and_leave_read_and_remember_whom_they_walk_with() {
+        let tl = parse("lane a A\nlane b B\ntrack x X\ntrack y Y\n1 start x a\n1 start y a\n2 join x y\n3 leave x b Own way")
+            .expect("parses");
+        assert!(
+            tl.events
+                .iter()
+                .any(|e| e.action == Action::Join { track: 0, with: 1 })
+        );
+        let leave = tl
+            .events
+            .iter()
+            .find(|e| matches!(e.action, Action::Leave { .. }))
+            .expect("a leave");
+        assert_eq!(
+            leave.action,
+            Action::Leave {
+                track: 0,
+                with: 1,
+                lane: Some(1)
+            }
+        );
+        assert_eq!(leave.label, "Own way");
+    }
+
+    #[test]
+    fn every_walk_error_names_its_line() {
+        let three = "lane a A\ntrack x X\ntrack y Y\ntrack z Z\n1 start x a\n1 start y a\n1 start z a\n2 join x y\n";
+        assert_eq!(
+            refused("lane a A\ntrack x X\n1 start x a\n2 join x x"),
+            "line 4: track x cannot walk with itself"
+        );
+        assert_eq!(
+            refused(&format!("{three}3 join x z")),
+            "line 9: x is already walking with y; leave first"
+        );
+        assert_eq!(
+            refused(&format!("{three}3 join z x")),
+            "line 9: x is walking with y; join y instead"
+        );
+        assert_eq!(
+            refused(&format!("{three}3 join y z")),
+            "line 9: y has someone walking with it; they must leave first"
+        );
+        assert_eq!(
+            refused("lane a A\ntrack x X\ntrack y Y\n1 start x a\n1 start y a\n2 leave x"),
+            "line 6: x is not walking with anyone"
+        );
+        assert_eq!(
+            refused("lane a A\ntrack x X\n1 start x a\n2 join x w"),
+            "line 4: track w is not declared"
+        );
+        assert_eq!(
+            refused("lane a A\ntrack x X\ntrack y Y\n1 start x a\n2 join x y"),
+            "line 5: track y has not started"
+        );
+        assert_eq!(
+            refused(
+                "lane a A\nlane b B\ntrack x X\ntrack y Y\n1 start x a\n1 start y a\n2 join x y\n3 move x b\n4 leave x"
+            ),
+            "line 9: x is not walking with anyone"
+        );
+        assert_eq!(
+            refused(
+                "lane a A\ntrack x X\ntrack y Y\n1 start x a\n1 start y a\n2 join x y\n3 end y\n4 leave x"
+            ),
+            "line 8: x is not walking with anyone"
+        );
+    }
+
+    #[test]
+    fn threads_moves_are_at_most_forty_units_tall() {
+        let tl = parse(MOVES_EXAMPLE).expect("parses");
+        let scale = Scale::new(&tl, 36.0, 900.0);
+        let heights = transition_heights(&tl, &scale);
+        assert!(heights.iter().any(|h| *h > 0.0));
+        assert!(
+            heights.iter().all(|h| h.abs() <= THREAD_MAX_SHIFT + 1e-3),
+            "{heights:?}"
+        );
+    }
+
+    #[test]
+    fn a_range_curve_spans_exactly_its_times() {
+        let tl = parse(TOGETHER_EXAMPLE).expect("parses");
+        let lay = layout(&tl, 540.0, 960.0);
+        let (lo, hi) = span(lay.scale.y(16.0), lay.scale.y(18.0));
+        let ivo = track_index(&tl, "ivo");
+        assert!(
+            lay.bends[ivo]
+                .iter()
+                .any(|&(a, b)| (a - lo).abs() < 1e-3 && (b - hi).abs() < 1e-3),
+            "{:?}",
+            lay.bends[ivo]
+        );
+    }
+
+    #[test]
+    fn a_walker_keeps_its_gap_through_every_move_of_its_partner() {
+        let tl = parse(TOGETHER_EXAMPLE).expect("parses");
+        let lay = layout(&tl, 540.0, 960.0);
+        let (me, ana, kid, ivo) = (
+            track_index(&tl, "me"),
+            track_index(&tl, "ana"),
+            track_index(&tl, "kid"),
+            track_index(&tl, "ivo"),
+        );
+        let (me_line, ana_line) = (line_of(&lay, me), line_of(&lay, ana));
+        let mut t = 23.0;
+        while t <= 44.0 {
+            let y = lay.scale.y(t);
+            let (a, m) = (x_at(&ana_line, y), x_at(&me_line, y));
+            let gap = (a.expect("ana is walking") - m.expect("me is there")).abs();
+            assert!(gap <= 7.5, "at {t}: {gap} apart");
+            t += 0.25;
+        }
+        let sign = lay.scale.sign();
+        let ivo_line = line_of(&lay, ivo);
+        assert!(
+            ivo_line
+                .windows(2)
+                .all(|w| (w[1][1] - w[0][1]) * sign >= -1e-3)
+        );
+        let kid_line = line_of(&lay, kid);
+        let y40 = lay.scale.y(40.0);
+        let beside = x_at(&kid_line, y40).expect("kid") - x_at(&me_line, y40).expect("me");
+        assert!(
+            (beside - JOIN_GAP).abs() < 1e-3,
+            "kid walks {beside} from me"
+        );
+        let back_home = mark_at(&lay, 50.0).at;
+        let kid_end = *kid_line.last().expect("kid has a line");
+        assert!(
+            (kid_end[0] - back_home[0]).abs() < 1e-3,
+            "kid ends at its own slot, not at {}",
+            kid_end[0]
+        );
+    }
+
+    #[test]
+    fn no_two_names_overprint_in_the_moves_example() {
+        let (_, children) = threads_at(MOVES_EXAMPLE, None);
+        let names = names_of(&children);
+        assert!(names.len() >= 4, "{} names", names.len());
+        for (i, a) in names.iter().enumerate() {
+            for b in names.iter().skip(i + 1) {
+                assert!(!overlaps(a, b), "{:?} and {:?} overprint", a.label, b.label);
+            }
+        }
+    }
+
+    #[test]
+    fn a_raised_name_has_a_leader_back_to_its_head() {
+        let (_, children) = threads_at(MOVES_EXAMPLE, None);
+        let mut raised = 0;
+        for name in names_of(&children) {
+            let [nx, ny] = centre(name);
+            let Some(head) = heads(&children)
+                .into_iter()
+                .find(|h| (centre(h)[0] - nx).abs() < 1e-3)
+            else {
+                continue;
+            };
+            if (ny - centre(head)[1]).abs() > NAME_OFFSET + 1e-3 {
+                raised += 1;
+                assert!(
+                    children
+                        .iter()
+                        .any(|c| c.kind == "line" && (c.x - nx).abs() < 1e-3),
+                    "{:?} is raised without a leader",
+                    name.label
+                );
+            }
+        }
+        assert!(raised >= 1, "the example raises a name");
+    }
+
+    #[test]
+    fn walking_heads_share_one_name_over_their_midpoint() {
+        let (_, children) = threads_at(TOGETHER_EXAMPLE, None);
+        let shown: Vec<&str> = children.iter().filter_map(|c| c.label.as_deref()).collect();
+        assert!(shown.contains(&"Me & Ana"), "{shown:?}");
+        assert!(
+            !shown.contains(&"Ana") && !shown.contains(&"Me"),
+            "{shown:?}"
+        );
+        let name = names_of(&children)
+            .into_iter()
+            .find(|c| c.label.as_deref() == Some("Me & Ana"))
+            .expect("the shared name");
+        let [nx, _] = centre(name);
+        let pair = heads(&children).into_iter().map(centre).find(|a| {
+            heads(&children).iter().any(|b| {
+                let [bx, _] = centre(b);
+                ((bx - a[0]).abs() - JOIN_GAP).abs() < 1e-3 && ((bx + a[0]) / 2.0 - nx).abs() < 1e-3
+            })
+        });
+        assert!(
+            pair.is_some(),
+            "the shared name sits between two heads {JOIN_GAP} apart"
+        );
+    }
+
+    #[test]
+    fn during_a_replay_names_do_not_overprint_and_everything_stays_in_the_box() {
+        for t in [
+            5.0, 20.0, 23.0, 26.0, 30.0, 34.0, 41.0, 46.0, 51.0, 55.0, 60.0,
+        ] {
+            let (e, children) = threads_at(TOGETHER_EXAMPLE, Some(t));
+            let names = names_of(&children);
+            for (i, a) in names.iter().enumerate() {
+                for b in names.iter().skip(i + 1) {
+                    assert!(
+                        !overlaps(a, b),
+                        "at {t}: {:?} and {:?} overprint",
+                        a.label,
+                        b.label
+                    );
+                }
+            }
+            for child in children.iter().skip(1) {
+                let (left, top) = (child.x - e.x, child.y - e.y);
+                assert!(
+                    left >= -0.5
+                        && top >= -0.5
+                        && left + child.w <= e.w + 0.5
+                        && top + child.h <= e.h + 0.5,
+                    "{} at {t} lies outside",
+                    child.id
+                );
+            }
+        }
     }
 }
 
