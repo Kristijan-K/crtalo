@@ -32,7 +32,7 @@ fn choice(names: &[&str]) -> Value {
     json!({"type":"string","enum":names})
 }
 fn ids() -> Value {
-    json!({"type":"array","items":{"type":"string"},"description":"Element ids or group names"})
+    json!({"type":"array","items":{"type":"string"},"description":"Ids or group names"})
 }
 fn list(items: Value) -> Value {
     json!({"type":"array","items":items})
@@ -47,7 +47,7 @@ fn look() -> serde_json::Map<String, Value> {
         "hand": choice(Hand::NAMES),
         "opacity": number(),
         "stage": choice(Stage::NAMES),
-        "group": text("Object this belongs to, e.g. tail"),
+        "group": text("Group name, e.g. tail"),
     }) else {
         return serde_json::Map::new();
     };
@@ -78,7 +78,7 @@ fn draw() -> Tool {
         title: "Draw strokes",
         read_only: false,
         destructive: false,
-        description: r##"Draw pen strokes in order, in world coordinates. Each stroke has an SVG path d (curves) or points, not both; call fields default for all strokes. Closed strokes can be filled. Example: {"stage":"contour","group":"head","color":"#3a241a","strokes":[{"d":"M610 300 C600 240 640 190 700 185","size":5},{"points":[[700,185],[722,188],[741,199]]}]}"##,
+        description: r##"Draw pen strokes in order, in world coordinates. Each stroke: an SVG path d (curves) or points, not both; call fields default for all strokes. Closed strokes can be filled. Example: {"stage":"contour","group":"head","color":"#3a241a","strokes":[{"d":"M610 300 C600 240 640 190 700 185","size":5},{"points":[[700,185],[722,188],[741,199]]}]}"##,
         schema: object(
             &["strokes"],
             with(
@@ -91,7 +91,7 @@ fn draw() -> Tool {
                         "fill_style": choice(FillStyle::NAMES),
                         "id": {"type":"string"},
                     }), &["stage","hand"])})),
-                    "behind": text("Put these behind this element or group"),
+                    "behind": text("Stack behind this element or group"),
                     "on": text("Element these marks belong to"),
                 }),
                 &["opacity"],
@@ -116,7 +116,7 @@ fn fill() -> Tool {
         title: "Colour a region",
         read_only: false,
         destructive: false,
-        description: r##"Colour a region already drawn: a group, stroke ids (open strokes must meet within 40 units), or an SVG path. A path takes the group whose strokes it lies inside or matches, else a new group named in the result. Example: {"region":["head"],"color":"#e8833a"} or {"stage":"shade","fills":[{"region":"M610 300 Q650 380 700 390 L640 400 Z","color":"#a8521d","style":"hatch"}]}"##,
+        description: r##"Colour a drawn region: a group, stroke ids (open strokes must meet within 40 units) or an SVG path. A path takes the group whose strokes it lies inside or matches, else a new group named in the result. Example: {"region":["head"],"color":"#e8833a"} or {"stage":"shade","fills":[{"region":"M610 300 Q650 380 700 390 L640 400 Z","color":"#a8521d","style":"hatch","angle":60}]}"##,
         schema: object(&[], whole),
     }
 }
@@ -127,7 +127,7 @@ fn letter() -> Tool {
         title: "Write text",
         read_only: false,
         destructive: false,
-        description: r##"Editable text. at anchors align: top left (default), top centre (center), top right (right). size is letter height; the box includes accents, descenders and nib. Only when requested. Example: {"text":"Fig. 1","at":[90,720],"size":28}"##,
+        description: r##"Editable text. at anchors align: top left (default), top centre (center), top right (right). size is letter height. Only when requested. Example: {"text":"Fig. 1","at":[90,720],"size":28}"##,
         schema: object(
             &["text", "at"],
             json!({
@@ -139,7 +139,7 @@ fn letter() -> Tool {
                 "width": {"type":"number","description":"Wrap at this width"},
                 "align": choice(&["left", "center", "right"]),
                 "group": {"type":"string"},
-                "on": text("Element this note belongs to"),
+                "on": text("Element this belongs to"),
             }),
         ),
     }
@@ -151,7 +151,7 @@ fn look_tool() -> Tool {
         title: "Look at the drawing",
         read_only: true,
         destructive: false,
-        description: r##"See the drawing after the contour and before finishing. crop: [x,y,w,h], "drawing", "page", "all", id or group. Content crops include ink. Example: {"crop":"head","grid":true}"##,
+        description: r##"See the drawing after the contour, before finishing. crop: [x,y,w,h], "drawing", "page", "all", id or group. Content crops include ink. Example: {"crop":"head","grid":true}"##,
         schema: object(
             &[],
             json!({
@@ -159,7 +159,7 @@ fn look_tool() -> Tool {
                 "scale": {"type":"number","description":"Pixels per unit"},
                 "grid": {"type":"boolean","description":"Labelled coordinate grid"},
                 "ids": ids(),
-                "beside": text("Reference to show next to it: image element id, base64, or an absolute path where allowed"),
+                "beside": text("Picture beside it: image id, base64 or absolute path"),
                 "theme": choice(&["light", "dark"]),
             }),
         ),
@@ -173,7 +173,7 @@ fn revise() -> Tool {
         title: "Change the drawing",
         read_only: false,
         destructive: true,
-        description: r##"Change parts without resending the rest. ids are element ids or group names. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"scale":[{"ids":["head"],"by":1.15}],"replace":[{"id":"s12","d":"M300 400 Q340 380 380 410"}],"delete":["s7"]}"##,
+        description: r##"Change parts without resending the rest. ids: element ids or group names. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"scale":[{"ids":["head"],"by":1.15}],"replace":[{"id":"s12","d":"M300 400 Q340 380 380 410"}],"delete":["s7"]}"##,
         schema: object(
             &[],
             json!({
@@ -245,9 +245,9 @@ fn stamps() -> Tool {
 
 fn place(profile: Profile) -> Tool {
     let description = if profile == Profile::Headless {
-        r##"Put an image (absolute path or base64) or code card on the canvas. Mermaid, svg, sql and table import is not available until the import adapter is connected. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"code":"fn main() {}","lang":"rust","at":[80,80]}"##
+        r##"Put an image (absolute path or base64) or code card on the canvas. Mermaid, svg, sql and table import is not available yet. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"code":"fn main() {}","lang":"rust","at":[80,80]}"##
     } else {
-        r##"Put an image (base64) or code card on the canvas. Mermaid, svg, sql and table import is not available until the import adapter is connected. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]}"##
+        r##"Put an image (base64) or code card on the canvas. Mermaid, svg, sql and table import is not available yet. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]}"##
     };
     Tool {
         name: "place",
@@ -283,7 +283,7 @@ fn finish(profile: Profile) -> Tool {
         read_only: false,
         destructive: false,
         description: if profile == Profile::Headless {
-            r##"Final check: colours asked for, size, off-page strokes, whether you looked. On a live canvas this also commits everything as one undo step. Example: {"summary":"Fox in marker"}"##
+            r##"Final check: colours asked for, size, off-page strokes, whether you looked. Example: {"summary":"Fox in marker"}"##
         } else {
             r##"End the drawing. Everything is committed as one undo step. Example: {"summary":"Added a second fish"}"##
         },
@@ -325,7 +325,7 @@ fn layout_align() -> Tool {
 }
 
 fn headless() -> Vec<Tool> {
-    let job = || text("Drawing id from canvas_open");
+    let job = || text("Drawing id");
     vec![
         Tool {
             name: "canvas_open",
@@ -344,7 +344,7 @@ fn headless() -> Vec<Tool> {
                     "theme": choice(&["light", "dark"]),
                     "mode": choice(&["draw", "annotate", "diagram", "tidy"]),
                     "live": {"type":"boolean"},
-                    "window": text("Live window id from list, when several are open"),
+                    "window": text("Live window id from list"),
                 }),
             ),
         },
@@ -373,7 +373,7 @@ fn headless() -> Vec<Tool> {
                     "theme": choice(&["light", "dark"]),
                     "paper": text("#rrggbb or none"),
                     "seconds": {"type":"number","minimum":2,"maximum":60},
-                    "show_tip": {"type":"boolean","description":"May widen the video crop for the pen"},
+                    "show_tip": {"type":"boolean","description":"Widen the video crop for the pen"},
                 }),
             ),
         },
@@ -382,7 +382,7 @@ fn headless() -> Vec<Tool> {
             title: "Wait for a job",
             read_only: true,
             destructive: false,
-            description: r##"Wait until a drawing or export is ready, at most seconds (default 20), and get its status and preview. Example: {"id":"…"}"##,
+            description: r##"Wait until a drawing or export is ready (up to seconds, default 20), then get its status and preview. Example: {"id":"…"}"##,
             schema: object(
                 &["id"],
                 json!({"id":job(),"seconds":{"type":"number","maximum":60},"preview":{"type":"boolean"}}),
@@ -412,7 +412,7 @@ fn headless() -> Vec<Tool> {
             title: "Create from a plan",
             read_only: false,
             destructive: false,
-            description: r##"For simple diagrams. Hand drawings: canvas_open, draw, fill, look. Arrows, bound lines, frames, sticky, ui_* or labelled boxes: clean diagram. Else rect, ellipse, diamond, freehand: hand ink; thin grey strokes: pencil, no fill; fill: marker pass after its outline. No fill unless style.fill. Local points; returns job ID; wait."##,
+            description: r##"Simple diagrams. Hand drawings: canvas_open, draw, fill, look. Arrows, bound lines, frames, sticky, ui_* or labelled boxes: clean diagram. Else rect, ellipse, diamond, freehand: hand ink; thin grey strokes: pencil, no fill; fill: marker pass after its outline. No fill unless style.fill. Local points; returns job ID; wait."##,
             schema: plan_schema(),
         },
         Tool {
@@ -524,16 +524,18 @@ pub fn tools(profile: Profile) -> Vec<Value> {
     list.into_iter()
         .map(|mut tool| {
             if profile == Profile::Headless && !own.contains(&tool.name) {
-                tool.schema["properties"]["id"] = text("Drawing id from canvas_open");
+                tool.schema["properties"]["id"] = text("Drawing id");
                 if matches!(tool.name, "place" | "letter") {
-                    tool.schema["properties"]["element_id"] = text("Optional id for the new element");
+                    tool.schema["properties"]["element_id"] = text("Optional element id");
                 }
                 if !tool.read_only {
                     tool.schema["properties"]["revision"] =
-                        json!({"type":"integer","description":"Refuse if the drawing changed since this revision"});
+                        json!({"type":"integer","description":"Latest revision"});
                 }
                 let mut required = vec![json!("id")];
-                if !tool.read_only && tool.name != "finish" { required.push(json!("revision")); }
+                if !tool.read_only && tool.name != "finish" {
+                    required.push(json!("revision"));
+                }
                 if let Some(Value::Array(more)) = tool.schema.get("required") {
                     required.extend(more.clone());
                 }
@@ -725,8 +727,9 @@ mod tests {
         // About four characters per token: keep the editor near 3k and the chat server near 4k tokens.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 16_000, "{}", size(Profile::Editor));
+        // Leave 800 bytes of headroom under the 19,000-byte budget for later tool changes.
         assert!(
-            size(Profile::Headless) < 19_000,
+            size(Profile::Headless) <= 18_200,
             "{}",
             size(Profile::Headless)
         );

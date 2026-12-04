@@ -206,3 +206,37 @@ fn a_shape_without_a_fill_style_is_not_filled_in_the_export() {
     assert!(pieces(&text).is_empty());
     assert!(!text.contains(&format!("fill='{HATCH}'")), "{text}");
 }
+
+/// A band with a zigzag of `teeth` teeth along its top edge, as one closed outline. Clipping a
+/// line to it exceeds the clipping budget.
+fn zigzag(teeth: usize) -> Vec<Vec<Point>> {
+    let mut outline = vec![[0.0, 0.0]];
+    for i in 1..=teeth {
+        outline.push([i as f32 * 0.5, ((i % 2) * 100) as f32]);
+    }
+    outline.extend([[teeth as f32 * 0.5, 200.0], [0.0, 200.0]]);
+    vec![outline]
+}
+
+#[test]
+fn a_clean_hatch_too_intricate_to_clip_is_still_drawn_as_its_lines() {
+    // Each line is clipped to the outline, but this outline is too intricate for that. The lines are
+    // then drawn as the screen draws them, round-capped and unclipped, so none is dropped.
+    let region = zigzag(1_600);
+    let lines = crate::render::fill::hatch(&region, HATCH_GAP, -45.0)
+        .into_iter()
+        .filter(|&[a, b]| (b[0] - a[0]).hypot(b[1] - a[1]) > HATCH_WIDTH)
+        .count();
+    assert!(lines > 10, "only {lines} hatch lines");
+    let mut out = String::new();
+    clean_hatch(&mut out, &region, rune::color::hex(HATCH).unwrap(), -45.0);
+    let drawn = pieces(&format!(
+        "<svg xmlns='http://www.w3.org/2000/svg'>{out}</svg>"
+    ));
+    assert_eq!(
+        drawn.len(),
+        lines,
+        "{} of {lines} hatch lines drawn",
+        drawn.len()
+    );
+}

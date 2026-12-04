@@ -28,6 +28,10 @@ pub(super) fn layer(local: &Local, color: Color, build: impl FnOnce(Color) -> Sh
     })
 }
 
+/// The spacing and width of the parallel marker strokes a plain (not hand-drawn) marker lays.
+const MARKER_GAP: f32 = 9.0;
+const MARKER_WIDTH: f32 = 10.0;
+
 /// Colour a closed region given in wrapper coordinates.
 pub(super) fn region(
     local: &Local,
@@ -58,9 +62,14 @@ pub(super) fn region(
         }),
         style => {
             let marker = style == FillStyle::Marker;
-            let (gap, width) = if marker { (9.0, 10.0) } else { (7.0, 1.6) };
+            let (gap, width) = if marker {
+                (MARKER_GAP, MARKER_WIDTH)
+            } else {
+                (7.0, 1.6)
+            };
             let (wash, marker_alpha) = crate::ink::fill::marker_opacities(color.a);
             let angle = e.style.fill_angle.unwrap_or(-45.0);
+            let mut overflow = false;
             let marks = layer(
                 local,
                 color.alpha(if marker { marker_alpha } else { color.a }),
@@ -71,7 +80,13 @@ pub(super) fn region(
                             // Shortening a centreline by half the width along the line is not enough
                             // at a sloping or curved edge. Intersect the actual round-capped mark.
                             let mark = fill::capsule(a, b, width * zoom * 0.5);
-                            shape = clipped(shape, regions, &mark, color);
+                            match clipped(shape, regions, &mark, color) {
+                                Ok(next) => shape = next,
+                                Err(_) => {
+                                    overflow = true;
+                                    return Shape::new();
+                                }
+                            }
                             continue;
                         }
                         // Round ends stay inside the outline.
@@ -92,6 +107,12 @@ pub(super) fn region(
             if !marker {
                 return marks;
             }
+            if overflow {
+                // Too intricate to clip: the region itself, as one solid wash, rather than nothing.
+                return layer(local, color.alpha(marker_alpha), |color| {
+                    solid_wash(Shape::new(), regions, color)
+                });
+            }
             let under = regions.first().and_then(|_| {
                 layer(local, color.alpha(wash), |color| {
                     wash_area(Shape::new(), regions, color)
@@ -109,23 +130,73 @@ pub(super) fn region(
 
 /// Paint a clipped mark and repair the antialiased seams between its decomposed polygons. Seam
 /// repairs are themselves clipped: drawing ordinary wide lines would leak at the boundary again.
+/// Fails when the clipping budget is exceeded, so the caller can paint something else.
 pub(super) fn clipped(
     mut shape: Shape,
     region: &[Vec<Point>],
     mark: &[Point],
     color: Color,
-) -> Shape {
-    for polygon in fill::clipped_polygons(region, mark, 0.8) {
+) -> Result<Shape, fill::Exceeded> {
+    for polygon in fill::clipped(region, mark, 0.8)? {
+        shape = shape.fill(polygon, color);
+    }
+    Ok(shape)
+}
+
+/// Each marker pass, clipped to `region`, as a layer of its own. `None` when any pass exceeds the
+/// clipping budget, so the caller paints the region as one solid wash instead of dropping passes.
+pub(super) fn clipped_passes(
+    local: &Local,
+    region: &[Vec<Point>],
+    passes: &[Vec<Vec<Point>>],
+    color: Color,
+) -> Option<Vec<El>> {
+    let mut out = Vec::new();
+    for polygons in passes {
+        let mut pieces = Vec::new();
+        for polygon in polygons {
+            pieces.extend(fill::clipped(region, polygon, 0.8).ok()?);
+        }
+        out.extend(layer(local, color, |color| {
+            pieces
+                .into_iter()
+                .fold(Shape::new(), |shape, piece| shape.fill(piece, color))
+        }));
+    }
+    Some(out)
+}
+
+/// Whether a plain marker over `regions` (drawn at `zoom` as [`region`] lays it) has a mark the
+/// clipping budget cannot hold, so the region falls back to a solid wash.
+pub(super) fn plain_marker_overflows(regions: &[Vec<Point>], zoom: f32, angle: f32) -> bool {
+    fill::hatch(regions, MARKER_GAP * zoom, angle)
+        .iter()
+        .any(|&[a, b]| {
+            fill::clipped(
+                regions,
+                &fill::capsule(a, b, MARKER_WIDTH * zoom * 0.5),
+                0.8,
+            )
+            .is_err()
+        })
+}
+
+/// The whole region as one solid wash. It is its own clip, so it needs no budget: the fallback
+/// for a marker whose passes cannot be clipped.
+pub(super) fn solid_wash(mut shape: Shape, region: &[Vec<Point>], color: Color) -> Shape {
+    for polygon in crate::ink::fill::solid_loops(region) {
         shape = shape.fill(polygon, color);
     }
     shape
 }
 
-pub(super) fn wash_area(mut shape: Shape, region: &[Vec<Point>], color: Color) -> Shape {
-    for polygon in fill::area_polygons(region, 0.8) {
-        shape = shape.fill(polygon, color);
+pub(super) fn wash_area(shape: Shape, region: &[Vec<Point>], color: Color) -> Shape {
+    match fill::area(region, 0.8) {
+        Ok(polygons) => polygons
+            .into_iter()
+            .fold(shape, |shape, polygon| shape.fill(polygon, color)),
+        Err(_) => solid_wash(shape, region, color),
     }
-    shape
 }
 
 /// Cut a polyline into dashes.

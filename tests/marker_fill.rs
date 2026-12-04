@@ -281,3 +281,66 @@ fn marker_colour_is_laid_in_passes_that_build_up_and_leave_streaks() {
         overlaps * 100.0
     );
 }
+
+#[test]
+fn a_marker_region_too_intricate_to_clip_is_a_solid_wash_not_nothing() {
+    // 1,600 teeth: the passes cannot be clipped within the budget, so the region is painted as one
+    // solid wash. Its lower part is inside the region whatever the teeth do.
+    let dir = Scratch(
+        std::env::temp_dir().join(format!("opendraw-marker-comb-{}", uuid::Uuid::new_v4())),
+    );
+    fs::create_dir_all(&dir.0).unwrap();
+    let mut d = String::from("M0 0");
+    for i in 1..=1_600 {
+        d.push_str(&format!(" L{} {}", i as f32 * 0.5, (i % 2) * 100));
+    }
+    d.push_str(" L800 200 L0 200 Z");
+    let doc = json!({"version":2,"meta":{"title":"comb","paper":"#ffffff"},
+    "viewport":{"pan_x":0,"pan_y":0,"zoom":1},"elements":[{
+        "id":"comb","kind":"freehand","x":20,"y":20,"w":800,"h":200,"d":d,"closed":true,
+        "hand":"clean","brush":"marker",
+        "style":{"stroke":"transparent","stroke_width":12,"fill":"#ef7f27","fill_style":"marker"}
+    }]});
+    let input = dir.0.join("doc.json");
+    let output = dir.0.join("output.png");
+    fs::write(&input, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_opendraw"))
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env("XDG_DATA_HOME", dir.0.join("data"))
+        .env("XDG_CONFIG_HOME", dir.0.join("config"))
+        .env("XDG_CACHE_HOME", dir.0.join("cache"))
+        .args([
+            "--headless-document",
+            input.to_str().unwrap(),
+            "--canvas-only",
+            "--plain",
+            "--view",
+            "0,0,440,240",
+            "--snap",
+            output.to_str().unwrap(),
+            "--size",
+            "440x240",
+            "--scale",
+            "1",
+            "--frames",
+            "1",
+            "--theme",
+            "light",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let image: RgbImage = image::open(output).unwrap().to_rgb8();
+    for (x, y) in [(220, 170), (60, 190), (380, 150)] {
+        let [r, g, b] = image.get_pixel(x, y).0;
+        assert!(
+            r > 200 && g < 230 && b < 200,
+            "no colour at {x},{y}: {r},{g},{b}"
+        );
+    }
+}

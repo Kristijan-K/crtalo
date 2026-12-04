@@ -124,6 +124,71 @@ fn textured(
     })
 }
 
+/// The painted outlines of a closed region's marker passes, with the region itself, both placed
+/// in the wrapper. `loops` are the region's loops in the element's own coordinates. Shared by the
+/// drawing and by [`marker_overflows`], so the check sees the passes the drawing lays down.
+fn marker_passes(
+    local: &Local,
+    e: &Element,
+    hand: &HandProfile,
+    loops: &[Vec<Point>],
+) -> (Vec<Vec<Point>>, Vec<Vec<Vec<Point>>>) {
+    let size = ink::fill::marker_width(&loops[0], e.style.stroke_width.max(1.0));
+    let mut options = ink::Hatch::marker(size);
+    options.angle = e.style.fill_angle.unwrap_or(options.angle);
+    options.holes = loops[1..].to_vec();
+    let region: Vec<Vec<Point>> = loops.iter().map(|ring| placed(local, e, ring)).collect();
+    let fill_hand = ink::fill::fill_hand(hand);
+    // Each pass is a layer of its own. Where two overlap the colour deepens, and paper shows
+    // between them as streaks, as a felt marker leaves it. One layer for all of them would
+    // composite them as a single flat tint.
+    let passes = ink::hatch(&loops[0], &options, &e.id)
+        .iter()
+        .enumerate()
+        .map(|(i, pass)| {
+            let input = StrokeInput {
+                points: pass,
+                d: None,
+                closed: false,
+                brush: Brush::Marker,
+                hand: &fill_hand,
+                size,
+                pressure: &[],
+                time_ms: &[],
+                seed: &format!("{}-fill-{i}", e.id),
+                natural: false,
+            };
+            ink::ink(&input)
+                .outlines()
+                .iter()
+                .map(|polygon| placed(local, e, polygon))
+                .collect()
+        })
+        .collect();
+    (region, passes)
+}
+
+/// Whether a marker fill drawn by the ink engine has a pass the clipping budget cannot hold. Such
+/// a region is painted as one solid wash instead (see [`fill`]).
+pub(super) fn marker_overflows(e: &Element, mine: Option<&HandProfile>) -> bool {
+    let loops = ink::fill::region(&e.points, e.d.as_deref());
+    if loops.is_empty() {
+        return false;
+    }
+    let hand = hand_profile(e.hand.unwrap_or(Hand::Clean), mine);
+    let unit = Local {
+        origin: [0.0, 0.0],
+        zoom: 1.0,
+        size: [0.0, 0.0],
+    };
+    let (region, passes) = marker_passes(&unit, e, &hand, &loops);
+    passes.iter().any(|polygons| {
+        polygons
+            .iter()
+            .any(|polygon| super::fill::clipped(&region, polygon, 0.8).is_err())
+    })
+}
+
 /// The fill of a closed freehand region, drawn as a hand would colour it in: a flat wash for
 /// solid, or zig-zag and parallel passes of ink for hatch and marker.
 fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El> {
@@ -150,37 +215,32 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El
         .into_iter()
         .collect();
     }
-    let marker = style == FillStyle::Marker;
-    let base = e.style.stroke_width.max(1.0);
-    let size = if marker {
-        ink::fill::marker_width(&loops[0], base)
-    } else {
-        base.max(2.0)
-    };
-    let mut options = if marker {
-        ink::Hatch::marker(size)
-    } else {
-        ink::Hatch::pen(size)
-    };
-    options.angle = e.style.fill_angle.unwrap_or(options.angle);
-    options.holes = loops[1..].to_vec();
-    let strokes = ink::hatch(&loops[0], &options, &e.id);
-    let brush = if marker { Brush::Marker } else { Brush::Ink };
-    let region: Vec<Vec<Point>> = loops.iter().map(|ring| placed(local, e, ring)).collect();
-    let fill_hand = ink::fill::fill_hand(hand);
-    let mut out = Vec::new();
-    if marker {
+    if style == FillStyle::Marker {
+        let (region, passes) = marker_passes(local, e, hand, &loops);
         // A faint wash reaches the outline and the corners that no pass quite reaches. It is kept
         // light so the passes stay visible on top of it.
-        out.extend(layer(local, color.alpha(color.a * MARKER_WASH), |color| {
+        let mut out: Vec<El> = layer(local, color.alpha(color.a * MARKER_WASH), |color| {
             super::shapes::wash_area(Shape::new(), &region, color)
-        }));
+        })
+        .into_iter()
+        .collect();
+        // Clip the actual painted outline, after fitting, caps and hand motion. A region too
+        // intricate for that budget is painted as one solid wash rather than losing its passes.
+        let pass_colour = color.alpha(color.a * ink::look(Brush::Marker).opacity);
+        match super::shapes::clipped_passes(local, &region, &passes, pass_colour) {
+            Some(layers) => out.extend(layers),
+            None => out.extend(layer(local, pass_colour, |color| {
+                super::shapes::solid_wash(Shape::new(), &region, color)
+            })),
+        }
+        return out;
     }
-    let brush_alpha = ink::look(Brush::Marker).opacity;
-    // Each pass is a layer of its own. Where two overlap the colour deepens, and paper shows
-    // between them as streaks, as a felt marker leaves it. One layer for all of them would
-    // composite them as a single flat tint.
-    let passes: Vec<Vec<Vec<Point>>> = strokes
+    // Pen hatching: separate strokes, in the element's own hand.
+    let size = e.style.stroke_width.max(2.0);
+    let mut options = ink::Hatch::pen(size);
+    options.angle = e.style.fill_angle.unwrap_or(options.angle);
+    options.holes = loops[1..].to_vec();
+    let passes: Vec<Vec<Vec<Point>>> = ink::hatch(&loops[0], &options, &e.id)
         .iter()
         .enumerate()
         .map(|(i, pass)| {
@@ -188,8 +248,8 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El
                 points: pass,
                 d: None,
                 closed: false,
-                brush,
-                hand: if marker { &fill_hand } else { hand },
+                brush: Brush::Ink,
+                hand,
                 size,
                 pressure: &[],
                 time_ms: &[],
@@ -203,25 +263,15 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El
                 .collect()
         })
         .collect();
-    if marker {
-        for polygons in &passes {
-            // Clip the actual painted outline, after fitting, caps and hand motion.
-            out.extend(layer(local, color.alpha(color.a * brush_alpha), |color| {
-                polygons.iter().fold(Shape::new(), |shape, polygon| {
-                    super::shapes::clipped(shape, &region, polygon, color)
-                })
-            }));
-        }
-    } else {
-        out.extend(layer(local, color.alpha(color.a * 0.9), |color| {
-            passes.iter().fold(Shape::new(), |shape, polygons| {
-                polygons
-                    .iter()
-                    .fold(shape, |shape, polygon| paint(shape, polygon, color))
-            })
-        }));
-    }
-    out
+    layer(local, color.alpha(color.a * 0.9), |color| {
+        passes.iter().fold(Shape::new(), |shape, polygons| {
+            polygons
+                .iter()
+                .fold(shape, |shape, polygon| paint(shape, polygon, color))
+        })
+    })
+    .into_iter()
+    .collect()
 }
 
 /// A freehand element with a brush, a hand, a `d` path or recorded timing: drawn by `src/ink`.

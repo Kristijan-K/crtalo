@@ -105,6 +105,12 @@ fn polygon_layer(out: &mut String, pieces: &[Vec<Point>], fill: rune::Color) {
     }
 }
 
+/// The light wash under a marker area: its exact area, or the region itself when clipping the
+/// area exceeds the budget (the renderer falls back in the same way).
+fn wash_pieces(region: &[Vec<Point>]) -> Vec<Vec<Point>> {
+    crate::render::fill::area(region, 0.8).unwrap_or_else(|_| ink::fill::solid_loops(region))
+}
+
 /// Stickies and frames are flat cards on screen, whatever their fill style: the renderer paints
 /// their fill as a plain surface, so the export does the same.
 fn flat_card(card: &mut Element) {
@@ -116,15 +122,18 @@ fn flat_card(card: &mut Element) {
 fn marker_area(out: &mut String, outline: &[Point], fill: rune::Color, angle: f32) {
     let region = vec![outline.to_vec()];
     let (wash, marker_alpha) = ink::fill::marker_opacities(fill.a);
-    polygon_layer(
-        out,
-        &crate::render::fill::area_polygons(&region, 0.8),
-        fill.alpha(wash),
-    );
+    polygon_layer(out, &wash_pieces(&region), fill.alpha(wash));
     let mut marks = Vec::new();
     for [a, b] in crate::render::fill::hatch(&region, 9.0, angle) {
         let mark = crate::render::fill::capsule(a, b, 5.0);
-        marks.extend(crate::render::fill::clipped_polygons(&region, &mark, 0.8));
+        match crate::render::fill::clipped(&region, &mark, 0.8) {
+            Ok(pieces) => marks.extend(pieces),
+            Err(_) => {
+                // Too intricate to clip: the region itself, as one solid wash, rather than nothing.
+                marks = ink::fill::solid_loops(&region);
+                break;
+            }
+        }
     }
     polygon_layer(out, &marks, fill.alpha(marker_alpha));
 }
@@ -157,7 +166,11 @@ fn clean_hatch(out: &mut String, region: &[Vec<Point>], color: rune::Color, angl
             continue;
         }
         let mark = crate::render::fill::capsule(a, b, HATCH_WIDTH / 2.0);
-        pieces.extend(crate::render::fill::clipped_polygons(region, &mark, 0.8));
+        match crate::render::fill::clipped(region, &mark, 0.8) {
+            Ok(found) => pieces.extend(found),
+            // Too intricate to clip: the line as the screen draws it, round-capped and unclipped.
+            Err(_) => pieces.push(mark),
+        }
     }
     layer(out, color.a, |out| {
         for piece in pieces.iter().filter(|piece| piece.len() >= 3) {
@@ -203,8 +216,14 @@ fn hand_hatch(out: &mut String, e: &Element, color: rune::Color, hand: &ink::Han
                 &[],
             );
             for part in &parts {
-                for piece in crate::render::fill::clipped_polygons(&region, part, 0.8) {
-                    polygon(out, &piece, color.alpha(1.0));
+                match crate::render::fill::clipped(&region, part, 0.8) {
+                    Ok(pieces) => {
+                        for piece in pieces {
+                            polygon(out, &piece, color.alpha(1.0));
+                        }
+                    }
+                    // Too intricate to clip: the pass as the screen paints it, unclipped.
+                    Err(_) => polygon(out, part, color.alpha(1.0)),
                 }
             }
         }
@@ -335,11 +354,11 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
                     .collect();
                 let (wash, marker_alpha) = ink::fill::marker_opacities(color.a);
                 if marker {
-                    let pieces = crate::render::fill::area_polygons(&region, 0.8);
-                    polygon_layer(out, &pieces, color.alpha(wash));
+                    polygon_layer(out, &wash_pieces(&region), color.alpha(wash));
                 }
                 let fill_hand = ink::fill::fill_hand(&hand);
                 let mut marker_pieces = Vec::new();
+                let mut overflow = false;
                 for (i, pass) in ink::hatch(&loops[0], &options, &e.id).iter().enumerate() {
                     let polygon_points = ink_polygon(
                         e,
@@ -356,14 +375,22 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
                     );
                     for part in &polygon_points {
                         if marker {
-                            marker_pieces
-                                .extend(crate::render::fill::clipped_polygons(&region, part, 0.8));
+                            if !overflow {
+                                match crate::render::fill::clipped(&region, part, 0.8) {
+                                    Ok(pieces) => marker_pieces.extend(pieces),
+                                    Err(_) => overflow = true,
+                                }
+                            }
                         } else {
                             polygon(out, part, color.alpha(color.a * 0.9));
                         }
                     }
                 }
                 if marker {
+                    if overflow {
+                        // Too intricate to clip: the region itself, as one solid wash, rather than nothing.
+                        marker_pieces = ink::fill::solid_loops(&region);
+                    }
                     polygon_layer(out, &marker_pieces, color.alpha(marker_alpha));
                 }
             }

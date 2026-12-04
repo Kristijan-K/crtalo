@@ -63,6 +63,34 @@ impl Lettering {
     }
 }
 
+/// Handwritten text as one SVG path: each letter stroke is its own subpath, so the ink engine
+/// lifts the pen between them and replays them one at a time. `align` moves each line of the text.
+pub fn svg_path(lettering: &Lettering, align: crate::scene::Align) -> String {
+    use crate::scene::Align;
+    use std::fmt::Write;
+    let mut d = String::new();
+    for stroke in &lettering.strokes {
+        let Some(&first) = stroke.points.first() else {
+            continue;
+        };
+        let used = lettering
+            .lines
+            .get(stroke.line)
+            .copied()
+            .unwrap_or(lettering.width);
+        let dx = match align {
+            Align::Left => 0.0,
+            Align::Center => (lettering.width - used) / 2.0,
+            Align::Right => lettering.width - used,
+        };
+        let _ = write!(d, "M{:.2} {:.2}", first[0] + dx, first[1]);
+        for p in &stroke.points[1..] {
+            let _ = write!(d, "L{:.2} {:.2}", p[0] + dx, p[1]);
+        }
+    }
+    d
+}
+
 /// Writes `text` by hand. Line breaks are kept; nothing is wrapped (see [`wrap`]).
 pub fn letter(text: &str, size: f32) -> Lettering {
     letter_slanted(text, size, 0.0)
