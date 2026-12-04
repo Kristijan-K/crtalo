@@ -256,6 +256,9 @@ def main():
             svg, _ = tool("export", {"id":drawing,"format":"svg"})
             assert svg["export"]["format"] == "svg", svg
             assert b"<svg" in pathlib.Path(svg["export"]["path"]).read_bytes()[:1000]
+            pdf_export, _ = tool("export", {"id":drawing,"format":"pdf"})
+            assert pdf_export["export"]["format"] == "pdf", pdf_export
+            assert pathlib.Path(pdf_export["export"]["path"]).read_bytes()[:5] == b"%PDF-", pdf_export
             live, _ = tool("canvas_open", {"live":True}, True)
             assert "window" in str(live).lower()
             tool("finish", {"id":drawing})

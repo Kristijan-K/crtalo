@@ -142,19 +142,51 @@ pub fn write(
             let bytes = pdf::from_svg(&text)?;
             std::fs::write(out, bytes).map_err(|e| format!("Cannot write {}: {e}", out.display()))
         }
-        "excalidraw" => {
-            let scene = export::excalidraw::scene(
-                document,
-                headless.paper.as_deref(),
-                headless.dark,
-                headless.only.as_ref(),
-                assets,
-            );
-            let text = serde_json::to_string_pretty(&scene).map_err(|e| e.to_string())?;
-            std::fs::write(out, text).map_err(|e| format!("Cannot write {}: {e}", out.display()))
-        }
-        other => Err(format!(
-            "Cannot export .{other}. Use .svg, .pdf or .excalidraw (PNG comes next)."
-        )),
+        other => Err(format!("Cannot export .{other}. Use .png, .svg or .pdf.")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::Element;
+
+    /// A document with one box, so the export has something to draw.
+    fn boxed() -> Document {
+        let mut document = Document::default();
+        let mut e = Element::new("rect", 10.0, 10.0);
+        (e.w, e.h) = (120.0, 80.0);
+        document.elements.push(e);
+        document
+    }
+
+    #[test]
+    fn excalidraw_is_refused_with_the_formats_that_are_written() {
+        let error = write(
+            &boxed(),
+            &Headless::default(),
+            Path::new("drawing.excalidraw"),
+            &[],
+        )
+        .unwrap_err();
+        assert_eq!(error, "Cannot export .excalidraw. Use .png, .svg or .pdf.");
+    }
+
+    #[test]
+    fn a_pdf_is_written_as_a_pdf_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "opendraw-pdf-export-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("drawing.PDF");
+        write(&boxed(), &Headless::default(), &out, &[]).unwrap();
+        let bytes = std::fs::read(&out).unwrap();
+        assert!(
+            bytes.starts_with(b"%PDF-"),
+            "not a PDF: {:?}",
+            &bytes[..8.min(bytes.len())]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

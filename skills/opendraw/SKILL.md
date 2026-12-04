@@ -1,6 +1,6 @@
 ---
 name: opendraw
-description: Draw, sketch, illustrate, diagram or annotate with OpenDraw, the local drawing app, through its opendraw-headless MCP tools. Use this whenever the person asks to draw, sketch or doodle something by hand (an animal, a person, an object, a scene), to make a flowchart, sequence, swimlane or architecture diagram, a database or ERD (entity relationship) diagram with cardinalities, a UI wireframe or mockup, to circle, label or annotate a screenshot or picture, to export a drawing as PNG or SVG, to make a replay video (mp4) or GIF of a drawing, or to continue or edit an existing OpenDraw drawing. Also use it whenever OpenDraw, canvas_open, draw, fill, look or finish is mentioned.
+description: Draw, sketch, illustrate, diagram or annotate with OpenDraw, the local drawing app, through its opendraw-headless MCP tools. Use this whenever the person asks to draw, sketch or doodle something by hand (an animal, a person, an object, a scene), to make a flowchart, sequence, swimlane or architecture diagram, a database or ERD (entity relationship) diagram with cardinalities, a UI wireframe or mockup, to circle, label or annotate a screenshot or picture, to export a drawing as PNG, SVG or PDF, to make a replay video (mp4) or GIF of a drawing, or to continue or edit an existing OpenDraw drawing. Also use it whenever OpenDraw, canvas_open, draw, fill, look or finish is mentioned.
 ---
 
 # OpenDraw
@@ -45,7 +45,6 @@ If your client reads MCP resources instead of this folder, the same files are at
 
 - Place a saved stamp unless the person asks for that stamp. `stamps` (with `{}`) lists them.
 - Promise a redaction through these tools. Redaction is an in-app action (see `annotate.md`).
-- Promise a PDF through these tools. The MCP exports are PNG, SVG, MP4 and GIF; PDF is in the app's File menu.
 - Use `live` unless the person has allowed OpenCode chats to draw in an open window.
 
 ## What to report back

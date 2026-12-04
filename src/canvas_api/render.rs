@@ -21,7 +21,7 @@ pub(crate) const VIDEO_TIMEOUT: Duration = Duration::from_secs(900);
 const SLOTS: usize = 2;
 pub const FPS: u32 = 30;
 
-/// The renderer writes SVG through its --export flag (src/export/files.rs).
+/// The renderer writes SVG and PDF through its --export flag (src/export/files.rs).
 const SVG_EXPORT: bool = true;
 
 static RUNNING: Mutex<usize> = Mutex::new(0);
@@ -316,16 +316,26 @@ pub(crate) fn mp4_to_gif(video_path: &Path, part: &Path, out: &Path) -> Result<(
     fs::rename(part, out).map_err(|e| e.to_string())
 }
 
-/// The single hook for vector export, through the renderer's --export flag.
+/// The single hook for SVG export, through the renderer's --export flag.
 pub fn svg(shot: &Shot, out: &Path, directory: &Path) -> Result<(), String> {
+    vector(shot, out, directory, "svg")
+}
+
+/// The same frame as `svg`, written as a PDF by the renderer's --export flag.
+pub fn pdf(shot: &Shot, out: &Path, directory: &Path) -> Result<(), String> {
+    vector(shot, out, directory, "pdf")
+}
+
+/// A vector file of the frame: the child process writes `extension` at `out`.
+fn vector(shot: &Shot, out: &Path, directory: &Path, extension: &str) -> Result<(), String> {
     if !SVG_EXPORT {
         return Err(
-            "SVG export is not available yet in this build. Export png, mp4 or gif.".into(),
+            "Vector export is not available yet in this build. Export png, mp4 or gif.".into(),
         );
     }
     let _slot = Slot::take(PICTURE_TIMEOUT)?;
     let scene = Scene::write(shot, directory)?;
-    let part = scene.path.with_extension("svg");
+    let part = scene.path.with_extension(extension);
     let mut command = program()?;
     command
         .args(arguments(shot, &scene.path))

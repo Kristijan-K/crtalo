@@ -1,7 +1,6 @@
 //! A document to SVG, by hand: real vector paths, no GPU. Shares colour and geometry logic with
 //! the renderer so an export looks like the screen.
 mod cards;
-pub mod excalidraw;
 pub mod files;
 mod font_metrics;
 pub mod mermaid;

@@ -306,6 +306,7 @@ pub struct LookRequest<'a> {
 pub enum ExportFormat {
     Png,
     Svg,
+    Pdf,
     Mp4,
     Gif,
 }
