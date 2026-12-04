@@ -1233,17 +1233,17 @@ fn recover_owned_sessions(settings: &Settings) {
         let Ok(owner) = serde_json::from_slice::<Value>(&bytes) else {
             continue;
         };
-        let Some(pid) = owner.get("pid").and_then(Value::as_u64) else {
+        let Some(pid) = owner
+            .get("pid")
+            .and_then(Value::as_u64)
+            .and_then(|pid| u32::try_from(pid).ok())
+            .filter(|&pid| pid != 0)
+        else {
             continue;
         };
-        // On Linux an extant PID might be reused, so skip rather than risk another live run.
-        #[cfg(target_os = "linux")]
-        if PathBuf::from(format!("/proc/{pid}")).exists() {
-            continue;
-        }
-        #[cfg(not(target_os = "linux"))]
-        {
-            let _ = pid;
+        // An extant PID might be reused, so skip rather than risk another live run.
+        // A permission error or unsupported platform is also treated as still running.
+        if crate::process::running(pid) {
             continue;
         }
         let Ok(files) = fs::read_dir(entry.path()) else {

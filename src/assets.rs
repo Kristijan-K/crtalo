@@ -123,6 +123,12 @@ fn open_folder(folder: &Path) -> Result<fs::File, String> {
         const O_NOFOLLOW: i32 = 0o400000;
         options.custom_flags(O_DIRECTORY | O_NOFOLLOW);
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Windows only opens directory handles with FILE_FLAG_BACKUP_SEMANTICS.
+        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS);
+    }
     #[cfg(not(target_os = "linux"))]
     if !is_real_directory(folder) {
         return Err("The image folder is not a plain folder".into());
@@ -386,6 +392,8 @@ fn private_directory(path: &Path) -> Result<(), String> {
             .set_permissions(fs::Permissions::from_mode(0o700))
             .map_err(|e| e.to_string())?;
     }
+    #[cfg(not(unix))]
+    drop(directory);
     Ok(())
 }
 

@@ -5,11 +5,9 @@ use crate::app::AppState;
 use rune::tok::type_;
 use rune::{El, col, row, text};
 
-/// How many of the newest versions the panel lists; the rest stay on disk.
-const SHOWN: usize = 40;
 const WIDTH: f32 = 300.0;
 
-pub(super) fn panel_view(root: El, s: &AppState, w: f32, p: &Palette) -> El {
+pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     if !s.versions.open {
         return root;
     }
@@ -32,16 +30,72 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, p: &Palette) -> El {
         );
         if s.versions.list.is_empty() {
             body = body.child(small(p, "No versions yet."));
-        }
-        for version in s.versions.list.iter().rev().take(SHOWN) {
-            body = body.child(version_row(s, version, p));
-        }
-        if let Some((_, document)) = &s.versions.preview {
-            body = body.child(small(p, format!("Previewing: {}", document.meta.title)));
+        } else {
+            let mut paging = row().key("history-paging").center_y().gap(4.0).child(
+                small(
+                    p,
+                    format!("{} / {}", s.versions.page + 1, s.versions.pages()),
+                )
+                .grow(1.0),
+            );
+            if s.versions.page > 0 {
+                paging = paging
+                    .child(
+                        button(p, "«", false)
+                            .key("history-first")
+                            .label("Newest versions")
+                            .on_press(|s: &mut AppState| s.history_first()),
+                    )
+                    .child(
+                        button(p, "Newer", false)
+                            .key("history-newer")
+                            .on_press(|s: &mut AppState| s.history_newer()),
+                    );
+            }
+            if s.versions.page + 1 < s.versions.pages() {
+                paging = paging
+                    .child(
+                        button(p, "Older", false)
+                            .key("history-older")
+                            .on_press(|s: &mut AppState| s.history_older()),
+                    )
+                    .child(
+                        button(p, "»", false)
+                            .key("history-last")
+                            .label("Oldest versions")
+                            .on_press(|s: &mut AppState| s.history_last()),
+                    );
+            }
+            body = body.child(paging);
+            if let Some((_, document)) = &s.versions.preview {
+                body = body.child(small(p, format!("Previewing: {}", document.meta.title)));
+                body = body.child(
+                    button(p, "Back to the drawing", false)
+                        .key("history-back")
+                        .on_press(|s: &mut AppState| s.end_preview()),
+                );
+            }
+            let mut list = col().key("history-list").w_full().gap(8.0);
+            for version in s.versions.visible() {
+                list = list.child(version_row(s, version, p));
+            }
+            // Keep navigation and preview controls visible, even on a short window.
+            let reserved = if s.versions.preview.is_some() {
+                330.0
+            } else {
+                270.0
+            };
             body = body.child(
-                button(p, "Back to the drawing", false)
-                    .key("history-back")
-                    .on_press(|s: &mut AppState| s.end_preview()),
+                col()
+                    .key("history-scroll")
+                    .w_full()
+                    .max_h((h - reserved).max(90.0))
+                    .shrink()
+                    .min_h(0.0)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(list),
             );
         }
     }
@@ -60,9 +114,9 @@ fn version_row(s: &AppState, version: &crate::app::history::Version, p: &Palette
         .versions
         .renaming
         .as_ref()
-        .filter(|(at, _)| at == &version.path)
+        .filter(|at| *at == &version.path)
     {
-        Some((_, edit)) => rune::text_input(edit, type_::LABEL)
+        Some(_) => rune::text_input(&s.versions.rename_edit, type_::LABEL)
             .key(format!("history-rename-{}", version.path.display()))
             .label("Version name")
             .single_line()
@@ -70,14 +124,7 @@ fn version_row(s: &AppState, version: &crate::app::history::Version, p: &Palette
             .caret(p.accent, p.wash)
             .w_full()
             .h(20.0)
-            .on_edit(|s: &mut AppState| {
-                &mut s
-                    .versions
-                    .renaming
-                    .as_mut()
-                    .expect("renders only while renaming")
-                    .1
-            })
+            .on_edit(|s: &mut AppState| &mut s.versions.rename_edit)
             .on_submit(|s: &mut AppState, _| s.finish_rename_version())
             .on_key(|s: &mut AppState, key, _tx| {
                 if matches!(key.key, rune::Key::Escape) {
@@ -88,16 +135,17 @@ fn version_row(s: &AppState, version: &crate::app::history::Version, p: &Palette
                 }
             }),
         None => {
-            let shown = if version.name.is_empty() {
+            let name = version.name.as_deref().unwrap_or("Unavailable version");
+            let shown = if name.is_empty() {
                 "Untitled version".to_owned()
             } else {
-                version.name.clone()
+                name.to_owned()
             };
             text(shown).font(type_::BODY).color(p.ink)
         }
     };
     let rename_path = path.clone();
-    let rename_name = version.name.clone();
+    let rename_name = version.name.clone().unwrap_or_default();
     let preview_path = path.clone();
     let restore_path = path.clone();
     let when = version.when.format("%b %-d, %H:%M").to_string();

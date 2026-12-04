@@ -50,14 +50,9 @@ pub fn owner_pid(file_name: &str) -> Option<u32> {
         .ok()
 }
 
-/// Whether a process still exists. Only Linux can tell here; elsewhere every owner is assumed to
-/// be running, so nothing is offered that might still be open.
+/// A process with unknown liveness is treated as running to protect its recovery copy.
 pub fn process_running(pid: u32) -> bool {
-    if cfg!(target_os = "linux") {
-        Path::new(&format!("/proc/{pid}")).exists()
-    } else {
-        true
-    }
+    crate::process::running(pid)
 }
 
 /// Recovery copies whose window is gone, newest first, with when they were last written.
@@ -435,5 +430,13 @@ mod tests {
             Some(4242)
         );
         assert_eq!(super::owner_pid("recovered-abc.rune-canvas.json"), None);
+    }
+
+    #[test]
+    fn liveness_recognizes_this_process_and_a_nonexistent_pid() {
+        assert!(super::process_running(std::process::id()));
+        assert!(!super::process_running(0));
+        #[cfg(any(unix, windows))]
+        assert!(!super::process_running(u32::MAX));
     }
 }

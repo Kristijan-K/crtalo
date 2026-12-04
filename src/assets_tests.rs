@@ -55,6 +55,15 @@ fn folders_are_named_after_the_document() {
 }
 
 #[test]
+fn an_open_asset_folder_can_be_used_without_procfs_on_other_platforms() {
+    let folder = Folder::new();
+    let handle = open_folder(&folder.0).expect("opening an asset directory must work");
+    let anchored = anchored_folder(&folder.0, &handle);
+    fs::write(anchored.join("example"), b"asset").unwrap();
+    assert_eq!(fs::read(folder.0.join("example")).unwrap(), b"asset");
+}
+
+#[test]
 fn images_are_stored_once_under_their_hash() {
     let dir = Folder::new();
     let assets = Assets::at(dir.0.join("a.assets"));
