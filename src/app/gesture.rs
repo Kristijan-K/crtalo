@@ -481,7 +481,11 @@ impl AppState {
                     .elements
                     .iter()
                     .find(|e| e.id == id)
-                    .and_then(|e| crate::architecture::editor_text(e).or_else(|| e.label.clone()))
+                    .and_then(|e| {
+                        crate::architecture::editor_text(e)
+                            .or_else(|| e.markdown.as_ref().map(|m| m.text.clone()))
+                            .or_else(|| e.label.clone())
+                    })
                     .unwrap_or_default();
                 self.edit_id = Some(id);
                 self.draft_text = None;

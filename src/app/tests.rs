@@ -3186,3 +3186,85 @@ fn wheel_forgets_the_scroll_of_deleted_cards_and_does_nothing_outside_the_window
     s.preview = None;
     assert!(s.scrolls_markdown());
 }
+
+#[test]
+fn a_markdown_card_opens_its_source_on_double_click_and_saves_it_as_typed() {
+    let mut s = state();
+    let mut card = long_card("md");
+    card.markdown.as_mut().unwrap().text = "# Old".into();
+    card.h = 120.0;
+    s.store.document.elements.push(card);
+    let mut rt = rt_for(s);
+    rt.pointer_down(300.0, 160.0);
+    rt.pointer_up(300.0, 160.0);
+    rt.frame(0.02);
+    rt.pointer_down(300.0, 160.0);
+    rt.pointer_up(300.0, 160.0);
+    rt.frame(0.05);
+    assert!(
+        matches!(rt.state.modal, Modal::Text),
+        "a double-click opens the editor"
+    );
+    assert_eq!(rt.state.edit.text, "# Old", "the editor holds the source");
+    rt.update(|s, _| s.edit = TextEdit::new("  indented\n\n## New"));
+    rt.update(|s, _| s.finish_text(false));
+    let saved = rt.state.store.document.elements[0]
+        .markdown
+        .clone()
+        .unwrap();
+    assert_eq!(
+        saved.text, "  indented\n\n## New",
+        "the source is kept as typed"
+    );
+    assert!(rt.state.store.undo(), "saving is one undo step");
+    assert_eq!(
+        rt.state.store.document.elements[0]
+            .markdown
+            .as_ref()
+            .unwrap()
+            .text,
+        "# Old"
+    );
+}
+
+#[test]
+fn cancelling_a_markdown_edit_keeps_the_source() {
+    let mut s = wheel_state();
+    s.edit_id = Some("md".into());
+    s.edit = TextEdit::new("Changed");
+    s.modal = Modal::Text;
+    s.finish_text(true);
+    assert!(matches!(s.modal, Modal::None));
+    assert!(
+        s.store.document.elements[0]
+            .markdown
+            .as_ref()
+            .unwrap()
+            .text
+            .starts_with("Line 0")
+    );
+    assert!(!s.store.undo(), "a cancelled edit leaves no step");
+}
+
+#[test]
+fn insert_markdown_makes_one_card_in_the_middle_and_opens_its_source() {
+    let mut s = state();
+    s.canvas_size = [800.0, 600.0];
+    s.insert_markdown();
+    assert_eq!(s.store.document.elements.len(), 1);
+    let card = s.store.document.elements[0].clone();
+    assert_eq!(card.kind, "markdown");
+    let source = "# Title\n\nWrite **markdown** here.";
+    assert_eq!(card.markdown.as_ref().unwrap().text, source);
+    let (cx, cy) = (card.x + card.w / 2.0, card.y + card.h / 2.0);
+    assert!(
+        (cx - 400.0).abs() < 0.01 && (cy - 300.0).abs() < 0.01,
+        "{cx} {cy}"
+    );
+    assert_eq!(s.selected, [card.id.clone()]);
+    assert_eq!(s.edit_id.as_deref(), Some(card.id.as_str()));
+    assert!(matches!(s.modal, Modal::Text));
+    assert_eq!(s.edit.text, source);
+    assert!(s.store.undo());
+    assert!(s.store.document.elements.is_empty());
+}
