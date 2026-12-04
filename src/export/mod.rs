@@ -1,6 +1,8 @@
 //! A document to SVG, by hand: real vector paths, no GPU. Shares colour and geometry logic with
 //! the renderer so an export looks like the screen.
+pub mod excalidraw;
 pub mod files;
+pub mod pdf;
 
 use crate::geometry::{self, Index, Point};
 use crate::ink::{self, StrokeInput};

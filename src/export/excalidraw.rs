@@ -1,0 +1,1 @@
+//! Excalidraw JSON (written next).
