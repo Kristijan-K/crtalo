@@ -88,7 +88,7 @@ Frames are slides. F5 or File > Present shows each frame in drawing order, fitte
 
 ### History and recovery
 
-Ctrl+Alt+S saves a named version of a saved drawing next to it, in `<name>.history/`. File > History lists the versions, newest first. You can preview one read-only, restore it (the current content is first saved as a "Before restore" version) or rename it. At most 200 versions are kept, and the oldest automatic ones go first.
+Ctrl+Alt+S saves a named version of a saved drawing next to it, in `<name>.history/`. File > History lists the versions, newest first. You can preview one read-only, restore it (the current content is first saved as a "Before restore" version) or rename it. The list is paged, so every version is reachable. Versions are not pruned automatically, so the history folder grows until you delete old versions yourself.
 
 Autosave writes saved drawings to disk with an atomic replace, and it pauses if it detects an external change. An untitled drawing is never written as a document. While it has changes, OpenDraw keeps a recovery copy every 30 seconds and on close. The next start offers to recover the newest copy left by a window that is no longer running. See [Files and folders](#files-and-folders).
 
@@ -154,7 +154,7 @@ The service binds **only** `127.0.0.1` and needs a bearer token on every route. 
 }
 ```
 
-Then check `opencode mcp list`. An example chat request: "Use OpenDraw to create an editable three-box checkout diagram, and make a short drawing replay video. Return the document and preview." The model calls `opendraw-headless_create_drawing` with a plan, then `opendraw-headless_get_drawing` until the job completes. `include_preview: true` returns a PNG in the result when it is at most 2 MB. The result has authenticated artifact URLs and absolute local paths. The returned document opens in OpenDraw.
+Then check `opencode mcp list`. An example chat request: "Use OpenDraw to create an editable three-box checkout diagram, and make a short drawing replay video. Return the document and preview." For a diagram the model calls `opendraw-headless_create_drawing` with a plan, then `opendraw-headless_get_drawing` until the job completes. For a hand drawing the model should use `canvas_open` and the staged tools (`draw`, `fill`, `look`, `finish`, `export`), which draw stroke by stroke: pencil construction, ink, marker colour, shading. A `create_drawing` plan with no arrows, frames, sticky notes, UI kinds, bound lines or labelled shapes is also drawn as a hand drawing: smoothed ink, thin light-grey strokes as pencil construction without fill, and fills as marker colouring after their outlines. Elements without `style.fill` get no fill. After installing a new build, restart the service and reconnect OpenCode to it; chats that were already open keep their old tool list. `include_preview: true` returns a PNG in the result when it is at most 2 MB. The result has authenticated artifact URLs and absolute local paths. The returned document opens in OpenDraw.
 
 **Over HTTP.** `POST /v1/jobs` returns HTTP 202 and a job ID. Send exactly one of `plan` or `prompt`:
 
@@ -337,12 +337,14 @@ Autosave replaces the file with a new one, so it does not follow a symlink. Open
 
 ## Current limitations
 
-- **Platforms.** Linux is the only tested platform. macOS and Windows are untested. This is not a packaged desktop release.
+- **Platforms.** Linux is the only tested platform. macOS and Windows are untested at runtime. Process liveness for recovery has macOS/Unix and Windows code paths that type-check, but a full cross-build needs C cross-toolchains that were not available. This is not a packaged desktop release.
 - **Tablets.** Rune's native Wayland backend does not receive tablet pen events yet. With a tablet connected at launch, OpenDraw uses XWayland so the stylus works as a pointer. Connect the tablet before you start the app, or restart it after you plug the tablet in. Pressure needs XWayland (or X11) and `OPENDRAW_PRESSURE=1`. Pressure has not been tested on hardware. Tilt and eraser-end support are not available.
-- **Drag and drop.** Files dragged from a file manager do not reach native Wayland windows. Paste works. XWayland windows may behave differently.
+- **Drag and drop.** Files dragged from a file manager do not reach native Wayland windows: winit, under the pinned Rune, does not handle Wayland data-device drops. Later Rune revisions fix this (anomalyco/rune #1808, #1866, #1872); a backport for the pinned revision is proposed but untested. Paste works. Where the platform reports a drop point, files land at that point.
 - **Fonts and scaling.** Fractional scaling and other XWayland behaviour may differ from native Wayland.
 - **AI previews** use a fixed 1200×800 view and Rune's default appearance, which can differ from the window.
-- **Replay** uses geometric outlines and simple timing. It is not a handwriting synthesis.
+- **Replay** draws each stroke progressively with the pencil nib on the stroke head. Labels of `create_drawing` text elements appear when the replay ends rather than being written. Staged solid fills switch from marker passes to their flat colour when a region completes. Documents saved by older builds keep their stored fills (for example the old lavender default).
+- **Marker colour** is clipped to its region. Very complex regions that exceed the clipping budget lose their marker passes without a warning. Shade is lighter than the prototype because Rune layers have no multiply blend. Hatch-filled shapes export as a solid colour in SVG/PDF.
+- **Exports.** SVG and PDF draw soft card shadows and exact rounded corners. PDF uses the non-embedded standard fonts with WinAnsi encoding, so other Unicode characters become `?`.
 - **Connectors.** Arrows are created by dragging. A click-click connector workflow and space-drag panning are still to do.
 - **External changes** are detected on a best-effort basis. This is not multi-writer synchronisation.
 - **Close-time failures.** If both saving and the close-time recovery copy fail, the current Rune close hook cannot keep the window open. The failure is written to standard error.
