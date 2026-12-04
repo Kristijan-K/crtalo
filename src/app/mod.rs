@@ -314,6 +314,9 @@ impl AppState {
     }
 
     pub fn commit(&mut self, document: Document) {
+        // A change to elements the run was drawing against ends the run once it is applied.
+        let ends_run = self.active_session.is_some()
+            && assist::touches_existing(&self.store.document, &document);
         match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;
@@ -321,6 +324,9 @@ impl AppState {
             }
             Ok(false) => {}
             Err(e) => self.error = Some(e),
+        }
+        if ends_run {
+            self.cancel_ai();
         }
     }
 }

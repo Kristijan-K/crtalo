@@ -57,7 +57,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     // Typing in the AI prompt belongs to its text field, not to the canvas shortcuts.
-    if s.ai_panel.open && s.prompt.focused {
+    if s.ai_panel.open && (s.prompt.focused || s.ai_panel.follow_up.focused) {
         return false;
     }
     match &ev.key {

@@ -58,14 +58,7 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         .on_edit(|s: &mut AppState| &mut s.prompt)
         .on_submit(|s: &mut AppState, tx| s.submit_prompt(tx))
         // Escape closes the panel; the field would otherwise only drop its focus.
-        .on_input_key(|s: &mut AppState, ev, _tx| {
-            if matches!(ev.key, Key::Escape) {
-                s.close_ai_panel();
-                true
-            } else {
-                false
-            }
-        })
+        .on_input_key(close_on_escape)
         .placeholder(
             "Describe a diagram, architecture, or UI wireframe…",
             p.muted,
@@ -78,18 +71,79 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         .radius(8.0)
         .fill(p.wash);
 
-    let actions = if s.active_session.is_some() {
-        row().gap(8.0).child(
-            button(p, "Stop", false)
-                .key("ai-stop")
-                .on_press(|s: &mut AppState| s.cancel_ai()),
-        )
+    let active = s.active_session.is_some();
+    let actions = if active {
+        let pause_label = if s.ai_paused() { "Resume" } else { "Pause" };
+        let mut controls = col().gap(8.0).w_full().child(
+            row()
+                .gap(8.0)
+                .child(
+                    button(p, pause_label, false)
+                        .key("ai-pause")
+                        .on_press(|s: &mut AppState| s.toggle_pause()),
+                )
+                .child(
+                    button(p, "Take the pen", false)
+                        .key("ai-take-pen")
+                        .on_press(|s: &mut AppState| s.take_the_pen()),
+                ),
+        );
+        let note = if s.drawing_now() {
+            "Paused while you draw"
+        } else if s.ai_paused() {
+            "Paused"
+        } else {
+            ""
+        };
+        controls = controls.child(small(p, note)).child(
+            row().gap(8.0).child(
+                button(p, "Stop", false)
+                    .key("ai-stop")
+                    .on_press(|s: &mut AppState| s.cancel_ai()),
+            ),
+        );
+        controls
     } else {
         row().gap(8.0).child(
             button(p, "Run  ↵", true)
                 .key("prompt-run")
                 .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
         )
+    };
+
+    let follow_up = if !active && s.ai_panel.last.is_some() {
+        Some(
+            col()
+                .key("ai-follow-up")
+                .gap(8.0)
+                .w_full()
+                .child(small(p, "FOLLOW-UP"))
+                .child(
+                    text_input(&s.ai_panel.follow_up, type_::BODY)
+                        .key("follow-up-input")
+                        .label("Follow-up")
+                        .on_edit(|s: &mut AppState| &mut s.ai_panel.follow_up)
+                        .on_submit(|s: &mut AppState, tx| s.send_follow_up(tx))
+                        .on_input_key(close_on_escape)
+                        .placeholder("Ask for a change to this drawing…", p.muted)
+                        .caret(p.accent, p.wash)
+                        .color(p.ink)
+                        .w_full()
+                        .h(64.0)
+                        .padding(10.0)
+                        .radius(8.0)
+                        .fill(p.wash),
+                )
+                .child(
+                    row().gap(8.0).child(
+                        button(p, "Send  ↵", true)
+                            .key("follow-up-send")
+                            .on_press_tx(|s: &mut AppState, tx| s.send_follow_up(tx)),
+                    ),
+                ),
+        )
+    } else {
+        None
     };
 
     let body = col()
@@ -101,6 +155,10 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         .child(small(p, scope))
         .child(prompt)
         .child(actions);
+    let body = match follow_up {
+        Some(section) => body.child(section),
+        None => body,
+    };
     let body = match run_section(s, p) {
         Some(run) => body.child(run),
         None => body,
@@ -219,6 +277,16 @@ fn run_section(s: &AppState, p: &Palette) -> Option<El> {
         section = section.child(small(p, format!("Looked at the canvas · {w:.0}×{h:.0}")));
     }
     Some(section)
+}
+
+/// Escape closes the panel; the field would otherwise only drop its focus.
+fn close_on_escape(s: &mut AppState, ev: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
+    if matches!(ev.key, Key::Escape) {
+        s.close_ai_panel();
+        true
+    } else {
+        false
+    }
 }
 
 fn mode_label(mode: ai::Mode) -> &'static str {

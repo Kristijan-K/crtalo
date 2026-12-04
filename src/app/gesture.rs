@@ -1039,27 +1039,25 @@ impl AppState {
         }
     }
 
-    /// The person takes the pen for a moment: pauses the run if the gesture is away from what
-    /// it is drawing, or cancels it outright when the canvas itself is being edited (a move,
-    /// resize or a stroke that lands on the AI's own work).
+    /// The person takes the pen for a moment. A pen stroke on the AI's own work cancels the run,
+    /// as before. Every other gesture pauses it: the run resumes when the gesture ends, unless
+    /// the gesture changes something the run depends on, which AppState::commit cancels.
     fn pause_or_cancel_ai(&mut self, point: Point) {
         let Some(id) = self.active_session.clone() else {
             return;
         };
-        let away = self.tool.is_pen()
+        let on_ai_work = self.tool.is_pen()
             && self
                 .preview
                 .as_ref()
                 .and_then(|p| geometry::content_bounds(p, |_| true))
-                .is_none_or(|b| {
-                    point[0] < b[0] || point[0] > b[2] || point[1] < b[1] || point[1] > b[3]
+                .is_some_and(|b| {
+                    point[0] >= b[0] && point[0] <= b[2] && point[1] >= b[1] && point[1] <= b[3]
                 });
-        if away {
-            if let Some(client) = &self.client {
-                client.pause(&id);
-            }
-        } else {
+        if on_ai_work {
             self.cancel_ai();
+        } else if let Some(client) = &self.client {
+            client.pause(&id);
         }
     }
 

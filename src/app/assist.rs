@@ -1,5 +1,5 @@
 //! AI runs, their events, and the connection settings.
-use super::{AppState, Modal, SPINNER_FRAME};
+use super::{AppState, Modal, SPINNER_FRAME, Tool};
 use crate::ai::{self, Client, Event};
 use crate::persistence::Event as SaveEvent;
 use crate::scene::{Document, Element, Stage};
@@ -14,6 +14,12 @@ pub struct AiPanel {
     pub mode: Option<ai::Mode>,
     /// What the current run has shown so far.
     pub run: RunView,
+    /// The person pressed Pause; a gesture does not resume the run then.
+    pub user_paused: bool,
+    /// The last run's session and mode, for a follow-up.
+    pub last: Option<(String, ai::Mode)>,
+    /// The follow-up field under a finished run.
+    pub follow_up: TextEdit,
 }
 
 /// The live view of one run: its stage, the strokes it has staged, and what it looked at.
@@ -111,6 +117,33 @@ impl AppState {
         self.prompt.focused = false;
     }
 
+    fn request(&self, mode: ai::Mode, text: String) -> ai::Request {
+        ai::Request {
+            document: self.store.document.clone(),
+            revision: self.store.revision,
+            selection: self.selected.clone(),
+            pointer: self.cursor_world(),
+            window: self.canvas_size,
+            dark: self.dark.get(),
+            text,
+            mode,
+            assets: Some(self.assets.folder().to_path_buf()),
+        }
+    }
+
+    fn begin_run(&mut self, id: String, tx: &mut Tx) {
+        self.active_session = Some(id);
+        self.ai_panel.run = RunView::default();
+        self.ai_panel.user_paused = false;
+        self.spinner = 0;
+        self.spinner_started = Some(Instant::now());
+        self.prompt.focused = false;
+        self.ai_panel.follow_up.focused = false;
+        self.status = "Working…".into();
+        self.error = None;
+        tx.wake_after(Duration::from_millis(100));
+    }
+
     pub fn submit_prompt(&mut self, tx: &mut Tx) {
         if self.gesture.is_some() || self.active_session.is_some() {
             return;
@@ -125,33 +158,90 @@ impl AppState {
             .mode
             .unwrap_or_else(|| ai::Mode::guess(&self.prompt.text));
         let request = client.submit(
-            ai::Request {
-                document: self.store.document.clone(),
-                revision: self.store.revision,
-                selection: self.selected.clone(),
-                pointer: self.cursor_world(),
-                window: self.canvas_size,
-                dark: self.dark.get(),
-                text: self.prompt.text.clone(),
-                mode,
-                assets: Some(self.assets.folder().to_path_buf()),
-            },
+            self.request(mode, self.prompt.text.clone()),
             self.tx.clone(),
             self.waker.clone(),
         );
         match request {
             Ok(id) => {
-                self.active_session = Some(id);
-                self.ai_panel.run = RunView::default();
-                self.spinner = 0;
-                self.spinner_started = Some(Instant::now());
-                self.prompt.focused = false;
-                self.status = "Working…".into();
-                self.error = None;
-                tx.wake_after(Duration::from_millis(100));
+                self.ai_panel.last = Some((id.clone(), mode));
+                self.begin_run(id, tx);
             }
             Err(e) => self.error = Some(e),
         }
+    }
+
+    /// Continues the last run in the same conversation with the follow-up field's text.
+    pub fn send_follow_up(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() || self.active_session.is_some() {
+            return;
+        }
+        let text = self.ai_panel.follow_up.text.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let Some((id, mode)) = self.ai_panel.last.clone() else {
+            self.error = Some("Start a request before following up.".into());
+            return;
+        };
+        let Some(client) = &self.client else {
+            self.error =
+                Some("AI is offline. Check the MCP port and OpenCode installation.".into());
+            return;
+        };
+        let request = client.follow_up(
+            &id,
+            self.request(mode, text),
+            self.tx.clone(),
+            self.waker.clone(),
+        );
+        match request {
+            Ok(()) => {
+                self.ai_panel.follow_up = TextEdit::new("");
+                self.begin_run(id, tx);
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// The person pauses or resumes the running AI.
+    pub fn toggle_pause(&mut self) {
+        let (Some(id), Some(client)) = (self.active_session.as_deref(), &self.client) else {
+            return;
+        };
+        if client.is_paused(id) {
+            client.resume(id);
+            self.ai_panel.user_paused = false;
+        } else {
+            client.pause(id);
+            self.ai_panel.user_paused = true;
+        }
+    }
+
+    /// The person takes the pen: the AI stops, and what it has drawn is committed as one step
+    /// through the usual Finished event.
+    pub fn take_the_pen(&mut self) {
+        let (Some(id), Some(client)) = (self.active_session.clone(), &self.client) else {
+            return;
+        };
+        if client.finish_now(&id) {
+            self.tool = Tool::Pen;
+            self.ai_panel.user_paused = false;
+            self.status = "Keeping what is drawn…".into();
+        }
+    }
+
+    /// Whether the running AI is paused, by the person or by a gesture on the canvas.
+    pub fn ai_paused(&self) -> bool {
+        match (&self.active_session, &self.client) {
+            (Some(id), Some(client)) => client.is_paused(id),
+            _ => false,
+        }
+    }
+
+    /// Whether a canvas gesture is in progress.
+    pub fn drawing_now(&self) -> bool {
+        self.gesture.is_some()
     }
 
     pub fn cancel_ai(&mut self) {
@@ -341,6 +431,7 @@ impl AppState {
                     self.spinner_started = None;
                     self.preview = None;
                     self.end_run_view();
+                    self.ai_panel.follow_up.focused = self.ai_panel.open;
                     if self.gesture.is_some() {
                         self.status = "No changes".into();
                         self.error = Some(
@@ -427,6 +518,15 @@ impl AppState {
                 }
             }
         }
+        // A gesture pauses the run; resume it once the gesture is over, unless the person paused it.
+        if let Some(id) = self.active_session.clone()
+            && self.gesture.is_none()
+            && !self.ai_panel.user_paused
+            && let Some(client) = &self.client
+            && client.is_paused(&id)
+        {
+            client.resume(&id);
+        }
         if self.active_session.is_some() && self.advance_spinner(Instant::now()) {
             changed = true;
         }
@@ -448,4 +548,13 @@ impl AppState {
         self.spinner = frame;
         true
     }
+}
+
+/// Whether a document change alters or removes an element that was there before. Adding new
+/// elements leaves a run's work intact; changing existing ones does not.
+pub(super) fn touches_existing(before: &Document, after: &Document) -> bool {
+    before
+        .elements
+        .iter()
+        .any(|old| after.elements.iter().find(|e| e.id == old.id) != Some(old))
 }

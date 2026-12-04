@@ -2045,3 +2045,59 @@ fn a_run_shows_its_strokes_on_the_canvas_before_it_finishes_and_commits_nothing(
     assert!(s.ai_panel.run.staged.is_empty());
     assert_eq!(s.store.document.elements.len(), 1);
 }
+
+#[test]
+fn stop_and_a_change_to_what_the_run_depends_on_commit_nothing() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("frozen", 0.0, 0.0));
+    s.store = Store::new(doc.clone()).unwrap();
+    let revision = s.store.revision;
+
+    // Stop: the run's work is dropped and the document keeps its revision.
+    s.active_session = Some("ses_stop".into());
+    s.preview = Some(doc.clone());
+    s.cancel_ai();
+    assert!(s.active_session.is_none());
+    assert!(s.preview.is_none());
+    assert_eq!(s.store.revision, revision);
+
+    // Adding elements while a run is going keeps the run.
+    s.active_session = Some("ses_add".into());
+    let mut added = doc.clone();
+    added.elements.push(rect_at("person", 300.0, 300.0));
+    s.commit(added);
+    assert_eq!(s.active_session.as_deref(), Some("ses_add"));
+
+    // Moving an element the run was drawing against cancels it.
+    let mut moved = s.store.document.clone();
+    moved.elements[0].x = 500.0;
+    s.commit(moved);
+    assert!(s.active_session.is_none());
+    assert_eq!(s.status, "AI cancelled");
+    assert_eq!(s.store.document.elements[0].x, 500.0);
+}
+
+#[test]
+fn follow_up_needs_a_finished_run_and_text() {
+    let mut s = state();
+    let mut tx = Tx::default();
+    s.ai_panel.follow_up = rune::TextEdit::new("make it blue");
+    s.send_follow_up(&mut tx);
+    assert_eq!(
+        s.error.as_deref(),
+        Some("Start a request before following up.")
+    );
+    assert!(s.active_session.is_none());
+}
+
+#[test]
+fn take_the_pen_and_pause_do_nothing_without_a_run() {
+    let mut s = state();
+    s.tool = Tool::Select;
+    s.take_the_pen();
+    s.toggle_pause();
+    assert_eq!(s.tool, Tool::Select);
+    assert!(!s.ai_panel.user_paused);
+    assert!(!s.ai_paused());
+}
