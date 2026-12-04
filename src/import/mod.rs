@@ -1,2 +1,353 @@
-//! Detects pasted content and turns it into elements. Pure: see docs/next/contract.md.
+//! Detects pasted content and turns it into editable scene elements without Rune types.
 #![allow(dead_code)]
+
+mod build;
+mod code;
+mod colour;
+mod compose;
+mod detect;
+mod excalidraw;
+mod graph;
+mod language;
+mod layout;
+mod mermaid;
+mod openapi;
+mod preflight;
+mod route;
+mod sql;
+mod svg;
+mod table;
+mod text;
+mod to_mermaid;
+
+use crate::scene::{Author, Document, Element, Hand, SourceData};
+use std::collections::HashMap;
+
+#[cfg(test)]
+mod corpus;
+#[cfg(test)]
+mod hardening;
+#[cfg(test)]
+mod held_out;
+#[cfg(test)]
+mod probe;
+#[cfg(test)]
+mod tests;
+
+/// The interpretation selected for a paste.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Format {
+    OpenDraw,
+    Excalidraw,
+    Svg,
+    Mermaid,
+    Sql,
+    Compose,
+    OpenApi,
+    Table,
+    Code,
+    Url,
+    Prose,
+    Text,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Candidate {
+    pub format: Format,
+    pub detail: String,
+    pub confidence: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Options {
+    pub at: [f32; 2],
+    pub hand: Hand,
+    pub dark: bool,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            at: [0.0, 0.0],
+            hand: Hand::Clean,
+            dark: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Imported {
+    pub elements: Vec<Element>,
+    pub warnings: Vec<String>,
+}
+
+const MAX_SOURCE: usize = 500_000;
+
+/// Detect likely paste formats, most likely first.
+pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
+    detect::detect(text, html)
+}
+
+pub fn guess_language(text: &str) -> Option<&'static str> {
+    language::guess(text)
+}
+
+/// A bounded prefix ending on a character boundary.
+fn sample(text: &str, max: usize) -> &str {
+    if text.len() <= max {
+        return text;
+    }
+    let mut end = max;
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+/// Import untrusted content, creating fresh IDs and placing it around the requested point.
+pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported, String> {
+    if text.len() > MAX_SOURCE {
+        return Err("Source exceeds the 500 KB import limit".into());
+    }
+    if text.trim().is_empty() {
+        return Err("Nothing to import".into());
+    }
+    if options
+        .at
+        .iter()
+        .any(|v| !v.is_finite() || v.abs() > 900_000.0)
+    {
+        return Err("Invalid import position".into());
+    }
+    let source = unfence(text).1;
+    let mut canvas = match format {
+        Format::Mermaid => mermaid::import(source, options.hand)?,
+        Format::Sql => sql::import(source, options.hand)?,
+        Format::Table => table::import(source, options.hand)?,
+        Format::Code => code::import(text, options.hand, options.dark),
+        Format::Compose => compose::import(source, options.hand)?,
+        Format::Excalidraw => excalidraw::import(source, options.hand)?,
+        Format::Svg => svg::import(source, options.hand)?,
+        Format::OpenApi => openapi::import(source, options.hand)?,
+        Format::OpenDraw => opendraw(source, options.hand)?,
+        Format::Text | Format::Prose | Format::Url => {
+            let mut canvas = build::Canvas::new(options.hand);
+            let clipped = text::clip(text, 8_000);
+            if clipped.len() < text.len() {
+                canvas.warnings.push("Text was truncated".into());
+            }
+            let width = text::comfortable(&clipped, 16.0).clamp(160.0, 500.0);
+            let [_, h] = text::block(&clipped, 16.0, width);
+            canvas.text_in([0.0, 0.0, width, h + 8.0], &clipped, 16.0, "auto");
+            canvas
+        }
+    };
+    finish(&mut canvas, format, text, options)
+}
+
+fn opendraw(text: &str, hand: Hand) -> Result<build::Canvas, String> {
+    preflight::json(text)?;
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("Invalid OpenDraw JSON: {e}"))?;
+    let elements: Vec<Element> = if value.is_array() {
+        serde_json::from_value(value).map_err(|e| format!("Invalid OpenDraw elements: {e}"))?
+    } else {
+        let doc: Document =
+            serde_json::from_value(value).map_err(|e| format!("Invalid OpenDraw document: {e}"))?;
+        doc.validate()?;
+        doc.elements
+    };
+    let doc = Document {
+        elements: elements.clone(),
+        ..Document::default()
+    };
+    doc.validate()?;
+    Ok(build::Canvas {
+        elements,
+        hand,
+        warnings: vec![],
+    })
+}
+
+fn finish(
+    canvas: &mut build::Canvas,
+    format: Format,
+    source: &str,
+    options: &Options,
+) -> Result<Imported, String> {
+    if canvas.elements.is_empty() {
+        return Err("Nothing to draw".into());
+    }
+    // Never trust imported IDs or references; preserve internal binding and parent relationships.
+    let mut ids = HashMap::new();
+    for e in &canvas.elements {
+        if e.id.is_empty() || ids.insert(e.id.clone(), build::fresh()).is_some() {
+            return Err("Missing or duplicate element ID".into());
+        }
+    }
+    let group = format!("group_{}", uuid::Uuid::new_v4().simple());
+    let b = build::extent(&canvas.elements);
+    let dx = options.at[0] - (b[0] + b[2] / 2.0);
+    let dy = options.at[1] - (b[1] + b[3] / 2.0);
+    for e in &mut canvas.elements {
+        e.id = ids[&e.id].clone();
+        e.x += dx;
+        e.y += dy;
+        e.group = Some(group.clone());
+        e.parent = e.parent.as_ref().and_then(|id| ids.get(id).cloned());
+        if let Some(b) = &mut e.bindings {
+            b.start_id = b.start_id.as_ref().and_then(|id| ids.get(id).cloned());
+            b.end_id = b.end_id.as_ref().and_then(|id| ids.get(id).cloned());
+        }
+        e.author = Some(Author::Import);
+        e.hand = Some(options.hand);
+        e.source = None;
+    }
+    canvas.elements[0].source = Some(SourceData {
+        format: format_name(format).into(),
+        text: source.into(),
+    });
+    let doc = Document {
+        elements: canvas.elements.clone(),
+        ..Document::default()
+    };
+    doc.validate()
+        .map_err(|e| format!("Imported content is invalid: {e}"))?;
+    Ok(Imported {
+        elements: std::mem::take(&mut canvas.elements),
+        warnings: std::mem::take(&mut canvas.warnings),
+    })
+}
+
+fn format_name(format: Format) -> &'static str {
+    match format {
+        Format::OpenDraw => "opendraw",
+        Format::Excalidraw => "excalidraw",
+        Format::Svg => "svg",
+        Format::Mermaid => "mermaid",
+        Format::Sql => "sql",
+        Format::Compose => "compose",
+        Format::OpenApi => "openapi",
+        Format::Table => "table",
+        Format::Code => "code",
+        Format::Url => "url",
+        Format::Prose => "prose",
+        Format::Text => "text",
+    }
+}
+
+/// A fence label and body: the whole trimmed text when it is one fence, otherwise the first
+/// fence found embedded in longer text (so a Mermaid block pasted with surrounding prose is
+/// still found), otherwise the text unchanged.
+fn unfence(text: &str) -> (Option<&str>, &str) {
+    let t = text.trim();
+    for marker in ["```", "~~~"] {
+        if let Some(rest) = t.strip_prefix(marker)
+            && let Some((header, body)) = rest.split_once('\n')
+            && let Some(end) = body.rfind(marker)
+            && body[end + marker.len()..].trim().is_empty()
+        {
+            return (Some(header.trim()).filter(|h| !h.is_empty()), &body[..end]);
+        }
+    }
+    find_fence(sample(text, 128_000)).unwrap_or((None, text))
+}
+
+/// The first well-formed ```lang / ~~~lang fenced block found anywhere in bounded text.
+/// Markdown and Mermaid both accept `~~~` as an alternative to backticks.
+fn find_fence(text: &str) -> Option<(Option<&str>, &str)> {
+    for marker in ["```", "~~~"] {
+        let mut at = 0;
+        for _ in 0..200 {
+            let Some(found) = text[at..].find(marker) else {
+                break;
+            };
+            let start = at + found;
+            let after = &text[start + marker.len()..];
+            if let Some(nl) = after.find('\n') {
+                let header = after[..nl].trim();
+                let body = &after[nl + 1..];
+                if let Some(end) = body.find(marker) {
+                    return Some((Some(header).filter(|h| !h.is_empty()), &body[..end]));
+                }
+            }
+            at = start + marker.len();
+        }
+    }
+    None
+}
+
+pub fn to_mermaid(elements: &[Element]) -> String {
+    to_mermaid::convert(elements)
+}
+
+#[cfg(test)]
+mod api_tests {
+    use super::*;
+    #[test]
+    fn opendraw_roundtrip_remaps_bindings_and_other_formats_validate() {
+        let options = Options::default();
+        let initial = import(Format::Mermaid, "flowchart LR\nA-->B", &options).unwrap();
+        let doc = Document {
+            elements: initial.elements,
+            ..Document::default()
+        };
+        let json = serde_json::to_string(&doc).unwrap();
+        let copied = import(Format::OpenDraw, &json, &options).unwrap();
+        assert_ne!(doc.elements[0].id, copied.elements[0].id);
+        let arrow = copied.elements.iter().find(|e| e.kind == "arrow").unwrap();
+        let b = arrow.bindings.as_ref().unwrap();
+        assert!(
+            copied
+                .elements
+                .iter()
+                .any(|e| Some(&e.id) == b.start_id.as_ref())
+        );
+        assert!(
+            copied
+                .elements
+                .iter()
+                .any(|e| Some(&e.id) == b.end_id.as_ref())
+        );
+        for (f, input) in [
+            (Format::Text, "hello"),
+            (Format::Url, "https://example.com"),
+            (Format::Prose, "A description of the system."),
+            (Format::Code, "fn main() {}"),
+        ] {
+            let item = import(f, input, &options).unwrap();
+            Document {
+                elements: item.elements,
+                ..Document::default()
+            }
+            .validate()
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn mermaid_gets_fresh_group_and_valid_centered_elements() {
+        let options = Options {
+            at: [100.0, 200.0],
+            hand: Hand::Sketch,
+            dark: false,
+        };
+        let source = "```mermaid\nflowchart LR\nA-->B\n```";
+        let a = import(Format::Mermaid, source, &options).unwrap();
+        let b = import(Format::Mermaid, source, &options).unwrap();
+        assert_ne!(a.elements[0].id, b.elements[0].id);
+        assert!(a.elements.iter().all(|e| e.group == a.elements[0].group
+            && e.author == Some(Author::Import)
+            && e.hand == Some(Hand::Sketch)));
+        assert_eq!(a.elements[0].source.as_ref().unwrap().text, source);
+        let bounds = build::extent(&a.elements);
+        assert!((bounds[0] + bounds[2] / 2.0 - 100.0).abs() < 0.01);
+        assert!((bounds[1] + bounds[3] / 2.0 - 200.0).abs() < 0.01);
+        Document {
+            elements: a.elements,
+            ..Document::default()
+        }
+        .validate()
+        .unwrap();
+    }
+}

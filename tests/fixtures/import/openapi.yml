@@ -1,0 +1,30 @@
+openapi: 3.0.0
+info:
+  title: Store API
+  version: 1.0.0
+paths:
+  /orders:
+    get:
+      tags: [Orders]
+      summary: List orders
+    post:
+      tags: [Orders]
+      summary: Create order
+  /orders/{id}:
+    get:
+      tags: [Orders]
+      summary: Find order
+    delete:
+      tags: [Orders]
+      summary: Cancel order
+  /customers:
+    get:
+      tags: [Customers]
+      summary: List customers
+    post:
+      tags: [Customers]
+      summary: Create customer
+  /health:
+    get:
+      tags: [Operations]
+      summary: Health check

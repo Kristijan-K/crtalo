@@ -1,0 +1,469 @@
+//! Ranked, bounded recognition of clipboard content.
+use super::{Candidate, Format, language, mermaid, sample, unfence};
+use std::collections::HashSet;
+
+/// Fields of a delimited line, splitting on `delim` only outside double quotes. The quoting is
+/// approximate (no escape handling) because this is a detection heuristic, not the real parser.
+fn cells_outside_quotes(line: &str, delim: char) -> Vec<&str> {
+    let mut out = Vec::new();
+    let mut quoted = false;
+    let mut start = 0;
+    for (i, c) in line.char_indices() {
+        if c == '"' {
+            quoted = !quoted;
+        } else if c == delim && !quoted {
+            out.push(line[start..i].trim());
+            start = i + c.len_utf8();
+        }
+    }
+    out.push(line[start..].trim());
+    out
+}
+
+/// Cells that read as table data rather than as a sentence that happens to contain the
+/// delimiter: short, and with no sentence-ending punctuation inside a cell.
+fn looks_tabular(cells: &[&str]) -> bool {
+    cells.iter().all(|c| {
+        c.split_whitespace().count() <= 6
+            && c.len() <= 80
+            && !c.contains(". ")
+            && !c.contains("? ")
+            && !c.contains("! ")
+    })
+}
+
+/// A first row that reads as column labels: at least one column has no digit in its first-row
+/// cell while most of that column's data cells do have one (`name,age` above `Ana,30`).
+fn header_like_first_row(rows: &[Vec<&str>]) -> bool {
+    let Some(head) = rows.first() else {
+        return false;
+    };
+    let has_digit = |s: &str| s.chars().any(|c| c.is_ascii_digit());
+    let data = &rows[1..];
+    if data.is_empty() {
+        return false;
+    }
+    (0..head.len()).any(|c| {
+        !has_digit(head[c])
+            && data
+                .iter()
+                .filter(|r| r.get(c).is_some_and(|v| has_digit(v)))
+                .count()
+                * 2
+                >= data.len()
+    })
+}
+
+/// A two-column, two-or-three-line list (an address, a tiny schedule) is at best a weak Table
+/// guess: real tabular data has either more columns, more rows, or a header row that visibly
+/// differs in shape from the data below it.
+fn table_evidence(rows: &[Vec<&str>]) -> bool {
+    let cols = rows.first().map_or(0, Vec::len);
+    (cols >= 3 && rows.len() >= 3) || cols >= 4 || rows.len() >= 4 || header_like_first_row(rows)
+}
+
+const SYSTEM_NOUNS: &[&str] = &[
+    "api",
+    "apis",
+    "service",
+    "services",
+    "server",
+    "servers",
+    "database",
+    "databases",
+    "db",
+    "postgres",
+    "postgresql",
+    "mysql",
+    "mongo",
+    "mongodb",
+    "redis",
+    "kafka",
+    "rabbitmq",
+    "sqs",
+    "sns",
+    "queue",
+    "queues",
+    "worker",
+    "workers",
+    "frontend",
+    "backend",
+    "client",
+    "clients",
+    "gateway",
+    "cache",
+    "microservice",
+    "microservices",
+    "lambda",
+    "cluster",
+    "container",
+    "containers",
+    "pipeline",
+    "pipelines",
+    "endpoint",
+    "endpoints",
+    "webhook",
+    "webhooks",
+    "topic",
+    "topics",
+    "bus",
+    "broker",
+    "storage",
+    "bucket",
+    "s3",
+    "cdn",
+    "proxy",
+    "nginx",
+    "grpc",
+    "graphql",
+    "oauth",
+    "consumer",
+    "consumers",
+    "producer",
+    "producers",
+    "event",
+    "events",
+    "stream",
+    "streams",
+    "job",
+    "jobs",
+    "cron",
+    "scheduler",
+];
+const RELATION_VERBS: &[&str] = &[
+    "calls",
+    "called",
+    "writes",
+    "wrote",
+    "writing",
+    "reads",
+    "read",
+    "reading",
+    "publishes",
+    "published",
+    "publishing",
+    "consumes",
+    "consumed",
+    "consuming",
+    "sends",
+    "sent",
+    "sending",
+    "receives",
+    "received",
+    "queries",
+    "queried",
+    "stores",
+    "stored",
+    "connects",
+    "connected",
+    "talks",
+    "talked",
+    "depends",
+    "depended",
+    "subscribes",
+    "subscribed",
+    "triggers",
+    "triggered",
+    "deploys",
+    "deployed",
+    "hosts",
+    "hosted",
+    "serves",
+    "served",
+    "routes",
+    "routed",
+    "forwards",
+    "forwarded",
+    "proxies",
+    "proxied",
+    "streams",
+    "streamed",
+    "notifies",
+    "notified",
+    "polls",
+    "polled",
+    "fetches",
+    "fetched",
+    "invokes",
+    "invoked",
+    "processes",
+    "processed",
+    "exposes",
+    "exposed",
+    "requests",
+    "requested",
+];
+
+/// Function words common enough in ordinary English and Croatian sentences that a weak code
+/// or structure guess should not win against them; almost never appear in real code or config.
+const STOPWORDS: &[&str] = &[
+    "a", "an", "the", "is", "are", "was", "were", "be", "been", "am", "i", "you", "he", "she",
+    "it", "we", "they", "me", "him", "her", "us", "them", "my", "your", "his", "its", "our",
+    "their", "this", "that", "these", "those", "to", "of", "in", "on", "at", "for", "with", "from",
+    "by", "about", "into", "over", "after", "before", "if", "then", "else", "when", "where", "how",
+    "what", "who", "whom", "why", "which", "and", "or", "but", "so", "because", "as", "than",
+    "not", "no", "yes", "please", "thanks", "thank", "hi", "hello", "hey", "let", "let's", "want",
+    "know", "will", "would", "can", "could", "should", "may", "might", "must", "do", "does", "did",
+    "have", "has", "had", "meet", "any", "some", "all", "just", "very", "more", "most", "also",
+    "there", "here", "works", "side", "day", "ja", "ti", "on", "ona", "mi", "vi", "oni", "one",
+    "je", "su", "sam", "si", "smo", "ste", "biti", "da", "ne", "li", "ali", "ili", "pa", "jer",
+    "kao", "sto", "što", "koji", "koja", "koje", "ovaj", "ova", "ovo", "taj", "ta", "to", "ovu",
+    "u", "za", "od", "sa", "se", "bi", "ce", "će", "molim", "hvala", "pozdrav", "bok", "mozes",
+    "možeš", "moze", "može", "mozemo", "možemo", "treba", "trebamo", "hocemo", "hoćemo", "kad",
+    "gdje", "zasto", "zašto", "kako",
+];
+
+/// The fraction of whitespace-separated tokens that are common function words: high for an
+/// ordinary sentence, near zero for real code, config or data (identifiers, numbers, symbols).
+fn prose_signal(text: &str) -> f32 {
+    let tokens: Vec<&str> = text.split_whitespace().take(300).collect();
+    if tokens.len() < 4 {
+        return 0.0;
+    }
+    let hits = tokens
+        .iter()
+        .filter(|t| {
+            let core: String = t
+                .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+                .to_ascii_lowercase();
+            STOPWORDS.contains(&core.as_str())
+        })
+        .count();
+    hits as f32 / tokens.len() as f32
+}
+
+/// Prose describing how system components relate, by vocabulary rather than a fixed phrase.
+fn architecture_description(lower: &str) -> bool {
+    let tokens: HashSet<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    if tokens.len() < 8 {
+        return false;
+    }
+    let nouns = SYSTEM_NOUNS.iter().filter(|n| tokens.contains(*n)).count();
+    let verb = RELATION_VERBS.iter().any(|v| tokens.contains(v));
+    nouns >= 2 && verb
+}
+
+pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
+    let text = sample(text, 128_000);
+    let trimmed = text.trim();
+    let html = html.map(|h| sample(h, 128_000));
+    if trimmed.is_empty() && html.is_none_or(|h| h.trim().is_empty()) {
+        return vec![];
+    }
+    let (fence, body) = unfence(trimmed);
+    let s = body.trim();
+    let lower = s.to_ascii_lowercase();
+    let mut out = Vec::new();
+    let mut add = |format, detail: &str, confidence| {
+        out.push(Candidate {
+            format,
+            detail: detail.into(),
+            confidence,
+        })
+    };
+    if let Some(h) = html
+        && h.to_ascii_lowercase().contains("<table")
+    {
+        add(Format::Table, "HTML table", 0.99);
+    }
+    if lower.starts_with("<svg") || lower.starts_with("<?xml") && lower.contains("<svg") {
+        add(Format::Svg, "SVG", 0.99);
+    }
+    if s.len() <= 128_000
+        && (s.starts_with('{') || s.starts_with('['))
+        && super::preflight::json(s).is_ok()
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(s)
+    {
+        if v.get("type")
+            .and_then(|v| v.as_str())
+            .is_some_and(|t| t.starts_with("excalidraw"))
+            || v.get("elements")
+                .and_then(|v| v.as_array())
+                .is_some_and(|a| a.iter().any(|e| e.get("type").is_some()))
+            || v.as_array().is_some_and(|a| {
+                !a.is_empty()
+                    && a.iter().all(|e| {
+                        e.get("type").is_some()
+                            && e.get("id").is_some()
+                            && e.get("x").is_some()
+                            && e.get("y").is_some()
+                    })
+            })
+        {
+            add(Format::Excalidraw, "Excalidraw", 1.0);
+        } else if v
+            .get("elements")
+            .and_then(|v| v.as_array())
+            .is_some_and(|a| a.iter().all(|e| e.get("kind").is_some()))
+            || v.as_array()
+                .is_some_and(|a| !a.is_empty() && a.iter().all(|e| e.get("kind").is_some()))
+        {
+            add(Format::OpenDraw, "OpenDraw", 1.0);
+        }
+        if v.get("openapi").is_some() || v.get("swagger").is_some() {
+            add(Format::OpenApi, "OpenAPI / Swagger", 1.0);
+        }
+    }
+    if lower
+        .lines()
+        .any(|l| l.trim_start().starts_with("openapi:") || l.trim_start().starts_with("swagger:"))
+        && lower.contains("paths:")
+    {
+        add(Format::OpenApi, "OpenAPI / Swagger", 0.99);
+    }
+    if lower
+        .lines()
+        .any(|l| l.trim_start().starts_with("services:"))
+        && (lower.contains("image:") || lower.contains("build:") || lower.contains("depends_on:"))
+    {
+        add(Format::Compose, "Docker Compose", 0.98);
+    }
+    // A fence is "embedded" when the pasted text is more than just that one block: the detail
+    // says so, and the surrounding prose is left for the Prose/Text candidates below.
+    let embedded = fence.is_some() && !trimmed.starts_with("```") && !trimmed.starts_with("~~~");
+    let note = |base: &str| -> String {
+        if embedded {
+            format!("{base} (extracted from a fenced block)")
+        } else {
+            base.to_owned()
+        }
+    };
+    if let Some(kind) = mermaid::looks_like(s) {
+        add(Format::Mermaid, &note(kind.name()), 0.99);
+    } else if fence.is_some_and(|f| f.eq_ignore_ascii_case("mermaid")) {
+        add(Format::Mermaid, &note("Mermaid"), 0.97);
+    }
+    let words: Vec<_> = lower.split_whitespace().collect();
+    let create = words.windows(2).any(|w| w == ["create", "table"])
+        || words
+            .windows(3)
+            .any(|w| w == ["create", "temporary", "table"]);
+    let alter = words.windows(2).any(|w| w == ["alter", "table"]);
+    if create && s.contains('(') || alter && lower.contains("foreign key") {
+        add(Format::Sql, "SQL schema", 0.98);
+    }
+    let lines: Vec<&str> = s
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(30)
+        .collect();
+    if lower.contains("<table") && lower.contains("<tr") {
+        add(Format::Table, "HTML table", 0.97);
+    }
+    if lines.len() >= 2 {
+        let md = lines.windows(2).any(|w| {
+            w[0].contains('|')
+                && w[1].trim().trim_matches('|').split('|').all(|cell| {
+                    let t = cell.trim().trim_matches(':');
+                    !t.is_empty() && t.bytes().all(|b| b == b'-')
+                })
+        });
+        if md {
+            add(Format::Table, "Markdown table", 0.98);
+        }
+        let sample: Vec<&&str> = lines.iter().take(8).collect();
+        for (delim, name) in [('\t', "TSV"), (',', "CSV"), (';', "CSV"), ('|', "CSV")] {
+            let rows: Vec<Vec<&str>> = sample
+                .iter()
+                .map(|l| cells_outside_quotes(l, delim))
+                .collect();
+            let counts: Vec<usize> = rows.iter().map(Vec::len).collect();
+            if counts.len() >= 2
+                && counts[0] > 1
+                && counts.iter().all(|n| *n == counts[0])
+                && rows.iter().all(|r| looks_tabular(r))
+                && table_evidence(&rows)
+            {
+                add(Format::Table, name, 0.88);
+                break;
+            }
+        }
+    }
+    if s.len() < 4_096
+        && !s.contains(char::is_whitespace)
+        && (s.starts_with("https://") || s.starts_with("http://"))
+        && reqwest::Url::parse(s).is_ok_and(|url| url.host_str().is_some())
+    {
+        add(Format::Url, "URL", 0.99);
+    }
+    if let Some(lang) = language::guess(trimmed) {
+        // An unfenced guess from a weak, keyword-shaped rule is still worth keeping (a UI can
+        // offer it), but must not outrank Text when the paste reads as an ordinary sentence.
+        // A few guesses are recognisable boilerplate (a diff header, a Dockerfile's FROM line,
+        // a traceback, valid JSON) and stay confident regardless of incidental stopwords.
+        let unambiguous = matches!(lang, "diff" | "dockerfile" | "json" | "text");
+        let confidence = if fence.is_some() || unambiguous {
+            0.94
+        } else if prose_signal(s) >= 0.3 {
+            0.15
+        } else {
+            0.82
+        };
+        add(Format::Code, &note(lang), confidence);
+    } else if fence.is_some_and(|f| !f.is_empty() && !f.eq_ignore_ascii_case("mermaid")) {
+        add(Format::Code, &note("Code"), 0.76);
+    }
+    let ascii = lines.len() >= 2
+        && (s.contains("+--") || s.contains("┌─") || s.contains("|-->") || s.contains("──>"));
+    let keyword_architecture = [
+        "architecture",
+        "microservices",
+        "data flow",
+        "network diagram",
+    ]
+    .iter()
+    .any(|w| lower.contains(w))
+        && s.len() > 35;
+    if ascii || keyword_architecture || architecture_description(&lower) {
+        add(
+            Format::Prose,
+            if ascii {
+                "ASCII diagram"
+            } else {
+                "Architecture description"
+            },
+            0.65,
+        );
+    }
+    add(Format::Text, "Plain text", 0.2);
+    out.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|candidate| seen.insert(candidate.format));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn ranks_specific_formats_and_leaves_sentences_alone() {
+        let cases = [
+            ("flowchart LR\nA-->B", Format::Mermaid),
+            ("```mermaid\ngraph TD\nA-->B\n```", Format::Mermaid),
+            ("CREATE TABLE t (id int);", Format::Sql),
+            ("CREATE\nTABLE t (id int);", Format::Sql),
+            ("Please create table for our team.", Format::Text),
+            ("http://localhost:3000/api", Format::Url),
+            (
+                r#"[{"type":"rectangle","id":"a","x":0,"y":0}]"#,
+                Format::Excalidraw,
+            ),
+            ("services:\n  web:\n    image: nginx", Format::Compose),
+            ("openapi: 3.0.0\npaths: {}", Format::OpenApi),
+            ("a,b\n1,2", Format::Table),
+            (
+                "<svg xmlns='http://www.w3.org/2000/svg'></svg>",
+                Format::Svg,
+            ),
+            ("https://example.com/a", Format::Url),
+            ("fn main() { println!(\"ok\"); }", Format::Code),
+            ("The graph shows how our team works.", Format::Text),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(detect(input, None)[0].format, expected, "{input}");
+        }
+    }
+}

@@ -1,0 +1,5 @@
+{"type":"excalidraw","version":2,"elements":[
+{"id":"a","type":"rectangle","x":0,"y":0,"width":150,"height":80,"strokeColor":"#2f6fd6","backgroundColor":"#dbe9ff","roughness":1},
+{"id":"b","type":"ellipse","x":300,"y":0,"width":150,"height":80,"strokeColor":"#0f8b8d","backgroundColor":"#d3f3f2"},
+{"id":"c","type":"arrow","x":150,"y":40,"width":150,"height":0,"points":[[0,0],[150,0]],"strokeColor":"#343a40","endArrowhead":"arrow","startBinding":{"elementId":"a"},"endBinding":{"elementId":"b"}}
+],"files":{}}

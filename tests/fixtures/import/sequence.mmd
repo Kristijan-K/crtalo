@@ -1,0 +1,13 @@
+sequenceDiagram
+    participant Customer
+    participant Web
+    participant API
+    participant Database
+    Customer->>Web: Place order
+    Web->>API: POST /orders
+    activate API
+    API->>Database: Save order
+    Database-->>API: Order ID
+    API-->>Web: 201 Created
+    deactivate API
+    Web-->>Customer: Confirmation

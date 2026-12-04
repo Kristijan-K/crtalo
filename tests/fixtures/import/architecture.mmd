@@ -1,0 +1,14 @@
+---
+title: Checkout architecture
+---
+flowchart LR
+  subgraph Frontend
+    U([Customer]) --> W[Web application]
+  end
+  subgraph Platform
+    W -->|HTTPS| API[Orders API]
+    API -->|write| DB[(PostgreSQL)]
+    API --> Q[Message queue]
+    Q --> Worker[Notification worker]
+  end
+  API -->|payment| P[Payment provider]
