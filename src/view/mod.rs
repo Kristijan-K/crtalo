@@ -4,6 +4,7 @@ mod chrome;
 mod inline_text;
 mod layers;
 mod modal;
+mod paste_chooser;
 mod style_panel;
 mod toolbar;
 
@@ -120,6 +121,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(canvas::grid(&context, &canvas_palette));
     }
     root = root.child(canvas::document(s, &context, &theme, &canvas_palette));
+    if let Some(chooser) = paste_chooser::paste_chooser(s, w, h, &p) {
+        root = root.child(chooser);
+    }
     if s.canvas_only && s.headless.grid_overlay {
         root = root.child(overlay::grid(&viewport, [w, h]));
     }

@@ -28,6 +28,7 @@ fn state() -> AppState {
         layers_panel: false,
         paste_intent: PasteIntent::default(),
         copied: Vec::new(),
+        paste_choice: None,
         settings_model: TextEdit::new(""),
         settings_server: TextEdit::new(""),
         models: Vec::new(),
@@ -1902,6 +1903,62 @@ fn pasting_mermaid_becomes_shapes_and_arrows_not_one_text_element() {
         elements.len(),
         "everything pasted is selected"
     );
+}
+
+#[test]
+fn the_paste_chooser_rereads_the_paste_in_one_undo_step_and_dismisses_on_escape() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 400.0);
+    rt.frame(0.0);
+    rt.paste("flowchart LR\n  A[Start] --> B[End]");
+    rt.frame(0.02);
+    let choice = rt
+        .state
+        .paste_choice
+        .clone()
+        .expect("the chooser opens after a paste");
+    assert_eq!(choice.chosen, crate::import::Format::Mermaid);
+    let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
+    assert_eq!(rows, ["Shapes", "Code", "Text"]);
+
+    rt.state.choose_paste(crate::import::Format::Text);
+    rt.frame(0.04);
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        1,
+        "the text reading replaces the shapes"
+    );
+    assert_eq!(rt.state.store.document.elements[0].kind, "text");
+    assert_eq!(
+        rt.state.paste_choice.as_ref().unwrap().chosen,
+        crate::import::Format::Text
+    );
+    assert!(rt.state.store.undo());
+    assert!(
+        rt.state.store.document.elements.is_empty(),
+        "one undo goes back to before the paste"
+    );
+
+    rt.paste("flowchart LR\n  A[Start] --> B[End]");
+    rt.frame(0.06);
+    assert!(rt.state.paste_choice.is_some());
+    rt.key(key(Key::Escape));
+    rt.frame(0.08);
+    assert!(
+        rt.state.paste_choice.is_none(),
+        "Escape dismisses the chooser"
+    );
+}
+
+#[test]
+fn an_edit_after_a_paste_closes_the_chooser() {
+    let mut rt = rt_for(state());
+    rt.paste("flowchart LR\n  A[Start] --> B[End]");
+    rt.frame(0.02);
+    assert!(rt.state.paste_choice.is_some());
+    rt.state.insert("rect");
+    rt.frame(0.04);
+    assert!(rt.state.paste_choice.is_none());
 }
 
 fn diagonal_freehand(id: &str, x: f32, y: f32) -> Element {
