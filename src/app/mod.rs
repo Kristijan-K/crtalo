@@ -335,7 +335,7 @@ impl AppState {
 }
 
 pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
-    let expired = s.expire_paste_choice();
+    let expired = s.prune_paste_choice();
     if let Some((document, target, tip)) = &s.replay {
         let seconds = s.headless.until.unwrap_or(clock as f32);
         s.store.document = crate::replay::moment(document, seconds, *target, *tip);

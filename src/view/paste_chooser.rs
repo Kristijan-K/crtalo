@@ -7,7 +7,7 @@ use rune::tok::type_;
 use rune::{El, col, row, text};
 
 pub(super) fn paste_chooser(s: &AppState, w: f32, h: f32, p: &Palette) -> Option<El> {
-    let choice: &PasteChoice = s.paste_choice.as_ref().filter(|c| !c.expired())?;
+    let choice: &PasteChoice = s.live_paste_choice()?;
     let anchor = s.world_to_screen(choice.at[0], choice.at[1]);
     let width = 180.0_f32;
     let height = 44.0 + 36.0 * choice.alternatives().len() as f32;

@@ -637,6 +637,9 @@ fn draw_node(canvas: &mut Canvas, node: &Node, r: [f32; 4], parent: Option<Strin
         }
         Shape::Table => {
             let e = canvas.shape("table", r, paint, "");
+            // Cells read ink for the fill they sit on; a colour taken from the header fill would
+            // stay dark on a dark theme.
+            e.style.text_color = None;
             e.style.corner_radius = 8.0;
             e.style.stroke_width = 1.5;
             e.style.align = Some(Align::Left);
