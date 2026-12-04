@@ -9,7 +9,6 @@ use uuid::Uuid;
 
 const MAX_CLIPBOARD_ELEMENTS: usize = 2_000;
 const MAX_CLIPBOARD_BYTES: usize = 8 * 1024 * 1024;
-const MAX_PASTED_TEXT: usize = 20_000;
 const MAGIC: &str = "opendraw-clipboard";
 
 /// Which of Ctrl+V, Ctrl+Shift+V or Ctrl+Alt+V requested the clipboard read in flight, since
@@ -60,6 +59,7 @@ impl AppState {
         if elements.is_empty() || elements.len() > MAX_CLIPBOARD_ELEMENTS {
             return;
         }
+        self.copied = elements.clone();
         self.write_payload(
             &Payload {
                 magic: MAGIC.into(),
@@ -182,7 +182,11 @@ impl AppState {
     }
 
     /// Remaps and inserts in one commit, for paste and the duplicate command.
-    pub(super) fn insert_elements(&mut self, elements: Vec<Element>, shift: [f32; 2]) -> Vec<String> {
+    pub(super) fn insert_elements(
+        &mut self,
+        elements: Vec<Element>,
+        shift: [f32; 2],
+    ) -> Vec<String> {
         let elements = Self::remap_elements(&elements, shift);
         if elements.is_empty() {
             return Vec::new();
@@ -236,13 +240,7 @@ impl AppState {
                     );
                 }
                 PasteIntent::Normal if !payload.elements.is_empty() => {
-                    let at = self.cursor_world();
-                    let shift = Self::centroid_shift(&payload.elements, at);
-                    let ids = self.insert_elements(payload.elements, shift);
-                    if !ids.is_empty() {
-                        self.selected = ids;
-                        self.tool = Tool::Select;
-                    }
+                    self.paste_elements(payload.elements, self.cursor_world());
                 }
                 PasteIntent::InPlace if !payload.elements.is_empty() => {
                     let ids = self.insert_elements(payload.elements, [0.0, 0.0]);
@@ -255,31 +253,25 @@ impl AppState {
             }
             return;
         }
-        if intent != PasteIntent::Style {
-            self.paste_foreign(content, self.cursor_world());
+        if intent == PasteIntent::Style {
+            return;
         }
+        // Nothing readable on the system clipboard: fall back to what this window last copied.
+        if content.text().trim().is_empty() && !self.copied.is_empty() {
+            let copied = self.copied.clone();
+            self.paste_elements(copied, self.cursor_world());
+            return;
+        }
+        self.paste_foreign(content, self.cursor_world());
     }
 
-    /// What pasting anything that is not our own clipboard format does for now: plain text
-    /// becomes a text element. Recognising code, tables, Mermaid, images and the rest is
-    /// \`src/import\`'s job.
-    pub fn paste_foreign(&mut self, content: &ClipboardContent, at: [f32; 2]) {
-        if self.gesture.is_some() || self.modal != Modal::None {
-            return;
+    /// Insert copied elements centred on `at`, select them and switch to the select tool.
+    pub(super) fn paste_elements(&mut self, elements: Vec<Element>, at: [f32; 2]) {
+        let shift = Self::centroid_shift(&elements, at);
+        let ids = self.insert_elements(elements, shift);
+        if !ids.is_empty() {
+            self.selected = ids;
+            self.tool = Tool::Select;
         }
-        let text = content.text().trim();
-        if text.is_empty() {
-            return;
-        }
-        let text: String = text.chars().take(MAX_PASTED_TEXT).collect();
-        let mut e = Element::new("text", at[0], at[1]);
-        e.label = Some(text);
-        e.author = Some(Author::Import);
-        let id = e.id.clone();
-        let mut next = self.store.document.clone();
-        next.elements.push(e);
-        self.commit(next);
-        self.selected = vec![id];
-        self.tool = Tool::Select;
     }
 }

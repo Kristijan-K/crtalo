@@ -15,6 +15,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if matches!(ev.key, Key::Escape) {
+        if s.paste_choice.take().is_some() {
+            return true;
+        }
         match s.modal {
             Modal::Text => s.finish_text(true),
             Modal::ConfirmDiscard => s.cancel_document_action(),

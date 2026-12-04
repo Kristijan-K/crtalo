@@ -27,6 +27,8 @@ fn state() -> AppState {
         renaming: None,
         layers_panel: false,
         paste_intent: PasteIntent::default(),
+        copied: Vec::new(),
+        paste_choice: None,
         settings_model: TextEdit::new(""),
         settings_server: TextEdit::new(""),
         models: Vec::new(),
@@ -1180,7 +1182,11 @@ fn marquee_selects_touching_elements_or_only_fully_enclosed_ones_by_direction() 
     rt.frame(0.02);
     let mut selected = rt.state.selected.clone();
     selected.sort();
-    assert_eq!(selected, ["a", "b"], "a drag left to right selects anything it touches");
+    assert_eq!(
+        selected,
+        ["a", "b"],
+        "a drag left to right selects anything it touches"
+    );
 
     rt.state.selected.clear();
     rt.frame(0.04);
@@ -1188,7 +1194,11 @@ fn marquee_selects_touching_elements_or_only_fully_enclosed_ones_by_direction() 
     rt.pointer_move(290.0, 290.0);
     rt.pointer_up(290.0, 290.0);
     rt.frame(0.06);
-    assert_eq!(rt.state.selected, ["a"], "a drag right to left keeps only what is fully enclosed");
+    assert_eq!(
+        rt.state.selected,
+        ["a"],
+        "a drag right to left keeps only what is fully enclosed"
+    );
 }
 
 #[test]
@@ -1217,7 +1227,11 @@ fn shift_click_adds_and_removes_and_ctrl_a_selects_everything_visible() {
     rt.pointer_down(380.0, 350.0);
     rt.pointer_up(380.0, 350.0);
     rt.frame(0.06);
-    assert_eq!(rt.state.selected, ["b"], "shift-click on a selected element removes it");
+    assert_eq!(
+        rt.state.selected,
+        ["b"],
+        "shift-click on a selected element removes it"
+    );
     rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
     rt.key(cmd('a', Mods::default()));
     rt.frame(0.08);
@@ -1241,7 +1255,11 @@ fn groups_select_together_and_a_double_click_enters_one_member() {
     rt.frame(0.02);
     let mut selected = rt.state.selected.clone();
     selected.sort();
-    assert_eq!(selected, ["a", "b"], "clicking a grouped element selects the whole group");
+    assert_eq!(
+        selected,
+        ["a", "b"],
+        "clicking a grouped element selects the whole group"
+    );
     rt.pointer_down(380.0, 350.0);
     rt.pointer_up(380.0, 350.0);
     rt.frame(0.05);
@@ -1261,7 +1279,10 @@ fn locked_elements_cannot_be_clicked_or_marqueed() {
     rt.pointer_down(380.0, 350.0);
     rt.pointer_up(380.0, 350.0);
     rt.frame(0.02);
-    assert!(rt.state.selected.is_empty(), "a locked element does not take a click");
+    assert!(
+        rt.state.selected.is_empty(),
+        "a locked element does not take a click"
+    );
     rt.pointer_down(290.0, 290.0);
     rt.pointer_move(500.0, 420.0);
     rt.pointer_up(500.0, 420.0);
@@ -1292,7 +1313,10 @@ fn tab_cycles_through_visible_unlocked_elements_in_document_order() {
     assert_eq!(rt.state.selected, ["c"], "tab skips the locked element");
     rt.key(KeyEvent {
         key: Key::Tab,
-        mods: Mods { shift: true, ..Mods::default() },
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
     });
     rt.frame(0.06);
     assert_eq!(rt.state.selected, ["a"], "shift-tab cycles backward");
@@ -1315,7 +1339,11 @@ fn resize_handle_keeps_ratio_with_shift_and_scales_from_the_centre_with_alt() {
     rt.frame(0.02);
     rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
     let e = &rt.state.store.document.elements[0];
-    assert!((e.w / e.h - 1.6).abs() < 0.01, "shift keeps the original 160x100 ratio: {:?}", (e.w, e.h));
+    assert!(
+        (e.w / e.h - 1.6).abs() < 0.01,
+        "shift keeps the original 160x100 ratio: {:?}",
+        (e.w, e.h)
+    );
     assert_eq!(e.x, 300.0, "the opposite (north-west) corner stays put");
     assert_eq!(e.y, 300.0);
 
@@ -1335,7 +1363,10 @@ fn resize_handle_keeps_ratio_with_shift_and_scales_from_the_centre_with_alt() {
     let e = &rt2.state.store.document.elements[0];
     let cx = e.x + e.w / 2.0;
     let cy = e.y + e.h / 2.0;
-    assert!((cx - 380.0).abs() < 0.1, "alt keeps the centre at the original 380: {cx}");
+    assert!(
+        (cx - 380.0).abs() < 0.1,
+        "alt keeps the centre at the original 380: {cx}"
+    );
     assert!((cy - 350.0).abs() < 0.1);
 }
 
@@ -1354,7 +1385,10 @@ fn rotate_handle_turns_the_selection_around_its_centre() {
     assert!(e.rotation.abs() > 1.0, "rotation changed: {}", e.rotation);
     let cx = e.x + e.w / 2.0;
     let cy = e.y + e.h / 2.0;
-    assert!((cx - 380.0).abs() < 0.5 && (cy - 350.0).abs() < 0.5, "the centre does not move");
+    assert!(
+        (cx - 380.0).abs() < 0.5 && (cy - 350.0).abs() < 0.5,
+        "the centre does not move"
+    );
 }
 
 #[test]
@@ -1369,10 +1403,28 @@ fn multi_selection_resize_scales_every_element_with_the_group() {
     rt.pointer_move(1020.0, 600.0);
     rt.pointer_up(1020.0, 600.0);
     rt.frame(0.02);
-    let a = rt.state.store.document.elements.iter().find(|e| e.id == "a").unwrap();
-    let b = rt.state.store.document.elements.iter().find(|e| e.id == "b").unwrap();
+    let a = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "a")
+        .unwrap();
+    let b = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "b")
+        .unwrap();
     assert!((a.w - 320.0).abs() < 1.0, "a scaled too: {}", a.w);
-    assert!((b.x - 700.0).abs() < 1.0, "b kept its place relative to the group: {}", b.x);
+    assert!(
+        (b.x - 700.0).abs() < 1.0,
+        "b kept its place relative to the group: {}",
+        b.x
+    );
 }
 
 #[test]
@@ -1389,7 +1441,10 @@ fn arrow_keys_nudge_the_selection_and_shift_moves_ten_at_a_time() {
     assert_eq!(rt.state.store.document.elements[0].x, 301.0);
     rt.key(KeyEvent {
         key: Key::Down,
-        mods: Mods { shift: true, ..Mods::default() },
+        mods: Mods {
+            shift: true,
+            ..Mods::default()
+        },
     });
     rt.frame(0.04);
     assert_eq!(rt.state.store.document.elements[0].y, 310.0);
@@ -1415,7 +1470,15 @@ fn alt_drag_duplicates_the_selection_in_one_undo_step() {
     rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
     assert_eq!(rt.state.store.document.elements.len(), 2);
     assert_ne!(rt.state.selected, ["a"]);
-    assert!(rt.state.store.document.elements.iter().any(|e| e.id == "a" && e.x == 300.0), "the original stays behind");
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.id == "a" && e.x == 300.0),
+        "the original stays behind"
+    );
     assert_eq!(rt.state.store.revision, revision + 1, "one undo step");
     assert!(rt.state.store.undo());
     assert_eq!(rt.state.store.document.elements.len(), 1);
@@ -1440,7 +1503,14 @@ fn dragging_a_connector_endpoint_rebinds_it_to_a_new_shape() {
     rt.pointer_move(700.0, 350.0);
     rt.pointer_up(700.0, 350.0);
     rt.frame(0.02);
-    let arrow = rt.state.store.document.elements.iter().find(|e| e.id == "arrow").unwrap();
+    let arrow = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "arrow")
+        .unwrap();
     assert_eq!(
         arrow.bindings.as_ref().and_then(|b| b.end_id.clone()),
         Some("b".to_owned()),
@@ -1499,7 +1569,12 @@ fn order_commands_move_the_selection_through_the_stack() {
 }
 
 fn ids(s: &AppState) -> Vec<String> {
-    s.store.document.elements.iter().map(|e| e.id.clone()).collect()
+    s.store
+        .document
+        .elements
+        .iter()
+        .map(|e| e.id.clone())
+        .collect()
 }
 
 #[test]
@@ -1564,12 +1639,20 @@ fn copy_then_cut_is_one_undo_step_and_the_clipboard_holds_our_format() {
     rt.frame(0.02);
     let copied = clipboard.text().expect("copy wrote to the clipboard");
     assert!(copied.contains("opendraw-clipboard") && copied.contains("\"a\""));
-    assert_eq!(rt.state.store.document.elements.len(), 1, "copy does not touch the document");
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        1,
+        "copy does not touch the document"
+    );
     let revision = rt.state.store.revision;
     rt.key(cmd('x', Mods::default()));
     rt.frame(0.04);
     assert!(rt.state.store.document.elements.is_empty());
-    assert_eq!(rt.state.store.revision, revision + 1, "cut is one undo step");
+    assert_eq!(
+        rt.state.store.revision,
+        revision + 1,
+        "cut is one undo step"
+    );
     assert!(rt.state.store.undo());
     assert_eq!(rt.state.store.document.elements.len(), 1);
 }
@@ -1599,14 +1682,42 @@ fn pasting_our_own_format_inserts_fresh_ids_and_remaps_groups_and_bindings() {
     rt.frame(0.0);
     rt.paste_content(rune::ClipboardContent::new(json));
     rt.frame(0.02);
-    assert_eq!(rt.state.store.document.elements.len(), 3, "every pasted element arrives");
-    assert!(rt.state.store.document.elements.iter().all(|e| e.id != "a" && e.id != "b" && e.id != "arrow"), "ids are fresh");
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        3,
+        "every pasted element arrives"
+    );
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .all(|e| e.id != "a" && e.id != "b" && e.id != "arrow"),
+        "ids are fresh"
+    );
     let new_group = rt.state.store.document.elements[0].group.clone();
-    assert!(new_group.is_some() && new_group == rt.state.store.document.elements[1].group, "the group is kept, under a fresh id");
-    let pasted_arrow = rt.state.store.document.elements.iter().find(|e| e.kind == "arrow").unwrap();
+    assert!(
+        new_group.is_some() && new_group == rt.state.store.document.elements[1].group,
+        "the group is kept, under a fresh id"
+    );
+    let pasted_arrow = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.kind == "arrow")
+        .unwrap();
     let bindings = pasted_arrow.bindings.as_ref().unwrap();
-    assert!(bindings.start_id.is_some(), "a binding to something also being pasted is remapped");
-    assert!(bindings.end_id.is_none(), "a binding to something outside the paste is dropped");
+    assert!(
+        bindings.start_id.is_some(),
+        "a binding to something also being pasted is remapped"
+    );
+    assert!(
+        bindings.end_id.is_none(),
+        "a binding to something outside the paste is dropped"
+    );
 }
 
 #[test]
@@ -1620,7 +1731,10 @@ fn paste_in_place_keeps_position_and_paste_style_copies_only_the_style() {
     }))
     .unwrap();
     let mut s = state();
-    s.store.document.elements.push(rect_at("target", 800.0, 300.0));
+    s.store
+        .document
+        .elements
+        .push(rect_at("target", 800.0, 300.0));
     let mut rt = rt_for(s);
     rt.state.paste_intent = PasteIntent::InPlace;
     rt.paste_content(rune::ClipboardContent::new(json.clone()));
@@ -1633,14 +1747,27 @@ fn paste_in_place_keeps_position_and_paste_style_copies_only_the_style() {
         .iter()
         .find(|e| e.id != "target")
         .unwrap();
-    assert_eq!(pasted.x, 300.0, "paste in place keeps the original position");
+    assert_eq!(
+        pasted.x, 300.0,
+        "paste in place keeps the original position"
+    );
 
     rt.state.selected = vec!["target".into()];
     rt.state.paste_intent = PasteIntent::Style;
     rt.paste_content(rune::ClipboardContent::new(json));
     rt.frame(0.04);
-    let target = rt.state.store.document.elements.iter().find(|e| e.id == "target").unwrap();
-    assert_eq!(target.style.stroke, "#ff0000", "paste style changed only the style");
+    let target = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "target")
+        .unwrap();
+    assert_eq!(
+        target.style.stroke, "#ff0000",
+        "paste style changed only the style"
+    );
     assert_eq!(target.x, 800.0, "never its position");
 }
 
@@ -1657,6 +1784,253 @@ fn pasting_plain_text_from_another_app_becomes_a_text_element() {
     assert_eq!(e.label.as_deref(), Some("a note from somewhere else"));
 }
 
+#[test]
+fn copy_all_then_paste_round_trips_with_fresh_bound_elements_as_one_undo_step() {
+    let clipboard = rune::clipboard::memory();
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 600.0, 300.0));
+    let mut arrow = Element::new("arrow", 460.0, 350.0);
+    arrow.id = "arrow".into();
+    arrow.points = vec![[0.0, 0.0], [140.0, 0.0]];
+    arrow.bindings = Some(crate::scene::Bindings {
+        start_id: Some("a".into()),
+        end_id: Some("b".into()),
+        ..Default::default()
+    });
+    s.store.document.elements.push(arrow);
+    let mut rt = rt_for(s);
+    rt.use_clipboard(&clipboard);
+    rt.key(cmd('a', Mods::default()));
+    rt.frame(0.01);
+    rt.key(cmd('c', Mods::default()));
+    rt.frame(0.02);
+    let copied = clipboard
+        .text()
+        .expect("copy wrote to the clipboard")
+        .to_string();
+    let revision = rt.state.store.revision;
+    rt.pointer_move(1000.0, 600.0);
+    rt.frame(0.03);
+    rt.paste_content(rune::ClipboardContent::new(copied));
+    rt.frame(0.04);
+
+    let doc = &rt.state.store.document;
+    assert_eq!(doc.elements.len(), 6, "three more elements arrive");
+    assert_eq!(
+        rt.state.store.revision,
+        revision + 1,
+        "paste is one undo step"
+    );
+    let pasted: Vec<&Element> = doc.elements[3..].iter().collect();
+    assert!(
+        pasted
+            .iter()
+            .all(|e| !["a", "b", "arrow"].contains(&e.id.as_str())),
+        "fresh ids"
+    );
+    assert_eq!(
+        rt.state.selected.len(),
+        3,
+        "the pasted elements are selected"
+    );
+    assert!(
+        rt.state
+            .selected
+            .iter()
+            .all(|id| pasted.iter().any(|e| &e.id == id))
+    );
+    let new_a = pasted.iter().find(|e| e.kind == "rect").unwrap();
+    assert!(
+        new_a.x != 300.0 || new_a.y != 300.0,
+        "offset from the originals"
+    );
+    let new_arrow = pasted.iter().find(|e| e.kind == "arrow").unwrap();
+    let b = new_arrow.bindings.as_ref().unwrap();
+    let start = b.start_id.as_ref().expect("start stays bound");
+    let end = b.end_id.as_ref().expect("end stays bound");
+    assert!(pasted.iter().any(|e| &e.id == start && e.kind == "rect"));
+    assert!(pasted.iter().any(|e| &e.id == end && e.kind == "rect"));
+    assert!(rt.state.store.undo());
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        3,
+        "undo returns to before the paste"
+    );
+}
+
+#[test]
+fn paste_falls_back_to_the_last_copy_in_this_window_when_the_clipboard_is_empty() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.selected = vec!["a".into()];
+    let mut rt = rt_for(s);
+    rt.key(cmd('c', Mods::default()));
+    rt.frame(0.01);
+    rt.pointer_move(900.0, 500.0);
+    rt.frame(0.02);
+    rt.paste_content(rune::ClipboardContent::new(String::new()));
+    rt.frame(0.03);
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        2,
+        "the copied rectangle is pasted"
+    );
+    assert_eq!(rt.state.selected.len(), 1);
+    assert_ne!(rt.state.selected[0], "a");
+}
+
+#[test]
+fn pasting_mermaid_becomes_shapes_and_arrows_not_one_text_element() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 400.0);
+    rt.frame(0.0);
+    rt.paste("flowchart LR\n  A[Start] --> B[End]");
+    rt.frame(0.02);
+    let elements = &rt.state.store.document.elements;
+    assert!(
+        elements.iter().any(|e| e.kind == "arrow"),
+        "the arrow is drawn"
+    );
+    assert!(elements.iter().all(|e| {
+        e.label
+            .as_deref()
+            .is_none_or(|l| !l.starts_with("flowchart"))
+    }));
+    assert!(elements.len() >= 3, "both boxes and the arrow arrive");
+    assert_eq!(
+        rt.state.selected.len(),
+        elements.len(),
+        "everything pasted is selected"
+    );
+}
+
+#[test]
+fn the_paste_chooser_rereads_the_paste_in_one_undo_step_and_dismisses_on_escape() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 400.0);
+    rt.frame(0.0);
+    rt.paste("flowchart LR\n  A[Start] --> B[End]");
+    rt.frame(0.02);
+    let choice = rt
+        .state
+        .paste_choice
+        .clone()
+        .expect("the chooser opens after a paste");
+    assert_eq!(choice.chosen, crate::import::Format::Mermaid);
+    let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
+    assert_eq!(rows, ["Shapes", "Code", "Text"]);
+
+    rt.state.choose_paste(crate::import::Format::Text);
+    rt.frame(0.04);
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        1,
+        "the text reading replaces the shapes"
+    );
+    assert_eq!(rt.state.store.document.elements[0].kind, "text");
+    assert_eq!(
+        rt.state.paste_choice.as_ref().unwrap().chosen,
+        crate::import::Format::Text
+    );
+    assert!(rt.state.store.undo());
+    assert!(
+        rt.state.store.document.elements.is_empty(),
+        "one undo goes back to before the paste"
+    );
+
+    rt.paste("flowchart LR\n  A[Start] --> B[End]");
+    rt.frame(0.06);
+    assert!(rt.state.paste_choice.is_some());
+    rt.key(key(Key::Escape));
+    rt.frame(0.08);
+    assert!(
+        rt.state.paste_choice.is_none(),
+        "Escape dismisses the chooser"
+    );
+}
+
+#[test]
+fn an_edit_after_a_paste_closes_the_chooser() {
+    let mut rt = rt_for(state());
+    rt.paste("flowchart LR\n  A[Start] --> B[End]");
+    rt.frame(0.02);
+    assert!(rt.state.paste_choice.is_some());
+    rt.state.insert("rect");
+    rt.frame(0.04);
+    assert!(rt.state.paste_choice.is_none());
+}
+
+#[test]
+fn a_pasted_picture_is_stored_and_placed_within_the_view_at_its_ratio() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    let image = rune::ClipboardImage::from_png(png(4000)).unwrap();
+    rt.paste_content(rune::ClipboardContent::new(String::new()).with_image(image));
+    rt.frame(0.02);
+    let e = &rt.state.store.document.elements[0];
+    let data = e.image.as_ref().expect("an image element");
+    assert_eq!(e.kind, "image");
+    assert!(
+        rt.state.assets.load(&data.asset).is_ok(),
+        "the picture is stored beside the drawing"
+    );
+    assert!(
+        e.w <= 1200.0 * 0.7 + 0.5 && e.h <= 800.0 * 0.7 + 0.5,
+        "at most 70% of the view"
+    );
+    assert!((e.w / e.h - 1.0).abs() < 0.001, "the ratio is kept");
+    assert_eq!(rt.state.selected, vec![e.id.clone()]);
+}
+
+#[test]
+fn pasted_or_dropped_files_become_pictures_code_or_a_status_message() {
+    let dir = test_directory("paste-files");
+    std::fs::create_dir_all(&dir).unwrap();
+    let picture = dir.join("shot.png");
+    std::fs::write(&picture, png(32)).unwrap();
+    let source = dir.join("main.rs");
+    std::fs::write(&source, "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
+    let binary = dir.join("tool.exe");
+    std::fs::write(&binary, b"MZ\0\0").unwrap();
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    rt.paste_content(rune::ClipboardContent::new(String::new()).with_files([picture.clone()]));
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.store.document.elements.last().unwrap().kind,
+        "image"
+    );
+    rt.state
+        .paste_files(std::slice::from_ref(&source), [700.0, 300.0]);
+    rt.frame(0.04);
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.kind == "code"),
+        "source becomes a code card"
+    );
+    let before = rt.state.store.document.elements.len();
+    rt.state
+        .paste_files(std::slice::from_ref(&binary), [700.0, 300.0]);
+    rt.frame(0.06);
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        before,
+        "other files add nothing"
+    );
+    assert!(
+        rt.state.status.contains("tool.exe"),
+        "and the status says why"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn diagonal_freehand(id: &str, x: f32, y: f32) -> Element {
     let mut e = Element::new("freehand", x + 100.0, y);
     e.id = id.into();
@@ -1671,8 +2045,14 @@ fn diagonal_freehand(id: &str, x: f32, y: f32) -> Element {
 #[test]
 fn the_eraser_removes_a_whole_stroke_it_touches_in_one_step() {
     let mut s = state();
-    s.store.document.elements.push(diagonal_freehand("a", 300.0, 400.0));
-    s.store.document.elements.push(diagonal_freehand("b", 300.0, 600.0));
+    s.store
+        .document
+        .elements
+        .push(diagonal_freehand("a", 300.0, 400.0));
+    s.store
+        .document
+        .elements
+        .push(diagonal_freehand("b", 300.0, 600.0));
     s.tool = Tool::Eraser;
     let revision = s.store.revision;
     let mut rt = rt_for(s);
@@ -1689,7 +2069,10 @@ fn the_eraser_removes_a_whole_stroke_it_touches_in_one_step() {
 #[test]
 fn shift_held_the_eraser_splits_a_stroke_instead_of_removing_it() {
     let mut s = state();
-    s.store.document.elements.push(diagonal_freehand("a", 300.0, 500.0));
+    s.store
+        .document
+        .elements
+        .push(diagonal_freehand("a", 300.0, 500.0));
     s.tool = Tool::Eraser;
     let revision = s.store.revision;
     let mut rt = rt_for(s);
@@ -1701,8 +2084,19 @@ fn shift_held_the_eraser_splits_a_stroke_instead_of_removing_it() {
     rt.pointer_up(400.0, 500.0);
     rt.frame(0.02);
     rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
-    assert_eq!(rt.state.store.document.elements.len(), 2, "the stroke splits in two");
-    assert!(rt.state.store.document.elements.iter().all(|e| e.kind == "freehand"));
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        2,
+        "the stroke splits in two"
+    );
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .all(|e| e.kind == "freehand")
+    );
     assert_eq!(rt.state.store.revision, revision + 1, "still one undo step");
 }
 
@@ -1719,7 +2113,10 @@ fn the_hand_tool_pans_the_viewport_without_touching_the_document() {
     rt.frame(0.02);
     assert_eq!(rt.state.store.document.viewport.pan_x, 60.0);
     assert_eq!(rt.state.store.document.viewport.pan_y, 40.0);
-    assert_eq!(rt.state.store.revision, revision, "panning is not an undoable edit");
+    assert_eq!(
+        rt.state.store.revision, revision,
+        "panning is not an undoable edit"
+    );
 }
 
 #[test]
@@ -1749,7 +2146,10 @@ fn the_eyedropper_picks_up_an_elements_stroke_colour() {
     rt.pointer_up(380.0, 350.0);
     rt.frame(0.02);
     assert_eq!(rt.state.defaults.stroke, "#112233");
-    assert!(rt.state.tool == Tool::Select, "the eyedropper is a one-shot pick");
+    assert!(
+        rt.state.tool == Tool::Select,
+        "the eyedropper is a one-shot pick"
+    );
 }
 
 #[test]
@@ -1758,7 +2158,9 @@ fn a_pen_stroke_held_still_at_its_end_snaps_to_a_line() {
     s.tool = Tool::Pen;
     let mut rt = rt_for(s);
     rt.pointer_down(300.0, 500.0);
-    for x in [320.0, 340.0, 360.0, 380.0, 400.0, 420.0, 450.0, 480.0, 500.0] {
+    for x in [
+        320.0, 340.0, 360.0, 380.0, 400.0, 420.0, 450.0, 480.0, 500.0,
+    ] {
         rt.pointer_move(x, 500.0);
     }
     rt.frame(0.02);

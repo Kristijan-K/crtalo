@@ -4,6 +4,7 @@ mod chrome;
 mod inline_text;
 mod layers;
 mod modal;
+mod paste_chooser;
 mod style_panel;
 mod toolbar;
 
@@ -112,7 +113,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             let world = s.screen_to_world(p.window_x, p.window_y);
             s.open_context_menu(world, [p.window_x, p.window_y]);
         })
-        .on_paste_content(|s: &mut AppState, content, tx| s.handle_paste_content(content, tx));
+        .on_paste_content(|s: &mut AppState, content, tx| s.handle_paste_content(content, tx))
+        .on_drop_files(|s: &mut AppState, files, _tx| {
+            let at = s.cursor_world();
+            s.paste_files(files, at);
+        });
 
     // The canvas follows its paper, which need not match the app's theme.
     let canvas_palette = Palette::new(theme.dark);
@@ -120,6 +125,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(canvas::grid(&context, &canvas_palette));
     }
     root = root.child(canvas::document(s, &context, &theme, &canvas_palette));
+    if let Some(chooser) = paste_chooser::paste_chooser(s, w, h, &p) {
+        root = root.child(chooser);
+    }
     if s.canvas_only && s.headless.grid_overlay {
         root = root.child(overlay::grid(&viewport, [w, h]));
     }

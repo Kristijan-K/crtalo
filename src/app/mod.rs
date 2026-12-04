@@ -8,6 +8,7 @@ mod gesture;
 pub mod headless;
 mod keys;
 pub mod palette;
+pub mod paste;
 mod selection;
 pub mod style;
 #[cfg(test)]
@@ -102,6 +103,10 @@ pub struct AppState {
     /// Whether the layers/object list panel is open.
     pub layers_panel: bool,
     paste_intent: PasteIntent,
+    /// The last elements copied in this window, so paste works without a system clipboard.
+    copied: Vec<Element>,
+    /// The alternatives offered for the last foreign paste.
+    pub paste_choice: Option<paste::PasteChoice>,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     pub models: Vec<ai::Model>,
@@ -228,6 +233,8 @@ impl AppState {
             renaming: None,
             layers_panel: false,
             paste_intent: PasteIntent::default(),
+            copied: Vec::new(),
+            paste_choice: None,
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
             models: Vec::new(),
@@ -314,6 +321,8 @@ impl AppState {
     }
 
     pub fn commit(&mut self, document: Document) {
+        // Any edit ends the chooser; choosing again re-opens it after its own commit.
+        self.paste_choice = None;
         match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;
@@ -326,12 +335,13 @@ impl AppState {
 }
 
 pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+    let expired = s.expire_paste_choice();
     if let Some((document, target, tip)) = &s.replay {
         let seconds = s.headless.until.unwrap_or(clock as f32);
         s.store.document = crate::replay::moment(document, seconds, *target, *tip);
         return true;
     }
-    s.poll(tx)
+    s.poll(tx) || expired
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());
