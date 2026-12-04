@@ -311,8 +311,18 @@ pub fn pin_hosts(document: &Document, selected: &[String]) -> Vec<Option<String>
 pub fn pin_host(document: &Document, point: [f32; 2]) -> Option<String> {
     let pictures = picture_ids(document);
     geometry::hit_where(document, point[0], point[1], |e| {
-        !matches!(e.kind.as_str(), "line" | "arrow" | "freehand" | "text") && !is_pin(&pictures, e)
+        can_hold_kind(e) && !is_pin(&pictures, e)
     })
+}
+
+/// Whether a pin may sit on `e`: any element but a line, arrow, stroke, text or pin.
+pub fn can_host(document: &Document, e: &Element) -> bool {
+    can_hold_kind(e) && !is_pin(&picture_ids(document), e)
+}
+
+/// The kinds a pin may sit on, ignoring pins (see `can_host`).
+fn can_hold_kind(e: &Element) -> bool {
+    !matches!(e.kind.as_str(), "line" | "arrow" | "freehand" | "text")
 }
 
 /// A numbered pin centred on `at`, in `colour`. Its parent is set by the caller.

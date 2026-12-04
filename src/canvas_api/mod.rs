@@ -13,6 +13,7 @@ pub mod geometry;
 pub mod legacy;
 pub mod live;
 pub mod look;
+mod pins;
 mod place;
 pub mod render;
 mod review;
@@ -146,6 +147,7 @@ impl Mode {
                 "shapes",
                 "diagram",
                 "place",
+                "pins",
                 "stamps",
                 "finish",
             ],
@@ -158,6 +160,7 @@ impl Mode {
                 "revise",
                 "shapes",
                 "diagram",
+                "pins",
                 "finish",
             ],
             Mode::Diagram => &[
@@ -168,6 +171,7 @@ impl Mode {
                 "look",
                 "revise",
                 "place",
+                "pins",
                 "stamps",
                 "layout_align",
                 "draw",
@@ -371,6 +375,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "diagram" => diagram::diagram(draft, &arguments, host),
         "layout_align" => shapes::layout_align(draft, &arguments, host, true),
         "place" => place::place(draft, &arguments, host),
+        "pins" => pins::pins(draft, &arguments, host),
         "stamps" => stamp::list(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),
         "finish" => state::finish(draft, &arguments),
