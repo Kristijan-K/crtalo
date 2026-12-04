@@ -105,16 +105,4 @@ impl AppState {
         self.selected.clear();
     }
 
-    pub fn set_fill(&mut self, fill: &str) {
-        if self.gesture.is_some() || self.modal != Modal::None {
-            return;
-        }
-        let mut next = self.store.document.clone();
-        for e in &mut next.elements {
-            if self.selected.contains(&e.id) {
-                e.style.fill = fill.to_owned();
-            }
-        }
-        self.commit(next);
-    }
 }

@@ -9,6 +9,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    if matches!(ev.key, Key::Escape) && (s.popover.is_some() || s.context_menu.is_some()) {
+        s.popover = None;
+        s.context_menu = None;
+        return true;
+    }
     if matches!(ev.key, Key::Escape) {
         match s.modal {
             Modal::Text => s.finish_text(true),

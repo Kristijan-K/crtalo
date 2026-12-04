@@ -1,13 +1,18 @@
 //! The editor's state. Behaviour lives in the sibling modules.
 mod assist;
+pub mod command;
 mod document;
 mod edit;
 mod gesture;
 pub mod headless;
 mod keys;
+pub mod palette;
+pub mod style;
 #[cfg(test)]
 mod tests;
+pub mod text;
 
+pub use command::Defaults;
 pub use document::close;
 pub use keys::on_key;
 
@@ -20,10 +25,23 @@ use document::startup_document;
 use gesture::Gesture;
 use headless::Headless;
 use rune::{TextEdit, Tx};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
+
+/// A small, app-owned dropdown or flyout, open at most one at a time: the file menu, the brush
+/// flyout, a palette-set picker, or an arrowhead/font menu in the style panel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Popover {
+    FileMenu,
+    ExportMenu,
+    BrushFlyout,
+    PaletteSets,
+    ArrowStart,
+    ArrowEnd,
+    Font,
+}
 
 const SPINNER_FRAME: Duration = Duration::from_millis(350);
 const UNSAVED_STATUS: &str = "Unsaved · Ctrl+S to save";
@@ -64,6 +82,30 @@ pub struct AppState {
     pub edit: TextEdit,
     pub edit_id: Option<String>,
     draft_text: Option<Element>,
+    /// Style, brush and hand applied to a new element when nothing is selected.
+    pub defaults: Defaults,
+    /// The one small dropdown open at a time (file menu, brush flyout, ...).
+    pub popover: Option<Popover>,
+    /// Where the last secondary press landed, while the context menu it opened is shown.
+    pub context_menu: Option<[f32; 2]>,
+    /// Colours used recently, newest first, shared by the stroke and fill pickers.
+    pub recent_colors: Vec<String>,
+    /// Which built-in palette set the style panel's swatches show.
+    pub palette_set: usize,
+    /// The hex fields in the style panel: kept in sync with the selection's colour at every
+    /// commit, via interior mutability so the read-only view can show them without clobbering
+    /// text the user is still typing.
+    pub stroke_hex: RefCell<TextEdit>,
+    pub fill_hex: RefCell<TextEdit>,
+    /// The document before a style slider's drag began, so every frame of the drag can mutate
+    /// the working document directly and the whole drag still commits as one undo step.
+    style_drag: Option<Document>,
+    /// A layer row's name is being renamed in place.
+    pub renaming: Option<(String, TextEdit)>,
+    /// The layer list's keyboard cursor, for roving tab-index navigation.
+    pub layers_cursor: Option<String>,
+    /// Whether the layers/object list panel is open.
+    pub layers_panel: bool,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     pub models: Vec<ai::Model>,
@@ -170,6 +212,17 @@ impl AppState {
             edit: TextEdit::new(""),
             edit_id: None,
             draft_text: None,
+            defaults: Defaults::default(),
+            popover: None,
+            context_menu: None,
+            recent_colors: Vec::new(),
+            palette_set: 0,
+            stroke_hex: RefCell::new(TextEdit::new("")),
+            fill_hex: RefCell::new(TextEdit::new("")),
+            style_drag: None,
+            renaming: None,
+            layers_cursor: None,
+            layers_panel: false,
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
             models: Vec::new(),

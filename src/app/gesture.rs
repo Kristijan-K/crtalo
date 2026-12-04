@@ -96,11 +96,10 @@ impl AppState {
             return;
         }
         let [w, h] = self.canvas_size;
-        let toolbar_width = 545.0_f32.min((w - 250.0).max(360.0));
-        let toolbar_x = ((w - toolbar_width) / 2.0).max(155.0);
+        let toolbar_width = 620.0_f32.min((w - 250.0).max(360.0));
+        let toolbar_x = ((w - toolbar_width) / 2.0).max(170.0);
         let over_toolbar = (y < 75.0 && x >= toolbar_x && x <= toolbar_x + toolbar_width)
-            || (x < 380.0 && (80.0..125.0).contains(&y))
-            || (x < 200.0 && (y < 80.0 || (!self.selected.is_empty() && y < 240.0)))
+            || (x < 260.0 && y < 480.0)
             || (x > w - 120.0 && y < 75.0)
             || (y > h - 75.0 && (x < 240.0 || x > w - 180.0));
         if !over_toolbar {
