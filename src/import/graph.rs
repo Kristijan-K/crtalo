@@ -9,6 +9,10 @@ pub const MAX_CLUSTERS: usize = 120;
 pub const MAX_ROWS: usize = 60;
 /// The deepest nesting of clusters, frames or blocks.
 pub const MAX_DEPTH: usize = 24;
+/// Longer than any label or table cell a person would actually want to read; bounded before any
+/// measuring or wrapping touches it, since re-measuring a shrinking huge token is what made a
+/// single oversized label quadratic.
+pub const MAX_LABEL: usize = 600;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Direction {
@@ -287,30 +291,53 @@ pub struct Graph {
 }
 
 impl Graph {
-    /// Adds a node unless the graph is full.
-    pub fn node(&mut self, node: Node) -> Option<usize> {
+    /// Adds a node unless the graph is full. Labels and cells are bounded here, once, so no
+    /// later measuring or layout step ever has to deal with an unbounded string.
+    pub fn node(&mut self, mut node: Node) -> Option<usize> {
         if self.nodes.len() >= MAX_NODES {
             self.warn(format!("Only the first {MAX_NODES} shapes were drawn"));
             return None;
+        }
+        if node.label.len() > MAX_LABEL {
+            node.label = super::text::clip(&node.label, MAX_LABEL);
+            self.warn("A label was too long and was shortened".into());
+        }
+        for row in &mut node.rows {
+            for cell in row {
+                if cell.len() > MAX_LABEL {
+                    *cell = super::text::clip(cell, MAX_LABEL);
+                    self.warn("A label was too long and was shortened".into());
+                }
+            }
         }
         self.nodes.push(node);
         Some(self.nodes.len() - 1)
     }
 
-    pub fn edge(&mut self, edge: Edge) {
+    pub fn edge(&mut self, mut edge: Edge) {
         if self.edges.len() >= MAX_EDGES {
             self.warn(format!("Only the first {MAX_EDGES} connections were drawn"));
             return;
         }
         if edge.from < self.nodes.len() && edge.to < self.nodes.len() {
+            for text in [&mut edge.label, &mut edge.from_text, &mut edge.to_text] {
+                if text.as_ref().is_some_and(|t| t.len() > MAX_LABEL) {
+                    *text = text.as_deref().map(|t| super::text::clip(t, MAX_LABEL));
+                    self.warn("A label was too long and was shortened".into());
+                }
+            }
             self.edges.push(edge);
         }
     }
 
-    pub fn cluster(&mut self, cluster: Cluster) -> Option<usize> {
+    pub fn cluster(&mut self, mut cluster: Cluster) -> Option<usize> {
         if self.clusters.len() >= MAX_CLUSTERS {
             self.warn(format!("Only the first {MAX_CLUSTERS} groups were drawn"));
             return None;
+        }
+        if cluster.title.len() > MAX_LABEL {
+            cluster.title = super::text::clip(&cluster.title, MAX_LABEL);
+            self.warn("A label was too long and was shortened".into());
         }
         self.clusters.push(cluster);
         Some(self.clusters.len() - 1)

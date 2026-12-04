@@ -67,6 +67,7 @@ pub fn wrap(text: &str, size: f32, max: f32) -> Vec<String> {
             }
             while w > max {
                 let mut take = 0;
+                let mut taken_width = 0.0;
                 let mut sum = 0.0;
                 for (i, c) in word.char_indices() {
                     sum += em(c) * size;
@@ -74,10 +75,13 @@ pub fn wrap(text: &str, size: f32, max: f32) -> Vec<String> {
                         break;
                     }
                     take = i + c.len_utf8();
+                    taken_width = sum;
                 }
                 out.push(word[..take].to_owned());
                 word = &word[take..];
-                w = width(word, size);
+                // Subtract what was just taken instead of re-measuring the whole remaining
+                // word: re-measuring is what made a single huge unbroken token quadratic.
+                w -= taken_width;
                 if word.is_empty() {
                     break;
                 }

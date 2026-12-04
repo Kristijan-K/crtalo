@@ -51,6 +51,8 @@ pub fn hostile() -> Vec<(&'static str, String)> {
     let controls = "\0\u{202e}\u{feff}čćž".repeat(16_000);
     let html = "<table><tr><td>".repeat(50_000);
     let list = "- ".repeat(50_000);
+    let huge_label = format!("flowchart LR\nN0[{}]-->N1\n", "x".repeat(200_000));
+    let huge_generic = format!("classDiagram\nclass A~{}\n", "~List".repeat(20_000));
     vec![
         ("nested-svg", nested_svg),
         ("brackets", brackets),
@@ -65,6 +67,8 @@ pub fn hostile() -> Vec<(&'static str, String)> {
         ("controls", controls),
         ("html-nested", html),
         ("list", list),
+        ("huge-label", huge_label),
+        ("huge-generic", huge_generic),
     ]
 }
 pub const FORMATS: [Format; 12] = [
