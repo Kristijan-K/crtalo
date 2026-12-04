@@ -1,4 +1,5 @@
 //! The editor's state. Behaviour lives in the sibling modules.
+mod annotate;
 mod assist;
 mod clipboard;
 mod command;

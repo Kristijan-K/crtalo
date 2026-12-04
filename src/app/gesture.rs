@@ -1,4 +1,5 @@
 //! Pointer gestures and viewport changes: selection, drawing, resizing, erasing and panning.
+use super::annotate;
 use super::command::Tool;
 use super::headless::fitted;
 use super::selection::{self, HANDLES, Handle};
@@ -402,7 +403,7 @@ impl AppState {
             } else {
                 self.gesture = Some(Gesture::Resize {
                     before: self.store.document.clone(),
-                    ids: self.selected.clone(),
+                    ids: annotate::with_marks(&self.store.document, &self.selected),
                     handle,
                     bounds0: set.bounds,
                     rotation0: set.rotation,
@@ -702,8 +703,9 @@ impl AppState {
                 }
             }
             Some(Gesture::ShapeDrag { before, id, .. }) => {
-                let after = std::mem::replace(&mut self.store.document, before);
+                let mut after = std::mem::replace(&mut self.store.document, before);
                 if !drag.cancelled() {
+                    annotate::adopt(&mut after, std::slice::from_ref(&id));
                     self.commit(after);
                     self.selected = vec![id];
                     self.tool = Tool::Select;
@@ -764,6 +766,7 @@ impl AppState {
                             id
                         }
                     };
+                    annotate::adopt(&mut next, std::slice::from_ref(&id));
                     self.commit(next);
                     if recognized.is_some() {
                         self.selected = vec![id];
@@ -812,6 +815,7 @@ impl AppState {
                 let id = e.id.clone();
                 let mut next = self.store.document.clone();
                 next.elements.push(e);
+                annotate::adopt(&mut next, std::slice::from_ref(&id));
                 self.commit(next);
                 self.selected = vec![id];
                 self.tool = Tool::Select;
