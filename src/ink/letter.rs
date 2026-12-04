@@ -306,7 +306,11 @@ fn place(line: &[Cluster]) -> Vec<Placed> {
         let glyph = font.glyph(cluster.0);
         let x = match last {
             None => space - glyph.x0 + 2.0,
-            Some((g, x)) if space > 0.0 => x + g.x1 + space - glyph.x0,
+            // The crude box-to-box gap used here before ignored height, so a punctuation mark
+            // whose ink sits away from the baseline (the tail of `;`, the loop of `%`) could
+            // still touch or overlap the next glyph. The same height-aware measure as an ordinary
+            // kern avoids that; the space itself adds on top of it.
+            Some((g, x)) if space > 0.0 => x + g.advance(glyph) + space,
             Some((g, x)) => x + g.advance(glyph),
         };
         space = 0.0;
@@ -541,7 +545,7 @@ const MARKS: &[(char, &str)] = &[
     ('\u{308}', "M-8 6 L-7 8 M8 6 L9 8"),
     ('\u{30a}', "M1 15 C-8 15 -8 1 0 1 C9 1 9 16 -1 15"),
     ('\u{30b}', "M-9 1 C-6 6 -3 10 0 14 M3 1 C6 6 9 10 12 14"),
-    ('\u{30c}', "M-10 13 C-7 9 -3 5 0 2 C3 6 7 10 11 14"),
+    ('\u{30c}', "M-10 13 L0 2 L11 14"),
     ('\u{315}', "M8 74 C9 69 8 64 5 60"),
     ('\u{326}', "M2 -6 C3 -10 1 -14 -3 -18"),
     ('\u{327}', "M0 0 C0 -4 7 -5 6 -11 C5 -16 -3 -16 -7 -13"),

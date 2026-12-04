@@ -194,7 +194,11 @@ pub fn widths(
         (taper * thick * answer.taper).min(total * share).max(1e-6)
     };
     let (mut into, mut out) = (reach(hand.taper_in), reach(hand.taper_out));
-    let mut tip = answer.tip;
+    // A tap or a tiny mark (a dot, a comma, the short strokes of punctuation) is too short for its
+    // ends to taper away to almost nothing: the whole thing would all but vanish. The shorter a
+    // stroke is next to its own nominal width, the closer its ends stay to full strength.
+    let short = (total / (size * 2.2).max(1e-6)).clamp(0.0, 1.0);
+    let mut tip = answer.tip + (1.0 - answer.tip) * (1.0 - short);
     if natural {
         // A person's own pressure already tapers; with a mouse only the very tips do.
         let k = if pressure.is_some() { 0.25 } else { 0.55 };
