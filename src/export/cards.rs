@@ -289,6 +289,209 @@ fn spans_all(row: &[String], layout: &geometry::TableLayout) -> bool {
 }
 
 /// A code card: its window dots and title, highlighted lines, line numbers and syntax colours.
+/// One line of a Markdown card's text as an export draws it.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct MarkdownLine {
+    pub text: String,
+    pub kind: MarkdownKind,
+}
+
+/// How a line of a Markdown card is set.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum MarkdownKind {
+    Heading,
+    Body,
+    Code,
+    Gap,
+}
+
+/// The lines a Markdown card shows, from the top, with its syntax taken out: headings lose their
+/// marks, list items keep a bullet, fences go and their code stays, emphasis and code marks go and
+/// a link keeps its text. A plain card keeps every character.
+pub(super) fn markdown_lines(source: &str, plain: bool) -> Vec<MarkdownLine> {
+    let mut fenced = false;
+    let mut out = Vec::new();
+    for raw in source.lines() {
+        let trimmed = raw.trim();
+        let (kind, text) = if plain {
+            if trimmed.is_empty() {
+                (MarkdownKind::Gap, String::new())
+            } else {
+                (MarkdownKind::Body, raw.to_owned())
+            }
+        } else if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        } else if fenced {
+            (MarkdownKind::Code, raw.to_owned())
+        } else if trimmed.is_empty() {
+            (MarkdownKind::Gap, String::new())
+        } else if trimmed.starts_with('>') {
+            // A quote keeps its words; its marks go.
+            let quoted = trimmed.trim_start_matches(|c: char| c == '>' || c.is_whitespace());
+            (MarkdownKind::Body, strip_inline(quoted))
+        } else if let Some(heading) = heading_text(trimmed) {
+            (MarkdownKind::Heading, strip_inline(heading))
+        } else if let Some(item) = bullet_text(trimmed) {
+            (MarkdownKind::Body, format!("• {}", strip_inline(item)))
+        } else {
+            (MarkdownKind::Body, strip_inline(trimmed))
+        };
+        out.push(MarkdownLine { text, kind });
+    }
+    out
+}
+
+/// The text of an ATX heading line (one to six marks, a space, then text).
+fn heading_text(line: &str) -> Option<&str> {
+    let marks = line.bytes().take_while(|b| *b == b'#').count();
+    (1..=6)
+        .contains(&marks)
+        .then(|| line.get(marks..))
+        .flatten()
+        .and_then(|rest| rest.strip_prefix(' '))
+        .map(str::trim)
+}
+
+/// The text of a bulleted item (`-`, `*` or `+` and a space).
+fn bullet_text(line: &str) -> Option<&str> {
+    ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|mark| line.strip_prefix(mark))
+        .map(str::trim_start)
+}
+
+/// Text with emphasis and code marks removed and links shown as their text. An underscore inside a
+/// word, as in a name, is kept.
+fn strip_inline(line: &str) -> String {
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '[' {
+            if let Some((label, end)) = link_at(&chars, i) {
+                out.push_str(&strip_inline(&label));
+                i = end;
+                continue;
+            }
+        }
+        let inside_word = i > 0
+            && i + 1 < chars.len()
+            && chars[i - 1].is_alphanumeric()
+            && chars[i + 1].is_alphanumeric();
+        match c {
+            '*' | '`' => {}
+            '_' if !inside_word => {}
+            _ => out.push(c),
+        }
+        i += 1;
+    }
+    out
+}
+
+/// A `[label](address)` starting at `start`: its label and the index just past it.
+fn link_at(chars: &[char], start: usize) -> Option<(String, usize)> {
+    let close = (start + 1..chars.len()).find(|&j| chars[j] == ']')?;
+    if chars.get(close + 1) != Some(&'(') {
+        return None;
+    }
+    let end = (close + 2..chars.len()).find(|&j| chars[j] == ')')?;
+    Some((chars[start + 1..close].iter().collect(), end + 1))
+}
+
+/// A Markdown card as its text is shown on screen at the top, as many lines as fit. Exports never
+/// scroll, so a longer text is cut at the card's bottom edge.
+pub(super) fn markdown(out: &mut String, e: &Element, theme: &Theme) {
+    let Some(md) = e.markdown.as_ref() else {
+        return;
+    };
+    super::shadow::element(out, e);
+    let turned = open_turned(out, e);
+    let dark = if e.style.fill == "auto" {
+        theme.dark
+    } else {
+        let fill = theme.color(&e.style.fill);
+        if fill.a > 0.5 {
+            fill.luminance() < 0.18
+        } else {
+            theme.dark
+        }
+    };
+    let look = code_theme(dark);
+    let card_fill = if e.style.fill == "auto" {
+        look.card
+    } else {
+        theme.color(&e.style.fill)
+    };
+    let text_color = e
+        .style
+        .text_color
+        .as_deref()
+        .map_or(look.text, |c| theme.color(c));
+    let (border_color, lw) = if e.style.stroke == "auto" {
+        (look.border, 1.0)
+    } else {
+        (theme.color(&e.style.stroke), e.style.stroke_width.max(0.0))
+    };
+    rect(out, e.x, e.y, e.w, e.h, e.style.corner_radius, card_fill);
+    let pad = geometry::MARKDOWN_PAD;
+    let width = e.w - 2.0 * pad;
+    let bottom = e.y + e.h - pad;
+    let mut top = e.y + pad;
+    'lines: for line in markdown_lines(&md.text, md.plain) {
+        let look = match line.kind {
+            MarkdownKind::Gap => {
+                top += geometry::MARKDOWN_GAP;
+                continue;
+            }
+            MarkdownKind::Heading => {
+                top += 0.6 * 18.0;
+                Type {
+                    font: Font::Sans,
+                    size: 18.0,
+                    weight: 600.0,
+                }
+            }
+            MarkdownKind::Body => Type {
+                font: Font::Sans,
+                size: geometry::MARKDOWN_BODY,
+                weight: 400.0,
+            },
+            MarkdownKind::Code => Type {
+                font: Font::Mono,
+                size: geometry::MARKDOWN_CODE,
+                weight: 400.0,
+            },
+        };
+        let step = look.size * text::LINE;
+        for piece in text::wrap(&line.text, look, width, usize::MAX).lines {
+            if top + step > bottom {
+                break 'lines;
+            }
+            text_block(
+                out,
+                &Block {
+                    lines: std::slice::from_ref(&piece),
+                    look,
+                    color: text_color,
+                    align: Align::Left,
+                    left: e.x + pad,
+                    width,
+                    top,
+                },
+            );
+            top += step;
+        }
+    }
+    if lw > 0.0 {
+        border(out, e, border_color, lw);
+    }
+    if turned {
+        out.push_str("</g>\n");
+    }
+}
+
 pub(super) fn code(out: &mut String, e: &Element, theme: &Theme) {
     let (Some(code), Some(layout)) = (e.code.as_ref(), geometry::code_layout(e)) else {
         return;
@@ -635,5 +838,74 @@ mod tests {
         let pdf = crate::export::pdf::from_svg(&showcase_svg()).unwrap();
         assert!(pdf.starts_with(b"%PDF"));
         assert!(pdf.len() > 2_000);
+    }
+
+    /// A Markdown card much taller than its box, exported as SVG.
+    fn long_markdown_svg() -> String {
+        let mut card = crate::scene::Element::new("markdown", 0.0, 0.0);
+        (card.x, card.y, card.w, card.h) = (20.0, 20.0, 420.0, 200.0);
+        let mut text = "# Top Heading\n\n".to_owned();
+        for i in 0..40 {
+            text.push_str(&format!("Paragraph {i} of the note.\n\n"));
+        }
+        text.push_str("Last line of the note.");
+        card.markdown = Some(crate::scene::MarkdownData { text, plain: false });
+        let mut document = crate::scene::Document::default();
+        document.elements.push(card);
+        let viewport = Viewport::default();
+        svg(
+            &document,
+            &Options {
+                viewport: &viewport,
+                size: [600.0, 400.0],
+                dark: false,
+                paper: None,
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        )
+    }
+
+    #[test]
+    fn a_markdown_card_exports_its_top_and_never_scrolls() {
+        let text = long_markdown_svg();
+        assert!(
+            text.contains(">Top Heading</text>"),
+            "the first heading is drawn"
+        );
+        assert!(
+            !text.contains("Last line of the note."),
+            "the end is cut at the card"
+        );
+        assert!(
+            !text.contains("**") && !text.contains("# Top"),
+            "no markup survives"
+        );
+    }
+
+    #[test]
+    fn markdown_lines_lose_their_syntax_and_plain_cards_keep_it() {
+        use super::{MarkdownKind, markdown_lines};
+        let source = "# Title\n- item **bold** and `code`\n1. step\n```\nlet x = 1;\n```\nSee [docs](https://x.y) and snake_case_name";
+        let lines = markdown_lines(source, false);
+        let shown: Vec<(&str, MarkdownKind)> =
+            lines.iter().map(|l| (l.text.as_str(), l.kind)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("Title", MarkdownKind::Heading),
+                ("• item bold and code", MarkdownKind::Body),
+                ("1. step", MarkdownKind::Body),
+                ("let x = 1;", MarkdownKind::Code),
+                ("See docs and snake_case_name", MarkdownKind::Body),
+            ]
+        );
+        let plain = markdown_lines("# not *a* heading\n\n- kept", true);
+        assert_eq!(plain[0].text, "# not *a* heading");
+        assert_eq!(plain[0].kind, MarkdownKind::Body);
+        assert_eq!(plain[1].kind, MarkdownKind::Gap);
+        assert_eq!(plain[2].text, "- kept");
+        assert_eq!(markdown_lines("> A quote", false)[0].text, "A quote");
     }
 }

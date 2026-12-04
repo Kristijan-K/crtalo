@@ -146,6 +146,7 @@ fn contents(e: &Element) -> Option<Element> {
     let mut text = e.clone();
     text.kind = "text".into();
     text.label = match e.kind.as_str() {
+        "markdown" => Some(e.markdown.as_ref()?.text.clone()),
         "table" => {
             let table = e.table.as_ref()?;
             Some(
@@ -382,8 +383,9 @@ pub fn scene(
                     }
                 }
             },
-            // Excalidraw has no tables or code cards: a box, with the cells or code as text in it.
-            "table" | "code" => {
+            // Excalidraw has no tables, code or Markdown cards: a box, with the cells, code or Markdown
+            // source as text in it.
+            "table" | "code" | "markdown" => {
                 let mut boxed = e.clone();
                 boxed.kind = "rect".into();
                 boxed.label = None;
@@ -692,5 +694,25 @@ mod export_checks {
                 counts
             );
         }
+    }
+
+    #[test]
+    fn a_markdown_card_is_a_box_with_its_source_as_text() {
+        let mut d = Document::default();
+        let mut e = Element::new("markdown", 0.0, 0.0);
+        e.id = "note".into();
+        e.markdown = Some(crate::scene::MarkdownData {
+            text: "# Title\n\nWrite **markdown**.".into(),
+            plain: false,
+        });
+        d.elements.push(e);
+        let scene = scene(&d, None, false, None, &[]);
+        let elements = scene["elements"].as_array().unwrap();
+        assert!(elements.iter().any(|e| e["type"] == "rectangle"));
+        let text = elements
+            .iter()
+            .find(|e| e["type"] == "text")
+            .expect("the source is text");
+        assert_eq!(text["text"], "# Title\n\nWrite **markdown**.");
     }
 }

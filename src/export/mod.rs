@@ -784,6 +784,7 @@ fn element_svg(
             label_text(out, e, theme);
         }
         "code" => cards::code(out, e, theme),
+        "markdown" => cards::markdown(out, e, theme),
         "frame" => {
             let mut r = e.clone();
             r.kind = "rect".into();
