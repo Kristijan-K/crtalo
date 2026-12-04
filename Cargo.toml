@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "ba32e19f24218abe8f4ca8de59bb010b2663e199", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ba32e19f24218abe8f4ca8de59bb010b2663e199", default-features = false }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "ba32e19f24218abe8f4ca8de59bb010b2663e199", default-features = false, features = ["mermaid"] }
 # The GL backend allows the same native renderer to run on X11 systems without Vulkan presentation.
 wgpu = { version = "~30.0.1", default-features = false, features = ["gles"] }
 serde = { version = "1", features = ["derive"] }

@@ -32,11 +32,15 @@ mod held_out;
 #[cfg(test)]
 mod probe;
 #[cfg(test)]
+mod round5;
+#[cfg(test)]
 mod tests;
 
 /// The interpretation selected for a paste.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
+    /// A Mermaid diagram drawn as a picture. Not a reading of text: only the paste chooser offers it.
+    Picture,
     OpenDraw,
     Excalidraw,
     Svg,
@@ -126,6 +130,7 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
     }
     let source = unfence(text).1;
     let mut canvas = match format {
+        Format::Picture => return Err("A picture is not read from text".into()),
         Format::Mermaid => mermaid::import(source, options.hand)?,
         Format::Sql => sql::import(source, options.hand)?,
         Format::Table => table::import(source, options.hand)?,
@@ -226,6 +231,7 @@ fn finish(
 
 fn format_name(format: Format) -> &'static str {
     match format {
+        Format::Picture => "picture",
         Format::OpenDraw => "opendraw",
         Format::Excalidraw => "excalidraw",
         Format::Svg => "svg",

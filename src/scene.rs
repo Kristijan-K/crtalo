@@ -242,12 +242,24 @@ pub struct ImageData {
     pub redact: Vec<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt: Option<String>,
+    /// The text this picture was drawn from, when it was drawn from text (a Mermaid diagram, say),
+    /// so the source can be kept with the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<PictureSource>,
     /// The area left lit, as fractions of the original; the rest of the picture is dimmed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub spotlight: Option<[f32; 4]>,
     /// Set while the picture is traced: the opacity and lock it had before, restored on untrace.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trace: Option<Trace>,
+}
+
+/// The text a picture was drawn from, and what kind of text it is.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct PictureSource {
+    /// `mermaid` for now.
+    pub format: String,
+    pub text: String,
 }
 
 /// What a traced picture was before tracing made it faint and locked.

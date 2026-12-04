@@ -1,12 +1,15 @@
 //! A document to SVG, by hand: real vector paths, no GPU. Shares colour and geometry logic with
 //! the renderer so an export looks like the screen.
+mod cards;
 pub mod excalidraw;
 pub mod files;
+pub mod mermaid;
 pub mod pdf;
 
 use crate::geometry::{self, Index, Point};
 use crate::ink::{self, StrokeInput};
 use crate::render::Theme;
+use crate::render::text;
 use crate::scene::{Document, Element, FillStyle, Hand, Viewport};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::collections::HashSet;
@@ -22,6 +25,11 @@ pub struct Options<'a> {
     /// Folders to look for image assets in, nearest first.
     pub assets: &'a [PathBuf],
 }
+
+/// The families the app draws with (see `main.rs`).
+pub const APP_SANS: &str = "Inter";
+pub const APP_MONO: &str =
+    "JetBrains Mono, JetBrainsMono Nerd Font, JetBrainsMono NF, ui-monospace";
 
 /// The colour as sRGB hex. Rune's colours are linear, so they are encoded here (alpha is written
 /// separately as an opacity).
@@ -330,31 +338,64 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
             polygon(out, f, color);
         }
     }
+    connector_label(out, e, theme, path);
 }
 
-fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
-    let Some(data) = &e.image else { return };
-    if !crate::scene::valid_asset(&data.asset) {
+/// A connector's label on its middle, on a paper patch that cuts the line behind it.
+fn connector_label(out: &mut String, e: &Element, theme: &Theme, path: &[Point]) {
+    let total = geometry::path_length(path);
+    let Some(label) = text::place_on_line(e, geometry::along(path, total / 2.0)) else {
         return;
+    };
+    if theme.paper.a > 0.0 {
+        let pad = 4.0;
+        let _ = writeln!(
+            out,
+            "<rect x='{:.2}' y='{:.2}' width='{:.2}' height='{:.2}' fill='{}'/>",
+            label.at[0] - pad,
+            label.at[1] - pad / 2.0,
+            label.width + pad * 2.0,
+            label.height() + pad,
+            css(theme.paper)
+        );
     }
-    let Some(path) = assets
+    cards::text_block(
+        out,
+        &cards::Block {
+            lines: &label.lines,
+            look: label.look,
+            color: theme.label(e),
+            align: label.align,
+            left: label.at[0],
+            width: label.width,
+            top: label.at[1],
+        },
+    );
+}
+
+/// The file behind an image element, if it is there: its path among the asset folders.
+pub(super) fn asset_path(e: &Element, assets: &[PathBuf]) -> Option<PathBuf> {
+    let data = e.image.as_ref()?;
+    if !crate::scene::valid_asset(&data.asset) {
+        return None;
+    }
+    assets
         .iter()
         .map(|d| d.join(&data.asset))
         .find(|p| p.is_file())
-    else {
-        return missing_image(out, e);
-    };
-    let Ok(bytes) = std::fs::read(&path) else {
-        return missing_image(out, e);
-    };
+}
+
+/// The picture of an image element as a file to embed: MIME type and bytes. Vector pictures are
+/// kept as they are; others become PNG with the crop and redactions applied. `None` when the
+/// file is missing or cannot be read or decoded.
+pub(super) fn picture_file(e: &Element, assets: &[PathBuf]) -> Option<(&'static str, Vec<u8>)> {
+    let data = e.image.as_ref()?;
+    let path = asset_path(e, assets)?;
+    let bytes = std::fs::read(&path).ok()?;
     if data.asset.ends_with(".svg") {
-        // Vector pictures are embedded as they are.
-        let href = format!("data:image/svg+xml;base64,{}", STANDARD.encode(&bytes));
-        return image_tag(out, e, &href);
+        return Some(("image/svg+xml", bytes));
     }
-    let Ok(decoded) = image::load_from_memory(&bytes) else {
-        return;
-    };
+    let decoded = image::load_from_memory(&bytes).ok()?;
     let mut rgba = decoded.to_rgba8();
     let (nw, nh) = (rgba.width() as f32, rgba.height() as f32);
     for [rx, ry, rw, rh] in &data.redact {
@@ -377,13 +418,23 @@ fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
         image::imageops::crop_imm(&rgba, crop_rect.0, crop_rect.1, crop_rect.2, crop_rect.3)
             .to_image();
     let mut png = std::io::Cursor::new(Vec::new());
-    if cropped.write_to(&mut png, image::ImageFormat::Png).is_err() {
+    cropped.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(("image/png", png.into_inner()))
+}
+
+fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
+    let Some(data) = &e.image else { return };
+    if !crate::scene::valid_asset(&data.asset) {
         return;
     }
-    let href = format!(
-        "data:image/png;base64,{}",
-        STANDARD.encode(png.into_inner())
-    );
+    if asset_path(e, assets).is_none() {
+        // Only a picture whose file is not there gets the placeholder; an unreadable one draws nothing.
+        return missing_image(out, e);
+    }
+    let Some((mime, bytes)) = picture_file(e, assets) else {
+        return;
+    };
+    let href = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
     image_tag(out, e, &href);
 }
 
@@ -412,10 +463,20 @@ fn missing_image(out: &mut String, e: &Element) {
         .as_ref()
         .and_then(|i| i.alt.clone())
         .unwrap_or_else(|| "Image".into());
-    let _ = writeln!(
+    // A path, not a rect: the PDF writer draws strokes only on paths.
+    let outline = [
+        [e.x, e.y],
+        [e.x + e.w, e.y],
+        [e.x + e.w, e.y + e.h],
+        [e.x, e.y + e.h],
+    ];
+    stroke_path_dashed(
         out,
-        "<rect x='{:.2}' y='{:.2}' width='{:.2}' height='{:.2}' fill='none' stroke='#8d8f98' stroke-width='1.5' stroke-dasharray='6 4'/>",
-        e.x, e.y, e.w, e.h
+        &outline,
+        true,
+        rune::color::hex("#8d8f98").expect("a constant colour"),
+        1.5,
+        Some("6 4".into()),
     );
     let mut label = e.clone();
     label.label = Some(format!("{alt}\nThe image file is missing"));
@@ -480,8 +541,16 @@ fn element_svg(out: &mut String, index: &Index, e: &Element, theme: &Theme, asse
         }
         "text" => label_text(out, e, theme),
         "image" => image_element(out, e, assets),
+        "table" => cards::table(out, e, theme),
+        "code" => cards::code(out, e, theme),
+        "frame" => {
+            let mut r = e.clone();
+            r.kind = "rect".into();
+            outline_element(out, &r, theme);
+            cards::frame_title(out, e, theme);
+        }
         _ => {
-            // Sticky notes, frames, code and tables: a labelled card is a reasonable export.
+            // Stickies: a labelled card.
             let mut r = e.clone();
             r.kind = "rect".into();
             outline_element(out, &r, theme);
@@ -492,6 +561,9 @@ fn element_svg(out: &mut String, index: &Index, e: &Element, theme: &Theme, asse
 
 /// The document as one SVG image, showing `options.viewport` and `options.size`.
 pub fn svg(document: &Document, options: &Options) -> String {
+    // Text is measured with the app's fonts, so lines wrap where they do on screen (the export
+    // runs without the app, which is where those families are normally set).
+    let _fonts = rune::text::with_families(APP_SANS, APP_MONO);
     let v = options.viewport;
     let (wx, wy) = (-v.pan_x / v.zoom, -v.pan_y / v.zoom);
     let (ww, wh) = (options.size[0] / v.zoom, options.size[1] / v.zoom);
