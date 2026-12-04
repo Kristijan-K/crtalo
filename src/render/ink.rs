@@ -60,6 +60,9 @@ fn paint(shape: Shape, polygon: &[Point], color: Color) -> Shape {
     shape
 }
 
+/// How strong the faint wash under a marker area is, as a share of the colour's own alpha.
+const MARKER_WASH: f32 = 0.06;
+
 /// A stable pseudo-random value in 0..1 from a seed and an index. Cheap, and the same every time.
 fn noise(seed: &str, i: usize) -> f32 {
     let mut h = DefaultHasher::new();
@@ -165,48 +168,59 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El
     let brush = if marker { Brush::Marker } else { Brush::Ink };
     let region: Vec<Vec<Point>> = loops.iter().map(|ring| placed(local, e, ring)).collect();
     let fill_hand = ink::fill::fill_hand(hand);
-    // A light first wash reaches narrow corners and the outline, even where a broad marker nib
-    // cannot fit. The passes remain visible above it, without turning their edges into white gaps.
-    // Choose the second layer so their combined opacity remains the original 0.55.
-    let (wash, marker_alpha) = ink::fill::marker_opacities(color.a);
     let mut out = Vec::new();
     if marker {
-        out.extend(layer(local, color.alpha(wash), |color| {
+        // A faint wash reaches the outline and the corners that no pass quite reaches. It is kept
+        // light so the passes stay visible on top of it.
+        out.extend(layer(local, color.alpha(color.a * MARKER_WASH), |color| {
             super::shapes::wash_area(Shape::new(), &region, color)
         }));
     }
-    let alpha = if marker { marker_alpha } else { color.a * 0.9 };
-    out.extend(layer(local, color.alpha(alpha), |color| {
-        strokes
-            .iter()
-            .enumerate()
-            .fold(Shape::new(), |shape, (i, pass)| {
-                let input = StrokeInput {
-                    points: pass,
-                    d: None,
-                    closed: false,
-                    brush,
-                    hand: if marker { &fill_hand } else { hand },
-                    size,
-                    pressure: &[],
-                    time_ms: &[],
-                    seed: &format!("{}-fill-{i}", e.id),
-                    natural: false,
-                };
-                ink::ink(&input)
-                    .outlines()
+    let brush_alpha = ink::look(Brush::Marker).opacity;
+    // Each pass is a layer of its own. Where two overlap the colour deepens, and paper shows
+    // between them as streaks, as a felt marker leaves it. One layer for all of them would
+    // composite them as a single flat tint.
+    let passes: Vec<Vec<Vec<Point>>> = strokes
+        .iter()
+        .enumerate()
+        .map(|(i, pass)| {
+            let input = StrokeInput {
+                points: pass,
+                d: None,
+                closed: false,
+                brush,
+                hand: if marker { &fill_hand } else { hand },
+                size,
+                pressure: &[],
+                time_ms: &[],
+                seed: &format!("{}-fill-{i}", e.id),
+                natural: false,
+            };
+            ink::ink(&input)
+                .outlines()
+                .iter()
+                .map(|polygon| placed(local, e, polygon))
+                .collect()
+        })
+        .collect();
+    if marker {
+        for polygons in &passes {
+            // Clip the actual painted outline, after fitting, caps and hand motion.
+            out.extend(layer(local, color.alpha(color.a * brush_alpha), |color| {
+                polygons.iter().fold(Shape::new(), |shape, polygon| {
+                    super::shapes::clipped(shape, &region, polygon, color)
+                })
+            }));
+        }
+    } else {
+        out.extend(layer(local, color.alpha(color.a * 0.9), |color| {
+            passes.iter().fold(Shape::new(), |shape, polygons| {
+                polygons
                     .iter()
-                    .fold(shape, |shape, polygon| {
-                        let polygon = placed(local, e, polygon);
-                        if marker {
-                            // Clip the actual painted outline, after fitting, caps and hand motion.
-                            super::shapes::clipped(shape, &region, &polygon, color)
-                        } else {
-                            paint(shape, &polygon, color)
-                        }
-                    })
+                    .fold(shape, |shape, polygon| paint(shape, polygon, color))
             })
-    }));
+        }));
+    }
     out
 }
 

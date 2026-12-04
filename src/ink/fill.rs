@@ -49,13 +49,13 @@ pub struct Hatch {
 }
 
 impl Hatch {
-    /// Overlapping zig-zag passes of a felt marker.
+    /// Zig-zag passes of a felt marker, mostly touching, with thin streaks of paper between some.
     pub fn marker(size: f32) -> Self {
         Hatch {
             angle: -38.0,
-            spacing: size * 0.78,
+            spacing: size * 0.92,
             size,
-            inset: 0.0,
+            inset: 2.0,
             jitter: 0.7,
             style: HatchStyle::ZigZag,
             holes: Vec::new(),
@@ -1308,7 +1308,9 @@ mod tests {
                             }
                         }
                     }
-                    assert!(hit * 100 > all * 82, "{style:?} {angle}: {hit} of {all}");
+                    // Passes leave thin streaks of paper between them on purpose, as a marker does, so
+                    // most of the interior is covered rather than all of it.
+                    assert!(hit * 100 > all * 75, "{style:?} {angle}: {hit} of {all}");
                 }
             }
         }

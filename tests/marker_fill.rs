@@ -185,3 +185,99 @@ fn replayed_marker_fill_is_clipped_before_the_fill_finishes() {
     );
     assert_eq!(leaked, 0, "marker pixels outside the region during replay");
 }
+
+#[test]
+fn marker_colour_is_laid_in_passes_that_build_up_and_leave_streaks() {
+    // A hand-drawn colour area is several passes, each composited on its own: where two overlap
+    // the colour deepens, and paper shows between them as streaks. One flat tint has neither.
+    // The body is the fox's outline from the prototype, which splits into several passes.
+    let dir = Scratch(
+        std::env::temp_dir().join(format!("opendraw-marker-passes-{}", uuid::Uuid::new_v4())),
+    );
+    fs::create_dir_all(&dir.0).unwrap();
+    let body = json!([
+        [566, 384],
+        [606, 330],
+        [664, 298],
+        [728, 296],
+        [786, 322],
+        [828, 372],
+        [848, 434],
+        [846, 500],
+        [800, 540],
+        [736, 520],
+        [688, 546],
+        [626, 564],
+        [540, 568],
+        [470, 562],
+        [440, 552],
+        [500, 534],
+        [552, 508],
+        [566, 440]
+    ]);
+    let doc = json!({"version":2,"meta":{"title":"marker passes","paper":"#ffffff"},
+    "viewport":{"pan_x":0,"pan_y":0,"zoom":1},"elements":[{
+        "id":"body","kind":"freehand","x":0,"y":0,"w":900,"h":700,
+        "points":body,"closed":true,
+        "hand":"sketch","brush":"marker",
+        "style":{"stroke":"transparent","stroke_width":12,
+            "fill":"#e9772c","fill_style":"marker"}
+    }]});
+    let input = dir.0.join("doc.json");
+    let output = dir.0.join("output.png");
+    fs::write(&input, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let result = Command::new(env!("CARGO_BIN_EXE_opendraw"))
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env("XDG_DATA_HOME", dir.0.join("data"))
+        .env("XDG_CONFIG_HOME", dir.0.join("config"))
+        .env("XDG_CACHE_HOME", dir.0.join("cache"))
+        .args([
+            "--headless-document",
+            input.to_str().unwrap(),
+            "--canvas-only",
+            "--plain",
+            "--view",
+            "320,280,560,400",
+            "--snap",
+            output.to_str().unwrap(),
+            "--size",
+            "560x400",
+            "--scale",
+            "1",
+            "--frames",
+            "1",
+            "--theme",
+            "light",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let image = image::open(output).unwrap().to_rgb8();
+    // World x 640..780, y 400..500 sits inside the body, clear of its outline.
+    let greens: Vec<u8> = (400..500)
+        .flat_map(|y| (640..780).map(move |x| (x, y)))
+        .map(|(x, y)| image.get_pixel(x - 320, y - 280).0[1])
+        .collect();
+    let share = |test: &dyn Fn(u8) -> bool| {
+        greens.iter().filter(|&&g| test(g)).count() as f32 / greens.len() as f32
+    };
+    // Paper shows between passes (the prototype has about 4% there) and passes that overlap
+    // deepen (about 0.7%, a thin band along each overlap).
+    let streaks = share(&|g| g >= 240);
+    let overlaps = share(&|g| g <= 170);
+    assert!(
+        streaks >= 0.01,
+        "the body is one flat tint: only {:.2}% of it shows paper between passes",
+        streaks * 100.0
+    );
+    assert!(
+        overlaps >= 0.001,
+        "no pass overlaps another: only {:.2}% of the body is deeper colour",
+        overlaps * 100.0
+    );
+}
