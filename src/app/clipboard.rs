@@ -223,7 +223,7 @@ impl AppState {
     /// The root paste hook: every form, so our own JSON, a screenshot or plain text can each be
     /// recognised. \`Tx::request_paste\` for Ctrl+Shift+V and Ctrl+Alt+V set \`paste_intent\` first;
     /// a plain Ctrl+V reaches here directly from Rune without going through \`on_key\` at all.
-    pub fn handle_paste_content(&mut self, content: &ClipboardContent, _tx: &mut Tx) {
+    pub fn handle_paste_content(&mut self, content: &ClipboardContent, tx: &mut Tx) {
         let intent = std::mem::replace(&mut self.paste_intent, PasteIntent::Normal);
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
@@ -262,7 +262,7 @@ impl AppState {
             self.paste_elements(copied, self.cursor_world());
             return;
         }
-        self.paste_foreign(content, self.cursor_world());
+        self.paste_foreign(content, self.cursor_world(), tx);
     }
 
     /// Insert copied elements centred on `at`, select them and switch to the select tool.

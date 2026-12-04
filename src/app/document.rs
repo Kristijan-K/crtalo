@@ -87,6 +87,7 @@ impl AppState {
         }
         // Revisions and AI requests are local to a document.
         self.cancel_ai();
+        self.paste_choice = None;
         self.store = next;
         self.persistence = opened.as_ref().map(|(path, bytes)| {
             Persistence::start(path.clone(), bytes.clone(), self.waker.clone())

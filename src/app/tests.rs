@@ -2031,6 +2031,125 @@ fn pasted_or_dropped_files_become_pictures_code_or_a_status_message() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn the_chooser_closes_on_undo_redo_document_switch_and_when_its_elements_go() {
+    let code = "fn main() {\n    let total: i32 = (1..=10).sum();\n    println!(\"{total}\");\n}";
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 400.0);
+    rt.frame(0.0);
+    rt.paste(code);
+    rt.frame(0.02);
+    assert!(rt.state.live_paste_choice().is_some(), "the chooser opens");
+
+    rt.key(cmd('z', Mods::default()));
+    rt.frame(0.04);
+    assert!(rt.state.live_paste_choice().is_none(), "undo closes it");
+    assert!(rt.state.paste_choice.is_none());
+    rt.key(cmd('z', Mods::default()));
+    rt.frame(0.06);
+    assert!(rt.state.store.document.elements.is_empty());
+
+    rt.paste(code);
+    rt.frame(0.08);
+    rt.state.undo(true);
+    rt.frame(0.1);
+    assert!(rt.state.paste_choice.is_none(), "redo closes it too");
+
+    rt.state.paste_choice = None;
+    rt.paste(code);
+    rt.frame(0.12);
+    rt.state
+        .perform_document_action(DocumentAction::New)
+        .unwrap();
+    rt.frame(0.14);
+    assert!(
+        rt.state.paste_choice.is_none(),
+        "a document switch closes it"
+    );
+
+    rt.paste(code);
+    rt.frame(0.16);
+    assert!(rt.state.live_paste_choice().is_some());
+    rt.state.store.document.elements.clear();
+    rt.frame(0.18);
+    assert!(
+        rt.state.live_paste_choice().is_none(),
+        "no elements, no chooser"
+    );
+}
+
+#[test]
+fn the_chooser_expires_on_its_own_clock_without_input() {
+    let mut rt = rt_for(state());
+    rt.paste("fn main() {\n    let total: i32 = (1..=10).sum();\n    println!(\"{total}\");\n}");
+    rt.frame(0.02);
+    assert!(rt.state.live_paste_choice().is_some());
+    rt.state.paste_choice.as_mut().unwrap().shown -=
+        crate::app::paste::CHOOSER_LIFETIME + std::time::Duration::from_millis(1);
+    assert!(rt.state.prune_paste_choice(), "the timer closes it");
+    assert!(rt.state.paste_choice.is_none());
+}
+
+#[test]
+fn unsupported_mermaid_becomes_a_mermaid_code_card_with_code_and_text_readings() {
+    let mut rt = rt_for(state());
+    rt.paste("pie title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85");
+    rt.frame(0.02);
+    let e = &rt.state.store.document.elements[0];
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    assert_eq!(e.kind, "code");
+    let code = e.code.as_ref().unwrap();
+    assert_eq!(code.lang.as_deref(), Some("mermaid"));
+    assert_eq!(code.title.as_deref(), Some("Mermaid pie"));
+    let choice = rt.state.live_paste_choice().unwrap();
+    let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
+    assert_eq!(rows, ["Code", "Text"]);
+    assert_eq!(
+        crate::app::paste::PasteChoice::row_of(choice.chosen),
+        "Code"
+    );
+    rt.state.choose_paste(crate::import::Format::Text);
+    rt.frame(0.04);
+    assert_eq!(rt.state.store.document.elements[0].kind, "text");
+}
+
+#[test]
+fn dropping_several_files_is_one_undo_step_and_nothing_overlaps() {
+    let dir = test_directory("drop-many");
+    std::fs::create_dir_all(&dir).unwrap();
+    let big = dir.join("big.png");
+    std::fs::write(&big, png(900)).unwrap();
+    let small = dir.join("small.png");
+    std::fs::write(&small, png(40)).unwrap();
+    let source = dir.join("main.rs");
+    std::fs::write(&source, "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
+    let mut rt = rt_for(state());
+    let revision = rt.state.store.revision;
+    rt.state.paste_files(
+        &[big.clone(), small.clone(), source.clone()],
+        [600.0, 400.0],
+    );
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.store.revision,
+        revision + 1,
+        "one drop is one undo step"
+    );
+    let placed: Vec<Element> = rt.state.store.document.elements.clone();
+    assert_eq!(placed.len(), 3);
+    assert_eq!(rt.state.selected.len(), 3);
+    for (i, a) in placed.iter().enumerate() {
+        for b in &placed[i + 1..] {
+            let apart =
+                a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+            assert!(apart, "{} and {} overlap", a.kind, b.kind);
+        }
+    }
+    assert!(rt.state.store.undo());
+    assert!(rt.state.store.document.elements.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn diagonal_freehand(id: &str, x: f32, y: f32) -> Element {
     let mut e = Element::new("freehand", x + 100.0, y);
     e.id = id.into();

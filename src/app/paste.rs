@@ -1,10 +1,11 @@
-//! Pasting what is not our own clipboard format: text and HTML go through `import`, and the
-//! chooser beside a paste offers the other readings of the same text.
+//! Pasting what is not our own clipboard format: text and HTML go through `import`, pictures and
+//! files are stored beside the drawing, and the chooser beside a paste offers the other readings
+//! of the same text.
 use super::command::Tool;
 use super::{AppState, Modal};
 use crate::import::{self, Format, Imported, Options};
 use crate::scene::{Author, Element, Hand, ImageData};
-use rune::ClipboardContent;
+use rune::{ClipboardContent, Tx};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -22,6 +23,9 @@ const CODE_EXTENSIONS: [&str; 26] = [
 ];
 /// How long the chooser stays up after a paste.
 pub const CHOOSER_LIFETIME: Duration = Duration::from_secs(8);
+/// Dropped files are laid out in rows of this many, with this gap in world units.
+const FILES_PER_ROW: usize = 4;
+const FILE_GAP: f32 = 24.0;
 
 /// The last foreign paste and the other ways it could have been read.
 #[derive(Clone, Debug)]
@@ -36,10 +40,12 @@ pub struct PasteChoice {
     pub shapes: Option<Format>,
     pub chosen: Format,
     pub shown: Instant,
+    /// The elements the current reading put in the document.
+    pub ids: Vec<String>,
 }
 
 impl PasteChoice {
-    /// The rows of the chooser: label, the format it imports as, and whether it is current.
+    /// The rows of the chooser: label and the format it imports as.
     pub fn alternatives(&self) -> Vec<(&'static str, Format)> {
         let mut rows = Vec::new();
         if let Some(shapes) = self.shapes {
@@ -79,6 +85,71 @@ pub fn is_diagram(format: Format) -> bool {
     )
 }
 
+/// A Mermaid source that cannot become shapes: a code card with lang "mermaid", titled with the
+/// diagram word (`pie`, `gantt`, ...). It is a stand-in until a real picture is rendered.
+fn mermaid_card(text: &str, options: &Options) -> Result<Imported, String> {
+    let mut imported = import::import(Format::Code, text, options)?;
+    let word: String = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !l.starts_with("```") && !l.starts_with("~~~"))
+        .and_then(|l| l.split_whitespace().next())
+        .unwrap_or("diagram")
+        .chars()
+        .take(24)
+        .collect();
+    for e in &mut imported.elements {
+        if let Some(code) = e.code.as_mut() {
+            code.lang = Some("mermaid".into());
+            code.title = Some(format!("Mermaid {word}"));
+        }
+    }
+    Ok(imported)
+}
+
+/// Lay out groups of elements in rows, each group's top-left at its cell, and centre the whole
+/// block on `at`. Nothing in the groups overlaps another group.
+fn arrange(groups: Vec<Vec<Element>>, at: [f32; 2]) -> Vec<Element> {
+    let per_row = FILES_PER_ROW.min(groups.len()).max(1);
+    let mut out = Vec::new();
+    let (mut x, mut y, mut row_height) = (0.0_f32, 0.0_f32, 0.0_f32);
+    for (index, mut group) in groups.into_iter().enumerate() {
+        if index > 0 && index % per_row == 0 {
+            x = 0.0;
+            y += row_height + FILE_GAP;
+            row_height = 0.0;
+        }
+        let [left, top, right, bottom] = bounds(&group);
+        for e in &mut group {
+            e.x += x - left;
+            e.y += y - top;
+        }
+        x += right - left + FILE_GAP;
+        row_height = row_height.max(bottom - top);
+        out.extend(group);
+    }
+    let [left, top, right, bottom] = bounds(&out);
+    let (dx, dy) = (at[0] - (left + right) / 2.0, at[1] - (top + bottom) / 2.0);
+    for e in &mut out {
+        e.x += dx;
+        e.y += dy;
+    }
+    out
+}
+
+/// Left, top, right and bottom of a group of elements.
+fn bounds(elements: &[Element]) -> [f32; 4] {
+    elements.iter().fold(
+        [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ],
+        |[l, t, r, b], e| [l.min(e.x), t.min(e.y), r.max(e.x + e.w), b.max(e.y + e.h)],
+    )
+}
+
 impl AppState {
     fn import_options(&self, at: [f32; 2]) -> Options {
         Options {
@@ -88,8 +159,37 @@ impl AppState {
         }
     }
 
+    /// One reading of a text as a format. Code of a Mermaid diagram is a Mermaid card, so the
+    /// chooser's Code row keeps the diagram's source together.
+    fn reading(&self, format: Format, text: &str, options: &Options) -> Result<Imported, String> {
+        if format == Format::Code && import::mermaid_kind(text).is_some() {
+            return mermaid_card(text, options);
+        }
+        import::import(format, text, options)
+    }
+
+    /// The live chooser: its paste is still the newest state, its elements are all still there,
+    /// and it has not run out of time.
+    pub fn live_paste_choice(&self) -> Option<&PasteChoice> {
+        let choice = self.paste_choice.as_ref()?;
+        let present = choice
+            .ids
+            .iter()
+            .all(|id| self.store.document.elements.iter().any(|e| &e.id == id));
+        (!choice.expired() && choice.revision == self.store.revision && present).then_some(choice)
+    }
+
+    /// Drop the chooser once it no longer applies. Returns whether it was open.
+    pub(super) fn prune_paste_choice(&mut self) -> bool {
+        if self.paste_choice.is_some() && self.live_paste_choice().is_none() {
+            self.paste_choice = None;
+            return true;
+        }
+        false
+    }
+
     /// Paste text (and HTML when there is any) from another app, centred on `at`.
-    pub fn paste_foreign(&mut self, content: &ClipboardContent, at: [f32; 2]) {
+    pub fn paste_foreign(&mut self, content: &ClipboardContent, at: [f32; 2], tx: &mut Tx) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
@@ -112,27 +212,37 @@ impl AppState {
         }
         let options = self.import_options(at);
         let candidates = import::detect(&text, content.html());
-        // The first candidate that imports wins; plain text is the last resort, so a paste
-        // always lands somewhere.
-        let mut reading = None;
+        // The first candidate that imports wins. A Mermaid text that cannot be drawn does not fall
+        // through to a sentence reading: it becomes a Mermaid card below.
+        let mut found = None;
         for candidate in &candidates {
-            if let Ok(imported) = import::import(candidate.format, &text, &options) {
-                reading = Some((candidate.format, imported));
+            if let Ok(imported) = self.reading(candidate.format, &text, &options) {
+                found = Some((candidate.format, imported));
+                break;
+            }
+            if candidate.format == Format::Mermaid {
                 break;
             }
         }
-        let (format, imported) = match reading {
-            Some(found) => found,
-            None => match import::import(Format::Text, &text, &options) {
-                Ok(imported) => (Format::Text, imported),
-                Err(e) => {
-                    self.error = Some(e);
-                    return;
-                }
-            },
+        let found = found.or_else(|| {
+            let first = if import::mermaid_kind(&text).is_some() {
+                Format::Code
+            } else {
+                Format::Text
+            };
+            [first, Format::Text].into_iter().find_map(|format| {
+                self.reading(format, &text, &options)
+                    .ok()
+                    .map(|imported| (format, imported))
+            })
+        });
+        let Some((format, imported)) = found else {
+            self.error = Some("This text cannot be pasted".into());
+            return;
         };
         let shapes = is_diagram(format).then_some(format);
-        if self.add_imported(imported).is_empty() {
+        let ids = self.add_imported(imported);
+        if ids.is_empty() {
             return;
         }
         self.paste_choice = Some(PasteChoice {
@@ -142,14 +252,16 @@ impl AppState {
             shapes,
             chosen: format,
             shown: Instant::now(),
+            ids,
         });
+        tx.wake_after(CHOOSER_LIFETIME);
     }
 
-    /// Commit imported elements as one step, and select them.
-    fn add_imported(&mut self, imported: Imported) -> Vec<String> {
-        let ids: Vec<String> = imported.elements.iter().map(|e| e.id.clone()).collect();
+    /// Commit elements as one step, select them, and return their ids.
+    fn add_elements(&mut self, elements: Vec<Element>, warnings: Vec<String>) -> Vec<String> {
+        let ids: Vec<String> = elements.iter().map(|e| e.id.clone()).collect();
         let mut next = self.store.document.clone();
-        next.elements.extend(imported.elements);
+        next.elements.extend(elements);
         if next.validate().is_err() {
             self.error = Some("Imported content is invalid".into());
             return Vec::new();
@@ -157,23 +269,27 @@ impl AppState {
         self.commit(next);
         self.selected = ids.clone();
         self.tool = Tool::Select;
-        if !imported.warnings.is_empty() {
-            self.status = imported.warnings.join(" ");
+        if !warnings.is_empty() {
+            self.status = warnings.join(" ");
         }
         ids
+    }
+
+    fn add_imported(&mut self, imported: Imported) -> Vec<String> {
+        self.add_elements(imported.elements, imported.warnings)
     }
 
     /// The chooser picked another reading of the last paste. The paste's own step is undone and
     /// the new reading committed in its place, so one undo goes back to before the paste.
     pub fn choose_paste(&mut self, format: Format) {
-        let Some(choice) = self.paste_choice.clone() else {
+        let Some(choice) = self.live_paste_choice().cloned() else {
             return;
         };
-        if self.store.revision != choice.revision || choice.chosen == format {
+        if choice.chosen == format {
             return;
         }
         let options = self.import_options(choice.at);
-        let imported = match import::import(format, &choice.text, &options) {
+        let imported = match self.reading(format, &choice.text, &options) {
             Ok(imported) => imported,
             Err(e) => {
                 self.error = Some(e);
@@ -182,92 +298,81 @@ impl AppState {
         };
         self.store.undo();
         self.selected.clear();
-        if self.add_imported(imported).is_empty() {
+        let ids = self.add_imported(imported);
+        if ids.is_empty() {
             return;
         }
         self.paste_choice = Some(PasteChoice {
             revision: self.store.revision,
             chosen: format,
+            ids,
             ..choice
         });
     }
 
-    /// Hide the chooser once its time is up. Returns whether anything changed.
-    pub(super) fn expire_paste_choice(&mut self) -> bool {
-        if self.paste_choice.as_ref().is_some_and(PasteChoice::expired) {
-            self.paste_choice = None;
-            return true;
-        }
-        false
-    }
-
-    /// Files dropped on the window, or pasted as files, land where the pointer is.
+    /// Dropped or pasted files. Pictures and code files are laid out together in one step; the
+    /// rest are reported in the status line.
     pub fn paste_files(&mut self, files: &[PathBuf], at: [f32; 2]) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        for (index, path) in files.iter().enumerate() {
-            // Several files fan out diagonally so none hides another.
-            let spot = [at[0] + 40.0 * index as f32, at[1] + 40.0 * index as f32];
-            let extension = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(str::to_ascii_lowercase)
-                .unwrap_or_default();
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_default();
-            if PICTURE_EXTENSIONS.contains(&extension.as_str()) {
-                match read_limited(path, MAX_FILE_BYTES) {
-                    Ok(bytes) => {
-                        self.place_picture(&bytes, spot);
-                    }
-                    Err(e) => self.status = format!("Cannot paste {name}: {e}"),
-                }
-            } else if CODE_EXTENSIONS.contains(&extension.as_str()) {
-                let text = read_limited(path, MAX_CODE_BYTES).and_then(|bytes| {
-                    String::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())
-                });
-                let imported = text.and_then(|text| {
-                    import::import(Format::Code, &text, &self.import_options(spot))
-                });
-                match imported {
-                    Ok(imported) => {
-                        self.add_imported(imported);
-                    }
-                    Err(e) => self.status = format!("Cannot paste {name}: {e}"),
-                }
-            } else {
-                self.status = format!("Cannot paste {name}: not a picture or code file");
+        let share = 1.0 / (files.len() as f32).sqrt().ceil().max(1.0);
+        let mut groups = Vec::new();
+        let mut problems = Vec::new();
+        for path in files {
+            match self.file_elements(path, share) {
+                Ok(group) => groups.push(group),
+                Err(e) => problems.push(format!("Cannot paste {}: {e}", file_name(path))),
             }
         }
+        if groups.is_empty() {
+            if !problems.is_empty() {
+                self.status = problems.join(" ");
+            }
+            return;
+        }
+        let elements = arrange(groups, at);
+        self.add_elements(elements, problems);
     }
 
-    /// Store picture bytes and place them centred on `at`, no larger than 70% of the view.
-    pub fn place_picture(&mut self, bytes: &[u8], at: [f32; 2]) -> bool {
-        if self.gesture.is_some() || self.modal != Modal::None {
-            return false;
+    /// The elements a single file becomes, at the origin; `share` is the part of the view a
+    /// picture may fill.
+    fn file_elements(&self, path: &Path, share: f32) -> Result<Vec<Element>, String> {
+        let extension = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .unwrap_or_default();
+        if PICTURE_EXTENSIONS.contains(&extension.as_str()) {
+            let bytes = read_limited(path, MAX_FILE_BYTES)?;
+            return Ok(vec![self.picture_element(&bytes, share)?]);
         }
-        let added = match self.assets.add_bytes(bytes) {
-            Ok(added) => added,
-            Err(e) => {
-                self.status = format!("Cannot paste that picture: {e}");
-                return false;
-            }
-        };
+        if CODE_EXTENSIONS.contains(&extension.as_str()) {
+            let bytes = read_limited(path, MAX_CODE_BYTES)?;
+            let text = String::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())?;
+            let imported = import::import(Format::Code, &text, &self.import_options([0.0, 0.0]))?;
+            return Ok(imported.elements);
+        }
+        Err("not a picture or code file".into())
+    }
+
+    /// Store picture bytes and make an image element for them, no larger than `share` of 70% of
+    /// the view. Position is left at the origin.
+    fn picture_element(&self, bytes: &[u8], share: f32) -> Result<Element, String> {
+        let added = self
+            .assets
+            .add_bytes(bytes)
+            .map_err(|e| format!("Cannot paste that picture: {e}"))?;
         let [natural_w, natural_h] = added.natural;
         let zoom = self.store.document.viewport.zoom.max(0.0001);
         let room = [
-            self.canvas_size[0] / zoom * 0.7,
-            self.canvas_size[1] / zoom * 0.7,
+            self.canvas_size[0] / zoom * 0.7 * share,
+            self.canvas_size[1] / zoom * 0.7 * share,
         ];
         let fit = (room[0] / natural_w).min(room[1] / natural_h).min(1.0);
         let mut e = Element::new("image", 0.0, 0.0);
         e.w = natural_w * fit;
         e.h = natural_h * fit;
-        e.x = at[0] - e.w / 2.0;
-        e.y = at[1] - e.h / 2.0;
         e.image = Some(ImageData {
             asset: added.name,
             natural: added.natural,
@@ -275,18 +380,31 @@ impl AppState {
         });
         e.style.fill = "transparent".into();
         e.author = Some(Author::Import);
-        let id = e.id.clone();
-        let mut next = self.store.document.clone();
-        next.elements.push(e);
-        if next.validate().is_err() {
-            self.error = Some("That picture cannot be placed".into());
+        Ok(e)
+    }
+
+    /// A pasted screenshot, centred on `at`.
+    pub fn place_picture(&mut self, bytes: &[u8], at: [f32; 2]) -> bool {
+        if self.gesture.is_some() || self.modal != Modal::None {
             return false;
         }
-        self.commit(next);
-        self.selected = vec![id];
-        self.tool = Tool::Select;
-        true
+        let mut e = match self.picture_element(bytes, 1.0) {
+            Ok(e) => e,
+            Err(message) => {
+                self.status = message;
+                return false;
+            }
+        };
+        e.x = at[0] - e.w / 2.0;
+        e.y = at[1] - e.h / 2.0;
+        !self.add_elements(vec![e], Vec::new()).is_empty()
     }
+}
+
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// Read a regular file of at most `max` bytes; links and folders are refused.
