@@ -310,7 +310,7 @@ fn pins() -> Tool {
         title: "Pin numbered markers",
         read_only: false,
         destructive: false,
-        description: r##"Numbered pins on anything: a picture, code card, table, shape or the canvas. A pin belongs to what it is on and moves with it. Numbers continue per host. Example: {"pins":[{"at":[420,180],"note":"Login fails here"},{"at":[600,240]}]}"##,
+        description: r##"Numbered pins on anything: a picture, code card, table, shape or the canvas. A pin belongs to what it is on and moves with it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing. Example: {"pins":[{"at":[420,180],"note":"Login fails here"},{"at":[600,240]}]}"##,
         schema: object(
             &["pins"],
             json!({
@@ -320,7 +320,7 @@ fn pins() -> Tool {
                     "note": text("Text beside the pin, up to 500 characters"),
                     "color": text("#rrggbb, default #e03131"),
                 }))},
-                "renumber": {"type":"array","items":{"type":"string"},"description":"Host ids, or \"canvas\", to renumber after placing"},
+                "renumber": {"type":"array","items":{"type":"string"},"description":"Picture ids, or \"canvas\" for the drawing series, to renumber after placing"},
             }),
         ),
     }
@@ -783,7 +783,7 @@ mod tests {
         }
         // The typed architecture editor adds a tool and a nested field schema.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 19_000, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 19_200, "{}", size(Profile::Editor));
         assert!(
             size(Profile::Headless) <= 25_000,
             "{}",

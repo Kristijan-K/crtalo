@@ -1,16 +1,19 @@
 //! Numbered pins on anything: a picture, code card, table, shape, lane or the blank canvas. A pin
-//! belongs to what it is on and moves and deletes with it, and its number counts per host. A note
-//! is text beside its pin, on the same host and in the same group.
+//! belongs to what it is on and moves and deletes with it. Pins on a picture count on their own
+//! series; every other pin counts in the drawing series. A note is text beside its pin, on the
+//! same host and in the same group.
 use super::args::{self, Field, Object, Problems};
 use super::draw::{receipt, wrap};
 use super::{Draft, Host, Outcome, review};
-use crate::app::annotate::{can_host, make_pin, next_pin, pin_host, renumber_pins};
+use crate::app::annotate::{
+    can_host, is_image, make_pin, next_pin, pin_host, renumber_pins, series_for_host,
+};
 use crate::scene::{Align, Author, Element, Font};
 use serde_json::{Value, json};
 
 /// Most pins one call may place.
 const MAX_PINS: usize = 50;
-/// Most hosts one call may renumber.
+/// Most series one call may renumber.
 const MAX_RENUMBER: usize = 50;
 /// Colour a pin takes when its call names none.
 pub const PIN_COLOUR: &str = "#e03131";
@@ -50,7 +53,7 @@ pub(super) fn pins(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     for (i, item) in items.iter().enumerate() {
         wanted.extend(read_pin(draft, item, i, &mut problems));
     }
-    let renumber = renumber_hosts(draft, &call, &mut problems);
+    let renumber = renumber_series(draft, &call, &mut problems);
     problems.check()?;
 
     let mut next = draft.document.clone();
@@ -61,7 +64,8 @@ pub(super) fn pins(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
             Some(id) => Some(id.clone()),
             None => pin_host(&next, pin.at),
         };
-        let number = next_pin(&next, on.as_deref());
+        let series = series_for_host(&next, on.as_deref());
+        let number = next_pin(&next, series.as_deref());
         let mut e = make_pin(pin.at, number, &pin.colour);
         e.id = draft.new_id();
         e.parent = on.clone();
@@ -72,7 +76,7 @@ pub(super) fn pins(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
         });
         e.group = group.clone();
         ids.push(e.id.clone());
-        hosts.push((e.id.clone(), on.clone()));
+        hosts.push((e.id.clone(), on.clone(), series));
         next.elements.push(e);
         if let (Some(note), Some(group)) = (&pin.note, group) {
             let mut text = note_element(pin, note, on.clone(), group);
@@ -81,17 +85,18 @@ pub(super) fn pins(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
             next.elements.push(text);
         }
     }
-    for host in &renumber {
-        renumber_pins(&mut next, host.as_deref());
+    for series in &renumber {
+        renumber_pins(&mut next, series.as_deref());
     }
     let mut report = Vec::new();
-    for (id, on) in hosts {
+    for (id, on, series) in hosts {
         let number = next
             .elements
             .iter()
             .find(|e| e.id == id)
             .and_then(|e| e.label.as_deref()?.parse::<u32>().ok());
-        report.push(json!({"id": id, "number": number, "host": on}));
+        let series = series.unwrap_or_else(|| "drawing".to_owned());
+        report.push(json!({"id": id, "number": number, "host": on, "series": series}));
     }
     draft.accept(next, None, host)?;
 
@@ -160,21 +165,24 @@ fn read_pin(draft: &Draft, item: &Value, i: usize, problems: &mut Problems) -> O
     })
 }
 
-/// The hosts named in `renumber`: "canvas" for the blank canvas, or an element id.
-fn renumber_hosts(draft: &Draft, call: &Object, problems: &mut Problems) -> Vec<Option<String>> {
-    let mut hosts = Vec::new();
+/// The series named in `renumber`. A picture id renumbers that picture's pins; "canvas" and any other
+/// element renumber the drawing series, where every pin not on a picture counts.
+fn renumber_series(draft: &Draft, call: &Object, problems: &mut Problems) -> Vec<Option<String>> {
+    let mut series = Vec::new();
     for name in call.strings("renumber", MAX_RENUMBER, problems) {
-        if name == "canvas" {
-            hosts.push(None);
-        } else if draft.element(&name).is_some() {
-            hosts.push(Some(name));
-        } else {
-            let hint = args::closest(&name, draft.document.elements.iter().map(|e| e.id.as_str()))
-                .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
-            problems.add(call.path("renumber"), format!("no element {name:?}{hint}"));
+        match draft.element(&name) {
+            Some(e) if is_image(e) => series.push(Some(name)),
+            Some(_) => series.push(None),
+            None if name == "canvas" => series.push(None),
+            None => {
+                let hint =
+                    args::closest(&name, draft.document.elements.iter().map(|e| e.id.as_str()))
+                        .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
+                problems.add(call.path("renumber"), format!("no element {name:?}{hint}"));
+            }
         }
     }
-    hosts
+    series
 }
 
 /// The note beside a pin: left aligned text in the pin's colour, on the pin's host and group.
@@ -200,7 +208,7 @@ mod tests {
     use super::super::testing::{fails, run};
     use super::super::{Draft, Mode, Profile};
     use super::*;
-    use crate::scene::Document;
+    use crate::scene::{Document, ImageData};
 
     fn draft(document: Document) -> Draft {
         Draft::new(document, 0, Profile::Headless, Mode::Annotate)
@@ -213,13 +221,45 @@ mod tests {
         e
     }
 
-    /// The pins in the draft, as (number, parent) in document order.
+    /// A 200 by 200 picture with its top left corner at (x, y).
+    fn picture(id: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new("image", 0.0, 0.0);
+        (e.id, e.x, e.y, e.w, e.h) = (id.into(), x, y, 200.0, 200.0);
+        e.image = Some(ImageData {
+            asset: format!("sha256-{}.png", "0".repeat(64)),
+            natural: [200.0, 200.0],
+            ..ImageData::default()
+        });
+        e
+    }
+
+    /// The pins in the draft, as (label, parent) in document order.
     fn pins_of(d: &Draft) -> Vec<(String, Option<String>)> {
         d.document
             .elements
             .iter()
             .filter(|e| e.pin)
             .map(|e| (e.label.clone().unwrap_or_default(), e.parent.clone()))
+            .collect()
+    }
+
+    /// The picture a pin sits on, if any: its series. None is the drawing series.
+    fn picture_series<'a>(d: &Draft, e: &'a Element) -> Option<&'a str> {
+        e.parent.as_deref().filter(|p| {
+            d.document
+                .elements
+                .iter()
+                .any(|h| h.id == *p && is_image(h))
+        })
+    }
+
+    /// The labels of the pins in `series` (None is the drawing series), in document order.
+    fn labels_in(d: &Draft, series: Option<&str>) -> Vec<String> {
+        d.document
+            .elements
+            .iter()
+            .filter(|e| e.pin && picture_series(d, e) == series)
+            .filter_map(|e| e.label.clone())
             .collect()
     }
 
@@ -238,13 +278,14 @@ mod tests {
         assert_eq!(report.len(), 3);
         assert_eq!(report[2]["number"], 3);
         assert!(report[0]["host"].is_null());
+        assert_eq!(report[0]["series"], "drawing");
         let colour = d.document.elements.iter().find(|e| e.pin).unwrap();
         assert_eq!(colour.style.stroke, PIN_COLOUR);
         assert_eq!(colour.style.text_color.as_deref(), Some("#ffffff"));
     }
 
     #[test]
-    fn a_pin_on_a_shape_belongs_to_it_and_numbers_per_host() {
+    fn pins_on_shapes_share_the_drawing_series_and_keep_their_hosts() {
         let mut d = draft(Document {
             elements: vec![rect("box", 400.0, 400.0), rect("other", 100.0, 400.0)],
             ..Document::default()
@@ -259,12 +300,46 @@ mod tests {
             [
                 ("1".into(), Some("box".into())),
                 ("2".into(), Some("box".into())),
-                ("1".into(), Some("other".into())),
+                ("3".into(), Some("other".into())),
             ]
         );
-        // A pin on a pin belongs to that pin's host.
+        // A pin on a pin belongs to that pin's host, and continues the drawing series.
         run(&mut d, "pins", json!({"pins": [{"at": [421, 421]}]}));
-        assert_eq!(pins_of(&d).last().unwrap().1.as_deref(), Some("box"));
+        assert_eq!(
+            pins_of(&d).last().unwrap(),
+            &("4".into(), Some("box".into()))
+        );
+    }
+
+    #[test]
+    fn pins_on_pictures_count_on_their_own_series() {
+        let mut d = draft(Document {
+            elements: vec![picture("img", 100.0, 100.0), rect("box", 400.0, 400.0)],
+            ..Document::default()
+        });
+        let value = run(
+            &mut d,
+            "pins",
+            json!({"pins": [
+                {"at": [600, 600]},
+                {"at": [150, 150]},
+                {"at": [480, 450]},
+                {"at": [160, 160]},
+            ]}),
+        );
+        assert_eq!(
+            pins_of(&d),
+            [
+                ("1".into(), None),
+                ("1".into(), Some("img".into())),
+                ("2".into(), Some("box".into())),
+                ("2".into(), Some("img".into())),
+            ]
+        );
+        assert_eq!(value["pins"][0]["series"], "drawing");
+        assert_eq!(value["pins"][1]["series"], "img");
+        assert_eq!(value["pins"][1]["host"], "img");
+        assert_eq!(value["pins"][2]["series"], "drawing");
     }
 
     #[test]
@@ -318,34 +393,42 @@ mod tests {
     }
 
     #[test]
-    fn renumber_renumbers_the_named_host_after_placing() {
+    fn renumber_takes_a_picture_or_the_drawing_and_accepts_any_element() {
         let mut document = Document {
-            elements: vec![rect("box", 400.0, 400.0)],
+            elements: vec![picture("img", 100.0, 100.0), rect("box", 400.0, 400.0)],
             ..Document::default()
         };
-        for label in ["5", "9"] {
-            let mut pin = make_pin([420.0, 420.0], 1, PIN_COLOUR);
+        for (label, at, parent) in [("5", [420.0, 420.0], "box"), ("9", [430.0, 430.0], "box")] {
+            let mut pin = make_pin(at, 1, PIN_COLOUR);
             pin.label = Some(label.into());
-            pin.parent = Some("box".into());
+            pin.parent = Some(parent.into());
             document.elements.push(pin);
         }
+        let mut pin = make_pin([150.0, 150.0], 4, PIN_COLOUR);
+        pin.parent = Some("img".into());
+        document.elements.push(pin);
         let mut d = draft(document);
+
+        // A non-picture element named in renumber means the drawing series: 5, 9 and the new pin.
         let value = run(
             &mut d,
             "pins",
             json!({"pins": [{"at": [470, 450], "on": "box"}], "renumber": ["box"]}),
         );
-        assert_eq!(
-            pins_of(&d)
-                .iter()
-                .map(|(n, _)| n.as_str())
-                .collect::<Vec<_>>(),
-            ["1", "2", "3"]
-        );
+        assert_eq!(labels_in(&d, None), ["1", "2", "3"]);
         assert_eq!(
             value["pins"][0]["number"], 3,
             "the report shows the final number"
         );
+
+        // A picture renumbers its own pins only.
+        run(
+            &mut d,
+            "pins",
+            json!({"pins": [{"at": [600, 600]}], "renumber": ["img"]}),
+        );
+        assert_eq!(labels_in(&d, Some("img")), ["1"]);
+        assert_eq!(labels_in(&d, None), ["1", "2", "3", "4"]);
     }
 
     #[test]

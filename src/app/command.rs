@@ -154,7 +154,7 @@ pub enum Command {
     SelectTool(Tool),
     /// Save the selection as a stamp, after asking for its name.
     SaveStamp,
-    /// Number the pins on the hosts of the selected pins, or on every host with no pin selected.
+    /// Number the pins in the series of the selected pins, or in every series when no pin is selected.
     RenumberPins,
     /// Insert a default-size element of this tool's shape kind at the pointer.
     Insert,
@@ -224,7 +224,8 @@ impl AppState {
             Command::Insert | Command::OpenText => !busy,
             Command::RenumberPins => {
                 !busy
-                    && !super::annotate::pin_hosts(&self.store.document, &self.selected).is_empty()
+                    && !super::annotate::series_to_renumber(&self.store.document, &self.selected)
+                        .is_empty()
             }
             Command::Undo => !busy && self.store.can_undo(),
             Command::Redo => !busy && self.store.can_redo(),

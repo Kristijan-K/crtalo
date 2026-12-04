@@ -5,7 +5,7 @@ use super::{AppState, Modal};
 use crate::geometry;
 use crate::scene::{Author, Bindings, Document, Element, ImageData, Trace};
 use rune::{ClipboardContent, ClipboardImage, TextEdit, Tx};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::OnceLock;
 
@@ -252,28 +252,44 @@ fn is_pin(pictures: &HashSet<&str>, e: &Element) -> bool {
     e.pin || number_in(pictures, e).is_some()
 }
 
-/// The number the next pin on `host` gets: one more than the highest existing pin. `None` is the
-/// blank canvas.
-pub fn next_pin(document: &Document, host: Option<&str>) -> u32 {
+/// The series a pin counts in: the picture it sits on, or `None` for the drawing series that every
+/// other pin shares.
+fn series_of<'a>(pictures: &HashSet<&str>, e: &'a Element) -> Option<&'a str> {
+    e.parent.as_deref().filter(|p| pictures.contains(p))
+}
+
+/// The series a pin attached to `host` counts in: the picture when the host is a picture, else the
+/// drawing series (`None`). `None` as the host is the blank canvas.
+pub fn series_for_host(document: &Document, host: Option<&str>) -> Option<String> {
+    let host = host?;
+    document
+        .elements
+        .iter()
+        .any(|e| e.id == host && is_image(e))
+        .then(|| host.to_owned())
+}
+
+/// The number the next pin in `series` gets: one more than the highest existing pin there.
+pub fn next_pin(document: &Document, series: Option<&str>) -> u32 {
     let pictures = picture_ids(document);
     document
         .elements
         .iter()
-        .filter(|e| e.parent.as_deref() == host)
+        .filter(|e| series_of(&pictures, e) == series)
         .filter_map(|e| number_in(&pictures, e))
         .max()
         .unwrap_or(0)
         + 1
 }
 
-/// Number the pins on `host` 1, 2, 3... in document order. `None` is the blank canvas.
-pub fn renumber_pins(document: &mut Document, host: Option<&str>) {
+/// Number the pins in `series` 1, 2, 3... in document order.
+pub fn renumber_pins(document: &mut Document, series: Option<&str>) {
     let pictures = picture_ids(document);
     let numbered: Vec<usize> = document
         .elements
         .iter()
         .enumerate()
-        .filter(|(_, e)| e.parent.as_deref() == host && number_in(&pictures, e).is_some())
+        .filter(|(_, e)| series_of(&pictures, e) == series && number_in(&pictures, e).is_some())
         .map(|(i, _)| i)
         .collect();
     for (n, i) in numbered.into_iter().enumerate() {
@@ -281,9 +297,46 @@ pub fn renumber_pins(document: &mut Document, host: Option<&str>) {
     }
 }
 
-/// The hosts whose pins a renumber command renumbers: those of the selected pins, or every host
-/// with a pin when no pin is selected. `None` is the blank canvas.
-pub fn pin_hosts(document: &Document, selected: &[String]) -> Vec<Option<String>> {
+/// Give the pins among `new_ids` (just pasted or duplicated) numbers that continue each series, in
+/// document order. Pins already in the drawing keep their numbers.
+pub fn continue_pins(document: &mut Document, new_ids: &[String]) {
+    let numbers: Vec<(usize, u32)> = {
+        let pictures = picture_ids(document);
+        let mut top: HashMap<Option<String>, u32> = HashMap::new();
+        for e in document
+            .elements
+            .iter()
+            .filter(|e| !new_ids.contains(&e.id))
+        {
+            if let Some(n) = number_in(&pictures, e) {
+                let best = top
+                    .entry(series_of(&pictures, e).map(str::to_owned))
+                    .or_insert(0);
+                *best = (*best).max(n);
+            }
+        }
+        document
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| new_ids.contains(&e.id) && is_pin(&pictures, e))
+            .map(|(i, e)| {
+                let next = top
+                    .entry(series_of(&pictures, e).map(str::to_owned))
+                    .or_insert(0);
+                *next += 1;
+                (i, *next)
+            })
+            .collect()
+    };
+    for (i, n) in numbers {
+        document.elements[i].label = Some(n.to_string());
+    }
+}
+
+/// The series a renumber command renumbers: those of the selected pins, or every series with a pin
+/// when no pin is selected. `None` is the drawing series.
+pub fn series_to_renumber(document: &Document, selected: &[String]) -> Vec<Option<String>> {
     let pictures = picture_ids(document);
     let pins: Vec<&Element> = document
         .elements
@@ -296,13 +349,14 @@ pub fn pin_hosts(document: &Document, selected: &[String]) -> Vec<Option<String>
         .filter(|e| selected.contains(&e.id))
         .collect();
     let source = if chosen.is_empty() { pins } else { chosen };
-    let mut hosts: Vec<Option<String>> = Vec::new();
+    let mut series: Vec<Option<String>> = Vec::new();
     for e in source {
-        if !hosts.contains(&e.parent) {
-            hosts.push(e.parent.clone());
+        let s = series_of(&pictures, e).map(str::to_owned);
+        if !series.contains(&s) {
+            series.push(s);
         }
     }
-    hosts
+    series
 }
 
 /// The element a pin dropped at `point` belongs to: the topmost visible element under it that can
@@ -586,11 +640,12 @@ impl AppState {
         }
     }
 
-    /// Renumber the pins on the hosts the selection points at, as one undo step.
+    /// Renumber the pins in the series the selection points at (every series when no pin is
+    /// selected), as one undo step.
     pub fn renumber_pins_selected(&mut self) {
         let mut next = self.store.document.clone();
-        for host in pin_hosts(&self.store.document, &self.selected) {
-            renumber_pins(&mut next, host.as_deref());
+        for series in series_to_renumber(&self.store.document, &self.selected) {
+            renumber_pins(&mut next, series.as_deref());
         }
         if next != self.store.document {
             self.commit(next);
@@ -641,9 +696,10 @@ impl AppState {
         true
     }
 
-    /// A numbered pin at a point, on `host` (`None` is the blank canvas), as one undo step.
+    /// A pin at a point, on `host` (`None` is the blank canvas), numbered in its series, as one undo step.
     pub(super) fn add_pin(&mut self, host: Option<&str>, at: [f32; 2]) {
-        let number = next_pin(&self.store.document, host);
+        let series = series_for_host(&self.store.document, host);
+        let number = next_pin(&self.store.document, series.as_deref());
         let mut e = make_pin(at, number, &self.defaults.stroke);
         e.parent = host.map(str::to_owned);
         let mut next = self.store.document.clone();
@@ -1184,11 +1240,13 @@ mod tests {
         rt.frame(0.02);
     }
 
-    /// The labels of the pins on `host`, in document order.
-    fn pin_labels(doc: &Document, host: Option<&str>) -> Vec<String> {
+    /// The labels of the pins in `series` (a picture id, or None for the drawing series), in
+    /// document order.
+    fn pin_labels(doc: &Document, series: Option<&str>) -> Vec<String> {
+        let pictures = picture_ids(doc);
         doc.elements
             .iter()
-            .filter(|e| e.pin && e.parent.as_deref() == host)
+            .filter(|e| e.pin && series_of(&pictures, e) == series)
             .filter_map(|e| e.label.clone())
             .collect()
     }
@@ -1221,7 +1279,7 @@ mod tests {
     }
 
     #[test]
-    fn pins_on_shapes_and_cards_belong_to_them_and_count_per_host() {
+    fn pins_on_shapes_and_cards_belong_to_them_and_share_the_drawing_series() {
         let mut s = state();
         let mut doc = s.store.document.clone();
         doc.elements
@@ -1244,12 +1302,55 @@ mod tests {
             s.finish_pin(at, at);
         }
         let doc = &s.store.document;
-        assert_eq!(pin_labels(doc, Some("box")), ["1", "2"]);
-        assert_eq!(pin_labels(doc, Some("code")), ["1"]);
-        assert_eq!(pin_labels(doc, Some("table")), ["1"]);
-        assert_eq!(pin_labels(doc, Some("lane")), ["1"]);
-        assert_eq!(pin_labels(doc, None), ["1"]);
-        assert_eq!(next_pin(doc, Some("box")), 3);
+        let placed: Vec<(String, Option<String>)> = doc
+            .elements
+            .iter()
+            .filter(|e| e.pin)
+            .map(|e| (e.label.clone().unwrap_or_default(), e.parent.clone()))
+            .collect();
+        assert_eq!(
+            placed,
+            [
+                ("1".into(), Some("box".into())),
+                ("2".into(), Some("code".into())),
+                ("3".into(), Some("box".into())),
+                ("4".into(), Some("table".into())),
+                ("5".into(), Some("lane".into())),
+                ("6".into(), None),
+            ]
+        );
+        assert_eq!(pin_labels(doc, None), ["1", "2", "3", "4", "5", "6"]);
+        assert_eq!(next_pin(doc, None), 7);
+    }
+
+    #[test]
+    fn pins_on_two_pictures_count_separately_from_the_drawing() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements
+            .push(picture("img1", 100.0, 100.0, 200.0, 200.0));
+        doc.elements
+            .push(picture("img2", 500.0, 100.0, 200.0, 200.0));
+        doc.elements
+            .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
+        s.store.document = doc;
+        for at in [
+            [150.0, 150.0],
+            [550.0, 150.0],
+            [480.0, 450.0],
+            [160.0, 160.0],
+            [50.0, 700.0],
+        ] {
+            s.finish_pin(at, at);
+        }
+        let doc = &s.store.document;
+        assert_eq!(pin_labels(doc, Some("img1")), ["1", "2"]);
+        assert_eq!(pin_labels(doc, Some("img2")), ["1"]);
+        assert_eq!(
+            pin_labels(doc, None),
+            ["1", "2"],
+            "the box and the canvas share one series"
+        );
     }
 
     #[test]
@@ -1372,46 +1473,48 @@ mod tests {
         stray.parent = Some("box".into());
         doc.elements.push(stray);
         assert_eq!(next_pin(&doc, Some("img")), 3, "the legacy step is a pin");
-        assert_eq!(
-            next_pin(&doc, Some("box")),
-            1,
-            "an unflagged ellipse is not"
-        );
+        assert_eq!(next_pin(&doc, None), 1, "an unflagged ellipse is not");
         assert_eq!(pin_number(&doc, &doc.elements[1]), Some(2));
         assert_eq!(pin_number(&doc, &doc.elements[2]), None);
     }
 
     #[test]
-    fn renumber_pins_acts_on_the_hosts_of_selected_pins_or_on_all_of_them() {
+    fn renumber_pins_acts_on_the_series_of_selected_pins_or_on_all_of_them() {
         let mut doc = Document::default();
         doc.elements
+            .push(picture("img", 100.0, 100.0, 200.0, 200.0));
+        doc.elements
             .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
-        for (label, parent) in [("5", Some("box")), ("9", Some("box")), ("7", None)] {
+        for (id, label, parent) in [
+            ("a", "5", Some("box")),
+            ("b", "9", Some("box")),
+            ("c", "7", None),
+            ("d", "4", Some("img")),
+            ("e", "8", Some("img")),
+        ] {
             let mut pin = make_pin([420.0, 420.0], 1, "#e03131");
             pin.label = Some(label.into());
             pin.parent = parent.map(str::to_owned);
-            pin.id = format!("pin{label}");
+            pin.id = id.into();
             doc.elements.push(pin);
         }
         let mut s = state();
         s.store.document = doc;
-        s.selected = vec!["pin7".into()];
+        // The selected pin is in the drawing series: the drawing series is renumbered, in order.
+        s.selected = vec!["c".into()];
         s.renumber_pins_selected();
+        assert_eq!(pin_labels(&s.store.document, None), ["1", "2", "3"]);
         assert_eq!(
-            pin_labels(&s.store.document, Some("box")),
-            ["5", "9"],
-            "only the canvas host"
+            pin_labels(&s.store.document, Some("img")),
+            ["4", "8"],
+            "the picture's series is left alone"
         );
-        assert_eq!(pin_labels(&s.store.document, None), ["1"]);
         assert_eq!(s.store.revision, 1, "one undo step");
 
+        // Nothing selected: every series is renumbered.
         s.selected.clear();
         s.renumber_pins_selected();
-        assert_eq!(
-            pin_labels(&s.store.document, Some("box")),
-            ["1", "2"],
-            "every host"
-        );
+        assert_eq!(pin_labels(&s.store.document, Some("img")), ["1", "2"]);
         assert_eq!(s.store.revision, 2);
     }
 
@@ -1433,7 +1536,7 @@ mod tests {
     }
 
     #[test]
-    fn duplicating_a_host_with_its_pins_keeps_them_on_the_copy() {
+    fn duplicating_a_host_with_its_pins_continues_the_series_on_the_copy() {
         let mut s = state();
         let mut doc = s.store.document.clone();
         doc.elements
@@ -1456,12 +1559,18 @@ mod tests {
             .iter()
             .find(|e| e.kind == "rect" && !originals.contains(&e.id))
             .unwrap();
-        assert_eq!(pin_labels(doc, Some(copy.id.as_str())), ["1", "2"]);
+        let on_copy: Vec<String> = doc
+            .elements
+            .iter()
+            .filter(|e| e.pin && e.parent.as_deref() == Some(copy.id.as_str()))
+            .filter_map(|e| e.label.clone())
+            .collect();
         assert_eq!(
-            pin_labels(doc, Some("box")),
-            ["1", "2"],
-            "the original keeps its pins"
+            on_copy,
+            ["3", "4"],
+            "the copy's pins continue the drawing series"
         );
+        assert_eq!(pin_labels(doc, None), ["1", "2", "3", "4"]);
     }
 
     #[test]

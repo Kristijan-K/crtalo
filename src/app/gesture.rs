@@ -514,6 +514,7 @@ impl AppState {
                 let duplicates = Self::remap_elements(&originals, [0.0, 0.0]);
                 let new_ids: Vec<String> = duplicates.iter().map(|e| e.id.clone()).collect();
                 self.store.document.elements.extend(duplicates);
+                annotate::continue_pins(&mut self.store.document, &new_ids);
                 self.selected = new_ids.clone();
                 self.gesture = Some(Gesture::Move {
                     before,
