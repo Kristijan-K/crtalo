@@ -278,12 +278,47 @@ impl AppState {
             self.error = Some("Imported content is invalid".into());
             return Vec::new();
         }
-        self.commit(next);
-        self.selected = ids.clone();
+        if !self.commit(next) {
+            return Vec::new();
+        }
+        self.select_added(&ids, warnings);
+        ids
+    }
+
+    /// Select what a step added and show its warnings.
+    fn select_added(&mut self, ids: &[String], warnings: Vec<String>) {
+        self.selected = ids.to_vec();
         self.tool = Tool::Select;
         if !warnings.is_empty() {
             self.status = warnings.join(" ");
         }
+    }
+
+    /// Swap the paste's own step for `elements` as one step. The replacement is built and
+    /// validated on top of the document before the paste, so a reading that does not fit leaves
+    /// the paste in place and only shows the error. Returns the ids of the replacement, or nothing
+    /// when it was not applied.
+    fn replace_paste_step(&mut self, elements: Vec<Element>, warnings: Vec<String>) -> Vec<String> {
+        let Some(mut next) = self.store.undo_target().cloned() else {
+            return Vec::new();
+        };
+        // Undo keeps the current view, so the replacement does too.
+        next.viewport = self.store.document.viewport.clone();
+        let ids: Vec<String> = elements.iter().map(|e| e.id.clone()).collect();
+        next.elements.extend(elements);
+        if next.validate().is_err() {
+            self.error = Some("Imported content is invalid".into());
+            return Vec::new();
+        }
+        let selected = std::mem::take(&mut self.selected);
+        self.store.undo();
+        if !self.commit(next) {
+            // The replacement was refused: put the paste's own step back as it was.
+            self.store.redo();
+            self.selected = selected;
+            return Vec::new();
+        }
+        self.select_added(&ids, warnings);
         ids
     }
 
@@ -311,10 +346,24 @@ impl AppState {
                 return;
             }
         };
-        self.store.undo();
-        self.selected.clear();
-        let ids = self.add_imported(imported);
+        self.finish_replacement(choice, format, imported.elements, imported.warnings);
+    }
+
+    /// Put a reading in place of the paste's own step. When the document refuses it, the paste
+    /// stays and its chooser is kept, pointing at the restored document.
+    fn finish_replacement(
+        &mut self,
+        choice: PasteChoice,
+        format: Format,
+        elements: Vec<Element>,
+        warnings: Vec<String>,
+    ) {
+        let ids = self.replace_paste_step(elements, warnings);
         if ids.is_empty() {
+            self.paste_choice = Some(PasteChoice {
+                revision: self.store.revision,
+                ..choice
+            });
             return;
         }
         self.paste_choice = Some(PasteChoice {
@@ -338,18 +387,7 @@ impl AppState {
                 return;
             }
         };
-        self.store.undo();
-        self.selected.clear();
-        let ids = self.add_elements(vec![element], Vec::new());
-        if ids.is_empty() {
-            return;
-        }
-        self.paste_choice = Some(PasteChoice {
-            revision: self.store.revision,
-            chosen: Format::Picture,
-            ids,
-            ..choice
-        });
+        self.finish_replacement(choice, Format::Picture, vec![element], Vec::new());
     }
 
     /// An image element for a picture drawn from `text`, centred on `at`.

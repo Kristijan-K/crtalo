@@ -1967,6 +1967,60 @@ fn the_paste_chooser_rereads_the_paste_in_one_undo_step_and_dismisses_on_escape(
 }
 
 #[test]
+fn a_reading_that_does_not_fit_leaves_the_paste_in_place() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 400.0);
+    rt.frame(0.0);
+    // Fill the drawing to one element short of the limit, so a one-element paste still fits.
+    rt.state.insert("rect");
+    let template = rt.state.store.document.elements[0].clone();
+    while rt.state.store.document.elements.len() < 9_999 {
+        let mut e = template.clone();
+        e.id = format!("filler-{}", rt.state.store.document.elements.len());
+        rt.state.store.document.elements.push(e);
+    }
+    rt.paste("Shopping list for the week");
+    rt.frame(0.02);
+    let choice = rt
+        .state
+        .paste_choice
+        .clone()
+        .expect("the chooser opens after a paste");
+    assert_eq!(rt.state.store.document.elements.len(), 10_000);
+
+    // The chooser's source is swapped for a diagram that needs more room than is left.
+    rt.state.paste_choice.as_mut().unwrap().text = "flowchart LR\n  A[Start] --> B[End]".into();
+    rt.state.choose_paste(crate::import::Format::Mermaid);
+    rt.frame(0.04);
+
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        10_000,
+        "a refused reading removes nothing"
+    );
+    assert!(
+        choice
+            .ids
+            .iter()
+            .all(|id| rt.state.store.document.elements.iter().any(|e| &e.id == id)),
+        "the pasted element is still there"
+    );
+    assert_eq!(
+        rt.state.error.as_deref(),
+        Some("Imported content is invalid"),
+        "the refusal is shown"
+    );
+    let kept = rt
+        .state
+        .paste_choice
+        .as_ref()
+        .expect("the chooser stays open on the paste");
+    assert_eq!(kept.chosen, choice.chosen);
+    assert_eq!(kept.ids, choice.ids);
+    assert!(rt.state.live_paste_choice().is_some());
+}
+
+#[test]
 fn an_edit_after_a_paste_closes_the_chooser() {
     let mut rt = rt_for(state());
     rt.paste("flowchart LR\n  A[Start] --> B[End]");
