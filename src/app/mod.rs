@@ -176,7 +176,7 @@ pub struct AppState {
     pub assets: Assets,
     /// The theme last drawn, for work that happens outside the view.
     pub dark: Cell<bool>,
-    replay: Option<(Document, Option<f32>, bool)>,
+    replay: Option<(Document, bool, crate::replay::ReplayPlan)>,
     pub client: Option<Client>,
     pub active_session: Option<String>,
     pub preview: Option<Document>,
@@ -211,7 +211,7 @@ impl AppState {
         let until = Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
             .ok()
             .and_then(|h| h.until);
-        let replay = if std::env::args().any(|a| a == "--replay") || until.is_some() {
+        let replay_settings = if std::env::args().any(|a| a == "--replay") || until.is_some() {
             // "natural" keeps the hand's own unhurried pace; anything else is the wanted length.
             let target = match arg_value("--replay-duration").as_deref() {
                 Some("natural") => None,
@@ -238,6 +238,15 @@ impl AppState {
                 std::process::exit(2);
             });
         let mine_hand = headless.hand.or_else(hand::saved);
+        let replay = replay_settings.map(|(document, target, tip)| {
+            let prepared = crate::replay::ReplayPlan::only(
+                &document,
+                target,
+                mine_hand.as_ref(),
+                headless.only.as_ref(),
+            );
+            (document, tip, prepared)
+        });
         let mut assets = match (&headless.assets, &file) {
             (Some(folder), _) => Assets::at(folder.clone()),
             (None, Some(path)) => Assets::for_document(path),
@@ -434,9 +443,9 @@ impl AppState {
 
 pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let expired = s.prune_paste_choice();
-    if let Some((document, target, tip)) = &s.replay {
+    if let Some((document, tip, plan)) = &s.replay {
         let seconds = s.headless.until.unwrap_or(clock as f32);
-        s.store.document = crate::replay::moment(document, seconds, *target, *tip);
+        s.store.document = plan.moment(document, seconds, *tip);
         return true;
     }
     let now = Instant::now();

@@ -38,7 +38,85 @@ const MAX_JOBS: usize = 4;
 struct Plan {
     #[serde(default)]
     title: Option<String>,
+    #[serde(deserialize_with = "plan_elements")]
     elements: Vec<Element>,
+}
+
+/// Plan defaults are not document defaults: an omitted fill is not a request for the editor's
+/// lavender surface. Preserve the document deserializer so already-saved drawings stay unchanged.
+fn plan_elements<'de, D>(deserializer: D) -> Result<Vec<Element>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error;
+    let mut values = Vec::<Value>::deserialize(deserializer)?;
+    let closed_specified: Vec<bool> = values
+        .iter()
+        .map(|value| value.get("closed").is_some())
+        .collect();
+    for value in &mut values {
+        if let Some(fields) = value.as_object_mut() {
+            let style = fields.entry("style").or_insert_with(|| json!({}));
+            if let Some(style) = style.as_object_mut() {
+                style.entry("fill").or_insert_with(|| json!("transparent"));
+            }
+        }
+    }
+    let mut elements: Vec<Element> =
+        serde_json::from_value(Value::Array(values)).map_err(D::Error::custom)?;
+    let diagram = elements.iter().any(|e| {
+        e.kind.starts_with("ui_")
+            || matches!(e.kind.as_str(), "arrow" | "line" | "frame" | "sticky")
+            || (matches!(e.kind.as_str(), "rect" | "ellipse" | "diamond")
+                && e.label.as_deref().is_some_and(|s| !s.trim().is_empty()))
+    });
+    let drawing = !diagram
+        && elements
+            .iter()
+            .any(|e| e.kind == "freehand" || construction(e));
+    if drawing {
+        use crate::scene::{Brush, FillStyle, Hand, Stage};
+        for (e, specified) in elements.iter_mut().zip(closed_specified) {
+            if !matches!(e.kind.as_str(), "freehand" | "rect" | "ellipse" | "diamond") {
+                continue;
+            }
+            let sketch = construction(e);
+            e.hand.get_or_insert(Hand::Sketch);
+            e.brush
+                .get_or_insert(if sketch { Brush::Pencil } else { Brush::Ink });
+            if sketch {
+                e.stage.get_or_insert(Stage::Construct);
+            }
+            if e.style.fill != "transparent" && e.style.fill_style == FillStyle::Solid {
+                e.style.fill_style = FillStyle::Marker;
+            }
+            // A fill on a freehand plan implies a region. The old schema did not expose
+            // `closed`; respect it when explicitly provided, otherwise close the region.
+            if e.kind == "freehand" && e.style.fill != "transparent" && !specified {
+                e.closed = e.points.len() >= 3 || e.d.is_some();
+            }
+        }
+    }
+    for e in &mut elements {
+        canvas_api::legacy::measure(e);
+    }
+    Ok(elements)
+}
+
+/// Thin, light neutral outlines are construction pencil, not a coloured shape.
+fn construction(e: &Element) -> bool {
+    if e.style.stroke_width > 2.5 || e.style.fill != "transparent" {
+        return false;
+    }
+    let hex = e.style.stroke.strip_prefix('#').unwrap_or("");
+    if hex.len() != 6 || !hex.is_ascii() {
+        return false;
+    }
+    let bytes = (0..3).map(|i| u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16));
+    let rgb: Vec<u8> = bytes.filter_map(Result::ok).collect();
+    rgb.len() == 3
+        && *rgb.iter().min().unwrap_or(&0) >= 120
+        && rgb.iter().max().unwrap_or(&0) - rgb.iter().min().unwrap_or(&0) <= 48
 }
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -228,13 +306,12 @@ fn document(plan: &Plan) -> Result<Document, String> {
         .clone()
         .unwrap_or_else(|| "OpenDraw drawing".into());
     doc.elements = plan.elements.clone();
-    if doc
-        .elements
-        .iter()
-        .any(|e| matches!(e.kind.as_str(), "freehand" | "line" | "arrow") && e.points.len() < 2)
-    {
+    if doc.elements.iter().any(|e| {
+        matches!(e.kind.as_str(), "line" | "arrow") && e.points.len() < 2
+            || e.kind == "freehand" && e.points.len() < 2 && e.d.is_none()
+    }) {
         return Err(
-            "Every freehand, line and arrow element needs at least two local [x,y] points".into(),
+            "Freehand needs an SVG d path or at least two local points; lines and arrows need at least two points".into(),
         );
     }
     if doc.elements.iter().map(|e| e.points.len()).sum::<usize>() > 50_000 {
@@ -695,6 +772,72 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_hand_plans_do_not_invent_fills_and_use_ink() {
+        let plan: super::Plan = serde_json::from_value(serde_json::json!({"elements":[
+            {"id":"sketch","kind":"ellipse","x":0,"y":0,"w":100,"h":60,"style":{"stroke":"#a0aec0","stroke_width":2}},
+            {"id":"contour","kind":"freehand","x":0,"y":0,"w":80,"h":50,"points":[[0,0],[40,50],[80,0]]},
+            {"id":"colour","kind":"ellipse","x":5,"y":5,"w":90,"h":50,"style":{"fill":"#e9772c"}}
+        ]})).unwrap();
+        let doc = super::document(&plan).unwrap();
+        use crate::scene::{Brush, FillStyle, Hand};
+        assert_eq!(doc.elements[0].style.fill, "transparent");
+        assert_eq!(doc.elements[0].brush, Some(Brush::Pencil));
+        assert_eq!(doc.elements[1].hand, Some(Hand::Sketch));
+        assert_eq!(doc.elements[1].style.fill, "transparent");
+        assert_eq!(doc.elements[2].style.fill_style, FillStyle::Marker);
+    }
+
+    #[test]
+    fn legacy_diagrams_remain_clean_and_explicit_fills_survive() {
+        let plan: super::Plan = serde_json::from_value(serde_json::json!({"elements":[
+            {"id":"box","kind":"rect","x":0,"y":0,"w":100,"h":60,"label":"Start","style":{"fill":"#abcdef"}},
+            {"id":"a","kind":"arrow","x":0,"y":0,"w":80,"h":50,"points":[[0,0],[80,50]]},
+            {"id":"mark","kind":"freehand","x":0,"y":0,"w":80,"h":50,"points":[[0,0],[40,50],[80,0]]}
+        ]})).unwrap();
+        let doc = super::document(&plan).unwrap();
+        assert_eq!(doc.elements[0].hand, None);
+        assert_eq!(doc.elements[0].style.fill, "#abcdef");
+        assert_eq!(
+            doc.elements[0].style.fill_style,
+            crate::scene::FillStyle::Solid
+        );
+        assert_eq!(doc.elements[2].style.fill, "transparent");
+    }
+
+    #[test]
+    fn legacy_filled_freehand_is_a_closed_measured_region_unless_opted_out() {
+        let plan: super::Plan = serde_json::from_value(serde_json::json!({"elements":[
+            {"id":"region","kind":"freehand","x":10,"y":20,"w":500,"h":500,"points":[[5,10],[80,10],[20,70]],"style":{"fill":"#e9772c"}},
+            {"id":"open","kind":"freehand","x":0,"y":0,"w":80,"h":50,"closed":false,"points":[[0,0],[40,50],[80,0]],"style":{"fill":"#e9772c"}}
+        ]})).unwrap();
+        let doc = super::document(&plan).unwrap();
+        assert!(doc.elements[0].closed);
+        assert!(!doc.elements[1].closed);
+        assert_eq!(
+            [
+                doc.elements[0].x,
+                doc.elements[0].y,
+                doc.elements[0].w,
+                doc.elements[0].h
+            ],
+            [15.0, 30.0, 75.0, 60.0]
+        );
+    }
+
+    #[test]
+    fn legacy_freehand_can_use_an_svg_path_instead_of_points() {
+        let plan: super::Plan = serde_json::from_value(serde_json::json!({"elements":[
+            {"id":"curve","kind":"freehand","x":10,"y":20,"w":200,"h":100,"d":"M0 0 C40 80 120 -20 180 50","style":{"stroke":"#123456"}}
+        ]})).unwrap();
+        let doc = super::document(&plan).unwrap();
+        assert!(doc.elements[0].d.is_some());
+        assert!(doc.elements[0].points.is_empty());
+        assert!(
+            crate::geometry::paths(&crate::geometry::Index::new(&doc), &doc.elements[0])[0].len()
+                > 5
+        );
+    }
     #[test]
     fn the_start_time_is_field_twenty_two_even_when_the_name_has_brackets() {
         let plain = "42 (opendraw) S 1 42 42 0 -1 4194304 1 2 3 4 5 6 7 8 9 10 11 12 778899 5";

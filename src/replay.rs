@@ -2,7 +2,7 @@
 //! a cursor that lifts. Built on `ink::timeline`; the last frame is always the original document.
 use crate::geometry::{self, Index, Point};
 use crate::ink::{self, Current, HandProfile, Pose, StrokeInput, Timed, timeline};
-use crate::scene::{Brush, Document, Element, FillStyle, Hand, Stage};
+use crate::scene::{Brush, Document, Element, FillStyle, Hand, SourceData, Stage};
 
 /// One planned stroke: where it came from, and how to draw it unfinished.
 struct Part {
@@ -11,6 +11,8 @@ struct Part {
     brush: Brush,
     colour: String,
     width: f32,
+    opacity: f32,
+    is_fill: bool,
 }
 
 /// The strokes a hand would make for an element that is not itself drawn with ink: its outline,
@@ -91,129 +93,263 @@ fn colour_index(colours: &mut Vec<String>, colour: &str) -> usize {
     }
 }
 
-/// Every element's strokes, in drawing order, ready for `ink::timeline`.
-fn plan(document: &Document, mine: Option<&HandProfile>) -> Vec<Part> {
+/// Convert a locally generated ink stroke to the exact world-space path the renderer uses.
+fn world(e: &Element, mut stroke: ink::InkStroke) -> ink::InkStroke {
+    for sample in &mut stroke.samples {
+        let p = geometry::rotate(
+            [e.x + sample.x, e.y + sample.y],
+            geometry::centre(e),
+            e.rotation,
+        );
+        (sample.x, sample.y) = (p[0], p[1]);
+    }
+    stroke
+}
+
+/// Separate SVG subpaths at the ink engine's zero-width pen-up samples. This retains the exact
+/// curve fitting and seed of the still renderer, but lets the timeline lift between letters.
+fn split(stroke: ink::InkStroke) -> Vec<ink::InkStroke> {
+    let mut out = Vec::new();
+    let mut samples = Vec::new();
+    for sample in stroke.samples {
+        if sample.width <= 0.0 {
+            if !samples.is_empty() {
+                out.push(timed_samples(std::mem::take(&mut samples)));
+            }
+        } else {
+            samples.push(sample);
+        }
+    }
+    if !samples.is_empty() {
+        out.push(timed_samples(samples));
+    }
+    out
+}
+
+fn timed_samples(mut samples: Vec<ink::Sample>) -> ink::InkStroke {
+    let start = samples.first().map_or(0.0, |s| s.t);
+    for s in &mut samples {
+        s.t -= start;
+    }
+    ink::InkStroke {
+        duration: samples.last().map_or(0.0, |s| s.t),
+        samples,
+        corners: Vec::new(),
+    }
+}
+
+/// Local region used by both hand-shape stills and replay colouring.
+fn regions(e: &Element) -> Vec<Vec<Point>> {
+    if e.kind == "freehand" {
+        if !e.closed {
+            return Vec::new();
+        }
+        return ink::fill::region(&e.points, e.d.as_deref());
+    }
+    if !matches!(e.kind.as_str(), "rect" | "ellipse" | "diamond") {
+        return Vec::new();
+    }
+    let mut local = e.clone();
+    local.x = 0.0;
+    local.y = 0.0;
+    local.rotation = 0.0;
+    let points = geometry::outline(&local, 0.06);
+    if points.len() < 3 {
+        Vec::new()
+    } else {
+        vec![points]
+    }
+}
+
+/// Every element's strokes, in document order, ready for `ink::timeline`.
+fn plan(
+    document: &Document,
+    mine: Option<&HandProfile>,
+    only: Option<&std::collections::HashSet<String>>,
+) -> Vec<Part> {
     let index = Index::new(document);
     let mut parts = Vec::new();
-    for (i, e) in document.elements.iter().enumerate() {
-        if e.hidden {
+    let mut order: Vec<usize> = (0..document.elements.len()).collect();
+    // Staged tools may store fills behind contours for painting. Replay the stages in the
+    // order they were drawn, independently of that visual stacking order.
+    if document
+        .elements
+        .iter()
+        .any(|e| e.stage == Some(Stage::Contour))
+        && document
+            .elements
+            .iter()
+            .any(|e| e.stage == Some(Stage::Colour))
+    {
+        order.sort_by_key(
+            |&i| match document.elements[i].stage.unwrap_or(Stage::Construct) {
+                Stage::Construct => 0,
+                Stage::Contour => 1,
+                Stage::Detail => 2,
+                Stage::Colour => 3,
+                Stage::Shade => 4,
+                Stage::Finish => 5,
+            },
+        );
+    }
+    for i in order {
+        let e = &document.elements[i];
+        if e.hidden || only.is_some_and(|ids| !ids.contains(&e.id)) {
             continue;
         }
-        let width = if e.style.stroke_width > 0.0 {
-            e.style.stroke_width
-        } else {
-            1.5
+        let width = e.style.stroke_width.max(0.05);
+        let brush = e.brush.unwrap_or(Brush::Ink);
+        let hand = match e.hand.unwrap_or(Hand::Clean) {
+            Hand::Mine => mine.copied().unwrap_or_else(|| ink::profile(Hand::Mine)),
+            other => ink::profile(other),
         };
-        let colour = if e.style.stroke != "transparent" {
-            e.style.stroke.clone()
-        } else {
-            e.style.fill.clone()
-        };
-        if geometry::is_path(e) {
-            let brush = e.brush.unwrap_or(Brush::Ink);
-            let hand_drawn = wants_ink(e);
-            let hand = match e.hand.unwrap_or(Hand::Clean) {
-                Hand::Mine => mine.copied().unwrap_or_else(|| ink::profile(Hand::Mine)),
-                other => ink::profile(other),
-            };
-            let natural = !e.time_ms.is_empty();
-            let strokes = geometry::paths(&index, e);
-            if e.kind == "freehand" {
-                let several = strokes.len() > 1;
-                for stroke in &strokes {
-                    let drawn = if hand_drawn {
-                        let input = StrokeInput {
-                            points: stroke,
-                            d: None,
-                            closed: e.closed && !several,
-                            brush,
-                            hand: &hand,
-                            size: width,
-                            pressure: if several { &[] } else { &e.pressure },
-                            time_ms: if several { &[] } else { &e.time_ms },
-                            seed: &e.id,
-                            natural: natural && !several,
-                        };
-                        ink::ink(&input)
-                    } else {
-                        exact_stroke(stroke, width, hand.speed)
-                    };
+        let mut add =
+            |stroke: ink::InkStroke, brush: Brush, colour: &str, width: f32, is_fill: bool| {
+                if !stroke.samples.is_empty() {
                     parts.push(Part {
                         source: i,
-                        stroke: drawn,
+                        stroke,
                         brush,
-                        colour: colour.clone(),
+                        colour: colour.to_owned(),
                         width,
+                        opacity: e.style.opacity,
+                        is_fill,
                     });
                 }
-                continue;
-            }
-            // A line or arrow: the shaft, then its head or heads.
-            let Some(path) = strokes.into_iter().next() else {
-                continue;
             };
-            let total = geometry::path_length(&path);
-            let drawn = if hand_drawn {
-                let input = StrokeInput {
-                    points: &path,
-                    d: None,
-                    closed: false,
+        let visible_outline = e.style.stroke != "transparent" && e.style.stroke_width > 0.0;
+        if e.kind == "freehand" && visible_outline {
+            if wants_ink(e) {
+                let drawn = ink::ink(&StrokeInput {
+                    points: &e.points,
+                    d: e.d.as_deref(),
+                    closed: e.closed,
                     brush,
                     hand: &hand,
                     size: width,
-                    pressure: &[],
-                    time_ms: &[],
+                    pressure: &e.pressure,
+                    time_ms: &e.time_ms,
                     seed: &e.id,
-                    natural: false,
-                };
-                ink::ink(&input)
-            } else {
-                exact_stroke(&path, width, hand.speed)
-            };
-            parts.push(Part {
-                source: i,
-                stroke: drawn,
-                brush,
-                colour: colour.clone(),
-                width,
-            });
-            let mut back = path.clone();
-            back.reverse();
-            for (kind, line) in geometry::heads(e).into_iter().zip([&back, &path]) {
-                let head = geometry::head(kind, line, width);
-                if total <= 0.0 {
-                    continue;
+                    natural: !e.time_ms.is_empty(),
+                });
+                for stroke in split(world(e, drawn)) {
+                    add(stroke, brush, &e.style.stroke, width, false);
                 }
-                for stroke in head.strokes.iter().chain(&head.fills) {
-                    if stroke.len() < 2 {
-                        continue;
-                    }
-                    parts.push(Part {
-                        source: i,
-                        stroke: quick(stroke),
+            } else {
+                for stroke in geometry::paths(&index, e) {
+                    add(
+                        exact_stroke(&stroke, width, hand.speed),
                         brush,
-                        colour: colour.clone(),
+                        &e.style.stroke,
                         width,
-                    });
+                        false,
+                    );
                 }
             }
-            continue;
+        } else if geometry::is_connector(e) && visible_outline {
+            let path = geometry::paths(&index, e)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            if path.len() >= 2 {
+                add(
+                    exact_stroke(&path, width, hand.speed),
+                    brush,
+                    &e.style.stroke,
+                    width,
+                    false,
+                );
+                let mut back = path.clone();
+                back.reverse();
+                for (kind, line) in geometry::heads(e).into_iter().zip([&back, &path]) {
+                    let head = geometry::head(kind, line, width);
+                    for stroke in head.strokes.iter().chain(&head.fills) {
+                        if stroke.len() >= 2 {
+                            add(quick(stroke), brush, &e.style.stroke, width, false);
+                        }
+                    }
+                }
+            }
+        } else if !geometry::is_path(e) && visible_outline {
+            let shape = match e.kind.as_str() {
+                "ellipse" => Some(ink::outline::Shape::Ellipse),
+                "diamond" => Some(ink::outline::Shape::Diamond),
+                "rect" => Some(ink::outline::Shape::Rect),
+                _ => None,
+            };
+            if let Some(shape) = shape.filter(|_| e.hand.is_some_and(|h| h != Hand::Clean)) {
+                for (side, points) in ink::outline::outline(shape, e.w, e.h, e.style.corner_radius)
+                    .iter()
+                    .enumerate()
+                {
+                    let stroke = ink::ink(&StrokeInput {
+                        points,
+                        d: None,
+                        closed: shape == ink::outline::Shape::Ellipse,
+                        brush,
+                        hand: &hand,
+                        size: width,
+                        pressure: &[],
+                        time_ms: &[],
+                        seed: &format!("{}-side-{side}", e.id),
+                        natural: false,
+                    });
+                    add(world(e, stroke), brush, &e.style.stroke, width, false);
+                }
+            } else {
+                let points = outline_points(e);
+                add(
+                    exact_stroke(&points, width, hand.speed),
+                    brush,
+                    &e.style.stroke,
+                    width,
+                    false,
+                );
+            }
         }
-        let points = outline_points(e);
-        parts.push(Part {
-            source: i,
-            stroke: quick(&points),
-            brush: Brush::Ink,
-            colour,
-            width,
-        });
+        // A fill is laid down after this element's contour, in the order of the plan. Solid
+        // fills use a marker gesture for replay but retain their original editable final form.
+        if e.style.fill != "transparent" && e.style.fill_style != FillStyle::None {
+            let loops = regions(e);
+            if let Some(region) = loops.first() {
+                let marker = e.style.fill_style != FillStyle::Hatch;
+                let size = if marker {
+                    ink::fill::marker_size(region).max(width)
+                } else {
+                    width.max(2.0)
+                };
+                let mut options = if marker {
+                    ink::Hatch::marker(size)
+                } else {
+                    ink::Hatch::pen(size)
+                };
+                options.angle = e.style.fill_angle.unwrap_or(options.angle);
+                options.holes = loops[1..].to_vec();
+                let fill_brush = if marker { Brush::Marker } else { Brush::Ink };
+                for (j, pass) in ink::hatch(region, &options, &e.id).iter().enumerate() {
+                    let stroke = ink::ink(&StrokeInput {
+                        points: pass,
+                        d: None,
+                        closed: false,
+                        brush: fill_brush,
+                        hand: &hand,
+                        size,
+                        pressure: &[],
+                        time_ms: &[],
+                        seed: &format!("{}-fill-{j}", e.id),
+                        natural: false,
+                    });
+                    add(world(e, stroke), fill_brush, &e.style.fill, size, true);
+                }
+            }
+        }
     }
     parts
 }
 
-/// A plain, already-drawn stroke: the ink has already been computed, so the renderer need only
-/// draw its points.
-fn plain(part: &Part, stroke: &ink::InkStroke) -> Option<Element> {
+/// A stroke already computed by the ink engine. Preserve its variable-width painted outline;
+/// marker passes use a centreline while colouring to keep very long zigzags inexpensive.
+fn plain(part: &Part, stroke: &ink::InkStroke, index: usize) -> Option<Element> {
     let points: Vec<Point> = stroke
         .samples
         .iter()
@@ -222,6 +358,26 @@ fn plain(part: &Part, stroke: &ink::InkStroke) -> Option<Element> {
         .collect();
     if points.len() < 2 {
         return None;
+    }
+    let variable = stroke
+        .samples
+        .iter()
+        .any(|sample| (sample.width - part.width).abs() > 0.01);
+    if variable && !matches!(part.brush, Brush::Marker | Brush::Highlighter) {
+        let polygon = stroke.outline_polygon();
+        if polygon.len() >= 3 {
+            let mut element = solid(
+                format!("opendraw-replay-{}-{index}", part.source),
+                &polygon,
+                &part.colour,
+                part.opacity * ink::look(part.brush).opacity,
+            );
+            element.source = None; // It is an ink mark, not a cursor polygon.
+            if part.is_fill {
+                element.stage = Some(Stage::Colour);
+            }
+            return Some(element);
+        }
     }
     let b = points
         .iter()
@@ -234,7 +390,7 @@ fn plain(part: &Part, stroke: &ink::InkStroke) -> Option<Element> {
             ]
         });
     let mut e = Element::new("freehand", 0.0, 0.0);
-    e.id = format!("opendraw-replay-{}", part.source);
+    e.id = format!("opendraw-replay-{}-{index}", part.source);
     [e.x, e.y, e.w, e.h] = [b[0], b[1], (b[2] - b[0]).max(1.0), (b[3] - b[1]).max(1.0)];
     e.points = points
         .into_iter()
@@ -243,6 +399,16 @@ fn plain(part: &Part, stroke: &ink::InkStroke) -> Option<Element> {
     e.style.stroke = part.colour.clone();
     e.style.stroke_width = part.width;
     e.style.fill = "transparent".into();
+    e.style.opacity = part.opacity;
+    if part.is_fill {
+        e.stage = Some(Stage::Colour);
+    }
+    if matches!(part.brush, Brush::Marker | Brush::Highlighter) {
+        e.stage = Some(Stage::Colour);
+        e.style.opacity *= ink::look(part.brush).opacity;
+    } else if part.brush == Brush::Pencil {
+        e.style.opacity *= ink::look(Brush::Pencil).opacity;
+    }
     Some(e)
 }
 
@@ -353,6 +519,9 @@ fn solid(id: String, points: &[Point], fill: &str, opacity: f32) -> Element {
     }
     let mut e = Element::new("freehand", lo[0], lo[1]);
     e.id = id;
+    // Element::new takes a centre, but these points are relative to the bounding-box origin.
+    // Leaving its default 160x100 centring offset moves every nib by (-80,-50) world units.
+    (e.x, e.y) = (lo[0], lo[1]);
     e.closed = true;
     e.points = points
         .iter()
@@ -364,6 +533,10 @@ fn solid(id: String, points: &[Point], fill: &str, opacity: f32) -> Element {
     e.style.stroke = "transparent".into();
     e.style.stroke_width = 0.0;
     e.style.opacity = opacity;
+    e.source = Some(SourceData {
+        format: "opendraw-replay-cursor".into(),
+        text: String::new(),
+    });
     e
 }
 
@@ -406,40 +579,124 @@ fn cursor(pose: &Pose, ink: &str) -> Vec<Element> {
     out
 }
 
-/// How long a replay runs at a wanted length (`None`: the hand's own pace), and where each stage
-/// starts and ends in it. None for a drawing without strokes.
-pub fn schedule(
-    document: &Document,
-    target: Option<f32>,
-) -> Option<(f32, Vec<ink::timeline::StageRange>)> {
-    let parts = plan(document, None);
-    if parts.is_empty() {
-        return None;
-    }
-    let mut colours = Vec::new();
-    let timed: Vec<Timed> = parts
-        .iter()
-        .map(|part| {
-            let source = &document.elements[part.source];
-            Timed {
-                stroke: &part.stroke,
-                brush: part.brush,
-                colour: colour_index(&mut colours, &part.colour),
-                stage: source.stage.unwrap_or(Stage::Construct),
-                group: source.group.as_deref().unwrap_or(&source.id),
-            }
-        })
-        .collect();
-    let line = timeline(&timed, target, &document.meta.title);
-    Some((line.duration, line.stages))
+/// Cached, deterministic drawing instructions. Generating marker passes is expensive; do it once
+/// when replay starts, not once for every video or interactive frame.
+pub struct ReplayPlan {
+    parts: Vec<Part>,
+    line: ink::Timeline,
+    colours: Vec<String>,
+    by_source: Vec<Vec<usize>>,
+    complete: Vec<Option<Element>>,
 }
 
-/// A moment of the replay. `seconds` is absolute, however many strokes that is; `target` is the
-/// wanted total length, or `None` for the hand's own unhurried pace (`natural`).
+impl ReplayPlan {
+    pub fn new(document: &Document, target: Option<f32>, mine: Option<&HandProfile>) -> Self {
+        Self::only(document, target, mine, None)
+    }
+
+    pub fn only(
+        document: &Document,
+        target: Option<f32>,
+        mine: Option<&HandProfile>,
+        only: Option<&std::collections::HashSet<String>>,
+    ) -> Self {
+        let parts = plan(document, mine, only);
+        let mut colours = Vec::new();
+        let timed: Vec<Timed> = parts
+            .iter()
+            .map(|part| {
+                let source = &document.elements[part.source];
+                Timed {
+                    stroke: &part.stroke,
+                    brush: part.brush,
+                    colour: colour_index(&mut colours, &part.colour),
+                    stage: source.stage.unwrap_or(Stage::Construct),
+                    group: source.group.as_deref().unwrap_or(&source.id),
+                }
+            })
+            .collect();
+        let line = timeline(&timed, target, &document.meta.title);
+        let mut by_source = vec![Vec::new(); document.elements.len()];
+        for (i, part) in parts.iter().enumerate() {
+            by_source[part.source].push(i);
+        }
+        let complete = parts
+            .iter()
+            .enumerate()
+            .map(|(i, part)| {
+                plain(part, &part.stroke, i).map(|e| tag_source(e, &document.elements[part.source]))
+            })
+            .collect();
+        Self {
+            parts,
+            line,
+            colours,
+            by_source,
+            complete,
+        }
+    }
+
+    pub fn schedule(&self) -> Option<(f32, Vec<ink::timeline::StageRange>)> {
+        (!self.line.is_empty()).then(|| (self.line.duration, self.line.stages.clone()))
+    }
+
+    pub fn moment(&self, document: &Document, seconds: f32, show_tip: bool) -> Document {
+        if self.line.is_empty() || seconds >= self.line.duration {
+            return document.clone();
+        }
+        let pose = self.line.at(seconds.max(0.0));
+        let mut out = document.clone();
+        out.elements.clear();
+        for (ei, element) in document.elements.iter().enumerate() {
+            let own = &self.by_source[ei];
+            if own.is_empty() || element.hidden {
+                continue;
+            }
+            if own.iter().all(|&i| i < pose.finished) {
+                out.elements.push(element.clone());
+                continue;
+            }
+            for &i in own {
+                if i < pose.finished {
+                    if let Some(e) = &self.complete[i] {
+                        out.elements.push(e.clone());
+                    }
+                } else if let Some(Current { stroke, time, .. }) = pose.current
+                    && stroke == i
+                    && let Some(e) = plain(&self.parts[i], &self.parts[i].stroke.slice(time), i)
+                {
+                    out.elements.push(tag_source(e, element));
+                }
+            }
+        }
+        if show_tip {
+            let ink = self
+                .colours
+                .get(pose.colour)
+                .map(String::as_str)
+                .unwrap_or("");
+            out.elements.extend(cursor(&pose, ink));
+        }
+        out
+    }
+}
+
+/// A synthetic replay stroke keeps its original ID for `--only` filtering.
+fn tag_source(mut part: Element, source: &Element) -> Element {
+    part.source = Some(SourceData {
+        format: "opendraw-replay".into(),
+        text: source.id.clone(),
+    });
+    part
+}
+
+/// A moment of the replay at absolute seconds.
+#[cfg(test)]
 pub fn moment(document: &Document, seconds: f32, target: Option<f32>, show_tip: bool) -> Document {
     moment_with(document, seconds, target, show_tip, None)
 }
 
+#[cfg(test)]
 pub fn moment_with(
     document: &Document,
     seconds: f32,
@@ -447,68 +704,270 @@ pub fn moment_with(
     show_tip: bool,
     mine: Option<&HandProfile>,
 ) -> Document {
-    let parts = plan(document, mine);
-    if parts.is_empty() {
-        return document.clone();
-    }
-    let mut colours = Vec::new();
-    let timed: Vec<Timed> = parts
-        .iter()
-        .map(|part| {
-            let source = &document.elements[part.source];
-            Timed {
-                stroke: &part.stroke,
-                brush: part.brush,
-                colour: colour_index(&mut colours, &part.colour),
-                stage: source.stage.unwrap_or(Stage::Construct),
-                group: source.group.as_deref().unwrap_or(&source.id),
-            }
-        })
-        .collect();
-    let line = timeline(&timed, target, &document.meta.title);
-    if line.is_empty() || seconds >= line.duration {
-        return document.clone();
-    }
-    let seconds = seconds.max(0.0);
-    let pose = line.at(seconds);
-    let mut out = document.clone();
-    out.elements.clear();
-    let mut by_source: Vec<Vec<usize>> = vec![Vec::new(); document.elements.len()];
-    for (i, part) in parts.iter().enumerate() {
-        by_source[part.source].push(i);
-    }
-    for (ei, element) in document.elements.iter().enumerate() {
-        let own = &by_source[ei];
-        if own.is_empty() || element.hidden {
-            continue;
-        }
-        if own.iter().all(|&i| i < pose.finished) {
-            out.elements.push(element.clone());
-            continue;
-        }
-        for &i in own {
-            if i < pose.finished {
-                if let Some(e) = plain(&parts[i], &parts[i].stroke) {
-                    out.elements.push(e);
-                }
-            } else if let Some(Current { stroke, time, .. }) = pose.current
-                && stroke == i
-                && let Some(e) = plain(&parts[i], &parts[i].stroke.slice(time))
-            {
-                out.elements.push(e);
-            }
-        }
-    }
-    if show_tip {
-        let ink = colours.get(pose.colour).map(String::as_str).unwrap_or("");
-        out.elements.extend(cursor(&pose, ink));
-    }
-    out
+    ReplayPlan::new(document, target, mine).moment(document, seconds, show_tip)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_replays_selected_sources() {
+        let mut doc = Document::default();
+        let mut hidden = Element::new("freehand", 100.0, 100.0);
+        hidden.id = "not-selected".into();
+        hidden.points = vec![[0.0, 0.0], [100.0, 100.0]];
+        let mut selected = hidden.clone();
+        selected.id = "selected".into();
+        selected.x += 200.0;
+        doc.elements = vec![hidden, selected];
+        let only = ["selected".to_owned()].into();
+        let plan = ReplayPlan::only(&doc, Some(4.0), None, Some(&only));
+        assert!(plan.parts.iter().all(|part| part.source == 1));
+        assert_eq!(plan.parts.len(), 1);
+    }
+
+    #[test]
+    fn progressive_ink_keeps_the_engines_variable_width_outline() {
+        let mut doc = Document::default();
+        let mut e = Element::new("freehand", 100.0, 100.0);
+        e.id = "pressure".into();
+        e.points = vec![[0.0, 0.0], [60.0, 90.0], [180.0, 20.0]];
+        e.style.stroke = "#123456".into();
+        e.style.fill = "transparent".into();
+        e.style.stroke_width = 5.0;
+        e.brush = Some(Brush::Ink);
+        e.hand = Some(Hand::Sketch);
+        doc.elements.push(e);
+        let plan = ReplayPlan::new(&doc, Some(8.0), None);
+        let (start, end) = plan.line.stroke(0).unwrap();
+        let t = (start + end) / 2.0;
+        let local = plan.line.at(t).current.unwrap().time;
+        let expected = plan.parts[0].stroke.slice(local).outline_polygon();
+        let frame = plan.moment(&doc, t, false);
+        let actual = &frame.elements[0];
+        assert!(actual.closed);
+        assert_eq!(actual.style.fill, "#123456");
+        assert_eq!(actual.points.len(), expected.len());
+        for (a, b) in actual.points.iter().zip(expected) {
+            assert!((a[0] + actual.x - b[0]).abs() < 0.001);
+            assert!((a[1] + actual.y - b[1]).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn frame_nib_and_progressive_head_agree_across_kinds_and_crops() {
+        use crate::app::headless::Headless;
+        let mut cases = Vec::new();
+        for kind in ["ellipse", "rect", "diamond", "arrow", "freehand"] {
+            let mut e = Element::new(kind, 150.0, 130.0);
+            e.id = format!("case-{kind}");
+            (e.w, e.h) = (180.0, 110.0);
+            e.rotation = 17.0;
+            e.style.fill = "transparent".into();
+            if matches!(kind, "arrow" | "freehand") {
+                e.points = vec![[0.0, 10.0], [60.0, 80.0], [180.0, 30.0]];
+            }
+            if kind != "arrow" {
+                e.hand = Some(Hand::Sketch);
+            }
+            cases.push(e);
+        }
+        let mut letter = Element::new("freehand", 160.0, 140.0);
+        letter.id = "letter".into();
+        letter.d = Some("M0 80 C20 0 50 0 70 80 M12 52 L58 52".into());
+        letter.brush = Some(Brush::Ink);
+        letter.hand = Some(Hand::Sketch);
+        letter.style.fill = "transparent".into();
+        (letter.w, letter.h) = (70.0, 80.0);
+        cases.push(letter);
+        let mut fill = Element::new("freehand", 160.0, 140.0);
+        fill.id = "fill".into();
+        fill.points = vec![[0.0, 0.0], [160.0, 0.0], [160.0, 100.0], [0.0, 100.0]];
+        fill.closed = true;
+        fill.hand = Some(Hand::Sketch);
+        fill.style.stroke = "transparent".into();
+        fill.style.fill = "#e9772c".into();
+        fill.style.fill_style = FillStyle::Marker;
+        (fill.w, fill.h) = (160.0, 100.0);
+        cases.push(fill);
+        for e in cases {
+            let mut doc = Document::default();
+            doc.elements.push(e.clone());
+            let prepared = ReplayPlan::new(&doc, Some(12.0), None);
+            let mut checked = 0;
+            for i in 0..prepared.parts.len() {
+                let (start, end) = prepared.line.stroke(i).unwrap();
+                if end - start < 0.001 {
+                    continue;
+                }
+                let seconds = (start + end) / 2.0;
+                let pose = prepared.line.at(seconds);
+                let current = pose.current.unwrap();
+                let frame = prepared.moment(&doc, seconds, true);
+                let partial = frame
+                    .elements
+                    .iter()
+                    .find(|e| e.id == format!("opendraw-replay-0-{i}"))
+                    .unwrap();
+                let expected = prepared.parts[i].stroke.at(current.time).unwrap();
+                let head = if partial.closed {
+                    // A variable-width outline surrounds the centreline; its cap must reach
+                    // the sampled head even though the last polygon vertex is on the other side.
+                    let nearest = partial
+                        .points
+                        .iter()
+                        .map(|p| {
+                            (p[0] + partial.x - expected.x).hypot(p[1] + partial.y - expected.y)
+                        })
+                        .fold(f32::INFINITY, f32::min);
+                    assert!(nearest <= expected.width + 0.1, "{} cap {nearest}", e.id);
+                    [expected.x, expected.y]
+                } else {
+                    partial
+                        .points
+                        .last()
+                        .map(|p| [p[0] + partial.x, p[1] + partial.y])
+                        .unwrap()
+                };
+                let nib_id = if pose.brush == Brush::Pencil {
+                    "opendraw-replay-tool-2"
+                } else {
+                    "opendraw-replay-tool-1"
+                };
+                let nib = frame.elements.iter().find(|e| e.id == nib_id).unwrap();
+                let nib = [nib.x + nib.points[0][0], nib.y + nib.points[0][1]];
+                for (headless, size, scale) in [
+                    (
+                        Headless {
+                            fit: Some(24.0),
+                            ..Headless::default()
+                        },
+                        [1200.0, 800.0],
+                        1.0,
+                    ),
+                    (
+                        Headless {
+                            view: Some([80.0, 70.0, 400.0, 270.0]),
+                            ..Headless::default()
+                        },
+                        [800.0, 600.0],
+                        2.0,
+                    ),
+                ] {
+                    let v = headless.viewport(&doc, size);
+                    let pixel = |p: Point| {
+                        [
+                            (p[0] * v.zoom + v.pan_x) * scale,
+                            (p[1] * v.zoom + v.pan_y) * scale,
+                        ]
+                    };
+                    let distance = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]);
+                    assert!(
+                        distance(pixel(head), pixel([expected.x, expected.y])) < 0.05,
+                        "{} part {i}",
+                        e.id
+                    );
+                    assert!(
+                        distance(pixel(nib), pixel(head)) < 0.05,
+                        "{} part {i}, nib={nib:?}, head={head:?}, pose=({},{}) scale={} zoom={}",
+                        e.id,
+                        pose.x,
+                        pose.y,
+                        scale,
+                        v.zoom
+                    );
+                }
+                checked += 1;
+            }
+            assert!(checked > 0, "{}", e.id);
+            if e.id == "letter" {
+                assert!(checked >= 2);
+            }
+            if prepared.parts.len() > 1 {
+                let end = prepared.line.stroke(0).unwrap().1;
+                let start = prepared.line.stroke(1).unwrap().0;
+                let travel = prepared.line.at((start + end) / 2.0);
+                assert!(
+                    travel.current.is_none() && travel.lift > 0.0,
+                    "{} pen-up",
+                    e.id
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn staged_washes_replay_after_contours_despite_visual_stacking() {
+        let mut doc = Document::default();
+        let mut wash = Element::new("freehand", 0.0, 0.0);
+        wash.id = "wash".into();
+        wash.closed = true;
+        wash.points = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 80.0], [0.0, 80.0]];
+        wash.style.stroke = "transparent".into();
+        wash.style.fill = "#e9772c".into();
+        wash.stage = Some(Stage::Colour);
+        let mut contour = Element::new("freehand", 0.0, 0.0);
+        contour.id = "contour".into();
+        contour.points = vec![[0.0, 0.0], [100.0, 80.0]];
+        contour.style.fill = "transparent".into();
+        contour.stage = Some(Stage::Contour);
+        doc.elements = vec![wash, contour];
+        let parts = plan(&doc, None, None);
+        assert_eq!(parts[0].source, 1);
+        assert!(
+            parts
+                .iter()
+                .any(|p| p.source == 0 && p.brush == Brush::Marker)
+        );
+    }
+
+    #[test]
+    fn replay_colors_a_filled_region_with_real_marker_passes() {
+        let mut doc = Document::default();
+        let mut e = Element::new("ellipse", 100.0, 100.0);
+        e.id = "coloured".into();
+        e.hand = Some(Hand::Sketch);
+        e.style.fill = "#e9772c".into();
+        e.style.fill_style = FillStyle::Marker;
+        doc.elements.push(e);
+        let parts = plan(&doc, None, None);
+        assert!(
+            parts
+                .iter()
+                .any(|p| p.brush == Brush::Marker && p.colour == "#e9772c")
+        );
+        assert!(parts.iter().position(|p| p.brush == Brush::Marker).unwrap() > 0);
+    }
+
+    #[test]
+    fn replay_uses_the_same_curve_as_a_staged_svg_stroke() {
+        let mut doc = Document::default();
+        let mut e = Element::new("freehand", 200.0, 150.0);
+        e.id = "curved".into();
+        e.d = Some("M0 10 C40 120 90 -40 180 80".into());
+        e.brush = Some(Brush::Ink);
+        e.hand = Some(Hand::Sketch);
+        e.style.fill = "transparent".into();
+        let expected = ink::ink(&StrokeInput {
+            points: &e.points,
+            d: e.d.as_deref(),
+            closed: false,
+            brush: Brush::Ink,
+            hand: &ink::profile(Hand::Sketch),
+            size: e.style.stroke_width,
+            pressure: &[],
+            time_ms: &[],
+            seed: &e.id,
+            natural: false,
+        });
+        doc.elements.push(e.clone());
+        let actual = &plan(&doc, None, None)[0].stroke;
+        assert_eq!(actual.samples.len(), expected.samples.len());
+        for (a, b) in actual.samples.iter().zip(&expected.samples) {
+            assert!((a.x - b.x - e.x).abs() < 0.02 && (a.y - b.y - e.y).abs() < 0.02);
+        }
+    }
     #[test]
     fn stroke_is_progressive_and_final_is_original() {
         let mut doc = Document::default();

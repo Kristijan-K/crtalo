@@ -412,7 +412,7 @@ fn headless() -> Vec<Tool> {
             title: "Create from a plan",
             read_only: false,
             destructive: false,
-            description: r##"Submit a whole plan at once, for simple diagrams. Not for hand drawing: use canvas_open and draw. Returns a job ID; use wait. Points are local to x,y. Example: {"plan":{"title":"Flow","elements":[{"id":"box","kind":"rect","x":100,"y":100,"w":220,"h":90,"label":"Start"}]},"video":{"duration_seconds":8}}"##,
+            description: r##"Hand drawing: canvas_open, draw, fill, look. Unlabelled freehand: sketch ink, thin light grey pencil, explicit marker fill. Labelled boxes, arrows, UI: clean. No fill unless specified. Local points. Returns job ID; wait. Example: {"plan":{"elements":[{"id":"box","kind":"rect","x":0,"y":0,"w":80,"h":60}]}}"##,
             schema: plan_schema(),
         },
         Tool {
@@ -440,7 +440,7 @@ pub fn plan_schema() -> Value {
                     "kind": choice(&["rect","ellipse","diamond","arrow","line","text","freehand","sticky","frame","ui_button","ui_input","ui_card","ui_modal","ui_navbar"]),
                     "x": number(), "y": number(), "w": number(), "h": number(),
                     "label": {"type":"string"},
-                    "points": points(),
+                    "points": points(), "d": {"type":"string"},
                     "style": {"type":"object","properties":{"stroke":text("#rrggbb"),"fill":text("#rrggbb or transparent"),"stroke_width":number(),"corner_radius":number()}},
                     "bindings": {"type":"object","properties":{"start_id":{"type":"string"},"end_id":{"type":"string"}}}
                 }))}
