@@ -62,6 +62,22 @@ const LINE_HEIGHT: f32 = 1.3;
 /// The average advance of a character of sans text, in ems. Used to size backgrounds: layout has
 /// no fonts, so the estimate errs a little wide.
 const GLYPH_EM: f32 = 0.6;
+/// The threads style: its night, its axis and text, and the text of its labels and names.
+const BACKGROUND: &str = "#0b1020";
+const THREAD_AXIS: &str = "#3a4566";
+const THREAD_TEXT: &str = "#6b7394";
+const THREAD_LABEL: &str = "#aab3cf";
+/// Each thread sways by this much, with a period of this many units, blended to nothing at bends.
+const WAVE_AMPLITUDE: f32 = 5.0;
+const WAVE_PERIOD: f32 = 220.0;
+const WAVE_BLEND: f32 = 12.0;
+/// During a replay the present sits this share of the plot from its future edge.
+const FOLLOW_SHARE: f32 = 0.28;
+const HEAD_RADIUS: f32 = 5.0;
+const DOT_THREADS: f32 = 3.0;
+/// How far a head's name sits above it, toward the future, and the name's size.
+const NAME_OFFSET: f32 = 16.0;
+const NAME_TEXT: f32 = 13.0;
 /// How far a track still alive at the end runs past the last time.
 const TAIL: f32 = 8.0;
 /// Spacing of the sampled track lines.
@@ -92,6 +108,16 @@ impl Direction {
             Direction::Down => 1.0,
         }
     }
+}
+
+/// How a timeline is drawn: as lanes of a chart, or as threads rising through time.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Look {
+    /// Lanes as columns, tracks as lines inside them, on paper.
+    #[default]
+    Chart,
+    /// Each track its own glowing thread on a night sky, its name riding on its head.
+    Threads,
 }
 
 /// A column of the timeline, such as a place or a team.
@@ -156,6 +182,10 @@ pub struct Timeline {
     pub direction: Direction,
     pub t_min: f32,
     pub t_max: f32,
+    pub look: Look,
+    /// Whether the source declared its lanes. In threads style without them, each track has a column
+    /// of its own, held in `lanes` but never titled.
+    pub lanes_declared: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,6 +243,7 @@ enum State {
 #[derive(Default)]
 struct Draft {
     direction: Direction,
+    look: Look,
     lanes: Vec<Lane>,
     lane_ids: HashMap<String, usize>,
     tracks: Vec<Track>,
@@ -288,6 +319,7 @@ impl Draft {
         }
         match word {
             "direction" => self.direction(number, rest),
+            "style" => self.style(number, rest),
             "lane" => self.lane(number, rest),
             "track" => self.track(number, rest),
             _ => self.step(number, word, rest),
@@ -299,6 +331,15 @@ impl Draft {
             "up" => Direction::Up,
             "down" => Direction::Down,
             _ => return Err(format!("line {line}: direction must be up or down")),
+        };
+        Ok(())
+    }
+
+    fn style(&mut self, line: usize, rest: &str) -> Result<(), String> {
+        self.look = match rest {
+            "chart" => Look::Chart,
+            "threads" => Look::Threads,
+            _ => return Err(format!("line {line}: style must be chart or threads")),
         };
         Ok(())
     }
@@ -390,11 +431,17 @@ impl Draft {
             .ok_or_else(|| format!("line {line}: lane {id} is not declared"))
     }
 
-    /// Looks up the names of one event line.
-    fn resolve(&self, step: &Step) -> Result<Event, String> {
+    /// Looks up the names of one event line. With `implicit` lanes (threads style, no lanes
+    /// declared), each track is its own lane, so a start needs no lane and a split's new track gets
+    /// a column of its own.
+    fn resolve(&self, step: &Step, implicit: bool) -> Result<Event, String> {
         let (line, verb) = (step.line, step.verb.name());
         let mut rest = step.args.as_str();
         let action = match step.verb {
+            Verb::Start if implicit => {
+                let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
+                Action::Start { track, lane: track }
+            }
             Verb::Start => {
                 let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
                 let lane = self.lane_ref(line, take(&mut rest, line, verb, "lane")?)?;
@@ -413,8 +460,12 @@ impl Draft {
                 let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
                 let new = self.track_ref(line, take(&mut rest, line, verb, "new track")?)?;
                 let (word, after) = split_word(rest);
-                let lane = self.lane_ids.get(word).copied();
-                if lane.is_some() {
+                let lane = if implicit {
+                    Some(new)
+                } else {
+                    self.lane_ids.get(word).copied()
+                };
+                if !implicit && lane.is_some() {
                     rest = after;
                 }
                 Action::Split { track, new, lane }
@@ -437,9 +488,11 @@ impl Draft {
     }
 
     fn finish(self) -> Result<Timeline, String> {
+        let lanes_declared = !self.lanes.is_empty();
+        let implicit = self.look == Look::Threads && !lanes_declared;
         let mut events = Vec::with_capacity(self.steps.len());
         for step in &self.steps {
-            events.push((step.line, self.resolve(step)?));
+            events.push((step.line, self.resolve(step, implicit)?));
         }
         // A stable sort: events at the same time keep the order they were written in.
         events.sort_by(|a, b| a.1.t.total_cmp(&b.1.t));
@@ -454,13 +507,26 @@ impl Draft {
                 })
             })
             .unwrap_or((0.0, 0.0));
+        let lanes = if implicit {
+            self.tracks
+                .iter()
+                .map(|t| Lane {
+                    id: t.id.clone(),
+                    label: t.label.clone(),
+                })
+                .collect()
+        } else {
+            self.lanes
+        };
         Ok(Timeline {
-            lanes: self.lanes,
+            lanes,
             tracks: self.tracks,
             events,
             direction: self.direction,
             t_min,
             t_max,
+            look: self.look,
+            lanes_declared,
         })
     }
 }
@@ -600,6 +666,8 @@ pub struct Run {
 pub struct Mark {
     pub t: f32,
     pub at: Point,
+    /// The track the mark is on, which decides its colour and its wave.
+    pub track: usize,
     pub colour: String,
     pub bar: bool,
 }
@@ -613,6 +681,8 @@ pub struct Label {
     pub text: String,
     /// Where the text itself is, for its background.
     pub ink: [f32; 4],
+    /// Whether the threads style shows this label: it belongs to an end or an explicit event.
+    pub lead: bool,
 }
 
 /// Everything a timeline draws, in local coordinates with the element's top left at the origin.
@@ -629,6 +699,10 @@ pub struct Layout {
     pub runs: Vec<Run>,
     pub marks: Vec<Mark>,
     pub labels: Vec<Label>,
+    pub look: Look,
+    pub lanes_declared: bool,
+    /// Per track, the y spans where its lines bend. The threads style keeps its waves off them.
+    pub bends: Vec<Vec<(f32, f32)>>,
 }
 
 /// Which slot each track has in each lane, and how many slots each lane has.
@@ -758,16 +832,21 @@ fn label_box(w: f32, [x, y]: Point) -> ([f32; 4], bool) {
 /// Marks and labels, collected as the events are walked.
 struct Notes {
     w: f32,
+    colours: Vec<String>,
     marks: Vec<Mark>,
     labels: Vec<Label>,
 }
 
 impl Notes {
-    fn note(&mut self, t: f32, at: Point, colour: &str, bar: bool, text: &str) {
+    /// Notes a dot (or an end bar) on a track at a time, with its label when it has one. `lead`
+    /// marks the labels the threads style shows: those of ends and explicit events.
+    fn note(&mut self, track: usize, t: f32, at: Point, bar: bool, text: &str, lead: bool) {
+        let colour = self.colours.get(track).cloned().unwrap_or_default();
         self.marks.push(Mark {
             t,
             at,
-            colour: colour.to_owned(),
+            track,
+            colour,
             bar,
         });
         if !text.is_empty() {
@@ -779,9 +858,15 @@ impl Notes {
                 align_right,
                 text: text.to_owned(),
                 ink: ink_box(rect, width, align_right, at[1], LABEL_TEXT),
+                lead,
             });
         }
     }
+}
+
+/// The span between two heights, lowest first.
+fn span(a: f32, b: f32) -> (f32, f32) {
+    (a.min(b), a.max(b))
 }
 
 /// For each event, the times of the neighbours of the track it changes: the previous event of
@@ -866,13 +951,14 @@ pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
     let heights = transition_heights(tl, &scale);
     let mut notes = Notes {
         w,
+        colours: tl.tracks.iter().map(|t| t.colour.clone()).collect(),
         marks: Vec::new(),
         labels: Vec::new(),
     };
     // Each track's x while it is alive, and its line.
     let mut alive: Vec<Option<f32>> = vec![None; tl.tracks.len()];
     let mut paths: Vec<Vec<Point>> = vec![Vec::new(); tl.tracks.len()];
-    let colour = |track: usize| tl.tracks[track].colour.as_str();
+    let mut bends: Vec<Vec<(f32, f32)>> = vec![Vec::new(); tl.tracks.len()];
     for (i, event) in tl.events.iter().enumerate() {
         let y = scale.y(event.t);
         let lane = lane_of.get(i).copied().unwrap_or(0);
@@ -882,49 +968,55 @@ pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
                 let at = [x_of(track, lane), y];
                 alive[track] = Some(at[0]);
                 paths[track] = vec![at];
-                notes.note(event.t, at, colour(track), false, label);
+                notes.note(track, event.t, at, false, label, false);
             }
             Action::Event { track } => {
                 if let Some(x) = alive[track] {
-                    notes.note(event.t, [x, y], colour(track), false, label);
+                    notes.note(track, event.t, [x, y], false, label, true);
                 }
             }
             Action::Move { track, .. } => {
                 // The curve leaves the old lane a height in the past and arrives in the new lane
                 // at the event, where the dot sits.
                 let Some(x) = alive[track] else { continue };
+                let h = heights[i];
                 let to = x_of(track, lane);
-                line_to(&mut paths[track], [x, y - s * heights[i]]);
+                line_to(&mut paths[track], [x, y - s * h]);
                 curve_to(&mut paths[track], [to, y]);
+                bends[track].push(span(y - s * h, y));
                 alive[track] = Some(to);
-                notes.note(event.t, [to, y], colour(track), false, label);
+                notes.note(track, event.t, [to, y], false, label, false);
             }
             Action::Split { track, new, .. } => {
-                // The new track leaves the parent's line at the event and reaches its own lane
-                // a transition's height in the future.
+                // The new track leaves the parent's line at the event and reaches its own lane a
+                // height in the future.
                 let Some(x) = alive[track] else { continue };
                 let at = [x, y];
                 line_to(&mut paths[track], at);
-                notes.note(event.t, at, colour(track), false, label);
+                notes.note(track, event.t, at, false, label, false);
                 let to = x_of(new, lane);
+                let h = heights[i];
                 paths[new] = vec![at];
-                curve_to(&mut paths[new], [to, y + s * heights[i]]);
+                curve_to(&mut paths[new], [to, y + s * h]);
+                bends[new].push(span(y, y + s * h));
                 alive[new] = Some(to);
             }
             Action::Merge { track, into } => {
-                // The merging track leaves its lane a transition's height in the past and
-                // reaches the target's lane at the event, where the dot sits.
+                // The merging track leaves its lane a height in the past and reaches the target's
+                // lane at the event, where the dot sits.
                 let Some(x) = alive[track] else { continue };
                 let to = alive[into].unwrap_or(x);
-                line_to(&mut paths[track], [x, y - s * heights[i]]);
+                let h = heights[i];
+                line_to(&mut paths[track], [x, y - s * h]);
                 curve_to(&mut paths[track], [to, y]);
-                notes.note(event.t, [to, y], colour(into), false, label);
+                bends[track].push(span(y - s * h, y));
+                notes.note(into, event.t, [to, y], false, label, false);
                 alive[track] = None;
             }
             Action::End { track } => {
                 let Some(x) = alive[track] else { continue };
                 line_to(&mut paths[track], [x, y]);
-                notes.note(event.t, [x, y], colour(track), true, label);
+                notes.note(track, event.t, [x, y], true, label, true);
                 alive[track] = None;
             }
         }
@@ -1002,6 +1094,9 @@ pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
         runs,
         marks: notes.marks,
         labels: notes.labels,
+        look: tl.look,
+        lanes_declared: tl.lanes_declared,
+        bends,
     }
 }
 
@@ -1264,6 +1359,254 @@ fn error_parts(parts: &mut Parts, w: f32, h: f32, message: &str) {
     );
 }
 
+/// Mixes two #rrggbb colours: `share` of the first, the rest of the second.
+fn mix(a: &str, b: &str, share: f32) -> String {
+    let channels = |c: &str| -> [f32; 3] {
+        [1, 3, 5].map(|i| {
+            c.get(i..i + 2)
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                .unwrap_or(0) as f32
+        })
+    };
+    let (x, y) = (channels(a), channels(b));
+    let [r, g, bl] = [0, 1, 2].map(|k| (x[k] * share + y[k] * (1.0 - share)).round() as u8);
+    format!("#{r:02x}{g:02x}{bl:02x}")
+}
+
+/// A colour moved toward white by `share`.
+fn lighten(colour: &str, share: f32) -> String {
+    mix("#ffffff", colour, share)
+}
+
+/// A hash of a track's id (FNV-1a), which gives each thread its own phase.
+fn fnv(text: &str) -> u32 {
+    text.bytes().fold(0x811c_9dc5u32, |h, b| {
+        (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+    })
+}
+
+/// How far a thread sways sideways at a height. It is full strength away from bends and fades to
+/// nothing at them, so curves still meet their dots.
+fn wave_offset(id: &str, y: f32, bends: &[(f32, f32)]) -> f32 {
+    let nearest = bends
+        .iter()
+        .map(|&(lo, hi)| {
+            if y < lo {
+                lo - y
+            } else if y > hi {
+                y - hi
+            } else {
+                0.0
+            }
+        })
+        .fold(f32::INFINITY, f32::min);
+    let weight = (nearest / WAVE_BLEND).min(1.0);
+    let phase = (fnv(id) % 6283) as f32 / 1000.0;
+    WAVE_AMPLITUDE * (std::f32::consts::TAU * y / WAVE_PERIOD + phase).sin() * weight
+}
+
+/// The parts of a polyline within the band from `lo` to `hi` in y, with each crossing put on the
+/// edge of the band.
+fn clip_y(points: &[Point], lo: f32, hi: f32) -> Vec<Point> {
+    let inside = |p: &Point| p[1] >= lo && p[1] <= hi;
+    let mut out = Vec::new();
+    for (i, &p) in points.iter().enumerate() {
+        if i > 0 {
+            let q = points[i - 1];
+            if inside(&q) != inside(&p) {
+                let edge = if q[1] < lo || p[1] < lo { lo } else { hi };
+                let f = (edge - q[1]) / (p[1] - q[1]);
+                out.push([q[0] + (p[0] - q[0]) * f, edge]);
+            }
+        }
+        if inside(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// How far the whole drawing moves during a replay so that the present stays on its follow line.
+/// Heads rise until they reach the line; after that the drawing scrolls behind them. Without a
+/// time there is no scrolling.
+fn follow(lay: &Layout, until: Option<f32>) -> f32 {
+    let Some(cut) = until else { return 0.0 };
+    let [_, top, _, bottom] = lay.plot;
+    let sign = lay.scale.sign();
+    let line = if sign < 0.0 {
+        top + FOLLOW_SHARE * (bottom - top)
+    } else {
+        bottom - FOLLOW_SHARE * (bottom - top)
+    };
+    let head = lay.scale.y(cut);
+    if (head - line) * sign > 0.0 {
+        line - head
+    } else {
+        0.0
+    }
+}
+
+/// Which tracks have ended by a time: a track ends when it merges or ends. Without a time, every
+/// track that ends in the timeline has.
+fn ended_by(tl: &Timeline, until: Option<f32>) -> Vec<bool> {
+    let mut ended = vec![false; tl.tracks.len()];
+    for event in &tl.events {
+        if until.is_some_and(|cut| event.t > cut) {
+            continue;
+        }
+        if let Action::End { track } | Action::Merge { track, .. } = event.action {
+            ended[track] = true;
+        }
+    }
+    ended
+}
+
+fn head_style(fill: &str, stroke: &str) -> Style {
+    Style {
+        stroke: stroke.into(),
+        fill: fill.into(),
+        stroke_width: 2.0,
+        corner_radius: 0.0,
+        ..Style::default()
+    }
+}
+
+/// The threads style: each track a glowing thread rising through time on a night sky, with a
+/// bright head at its tip and its name riding above the head. Every part is opaque.
+fn draw_threads(parts: &mut Parts, tl: &Timeline, lay: &Layout, until: Option<f32>) {
+    let (w, h) = (parts.owner.w, parts.owner.h);
+    parts.boxed("rect", [0.0, 0.0, w, h], None, fill_style(BACKGROUND));
+    let keep = |t: f32| until.is_none_or(|cut| t <= cut);
+    let inside = |y: f32| (0.0..=h).contains(&y);
+    let sign = lay.scale.sign();
+    let shift = follow(lay, until);
+    let ended = ended_by(tl, until);
+
+    let axis: Vec<Point> = lay.axis.iter().map(|p| [p[0], p[1] + shift]).collect();
+    let axis = clip_y(&axis, 0.0, h);
+    if axis.len() >= 2 {
+        parts.path("line", &axis, line_style(THREAD_AXIS, 1.0));
+    }
+    for tick in lay.ticks.iter().filter(|tick| keep(tick.t)) {
+        let y = tick.y + shift;
+        if inside(y) {
+            let rect = [0.0, y - 7.0, AXIS_X - 4.0, y + 7.0];
+            let style = text_style(11.0, Align::Right, Some(THREAD_TEXT));
+            parts.boxed("text", rect, Some(tick.text.clone()), style);
+        }
+    }
+
+    // Each thread, as far as it has got; its tip carries its head.
+    let mut tips: Vec<Option<Point>> = vec![None; tl.tracks.len()];
+    for run in &lay.runs {
+        let id = tl.tracks[run.track].id.as_str();
+        let bends = &lay.bends[run.track];
+        let mut points: Vec<Point> = run
+            .points
+            .iter()
+            .map(|&p| [p[0] + wave_offset(id, p[1], bends), p[1]])
+            .collect();
+        if let Some(cut) = until {
+            points = cut_path(&points, lay.scale.y(cut), sign);
+        }
+        let points: Vec<Point> = points.into_iter().map(|p| [p[0], p[1] + shift]).collect();
+        let Some(&tip) = points.last() else { continue };
+        tips[run.track] = Some(tip);
+        let visible = clip_y(&points, 0.0, h);
+        if visible.len() >= 2 {
+            let glow = mix(&run.colour, BACKGROUND, 0.25);
+            parts.path("freehand", &visible, line_style(&glow, 8.0));
+            parts.path(
+                "freehand",
+                &visible,
+                line_style(&lighten(&run.colour, 0.15), 2.0),
+            );
+        }
+    }
+
+    for mark in lay.marks.iter().filter(|m| keep(m.t)) {
+        let [x, y] = mark.at;
+        let y = y + shift;
+        if !inside(y) {
+            continue;
+        }
+        let x = x + wave_offset(
+            &tl.tracks[mark.track].id,
+            mark.at[1],
+            &lay.bends[mark.track],
+        );
+        if mark.bar {
+            let bar = [[x - BAR, y], [x + BAR, y]];
+            parts.path("line", &bar, line_style(&mark.colour, 3.0));
+        } else {
+            let rect = [
+                x - DOT_THREADS,
+                y - DOT_THREADS,
+                x + DOT_THREADS,
+                y + DOT_THREADS,
+            ];
+            parts.boxed("ellipse", rect, None, dot_style(&mark.colour));
+        }
+    }
+
+    for label in lay.labels.iter().filter(|l| l.lead && keep(l.t)) {
+        let [l, t, r, b] = label.rect;
+        let y = (t + b) / 2.0 + shift;
+        if inside(y) {
+            let align = if label.align_right {
+                Align::Right
+            } else {
+                Align::Left
+            };
+            let style = text_style(11.0, align, Some(THREAD_LABEL));
+            parts.boxed(
+                "text",
+                [l, y - 9.0, r, y + 9.0],
+                Some(label.text.clone()),
+                style,
+            );
+        }
+    }
+
+    for (track, tip) in tips.iter().enumerate() {
+        let Some([x, y]) = *tip else { continue };
+        if !inside(y) {
+            continue;
+        }
+        let colour = tl.tracks[track].colour.as_str();
+        let head = if ended[track] {
+            head_style(&mix(colour, BACKGROUND, 0.5), colour)
+        } else {
+            head_style("#ffffff", colour)
+        };
+        let rect = [
+            x - HEAD_RADIUS,
+            y - HEAD_RADIUS,
+            x + HEAD_RADIUS,
+            y + HEAD_RADIUS,
+        ];
+        parts.boxed("ellipse", rect, None, head);
+        let name_y = y + sign * NAME_OFFSET;
+        if inside(name_y) {
+            let name = tl.tracks[track].label.clone();
+            let width = (text_width(&name, NAME_TEXT) + 12.0).min(LABEL_WIDTH);
+            let rect = [x - width / 2.0, name_y - 9.0, x + width / 2.0, name_y + 9.0];
+            let style = text_style(NAME_TEXT, Align::Center, Some(&lighten(colour, 0.35)));
+            parts.boxed("text", rect, Some(name), style);
+        }
+    }
+
+    // Lanes the source declared are titled small along the bottom.
+    if lay.lanes_declared {
+        for band in &lay.bands {
+            let [l, _, r, _] = band.rect;
+            let rect = [l, h - FOOTER, r, h];
+            let style = text_style(11.0, Align::Center, Some(THREAD_TEXT));
+            parts.boxed("text", rect, Some(band.title.clone()), style);
+        }
+    }
+}
+
 /// The ordinary elements that draw a timeline element, in world coordinates.
 ///
 /// With a cut time, the timeline is shown as it stands at that time. Its layout is still the full
@@ -1275,7 +1618,13 @@ pub fn expand(e: &Element, until: Option<f32>) -> Vec<Element> {
         out: Vec::new(),
     };
     match parse(text) {
-        Ok(tl) => draw(&mut parts, &layout(&tl, e.w, e.h), until),
+        Ok(tl) => {
+            let lay = layout(&tl, e.w, e.h);
+            match tl.look {
+                Look::Chart => draw(&mut parts, &lay, until),
+                Look::Threads => draw_threads(&mut parts, &tl, &lay, until),
+            }
+        }
         Err(message) => error_parts(&mut parts, e.w, e.h, &message),
     }
     parts.out
@@ -1853,5 +2202,212 @@ track x X
                 .count(),
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod threads_tests {
+    use super::*;
+    use crate::scene::TimelineData;
+
+    /// The example in the documentation.
+    const THREADS: &str = "timeline
+style threads
+track grandma #8ea2ff Grandma
+track mom #ff7aa8 Mom
+track me #d4ff5e Me
+track dad #7ab8ff Dad
+track grandpa #e6e9f2 Grandpa
+0 start grandma
+0 start mom
+0 start dad
+0 start grandpa
+30 start me Born
+62 end grandpa
+71 end grandma
+80 event mom Retires
+";
+
+    /// A threads element at its short size.
+    fn threads_at(text: &str, until: Option<f32>) -> (Element, Vec<Element>) {
+        let mut e = Element::new("timeline", 0.0, 0.0);
+        (e.x, e.y, e.w, e.h) = (0.0, 0.0, 540.0, 960.0);
+        e.timeline = Some(TimelineData {
+            text: text.into(),
+            until,
+        });
+        let children = expand(&e, until);
+        (e, children)
+    }
+
+    fn heads(children: &[Element]) -> Vec<&Element> {
+        children
+            .iter()
+            .filter(|c| c.kind == "ellipse" && (c.w - 10.0).abs() < 1e-3)
+            .collect()
+    }
+
+    fn centre(e: &Element) -> Point {
+        [e.x + e.w / 2.0, e.y + e.h / 2.0]
+    }
+
+    #[test]
+    fn the_style_is_chart_by_default_and_threads_when_asked() {
+        assert_eq!(parse(EXAMPLE).expect("parses").look, Look::Chart);
+        assert_eq!(parse(THREADS).expect("parses").look, Look::Threads);
+        assert_eq!(
+            parse("style sideways").expect_err("refused"),
+            "line 1: style must be chart or threads"
+        );
+    }
+
+    #[test]
+    fn threads_starts_need_no_lane_and_each_track_gets_a_column() {
+        let tl = parse("style threads\ntrack a A\ntrack b B\n0 start a\n5 start b Born")
+            .expect("parses");
+        assert!(!tl.lanes_declared);
+        assert_eq!(tl.lanes.len(), 2);
+        assert_eq!(tl.events[0].action, Action::Start { track: 0, lane: 0 });
+        assert_eq!(tl.events[1].action, Action::Start { track: 1, lane: 1 });
+        assert_eq!(tl.events[1].label, "Born");
+    }
+
+    #[test]
+    fn chart_starts_still_need_a_lane() {
+        assert_eq!(
+            parse("track a A\n0 start a").expect_err("refused"),
+            "line 2: start needs a lane"
+        );
+        assert_eq!(
+            parse("style threads\nlane a A\ntrack x X\n0 start x").expect_err("refused"),
+            "line 4: start needs a lane"
+        );
+    }
+
+    #[test]
+    fn colours_mix_and_lighten() {
+        assert_eq!(mix("#ff0000", "#000000", 0.5), "#800000");
+        assert_eq!(lighten("#000000", 1.0), "#ffffff");
+        assert_eq!(lighten("#102030", 0.0), "#102030");
+    }
+
+    #[test]
+    fn the_waves_fade_to_nothing_at_a_bend() {
+        assert_eq!(wave_offset("me", 150.0, &[(100.0, 150.0)]), 0.0);
+        assert_eq!(wave_offset("me", 100.0, &[(100.0, 150.0)]), 0.0);
+    }
+
+    #[test]
+    fn a_threads_timeline_has_a_night_background_and_opaque_parts() {
+        let (_, children) = threads_at(THREADS, None);
+        let first = &children[0];
+        assert_eq!(
+            (first.kind.as_str(), first.style.fill.as_str()),
+            ("rect", "#0b1020")
+        );
+        assert_eq!((first.w, first.h), (540.0, 960.0));
+        assert!(children.iter().all(|c| c.style.opacity == 1.0));
+        let threads = children.iter().filter(|c| c.kind == "freehand").count();
+        assert_eq!(threads, 2 * 5, "an underlay and a thread per track");
+    }
+
+    #[test]
+    fn every_track_has_one_head_with_its_name_above_it() {
+        let (_, children) = threads_at(THREADS, None);
+        assert_eq!(heads(&children).len(), 5);
+        for name in ["Grandma", "Mom", "Me", "Dad", "Grandpa"] {
+            let label = children
+                .iter()
+                .find(|c| c.label.as_deref() == Some(name))
+                .unwrap_or_else(|| panic!("{name} is not drawn"));
+            let [nx, ny] = centre(label);
+            let head = heads(&children)
+                .into_iter()
+                .find(|h| (centre(h)[0] - nx).abs() < 1e-3)
+                .unwrap_or_else(|| panic!("{name} has no head"));
+            assert!(
+                (ny - (centre(head)[1] - NAME_OFFSET)).abs() < 1e-3,
+                "{name} is not above its head"
+            );
+        }
+    }
+
+    #[test]
+    fn the_ended_heads_are_dim_and_the_others_are_white() {
+        let (_, children) = threads_at(THREADS, None);
+        let dim = heads(&children)
+            .iter()
+            .filter(|h| h.style.fill != "#ffffff")
+            .count();
+        assert_eq!(dim, 2, "grandpa and grandma have ended");
+    }
+
+    #[test]
+    fn a_replay_puts_each_head_at_its_track_tip_and_names_only_started_tracks() {
+        let (_, early) = threads_at(THREADS, Some(10.0));
+        assert_eq!(heads(&early).len(), 4, "me has not started");
+        assert!(!early.iter().any(|c| c.label.as_deref() == Some("Me")));
+        let (e, _) = threads_at(THREADS, Some(10.0));
+        let lay = layout(&parse(THREADS).expect("parses"), e.w, e.h);
+        // Early on the present is below the follow line, so the heads rise without scrolling.
+        for head in heads(&early) {
+            assert!(
+                (centre(head)[1] - lay.scale.y(10.0)).abs() < 1e-2,
+                "{:?}",
+                centre(head)
+            );
+        }
+    }
+
+    #[test]
+    fn once_the_present_passes_the_follow_line_the_drawing_scrolls_so_it_stays_there() {
+        let (e, children) = threads_at(THREADS, Some(60.0));
+        let lay = layout(&parse(THREADS).expect("parses"), e.w, e.h);
+        let [_, top, _, bottom] = lay.plot;
+        let line = top + FOLLOW_SHARE * (bottom - top);
+        let heads = heads(&children);
+        assert_eq!(heads.len(), 5);
+        for head in heads {
+            assert!(
+                (centre(head)[1] - line).abs() < 1e-2,
+                "{:?} is not on {line}",
+                centre(head)
+            );
+        }
+    }
+
+    #[test]
+    fn nothing_threads_draws_lies_outside_the_box() {
+        for until in [None, Some(10.0), Some(60.0), Some(79.0)] {
+            let (e, children) = threads_at(THREADS, until);
+            for child in children.iter().skip(1) {
+                let (left, top) = (child.x - e.x, child.y - e.y);
+                assert!(
+                    left >= -0.5
+                        && top >= -0.5
+                        && left + child.w <= e.w + 0.5
+                        && top + child.h <= e.h + 0.5,
+                    "{} at {until:?} lies outside: {:?}",
+                    child.id,
+                    (left, top, child.w, child.h)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_chart_timeline_draws_as_before() {
+        let mut e = Element::new("timeline", 380.0, 260.0);
+        e.timeline = Some(TimelineData {
+            text: EXAMPLE.into(),
+            until: None,
+        });
+        let children = expand(&e, None);
+        assert!(
+            children
+                .iter()
+                .all(|c| c.kind != "ellipse" || (c.w - 6.0 * 2.0).abs() < 1e-3)
+        );
+        assert_eq!(children.iter().filter(|c| c.kind == "ellipse").count(), 6);
     }
 }
