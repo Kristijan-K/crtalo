@@ -35,9 +35,9 @@ The **style panel** sets stroke, fill, width, opacity, dash and fill style for n
 
 ### Shapes and diagrams
 
-Rectangles, ellipses, diamonds, lines, arrows, text, sticky notes, frames and UI pieces (button, input, card, navbar) are all editable. Arrows bind to shapes at their ends and follow them when they move. Selection has handles for resizing and rotation. Snapping, alignment, distribution and grouping help with layout. Layers lists everything in order, and you can reorder frames there.
+Rectangles, ellipses, diamonds, lines, arrows, text, sticky notes, frames and UI pieces (button, input, card, navbar) are all editable. Arrows bind to shapes at their ends and follow them when they move. Draw an arrow or line by dragging, or click its start and then click its end; the shapes it will bind to are outlined before the second click, and Esc cancels. Hold Space and drag to pan with any tool. Selection has handles for resizing and rotation. Snapping, alignment, distribution and grouping help with layout. Layers lists everything in order, and you can reorder frames there.
 
-The **Insert ▾** menu under the document title offers *Swimlanes · left to right* (horizontal rows), *Swimlanes · top to bottom* (vertical columns), *Database cylinder* and *ERD table*. The three lanes are separate editable elements: double-click a name, resize with handles, duplicate a lane to add one, or drag it to reorder. Dropping a shape in a lane makes it a member; moving the lane moves its members. Drag a member out to detach it or into another lane to move it. Cross-lane arrows stay bound to the shapes rather than either lane.
+The **Insert ▾** menu under the document title offers *Swimlanes · left to right* (horizontal rows), *Swimlanes · top to bottom* (vertical columns), *Database cylinder* and *ERD table*. The three lanes are separate editable elements: double-click a name, resize with handles, duplicate a lane to add one, or drag it to reorder. Dropping a shape in a lane makes it a member; moving the lane moves its members, and rotating it turns its unlocked members about its centre. Drag a member out to detach it or into another lane to move it. Cross-lane arrows stay bound to the shapes rather than either lane.
 
 Double-click a newly inserted ERD table to edit it. The first line is its title (a multiline title appears as a JSON-quoted string). Existing fields appear as `#1 name | type | PK/FK`; keep each `#number` with its field when renaming or moving it. Add a field on a new line as `+ name | type | PK/FK`. The numbers are edit-session markers, regenerated when the editor opens; they identify the original rows rather than their position after a reorder. Ctrl+Enter saves; Esc cancels. Drag an arrow to a table row to bind it. Deleting a referenced field is refused until its relationship is detached or deleted; a `+` replacement is a new field, never an implicit rename. Existing imported tables remain unchanged and use the same renderer.
 
@@ -95,7 +95,7 @@ Code cards show syntax-coloured code with line numbers and highlighted lines. Ar
 
 A Markdown note renders its source as formatted text: headings, emphasis, inline code, code blocks, lists, quotes, tables and links (shown as their text, since a note cannot be clicked on the canvas). Insert one from the Insert menu, or paste or drop Markdown. Double-click a note to edit its source; Ctrl+Enter saves and Escape cancels.
 
-A note whose text is taller than it is scrolls with the mouse wheel in the window. Scrolling is not saved, not undoable and not part of the drawing: exports (PNG, SVG, PDF and Excalidraw), Copy as PNG, replay, presentation and the version preview always show the top of the note. Ctrl+wheel still zooms.
+A note whose text is taller than it is scrolls with the mouse wheel in the window. Scrolling is not saved, not undoable and not part of the drawing: exports (PNG, SVG and PDF), Copy as PNG, replay, presentation and the version preview always show the top of the note. Ctrl+wheel still zooms.
 
 ### Slides and presentation
 
@@ -107,7 +107,9 @@ Frames are slides. F5 or File > Present shows each frame in drawing order, fitte
 
 Ctrl+Alt+S saves a named version of a saved drawing next to it, in `<name>.history/`. File > History lists the versions, newest first. You can preview one read-only, restore it (the current content is first saved as a "Before restore" version) or rename it. The list is paged, so every version is reachable. Versions are not pruned automatically, so the history folder grows until you delete old versions yourself.
 
-Autosave writes saved drawings to disk with an atomic replace, and it pauses if it detects an external change. An untitled drawing is never written as a document. While it has changes, OpenDraw keeps a recovery copy every 30 seconds and on close. The next start offers to recover the newest copy left by a window that is no longer running. See [Files and folders](#files-and-folders).
+Autosave writes saved drawings to disk with an atomic replace, and it pauses if it detects an external change. An untitled drawing is never written as a document. While it has changes, OpenDraw keeps a recovery copy every 30 seconds and on close. Saves and copies are synced to disk before and after the atomic rename. If the recovery folder cannot take the close-time copy, it goes to `$XDG_RUNTIME_DIR/opendraw-recovery/` or a private folder in the system temp directory. If nothing can be kept, the window stays open and says why; closing it again closes it anyway. The next start offers to recover the newest copy left by a window that is no longer running, from any of these folders.
+
+**Single-file drawings.** File > *Save as single file…* writes a drawing that carries its images inside the JSON, so the file alone is the whole drawing. *Embed images in file* in the same menu turns this on or off for the open drawing; while it is on, every save, version and recovery copy embeds the images it uses. On open, each embedded image is checked against its SHA-256 name (mismatches are skipped) and kept in `~/.local/share/opendraw/embedded-assets/`. An image may be at most 32 MB and a drawing's images 256 MB in total. Older OpenDraw builds ignore the embedded images, so open single-file drawings with this build or later. See [Files and folders](#files-and-folders).
 
 ### Replay
 
@@ -119,13 +121,15 @@ Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are r
 
 ### Export
 
-The File menu exports PNG, SVG and PDF. `--export` (see [Command line](#command-line)) also writes Excalidraw. These formats are available:
+The File menu and `--export` (see [Command line](#command-line)) write PNG, SVG and PDF; the replay writes MP4, and the headless service also writes PDF and GIF. These formats are available:
 
 - **PNG**: the visible content with padding, in the window's current light or dark theme and without the dot grid. Large pictures are limited to 8,000 pixels per side. An empty drawing cannot be exported.
-- **SVG**
-- **PDF**
-- **Excalidraw** (`.excalidraw`, with `--export`): shapes keep their colours, dashes and roughness. Pictures are embedded.
+- **SVG**: vector paths with pictures embedded. A picture with a crop or redaction is embedded as pixels with them applied, never as its original file.
+- **PDF**: the same drawing as the SVG. SVG pictures are drawn as pixels at their size on the page.
 - **MP4**: the replay, from the replay bar or the service.
+- **GIF**: the replay, from the service only.
+
+Excalidraw drawings can still be pasted in; OpenDraw no longer writes them.
 
 Save As and PNG export need a new path, so they never replace an unrelated file.
 
@@ -234,7 +238,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `O` or `C` | Ellipse at the pointer |
 | `G` | Diamond at the pointer |
 | `L` | Line |
-| `A` | Arrow (drag; ends bind to shapes) |
+| `A` | Arrow (drag, or click the start and click the end; ends bind to shapes) |
 | `T` | Text (opens a text box; double-click an element to edit its label) |
 | `S` | Sticky note at the pointer |
 | `F` | Frame at the pointer |
@@ -308,7 +312,7 @@ Environment variables:
 | `OPENDRAW_BACKEND=auto` (default) | Use XWayland when a tablet is connected at launch and XWayland is available; otherwise native Wayland |
 | `OPENDRAW_BACKEND=x11` | Force XWayland (or X11) |
 | `OPENDRAW_BACKEND=wayland` | Keep native Wayland |
-| `OPENDRAW_PRESSURE=1` | Read stylus pressure from XInput2. Needs XWayland (or X11) and a tablet with a pressure axis. Off by default |
+| `OPENDRAW_PRESSURE=1` | Read stylus pressure, tilt and the eraser end from XInput2. Needs XWayland (or X11) and a tablet. Off by default |
 
 ### Pictures and exports (no window)
 
@@ -322,7 +326,7 @@ These run without a window. They use a GPU and do not need a display.
 | Flag | Effect |
 |---|---|
 | `--headless-document FILE` | The drawing to render or export. `--file` also works |
-| `--export OUT` | Write `.png`, `.svg`, `.pdf` or `.excalidraw` and exit. PNG uses the same renderer as `--snap` |
+| `--export OUT` | Write `.png`, `.svg` or `.pdf` and exit. PNG uses the same renderer as `--snap` |
 | `--export-scale 1\|2\|3` | Pixels per drawing unit for PNG export |
 | `--assets DIR` | The image folder, when it is not beside the drawing |
 | `--snap OUT.png` | Render a picture with the full window UI |
@@ -362,10 +366,11 @@ The `--video`, `--script`, `--keys`, `--pointer` and `--duration` flags come fro
 | Path | What it is |
 |---|---|
 | `name.rune-canvas.json` | A saved drawing (format version 2). Version 1 drawings open and upgrade on the first edit |
-| `name.assets/` | Images for that drawing, named by SHA-256. Move or copy it with the JSON file |
+| `name.assets/` | Images for that drawing, named by SHA-256. Move or copy it with the JSON file, or save a single-file drawing instead |
 | `name.history/` | Named versions of that drawing. Automatic "Before restore" versions end in `-auto` |
 | `~/Pictures/OpenDraw/` | Default folder for Save. Files are named with the date and an index, such as `2026-12-03-1.rune-canvas.json` |
 | `~/.local/share/opendraw/recovery/` | Recovery copies of unsaved drawings. `trash/` holds discarded copies and is emptied after seven days |
+| `~/.local/share/opendraw/embedded-assets/` | Images read from single-file drawings, named by SHA-256. Not cleaned automatically |
 | `~/.local/share/opendraw/stamps/` | Saved stamps |
 | `~/.local/share/opendraw/jobs/` | Service jobs (default; set with `--data-dir`) |
 | `~/.config/opendraw/settings.json` | Settings: the OpenCode server, the model, and `mcp_port` (default 7331) |
@@ -379,24 +384,25 @@ Autosave replaces the file with a new one, so it does not follow a symlink. Open
 ## Current limitations
 
 - **Platforms.** Linux is the only tested platform. macOS and Windows are untested at runtime. Process liveness for recovery has macOS/Unix and Windows code paths that type-check, but a full cross-build needs C cross-toolchains that were not available. This is not a packaged desktop release.
-- **Tablets.** Rune's native Wayland backend does not receive tablet pen events yet. With a tablet connected at launch, OpenDraw uses XWayland so the stylus works as a pointer. Connect the tablet before you start the app, or restart it after you plug the tablet in. Pressure needs XWayland (or X11) and `OPENDRAW_PRESSURE=1`. Pressure has not been tested on hardware. Tilt and eraser-end support are not available.
+- **Tablets.** Rune's native Wayland backend does not receive tablet pen events yet. With a tablet connected at launch, OpenDraw uses XWayland so the stylus works as a pointer. Connect the tablet before you start the app, or restart it after you plug the tablet in. Pressure, tilt and the eraser end need XWayland (or X11) and `OPENDRAW_PRESSURE=1`. None of them has been tested on hardware. Tilt widens pencil and brush strokes as the pen leans. The eraser end is found by its device name containing "eraser" (the Wacom tool-type property is not read); while it is down it erases, whatever tool is selected.
 - **Drag and drop.** Rune is pinned to `d248a58a`, which includes native Wayland file drops (anomalyco/rune #1808, #1866, #1872). Native delivery has not been verified on a real Wayland compositor yet. Files land where they are dropped; a drop over a panel lands at the nearest free canvas point. Paste always works. Rune's `tooling` feature is on so release builds accept the headless render flags (without it, Rune #1775 makes the headless service need a display). Rune is not moved past `d248a58a`, because revisions from #2943 on paint marker colour outside its region.
 - **Fonts and scaling.** Fractional scaling and other XWayland behaviour may differ from native Wayland.
 - **AI previews** use a fixed 1200×800 view and Rune's default appearance, which can differ from the window.
 - **Replay** draws each stroke progressively with the pencil nib on the stroke head. `create_drawing` text in a hand drawing is written as hand lettering; clean diagram labels are written a character at a time. Solid fills are revealed under their marker passes, with no jump at the end. Old documents lose the old plan default lavender fill (#eeebff on elements with no author and no editor id) when they load.
 - **Marker colour** is clipped to its region. Regions too complex for the clipping budget are painted as one solid wash, and the result carries a `marker_clip_budget` warning. Shade is lighter than the prototype because Rune layers have no multiply blend. SVG/PDF export marker colour as a wash with clipped marks, not per-pass layers.
 - **Exports.** SVG and PDF draw soft card shadows, exact rounded corners and clipped hatch lines. PDF text outside WinAnsi (Latin Extended-A such as č ć š ž đ, Greek, Cyrillic) uses an embedded subset of the bundled Inter (`assets/fonts/`, SIL OFL); other scripts and emoji still become `?`, and such text is upright even when italic.
-- **Connectors.** Arrows are created by dragging. A click-click connector workflow and space-drag panning are still to do.
-- **Architecture.** Lanes are resized and reordered by hand, and an AI run does not do it for you; rotating a lane does not rotate or reassign its contents. ERD fields use a pipe-delimited editor (literal `|` in a field is not supported there). Existing CSV, SQL and Mermaid tables do not automatically acquire stable ERD field IDs. Excalidraw flattens tables and approximates crow's-foot endpoints, losing optionality; keep the OpenDraw document as the editable source. Older OpenDraw builds cannot read the new lane and database kinds or the four new endpoint values.
+- **Architecture.** Lanes are resized and reordered by hand, and an AI run does not do it for you; rotating a lane turns its members but does not reassign them. ERD fields use a pipe-delimited editor; write a literal `|` as `\|` and a backslash as `\\`. SQL and Mermaid ER imports get stable ERD field IDs; CSV and Markdown tables, and tables in older drawings, do not. Older OpenDraw builds cannot read the new lane and database kinds or the four new endpoint values.
 - **External changes** are detected on a best-effort basis. This is not multi-writer synchronisation.
-- **Close-time failures.** If both saving and the close-time recovery copy fail, the current Rune close hook cannot keep the window open. The failure is written to standard error.
-- **Acceptance.** Local editing, autosave, pointer interaction and a live AI generation flow have been exercised. The full acceptance matrix in [DESIGN.md](DESIGN.md) is not finished.
+- **Single-file drawings** embed every image on each save, so very large embedded drawings save more slowly. The embedded-image folder is shared and not pruned.
+- **Acceptance.** Local editing, autosave, pointer interaction and a live AI generation flow have been exercised. Golden pictures cover every brush, hand and theme (`cargo test --locked --test golden_render -- --ignored`; `OPENDRAW_UPDATE_GOLDEN=1` regenerates them). They were made on one GPU and driver, so another machine may need its own. The fixed prompt set on three models is not done.
 
 ## Tests and headless rendering
 
 ```bash
 cargo test --locked
 cargo build --locked && python3 tests/headless_service.py  # opt-in: needs a GPU and ffmpeg
+cargo test --locked --test golden_render -- --ignored   # opt-in: golden pictures, needs a GPU
+python3 tests/replay_frames.py   # opt-in: replay frames, incl. a redacted picture; needs a GPU and ffmpeg
 ./target/debug/opendraw --smoke-ai   # opt-in: calls the real configured model
 ```
 

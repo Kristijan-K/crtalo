@@ -17,18 +17,17 @@ Checked against the code on branch `feat/next-docs`, based on `main` at `b06fa7a
 
 **Changed from the plan.**
 
-- Pressure is not read from the Rune drag. It is an opt-in XInput2 path (`OPENDRAW_PRESSURE=1`, through XWayland), and it has not been tested on hardware.
-- Redaction destroys pixels on export, as planned. Trace locks the picture at 35% opacity.
+- Pressure is not read from the Rune drag. It is an opt-in XInput2 path (`OPENDRAW_PRESSURE=1`, through XWayland) that also reads tilt and the eraser end. None of it has been tested on hardware.
+- Redaction destroys pixels on export, as planned, for raster and SVG pictures alike (an edited SVG picture is exported as pixels). Trace locks the picture at 35% opacity.
 - Live drawing from OpenCode chats is an opt-in switch per window, as decision 2 recommended.
 
 **Left or not verified.**
 
-- No "single file" export that embeds images (plan §7). Only the Excalidraw export embeds them.
+- Single-file drawings embed their images in the document (plan §7) as a save option, not an export. Excalidraw export was removed; exports are PNG, SVG and PDF, with MP4 and GIF replays.
 - No magnifier annotation (plan §5) and no voice-over or narration (plan §6). I did not find code for either.
-- Click-click connectors and space-drag panning (the README lists these as future work).
-- Pressure and tilt on real hardware. Tilt and eraser-end are not available.
+- Pressure, tilt and the eraser end on real hardware.
 - Mermaid types other than flowcharts and ER diagrams, and the "Diagram this" route for other formats. These were not checked in this pass.
-- The acceptance matrix in plan §9: golden images for every brush, hand and theme, and the fixed prompt set on three models. The README says this is not finished.
+- The acceptance matrix in plan §9: golden images for every brush, hand and theme are in `tests/golden_render.rs` (opt-in, GPU). The fixed prompt set on three models is not done.
 
 ## 1. Canvas and interaction
 

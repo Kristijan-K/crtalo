@@ -88,7 +88,7 @@ All stages belong to one run and commit as **one undo step**, as today. The mode
 | `revise {move, scale, replace, delete}` | Change a part without resending the rest. |
 | `place {image \| code \| mermaid \| svg}` | See section 5. |
 | `wait {job, seconds}` | Replaces tight polling. Returns the preview when ready. |
-| `export {png, svg, pdf, mp4, gif, excalidraw}` | Theme, background, crop-to-content and scale are explicit. |
+| `export {png, svg, pdf, mp4, gif}` | Theme, background, crop-to-content and scale are explicit. |
 | `list`, `open_in_editor` | Find earlier drawings, open one in the app. |
 
 `create_drawing` stays for compatibility and simple diagrams. Add MCP `prompts` and a `opendraw://guide/drawing` resource with craft rules: big masses first, far to near, hidden lines are not drawn, light source, 30–90 strokes for an animal, always colour when asked, always `look` before finishing. Reject unknown fields with "did you mean `stroke`?", and report every bad element at once.
