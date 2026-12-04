@@ -189,16 +189,34 @@ fn arguments(shot: &Shot, scene: &Path) -> Vec<OsString> {
     args
 }
 
+/// A short error for a renderer that failed or did not run. Its output can name local paths, so
+/// the details go to the service's stderr and the caller gets only a generic message and a code.
+pub fn render_error(what: &str, status: Option<i32>, stderr: &[u8]) -> String {
+    let error = String::from_utf8_lossy(stderr);
+    let tail: String = error
+        .chars()
+        .skip(error.chars().count().saturating_sub(500))
+        .collect();
+    eprintln!(
+        "opendraw: {what} failed (status {status:?}): {}",
+        tail.trim()
+    );
+    let code = status.map_or_else(|| "signal".to_owned(), |code| code.to_string());
+    format!("{what} failed (code {code}). The details are in the service log.")
+}
+
 fn run(mut command: Command, out: &Path, timeout: Duration) -> Result<(), String> {
     command.env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
-    let result = crate::ai::output_with_timeout(&mut command, timeout)?;
+    let result = crate::ai::output_with_timeout(&mut command, timeout).map_err(|e| {
+        eprintln!("opendraw: rendering did not run: {e}");
+        "Rendering did not run (code start). The details are in the service log.".to_owned()
+    })?;
     if !result.status.success() || !out.is_file() {
-        let error = String::from_utf8_lossy(&result.stderr);
-        let tail: String = error
-            .chars()
-            .skip(error.chars().count().saturating_sub(500))
-            .collect();
-        return Err(format!("Rendering failed: {}", tail.trim()));
+        return Err(render_error(
+            "Rendering",
+            result.status.code(),
+            &result.stderr,
+        ));
     }
     #[cfg(unix)]
     {
@@ -362,10 +380,9 @@ pub fn read_image_file(path: &Path) -> Result<Vec<u8>, String> {
     if !path.is_absolute() {
         return Err("The image path must be absolute".into());
     }
-    let link =
-        fs::symlink_metadata(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let link = fs::symlink_metadata(path).map_err(|_| "Cannot read that image".to_string())?;
     if !link.file_type().is_file() {
-        return Err(format!("{} is not a regular file", path.display()));
+        return Err("That path is not a regular file".into());
     }
     let mut options = fs::OpenOptions::new();
     options.read(true);
@@ -376,10 +393,12 @@ pub fn read_image_file(path: &Path) -> Result<Vec<u8>, String> {
     }
     let file = options
         .open(path)
-        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-    let metadata = file.metadata().map_err(|e| e.to_string())?;
+        .map_err(|_| "Cannot read that image".to_string())?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "Cannot read that image".to_string())?;
     if !metadata.is_file() {
-        return Err(format!("{} is not a regular file", path.display()));
+        return Err("That path is not a regular file".into());
     }
     if metadata.len() > look::MAX_SOURCE_BYTES as u64 {
         return Err(format!(
@@ -579,6 +598,27 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let bytes = super::super::look::encode(&image::RgbaImage::new(2, 2)).unwrap();
         fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn renderer_errors_keep_local_paths_out_of_the_reply() {
+        let message = render_error(
+            "Rendering",
+            Some(3),
+            b"thread 'main' panicked at /home/someone/.config/opendraw/x.rs:12",
+        );
+        assert_eq!(
+            message,
+            "Rendering failed (code 3). The details are in the service log."
+        );
+        assert!(!message.contains("/home"));
+        assert!(render_error("Rendering", None, b"").contains("code signal"));
+        let missing = scratch("errors").join("nothing.png");
+        let error = read_image_file(&missing).unwrap_err();
+        assert!(
+            !error.contains("nothing.png") && !error.contains("/tmp"),
+            "{error}"
+        );
     }
 
     #[test]

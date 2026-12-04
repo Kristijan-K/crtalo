@@ -430,17 +430,10 @@ fn render(doc: &FsPath, out: &FsPath, video: Option<&Video>) -> Result<(), Strin
         Duration::from_secs(if video.is_some() { 600 } else { 60 }),
     )?;
     if !result.status.success() || !out.is_file() {
-        let error = String::from_utf8_lossy(&result.stderr);
-        return Err(format!(
-            "Rune rendering failed: {}",
-            error
-                .chars()
-                .rev()
-                .take(500)
-                .collect::<String>()
-                .chars()
-                .rev()
-                .collect::<String>()
+        return Err(crate::canvas_api::render::render_error(
+            "Rendering",
+            result.status.code(),
+            &result.stderr,
         ));
     }
     #[cfg(unix)]
