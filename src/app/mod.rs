@@ -188,6 +188,10 @@ pub struct AppState {
     spinner_started: Option<Instant>,
     waker: ai::SharedWake,
     gesture: Option<Gesture>,
+    /// Space is held: a drag pans the view whatever the tool. See keys.rs.
+    space_held: bool,
+    /// A connector whose first click was made and whose second is awaited. See gesture.rs.
+    pending_connector: Option<gesture::PendingConnector>,
     /// World-space neighbour-snap guide lines to draw while a selection is being dragged.
     pub snap_guides: Vec<[f32; 4]>,
     /// A fading laser trail: world point and when it was drawn. Never saved.
@@ -342,6 +346,8 @@ impl AppState {
             spinner_started: None,
             waker,
             gesture: None,
+            space_held: false,
+            pending_connector: None,
             snap_guides: Vec::new(),
             laser_trail: Vec::new(),
             pending_action: None,

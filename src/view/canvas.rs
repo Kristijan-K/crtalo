@@ -53,6 +53,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     }
     drawing = changes(drawing, s, p, w, h);
     drawing = gesture_preview(drawing, s, context, theme, w, h);
+    drawing = connector_preview(drawing, s, p, w, h);
     drawing = marquee(drawing, s, p, w, h);
     drawing = image_drag(drawing, s, p);
     drawing = snap_guides(drawing, s, p, w, h);
@@ -121,6 +122,39 @@ fn gesture_preview(
                 .absolute(0.0, 0.0),
         );
     }
+    root
+}
+
+/// The connector a drag or a waiting click is placing: a waiting click's line to the pointer, and
+/// an outline on each shape it would bind to, so the binding shows before the click or release.
+fn connector_preview(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+    let Some(draft) = s.connector_draft() else {
+        return root;
+    };
+    let index = Index::new(&s.store.document);
+    let mut shape = Shape::new();
+    if draft.pending {
+        let a = s.world_to_screen(draft.start[0], draft.start[1]);
+        let b = s.world_to_screen(draft.end[0], draft.end[1]);
+        shape = shape.line(a, b, 2.0, LineCap::Round, p.accent);
+    }
+    let mut outlined = false;
+    for id in [&draft.start_id, &draft.end_id].into_iter().flatten() {
+        if let Some(element) = s.store.document.elements.iter().find(|e| &e.id == id) {
+            let rect = geometry::bounds(&index, element);
+            shape = outline(shape, s, rect, p.accent, false);
+            outlined = true;
+        }
+    }
+    if !draft.pending && !outlined {
+        return root;
+    }
+    root = root.child(
+        canvas(shape)
+            .key("connector-preview")
+            .size(w, h)
+            .absolute(0.0, 0.0),
+    );
     root
 }
 

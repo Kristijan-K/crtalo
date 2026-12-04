@@ -306,6 +306,7 @@ impl AppState {
             Command::Deselect => {
                 self.selected.clear();
                 self.tool = Tool::Select;
+                self.pending_connector = None;
             }
             Command::CycleSelection { backward } => self.cycle_selection(backward),
             Command::Group => self.group_selected(),
@@ -348,6 +349,9 @@ impl AppState {
     pub fn set_tool(&mut self, tool: Tool) {
         if self.modal != Modal::None {
             return;
+        }
+        if tool != self.tool {
+            self.pending_connector = None;
         }
         self.tool = tool;
         if tool != Tool::Select {

@@ -18,6 +18,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.paste_choice.take().is_some() {
             return true;
         }
+        // Esc first ends a connector a click started, leaving the document as it was.
+        if s.cancel_connector() {
+            return true;
+        }
         if s.clear_image_tool() {
             return true;
         }
@@ -77,6 +81,15 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     // While presenting, keys turn slides; only the laser key still reaches the editor.
     if s.presenting() && !matches!(&ev.key, Key::Text(c) if c == "q") {
         return s.present_key(ev);
+    }
+    // Space held pans on a drag. Space typed into a text field is still a space.
+    if matches!(&ev.key, Key::Text(c) if c == " ")
+        && !ev.mods.cmd
+        && !ev.mods.ctrl
+        && !s.text_focused()
+    {
+        s.space_held = true;
+        return true;
     }
     // Typing in the AI prompt belongs to its text field, not to the canvas shortcuts.
     if s.ai_panel.open && (s.prompt.focused || s.ai_panel.follow_up.focused) {
@@ -327,5 +340,28 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         _ => false,
+    }
+}
+
+impl AppState {
+    /// Whether a text field has the keyboard, so that Space types a space instead of panning.
+    pub(super) fn text_focused(&self) -> bool {
+        (self.ai_panel.open && (self.prompt.focused || self.ai_panel.follow_up.focused))
+            || self.edit.focused
+            || self.renaming.as_ref().is_some_and(|(_, text)| text.focused)
+            || self.stroke_hex.borrow().focused
+            || self.fill_hex.borrow().focused
+            || self.stamp_name.focused
+            || self.settings_model.focused
+            || self.settings_server.focused
+    }
+
+    /// A key was released. Releasing Space ends the pan it held. Returns whether it took the key.
+    pub fn key_up(&mut self, ev: &KeyEvent) -> bool {
+        if matches!(&ev.key, Key::Text(c) if c == " ") {
+            self.space_held = false;
+            return true;
+        }
+        false
     }
 }
