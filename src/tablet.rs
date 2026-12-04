@@ -86,7 +86,7 @@ pub fn axis_value(mask: &[u32], values: &[f64], axis: u32) -> Option<f64> {
 
 /// A device value scaled to 0 to 1 between its range.
 pub fn normalise(value: f64, min: f64, max: f64) -> Option<f32> {
-    if !(max > min) || !value.is_finite() {
+    if max.partial_cmp(&min) != Some(std::cmp::Ordering::Greater) || !value.is_finite() {
         return None;
     }
     Some(((value - min) / (max - min)).clamp(0.0, 1.0) as f32)
@@ -156,7 +156,7 @@ pub fn start() -> bool {
             if motion.deviceid != device {
                 continue;
             }
-            let values: Vec<f64> = motion.axisvalues.iter().map(|f| fixed(f)).collect();
+            let values: Vec<f64> = motion.axisvalues.iter().map(fixed).collect();
             let Some(raw) = axis_value(&motion.valuator_mask, &values, u32::from(axis)) else {
                 continue;
             };

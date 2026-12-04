@@ -1,5 +1,4 @@
 mod ai;
-mod tablet;
 mod app;
 mod assets;
 mod canvas_api;
@@ -16,6 +15,7 @@ mod replay;
 mod scene;
 mod service;
 mod stamps;
+mod tablet;
 mod view;
 
 use rune::AppSpec;
@@ -46,7 +46,9 @@ fn main() {
     #[cfg(target_os = "linux")]
     linux_backend::prefer_tablet_backend();
     if tablet::enabled() && !tablet::start() {
-        eprintln!("OpenDraw: no pen pressure (it needs an X server and a tablet with a pressure axis)");
+        eprintln!(
+            "OpenDraw: no pen pressure (it needs an X server and a tablet with a pressure axis)"
+        );
     }
     rune::set_app_id("opendraw");
     // A transparent picture needs a transparent surface. Bad flags are reported by the app state.

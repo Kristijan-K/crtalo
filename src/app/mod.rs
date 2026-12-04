@@ -222,7 +222,7 @@ impl AppState {
                 eprintln!("OpenDraw: {e}");
                 std::process::exit(2);
             });
-        let mine_hand = headless.hand.clone().or_else(hand::saved);
+        let mine_hand = headless.hand.or_else(hand::saved);
         let mut assets = match (&headless.assets, &file) {
             (Some(folder), _) => Assets::at(folder.clone()),
             (None, Some(path)) => Assets::for_document(path),
