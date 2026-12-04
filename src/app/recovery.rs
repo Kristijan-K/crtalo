@@ -141,7 +141,9 @@ pub fn purge_trash(trash: &Path, now: SystemTime, max_age: Duration) {
 impl AppState {
     /// Copies the untitled drawing into `dir` if it changed since the last copy. Returns the copy.
     pub fn write_recovery_to(&mut self, dir: &Path) -> Result<Option<PathBuf>, String> {
-        if self.persistence.is_some()
+        // Headless renders, scripted runs and tests are not someone's unsaved work.
+        if self.snapshot_only
+            || self.persistence.is_some()
             || self.store.revision == 0
             || self.recovery.written == Some(self.store.revision)
         {
@@ -368,6 +370,22 @@ mod tests {
             .collect();
         assert_eq!(names, vec![theirs]);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn headless_runs_never_write_recovery_copies() {
+        let dir = std::env::temp_dir().join(format!(
+            "opendraw-headless-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let mut s = super::super::tests::state();
+        s.snapshot_only = true;
+        let mut next = s.store.document.clone();
+        next.elements
+            .push(crate::scene::Element::new("rect", 10.0, 10.0));
+        s.commit(next);
+        assert_eq!(s.write_recovery_to(&dir).unwrap(), None);
+        assert!(!dir.exists());
     }
 
     #[test]
