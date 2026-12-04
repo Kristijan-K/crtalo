@@ -30,8 +30,17 @@ The `note` returned with each `look` says where a picture pixel is on the canvas
 ## Crops and steps
 
 - To zoom into a detail, call `look` with `crop` set to `[x, y, w, h]` in world units, or to an element id.
-- For numbered steps, put a `letter` (or a short `shapes` box) with the number beside each mark, and an arrow or circle on the spot.
+- For numbered steps, use `pins` (see Pins below). Each pin is numbered on its own host and moves with the picture.
 - A callout is a note box with an arrow to the spot, as in the example.
+
+## Pins
+
+A pin is a numbered circle on anything: a picture, code card, table, shape, lane or the canvas. Use `pins` for numbered callouts rather than a `letter` and a circle: each pin is one element, and it moves with what it is on. Pins on a picture count on that picture (1, 2, 3); all other pins count 1, 2, 3 across the drawing.
+
+- Give each pin an `on` id when it should belong to a particular element. Without `on`, it belongs to what is under `at`.
+- Add a `note` for the words beside the pin. The note is text on the same element, in the pin's colour.
+- Pass `renumber` (picture ids, or `"canvas"` for the drawing) to put that series back in order after adding more.
+- `pins` works in annotate, draw and diagram modes.
 
 ## Redaction and hiding content
 

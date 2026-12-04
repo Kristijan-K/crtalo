@@ -304,6 +304,28 @@ fn place(profile: Profile) -> Tool {
     }
 }
 
+fn pins() -> Tool {
+    Tool {
+        name: "pins",
+        title: "Pin numbered markers",
+        read_only: false,
+        destructive: false,
+        description: r##"Numbered pins on anything: a picture, code card, table, shape or the canvas. A pin belongs to what it is on and moves with it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing. Example: {"pins":[{"at":[420,180],"note":"Login fails here"},{"at":[600,240]}]}"##,
+        schema: object(
+            &["pins"],
+            json!({
+                "pins": {"type":"array","maxItems":50,"items": object(&["at"], json!({
+                    "at": point(),
+                    "on": text("Element id to pin to; default is what is under at"),
+                    "note": text("Text beside the pin, up to 500 characters"),
+                    "color": text("#rrggbb, default #e03131"),
+                }))},
+                "renumber": {"type":"array","items":{"type":"string"},"description":"Picture ids, or \"canvas\" for the drawing series, to renumber after placing"},
+            }),
+        ),
+    }
+}
+
 fn finish(profile: Profile) -> Tool {
     Tool {
         name: "finish",
@@ -385,6 +407,7 @@ fn headless() -> Vec<Tool> {
         look_tool(),
         revise(),
         place(Profile::Headless),
+        pins(),
         stamps(),
         layout_align(),
         finish(Profile::Headless),
@@ -538,6 +561,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             look_tool(),
             revise(),
             place(profile),
+            pins(),
             stamps(),
             layout_align(),
             finish(profile),
@@ -761,9 +785,9 @@ mod tests {
         }
         // The typed architecture editor adds a tool and a nested field schema.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 18_000, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 19_200, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 23_500,
+            size(Profile::Headless) <= 25_500,
             "{}",
             size(Profile::Headless)
         );

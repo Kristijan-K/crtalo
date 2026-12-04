@@ -194,6 +194,7 @@ impl AppState {
         let new_ids: Vec<String> = elements.iter().map(|e| e.id.clone()).collect();
         let mut next = self.store.document.clone();
         next.elements.extend(elements);
+        super::annotate::continue_pins(&mut next, &new_ids);
         if next.validate().is_err() {
             return Vec::new();
         }

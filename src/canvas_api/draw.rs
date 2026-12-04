@@ -952,7 +952,7 @@ pub(super) fn text_width(text: &str, size: f32, font: Font) -> f32 {
         * size
 }
 
-fn wrap(text: &str, width: f32, size: f32, font: Font) -> Vec<String> {
+pub(super) fn wrap(text: &str, width: f32, size: f32, font: Font) -> Vec<String> {
     let mut out = Vec::new();
     for paragraph in text.split('\n') {
         let mut line = String::new();

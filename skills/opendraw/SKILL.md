@@ -16,7 +16,7 @@ Read only what the task needs.
 | Hand drawing of an animal, person, object or scene | `hand-drawing.md`, then `examples/fox-sleeping.json` |
 | Flowchart, sequence, boxes and arrows, UI wireframe | `diagrams.md` |
 | Swimlanes, database cylinder, ERD tables and cardinalities, Mermaid or SQL import | `architecture.md` |
-| Circles, steps and notes over a picture or screenshot | `annotate.md` |
+| Circles, steps, pins and notes over a picture or screenshot | `annotate.md` |
 | PNG, SVG, MP4, GIF, crops, waiting for a job, where files go | `export-and-replay.md` |
 | Exact arguments, result fields, errors, warnings and recovery | `tools.md` |
 | Complete call sequences to copy | `examples/README.md` and the JSON files in `examples/` |

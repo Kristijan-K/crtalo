@@ -221,6 +221,9 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             color,
         ),
         "ellipse" => shape().stroke_path(&circle(12.0, 12.0, 7.6), STROKE, LineCap::Round, color),
+        "pin" => shape()
+            .stroke_path(&circle(12.0, 9.0, 5.4), STROKE, LineCap::Round, color)
+            .stroke(vec![[12.0, 14.4], [12.0, 20.5]], STROKE, color),
         "diamond" => shape().stroke_with(
             vec![[12.0, 4.0], [20.0, 12.0], [12.0, 20.0], [4.0, 12.0]],
             true,
@@ -471,7 +474,7 @@ fn divider(p: &Palette) -> El {
 /// used tools into the More flyout and adds its button.
 fn width_of(collapsed: bool, gap: f32) -> f32 {
     let (tools, dividers, children) = if collapsed {
-        (492.0, 3.0, 20.0)
+        (526.0, 3.0, 21.0)
     } else {
         (662.0, 4.0, 26.0)
     };
@@ -608,6 +611,17 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
         .child(
             tool(p, "tool-frame", "frame", "Frame", "F", false)
                 .on_press(|s: &mut AppState| s.insert("frame")),
+        )
+        .child(
+            tool(
+                p,
+                "tool-pin",
+                "pin",
+                "Pin (numbered marker)",
+                "N",
+                s.tool == Tool::Pin,
+            )
+            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Pin), tx)),
         )
         .child(divider(p));
     if collapsed {

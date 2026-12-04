@@ -301,6 +301,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::SelectTool(Tool::Image), tx);
             true
         }
+        Key::Text(c) if c == "n" => {
+            s.run(Command::SelectTool(Tool::Pin), tx);
+            true
+        }
         Key::Text(c) if c == "z" && !ev.mods.cmd && !ev.mods.ctrl => {
             s.run(Command::SelectTool(Tool::Region), tx);
             true
