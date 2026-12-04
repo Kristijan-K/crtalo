@@ -1,4 +1,5 @@
 //! Pointer gestures and viewport changes: selection, drawing, resizing, erasing and panning.
+use super::annotate;
 use super::command::Tool;
 use super::headless::fitted;
 use super::selection::{self, HANDLES, Handle};
@@ -71,6 +72,13 @@ pub(super) enum Gesture {
     },
     Pan {
         last: [f32; 2],
+    },
+    /// A drag with the image tool over the selected picture.
+    Image {
+        mode: super::annotate::Mode,
+        image: String,
+        start: Point,
+        current: Point,
     },
 }
 
@@ -303,6 +311,9 @@ impl AppState {
         if self.modal != Modal::None {
             return;
         }
+        if self.present_drag(drag) {
+            return;
+        }
         self.cursor = Some([drag.x, drag.y]);
         let point = self.screen_to_world(drag.x, drag.y);
         match drag.phase {
@@ -313,6 +324,9 @@ impl AppState {
     }
 
     fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point) {
+        if self.image_tool_down(point) {
+            return;
+        }
         // A gesture mutates the working copy before it is committed. Invalidate any in-flight
         // AI preview before that temporary state becomes visible, but let a pen stroke that
         // does not touch the AI's own work merely pause it (see pause_or_cancel_ai).
@@ -402,7 +416,7 @@ impl AppState {
             } else {
                 self.gesture = Some(Gesture::Resize {
                     before: self.store.document.clone(),
-                    ids: self.selected.clone(),
+                    ids: annotate::with_marks(&self.store.document, &self.selected),
                     handle,
                     bounds0: set.bounds,
                     rotation0: set.rotation,
@@ -541,6 +555,7 @@ impl AppState {
                 }
             }
             Some(Gesture::Marquee { current, .. }) => *current = point,
+            Some(Gesture::Image { current, .. }) => *current = point,
             Some(Gesture::Resize {
                 before,
                 ids,
@@ -702,8 +717,9 @@ impl AppState {
                 }
             }
             Some(Gesture::ShapeDrag { before, id, .. }) => {
-                let after = std::mem::replace(&mut self.store.document, before);
+                let mut after = std::mem::replace(&mut self.store.document, before);
                 if !drag.cancelled() {
+                    annotate::adopt(&mut after, std::slice::from_ref(&id));
                     self.commit(after);
                     self.selected = vec![id];
                     self.tool = Tool::Select;
@@ -726,6 +742,11 @@ impl AppState {
                 self.finish_marquee(start, current, additive);
             }
             Some(Gesture::Marquee { .. }) => {}
+            Some(Gesture::Image {
+                mode, image, start, ..
+            }) if !drag.cancelled() => {
+                self.finish_image_gesture(mode, image, start, point);
+            }
             Some(Gesture::Stroke(mut pen)) if !drag.cancelled() => {
                 // A release can be the first event at its final position.
                 pen.move_to(point);
@@ -764,6 +785,7 @@ impl AppState {
                             id
                         }
                     };
+                    annotate::adopt(&mut next, std::slice::from_ref(&id));
                     self.commit(next);
                     if recognized.is_some() {
                         self.selected = vec![id];
@@ -812,6 +834,7 @@ impl AppState {
                 let id = e.id.clone();
                 let mut next = self.store.document.clone();
                 next.elements.push(e);
+                annotate::adopt(&mut next, std::slice::from_ref(&id));
                 self.commit(next);
                 self.selected = vec![id];
                 self.tool = Tool::Select;
@@ -927,9 +950,14 @@ impl AppState {
         }
     }
 
+    /// Shows or hides the outlines of what the last AI run changed.
+    pub fn toggle_changes(&mut self) {
+        self.changes.shown = !self.changes.shown;
+    }
+
     pub fn wheel(&mut self, e: WheelEvent) -> bool {
-        // Never serialize the uncommitted geometry of a drag.
-        if self.gesture.is_some() || self.modal != Modal::None {
+        // Never serialize the uncommitted geometry of a drag; a presentation has its own camera.
+        if self.gesture.is_some() || self.modal != Modal::None || self.presenting() {
             return true;
         }
         if e.mods.cmd || e.mods.ctrl {

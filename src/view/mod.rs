@@ -2,12 +2,16 @@
 mod ai_panel;
 mod canvas;
 mod chrome;
+mod history;
+mod image_tools;
 mod inline_text;
 mod layers;
 mod modal;
 #[cfg(test)]
 mod panel_tests;
 mod paste_chooser;
+mod present;
+mod recovery;
 mod replay_bar;
 mod style_panel;
 mod toolbar;
@@ -125,24 +129,37 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     // The canvas follows its paper, which need not match the app's theme.
     let canvas_palette = Palette::new(theme.dark);
-    if !(s.canvas_only && s.headless.plain) {
+    if !(s.canvas_only && s.headless.plain) && !s.presenting() {
         root = root.child(canvas::grid(&context, &canvas_palette));
     }
     root = root.child(canvas::document(s, &context, &theme, &canvas_palette));
     if let Some(chooser) = paste_chooser::paste_chooser(s, w, h, &p) {
         root = root.child(chooser);
     }
+
     if s.canvas_only && s.headless.grid_overlay {
         root = root.child(overlay::grid(&viewport, [w, h]));
     }
     if s.canvas_only {
         return root;
     }
+    // A presentation is the slide alone: no chrome, panels or status.
+    if s.presenting() {
+        return present::overlay(root, s, w, h, &p);
+    }
     root = chrome::chrome(root, s, w, h, &p);
     root = style_panel::panel_view(root, s, h, &p);
     root = layers::panel_view(root, s, h, &p);
+    root = history::panel_view(root, s, w, &p);
     root = ai_panel::panel_view(root, s, w, h, &p);
+    root = recovery::banner(root, s, w, &p);
     root = chrome::status(root, s, &p);
+    // Above the chrome, so the picture's tools are never hidden behind the title or toolbar.
+    if s.modal == Modal::None
+        && let Some(tools) = image_tools::bar(s, w, &p)
+    {
+        root = root.child(tools);
+    }
     if s.popover.is_some() {
         root = root.child(
             el().key("popover-scrim")

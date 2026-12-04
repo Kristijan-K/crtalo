@@ -27,7 +27,11 @@ Images belong in a folder beside the drawing: `name.rune-canvas.json` uses `name
 
 Version 1 drawings still open; they upgrade to version 2 on the first edit. Explicit colours are preserved in both themes, while `auto` ink follows the paper. New pen strokes record their points and elapsed milliseconds; pressure is not invented when the input device does not supply it.
 
-An untitled drawing is never written to disk automatically. **Save it before closing**: the current Rune close hook cannot prompt or prevent the window from closing, so an unsaved drawing is lost on close. Older recovery documents are not deleted or opened automatically; use Open to access one if needed.
+An untitled drawing is never written to disk as a document. While it has changes, OpenDraw copies it to a private recovery folder, `~/.local/share/opendraw/recovery/`, every 30 seconds and on close. On the next start with no file, a banner offers to recover the newest copy left by a window that is no longer running (the check uses `/proc`, so it works on Linux). **Recover** loads it as an untitled drawing; **Discard** moves it to `recovery/trash/`, which is deleted after seven days. Saving the drawing removes its copy. Older `recovered-*` copies from failed close-time saves are not opened automatically; use Open to access one if needed.
+
+**Named versions.** Ctrl+Alt+S saves a named version of a saved drawing, "Version 3, 10:42" by default, into `<name>.history/` beside it. File > History lists the versions, newest first. **Preview** shows one read-only until you close it; **Restore** makes its content the drawing in one undo step, after first saving the current content as an automatic "Before restore" version (file names end in `-auto`). Rename changes a version's name. At most 200 versions are kept; the oldest automatic ones go first.
+
+**Presenting.** F5 or File > Present shows each frame as a slide, in drawing order (reorder frames in the Layers panel), fitted to the window. Arrow keys, space or a click go to the next slide, Left or Backspace to the previous; R replays the current slide; Q still gives the laser pointer; Esc leaves and the drawing's own view is unchanged. A drawing without frames presents as one slide.
 
 ## Draw
 
@@ -58,6 +62,20 @@ Drag a selection to move it; drag its bottom-right handle to resize. Scroll to p
 Rune's native Wayland backend does not yet receive tablet-pen events. If a drawing tablet is connected at launch and XWayland is available, OpenDraw automatically uses XWayland so the stylus can select tools and draw. Connect the tablet before starting OpenDraw, or restart the app after plugging it in. If the tablet is not detected, start with `OPENDRAW_BACKEND=x11 ./target/debug/opendraw` to request the same compatibility mode. Set `OPENDRAW_BACKEND=wayland` to keep native Wayland, or `OPENDRAW_BACKEND=auto` for the default. If XWayland is unavailable, OpenDraw continues in native Wayland and the stylus may not work.
 
 This mode treats the stylus as a pointer: pressure, tilt, and eraser support are not yet available. Fractional scaling and other XWayland behavior may differ from native Wayland.
+
+## Mark up a screenshot
+
+`opendraw annotate FILE.png` opens a new untitled drawing with the picture at 100% (fitted when it is larger than the window), selected, with the image toolbar above it. `opendraw annotate -` reads the PNG (or JPEG or WebP) from stdin, up to 32 MB.
+
+With the picture selected, the toolbar offers: **Crop** (drag a rectangle, then Enter applies it, Escape cancels), **Redact** (each drag adds a solid block that export destroys), **Trace** (35% opacity and locked, so you can draw over it; again restores it), **Steps** (click to drop numbered markers that continue from the highest existing number), **Callout** (drag from the point to where the note goes; the note is typed into a box), **Spotlight** (dims everything outside a dragged rectangle), **Lock**, **Reset** (removes the crop, redactions and spotlight) and **Renumber** (numbers the steps 1, 2, 3... in drawing order). Marks drawn over a picture belong to it: they move, scale and delete with it.
+
+**Ctrl+Shift+C** copies the selection (or the whole drawing when nothing is selected) to the clipboard as a PNG.
+
+On Omarchy, bind a screenshot region straight into the editor:
+
+```bash
+grim -g "$(slurp)" - | opendraw annotate -
+```
 
 ## AI and privacy
 

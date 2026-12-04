@@ -457,7 +457,13 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     }
     if let Some(image) = image {
         (&image.asset, &image.alt).hash(state);
-        for v in image.crop.iter().chain(&image.redact).flatten() {
+        for v in image
+            .crop
+            .iter()
+            .chain(&image.redact)
+            .chain(image.spotlight.iter())
+            .flatten()
+        {
             v.to_bits().hash(state);
         }
     }

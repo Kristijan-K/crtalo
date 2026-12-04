@@ -195,7 +195,20 @@ pub(super) fn status(mut root: El, s: &AppState, p: &Palette) -> El {
         } else {
             s.status.clone()
         };
-        row().gap(8.0).child(small(p, label))
+        let mut line = row().gap(8.0).center_y().child(small(p, label));
+        if !s.changes.is_empty() {
+            let toggle = if s.changes.shown {
+                "Hide changes"
+            } else {
+                "Show changes"
+            };
+            line = line.child(
+                button(p, toggle, s.changes.shown)
+                    .key("toggle-changes")
+                    .on_press(|s: &mut AppState| s.toggle_changes()),
+            );
+        }
+        line
     };
     root = root.child(
         panel(p)

@@ -246,6 +246,12 @@ pub struct ImageData {
     /// so the source can be kept with the picture.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<PictureSource>,
+    /// The area left lit, as fractions of the original; the rest of the picture is dimmed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spotlight: Option<[f32; 4]>,
+    /// Set while the picture is traced: the opacity and lock it had before, restored on untrace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trace: Option<Trace>,
 }
 
 /// The text a picture was drawn from, and what kind of text it is.
@@ -254,6 +260,13 @@ pub struct PictureSource {
     /// `mermaid` for now.
     pub format: String,
     pub text: String,
+}
+
+/// What a traced picture was before tracing made it faint and locked.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Trace {
+    pub opacity: f32,
+    pub locked: bool,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -611,6 +624,10 @@ fn valid_content(e: &Element) -> bool {
                 && i.crop.as_ref().is_none_or(valid_fraction)
                 && i.redact.len() <= 1_000
                 && i.redact.iter().all(valid_fraction)
+                && i.spotlight.as_ref().is_none_or(valid_fraction)
+                && i.trace
+                    .as_ref()
+                    .is_none_or(|t| (0.0..=1.0).contains(&t.opacity))
                 && i.alt.as_ref().is_none_or(|s| s.len() <= 10_000)
         })
         && e.code.as_ref().is_none_or(|c| {

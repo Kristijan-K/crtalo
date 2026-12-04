@@ -41,7 +41,9 @@ impl AppState {
             let value = self.edit.text.trim().to_owned();
             if let Some(mut e) = draft.filter(|_| !value.is_empty()) {
                 e.label = Some(value.clone());
+                let id = e.id.clone();
                 next.elements.push(e);
+                super::annotate::adopt(&mut next, std::slice::from_ref(&id));
             } else if let Some(id) = id {
                 if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
                     e.label = (!value.is_empty()).then_some(value);
@@ -97,7 +99,7 @@ impl AppState {
             return;
         }
         let mut next = self.store.document.clone();
-        let ids = self.selected.clone();
+        let ids = super::annotate::with_marks(&self.store.document, &self.selected);
         let deleted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
         next.elements.retain(|e| !ids.contains(&e.id));
         for e in &mut next.elements {
