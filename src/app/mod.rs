@@ -45,6 +45,7 @@ pub enum Popover {
     FileMenu,
     BrushFlyout,
     PaletteSets,
+    MoreTools,
 }
 
 const SPINNER_FRAME: Duration = Duration::from_millis(350);

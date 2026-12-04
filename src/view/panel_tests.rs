@@ -102,3 +102,59 @@ fn the_hex_field_shows_the_current_stroke() {
     );
     assert!(has(&rt, "stroke-hex-input"));
 }
+
+fn rt_sized(s: AppState, w: f32, h: f32) -> Runtime<AppState> {
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        (w, h),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.frame(0.0);
+    rt
+}
+
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+#[test]
+fn the_toolbar_never_overlaps_the_title_or_the_ai_box() {
+    for (w, h) in [
+        (900.0, 600.0),
+        (1000.0, 700.0),
+        (1280.0, 800.0),
+        (1440.0, 900.0),
+        (1600.0, 1000.0),
+    ] {
+        let rt = rt_sized(state(), w, h);
+        let toolbar = rect_of(&rt, "chrome-toolbar");
+        for other in ["chrome-brand", "chrome-settings"] {
+            assert!(
+                !overlaps(toolbar, rect_of(&rt, other)),
+                "{w}x{h}: toolbar {toolbar:?} overlaps {other}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_narrow_toolbar_keeps_the_rare_tools_in_a_more_flyout() {
+    let mut rt = rt_sized(state(), 900.0, 600.0);
+    assert!(!has(&rt, "tool-image"));
+    click(&mut rt, "tool-more");
+    assert!(has(&rt, "more-tool-image"));
+    click(&mut rt, "more-tool-image");
+    assert_eq!(rt.state.tool, Tool::Image);
+    assert!(!has(&rt, "more-tools"), "choosing a tool closes the flyout");
+}
+
+#[test]
+fn a_wide_toolbar_shows_every_tool() {
+    let rt = rt_sized(state(), 1440.0, 900.0);
+    assert!(has(&rt, "tool-image"));
+    assert!(!has(&rt, "tool-more"));
+}

@@ -312,6 +312,10 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             .stroke(vec![[20.0, 4.0], [21.4, 2.6]], 1.4, color)
             .stroke(vec![[21.5, 7.0], [23.2, 7.0]], 1.4, color)
             .stroke(vec![[17.0, 3.0], [17.0, 1.3]], 1.4, color),
+        "more" => shape()
+            .fill(circle_points(6.0, 12.0, 1.7), color)
+            .fill(circle_points(12.0, 12.0, 1.7), color)
+            .fill(circle_points(18.0, 12.0, 1.7), color),
         "chevron-down" => shape().stroke_with(
             vec![[8.0, 10.0], [12.0, 14.0], [16.0, 10.0]],
             false,
@@ -418,23 +422,9 @@ pub(super) fn icon(name: &str, color: Color) -> El {
     canvas(s).size(19.0, 19.0)
 }
 
-/// An icon button: no text glyph, a tooltip with its shortcut, and the active wash when `on`.
-fn tool(
-    p: &Palette,
-    key: &str,
-    name: &str,
-    tip: &str,
-    shortcut: &str,
-    on: bool,
-    enabled: bool,
-) -> El {
-    let ink = if !enabled {
-        p.muted.alpha(0.45)
-    } else if on {
-        p.accent
-    } else {
-        p.ink
-    };
+/// An icon button: no text glyph, a tooltip with its name and a keycap for its shortcut, and the
+/// active wash when `on`.
+fn tool(p: &Palette, key: &str, name: &str, tip: &str, shortcut: &str, on: bool) -> El {
     col()
         .key(key)
         .center()
@@ -444,26 +434,53 @@ fn tool(
         .fill(if on { p.wash } else { Color::TRANSPARENT })
         .role("button")
         .label(tip)
-        .focusable(enabled)
-        .help(format!("{tip} — {shortcut}"))
-        .child(icon(name, ink))
+        .focusable(true)
+        .help(tip)
+        .help_keys([shortcut])
+        .child(icon(name, if on { p.accent } else { p.ink }))
 }
 
 fn divider(p: &Palette) -> El {
     el().w(1.0).h(22.0).fill(p.border)
 }
 
+/// The toolbar's width in points, from its fixed buttons: `collapsed` drops the five rarely
+/// used tools into the More flyout and adds its button.
+fn width_of(collapsed: bool, gap: f32) -> f32 {
+    let (tools, dividers, children) = if collapsed {
+        (492.0, 3.0, 20.0)
+    } else {
+        (628.0, 4.0, 25.0)
+    };
+    tools + dividers + (children - 1.0) * gap + 12.0
+}
+
+/// Where the toolbar goes: centred in the room between the title box and the AI box, so it
+/// never overlaps either. Returns `(x, width, collapsed)`.
+pub(super) fn placement(w: f32) -> (f32, f32, bool) {
+    let gap = gap_for(w);
+    let room = (w - 290.0).max(0.0);
+    let collapsed = width_of(false, gap) > room;
+    let width = width_of(collapsed, gap);
+    let centre = (180.0 + (w - 110.0).max(180.0)) / 2.0;
+    let x = (centre - width / 2.0).max(180.0);
+    (x, width, collapsed)
+}
+
+fn gap_for(w: f32) -> f32 {
+    if w < 1100.0 { 2.0 } else { 4.0 }
+}
+
 /// The icon toolbar under the title: tools grouped as in the design, a brush flyout on Pen,
-/// and the active tool shown with the accent wash. Narrows its gaps down to the 900-wide
-/// minimum instead of wrapping.
+/// and the rarely used tools behind a More flyout when the window is narrow.
 pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
-    let gap = if w < 1100.0 { 2.0 } else { 4.0 };
+    let (_, _, collapsed) = placement(w);
     let pen_group = row()
         .key("tool-pen-group")
         .gap(0.0)
         .items_center()
         .child(
-            tool(p, "tool-pen", "pen", "Pen", "P", s.tool == Tool::Pen, true)
+            tool(p, "tool-pen", "pen", "Pen", "P", s.tool == Tool::Pen)
                 .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Pen), tx)),
         )
         .child(
@@ -485,9 +502,9 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                     };
                 }),
         );
-    row()
+    let mut row = row()
         .key("toolbar-row")
-        .gap(gap)
+        .gap(gap_for(w))
         .padding(5.0)
         .items_center()
         .child(
@@ -498,13 +515,12 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                 "Select",
                 "V",
                 s.tool == Tool::Select,
-                true,
             )
             .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Select), tx)),
         )
         .child(
-            tool(p, "tool-hand", "hand", "Hand", "H", false, false)
-                .help("Hand — H (pan; coming soon)"),
+            tool(p, "tool-hand", "hand", "Hand", "H", s.tool == Tool::Hand)
+                .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Hand), tx)),
         )
         .child(pen_group)
         .child(
@@ -514,30 +530,36 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                 "highlighter",
                 "Highlighter",
                 "M",
-                false,
-                false,
+                s.tool == Tool::Highlighter,
             )
-            .help("Highlighter — M (coming soon)"),
+            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Highlighter), tx)),
         )
         .child(
-            tool(p, "tool-eraser", "eraser", "Eraser", "E", false, false)
-                .help("Eraser — E (coming soon)"),
+            tool(
+                p,
+                "tool-eraser",
+                "eraser",
+                "Eraser",
+                "E",
+                s.tool == Tool::Eraser,
+            )
+            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Eraser), tx)),
         )
         .child(divider(p))
         .child(
-            tool(p, "tool-rect", "rect", "Rectangle", "R", false, true)
+            tool(p, "tool-rect", "rect", "Rectangle", "R", false)
                 .on_press(|s: &mut AppState| s.insert("rect")),
         )
         .child(
-            tool(p, "tool-ellipse", "ellipse", "Ellipse", "O", false, true)
+            tool(p, "tool-ellipse", "ellipse", "Ellipse", "O", false)
                 .on_press(|s: &mut AppState| s.insert("ellipse")),
         )
         .child(
-            tool(p, "tool-diamond", "diamond", "Diamond", "G", false, true)
+            tool(p, "tool-diamond", "diamond", "Diamond", "G", false)
                 .on_press(|s: &mut AppState| s.insert("diamond")),
         )
         .child(
-            tool(p, "tool-line", "line", "Line", "L", false, true)
+            tool(p, "tool-line", "line", "Line", "L", false)
                 .on_press(|s: &mut AppState| s.insert("line")),
         )
         .child(
@@ -548,65 +570,145 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                 "Arrow",
                 "A",
                 s.tool == Tool::Arrow,
-                true,
             )
             .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Arrow), tx)),
         )
         .child(divider(p))
         .child(
-            tool(p, "tool-text", "text", "Text", "T", false, true)
+            tool(p, "tool-text", "text", "Text", "T", false)
                 .on_press_tx(|s: &mut AppState, tx| s.run(Command::OpenText, tx)),
         )
         .child(
-            tool(p, "tool-sticky", "sticky", "Sticky note", "S", false, true)
+            tool(p, "tool-sticky", "sticky", "Sticky note", "S", false)
                 .on_press(|s: &mut AppState| s.insert("sticky")),
         )
         .child(
-            tool(p, "tool-frame", "frame", "Frame", "F", false, true)
+            tool(p, "tool-frame", "frame", "Frame", "F", false)
                 .on_press(|s: &mut AppState| s.insert("frame")),
         )
-        .child(divider(p))
-        .child(
-            tool(p, "tool-image", "image", "Image", "I", false, false)
-                .help("Image — I (paste an image for now)"),
-        )
-        .child(
-            tool(p, "tool-code", "code", "Code card", "`", false, true)
-                .on_press(|s: &mut AppState| s.insert("code")),
-        )
-        .child(
+        .child(divider(p));
+    if collapsed {
+        row = row.child(
             tool(
                 p,
-                "tool-ui",
-                "ui",
-                "UI primitive",
-                "U",
-                s.modal == Modal::Picker,
-                true,
+                "tool-more",
+                "more",
+                "More tools",
+                "",
+                s.popover == Some(Popover::MoreTools),
             )
+            .label("More tools")
+            .help("More tools — image, code card, UI primitive, laser, eyedropper")
             .on_press(|s: &mut AppState| {
-                if s.modal == Modal::None {
-                    s.modal = Modal::Picker
-                }
+                s.popover = if s.popover == Some(Popover::MoreTools) {
+                    None
+                } else {
+                    Some(Popover::MoreTools)
+                };
             }),
-        )
-        .child(divider(p))
-        .child(
-            tool(
-                p,
-                "tool-eyedropper",
-                "eyedropper",
-                "Eyedropper",
-                "Q",
-                false,
-                false,
-            )
-            .help("Eyedropper — Q (coming soon)"),
-        )
-        .child(
-            tool(p, "tool-laser", "laser", "Laser pointer", "Y", false, false)
-                .help("Laser pointer — Y (coming soon)"),
-        )
+        );
+    } else {
+        for item in MORE_TOOLS {
+            row = row.child(more_tool_button(p, s, item));
+        }
+    }
+    row
+}
+
+/// The tools the narrow toolbar keeps in its More flyout: key, glyph, name, shortcut, and what
+/// pressing does.
+#[derive(Clone, Copy)]
+enum MoreAction {
+    Tool(Tool),
+    Code,
+    Ui,
+}
+
+const MORE_TOOLS: &[(&str, &str, &str, &str, MoreAction)] = &[
+    (
+        "tool-image",
+        "image",
+        "Image",
+        "I",
+        MoreAction::Tool(Tool::Image),
+    ),
+    ("tool-code", "code", "Code card", "`", MoreAction::Code),
+    ("tool-ui", "ui", "UI primitive", "U", MoreAction::Ui),
+    (
+        "tool-laser",
+        "laser",
+        "Laser pointer",
+        "Y",
+        MoreAction::Tool(Tool::Laser),
+    ),
+    (
+        "tool-eyedropper",
+        "eyedropper",
+        "Eyedropper",
+        "Q",
+        MoreAction::Tool(Tool::Eyedropper),
+    ),
+];
+
+fn run_more(s: &mut AppState, action: MoreAction, tx: &mut rune::Tx) {
+    s.popover = None;
+    match action {
+        MoreAction::Tool(tool) => s.run(Command::SelectTool(tool), tx),
+        MoreAction::Code => s.insert("code"),
+        MoreAction::Ui => {
+            if s.modal == Modal::None {
+                s.modal = Modal::Picker
+            }
+        }
+    }
+}
+
+/// One of the rarely used tools, as a toolbar button (wide toolbar) or a flyout row (narrow).
+fn more_tool_button(p: &Palette, s: &AppState, item: &(&str, &str, &str, &str, MoreAction)) -> El {
+    let (key, glyph, name, shortcut, action) = *item;
+    let on = match action {
+        MoreAction::Tool(tool) => s.tool == tool,
+        MoreAction::Ui => s.modal == Modal::Picker,
+        MoreAction::Code => false,
+    };
+    tool(p, key, glyph, name, shortcut, on)
+        .on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx))
+}
+
+/// The More flyout under the toolbar, for the narrow layout.
+pub(super) fn more_flyout(s: &AppState, p: &Palette, x: f32) -> El {
+    let mut body = col().key("more-tools-list").padding(6.0).gap(2.0);
+    for item in MORE_TOOLS {
+        let (key, glyph, name, shortcut, action) = *item;
+        let on = match action {
+            MoreAction::Tool(tool) => s.tool == tool,
+            MoreAction::Ui => s.modal == Modal::Picker,
+            MoreAction::Code => false,
+        };
+        body = body.child(
+            row()
+                .key(format!("more-{key}"))
+                .gap(8.0)
+                .items_center()
+                .px(8.0)
+                .py(6.0)
+                .radius(6.0)
+                .fill(if on { p.wash } else { Color::TRANSPARENT })
+                .role("menuitem")
+                .label(name)
+                .focusable(true)
+                .child(icon(glyph, if on { p.accent } else { p.ink }))
+                .child(small(p, name))
+                .child(el().grow(1.0))
+                .child(small(p, shortcut))
+                .on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx)),
+        );
+    }
+    panel(p)
+        .key("more-tools")
+        .child(body)
+        .absolute(x, 62.0)
+        .w(190.0)
 }
 
 const BRUSHES: &[(crate::scene::Brush, &str, &str)] = &[

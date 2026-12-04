@@ -7,8 +7,7 @@ use rune::tok::type_;
 use rune::{El, row, text};
 
 pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
-    let toolbar_width = 620.0_f32.min((w - 250.0).max(360.0));
-    let toolbar_x = ((w - toolbar_width) / 2.0).max(170.0);
+    let (toolbar_x, _, _) = toolbar::placement(w);
     root = root
         .child(
             panel(p)
