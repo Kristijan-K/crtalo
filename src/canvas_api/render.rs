@@ -357,6 +357,7 @@ pub fn read_asset(directories: &[PathBuf], name: &str) -> Result<Vec<u8>, String
     let path = directories
         .iter()
         .map(|d| d.join(name))
+        .chain(std::iter::once(crate::assets::embedded_folder().join(name)))
         .find(|p| p.is_file())
         .ok_or("The image file is missing")?;
     read_limited(&path)

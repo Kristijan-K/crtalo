@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 pub(super) type OpenedDocument = (PathBuf, Vec<u8>);
 
-pub(super) fn app_data() -> PathBuf {
+pub(crate) fn app_data() -> PathBuf {
     std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -61,14 +61,40 @@ impl AppState {
     }
 
     pub(super) fn queue_save(&mut self) {
-        if let Some(p) = &self.persistence {
-            self.saving = true;
-            self.status = "Saving…".into();
-            p.save(self.store.document.clone(), self.store.revision);
-        } else {
+        if self.persistence.is_none() {
             self.saving = false;
             self.status = UNSAVED_STATUS.into();
+            return;
         }
+        match self.written() {
+            Ok(document) => {
+                self.saving = true;
+                self.status = "Saving…".into();
+                if let Some(p) = &self.persistence {
+                    p.save(document, self.store.revision);
+                }
+            }
+            Err(e) => {
+                self.saving = false;
+                self.error = Some(e);
+                self.status = "Autosave paused".into();
+            }
+        }
+    }
+
+    /// The drawing as its file is written. The images are first moved to where the document's
+    /// setting keeps them, so the file and the editor agree, and then embedded if it embeds them.
+    fn written(&mut self) -> Result<Document, String> {
+        if let Some(path) = self.file.clone() {
+            let embed = self.store.document.embed_assets;
+            let home = assets::home_folder(&path, embed);
+            if self.assets.folder() != home {
+                self.assets
+                    .copy_to(&home, &self.store.document, self.store.history())?;
+                self.assets = Assets::for_document(&path, embed).with_waker_of(&self.assets);
+            }
+        }
+        persistence::embedded(&self.store.document, &self.assets.folders())
     }
 
     pub(super) fn perform_document_action(&mut self, action: DocumentAction) -> Result<(), String> {
@@ -96,7 +122,7 @@ impl AppState {
         });
         self.file = opened.map(|(path, _)| path);
         self.assets = match &self.file {
-            Some(path) => Assets::for_document(path),
+            Some(path) => Assets::for_document(path, self.store.document.embed_assets),
             None => Assets::untitled(),
         }
         .with_waker_of(&self.assets);
@@ -201,8 +227,9 @@ impl AppState {
             self.store.revision,
             self.waker.clone(),
         ));
-        // The images were copied beside the new file before it was written.
-        self.assets = Assets::for_document(&path).with_waker_of(&self.assets);
+        // The images were copied to where the new file keeps them before it was written.
+        self.assets = Assets::for_document(&path, self.store.document.embed_assets)
+            .with_waker_of(&self.assets);
         self.file = Some(path.clone());
         self.forget_recovery();
         self.saving = false;
@@ -210,23 +237,26 @@ impl AppState {
         self.status = format!("Saved: {}", path.display());
     }
 
-    /// Put every image the drawing needs beside a file that is about to be written.
-    fn copy_assets(&self, path: &Path) -> Result<(), String> {
+    /// Put every image the drawing needs where a file with this setting keeps them, before the
+    /// file is written.
+    fn copy_assets(&self, path: &Path, embed: bool) -> Result<(), String> {
         self.assets.copy_to(
-            &assets::folder_for(path),
+            &assets::home_folder(path, embed),
             &self.store.document,
             self.store.history(),
         )
     }
 
     pub(super) fn save_default_in(&mut self, directory: &Path, date: &str) -> Result<(), String> {
+        let embed = self.store.document.embed_assets;
         for index in 1u64..=u64::MAX {
             let path = directory.join(format!("{date}-{index}.rune-canvas.json"));
             if path.exists() {
                 continue;
             }
-            self.copy_assets(&path)?;
-            if let Some(bytes) = persistence::create_new(&path, &self.store.document)? {
+            self.copy_assets(&path, embed)?;
+            let written = self.written()?;
+            if let Some(bytes) = persistence::create_new(&path, &written)? {
                 self.adopt_saved_file(path, bytes);
                 return Ok(());
             }
@@ -235,8 +265,12 @@ impl AppState {
     }
 
     pub(super) fn save_current(&mut self) -> Result<(), String> {
-        if let Some(p) = &self.persistence {
-            p.save(self.store.document.clone(), self.store.revision);
+        if self.persistence.is_some() {
+            let document = self.written()?;
+            let Some(p) = &self.persistence else {
+                return Ok(());
+            };
+            p.save(document, self.store.revision);
             p.flush()?;
             self.saving = false;
             self.error = None;
@@ -266,8 +300,10 @@ impl AppState {
         }
     }
 
-    pub(super) fn save_named(&mut self, path: PathBuf) -> Result<(), String> {
-        if self.file.as_ref() == Some(&path) {
+    /// Writes the drawing to `path`, a new file. `embed` says whether its images go in the file;
+    /// the drawing takes that setting, and its images move to where it keeps them.
+    pub(super) fn save_named(&mut self, path: PathBuf, embed: bool) -> Result<(), String> {
+        if self.file.as_ref() == Some(&path) && embed == self.store.document.embed_assets {
             return self.save_current();
         }
         if let Some(p) = &self.persistence {
@@ -277,32 +313,53 @@ impl AppState {
         if path.exists() {
             return Err("Choose a new file to avoid overwriting an existing drawing.".into());
         }
-        self.copy_assets(&path)?;
-        let bytes = persistence::create_new(&path, &self.store.document)?
+        let mut document = self.store.document.clone();
+        document.embed_assets = embed;
+        self.copy_assets(&path, embed)?;
+        let written = persistence::embedded(&document, &self.assets.folders())?;
+        let bytes = persistence::create_new(&path, &written)?
             .ok_or("Choose a new file to avoid overwriting an existing drawing.")?;
+        if embed != self.store.document.embed_assets {
+            // The file holds this setting now, so the drawing does too; it is one undo step.
+            self.commit_without_save(document);
+        }
         self.adopt_saved_file(path, bytes);
         Ok(())
     }
 
     pub fn save_as(&mut self, tx: &mut Tx) {
+        self.save_as_with(tx, self.store.document.embed_assets);
+    }
+
+    /// Save As, into one file that holds every image the drawing uses.
+    pub fn save_as_single(&mut self, tx: &mut Tx) {
+        self.save_as_with(tx, true);
+    }
+
+    fn save_as_with(&mut self, tx: &mut Tx, embed: bool) {
         self.settle_text();
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        let title = if embed {
+            "Save drawing as a single file"
+        } else {
+            "Save drawing as"
+        };
         tx.save_file(
             FileDialogOptions {
-                title: "Save drawing as".into(),
+                title: title.into(),
                 directory: drawings_directory().ok().filter(|p| p.is_dir()),
                 file_name: Some("drawing.rune-canvas.json".into()),
                 ..Default::default()
             }
             .filter("OpenDraw", &["json"]),
-            |s: &mut AppState, result, _| match result {
+            move |s: &mut AppState, result, _| match result {
                 Ok(Some(mut path)) => {
                     if path.extension().is_none() {
                         path.set_extension("rune-canvas.json");
                     }
-                    if let Err(e) = s.save_named(path) {
+                    if let Err(e) = s.save_named(path, embed) {
                         s.error = Some(e);
                     }
                 }
@@ -310,6 +367,17 @@ impl AppState {
                 Err(e) => s.error = Some(e.to_string()),
             },
         );
+    }
+
+    /// File > Embed images in file: turns the setting on or off for this drawing.
+    pub fn toggle_embed_images(&mut self) {
+        self.settle_text();
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        next.embed_assets = !next.embed_assets;
+        self.commit(next);
     }
 
     /// File > Export: asks for a file, then writes the whole drawing in that format.

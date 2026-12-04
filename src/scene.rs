@@ -2,7 +2,7 @@
 use crate::geometry;
 pub use crate::geometry::arrow_points;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use uuid::Uuid;
 
 const MAX_ELEMENTS: usize = 10_000;
@@ -96,6 +96,13 @@ pub struct Document {
     #[serde(default)]
     pub viewport: Viewport,
     pub elements: Vec<Element>,
+    /// Keep every image the drawing uses inside the saved file. Absent means false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub embed_assets: bool,
+    /// The images of an embedded drawing, by asset name, as base64. Filled only while a copy is
+    /// written or read; it is never kept in the drawing's own state or its history.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub embedded_assets: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -144,6 +151,8 @@ impl Default for Document {
             },
             viewport: Viewport::default(),
             elements: Vec::new(),
+            embed_assets: false,
+            embedded_assets: BTreeMap::new(),
         }
     }
 }

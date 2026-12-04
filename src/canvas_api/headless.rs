@@ -46,6 +46,7 @@ impl Stored {
         d.strokes_since_look = self.strokes_since_look;
         d.stage = self.stage;
         d.assets.push(assets);
+        d.assets.push(crate::assets::embedded_folder());
         d
     }
     fn from_draft(d: &Draft) -> Self {
@@ -119,7 +120,8 @@ fn save(draft: &Draft, dir: &Path) -> Result<(), String> {
     // canvas.json is the authoritative document and revision, replaced atomically together.
     let bytes = serde_json::to_vec(&Stored::from_draft(draft)).map_err(|e| e.to_string())?;
     render::replace_private(&dir.join("canvas.json"), &bytes)?;
-    let bytes = serde_json::to_vec_pretty(&draft.document).map_err(|e| e.to_string())?;
+    let document = crate::persistence::embedded(&draft.document, &draft.assets)?;
+    let bytes = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
     render::replace_private(&dir.join("drawing.rune-canvas.json"), &bytes)
 }
 fn failure(e: impl Into<String>) -> Value {

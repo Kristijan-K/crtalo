@@ -1,8 +1,10 @@
 //! Content-addressed images beside a document.
 //!
 //! `name.rune-canvas.json` keeps its images in `name.assets/sha256-<hash>.<ext>`. A drawing that
-//! has no file yet uses a private folder for the session. Names come only from content hashes, so
-//! nothing in a document can name a path, and nothing is read through a symlink.
+//! has no file yet uses a private folder for the session. A drawing that embeds its images keeps
+//! them in one shared, content-addressed folder under the app data directory, which every lookup
+//! also searches. Names come only from content hashes, so nothing in a document can name a path,
+//! and nothing is read through a symlink.
 use crate::scene::{Document, valid_asset};
 use rune::{Image, ImageCache, Waker};
 use sha2::{Digest, Sha256};
@@ -15,7 +17,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-const MAX_BYTES: u64 = 32 * 1024 * 1024;
+/// The largest image file, in bytes.
+pub const MAX_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_SVG_BYTES: usize = 4 * 1024 * 1024;
 /// The largest side Rune decodes.
 const MAX_SIDE: u32 = 8_192;
@@ -89,6 +92,8 @@ impl Decoded {
 
 pub struct Assets {
     folder: PathBuf,
+    /// The shared folder of embedded images, searched after `folder`.
+    embedded: PathBuf,
     /// Deletes a session folder with its owner.
     temporary: bool,
     decoded: Arc<Mutex<Decoded>>,
@@ -171,6 +176,32 @@ pub fn folder_for(document: &Path) -> PathBuf {
     document.with_file_name(format!("{stem}.assets"))
 }
 
+/// The folder a document's images live in: beside the file, or the shared embedded folder when
+/// the document carries its images in the file.
+pub fn home_folder(document: &Path, embed: bool) -> PathBuf {
+    if embed {
+        embedded_folder()
+    } else {
+        folder_for(document)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests keep embedded images in their own folder, not in the user's data directory.
+    pub static EMBEDDED_FOLDER: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// The shared folder of images that were embedded in a drawing file. Content-addressed, so a
+/// name always holds the same bytes, and searched after a drawing's own folder.
+pub fn embedded_folder() -> PathBuf {
+    #[cfg(test)]
+    if let Some(folder) = EMBEDDED_FOLDER.with(|f| f.borrow().clone()) {
+        return folder;
+    }
+    crate::app::app_data().join("embedded-assets")
+}
+
 /// Every asset a document refers to.
 pub fn referenced(document: &Document) -> HashSet<&str> {
     document
@@ -183,9 +214,14 @@ pub fn referenced(document: &Document) -> HashSet<&str> {
 
 /// The assets a document refers to that are not in `folder`.
 pub fn missing<'a>(document: &'a Document, folder: &Path) -> Vec<&'a str> {
+    missing_in(document, std::slice::from_ref(&folder.to_path_buf()))
+}
+
+/// The assets a document refers to that are in none of `folders`.
+pub fn missing_in<'a>(document: &'a Document, folders: &[PathBuf]) -> Vec<&'a str> {
     let mut names: Vec<&str> = referenced(document)
         .into_iter()
-        .filter(|name| locate(folder, name).is_err())
+        .filter(|name| !folders.iter().any(|folder| locate(folder, name).is_ok()))
         .collect();
     names.sort_unstable();
     names
@@ -246,6 +282,39 @@ fn read(folder: &Path, name: &str) -> Result<Vec<u8>, String> {
         return Err("The image does not match its name".into());
     }
     Ok(bytes)
+}
+
+/// The bytes of an asset from the first folder that holds a copy which passes its name check.
+/// Copies that fail are skipped, and the error reported is the first real one, if any.
+pub fn load_from(folders: &[PathBuf], name: &str) -> Result<Vec<u8>, String> {
+    const MISSING: &str = "The image file is missing";
+    let mut found = None;
+    for folder in folders {
+        match read(folder, name) {
+            Ok(bytes) => return Ok(bytes),
+            Err(e) if e != MISSING => {
+                found.get_or_insert(e);
+            }
+            Err(_) => {}
+        }
+    }
+    Err(found.unwrap_or_else(|| MISSING.to_owned()))
+}
+
+/// The name an image with these bytes and this extension is stored under.
+pub fn name_for(bytes: &[u8], extension: &str) -> String {
+    format!("{}{extension}", hash_prefix(bytes))
+}
+
+/// Whether `bytes` are the content an asset name was made from.
+pub fn matches_name(name: &str, bytes: &[u8]) -> bool {
+    name.starts_with(&hash_prefix(bytes))
+}
+
+/// Keep checked bytes in an embedded-image folder, which is created private to this user.
+pub fn keep_embedded(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    private_directory(folder)?;
+    store(folder, name, bytes)
 }
 
 fn hash_prefix(bytes: &[u8]) -> String {
@@ -438,6 +507,7 @@ impl Assets {
     pub fn at(folder: PathBuf) -> Self {
         Self {
             folder,
+            embedded: embedded_folder(),
             temporary: false,
             decoded: Arc::default(),
             cache: Arc::default(),
@@ -447,15 +517,17 @@ impl Assets {
         }
     }
 
-    /// The images beside a document file.
-    pub fn for_document(path: &Path) -> Self {
-        Self::at(folder_for(path))
+    /// The images of a document file: beside it, or in the embedded folder if the document
+    /// carries them in the file.
+    pub fn for_document(path: &Path, embed: bool) -> Self {
+        Self::at(home_folder(path, embed))
     }
 
     /// Read another folder using the same bounded cache, decode workers and window waker.
     pub fn for_folder(&self, folder: PathBuf) -> Self {
         Self {
             folder,
+            embedded: self.embedded.clone(),
             temporary: false,
             decoded: self.decoded.clone(),
             cache: self.cache.clone(),
@@ -508,12 +580,21 @@ impl Assets {
         &self.folder
     }
 
+    /// Every folder an image may be read from, nearest first.
+    pub fn folders(&self) -> Vec<PathBuf> {
+        if self.embedded == self.folder {
+            vec![self.folder.clone()]
+        } else {
+            vec![self.folder.clone(), self.embedded.clone()]
+        }
+    }
+
     /// Check image bytes and store them. The same bytes always get the same name.
     #[allow(dead_code)] // Paste, Insert and image placement call this.
     pub fn add_bytes(&self, bytes: &[u8]) -> Result<Added, String> {
         let (extension, natural) = sniff(bytes)?;
-        let name = format!("{}{extension}", hash_prefix(bytes));
-        if self.temporary {
+        let name = name_for(bytes, extension);
+        if self.temporary || self.folder == self.embedded {
             private_directory(&self.folder)?;
         }
         store(&self.folder, &name, bytes)?;
@@ -528,7 +609,7 @@ impl Assets {
 
     /// The bytes of a stored asset, checked against its name.
     pub fn load(&self, name: &str) -> Result<Vec<u8>, String> {
-        read(&self.folder, name)
+        load_from(&self.folders(), name)
     }
 
     /// Copy what `document` needs, and what its history may bring back, into `folder`. Fails if
@@ -562,6 +643,7 @@ impl Assets {
     /// is ready.
     pub fn picture(&self, name: &str) -> Picture {
         let key = (self.folder.clone(), name.to_owned());
+        let folders = self.folders();
         let Ok(mut decoded) = self.decoded.lock() else {
             return Picture::Broken("Images are unavailable".into());
         };
@@ -597,7 +679,7 @@ impl Assets {
         );
         decoded.prune(&key);
         drop(decoded);
-        let (folder, owned) = (self.folder.clone(), name.to_owned());
+        let owned = name.to_owned();
         let (cache, slots, waker) = (self.cache.clone(), self.decoded.clone(), self.waker.clone());
         let blocking = self.blocking;
         let pending = self.pending.clone();
@@ -612,7 +694,7 @@ impl Assets {
                 }
             };
             let cache = cache.get_or_init(|| ImageCache::new(Arc::new(wake.clone())));
-            let picture = match read(&folder, &owned).and_then(|bytes| {
+            let picture = match load_from(&folders, &owned).and_then(|bytes| {
                 // Files may have been put there by someone else, so check them again.
                 inspect(&bytes, false).map(|found| (bytes, found))
             }) {

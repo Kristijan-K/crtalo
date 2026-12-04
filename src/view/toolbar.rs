@@ -825,8 +825,9 @@ pub(super) fn diagram_menu(p: &Palette) -> El {
         .w(230.0)
 }
 
-/// The compact file menu under the title: New, Open, Save, Save as, and Export.
-pub(super) fn file_menu(p: &Palette) -> El {
+/// The compact file menu under the title: New, Open, Save, Save as, the image setting, and Export.
+/// `embed` is whether the drawing keeps its images in its file, shown as a check.
+pub(super) fn file_menu(p: &Palette, embed: bool) -> El {
     let item = |key: &'static str, label: &'static str| {
         row()
             .key(key)
@@ -860,6 +861,28 @@ pub(super) fn file_menu(p: &Palette) -> El {
             item("menu-save-as", "Save as…").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
                 s.save_as(tx);
+            }),
+        )
+        .child(
+            item("menu-save-as-single", "Save as single file…").on_press_tx(
+                |s: &mut AppState, tx| {
+                    s.popover = None;
+                    s.save_as_single(tx);
+                },
+            ),
+        )
+        .child(
+            item(
+                "menu-embed-images",
+                if embed {
+                    "✓ Embed images in file"
+                } else {
+                    "Embed images in file"
+                },
+            )
+            .on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.toggle_embed_images();
             }),
         )
         .child(el().h(1.0).fill(p.border))

@@ -157,12 +157,15 @@ impl AppState {
                 path
             }
         };
-        self.assets.copy_to(
-            &assets::folder_for(&path),
-            &self.store.document,
-            self.store.history(),
-        )?;
-        persistence::write_private(&path, &self.store.document)?;
+        let document = persistence::embedded(&self.store.document, &self.assets.folders())?;
+        if !document.embed_assets {
+            self.assets.copy_to(
+                &assets::folder_for(&path),
+                &self.store.document,
+                self.store.history(),
+            )?;
+        }
+        persistence::write_private(&path, &document)?;
         self.recovery.written = Some(self.store.revision);
         Ok(Some(path))
     }
@@ -241,9 +244,11 @@ impl AppState {
                 return;
             }
         };
-        if let Err(e) =
-            Assets::for_document(&offer.path).copy_to(self.assets.folder(), &document, [])
-        {
+        if let Err(e) = Assets::for_document(&offer.path, document.embed_assets).copy_to(
+            self.assets.folder(),
+            &document,
+            [],
+        ) {
             self.error = Some(e);
             return;
         }

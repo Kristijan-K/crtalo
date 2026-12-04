@@ -1,7 +1,8 @@
 //! Debounced, conflict-aware atomic persistence. No worker holds Rune or scene locks.
 use crate::ai::{SharedWake, wake};
 use crate::assets::{self, Assets};
-use crate::scene::Document;
+use crate::scene::{Document, valid_asset};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -11,6 +12,15 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 const MAX_DOCUMENT_BYTES: u64 = 20 * 1024 * 1024;
+const MIB: u64 = 1024 * 1024;
+/// The most image bytes one drawing may embed. Each image is limited to `assets::MAX_BYTES`.
+const MAX_EMBEDDED_TOTAL: u64 = 256 * MIB;
+/// The base64 text of `n` bytes.
+const fn base64_len(n: u64) -> u64 {
+    (n.saturating_add(2) / 3).saturating_mul(4)
+}
+/// An embedded drawing is its images as base64, plus the ordinary allowance for the drawing.
+const MAX_EMBEDDED_DOCUMENT_BYTES: u64 = base64_len(MAX_EMBEDDED_TOTAL) + MAX_DOCUMENT_BYTES;
 
 #[derive(Debug)]
 pub enum Event {
@@ -76,8 +86,141 @@ pub fn load(path: &Path) -> Result<(Document, Option<Vec<u8>>), String> {
     };
     let document =
         read_document(&bytes).map_err(|e| format!("Cannot parse {}: {e}", path.display()))?;
-    document.validate()?;
+    let document = checked(document, bytes.len() as u64, &assets::embedded_folder())?;
     Ok((document, Some(bytes)))
+}
+
+/// A document as read from a file: its size, validity and embedded images are checked. The
+/// embedded images are kept in `cache`, and the drawing no longer carries their bytes.
+fn checked(mut document: Document, len: u64, cache: &Path) -> Result<Document, String> {
+    if !document.embed_assets && len > MAX_DOCUMENT_BYTES {
+        return Err("Document exceeds the 20 MiB safety limit".into());
+    }
+    document.validate()?;
+    materialise(&mut document, cache)?;
+    Ok(document)
+}
+
+/// Keeps the images a drawing embeds, once each, in `cache`. An image whose name is not an image
+/// name, whose text is not base64, or whose bytes do not match its name is skipped with a warning
+/// and never written. Too large an image or too many bytes in all is an error.
+pub fn materialise(document: &mut Document, cache: &Path) -> Result<(), String> {
+    materialise_with(document, cache, assets::MAX_BYTES, MAX_EMBEDDED_TOTAL)
+}
+
+fn materialise_with(
+    document: &mut Document,
+    cache: &Path,
+    per_image: u64,
+    total: u64,
+) -> Result<(), String> {
+    let embedded = std::mem::take(&mut document.embedded_assets);
+    let mut kept = Vec::new();
+    let mut sum = 0u64;
+    for (name, text) in embedded {
+        let skip = |reason: &str| eprintln!("OpenDraw: skipped embedded image {name:?}: {reason}");
+        if !valid_asset(&name) {
+            skip("not an image name");
+            continue;
+        }
+        if text.len() as u64 > base64_len(per_image) {
+            return Err(too_large(&name, per_image));
+        }
+        let Ok(bytes) = STANDARD.decode(&text) else {
+            skip("not base64");
+            continue;
+        };
+        if bytes.len() as u64 > per_image {
+            return Err(too_large(&name, per_image));
+        }
+        if !assets::matches_name(&name, &bytes) {
+            skip("its bytes do not match its name");
+            continue;
+        }
+        sum += bytes.len() as u64;
+        if sum > total {
+            return Err(too_much(total));
+        }
+        kept.push((name, bytes));
+    }
+    for (name, bytes) in &kept {
+        assets::keep_embedded(cache, name, bytes)?;
+    }
+    Ok(())
+}
+
+fn too_large(name: &str, limit: u64) -> String {
+    format!(
+        "The embedded image {name} is larger than {} MB",
+        limit / MIB
+    )
+}
+
+fn too_much(limit: u64) -> String {
+    format!(
+        "The embedded images are larger than {} MB in total",
+        limit / MIB
+    )
+}
+
+/// The drawing as it is written: with every image it refers to embedded in it, when it embeds
+/// them. Images are read from `folders` and then the shared embedded folder. The result is what
+/// the write functions expect, and the drawing itself is unchanged.
+pub fn embedded(document: &Document, folders: &[PathBuf]) -> Result<Document, String> {
+    embedded_with(document, folders, assets::MAX_BYTES, MAX_EMBEDDED_TOTAL)
+}
+
+fn embedded_with(
+    document: &Document,
+    folders: &[PathBuf],
+    per_image: u64,
+    total: u64,
+) -> Result<Document, String> {
+    let mut copy = document.clone();
+    copy.embedded_assets.clear();
+    if !document.embed_assets {
+        return Ok(copy);
+    }
+    let mut search = folders.to_vec();
+    search.push(assets::embedded_folder());
+    let mut names: Vec<&str> = assets::referenced(document).into_iter().collect();
+    names.sort_unstable();
+    let mut sum = 0u64;
+    for name in names {
+        let bytes = assets::load_from(&search, name)
+            .map_err(|e| format!("An image in this drawing cannot be saved: {e}"))?;
+        if bytes.len() as u64 > per_image {
+            return Err(too_large(name, per_image));
+        }
+        sum += bytes.len() as u64;
+        if sum > total {
+            return Err(too_much(total));
+        }
+        copy.embedded_assets
+            .insert(name.to_owned(), STANDARD.encode(&bytes));
+    }
+    Ok(copy)
+}
+
+/// An embedded drawing carries exactly the images it refers to, and any other drawing none.
+fn check_embedded(document: &Document) -> Result<(), String> {
+    if !document.embed_assets {
+        return if document.embedded_assets.is_empty() {
+            Ok(())
+        } else {
+            Err("Images are embedded only in a drawing that embeds them".into())
+        };
+    }
+    let needed = assets::referenced(document);
+    let exact = needed.len() == document.embedded_assets.len()
+        && needed
+            .iter()
+            .all(|name| document.embedded_assets.contains_key(*name));
+    if exact {
+        Ok(())
+    } else {
+        Err("An image in this drawing is not embedded; save paused".into())
+    }
 }
 
 /// A document as it loads from disk: old plans' retired default fill is dropped (see
@@ -92,11 +235,11 @@ fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     match fs::File::open(path) {
         Ok(file) => {
             let mut bytes = Vec::new();
-            file.take(MAX_DOCUMENT_BYTES + 1)
+            file.take(MAX_EMBEDDED_DOCUMENT_BYTES + 1)
                 .read_to_end(&mut bytes)
                 .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-            if bytes.len() as u64 > MAX_DOCUMENT_BYTES {
-                return Err("Document exceeds the 20 MiB safety limit".into());
+            if bytes.len() as u64 > MAX_EMBEDDED_DOCUMENT_BYTES {
+                return Err("Document exceeds the size limit".into());
             }
             Ok(Some(bytes))
         }
@@ -109,15 +252,26 @@ fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
 // must satisfy the same validation and size limit as load().
 fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
     document.validate()?;
+    check_embedded(document)?;
+    let limit = if document.embed_assets {
+        MAX_EMBEDDED_DOCUMENT_BYTES
+    } else {
+        MAX_DOCUMENT_BYTES
+    };
     let pretty = serde_json::to_vec_pretty(document).map_err(|e| e.to_string())?;
-    if pretty.len() as u64 <= MAX_DOCUMENT_BYTES {
+    if pretty.len() as u64 <= limit {
         return Ok(pretty);
     }
     let compact = serde_json::to_vec(document).map_err(|e| e.to_string())?;
-    if compact.len() as u64 <= MAX_DOCUMENT_BYTES {
+    if compact.len() as u64 <= limit {
         return Ok(compact);
     }
-    Err("Document exceeds the 20 MiB safety limit; cannot save a reopenable copy".into())
+    Err(if document.embed_assets {
+        "The drawing and its images exceed the 256 MB limit; cannot save a reopenable copy"
+    } else {
+        "Document exceeds the 20 MiB safety limit; cannot save a reopenable copy"
+    }
+    .into())
 }
 
 /// Create a new document without ever replacing an existing path, even if another
@@ -215,9 +369,10 @@ fn save_if_unchanged(
     Ok(bytes)
 }
 
-/// A saved document must not introduce or retain references to missing assets.
+/// A saved document must not introduce or retain references to missing assets. A drawing that
+/// embeds its images has them checked by `check_embedded`.
 fn ensure_assets(path: &Path, document: &Document) -> Result<(), String> {
-    if assets::missing(document, &assets::folder_for(path)).is_empty() {
+    if document.embed_assets || assets::missing(document, &assets::folder_for(path)).is_empty() {
         Ok(())
     } else {
         Err("An image in this drawing is missing; save paused".into())
@@ -241,11 +396,13 @@ pub fn save_recovery(
         "recovered-{}.rune-canvas.json",
         Uuid::new_v4().simple()
     ));
-    if let Some(images) = images {
-        images.copy_to(&assets::folder_for(&path), document, [])?;
+    let folders = images.map(Assets::folders).unwrap_or_default();
+    let document = embedded(document, &folders)?;
+    if let Some(images) = images.filter(|_| !document.embed_assets) {
+        images.copy_to(&assets::folder_for(&path), &document, [])?;
     }
-    ensure_assets(&path, document)?;
-    atomic_write(&path, &document_bytes(document)?)?;
+    ensure_assets(&path, &document)?;
+    atomic_write(&path, &document_bytes(&document)?)?;
     Ok(path)
 }
 
@@ -364,7 +521,9 @@ fn worker(
                 Some(bytes) => {
                     let parsed = read_document(&bytes)
                         .map_err(|e| e.to_string())
-                        .and_then(|doc| doc.validate().map(|_| doc));
+                        .and_then(|doc| {
+                            checked(doc, bytes.len() as u64, &assets::embedded_folder())
+                        });
                     match parsed {
                         Ok(document) => {
                             external = Some(bytes);
@@ -557,6 +716,221 @@ mod tests {
         let _ = fs::remove_file(recovered);
         let _ = fs::remove_dir(dir.join("recovery"));
         let _ = fs::remove_dir(dir);
+    }
+
+    /// A small PNG whose colour depends on `seed`, so each picture has its own name.
+    fn picture(seed: u8) -> Vec<u8> {
+        let pixels = image::RgbImage::from_pixel(8, 8, image::Rgb([seed, 90, 200]));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgb8(pixels)
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+
+    /// A drawing folder for one test, whose shared embedded-image folder is the test's own.
+    fn drawing_folder(name: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("opendraw-{name}-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("embedded-assets");
+        assets::EMBEDDED_FOLDER.with(|f| *f.borrow_mut() = Some(cache.clone()));
+        (dir, cache)
+    }
+
+    /// A drawing with one picture per name, and embedding switched on.
+    fn embedding_drawing(names: &[String]) -> Document {
+        let mut document = Document {
+            embed_assets: true,
+            ..Document::default()
+        };
+        for name in names {
+            let mut e = crate::scene::Element::new("image", 10.0, 10.0);
+            e.image = Some(crate::scene::ImageData {
+                asset: name.clone(),
+                natural: [8.0, 8.0],
+                ..Default::default()
+            });
+            document.elements.push(e);
+        }
+        document
+    }
+
+    #[test]
+    fn an_embedded_drawing_keeps_its_pictures_and_exports_them_without_their_folder() {
+        let (dir, cache) = drawing_folder("embed-round");
+        let path = dir.join("fox.rune-canvas.json");
+        let images = dir.join("fox.assets");
+        let name = Assets::at(images.clone())
+            .add_bytes(&picture(40))
+            .unwrap()
+            .name;
+        let document = embedding_drawing(std::slice::from_ref(&name));
+        write_private(
+            &path,
+            &embedded(&document, std::slice::from_ref(&images)).unwrap(),
+        )
+        .unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(saved.contains("\"embed_assets\": true") && saved.contains(&name));
+        // The file alone is the whole drawing.
+        fs::remove_dir_all(&images).unwrap();
+
+        let (loaded, _) = load(&path).unwrap();
+        assert!(loaded.embed_assets && loaded.embedded_assets.is_empty());
+        assert_eq!(loaded.elements, document.elements);
+        // The picture is back in the shared folder, checked, and the editor finds it there.
+        let editor = Assets::for_document(&path, true);
+        assert_eq!(editor.folder(), cache);
+        assert_eq!(editor.load(&name).unwrap(), picture(40));
+        assert!(assets::missing_in(&loaded, &editor.folders()).is_empty());
+        // Writing it again embeds the same bytes, so the file does not change.
+        write_private(&path, &embedded(&loaded, &editor.folders()).unwrap()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), saved);
+
+        let out = dir.join("fox.svg");
+        let headless = crate::app::headless::Headless::parse(&[]).unwrap();
+        crate::export::files::write(&loaded, &headless, &out, &editor.folders()).unwrap();
+        let svg = fs::read_to_string(&out).unwrap();
+        assert!(svg.contains("<image") && svg.contains("data:image/png;base64,"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_embedded_image_whose_bytes_do_not_match_its_name_is_skipped_and_never_written() {
+        let (dir, cache) = drawing_folder("embed-hash");
+        let path = dir.join("drawing.rune-canvas.json");
+        let good = picture(1);
+        let name = assets::name_for(&good, "png");
+        let other = picture(2);
+        let mut document = embedding_drawing(std::slice::from_ref(&name));
+        document
+            .embedded_assets
+            .insert(name.clone(), STANDARD.encode(&other));
+        document
+            .embedded_assets
+            .insert("../escape.png".into(), STANDARD.encode(&good));
+        document
+            .embedded_assets
+            .insert(assets::name_for(&other, "png"), "@@ not base64".into());
+        fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+
+        let (loaded, _) = load(&path).unwrap();
+        assert!(loaded.embedded_assets.is_empty());
+        assert!(!cache.join(&name).exists());
+        assert!(!dir.join("escape.png").exists());
+        assert_eq!(
+            assets::missing_in(&loaded, std::slice::from_ref(&cache)),
+            vec![name.as_str()]
+        );
+        // Correct bytes under their own name are kept.
+        let mut right = embedding_drawing(std::slice::from_ref(&name));
+        right
+            .embedded_assets
+            .insert(name.clone(), STANDARD.encode(&good));
+        fs::write(&path, serde_json::to_vec(&right).unwrap()).unwrap();
+        load(&path).unwrap();
+        assert_eq!(fs::read(cache.join(&name)).unwrap(), good);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn embedded_images_are_capped_per_image_and_in_total_and_nothing_is_kept_past_a_cap() {
+        let (dir, cache) = drawing_folder("embed-caps");
+        let folder = dir.join("drawing.assets");
+        let store = Assets::at(folder.clone());
+        let first = store.add_bytes(&picture(3)).unwrap().name;
+        let second = store.add_bytes(&picture(4)).unwrap().name;
+        let document = embedding_drawing(&[first.clone(), second.clone()]);
+        let folders = std::slice::from_ref(&folder);
+        // One image over its cap, and the whole over the total, are both refused.
+        assert!(embedded_with(&document, folders, 10, u64::MAX).is_err());
+        assert!(embedded_with(&document, folders, u64::MAX, 10).is_err());
+        let all = embedded_with(&document, folders, u64::MAX, u64::MAX).unwrap();
+        assert_eq!(all.embedded_assets.len(), 2);
+        // The same caps apply when a file is read: nothing is kept from a refused drawing.
+        let mut over = all.clone();
+        assert!(materialise_with(&mut over.clone(), &cache, u64::MAX, 10).is_err());
+        assert!(!cache.exists() || fs::read_dir(&cache).unwrap().count() == 0);
+        assert!(materialise_with(&mut over.clone(), &cache, 10, u64::MAX).is_err());
+        // A text far longer than its image's base64 is refused before decoding.
+        let mut long = all.clone();
+        long.embedded_assets.insert(first.clone(), "A".repeat(100));
+        assert!(materialise_with(&mut long, &cache, 10, u64::MAX).is_err());
+        // Within the caps, both images are kept.
+        materialise_with(&mut over, &cache, u64::MAX, u64::MAX).unwrap();
+        assert!(over.embedded_assets.is_empty());
+        assert!(cache.join(&first).is_file() && cache.join(&second).is_file());
+        // A plain drawing is limited to 20 MiB; an embedded one is not limited by that.
+        let mut plain = Document::default();
+        plain.meta.title = "p".into();
+        assert!(checked(plain.clone(), MAX_DOCUMENT_BYTES + 1, &cache).is_err());
+        plain.embed_assets = true;
+        assert!(checked(plain, MAX_DOCUMENT_BYTES + 1, &cache).is_ok());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_recovery_copy_of_an_embedded_drawing_carries_its_pictures() {
+        let (dir, cache) = drawing_folder("embed-recovery");
+        let images = Assets::at(dir.join("source.assets"));
+        let name = images.add_bytes(&picture(7)).unwrap().name;
+        let document = embedding_drawing(std::slice::from_ref(&name));
+        let recovered = save_recovery(&dir.join("recovery"), &document, Some(&images)).unwrap();
+        // The copy is the only thing kept: no images folder is made beside it.
+        assert_eq!(fs::read_dir(dir.join("recovery")).unwrap().count(), 1);
+        assert!(fs::read_to_string(&recovered).unwrap().contains(&name));
+        let (loaded, _) = load(&recovered).unwrap();
+        assert!(assets::missing_in(&loaded, std::slice::from_ref(&cache)).is_empty());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_drawing_that_does_not_embed_its_images_saves_without_any_embedding_keys() {
+        let (dir, _) = drawing_folder("embed-off");
+        let folder = dir.join("drawing.assets");
+        let name = Assets::at(folder.clone())
+            .add_bytes(&picture(5))
+            .unwrap()
+            .name;
+        let mut document = embedding_drawing(std::slice::from_ref(&name));
+        document.embed_assets = false;
+        let copy = embedded(&document, std::slice::from_ref(&folder)).unwrap();
+        assert_eq!(
+            copy, document,
+            "nothing is added to a drawing that does not embed"
+        );
+        let text = String::from_utf8(document_bytes(&document).unwrap()).unwrap();
+        assert!(!text.contains("embed_assets") && !text.contains("embedded_assets"));
+        // The same drawing with the flag absent from its JSON is the same bytes again.
+        let legacy = serde_json::to_string_pretty(&document).unwrap();
+        assert_eq!(text, legacy);
+        // Keys that do not belong to an embedding drawing are refused, not written.
+        let mut stray = document.clone();
+        stray
+            .embedded_assets
+            .insert(name.clone(), STANDARD.encode(picture(5)));
+        assert!(document_bytes(&stray).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_embedded_drawing_is_refused_unless_it_carries_exactly_the_images_it_uses() {
+        let (dir, _) = drawing_folder("embed-exact");
+        let folder = dir.join("drawing.assets");
+        let name = Assets::at(folder.clone())
+            .add_bytes(&picture(6))
+            .unwrap()
+            .name;
+        let document = embedding_drawing(std::slice::from_ref(&name));
+        // Written without embedding, it has an image it does not carry.
+        assert!(document_bytes(&document).is_err());
+        let mut extra = embedded(&document, std::slice::from_ref(&folder)).unwrap();
+        assert!(document_bytes(&extra).is_ok());
+        extra
+            .embedded_assets
+            .insert("sha256-0.png".into(), String::new());
+        assert!(document_bytes(&extra).is_err());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

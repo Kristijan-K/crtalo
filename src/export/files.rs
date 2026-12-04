@@ -1,6 +1,6 @@
 //! Writes a document to a file: `--export OUT` on the command line, and the File menu.
 use crate::app::headless::Headless;
-use crate::assets::folder_for;
+use crate::assets::{embedded_folder, folder_for};
 use crate::export::{self, pdf};
 use crate::persistence;
 use crate::scene::Document;
@@ -30,10 +30,12 @@ pub fn run(args: &[String]) -> Option<Result<(), String>> {
             .ok_or("--export needs --headless-document FILE to say what to draw")?;
         let path = Path::new(source);
         let (document, _) = persistence::load(path)?;
-        let folders = match &headless.assets {
+        // Images are read from the drawing's folder, then the shared embedded folder.
+        let mut folders = match &headless.assets {
             Some(folder) => vec![folder.clone()],
             None => vec![folder_for(path)],
         };
+        folders.push(embedded_folder());
         write(&document, &headless, &out, &folders)
     })())
 }
