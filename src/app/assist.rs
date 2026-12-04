@@ -5,19 +5,40 @@ use crate::persistence::Event as SaveEvent;
 use rune::{TextEdit, Tx};
 use std::time::{Duration, Instant};
 
+/// What the AI panel shows and remembers while it is open.
+#[derive(Default)]
+pub struct AiPanel {
+    pub open: bool,
+    /// The mode the person picked; None means guess it from the prompt text.
+    pub mode: Option<ai::Mode>,
+}
+
 impl AppState {
-    pub fn show_prompt(&mut self, cleanup: bool) {
-        if self.active_session.is_some() || self.gesture.is_some() || self.modal != Modal::None {
+    /// Opens the AI panel. Beautify (`tidy`) preselects Tidy and the clean-up prompt.
+    pub fn show_prompt(&mut self, tidy: bool) {
+        if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        self.cleanup = cleanup;
-        self.prompt = TextEdit::new(if cleanup { ai::CLEANUP } else { "" });
-        self.prompt.focused = true;
-        self.modal = Modal::Prompt;
+        let was_open = self.ai_panel.open;
+        self.ai_panel.open = true;
+        if tidy {
+            self.ai_panel.mode = Some(ai::Mode::Tidy);
+            if self.active_session.is_none() {
+                self.prompt = TextEdit::new(ai::CLEANUP);
+            }
+        } else if !was_open {
+            self.ai_panel.mode = None;
+        }
+        self.prompt.focused = self.active_session.is_none();
+    }
+
+    pub fn close_ai_panel(&mut self) {
+        self.ai_panel.open = false;
+        self.prompt.focused = false;
     }
 
     pub fn submit_prompt(&mut self, tx: &mut Tx) {
-        if self.gesture.is_some() {
+        if self.gesture.is_some() || self.active_session.is_some() {
             return;
         }
         let Some(client) = &self.client else {
@@ -25,6 +46,10 @@ impl AppState {
                 Some("AI is offline. Check the MCP port and OpenCode installation.".into());
             return;
         };
+        let mode = self
+            .ai_panel
+            .mode
+            .unwrap_or_else(|| ai::Mode::guess(&self.prompt.text));
         let request = client.submit(
             ai::Request {
                 document: self.store.document.clone(),
@@ -34,11 +59,7 @@ impl AppState {
                 window: self.canvas_size,
                 dark: self.dark.get(),
                 text: self.prompt.text.clone(),
-                mode: if self.cleanup {
-                    ai::Mode::Tidy
-                } else {
-                    ai::Mode::guess(&self.prompt.text)
-                },
+                mode,
                 assets: Some(self.assets.folder().to_path_buf()),
             },
             self.tx.clone(),
@@ -49,7 +70,6 @@ impl AppState {
                 self.active_session = Some(id);
                 self.spinner = 0;
                 self.spinner_started = Some(Instant::now());
-                self.modal = Modal::None;
                 self.prompt.focused = false;
                 self.status = "Working…".into();
                 self.error = None;

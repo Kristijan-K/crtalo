@@ -26,56 +26,6 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .gap(11.0);
     body =
         match s.modal {
-            Modal::Prompt => {
-                let heading = if s.cleanup {
-                    "Correct and beautify"
-                } else {
-                    "Ask OpenDraw"
-                };
-                let scope = if s.cleanup && !s.selected.is_empty() {
-                    format!("Selection · {} object(s)", s.selected.len())
-                } else if s.cleanup {
-                    "Whole canvas".into()
-                } else {
-                    "Generate near cursor".into()
-                };
-                body.child(small(p, "OPENDRAW  /  AI"))
-                    .child(title(p, heading))
-                    .child(small(p, scope))
-                    .child(
-                        text_input(&s.prompt, type_::BODY)
-                            .key("prompt-input")
-                            .label("AI prompt")
-                            .on_edit(|s: &mut AppState| &mut s.prompt)
-                            .on_submit(|s: &mut AppState, tx| s.submit_prompt(tx))
-                            .placeholder(
-                                "Describe a diagram, architecture, or UI wireframe…",
-                                p.muted,
-                            )
-                            .caret(p.accent, p.wash)
-                            .color(p.ink)
-                            .w_full()
-                            .h(84.0)
-                            .padding(10.0)
-                            .radius(8.0)
-                            .fill(p.wash),
-                    )
-                    .child(
-                        row()
-                            .gap(8.0)
-                            .child(button(p, "Cancel", false).key("prompt-cancel").on_press(
-                                |s: &mut AppState| {
-                                    s.modal = Modal::None;
-                                    s.prompt.focused = false;
-                                },
-                            ))
-                            .child(
-                                button(p, "Run  ↵", true)
-                                    .key("prompt-run")
-                                    .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
-                            ),
-                    )
-            }
             // Modal::Text is drawn inline over the canvas (view::inline_text), not as a dialog.
             Modal::Text => body,
             Modal::Picker => {

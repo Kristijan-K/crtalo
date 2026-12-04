@@ -18,6 +18,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match s.modal {
             Modal::Text => s.finish_text(true),
             Modal::ConfirmDiscard => s.cancel_document_action(),
+            Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.active_session.is_some() => s.cancel_ai(),
             Modal::None => s.run(Command::Deselect, tx),
             _ => {
@@ -53,6 +54,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     if s.modal != Modal::None {
+        return false;
+    }
+    // Typing in the AI prompt belongs to its text field, not to the canvas shortcuts.
+    if s.ai_panel.open && s.prompt.focused {
         return false;
     }
     match &ev.key {

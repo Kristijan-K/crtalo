@@ -14,6 +14,7 @@ pub mod style;
 mod tests;
 pub mod text;
 
+pub use assist::AiPanel;
 pub use clipboard::PasteIntent;
 // Command and Align2 are the chrome agent's entry point into this module; re-exported for a
 // bin crate, where unused_imports cannot see a consumer outside this tree.
@@ -53,7 +54,6 @@ const UNSAVED_STATUS: &str = "Unsaved · Ctrl+S to save";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Modal {
     None,
-    Prompt,
     Text,
     Picker,
     Settings,
@@ -109,7 +109,7 @@ pub struct AppState {
     pub model_index: usize,
     pub model_message: String,
     pub settings: Settings,
-    pub cleanup: bool,
+    pub ai_panel: AiPanel,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -235,7 +235,7 @@ impl AppState {
             model_index: 0,
             model_message: String::new(),
             settings,
-            cleanup: false,
+            ai_panel: AiPanel::default(),
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status: status.into(),
