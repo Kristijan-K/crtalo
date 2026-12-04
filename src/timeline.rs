@@ -42,11 +42,26 @@ const FOOTER: f32 = 24.0;
 const MARGIN: f32 = 16.0;
 /// The axis line, in the gutter.
 const AXIS_X: f32 = GUTTER - 4.0;
-/// Share of the room a track has either side of a transition that its curve may take.
+/// A transition's curve takes this share of its gap, the free stretch of track beside its event.
 const ROOM_SHARE: f32 = 0.6;
+/// It never takes more than this share, so consecutive curves on one track cannot overlap.
+const FREE_SHARE: f32 = 0.9;
 /// The shortest and longest a transition's curve runs in the time direction, in local units.
 const MIN_SHIFT: f32 = 24.0;
 const MAX_SHIFT: f32 = 120.0;
+/// Padding around a label's text for its background, and the background's corner radius.
+const BACKING_PAD_X: f32 = 3.0;
+const BACKING_PAD_Y: f32 = 1.0;
+const BACKING_CORNER: f32 = 3.0;
+/// The fill of the header, and of any text that sits outside a lane band.
+const PAPER_BAND: &str = "#f8f9fa";
+const LABEL_TEXT: f32 = 12.0;
+const TITLE_TEXT: f32 = 14.0;
+/// Line height of text, as a multiple of its size (as the renderer lays it out).
+const LINE_HEIGHT: f32 = 1.3;
+/// The average advance of a character of sans text, in ems. Used to size backgrounds: layout has
+/// no fonts, so the estimate errs a little wide.
+const GLYPH_EM: f32 = 0.6;
 /// How far a track still alive at the end runs past the last time.
 const TAIL: f32 = 8.0;
 /// Spacing of the sampled track lines.
@@ -560,6 +575,8 @@ pub struct Band {
     pub rect: [f32; 4],
     pub title: String,
     pub fill: &'static str,
+    /// Where the title's text is, for its background.
+    pub title_ink: [f32; 4],
 }
 
 /// A time label on the axis.
@@ -594,6 +611,8 @@ pub struct Label {
     pub rect: [f32; 4],
     pub align_right: bool,
     pub text: String,
+    /// Where the text itself is, for its background.
+    pub ink: [f32; 4],
 }
 
 /// Everything a timeline draws, in local coordinates with the element's top left at the origin.
@@ -753,22 +772,16 @@ impl Notes {
         });
         if !text.is_empty() {
             let (rect, align_right) = label_box(self.w, at);
+            let width = text_width(text, LABEL_TEXT).min(LABEL_WIDTH);
             self.labels.push(Label {
                 t,
                 rect,
                 align_right,
                 text: text.to_owned(),
+                ink: ink_box(rect, width, align_right, at[1], LABEL_TEXT),
             });
         }
     }
-}
-
-/// Whether an event moves a track's line: a move, a split (for the new track) or a merge.
-fn is_transition(action: &Action) -> bool {
-    matches!(
-        action,
-        Action::Move { .. } | Action::Split { .. } | Action::Merge { .. }
-    )
 }
 
 /// For each event, the times of the neighbours of the track it changes: the previous event of
@@ -811,21 +824,26 @@ fn neighbours(tl: &Timeline) -> Vec<(Option<f32>, Option<f32>)> {
     out
 }
 
-/// How far each transition's curve runs in the time direction, in local units, for every event
-/// (zero for events that do not move a line). A curve takes 60% of the room its track has on
-/// either side of the event, the nearer side deciding, within the shortest and longest it may be.
+/// How far each event's curve runs in the time direction, in local units, for the events that move a
+/// line (zero for the rest). An arriving curve, a move's or a merge's, takes its height from the gap
+/// to the track's previous event. A split's new track takes it from the gap to its next event. A
+/// curve takes 60% of its gap, within 24 and 120 units, and never more than 90% of it.
 fn transition_heights(tl: &Timeline, scale: &Scale) -> Vec<f32> {
     neighbours(tl)
         .into_iter()
         .zip(&tl.events)
         .map(|((before, after), event)| {
-            if !is_transition(&event.action) {
-                return 0.0;
-            }
             let y = scale.y(event.t);
-            let past = (y - scale.y(before.unwrap_or(tl.t_min))).abs();
-            let future = (scale.y(after.unwrap_or(tl.t_max)) - y).abs();
-            (ROOM_SHARE * past.min(future)).clamp(MIN_SHIFT, MAX_SHIFT)
+            let gap = match event.action {
+                Action::Move { .. } | Action::Merge { .. } => {
+                    (y - scale.y(before.unwrap_or(tl.t_min))).abs()
+                }
+                Action::Split { .. } => (scale.y(after.unwrap_or(tl.t_max)) - y).abs(),
+                Action::Start { .. } | Action::Event { .. } | Action::End { .. } => return 0.0,
+            };
+            (ROOM_SHARE * gap)
+                .clamp(MIN_SHIFT, MAX_SHIFT)
+                .min(FREE_SHARE * gap)
         })
         .collect()
 }
@@ -872,15 +890,14 @@ pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
                 }
             }
             Action::Move { track, .. } => {
-                // The curve is centred on the event: it leaves the old lane below the event
-                // (in the past) and arrives in the new one above it (in the future).
+                // The curve leaves the old lane a height in the past and arrives in the new lane
+                // at the event, where the dot sits.
                 let Some(x) = alive[track] else { continue };
-                let h = heights[i];
                 let to = x_of(track, lane);
-                line_to(&mut paths[track], [x, y - s * h / 2.0]);
-                curve_to(&mut paths[track], [to, y + s * h / 2.0]);
+                line_to(&mut paths[track], [x, y - s * heights[i]]);
+                curve_to(&mut paths[track], [to, y]);
                 alive[track] = Some(to);
-                notes.note(event.t, [(x + to) / 2.0, y], colour(track), false, label);
+                notes.note(event.t, [to, y], colour(track), false, label);
             }
             Action::Split { track, new, .. } => {
                 // The new track leaves the parent's line at the event and reaches its own lane
@@ -937,10 +954,24 @@ pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
         .lanes
         .iter()
         .enumerate()
-        .map(|(i, lane)| Band {
-            rect: [lane_left(i), 0.0, lane_left(i) + lane_w, h],
-            title: lane.label.clone(),
-            fill: BANDS[i % BANDS.len()],
+        .map(|(i, lane)| {
+            let (l, r) = (lane_left(i), lane_left(i) + lane_w);
+            let (cx, width) = (
+                (l + r) / 2.0,
+                text_width(&lane.label, TITLE_TEXT).min(lane_w),
+            );
+            Band {
+                rect: [l, 0.0, r, h],
+                title: lane.label.clone(),
+                fill: BANDS[i % BANDS.len()],
+                title_ink: ink_box(
+                    [cx - width / 2.0, 0.0, cx + width / 2.0, 0.0],
+                    width,
+                    false,
+                    HEADER / 2.0,
+                    TITLE_TEXT,
+                ),
+            }
         })
         .collect();
     let mut times: Vec<f32> = tl.events.iter().map(|e| e.t).collect();
@@ -1053,6 +1084,49 @@ impl Parts<'_> {
     }
 }
 
+/// The estimated width of one line of text, in local units.
+fn text_width(text: &str, size: f32) -> f32 {
+    text.chars().count() as f32 * size * GLYPH_EM
+}
+
+/// The box a line of text fills, for its background: its estimated width at the label's
+/// alignment, and its line height, centred on `y`.
+fn ink_box(rect: [f32; 4], width: f32, align_right: bool, y: f32, size: f32) -> [f32; 4] {
+    let (left, right) = if align_right {
+        (rect[2] - width, rect[2])
+    } else {
+        (rect[0], rect[0] + width)
+    };
+    let half = size * LINE_HEIGHT / 2.0;
+    [left, y - half, right, y + half]
+}
+
+/// A background that covers text, padded a little, as `ink` says.
+fn pad(ink: [f32; 4]) -> [f32; 4] {
+    [
+        ink[0] - BACKING_PAD_X,
+        ink[1] - BACKING_PAD_Y,
+        ink[2] + BACKING_PAD_X,
+        ink[3] + BACKING_PAD_Y,
+    ]
+}
+
+/// The fill of the lane band nearest an x position, the paper-safe fill when there are no lanes.
+fn band_at(bands: &[Band], x: f32) -> &'static str {
+    match bands.iter().position(|b| x < b.rect[2]) {
+        Some(i) => bands[i].fill,
+        None => bands.last().map_or(PAPER_BAND, |b| b.fill),
+    }
+}
+
+/// A background for text: opaque, with rounded corners and no outline.
+fn backing_style(fill: &str) -> Style {
+    Style {
+        corner_radius: BACKING_CORNER,
+        ..fill_style(fill)
+    }
+}
+
 fn fill_style(fill: &str) -> Style {
     Style {
         stroke: "transparent".into(),
@@ -1105,11 +1179,12 @@ fn draw(parts: &mut Parts, lay: &Layout, until: Option<f32>) {
     for band in &lay.bands {
         let [l, _, r, _] = band.rect;
         parts.boxed("rect", band.rect, None, fill_style(band.fill));
+        parts.boxed("rect", pad(band.title_ink), None, backing_style(PAPER_BAND));
         parts.boxed(
             "text",
             [l, 0.0, r, top],
             Some(band.title.clone()),
-            text_style(14.0, Align::Center, None),
+            text_style(TITLE_TEXT, Align::Center, None),
         );
     }
     parts.path("line", &lay.axis, line_style(AXIS, 1.0));
@@ -1146,7 +1221,9 @@ fn draw(parts: &mut Parts, lay: &Layout, until: Option<f32>) {
         } else {
             Align::Left
         };
-        let style = text_style(12.0, align, None);
+        let fill = band_at(&lay.bands, (label.ink[0] + label.ink[2]) / 2.0);
+        parts.boxed("rect", pad(label.ink), None, backing_style(fill));
+        let style = text_style(LABEL_TEXT, align, None);
         parts.boxed("text", label.rect, Some(label.text.clone()), style);
     }
     if let Some(cut) = until {
@@ -1156,6 +1233,15 @@ fn draw(parts: &mut Parts, lay: &Layout, until: Option<f32>) {
         parts.path("line", &[[left, y], [right, y]], style);
         let rect = [right - 160.0, y - 16.0, right - 4.0, y - 2.0];
         let text = format_time(cut);
+        let ink = ink_box(
+            rect,
+            text_width(&text, LABEL_TEXT),
+            true,
+            y - 9.0,
+            LABEL_TEXT,
+        );
+        let fill = band_at(&lay.bands, (ink[0] + ink[2]) / 2.0);
+        parts.boxed("rect", pad(ink), None, backing_style(fill));
         parts.boxed(
             "text",
             rect,
@@ -1524,6 +1610,16 @@ mod tests {
 #[cfg(test)]
 mod curve_tests {
     use super::*;
+    use crate::scene::TimelineData;
+
+    fn source(text: &str) -> Element {
+        let mut e = Element::new("timeline", 380.0, 260.0);
+        e.timeline = Some(TimelineData {
+            text: text.into(),
+            until: None,
+        });
+        e
+    }
 
     fn mark_at(lay: &Layout, t: f32) -> Mark {
         lay.marks
@@ -1556,17 +1652,23 @@ mod curve_tests {
         (from, to)
     }
 
-    /// The height of the one move in a two-lane timeline, in local units.
-    fn move_height(text: &str) -> f32 {
-        let lay = layout(&parse(text).expect("parses"), 760.0, 520.0);
-        let old_x = mark_at(&lay, lay.marks[0].t).at[0];
+    /// The height a curve takes for a gap, by the rule: 60% of the gap, within 24 and 120, and
+    /// never more than 90% of the gap.
+    fn expected_height(gap: f32) -> f32 {
+        (0.6 * gap).clamp(24.0, 120.0).min(0.9 * gap)
+    }
+
+    /// The height of the one move in a two-lane timeline, whose first and last events are its
+    /// neighbours in time.
+    fn move_height(lay: &Layout) -> f32 {
+        let old_x = mark_at(lay, lay.marks[0].t).at[0];
         let new_x = lay.marks.last().expect("a mark").at[0];
-        let (from, to) = curve_ends(&line_of(&lay, 0), old_x, new_x);
+        let (from, to) = curve_ends(&line_of(lay, 0), old_x, new_x);
         (to[1] - from[1]).abs()
     }
 
     #[test]
-    fn a_move_is_centred_on_its_time_and_its_curve_stands_a_height_either_side() {
+    fn a_move_arrives_in_its_lane_at_its_time_and_leaves_its_old_lane_a_height_in_the_past() {
         for (direction, sign) in [("", -1.0), ("direction down\n", 1.0)] {
             let text = format!(
                 "{direction}lane a A\nlane b B\ntrack x X\n1990 start x a\n2000 move x b\n2025 event x"
@@ -1575,33 +1677,66 @@ mod curve_tests {
             let y = lay.scale.y(2000.0);
             let old_x = mark_at(&lay, 1990.0).at[0];
             let new_x = mark_at(&lay, 2025.0).at[0];
-            let dot = mark_at(&lay, 2000.0).at;
-            assert!((dot[1] - y).abs() < 1e-3, "dot {dot:?} is not at {y}");
-            assert!((dot[0] - (old_x + new_x) / 2.0).abs() < 1e-3, "{dot:?}");
-            let (from, to) = curve_ends(&line_of(&lay, 0), old_x, new_x);
-            let height = (to[1] - from[1]) * sign;
-            assert!((24.0..=120.0).contains(&height), "height {height}");
-            assert!(
-                (from[1] - (y - sign * height / 2.0)).abs() < 1e-3,
-                "{from:?}"
+            assert_eq!(
+                mark_at(&lay, 2000.0).at,
+                [new_x, y],
+                "the dot is in the new lane"
             );
-            assert!((to[1] - (y + sign * height / 2.0)).abs() < 1e-3, "{to:?}");
-            assert!((to[1] - y) * sign > 0.0, "the curve arrives in the future");
+            let (from, to) = curve_ends(&line_of(&lay, 0), old_x, new_x);
+            assert_eq!(to, [new_x, y]);
+            let gap = (y - lay.scale.y(1990.0)).abs();
+            let height = sign * (y - from[1]);
+            assert!(
+                (height - expected_height(gap)).abs() < 1e-3,
+                "{height} for a gap of {gap}"
+            );
+            assert!((from[1] - (y - sign * height)).abs() < 1e-3, "{from:?}");
         }
     }
 
     #[test]
-    fn a_transition_height_is_clamped_to_its_shortest_and_longest() {
-        let short = "lane a A\nlane b B\ntrack x X\n1 start x a\n2 move x b\n100 event x";
-        assert_eq!(move_height(short), 24.0);
-        let long = "lane a A\nlane b B\ntrack x X\n0 start x a\n50 move x b\n100 event x";
-        assert_eq!(move_height(long), 120.0);
+    fn a_transition_is_never_taller_than_nine_tenths_of_its_gap_nor_than_120() {
+        // The move from 2 to 100 is the only transition, and its gap is the distance from 1 to 2.
+        let short = layout(
+            &parse(
+                "lane a A
+lane b B
+track x X
+1 start x a
+2 move x b
+100 event x",
+            )
+            .expect("parses"),
+            760.0,
+            520.0,
+        );
+        let gap = (short.scale.y(1.0) - short.scale.y(2.0)).abs();
+        let height = move_height(&short);
+        assert!(
+            (height - 0.9 * gap).abs() < 1e-3,
+            "{height} for a gap of {gap}"
+        );
+        let long = layout(
+            &parse(
+                "lane a A
+lane b B
+track x X
+0 start x a
+50 move x b
+100 event x",
+            )
+            .expect("parses"),
+            760.0,
+            520.0,
+        );
+        assert_eq!(move_height(&long), 120.0);
     }
 
     #[test]
-    fn a_split_leaves_the_parent_at_the_event_and_reaches_its_lane_in_the_future() {
+    fn a_split_leaves_the_parent_at_the_event_and_reaches_its_lane_a_height_in_the_future() {
         let text = "lane a A\nlane b B\ntrack x X\ntrack y Y\n1990 start x a\n2000 split x y b Breaks off\n2025 event y";
         let lay = layout(&parse(text).expect("parses"), 760.0, 520.0);
+        let s = lay.scale.sign();
         let y = lay.scale.y(2000.0);
         let parent_x = mark_at(&lay, 1990.0).at[0];
         let new_x = mark_at(&lay, 2025.0).at[0];
@@ -1609,16 +1744,17 @@ mod curve_tests {
         let line = line_of(&lay, 1);
         assert_eq!(line[0], [parent_x, y]);
         let (_, to) = curve_ends(&line, parent_x, new_x);
-        let height = (to[1] - y) * lay.scale.sign();
-        assert!((24.0..=120.0).contains(&height), "height {height}");
+        let gap = (lay.scale.y(2025.0) - y).abs();
+        let height = (to[1] - y) * s;
         assert!(
-            (to[1] - (y + lay.scale.sign() * height)).abs() < 1e-3,
-            "{to:?}"
+            (height - expected_height(gap)).abs() < 1e-3,
+            "{height} for a gap of {gap}"
         );
+        assert!((to[1] - (y + s * height)).abs() < 1e-3, "{to:?}");
     }
 
     #[test]
-    fn a_merge_leaves_its_lane_in_the_past_and_reaches_the_target_at_the_event() {
+    fn a_merge_leaves_its_lane_a_height_in_the_past_and_arrives_at_the_target_at_the_event() {
         let text = "lane a A\nlane b B\ntrack x X\ntrack y Y\n1990 start x a\n1995 start y b\n2000 merge x y\n2025 event y";
         let lay = layout(&parse(text).expect("parses"), 760.0, 520.0);
         let y = lay.scale.y(2000.0);
@@ -1626,13 +1762,39 @@ mod curve_tests {
         let target = mark_at(&lay, 1995.0).at[0];
         assert_eq!(mark_at(&lay, 2000.0).at, [target, y]);
         let (from, to) = curve_ends(&line_of(&lay, 0), x_a, target);
-        let height = (from[1] - y) * -lay.scale.sign();
-        assert!((24.0..=120.0).contains(&height), "height {height}");
-        assert!(
-            (from[1] - (y - lay.scale.sign() * height)).abs() < 1e-3,
-            "{from:?}"
-        );
         assert_eq!(to, [target, y]);
+        let gap = (y - lay.scale.y(1990.0)).abs();
+        let height = lay.scale.sign() * (y - from[1]);
+        assert!(
+            (height - expected_height(gap)).abs() < 1e-3,
+            "{height} for a gap of {gap}"
+        );
+    }
+
+    #[test]
+    fn a_move_then_a_merge_on_one_track_never_goes_back_in_time() {
+        for (direction, sign) in [("", -1.0), ("direction down\n", 1.0)] {
+            // Mia moves at 2014 and merges into Ivo at 2016: two transitions two years apart.
+            let text = format!(
+                "{direction}lane a A\nlane b B\ntrack x X\ntrack y Y\n1990 start y b\n2001 start x a\n2014 move x b\n2016 merge x y\n2025 event y"
+            );
+            let lay = layout(&parse(&text).expect("parses"), 760.0, 520.0);
+            let line = line_of(&lay, 0);
+            for pair in line.windows(2) {
+                assert!(
+                    (pair[1][1] - pair[0][1]) * sign >= -1e-3,
+                    "{:?} then {:?} goes back in time",
+                    pair[0],
+                    pair[1]
+                );
+            }
+            // The line reaches the height the move arrives at, before the merge begins.
+            let arrived = lay.scale.y(2014.0);
+            assert!(
+                line.iter().any(|p| (p[1] - arrived).abs() < 1e-3),
+                "{arrived}"
+            );
+        }
     }
 
     #[test]
@@ -1642,5 +1804,54 @@ mod curve_tests {
         for point in line_of(&lay, 0) {
             assert!(point[1] >= 0.0 && point[1] <= 520.0, "{point:?}");
         }
+    }
+
+    /// Every piece of text that is a label (not a number on the axis) is preceded by its background,
+    /// which is opaque and takes the fill of the lane band it sits in.
+    #[test]
+    fn every_label_has_an_opaque_background_just_behind_it_in_its_lane_band() {
+        for until in [None, Some(2010.0)] {
+            let children = expand(&source(EXAMPLE), until);
+            assert!(children.iter().all(|c| c.style.opacity == 1.0));
+            let mut labels = 0;
+            for (i, child) in children.iter().enumerate() {
+                let text = child.label.as_deref().unwrap_or("");
+                if child.kind != "text"
+                    || text.parse::<f32>().is_ok()
+                    || child.style.text_color.is_some()
+                {
+                    continue;
+                }
+                labels += 1;
+                let backing = &children[i - 1];
+                assert_eq!(backing.kind, "rect", "{text} has no background");
+                assert_eq!(backing.style.corner_radius, 3.0);
+                assert!(
+                    ["#f1f3f5", "#f8f9fa"].contains(&backing.style.fill.as_str()),
+                    "{text} background is {}",
+                    backing.style.fill
+                );
+            }
+            assert!(labels > 0);
+        }
+        let children = expand(&source(EXAMPLE), None);
+        let born = children
+            .iter()
+            .position(|c| c.label.as_deref() == Some("Born"))
+            .expect("Born");
+        assert_eq!(
+            children[born - 1].style.fill,
+            "#f1f3f5",
+            "Born sits in the Home lane"
+        );
+        // A cut that hides a label hides its background with it.
+        let cut = expand(&source(EXAMPLE), Some(2010.0));
+        assert!(!cut.iter().any(|c| c.label.as_deref() == Some("Leaves")));
+        assert_eq!(
+            cut.iter()
+                .filter(|c| c.label.as_deref() == Some("Born"))
+                .count(),
+            1
+        );
     }
 }
