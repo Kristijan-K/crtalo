@@ -32,6 +32,36 @@ fn looks_tabular(cells: &[&str]) -> bool {
     })
 }
 
+/// A first row that reads as column labels: at least one column has no digit in its first-row
+/// cell while most of that column's data cells do have one (`name,age` above `Ana,30`).
+fn header_like_first_row(rows: &[Vec<&str>]) -> bool {
+    let Some(head) = rows.first() else {
+        return false;
+    };
+    let has_digit = |s: &str| s.chars().any(|c| c.is_ascii_digit());
+    let data = &rows[1..];
+    if data.is_empty() {
+        return false;
+    }
+    (0..head.len()).any(|c| {
+        !has_digit(head[c])
+            && data
+                .iter()
+                .filter(|r| r.get(c).is_some_and(|v| has_digit(v)))
+                .count()
+                * 2
+                >= data.len()
+    })
+}
+
+/// A two-column, two-or-three-line list (an address, a tiny schedule) is at best a weak Table
+/// guess: real tabular data has either more columns, more rows, or a header row that visibly
+/// differs in shape from the data below it.
+fn table_evidence(rows: &[Vec<&str>]) -> bool {
+    let cols = rows.first().map_or(0, Vec::len);
+    (cols >= 3 && rows.len() >= 3) || cols >= 4 || rows.len() >= 4 || header_like_first_row(rows)
+}
+
 const SYSTEM_NOUNS: &[&str] = &[
     "api",
     "apis",
@@ -164,6 +194,44 @@ const RELATION_VERBS: &[&str] = &[
     "requested",
 ];
 
+/// Function words common enough in ordinary English and Croatian sentences that a weak code
+/// or structure guess should not win against them; almost never appear in real code or config.
+const STOPWORDS: &[&str] = &[
+    "a", "an", "the", "is", "are", "was", "were", "be", "been", "am", "i", "you", "he", "she",
+    "it", "we", "they", "me", "him", "her", "us", "them", "my", "your", "his", "its", "our",
+    "their", "this", "that", "these", "those", "to", "of", "in", "on", "at", "for", "with", "from",
+    "by", "about", "into", "over", "after", "before", "if", "then", "else", "when", "where", "how",
+    "what", "who", "whom", "why", "which", "and", "or", "but", "so", "because", "as", "than",
+    "not", "no", "yes", "please", "thanks", "thank", "hi", "hello", "hey", "let", "let's", "want",
+    "know", "will", "would", "can", "could", "should", "may", "might", "must", "do", "does", "did",
+    "have", "has", "had", "meet", "any", "some", "all", "just", "very", "more", "most", "also",
+    "there", "here", "works", "side", "day", "ja", "ti", "on", "ona", "mi", "vi", "oni", "one",
+    "je", "su", "sam", "si", "smo", "ste", "biti", "da", "ne", "li", "ali", "ili", "pa", "jer",
+    "kao", "sto", "što", "koji", "koja", "koje", "ovaj", "ova", "ovo", "taj", "ta", "to", "ovu",
+    "u", "za", "od", "sa", "se", "bi", "ce", "će", "molim", "hvala", "pozdrav", "bok", "mozes",
+    "možeš", "moze", "može", "mozemo", "možemo", "treba", "trebamo", "hocemo", "hoćemo", "kad",
+    "gdje", "zasto", "zašto", "kako",
+];
+
+/// The fraction of whitespace-separated tokens that are common function words: high for an
+/// ordinary sentence, near zero for real code, config or data (identifiers, numbers, symbols).
+fn prose_signal(text: &str) -> f32 {
+    let tokens: Vec<&str> = text.split_whitespace().take(300).collect();
+    if tokens.len() < 4 {
+        return 0.0;
+    }
+    let hits = tokens
+        .iter()
+        .filter(|t| {
+            let core: String = t
+                .trim_matches(|c: char| !c.is_alphanumeric() && c != '\'')
+                .to_ascii_lowercase();
+            STOPWORDS.contains(&core.as_str())
+        })
+        .count();
+    hits as f32 / tokens.len() as f32
+}
+
 /// Prose describing how system components relate, by vocabulary rather than a fixed phrase.
 fn architecture_description(lower: &str) -> bool {
     let tokens: HashSet<&str> = lower
@@ -255,7 +323,7 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     }
     // A fence is "embedded" when the pasted text is more than just that one block: the detail
     // says so, and the surrounding prose is left for the Prose/Text candidates below.
-    let embedded = fence.is_some() && !trimmed.starts_with("```");
+    let embedded = fence.is_some() && !trimmed.starts_with("```") && !trimmed.starts_with("~~~");
     let note = |base: &str| -> String {
         if embedded {
             format!("{base} (extracted from a fenced block)")
@@ -297,17 +365,17 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
             add(Format::Table, "Markdown table", 0.98);
         }
         let sample: Vec<&&str> = lines.iter().take(8).collect();
-        for (delim, name) in [('\t', "TSV"), (',', "CSV")] {
-            let counts: Vec<usize> = sample
+        for (delim, name) in [('\t', "TSV"), (',', "CSV"), (';', "CSV"), ('|', "CSV")] {
+            let rows: Vec<Vec<&str>> = sample
                 .iter()
-                .map(|l| cells_outside_quotes(l, delim).len() - 1)
+                .map(|l| cells_outside_quotes(l, delim))
                 .collect();
+            let counts: Vec<usize> = rows.iter().map(Vec::len).collect();
             if counts.len() >= 2
-                && counts[0] > 0
+                && counts[0] > 1
                 && counts.iter().all(|n| *n == counts[0])
-                && sample
-                    .iter()
-                    .all(|l| looks_tabular(&cells_outside_quotes(l, delim)))
+                && rows.iter().all(|r| looks_tabular(r))
+                && table_evidence(&rows)
             {
                 add(Format::Table, name, 0.88);
                 break;
@@ -322,11 +390,16 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
         add(Format::Url, "URL", 0.99);
     }
     if let Some(lang) = language::guess(trimmed) {
-        add(
-            Format::Code,
-            &note(lang),
-            if fence.is_some() { 0.94 } else { 0.82 },
-        );
+        // An unfenced guess from a weak, keyword-shaped rule is still worth keeping (a UI can
+        // offer it), but must not outrank Text when the paste reads as an ordinary sentence.
+        let confidence = if fence.is_some() {
+            0.94
+        } else if prose_signal(s) >= 0.3 {
+            0.15
+        } else {
+            0.82
+        };
+        add(Format::Code, &note(lang), confidence);
     } else if fence.is_some_and(|f| !f.is_empty() && !f.eq_ignore_ascii_case("mermaid")) {
         add(Format::Code, &note("Code"), 0.76);
     }

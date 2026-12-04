@@ -87,7 +87,26 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
         }
     }
     if groups.is_empty() {
-        return Err("OpenAPI document contains no operations".into());
+        let mut canvas = Canvas::new(hand);
+        let title = get(&v, "info")
+            .and_then(|i| strval(i, "title"))
+            .map(|t| text::clip(t, 300))
+            .unwrap_or_else(|| "OpenAPI".into());
+        let note = "No operations are defined in this document yet.";
+        let w = 340.0;
+        let h = 92.0;
+        let frame = canvas.shape("rect", [0.0, 0.0, w, h], colour::CLUSTER, "");
+        frame.style.stroke_width = 1.0;
+        frame.style.corner_radius = 12.0;
+        let parent = frame.id.clone();
+        let heading = canvas.text_in([14.0, 11.0, w - 28.0, 25.0], &title, 15.0, "auto");
+        heading.parent = Some(parent.clone());
+        let body = canvas.text_in([14.0, 44.0, w - 28.0, h - 50.0], note, 13.0, "auto");
+        body.parent = Some(parent);
+        canvas
+            .warnings
+            .push("OpenAPI document has no operations to draw yet".into());
+        return Ok(canvas);
     }
     let mut canvas = Canvas::new(hand);
     if omitted > 0 {

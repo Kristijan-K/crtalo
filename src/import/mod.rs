@@ -239,30 +239,38 @@ fn format_name(format: Format) -> &'static str {
 /// still found), otherwise the text unchanged.
 fn unfence(text: &str) -> (Option<&str>, &str) {
     let t = text.trim();
-    if let Some(rest) = t.strip_prefix("```")
-        && let Some((header, body)) = rest.split_once('\n')
-        && let Some(end) = body.rfind("```")
-        && body[end + 3..].trim().is_empty()
-    {
-        return (Some(header.trim()).filter(|h| !h.is_empty()), &body[..end]);
+    for marker in ["```", "~~~"] {
+        if let Some(rest) = t.strip_prefix(marker)
+            && let Some((header, body)) = rest.split_once('\n')
+            && let Some(end) = body.rfind(marker)
+            && body[end + marker.len()..].trim().is_empty()
+        {
+            return (Some(header.trim()).filter(|h| !h.is_empty()), &body[..end]);
+        }
     }
     find_fence(sample(text, 128_000)).unwrap_or((None, text))
 }
 
-/// The first well-formed ```lang\n...\n``` block found anywhere in bounded text.
+/// The first well-formed ```lang / ~~~lang fenced block found anywhere in bounded text.
+/// Markdown and Mermaid both accept `~~~` as an alternative to backticks.
 fn find_fence(text: &str) -> Option<(Option<&str>, &str)> {
-    let mut at = 0;
-    for _ in 0..200 {
-        let start = at + text[at..].find("```")?;
-        let after = &text[start + 3..];
-        if let Some(nl) = after.find('\n') {
-            let header = after[..nl].trim();
-            let body = &after[nl + 1..];
-            if let Some(end) = body.find("```") {
-                return Some((Some(header).filter(|h| !h.is_empty()), &body[..end]));
+    for marker in ["```", "~~~"] {
+        let mut at = 0;
+        for _ in 0..200 {
+            let Some(found) = text[at..].find(marker) else {
+                break;
+            };
+            let start = at + found;
+            let after = &text[start + marker.len()..];
+            if let Some(nl) = after.find('\n') {
+                let header = after[..nl].trim();
+                let body = &after[nl + 1..];
+                if let Some(end) = body.find(marker) {
+                    return Some((Some(header).filter(|h| !h.is_empty()), &body[..end]));
+                }
             }
+            at = start + marker.len();
         }
-        at = start + 3;
     }
     None
 }
