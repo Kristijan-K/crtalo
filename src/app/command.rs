@@ -166,6 +166,8 @@ pub enum Command {
     Ungroup,
     Lock,
     Unlock,
+    Hide,
+    Show,
     BringToFront,
     SendToBack,
     BringForward,
@@ -230,6 +232,26 @@ impl AppState {
                             .any(|e| &e.id == id && e.locked)
                     })
             }
+            Command::Hide => {
+                !busy
+                    && self.selected.iter().any(|id| {
+                        self.store
+                            .document
+                            .elements
+                            .iter()
+                            .any(|e| &e.id == id && !e.hidden)
+                    })
+            }
+            Command::Show => {
+                !busy
+                    && self.selected.iter().any(|id| {
+                        self.store
+                            .document
+                            .elements
+                            .iter()
+                            .any(|e| &e.id == id && e.hidden)
+                    })
+            }
             Command::BringForward | Command::SendBackward | Command::CopyStyle => {
                 !busy && !self.selected.is_empty() && unlocked()
             }
@@ -287,6 +309,8 @@ impl AppState {
             Command::Ungroup => self.ungroup_selected(),
             Command::Lock => self.set_locked(true),
             Command::Unlock => self.set_locked(false),
+            Command::Hide => self.set_hidden(true),
+            Command::Show => self.set_hidden(false),
             Command::BringToFront => self.reorder_selected(super::selection::Order::ToFront),
             Command::SendToBack => self.reorder_selected(super::selection::Order::ToBack),
             Command::BringForward => self.reorder_selected(super::selection::Order::Forward),
@@ -333,5 +357,20 @@ impl AppState {
         if let Some(kind) = self.tool.shape_kind() {
             self.insert(kind);
         }
+    }
+
+    /// A right-click: selects the element under it (if any, and not already part of the
+    /// selection) before showing the context menu at `window_point`.
+    pub fn open_context_menu(&mut self, world: [f32; 2], window_point: [f32; 2]) {
+        if self.modal != Modal::None || self.gesture_active() {
+            return;
+        }
+        match self.store.document.hit(world[0], world[1]) {
+            Some(id) if !self.selected.contains(&id) => self.selected = vec![id],
+            Some(_) => {}
+            None => self.selected.clear(),
+        }
+        self.popover = None;
+        self.context_menu = Some(window_point);
     }
 }

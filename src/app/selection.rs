@@ -322,6 +322,36 @@ impl AppState {
         }
     }
 
+    pub fn set_hidden(&mut self, hidden: bool) {
+        let mut next = self.store.document.clone();
+        for e in next
+            .elements
+            .iter_mut()
+            .filter(|e| self.selected.contains(&e.id))
+        {
+            e.hidden = hidden;
+        }
+        self.commit(next);
+    }
+
+    /// Locks or hides a single element by id, regardless of the current selection: the layer
+    /// list's row toggles act on their own row, not on whatever else is selected.
+    pub fn toggle_lock(&mut self, id: &str) {
+        let mut next = self.store.document.clone();
+        if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+            e.locked = !e.locked;
+        }
+        self.commit(next);
+    }
+
+    pub fn toggle_hide(&mut self, id: &str) {
+        let mut next = self.store.document.clone();
+        if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+            e.hidden = !e.hidden;
+        }
+        self.commit(next);
+    }
+
     pub fn reorder_selected(&mut self, order: Order) {
         let sel: HashSet<String> = self.selected.iter().cloned().collect();
         let mut next = self.store.document.clone();

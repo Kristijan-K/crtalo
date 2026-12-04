@@ -1,6 +1,6 @@
 //! Inserting, deleting, styling and text edits, each one undoable commit.
 use super::{AppState, Modal, Tool};
-use crate::scene::{Author, Element};
+use crate::scene::Author;
 use rune::TextEdit;
 
 impl AppState {
@@ -24,7 +24,7 @@ impl AppState {
             return;
         }
         let [x, y] = self.cursor_world();
-        let mut e = Element::new("text", x, y);
+        let mut e = self.defaults.element("text", x, y);
         e.author = Some(Author::User);
         self.edit_id = None;
         self.draft_text = Some(e);
@@ -105,16 +105,6 @@ impl AppState {
         self.selected.clear();
     }
 
-    pub fn set_fill(&mut self, fill: &str) {
-        if self.gesture.is_some() || self.modal != Modal::None {
-            return;
-        }
-        let mut next = self.store.document.clone();
-        for e in &mut next.elements {
-            if self.selected.contains(&e.id) {
-                e.style.fill = fill.to_owned();
-            }
-        }
-        self.commit(next);
-    }
+    // set_fill lives in app/style.rs (falls back to Defaults with nothing selected, syncs the
+    // hex field, and tracks it in Recent colours).
 }

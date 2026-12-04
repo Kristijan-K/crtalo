@@ -1,0 +1,40 @@
+//! Inline text editing: the element a label edit targets, and renaming a layer in place.
+use super::AppState;
+use crate::scene::Element;
+use rune::tok::Family;
+
+impl AppState {
+    /// The element an open text edit targets: a brand-new label (`draft_text`, positioned at
+    /// the cursor) or an existing element's label (`edit_id`).
+    pub fn editing_target(&self) -> Option<&Element> {
+        self.draft_text.as_ref().or_else(|| {
+            self.edit_id
+                .as_ref()
+                .and_then(|id| self.store.document.elements.iter().find(|e| &e.id == id))
+        })
+    }
+
+    /// Commits a layer's new name as its label, one undo step.
+    pub fn rename_layer(&mut self, id: &str, name: &str) {
+        let name = name.trim();
+        let mut next = self.store.document.clone();
+        if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+            e.label = (!name.is_empty()).then(|| name.to_owned());
+        } else {
+            return;
+        }
+        self.commit(next);
+    }
+}
+
+/// The font family an inline text edit shows while drawing, matching `render::text::Type::at`.
+pub fn font_family(font: crate::scene::Font) -> Family {
+    use crate::scene::Font;
+    match font {
+        Font::Sans | Font::Hand => Family::Sans,
+        Font::Mono => Family::Mono,
+        Font::Serif => {
+            Family::Named("Noto Serif, Source Serif 4, Liberation Serif, DejaVu Serif, Georgia")
+        }
+    }
+}

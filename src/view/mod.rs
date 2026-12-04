@@ -1,13 +1,16 @@
-//! The window: canvas, chrome, inspector and dialogs.
+//! The window: canvas, chrome, style panel and dialogs.
 mod canvas;
 mod chrome;
-mod inspector;
+mod inline_text;
+mod layers;
 mod modal;
+mod style_panel;
+mod toolbar;
 
-use crate::app::{AppState, Modal};
+use crate::app::{Align2, AppState, Command, Modal, Popover};
 use crate::render::{Theme, overlay};
 use rune::tok::{self, type_};
-use rune::{Color, Cx, El, col, el, text};
+use rune::{Color, Cx, El, col, el, row, text};
 
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
@@ -105,6 +108,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         })
         .on_drag(|s: &mut AppState, d, tx| s.drag(d, tx.mods()))
         .on_wheel(|s: &mut AppState, e, _| s.wheel(e))
+        .on_secondary_press_local(|s: &mut AppState, p, _tx| {
+            let world = s.screen_to_world(p.window_x, p.window_y);
+            s.open_context_menu(world, [p.window_x, p.window_y]);
+        })
         .on_paste_content(|s: &mut AppState, content, tx| s.handle_paste_content(content, tx));
 
     // The canvas follows its paper, which need not match the app's theme.
@@ -120,10 +127,105 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         return root;
     }
     root = chrome::chrome(root, s, w, h, &p);
-    root = inspector::inspector(root, s, &p);
+    root = style_panel::panel_view(root, s, h, &p);
+    root = layers::panel_view(root, s, h, &p);
     root = chrome::status(root, s, &p);
-    if s.modal != Modal::None {
+    if s.popover.is_some() {
+        root = root.child(
+            el().key("popover-scrim")
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .on_press(|s: &mut AppState| s.popover = None),
+        );
+    }
+    match s.popover {
+        Some(Popover::FileMenu) => root = root.child(toolbar::file_menu(&p)),
+        Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p)),
+        Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(&p)),
+        _ => {}
+    }
+    if let Some(point) = s.context_menu {
+        root = root.child(
+            el().key("context-menu-scrim")
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .on_press(|s: &mut AppState| s.context_menu = None)
+                .on_secondary_press(|s: &mut AppState, _, _| s.context_menu = None),
+        );
+        root = root.child(context_menu(s, point, w, h, &p));
+    }
+    if s.modal == Modal::Text {
+        root = inline_text::inline_text(root, s, w, h, &p);
+    } else if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }
     root
+}
+
+/// The commands that apply to the current selection, via `AppState::can`.
+const MENU: &[(&str, Command)] = &[
+    ("Delete", Command::Delete),
+    ("Duplicate", Command::Duplicate),
+    ("Copy", Command::Copy),
+    ("Cut", Command::Cut),
+    ("Paste", Command::Paste),
+    ("Bring to front", Command::BringToFront),
+    ("Bring forward", Command::BringForward),
+    ("Send backward", Command::SendBackward),
+    ("Send to back", Command::SendToBack),
+    ("Group", Command::Group),
+    ("Ungroup", Command::Ungroup),
+    ("Lock", Command::Lock),
+    ("Unlock", Command::Unlock),
+    ("Hide", Command::Hide),
+    ("Show", Command::Show),
+    ("Align left", Command::Align(Align2::Left)),
+    ("Align centre", Command::Align(Align2::CenterH)),
+    ("Align right", Command::Align(Align2::Right)),
+    ("Align top", Command::Align(Align2::Top)),
+    ("Align middle", Command::Align(Align2::CenterV)),
+    ("Align bottom", Command::Align(Align2::Bottom)),
+    ("Distribute horizontally", Command::DistributeHorizontal),
+    ("Distribute vertically", Command::DistributeVertical),
+    ("Match width", Command::MatchWidth),
+    ("Match height", Command::MatchHeight),
+    ("Match size", Command::MatchSize),
+    ("Flip horizontal", Command::FlipHorizontal),
+    ("Flip vertical", Command::FlipVertical),
+    ("Paste style", Command::PasteStyle),
+];
+
+fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
+    let width = 190.0_f32;
+    let items: Vec<_> = MENU.iter().filter(|(_, cmd)| s.can(cmd)).collect();
+    let height = (items.len() as f32 * 32.0 + 12.0).max(32.0);
+    let x = at[0].min((w - width - 8.0).max(8.0));
+    let y = at[1].min((h - height - 8.0).max(8.0));
+    let mut body = col().key("context-menu-list").padding(6.0).gap(1.0);
+    if items.is_empty() {
+        body = body.child(small(p, "No actions here"));
+    }
+    for (label, command) in items {
+        let command = command.clone();
+        body = body.child(
+            row()
+                .key(format!("context-{label}"))
+                .px(10.0)
+                .py(7.0)
+                .radius(6.0)
+                .role("menuitem")
+                .label(*label)
+                .focusable(true)
+                .child(text(*label).font(type_::BODY).color(p.ink))
+                .on_press_tx(move |s: &mut AppState, tx| {
+                    s.context_menu = None;
+                    s.run(command.clone(), tx);
+                }),
+        );
+    }
+    panel(p)
+        .key("context-menu")
+        .absolute(x, y)
+        .w(width)
+        .child(body)
 }

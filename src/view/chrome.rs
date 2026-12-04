@@ -1,66 +1,14 @@
-//! Toolbar, file, navigation and status panels.
+//! Brand, file menu trigger, navigation and status panels. The icon toolbar itself lives in
+//! `toolbar.rs`.
+use super::toolbar;
 use super::{Palette, button, panel, small};
-use crate::app::{AppState, Modal, Tool};
+use crate::app::{AppState, Command, Popover};
 use rune::tok::type_;
 use rune::{El, row, text};
 
 pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
-    let toolbar_width = 545.0_f32.min((w - 250.0).max(360.0));
-    let toolbar_x = ((w - toolbar_width) / 2.0).max(155.0);
-    let tools = row()
-        .gap(1.0)
-        .padding(5.0)
-        .child(
-            button(p, "↖  Select", s.tool == Tool::Select)
-                .key("tool-select")
-                .on_press(|s: &mut AppState| {
-                    if s.modal == Modal::None {
-                        s.tool = Tool::Select
-                    }
-                }),
-        )
-        .child(
-            button(p, "□  Box", false)
-                .key("tool-rect")
-                .on_press(|s: &mut AppState| s.insert("rect")),
-        )
-        .child(
-            button(p, "○  Ellipse", false)
-                .key("tool-ellipse")
-                .on_press(|s: &mut AppState| s.insert("ellipse")),
-        )
-        .child(
-            button(p, "↗  Arrow", s.tool == Tool::Arrow)
-                .key("tool-arrow")
-                .on_press(|s: &mut AppState| {
-                    if s.modal == Modal::None {
-                        s.tool = Tool::Arrow
-                    }
-                }),
-        )
-        .child(
-            button(p, "Pen", s.tool == Tool::Pen)
-                .key("tool-pen")
-                .on_press(|s: &mut AppState| {
-                    if s.modal == Modal::None {
-                        s.tool = Tool::Pen
-                    }
-                }),
-        )
-        .child(
-            button(p, "T  Text", false)
-                .key("tool-text")
-                .on_press(|s: &mut AppState| s.open_text()),
-        )
-        .child(
-            button(p, "UI", false)
-                .key("tool-ui")
-                .on_press(|s: &mut AppState| {
-                    if s.modal == Modal::None {
-                        s.modal = Modal::Picker
-                    }
-                }),
-        );
+    let toolbar_width = 620.0_f32.min((w - 250.0).max(360.0));
+    let toolbar_x = ((w - toolbar_width) / 2.0).max(170.0);
     root = root
         .child(
             panel(p)
@@ -68,14 +16,46 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 .absolute(20.0, 20.0)
                 .px(14.0)
                 .py(8.0)
-                .child(text("OpenDraw").font(type_::TITLE).color(p.ink))
+                .gap(4.0)
+                .child(
+                    row()
+                        .gap(6.0)
+                        .items_center()
+                        .child(text("OpenDraw").font(type_::TITLE).color(p.ink))
+                        .child(
+                            // Opens the compact file menu beneath the title, in place of a
+                            // second toolbar row (New, Open, Save, Save as, Export).
+                            row()
+                                .key("file-menu-trigger")
+                                .px(6.0)
+                                .py(2.0)
+                                .radius(5.0)
+                                .fill(if s.popover == Some(Popover::FileMenu) {
+                                    p.wash
+                                } else {
+                                    rune::Color::TRANSPARENT
+                                })
+                                .role("button")
+                                .label("File menu")
+                                .focusable(true)
+                                .help("File — New, Open, Save, Save as, Export")
+                                .child(text("File ▾").font(type_::LABEL).color(p.muted))
+                                .on_press(|s: &mut AppState| {
+                                    s.popover = if s.popover == Some(Popover::FileMenu) {
+                                        None
+                                    } else {
+                                        Some(Popover::FileMenu)
+                                    };
+                                }),
+                        ),
+                )
                 .child(small(p, s.store.document.meta.title.clone())),
         )
         .child(
             panel(p)
                 .key("chrome-toolbar")
                 .absolute(toolbar_x, 22.0)
-                .child(tools),
+                .child(toolbar::toolbar(s, w, p)),
         )
         .child(
             panel(p)
@@ -98,48 +78,14 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 ),
         )
         .child(
-            panel(p).key("chrome-files").absolute(20.0, 80.0).child(
-                row()
-                    .padding(3.0)
-                    .child(
-                        button(p, "New", false)
-                            .key("new")
-                            .on_press(|s: &mut AppState| s.new_document()),
-                    )
-                    .child(
-                        button(p, "Open", false)
-                            .key("open")
-                            .on_press_tx(|s: &mut AppState, tx| s.open_file(tx)),
-                    )
-                    .child(
-                        button(p, "Save", false)
-                            .key("save")
-                            .on_press(|s: &mut AppState| s.save_drawing()),
-                    )
-                    .child(
-                        button(p, "Save as", false)
-                            .key("save-as")
-                            .on_press_tx(|s: &mut AppState, tx| s.save_as(tx)),
-                    )
-                    .child(
-                        button(p, "PNG", false)
-                            .key("export")
-                            .label("Export PNG")
-                            .on_press_tx(|s: &mut AppState, tx| s.export_png(tx)),
-                    ),
-            ),
-        )
-        .child(
             panel(p)
                 .key("chrome-navigation")
                 .pin(Some(20.0), None, None, Some(20.0))
                 .child(
                     row()
                         .padding(4.0)
-                        .child(button(p, "−", false).key("zoom-out").on_press(
-                            |s: &mut AppState| {
-                                s.zoom_by(1.0 / 1.2);
-                            },
+                        .child(button(p, "−", false).key("zoom-out").on_press_tx(
+                            |s: &mut AppState, tx| s.run(Command::ZoomBy(1.0 / 1.2), tx),
                         ))
                         .child(button(
                             p,
@@ -147,23 +93,36 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                             false,
                         ))
                         .child(
-                            button(p, "+", false)
-                                .key("zoom-in")
-                                .on_press(|s: &mut AppState| {
-                                    s.zoom_by(1.2);
-                                }),
+                            button(p, "+", false).key("zoom-in").on_press_tx(
+                                |s: &mut AppState, tx| s.run(Command::ZoomBy(1.2), tx),
+                            ),
                         )
+                        .child(button(p, "Fit", false).key("fit").on_press_tx(
+                            |s: &mut AppState, tx| {
+                                s.run(
+                                    Command::Fit {
+                                        selection: !s.selected.is_empty(),
+                                    },
+                                    tx,
+                                )
+                            },
+                        ))
                         .child(
                             button(p, "↶", false)
                                 .key("undo")
                                 .label("Undo")
-                                .on_press(|s: &mut AppState| s.undo(false)),
+                                .on_press_tx(|s: &mut AppState, tx| s.run(Command::Undo, tx)),
                         )
                         .child(
                             button(p, "↷", false)
                                 .key("redo")
                                 .label("Redo")
-                                .on_press(|s: &mut AppState| s.undo(true)),
+                                .on_press_tx(|s: &mut AppState, tx| s.run(Command::Redo, tx)),
+                        )
+                        .child(
+                            button(p, "Layers", s.layers_panel)
+                                .key("layers-toggle")
+                                .on_press(|s: &mut AppState| s.layers_panel = !s.layers_panel),
                         ),
                 ),
         )
@@ -184,15 +143,15 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                                 .key("help")
                                 .label("Keyboard shortcuts")
                                 .on_press(|s: &mut AppState| {
-                                    if s.modal == Modal::None {
-                                        s.modal = Modal::Help
+                                    if s.modal == crate::app::Modal::None {
+                                        s.modal = crate::app::Modal::Help
                                     }
                                 }),
                         ),
                 ),
         );
 
-    if s.store.document.elements.is_empty() && s.modal == Modal::None {
+    if s.store.document.elements.is_empty() && s.modal == crate::app::Modal::None {
         root = root.child(
             panel(p)
                 .key("empty-hint")
