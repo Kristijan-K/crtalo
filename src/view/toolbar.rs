@@ -773,6 +773,58 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette) -> El {
         .w(170.0)
 }
 
+/// The Insert menu under the document title.
+pub(super) fn diagram_menu(p: &Palette) -> El {
+    let item = |key: &'static str, label: &'static str| {
+        row()
+            .key(key)
+            .px(10.0)
+            .py(8.0)
+            .radius(6.0)
+            .role("menuitem")
+            .label(label)
+            .focusable(true)
+            .child(text(label).font(type_::BODY).color(p.ink))
+    };
+    let body = col()
+        .key("diagram-menu-list")
+        .padding(6.0)
+        .gap(1.0)
+        .child(
+            item("insert-horizontal-lanes", "Swimlanes · left to right").on_press(
+                |s: &mut AppState| {
+                    s.popover = None;
+                    s.insert_lanes(crate::scene::LaneOrientation::Horizontal);
+                },
+            ),
+        )
+        .child(
+            item("insert-vertical-lanes", "Swimlanes · top to bottom").on_press(
+                |s: &mut AppState| {
+                    s.popover = None;
+                    s.insert_lanes(crate::scene::LaneOrientation::Vertical);
+                },
+            ),
+        )
+        .child(
+            item("insert-database", "Database cylinder").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.insert("database");
+            }),
+        )
+        .child(
+            item("insert-erd", "ERD table").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.insert_erd();
+            }),
+        );
+    panel(p)
+        .key("diagram-menu")
+        .child(body)
+        .absolute(20.0, 110.0)
+        .w(230.0)
+}
+
 /// The compact file menu under the title: New, Open, Save, Save as, and Export.
 pub(super) fn file_menu(p: &Palette) -> El {
     let item = |key: &'static str, label: &'static str| {

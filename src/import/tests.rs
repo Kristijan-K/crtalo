@@ -153,6 +153,16 @@ pub fn svg(elements: &[Element]) -> String {
                                 p[1] - 6.0 * a.cos()
                             )
                         }
+                        kind @ (A::ZeroOrOne | A::ExactlyOne | A::ZeroOrMany | A::OneOrMany) => {
+                            for line in crate::geometry::head(kind, &[q, p], 1.75).strokes {
+                                let points = line
+                                    .iter()
+                                    .map(|p| format!("{:.1},{:.1}", p[0], p[1]))
+                                    .collect::<Vec<_>>()
+                                    .join(" ");
+                                out += &format!("<polyline points='{points}' fill='none' {st}/>\n");
+                            }
+                        }
                     }
                 }
             }

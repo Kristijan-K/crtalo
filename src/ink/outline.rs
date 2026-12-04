@@ -255,6 +255,18 @@ pub fn arrowhead(tip: [f32; 2], from: [f32; 2], style: Arrowhead, size: f32) -> 
             ],
             ..Head::default()
         },
+        // Reuse the clean cardinality geometry, including the hollow-circle shaft inset.
+        Arrowhead::ZeroOrOne
+        | Arrowhead::ExactlyOne
+        | Arrowhead::ZeroOrMany
+        | Arrowhead::OneOrMany => {
+            let h = crate::geometry::head_sized(style, &[from, tip], size as f32);
+            Head {
+                strokes: h.strokes,
+                fill: None,
+                inset: h.trim,
+            }
+        }
     }
 }
 

@@ -140,7 +140,7 @@ pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
         "open_in_editor" => result(open_editor(s, args)),
         "export" => result(export(s, args)),
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "finish"
-        | "get_state" | "layout_align" => result(drawing_call(s, name, args)),
+        | "get_state" | "layout_align" | "diagram" => result(drawing_call(s, name, args)),
         _ => return None,
     })
 }
@@ -323,7 +323,7 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     }
     if matches!(
         name,
-        "draw" | "fill" | "letter" | "shapes" | "revise" | "place" | "layout_align"
+        "draw" | "fill" | "letter" | "shapes" | "revise" | "place" | "layout_align" | "diagram"
     ) && rest.get("revision").is_none_or(Value::is_null)
     {
         return Err(failure(

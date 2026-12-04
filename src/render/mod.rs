@@ -414,6 +414,30 @@ fn parts(
         "text" => label(local, e, theme).into_iter().collect(),
         "sticky" => vec![turn(cards::sticky(local, e, theme), e)],
         "frame" => vec![turn(cards::frame(local, e, theme), e)],
+        "lane" => vec![turn(cards::lane(local, e, theme), e)],
+        "database" => {
+            let (body, rim) = crate::architecture::database_paths(e);
+            let paths = |part: &Element| {
+                geometry::svg_path(part.d.as_deref().unwrap_or(""))
+                    .into_iter()
+                    .map(|line| {
+                        line.into_iter()
+                            .map(|p| {
+                                geometry::rotate(
+                                    [e.x + p[0], e.y + p[1]],
+                                    geometry::centre(e),
+                                    e.rotation,
+                                )
+                            })
+                            .collect()
+                    })
+                    .collect::<Vec<Vec<Point>>>()
+            };
+            let mut out = shapes::freehand(local, &body, theme, &paths(&body), version);
+            out.extend(shapes::freehand(local, &rim, theme, &paths(&rim), version));
+            out.extend(label(local, e, theme));
+            out
+        }
         "table" => cards::table(local, e, theme)
             .map(|c| turn(c, e))
             .into_iter()
@@ -505,6 +529,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         image,
         code,
         table,
+        lane,
         source: _,
     } = e;
     let Style {
@@ -580,6 +605,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     if let Some(table) = table {
         (&table.rows, table.header).hash(state);
     }
+    lane.as_ref().map(|l| l.orientation).hash(state);
 }
 
 #[cfg(test)]

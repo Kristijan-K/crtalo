@@ -177,6 +177,7 @@ fn anchors_resolve_on_shapes_code_lines_and_table_rows() {
     table.table = Some(TableData {
         rows: vec![vec!["h".into()], vec!["one".into()], vec!["two".into()]],
         header: true,
+        row_ids: Vec::new(),
     });
     let far = shape("far", "rect", 900.0, 100.0, 100.0, 100.0);
     let mut c = arrow("c", Some("code"), Some("far"));
@@ -242,6 +243,67 @@ fn every_head_ends_at_the_tip_and_survives_tiny_lines() {
     assert_eq!(
         heads(&arrow("a", None, None)),
         [Arrowhead::None, Arrowhead::Arrow]
+    );
+}
+
+#[test]
+fn optional_cardinalities_are_distinct_hollow_and_keep_legacy_heads() {
+    let path = [[0.0, 0.0], [100.0, 0.0]];
+    let legacy_one = head(Arrowhead::One, &path, 2.0);
+    assert_eq!(legacy_one.strokes, vec![vec![[93.0, 6.0], [93.0, -6.0]]]);
+    let legacy_many = head(Arrowhead::Many, &path, 2.0);
+    assert_eq!(
+        legacy_many.strokes,
+        vec![
+            vec![[100.0, 6.0], [89.0, 0.0], [100.0, -6.0]],
+            vec![[89.0, 0.0], [100.0, 0.0]]
+        ]
+    );
+    let variants = [
+        Arrowhead::ZeroOrOne,
+        Arrowhead::ExactlyOne,
+        Arrowhead::ZeroOrMany,
+        Arrowhead::OneOrMany,
+    ];
+    let heads: Vec<_> = variants
+        .iter()
+        .map(|&kind| head(kind, &path, 2.0))
+        .collect();
+    for (i, a) in heads.iter().enumerate() {
+        assert!(a.fills.is_empty(), "cardinality circles must be hollow");
+        for b in &heads[i + 1..] {
+            assert_ne!(a.strokes, b.strokes);
+        }
+    }
+    for i in [0, 2] {
+        let h = &heads[i];
+        let ring = h.strokes.last().unwrap();
+        assert!(ring.len() >= 16 && close(ring[0], *ring.last().unwrap()));
+        assert!(h.trim > 0.0, "shaft must stop before the hollow circle");
+        let farthest = ring.iter().map(|p| 100.0 - p[0]).fold(0.0_f32, f32::max);
+        assert!((h.trim - farthest).abs() < 0.001);
+    }
+    let short = [[0.0, 0.0], [8.0, 0.0]];
+    let optional = head(Arrowhead::ZeroOrOne, &short, 2.0);
+    assert!(
+        connector_shaft(
+            &short,
+            [Arrowhead::None, Arrowhead::ZeroOrOne],
+            [0.0, optional.trim]
+        )
+        .is_empty(),
+        "a short shaft must not show through a hollow circle"
+    );
+    let legacy = connector_shaft(&short, [Arrowhead::None, Arrowhead::Triangle], [0.0, 20.0]);
+    assert_eq!(
+        legacy,
+        [[0.0, 0.0], [4.4, 0.0]],
+        "legacy short-head trimming stays unchanged"
+    );
+    let zero = [[0.0, 0.0], [0.0, 0.0]];
+    assert_eq!(
+        connector_shaft(&zero, [Arrowhead::None, Arrowhead::Many], [0.0, 0.0]),
+        zero
     );
 }
 
@@ -482,7 +544,10 @@ fn code_shrinks_to_fit_unless_a_size_is_set() {
 #[test]
 fn the_showcase_is_valid_and_hit_where_it_is_drawn() {
     let text = include_str!("../tests/fixtures/showcase.json");
-    let d: Document = serde_json::from_str(text).unwrap();
+    let mut d: Document = serde_json::from_str(text).unwrap();
+    // Keep the historical showcase stable while also exercising the new diagram kinds.
+    d.elements.push(Element::new("lane", 1500.0, 200.0));
+    d.elements.push(Element::new("database", 1800.0, 400.0));
     d.validate().unwrap();
     let index = Index::new(&d);
     for e in d.elements.iter().filter(|e| !e.hidden && is_path(e)) {
@@ -510,6 +575,10 @@ fn painted_bounds_hold_every_connector_head() {
         Arrowhead::Diamond,
         Arrowhead::One,
         Arrowhead::Many,
+        Arrowhead::ZeroOrOne,
+        Arrowhead::ExactlyOne,
+        Arrowhead::ZeroOrMany,
+        Arrowhead::OneOrMany,
     ] {
         let mut e = shape("head", "arrow", 100.0, 100.0, 1.0, 0.0);
         e.points = vec![[0.0, 0.0], [1.0, 0.0]];

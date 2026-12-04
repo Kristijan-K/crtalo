@@ -14,6 +14,63 @@ impl AppState {
         let id = element.id.clone();
         let mut next = self.store.document.clone();
         next.elements.push(element);
+        crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
+        self.commit(next);
+        self.selected = vec![id];
+        self.tool = Tool::Select;
+    }
+
+    /// Insert independent lanes as one undoable operation. Each lane can subsequently be
+    /// renamed, resized, moved or duplicated, with its own content.
+    pub fn insert_lanes(&mut self, orientation: crate::scene::LaneOrientation) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let [x, y] = self.cursor_world();
+        let mut next = self.store.document.clone();
+        let mut ids = Vec::new();
+        for i in 0..3 {
+            let (cx, cy) = match orientation {
+                crate::scene::LaneOrientation::Horizontal => (x, y + (i as f32 - 1.0) * 150.0),
+                crate::scene::LaneOrientation::Vertical => (x + (i as f32 - 1.0) * 200.0, y),
+            };
+            let mut lane =
+                crate::architecture::lane(cx, cy, orientation, &format!("Lane {}", i + 1));
+            lane.author = Some(Author::User);
+            ids.push(lane.id.clone());
+            next.elements.push(lane);
+        }
+        self.commit(next);
+        self.selected = ids;
+        self.tool = Tool::Select;
+    }
+
+    pub fn insert_erd(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let [x, y] = self.cursor_world();
+        let fields = vec![
+            crate::architecture::Field {
+                name: "id".into(),
+                field_type: "uuid".into(),
+                key: "PK".into(),
+                ..Default::default()
+            },
+            crate::architecture::Field {
+                name: "name".into(),
+                field_type: "text".into(),
+                ..Default::default()
+            },
+        ];
+        let Ok(mut e) = crate::architecture::erd("Entity", &fields, x, y) else {
+            return;
+        };
+        e.author = Some(Author::User);
+        let id = e.id.clone();
+        let mut next = self.store.document.clone();
+        next.elements.push(e);
+        crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
         self.commit(next);
         self.selected = vec![id];
         self.tool = Tool::Select;
@@ -45,7 +102,28 @@ impl AppState {
                 next.elements.push(e);
                 super::annotate::adopt(&mut next, std::slice::from_ref(&id));
             } else if let Some(id) = id {
-                if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+                let erd = next
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id)
+                    .and_then(crate::architecture::editor_text)
+                    .is_some();
+                if erd {
+                    let result = next
+                        .elements
+                        .iter()
+                        .find(|e| e.id == id)
+                        .ok_or_else(|| "The table no longer exists".to_owned())
+                        .and_then(|e| crate::architecture::parse_editor(e, &value))
+                        .and_then(|(title, fields)| {
+                            crate::architecture::update_erd(&mut next, &id, &title, &fields)
+                        });
+                    if let Err(error) = result {
+                        self.error = Some(error);
+                        return;
+                    }
+                    self.error = None;
+                } else if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
                     e.label = (!value.is_empty()).then_some(value);
                 } else {
                     self.error = Some(

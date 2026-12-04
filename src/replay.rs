@@ -333,17 +333,34 @@ fn plan(
                 .next()
                 .unwrap_or_default();
             if path.len() >= 2 {
-                add(
-                    exact_stroke(&path, width, hand.speed),
-                    brush,
-                    &e.style.stroke,
-                    width,
-                    false,
-                );
                 let mut back = path.clone();
                 back.reverse();
-                for (kind, line) in geometry::heads(e).into_iter().zip([&back, &path]) {
-                    let head = geometry::element_head(e, kind, line);
+                let kinds = geometry::heads(e);
+                let heads = [
+                    geometry::element_head(e, kinds[0], &back),
+                    geometry::element_head(e, kinds[1], &path),
+                ];
+                let hollow = kinds.iter().any(|k| {
+                    matches!(
+                        k,
+                        crate::scene::Arrowhead::ZeroOrOne | crate::scene::Arrowhead::ZeroOrMany
+                    )
+                });
+                let body = if hollow {
+                    geometry::connector_shaft(&path, kinds, [heads[0].trim, heads[1].trim])
+                } else {
+                    path.clone()
+                };
+                if body.len() >= 2 {
+                    add(
+                        exact_stroke(&body, width, hand.speed),
+                        brush,
+                        &e.style.stroke,
+                        width,
+                        false,
+                    );
+                }
+                for head in heads {
                     for stroke in head.strokes.iter().chain(&head.fills) {
                         if stroke.len() >= 2 {
                             add(quick(stroke), brush, &e.style.stroke, width, false);
@@ -1336,6 +1353,26 @@ mod tests {
         for (sample, point) in parts[1].stroke.samples.iter().zip(&expected.strokes[0]) {
             assert!((sample.x - point[0]).abs() < 0.001 && (sample.y - point[1]).abs() < 0.001);
         }
+    }
+
+    #[test]
+    fn replay_keeps_optional_cardinality_circle_hollow() {
+        use crate::scene::Arrowhead;
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (10.0, 10.0, 100.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        arrow.style.arrow_end = Some(Arrowhead::ZeroOrOne);
+        let path = [[10.0, 10.0], [110.0, 10.0]];
+        let h = geometry::element_head(&arrow, Arrowhead::ZeroOrOne, &path);
+        let mut doc = Document::default();
+        doc.elements.push(arrow);
+        let parts = plan(&doc, None, None);
+        let last = parts[0].stroke.samples.last().unwrap();
+        assert!((last.x - (110.0 - h.trim)).abs() < 0.01);
+        assert!(
+            parts.len() >= 4,
+            "shaft, inner stem, bar and ring replay separately"
+        );
     }
 
     #[test]

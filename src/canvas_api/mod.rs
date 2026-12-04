@@ -6,6 +6,7 @@ pub mod colour;
 pub mod control;
 #[cfg(test)]
 mod crop_check;
+mod diagram;
 mod draft;
 mod draw;
 pub mod geometry;
@@ -140,6 +141,7 @@ impl Mode {
                 "look",
                 "revise",
                 "shapes",
+                "diagram",
                 "place",
                 "stamps",
                 "finish",
@@ -152,11 +154,13 @@ impl Mode {
                 "look",
                 "revise",
                 "shapes",
+                "diagram",
                 "finish",
             ],
             Mode::Diagram => &[
                 "get_state",
                 "shapes",
+                "diagram",
                 "letter",
                 "look",
                 "revise",
@@ -170,6 +174,7 @@ impl Mode {
             Mode::Tidy => &[
                 "get_state",
                 "revise",
+                "diagram",
                 "layout_align",
                 "shapes",
                 "draw",
@@ -360,6 +365,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "look" => look::look(draft, &arguments, host),
         "revise" => revise::revise(draft, &arguments, host),
         "shapes" => shapes::shapes(draft, &arguments, host),
+        "diagram" => diagram::diagram(draft, &arguments, host),
         "layout_align" => shapes::layout_align(draft, &arguments, host, true),
         "place" => place::place(draft, &arguments, host),
         "stamps" => stamp::list(draft, &arguments, host),

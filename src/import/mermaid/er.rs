@@ -314,20 +314,20 @@ fn relation(line: &str) -> Option<Relation<'_>> {
         }
     };
     let words = [
-        ("only one", Arrowhead::One),
-        ("one or zero", Arrowhead::One),
-        ("zero or one", Arrowhead::One),
-        ("one or more", Arrowhead::Many),
-        ("one or many", Arrowhead::Many),
-        ("zero or more", Arrowhead::Many),
-        ("zero or many", Arrowhead::Many),
-        ("many(0)", Arrowhead::Many),
-        ("many(1)", Arrowhead::Many),
+        ("only one", Arrowhead::ExactlyOne),
+        ("one or zero", Arrowhead::ZeroOrOne),
+        ("zero or one", Arrowhead::ZeroOrOne),
+        ("one or more", Arrowhead::OneOrMany),
+        ("one or many", Arrowhead::OneOrMany),
+        ("zero or more", Arrowhead::ZeroOrMany),
+        ("zero or many", Arrowhead::ZeroOrMany),
+        ("many(0)", Arrowhead::ZeroOrMany),
+        ("many(1)", Arrowhead::OneOrMany),
         ("many", Arrowhead::Many),
-        ("one", Arrowhead::One),
-        ("0+", Arrowhead::Many),
-        ("1+", Arrowhead::Many),
-        ("1", Arrowhead::One),
+        ("one", Arrowhead::ExactlyOne),
+        ("0+", Arrowhead::ZeroOrMany),
+        ("1+", Arrowhead::OneOrMany),
+        ("1", Arrowhead::ExactlyOne),
     ];
     let (l, start) = words
         .iter()
@@ -350,16 +350,20 @@ fn ends_card(s: &str) -> Option<Arrowhead> {
         return None;
     }
     match &s[s.len() - 2..] {
-        "||" | "|o" => Some(Arrowhead::One),
-        "}o" | "}|" => Some(Arrowhead::Many),
+        "||" => Some(Arrowhead::ExactlyOne),
+        "|o" => Some(Arrowhead::ZeroOrOne),
+        "}o" => Some(Arrowhead::ZeroOrMany),
+        "}|" => Some(Arrowhead::OneOrMany),
         _ => None,
     }
 }
 
 fn starts_card(s: &str) -> Option<Arrowhead> {
     match s.get(..2)? {
-        "||" | "o|" => Some(Arrowhead::One),
-        "o{" | "|{" => Some(Arrowhead::Many),
+        "||" => Some(Arrowhead::ExactlyOne),
+        "o|" => Some(Arrowhead::ZeroOrOne),
+        "o{" => Some(Arrowhead::ZeroOrMany),
+        "|{" => Some(Arrowhead::OneOrMany),
         _ => None,
     }
 }
@@ -419,7 +423,7 @@ mod tests {
         assert_eq!(g.nodes[0].rows[1], ["id", "string", "PK"]);
         assert_eq!(
             (g.edges[0].start, g.edges[0].end),
-            (Some(Arrowhead::One), Some(Arrowhead::Many))
+            (Some(Arrowhead::ExactlyOne), Some(Arrowhead::ZeroOrMany))
         );
         assert_eq!(g.edges[0].label.as_deref(), Some("places"));
         assert_eq!((g.edges[0].from_row, g.edges[0].to_row), (Some(1), Some(2)));
@@ -437,8 +441,41 @@ mod tests {
         assert_eq!(g.nodes[1].label, "Order Item");
         assert_eq!(
             (g.edges[1].start, g.edges[1].end),
-            (Some(Arrowhead::One), Some(Arrowhead::Many))
+            (Some(Arrowhead::ExactlyOne), Some(Arrowhead::ZeroOrMany))
         );
         assert_eq!(g.nodes.len(), 4);
+    }
+
+    #[test]
+    fn both_sides_and_word_syntax_keep_all_four_cardinalities() {
+        let cases = [
+            ("||", "||", Arrowhead::ExactlyOne),
+            ("|o", "o|", Arrowhead::ZeroOrOne),
+            ("}o", "o{", Arrowhead::ZeroOrMany),
+            ("}|", "|{", Arrowhead::OneOrMany),
+        ];
+        for (left, right, expected) in cases {
+            let g = read(&format!("erDiagram\nA {left}--{right} B : relates"));
+            assert_eq!(g.edges.len(), 1, "{left} {right}");
+            assert_eq!(
+                (g.edges[0].start, g.edges[0].end),
+                (Some(expected), Some(expected))
+            );
+        }
+        let g = read(
+            "erDiagram\nA zero or one to one or more B : has\nC one or zero optionally to many(0) D : has",
+        );
+        assert_eq!(
+            (g.edges[0].start, g.edges[0].end),
+            (Some(Arrowhead::ZeroOrOne), Some(Arrowhead::OneOrMany))
+        );
+        assert_eq!(
+            (g.edges[1].start, g.edges[1].end, g.edges[1].dash),
+            (
+                Some(Arrowhead::ZeroOrOne),
+                Some(Arrowhead::ZeroOrMany),
+                Dash::Dashed
+            )
+        );
     }
 }

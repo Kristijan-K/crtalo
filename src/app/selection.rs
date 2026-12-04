@@ -413,6 +413,12 @@ impl AppState {
                 e.y += dy;
             }
         }
+        if let Err(error) =
+            crate::architecture::carry_moved_lanes(&self.store.document, &mut next, &self.selected)
+        {
+            self.error = Some(error);
+            return;
+        }
         self.commit(next);
     }
 
@@ -445,6 +451,12 @@ impl AppState {
                     e.y += delta;
                 }
             }
+        }
+        if let Err(error) =
+            crate::architecture::carry_moved_lanes(&self.store.document, &mut next, &self.selected)
+        {
+            self.error = Some(error);
+            return;
         }
         self.commit(next);
     }
@@ -535,6 +547,7 @@ impl AppState {
             e.x += dx;
             e.y += dy;
         }
+        crate::architecture::adopt(&mut next, &ids);
         self.commit(next);
     }
 }

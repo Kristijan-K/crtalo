@@ -153,6 +153,79 @@ fn a_narrow_toolbar_keeps_the_rare_tools_in_a_more_flyout() {
 }
 
 #[test]
+fn insert_diagram_menu_creates_editable_shapes() {
+    let mut rt = rt_sized(state(), 900.0, 600.0);
+    click(&mut rt, "diagram-menu-trigger");
+    assert!(has(&rt, "insert-horizontal-lanes"));
+    click(&mut rt, "insert-horizontal-lanes");
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "lane")
+            .count(),
+        3
+    );
+    click(&mut rt, "diagram-menu-trigger");
+    click(&mut rt, "insert-database");
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.kind == "database")
+    );
+    click(&mut rt, "diagram-menu-trigger");
+    click(&mut rt, "insert-erd");
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.table.as_ref().is_some_and(|t| !t.row_ids.is_empty()))
+    );
+}
+
+#[test]
+fn arrow_end_controls_apply_all_cardinalities_and_real_none() {
+    use crate::scene::{Arrowhead, Element};
+    let mut s = state();
+    let mut arrow = Element::new("arrow", 400.0, 350.0);
+    arrow.id = "relation".into();
+    arrow.points = vec![[0.0, 0.0], [200.0, 0.0]];
+    s.store.document.elements.push(arrow);
+    s.selected = vec!["relation".into()];
+    s.style_more = true;
+    let mut rt = rt_sized(s, 1440.0, 1800.0);
+    for (name, value) in [
+        ("0..1", Arrowhead::ZeroOrOne),
+        ("1", Arrowhead::ExactlyOne),
+        ("0..*", Arrowhead::ZeroOrMany),
+        ("1..*", Arrowhead::OneOrMany),
+    ] {
+        click(&mut rt, &format!("arrow-start-cardinality-{name}"));
+        assert_eq!(
+            rt.state.store.document.elements[0].style.arrow_start,
+            Some(value)
+        );
+        click(&mut rt, &format!("arrow-end-cardinality-{name}"));
+        assert_eq!(
+            rt.state.store.document.elements[0].style.arrow_end,
+            Some(value)
+        );
+    }
+    click(&mut rt, "arrow-end-choice-None");
+    assert_eq!(
+        rt.state.store.document.elements[0].style.arrow_end,
+        Some(Arrowhead::None)
+    );
+}
+
+#[test]
 fn a_wide_toolbar_shows_every_tool() {
     let rt = rt_sized(state(), 1440.0, 900.0);
     assert!(has(&rt, "tool-image"));
