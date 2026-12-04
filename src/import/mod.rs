@@ -112,6 +112,11 @@ pub fn markdown_offered(text: &str) -> bool {
     detect::markdown_offered(text)
 }
 
+/// The size a new Markdown note of `text` starts at (see `markdown::note_size`).
+pub fn markdown_note_size(text: &str, plain: bool) -> [f32; 2] {
+    markdown::note_size(text, plain)
+}
+
 /// A Markdown note from a file or a paste. A plain note shows its text exactly as written.
 pub fn markdown_note(text: &str, options: &Options, plain: bool) -> Result<Imported, String> {
     if text.len() > MAX_SOURCE {

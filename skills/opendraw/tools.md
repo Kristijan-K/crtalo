@@ -236,13 +236,15 @@ Answer: as for `draw`.
 
 ### `place`
 
-Puts a picture, code, a saved stamp or an import on the canvas. Each call takes one source.
+Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas. Each call takes one source.
 
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required. |
 | `image` | An absolute path string, `{"path": …}`, or `{"data": "<base64>"}`. |
 | `code` | Source text for a code card. |
+| `markdown` | Markdown source, at most 200,000 characters, for a card that shows formatted text. The card scrolls with the wheel in the window; exports and replay show its top. |
+| `plain` | With `markdown`: show the text exactly as written, without reading Markdown. |
 | `lang` | The language of `code`, for colours. |
 | `highlight` | Line numbers of `code` to highlight. |
 | `title` | The title of a code card. |
@@ -252,7 +254,7 @@ Puts a picture, code, a saved stamp or an import on the canvas. Each call takes 
 | `sql` | CREATE TABLE statements: one ERD table per statement, with its keys, and a bound arrow for each reference. |
 | `table` | CSV or Markdown: an editable table. |
 | `at` | The top-left corner, for every source. Without `at`, the content is centred on the page. |
-| `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. |
+| `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. A Markdown card defaults to 520 wide, and as tall as its text up to 640. |
 | `hand` | The hand the element is drawn with (see `hand-drawing.md`). |
 | `element_id` | An id for the new element, for an image or a code card. |
 
