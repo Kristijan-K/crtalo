@@ -412,7 +412,7 @@ fn headless() -> Vec<Tool> {
             title: "Create from a plan",
             read_only: false,
             destructive: false,
-            description: r##"Hand drawing: canvas_open, draw, fill, look. Unlabelled freehand: sketch ink, thin light grey pencil, explicit marker fill. Labelled boxes, arrows, UI: clean. No fill unless specified. Local points. Returns job ID; wait. Example: {"plan":{"elements":[{"id":"box","kind":"rect","x":0,"y":0,"w":80,"h":60}]}}"##,
+            description: r##"For simple diagrams. Hand drawings: canvas_open, draw, fill, look. Arrows, bound lines, frames, sticky, ui_* or labelled boxes: clean diagram. Else rect, ellipse, diamond, freehand: hand ink; thin grey strokes: pencil, no fill; fill: marker pass after its outline. No fill unless style.fill. Local points; returns job ID; wait."##,
             schema: plan_schema(),
         },
         Tool {

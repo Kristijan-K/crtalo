@@ -35,7 +35,7 @@ const MAX_JOBS: usize = 4;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Plan {
+pub(crate) struct Plan {
     #[serde(default)]
     title: Option<String>,
     #[serde(deserialize_with = "plan_elements")]
@@ -64,16 +64,21 @@ where
     }
     let mut elements: Vec<Element> =
         serde_json::from_value(Value::Array(values)).map_err(D::Error::custom)?;
+    // Only what a diagram draws makes the whole plan clean: a UI component, an arrow, a frame or
+    // sticky note, a line bound to shapes, or a labelled box. Everything else is a hand drawing,
+    // so an unlabelled outline, a sparse freehand contour or a bare pencil line is sketched.
     let diagram = elements.iter().any(|e| {
+        let bound = e
+            .bindings
+            .as_ref()
+            .is_some_and(|b| b.start_id.is_some() || b.end_id.is_some());
+        let labelled = e.label.as_deref().is_some_and(|s| !s.trim().is_empty());
         e.kind.starts_with("ui_")
-            || matches!(e.kind.as_str(), "arrow" | "line" | "frame" | "sticky")
-            || (matches!(e.kind.as_str(), "rect" | "ellipse" | "diamond")
-                && e.label.as_deref().is_some_and(|s| !s.trim().is_empty()))
+            || matches!(e.kind.as_str(), "arrow" | "frame" | "sticky")
+            || (e.kind == "line" && bound)
+            || (matches!(e.kind.as_str(), "rect" | "ellipse" | "diamond") && labelled)
     });
-    let drawing = !diagram
-        && elements
-            .iter()
-            .any(|e| e.kind == "freehand" || construction(e));
+    let drawing = !diagram;
     if drawing {
         use crate::scene::{Brush, FillStyle, Hand, Stage};
         for (e, specified) in elements.iter_mut().zip(closed_specified) {
@@ -293,7 +298,7 @@ fn authorized(s: &Service, headers: &HeaderMap) -> bool {
 fn valid_id(id: &str) -> bool {
     id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
 }
-fn document(plan: &Plan) -> Result<Document, String> {
+pub(crate) fn document(plan: &Plan) -> Result<Document, String> {
     if plan.elements.is_empty() || plan.elements.len() > 500 {
         return Err("A plan needs 1–500 elements".into());
     }
@@ -805,6 +810,44 @@ mod tests {
             crate::scene::FillStyle::Solid
         );
         assert_eq!(doc.elements[2].style.fill, "transparent");
+    }
+
+    #[test]
+    fn unlabelled_shapes_are_a_hand_drawing_even_without_freehand() {
+        // No freehand and no grey construction: only the shape kinds decide, so a bare coloured
+        // box is sketched and its fill is a marker pass rather than a flat vector fill.
+        let plan: super::Plan = serde_json::from_value(serde_json::json!({"elements":[
+            {"id":"blob","kind":"ellipse","x":0,"y":0,"w":120,"h":80,"style":{"stroke":"#1a1a1a","fill":"#e9772c"}}
+        ]})).unwrap();
+        let doc = super::document(&plan).unwrap();
+        use crate::scene::{Brush, FillStyle, Hand};
+        assert_eq!(doc.elements[0].hand, Some(Hand::Sketch));
+        assert_eq!(doc.elements[0].brush, Some(Brush::Ink));
+        assert_eq!(doc.elements[0].style.fill_style, FillStyle::Marker);
+    }
+
+    #[test]
+    fn a_plain_line_in_a_hand_drawing_does_not_make_it_a_diagram() {
+        let plan: super::Plan = serde_json::from_value(serde_json::json!({"elements":[
+            {"id":"whisker","kind":"line","x":0,"y":0,"w":60,"h":4,"points":[[0,0],[60,4]],"style":{"stroke":"#1a1a1a"}},
+            {"id":"head","kind":"ellipse","x":0,"y":0,"w":120,"h":80,"style":{"stroke":"#1a1a1a","fill":"#e9772c"}}
+        ]})).unwrap();
+        let doc = super::document(&plan).unwrap();
+        use crate::scene::{FillStyle, Hand};
+        assert_eq!(doc.elements[1].hand, Some(Hand::Sketch));
+        assert_eq!(doc.elements[1].style.fill_style, FillStyle::Marker);
+    }
+
+    #[test]
+    fn a_bound_connector_makes_a_diagram_and_keeps_its_flat_fill() {
+        let plan: super::Plan = serde_json::from_value(serde_json::json!({"elements":[
+            {"id":"a","kind":"rect","x":0,"y":0,"w":80,"h":40,"style":{"fill":"#e9772c"}},
+            {"id":"b","kind":"rect","x":200,"y":0,"w":80,"h":40},
+            {"id":"link","kind":"line","x":80,"y":20,"w":120,"h":0,"points":[[0,0],[120,0]],"bindings":{"start_id":"a","end_id":"b"}}
+        ]})).unwrap();
+        let doc = super::document(&plan).unwrap();
+        assert_eq!(doc.elements[0].hand, None);
+        assert_eq!(doc.elements[0].style.fill_style, crate::scene::FillStyle::Solid);
     }
 
     #[test]

@@ -757,6 +757,83 @@ pub fn moment_with(
 mod tests {
     use super::*;
 
+    /// How far, in pixels, the drawn nib is from the point the pen is on at `seconds`, measured in
+    /// the viewports the headless renderer uses (fitted, and cropped at 2x). None while the pen is up.
+    fn nib_error_px(doc: &Document, prepared: &ReplayPlan, seconds: f32) -> Option<f32> {
+        let pose = prepared.line.at(seconds);
+        let current = pose.current?;
+        let head = prepared.parts[current.stroke].stroke.at(current.time)?;
+        let frame = prepared.moment(doc, seconds, true);
+        let nib_id = if pose.brush == Brush::Pencil {
+            "opendraw-replay-tool-2"
+        } else {
+            "opendraw-replay-tool-1"
+        };
+        let nib = frame.elements.iter().find(|e| e.id == nib_id)?;
+        let nib = [nib.x + nib.points[0][0], nib.y + nib.points[0][1]];
+        let head = [head.x, head.y];
+        let mut worst = 0.0_f32;
+        for (headless, size, scale) in [
+            (
+                crate::app::headless::Headless {
+                    fit: Some(24.0),
+                    ..Default::default()
+                },
+                [1200.0, 800.0],
+                1.0,
+            ),
+            (
+                crate::app::headless::Headless {
+                    view: Some([80.0, 70.0, 400.0, 270.0]),
+                    ..Default::default()
+                },
+                [800.0, 600.0],
+                2.0,
+            ),
+        ] {
+            let v = headless.viewport(doc, size);
+            let pixel = |p: Point| {
+                [
+                    (p[0] * v.zoom + v.pan_x) * scale,
+                    (p[1] * v.zoom + v.pan_y) * scale,
+                ]
+            };
+            let (a, b) = (pixel(nib), pixel(head));
+            worst = worst.max((a[0] - b[0]).hypot(a[1] - b[1]));
+        }
+        Some(worst)
+    }
+
+    #[test]
+    fn every_frame_of_a_legacy_plan_puts_the_nib_on_the_head_being_drawn() {
+        // The same path create_drawing takes: plan deserialisation, defaults, then the document.
+        let plan: crate::service::Plan = serde_json::from_value(serde_json::json!({"elements":[
+            {"id":"s_body","kind":"ellipse","x":120,"y":200,"w":300,"h":160,"style":{"stroke":"#a0aec0","stroke_width":2}},
+            {"id":"s_head","kind":"ellipse","x":330,"y":220,"w":120,"h":90,"style":{"stroke":"#a0aec0","stroke_width":2}},
+            {"id":"contour","kind":"freehand","x":100,"y":100,"w":200,"h":120,"points":[[0,100],[40,20],[120,90],[200,10]],"style":{"stroke":"#1a1a1a","stroke_width":2.5}},
+            {"id":"zig","kind":"freehand","x":120,"y":300,"w":100,"h":40,"points":[[0,0],[20,30],[40,0],[60,30],[80,0]],"style":{"stroke":"#1a1a1a","stroke_width":2.5}},
+            {"id":"curve","kind":"freehand","x":300,"y":60,"w":160,"h":90,"d":"M0 0 C30 60 70 -30 120 40 M10 70 L90 70","style":{"stroke":"#1a1a1a","stroke_width":2.5}},
+            {"id":"body_colour","kind":"ellipse","x":130,"y":210,"w":280,"h":140,"style":{"fill":"#e9772c"}},
+            {"id":"cheek","kind":"rect","x":380,"y":260,"w":40,"h":24,"style":{"stroke":"#1a1a1a","fill":"#fab1a0"}}
+        ]})).unwrap();
+        let doc = crate::service::document(&plan).unwrap();
+        let prepared = ReplayPlan::new(&doc, Some(10.0), None);
+        let (mut drawing, mut lifted) = (0, 0);
+        let mut t = 0.0_f32;
+        while t < prepared.line.duration {
+            match nib_error_px(&doc, &prepared, t) {
+                Some(error) => {
+                    assert!(error < 0.05, "t={t:.3}s: nib {error:.3}px from the head");
+                    drawing += 1;
+                }
+                None => lifted += 1,
+            }
+            t += 1.0 / 30.0;
+        }
+        assert!(drawing > 100, "{drawing} frames with the pen down");
+        assert!(lifted > 0, "the pen travels between strokes");
+    }
+
     #[test]
     fn replay_tool_is_anchored_at_its_pose_not_the_default_element_centre() {
         let pose = Pose {
