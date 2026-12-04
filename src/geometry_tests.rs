@@ -616,3 +616,40 @@ fn a_scaled_connector_is_bounded_by_its_scaled_head() {
         );
     }
 }
+
+#[test]
+fn marker_fill_bounds_follow_the_region_not_the_hands_allowance() {
+    use crate::scene::{Brush, FillStyle, Hand};
+    // A closed freehand region of about 240 by 180 units, from (40, 60). Its marker fill has no
+    // outline (AI and draw areas are transparent-edged), so the only paint is clipped to the
+    // region. Its bounds must stay within the region plus antialiasing, whatever hand drew it.
+    // The region's own bounds are about [40, 37.5, 280, 210].
+    for hand in [Hand::Clean, Hand::Sketch, Hand::Loose, Hand::Mine] {
+        let mut e = Element::new("freehand", 0.0, 0.0);
+        (e.x, e.y) = (40.0, 60.0);
+        e.d = Some("M0 0 C120 -30 240 -30 240 0 L220 150 L20 150 Z".into());
+        e.closed = true;
+        e.hand = Some(hand);
+        e.brush = Some(Brush::Marker);
+        e.style.fill = "#ee9833".into();
+        e.style.fill_style = FillStyle::Marker;
+        e.style.stroke = "transparent".into();
+        e.style.stroke_width = 2.0;
+        let doc = document([e.clone()]);
+        let strokes = paths(&Index::new(&doc), &e);
+        let b = painted_bounds(&e, &strokes);
+        assert!(
+            b[0] <= 40.0 && b[1] <= 37.5 && b[2] >= 280.0 && b[3] >= 210.0,
+            "{hand:?}: the region is not inside {b:?}"
+        );
+        // The region plus one unit of antialiasing and a little for curve fitting. The
+        // allowance for the hand's wobble and overshoot is not added to clipped marker paint.
+        assert!(
+            b[0] >= 40.0 - 1.0 - 2.0
+                && b[1] >= 37.5 - 1.0 - 2.0
+                && b[2] <= 280.0 + 1.0 + 2.0
+                && b[3] <= 210.0 + 1.0 + 2.0,
+            "{hand:?}: marker bounds {b:?} reach beyond the region"
+        );
+    }
+}

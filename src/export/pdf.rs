@@ -1,9 +1,9 @@
 //! A PDF from the SVG the exporter writes: one page, vector paths filled and stroked, and text in
 //! the standard Helvetica, Times and Courier fonts. The SVG is ours, so the reader only needs the
 //! subset `export` writes. Streams are not compressed, so the file is larger than it could be.
-use super::font_metrics;
+use super::{font_metrics, pdf_font};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
 type Attrs<'a> = Vec<(&'a str, String)>;
@@ -364,6 +364,15 @@ struct Page {
     images: Images,
     forms: Vec<String>,
     view: [f32; 4],
+    /// What each bundled face (regular, semibold) sets on this page, if anything.
+    bundled: [Option<Usage>; 2],
+}
+
+/// The glyphs a page sets in one bundled face, and the character each one draws.
+#[derive(Default)]
+struct Usage {
+    glyphs: BTreeSet<u16>,
+    chars: BTreeMap<u16, char>,
 }
 
 /// A group with opacity must composite its contents first, then apply opacity once. This also
@@ -390,6 +399,72 @@ impl Page {
         let _ = writeln!(self.content, "{r:.4} {g:.4} {b:.4} {set} /{name} gs");
         name
     }
+}
+
+impl Page {
+    /// `text` as glyph IDs in a bundled face, for a hex string. The glyphs are recorded so that
+    /// the face's subset carries them and its ToUnicode map says what they draw.
+    fn glyph_string(&mut self, index: usize, text: &str) -> String {
+        let Some(font) = pdf_font::bundled(index) else {
+            return "<>".into();
+        };
+        let usage = self.bundled[index.min(1)].get_or_insert_with(Usage::default);
+        let mut out = String::from("<");
+        for (glyph, c) in bundled_glyphs(font, text) {
+            usage.glyphs.insert(glyph);
+            usage.chars.entry(glyph).or_insert(c);
+            let _ = write!(out, "{glyph:04X}");
+        }
+        out.push('>');
+        out
+    }
+}
+
+/// The bundled face (0 regular, 1 semibold) that sets a line: the one used when the standard fonts
+/// cannot write one of the line's characters and the bundled face can. Other lines keep the
+/// standard font, so their output does not change.
+fn bundled_face(face: Face, text: &str) -> Option<usize> {
+    let index = usize::from(face.bold);
+    let font = pdf_font::bundled(index)?;
+    text.chars()
+        .any(|c| c != '?' && winansi(c) == b'?' && font.glyph(c).is_some())
+        .then_some(index)
+}
+
+/// The glyph that draws each character of a line in a bundled face. A character the face lacks is
+/// drawn as '?', as the standard fonts draw it.
+fn bundled_glyphs(font: &pdf_font::Font<'_>, text: &str) -> Vec<(u16, char)> {
+    let question = font.glyph('?').unwrap_or(0);
+    text.chars()
+        .map(|c| match font.glyph(c) {
+            Some(glyph) => (glyph, c),
+            None => (question, '?'),
+        })
+        .collect()
+}
+
+/// A six-letter tag for a subset, as PDF names subset fonts (it only has to differ between subsets).
+fn subset_tag(glyphs: &BTreeSet<u16>) -> String {
+    let hash = glyphs
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325u64, |hash, &glyph| {
+            (hash ^ u64::from(glyph)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    (0..6)
+        .map(|i| char::from(b'A' + ((hash >> (5 * i)) % 26) as u8))
+        .collect()
+}
+
+/// The width of a line in a bundled face, in user units.
+fn bundled_width(index: usize, text: &str, size: f32) -> f32 {
+    let Some(font) = pdf_font::bundled(index) else {
+        return 0.0;
+    };
+    let units: f32 = bundled_glyphs(font, text)
+        .iter()
+        .map(|&(glyph, _)| font.advance(glyph))
+        .sum();
+    units * size / 1000.0
 }
 
 /// The page as a PDF. `svg` must be a drawing from `export::svg`.
@@ -424,6 +499,7 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
         images: Images { list: Vec::new() },
         forms: Vec::new(),
         view: [wx, wy, wx + ww, wy + wh],
+        bundled: [None, None],
     };
     let mut stack: Vec<Group> = Vec::new();
     let mut i = 0;
@@ -603,7 +679,13 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                 let x = number(list, "x").unwrap_or(0.0);
                 let y = number(list, "y").unwrap_or(0.0);
                 let text: String = pieces.iter().map(|(t, _)| t.as_str()).collect();
-                let width = measure(face, &text, size);
+                // A line the standard fonts cannot write is set in the bundled face, when that face
+                // can write it. Other lines keep the standard font.
+                let bundled = bundled_face(face, &text);
+                let width = match bundled {
+                    Some(index) => bundled_width(index, &text, size),
+                    None => measure(face, &text, size),
+                };
                 let left = match get(list, "text-anchor") {
                     Some("middle") => x - width / 2.0,
                     Some("end") => x - width,
@@ -622,6 +704,17 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                 for (piece, own) in &pieces {
                     let (r, g, b) = own.unwrap_or(colour);
                     page.paint((r, g, b), alpha, "rg");
+                    if let Some(index) = bundled {
+                        let glyphs = page.glyph_string(index, piece);
+                        let _ = writeln!(
+                            page.content,
+                            "BT /FE{} {size} Tf 1 0 0 -1 {at:.3} {:.3} Tm {glyphs} Tj ET",
+                            index + 1,
+                            y + size * 0.35
+                        );
+                        at += bundled_width(index, piece, size);
+                        continue;
+                    }
                     let _ = writeln!(
                         page.content,
                         "BT /F{} {size} Tf 1 0 0 -1 {at:.3} {:.3} Tm {} Tj ET",
@@ -686,11 +779,41 @@ fn assemble(page: Page, width: f32, height: f32) -> Vec<u8> {
         ));
         next += 1;
     }
-    let font_resources: String = BASE_FONTS
+    // Each bundled face in use is five objects: a Type 0 font, its CID font, the descriptor, the
+    // font program (the subset) and the ToUnicode map.
+    let mut bundled_objects = Vec::new();
+    let mut bundled_resources = String::new();
+    for (index, usage) in page.bundled.iter().enumerate() {
+        let (Some(usage), Some(font)) = (usage, pdf_font::bundled(index)) else {
+            continue;
+        };
+        // A subset that cannot be made embeds the whole face, under the same glyph IDs.
+        let name = format!("{}+{}", subset_tag(&usage.glyphs), pdf_font::name(index));
+        let program = font
+            .subset(&usage.glyphs)
+            .unwrap_or_else(|| font.file().to_vec());
+        let (type0, cid, descriptor, file, unicode) =
+            (next, next + 1, next + 2, next + 3, next + 4);
+        bundled_resources.push_str(&format!("/FE{} {type0} 0 R ", index + 1));
+        let widths: String = usage
+            .glyphs
+            .iter()
+            .map(|&glyph| format!("{glyph} [{:.1}] ", font.advance(glyph)))
+            .collect();
+        let [bx0, by0, bx1, by1] = font.bbox;
+        bundled_objects.push(format!("<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [{cid} 0 R] /ToUnicode {unicode} 0 R >>").into_bytes());
+        bundled_objects.push(format!("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} 0 R /DW 1000 /W [{widths}] /CIDToGIDMap /Identity >>").into_bytes());
+        bundled_objects.push(format!("<< /Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [{bx0:.0} {by0:.0} {bx1:.0} {by1:.0}] /ItalicAngle 0 /Ascent {:.0} /Descent {:.0} /CapHeight {:.0} /StemV 80 /FontFile2 {file} 0 R >>", font.ascent, font.descent, font.cap_height).into_bytes());
+        bundled_objects.push(stream(&format!("/Length1 {}", program.len()), &program));
+        bundled_objects.push(stream("", pdf_font::to_unicode(&usage.chars).as_bytes()));
+        next += 5;
+    }
+    let mut font_resources: String = BASE_FONTS
         .iter()
         .enumerate()
         .map(|(i, _)| format!("/F{} {} 0 R ", i + 1, i + 6))
         .collect();
+    font_resources.push_str(&bundled_resources);
     let resources = format!(
         "<< /Font << {font_resources}>> /ExtGState << {resources_gs}>> /XObject << {images_resources}>> >>"
     );
@@ -713,6 +836,7 @@ fn assemble(page: Page, width: f32, height: f32) -> Vec<u8> {
     objects.extend(gs_objects);
     objects.extend(image_objects);
     objects.extend(form_objects);
+    objects.extend(bundled_objects);
 
     let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::with_capacity(objects.len());
@@ -869,6 +993,111 @@ mod tests {
             path_ops("M1.00 2.00 L3.00 4.00 Z M5.00 6.00 L7.00 8.00 Z"),
             "1.000 2.000 m 3.000 4.000 l h 5.000 6.000 m 7.000 8.000 l h "
         );
+    }
+
+    /// The text each bundled-face line of a PDF copies back to: its glyphs, through the ToUnicode map.
+    fn copied(pdf: &str) -> Vec<String> {
+        let mut map = std::collections::HashMap::new();
+        let mut in_map = false;
+        for line in pdf.lines() {
+            if line.ends_with("beginbfchar") {
+                in_map = true;
+            } else if line == "endbfchar" {
+                in_map = false;
+            } else if in_map {
+                let mut parts = line.split(' ');
+                let glyph = parts.next().unwrap().trim_matches(['<', '>']);
+                let text = parts.next().unwrap().trim_matches(['<', '>']);
+                let units: Vec<u16> = text
+                    .as_bytes()
+                    .chunks(4)
+                    .map(|c| u16::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
+                    .collect();
+                let c = char::decode_utf16(units).next().unwrap().unwrap();
+                map.insert(u16::from_str_radix(glyph, 16).unwrap(), c);
+            }
+        }
+        let mut lines = Vec::new();
+        for line in pdf.lines() {
+            if let Some(at) = line.find("Tm <") {
+                let hex = &line[at + 4..];
+                let hex = &hex[..hex.find('>').unwrap()];
+                lines.push(
+                    hex.as_bytes()
+                        .chunks(4)
+                        .map(|c| {
+                            let glyph = u16::from_str_radix(std::str::from_utf8(c).unwrap(), 16);
+                            map[&glyph.unwrap()]
+                        })
+                        .collect(),
+                );
+            }
+        }
+        lines
+    }
+
+    fn one_line(text: &str, attributes: &str) -> String {
+        let svg = format!(
+            "<svg width='400' height='60' viewBox='0 0 400 60'><text x='10' y='30' font-family='sans-serif' font-size='16' fill='#000000'{attributes}>{text}</text></svg>"
+        );
+        String::from_utf8_lossy(&from_svg(&svg).unwrap()).into_owned()
+    }
+
+    #[test]
+    fn croatian_text_is_set_in_the_bundled_face_and_copies_back() {
+        let text = "Kosutić Šibenik Đakovo žir č";
+        let pdf = one_line(text, "");
+        assert!(
+            pdf.contains("/Subtype /Type0") && pdf.contains("/Encoding /Identity-H"),
+            "{pdf}"
+        );
+        assert!(
+            pdf.contains("/Subtype /CIDFontType2") && pdf.contains("/FontFile2"),
+            "{pdf}"
+        );
+        assert!(
+            pdf.contains("/CIDToGIDMap /Identity") && pdf.contains("/ToUnicode"),
+            "{pdf}"
+        );
+        assert!(pdf.contains("+Inter-Regular"), "{pdf}");
+        assert_eq!(
+            copied(&pdf),
+            vec![text.to_owned()],
+            "the text does not copy back"
+        );
+    }
+
+    #[test]
+    fn bold_croatian_text_uses_the_semibold_face() {
+        let pdf = one_line("Đakovo", " font-weight='bold'");
+        assert!(pdf.contains("+Inter-SemiBold"), "{pdf}");
+        assert!(pdf.contains("/FE2 "), "{pdf}");
+        assert_eq!(copied(&pdf), vec!["Đakovo".to_owned()]);
+    }
+
+    #[test]
+    fn a_line_no_bundled_face_can_write_keeps_the_standard_font() {
+        let pdf = one_line("中文", "");
+        assert!(!pdf.contains("/Type0"), "{pdf}");
+        assert!(pdf.contains("(??)"), "{pdf}");
+        // Croatian letters decide the face, and the characters it lacks are drawn as '?'.
+        let pdf = one_line("čaj 中", "");
+        assert_eq!(copied(&pdf), vec!["čaj ?".to_owned()]);
+        // Plain text keeps the standard fonts exactly.
+        let pdf = one_line("Plain text", "");
+        assert!(
+            !pdf.contains("/Type0") && pdf.contains("/F1 16 Tf"),
+            "{pdf}"
+        );
+    }
+
+    #[test]
+    fn a_bundled_line_is_aligned_by_the_widths_it_is_written_with() {
+        let width = bundled_width(0, "čž", 16.0);
+        let svg = "<svg width='400' height='60' viewBox='0 0 400 60'><text x='100' y='30' font-family='sans-serif' font-size='16' text-anchor='middle'>čž</text></svg>";
+        let pdf = String::from_utf8_lossy(&from_svg(svg).unwrap()).into_owned();
+        let left = format!("{:.3} ", 100.0 - width / 2.0);
+        assert!(pdf.contains(&left), "no line starts at {left}: {pdf}");
     }
 
     #[test]

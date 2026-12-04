@@ -929,6 +929,8 @@ fn bounds_with(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
 pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
     let mut b = bounds_with(e, strokes);
     let width = e.style.stroke_width;
+    // An outline paints half its width beyond the path; a transparent one paints nothing.
+    let outlined = width > 0.0 && e.style.stroke != "transparent";
     let grow = match e.kind.as_str() {
         "arrow" | "line" => {
             width
@@ -962,7 +964,7 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
     // those are bounded by the nominal element box or by half the requested stroke width.
     // Use the very same generated outline as the renderer, including rotation.
     if e.kind == "freehand"
-        && e.style.stroke_width > 0.0
+        && outlined
         && (e.brush.is_some() || e.hand.is_some() || e.d.is_some() || !e.time_ms.is_empty())
     {
         use crate::ink::{self, StrokeInput};
@@ -1018,7 +1020,10 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
         );
         // The default profile's exact freehand outline is already included; a calibrated
         // hand can be different, so conservatively allow every valid profile for Mine.
-        if is_hand_shape || (e.kind == "freehand" && h == crate::scene::Hand::Mine) {
+        // Marker and solid fills are clipped to their region, so only an outline or a hatch
+        // (whose passes the hand draws) can reach past it with a calibrated hand.
+        let hand_moves = outlined || e.style.fill_style == crate::scene::FillStyle::Hatch;
+        if is_hand_shape || (e.kind == "freehand" && h == crate::scene::Hand::Mine && hand_moves) {
             let margin = reach + e.style.stroke_width.max(0.0) * 0.725;
             let base = bounds_with(e, strokes);
             b = union(
@@ -1040,12 +1045,38 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
         )
     {
         let loops = crate::ink::region(&e.points, e.d.as_deref());
-        if let Some(first) = loops.first() {
-            let size = if e.style.fill_style == crate::scene::FillStyle::Marker {
-                crate::ink::marker_size(first).max(e.style.stroke_width.max(1.0))
+        if e.style.fill_style == crate::scene::FillStyle::Marker {
+            // Marker paint (the wash and every pass) is clipped to the region, so it lies within
+            // the region's own bounds. The hand's wobble and overshoot do not move clipped paint:
+            // only the outline's width and the antialiased edge reach beyond the region.
+            let mut region = bounds_with(e, strokes);
+            for ring in &loops {
+                let world: Vec<Point> = ring
+                    .iter()
+                    .map(|p| turned(e, [e.x + p[0], e.y + p[1]]))
+                    .collect();
+                if let Some(bounds) = bounds_of(&world) {
+                    region = union(region, bounds);
+                }
+            }
+            let outline = if outlined {
+                e.style.stroke_width.max(0.0) / 2.0
             } else {
-                e.style.stroke_width.max(2.0)
+                0.0
             };
+            let margin = outline + 1.0;
+            b = union(
+                b,
+                [
+                    region[0] - margin,
+                    region[1] - margin,
+                    region[2] + margin,
+                    region[3] + margin,
+                ],
+            );
+        } else if !loops.is_empty() {
+            // Hatch passes are drawn by the hand, so they keep the hand's allowance.
+            let size = e.style.stroke_width.max(2.0);
             let h = e.hand.unwrap_or(crate::scene::Hand::Clean);
             let hand = crate::ink::profile(h).sane();
             let (wobble, tremor, overshoot) = if h == crate::scene::Hand::Mine {

@@ -64,6 +64,7 @@ pub(crate) fn state() -> AppState {
         headless: Headless::default(),
         assets: Assets::untitled(),
         dark: Cell::new(false),
+        chrome: std::cell::RefCell::new(Vec::new()),
         replay: None,
         client: None,
         active_session: None,
@@ -2294,6 +2295,92 @@ fn a_dropped_file_lands_where_it_was_dropped_not_where_the_pointer_last_was() {
     assert!(
         (centre[0] - 150.0).abs() < 0.5 && (centre[1] - 125.0).abs() < 0.5,
         "without a position, dropped at {centre:?}, expected the pointer's world point [150, 125]"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+fn covered(rects: &[[f32; 4]], p: [f32; 2]) -> bool {
+    rects
+        .iter()
+        .any(|r| p[0] > r[0] && p[0] < r[2] && p[1] > r[1] && p[1] < r[3])
+}
+
+#[test]
+fn files_dropped_over_the_toolbar_or_a_panel_land_on_the_canvas_beside_them() {
+    let dir = test_directory("drop-over-chrome");
+    std::fs::create_dir_all(&dir).unwrap();
+    let picture = dir.join("shot.png");
+    std::fs::write(&picture, png(32)).unwrap();
+    let mut rt = rt_for(state());
+    rt.frame(0.0);
+    let toolbar = rt.state.chrome.borrow().clone();
+    assert!(
+        covered(&toolbar, [600.0, 40.0]),
+        "the toolbar is not a recorded panel: {toolbar:?}"
+    );
+    // Dropped on the toolbar, the picture goes beside it, not under it.
+    rt.drop_files(vec![picture.clone()], Some((600.0, 40.0)));
+    rt.frame(1.0 / 60.0);
+    let placed = rt.state.store.document.elements.last().unwrap().clone();
+    assert_eq!(placed.kind, "image");
+    let centre = rt
+        .state
+        .world_to_screen(placed.x + placed.w / 2.0, placed.y + placed.h / 2.0);
+    let chrome = rt.state.chrome.borrow().clone();
+    assert!(
+        !covered(&chrome, centre),
+        "dropped under the chrome at {centre:?}"
+    );
+    assert!(
+        (centre[0] - 600.0).abs() < 1.0 && (centre[1] - 40.0).abs() < 40.0,
+        "far from the drop: {centre:?}"
+    );
+
+    // A selected rectangle shows the style panel on the left. Dropped on that panel, the picture
+    // goes to the nearest free point beside it.
+    rt.update(|s, _| {
+        s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+        s.selected = vec!["a".into()];
+    });
+    rt.frame(0.0);
+    let panels = rt.state.chrome.borrow().clone();
+    assert!(
+        panels
+            .iter()
+            .any(|r| (r[0] - 20.0).abs() < 1.0 && (r[1] - 130.0).abs() < 1.0),
+        "no style panel at (20, 130): {panels:?}"
+    );
+    rt.drop_files(vec![picture.clone()], Some((60.0, 300.0)));
+    rt.frame(1.0 / 60.0);
+    let placed = rt.state.store.document.elements.last().unwrap().clone();
+    let centre = rt
+        .state
+        .world_to_screen(placed.x + placed.w / 2.0, placed.y + placed.h / 2.0);
+    let chrome = rt.state.chrome.borrow().clone();
+    assert!(
+        !covered(&chrome, centre),
+        "dropped under the style panel at {centre:?}"
+    );
+    // The nearest visible point is in the strip left of the panel here: near the drop, in the window.
+    assert!(
+        centre[0] >= 0.0 && centre[0] <= 1200.0 && centre[1] >= 0.0 && centre[1] <= 800.0,
+        "outside the window: {centre:?}"
+    );
+    assert!(
+        (centre[0] - 60.0).hypot(centre[1] - 300.0) < 80.0,
+        "far from the drop: {centre:?}"
+    );
+
+    // A drop over open canvas is still placed where it was dropped.
+    rt.drop_files(vec![picture.clone()], Some((700.0, 500.0)));
+    rt.frame(1.0 / 60.0);
+    let placed = rt.state.store.document.elements.last().unwrap().clone();
+    let centre = rt
+        .state
+        .world_to_screen(placed.x + placed.w / 2.0, placed.y + placed.h / 2.0);
+    assert!(
+        (centre[0] - 700.0).abs() < 0.5 && (centre[1] - 500.0).abs() < 0.5,
+        "{centre:?}"
     );
     std::fs::remove_dir_all(dir).unwrap();
 }
