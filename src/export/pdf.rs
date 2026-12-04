@@ -213,6 +213,9 @@ fn path_ops(d: &str) -> String {
     let mut numbers = Vec::new();
     let mut first = true;
     for token in d.split_whitespace() {
+        if token.starts_with('M') {
+            first = true;
+        }
         let mut text = token
             .strip_prefix(|c: char| c == 'M' || c == 'L')
             .unwrap_or(token);
@@ -608,6 +611,10 @@ mod tests {
         assert_eq!(
             path_ops("M1.00 2.00 L3.00 4.00 "),
             "1.000 2.000 m 3.000 4.000 l "
+        );
+        assert_eq!(
+            path_ops("M1.00 2.00 L3.00 4.00 Z M5.00 6.00 L7.00 8.00 Z"),
+            "1.000 2.000 m 3.000 4.000 l h 5.000 6.000 m 7.000 8.000 l h "
         );
     }
 

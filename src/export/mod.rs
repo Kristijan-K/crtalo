@@ -81,6 +81,27 @@ fn polygon(out: &mut String, points: &[Point], fill: rune::Color) {
     );
 }
 
+/// Paint all pieces of a translucent marker layer as one nonzero path. This composites overlaps
+/// once in both SVG and PDF rather than darkening the clipped polygons and their seam repairs.
+fn polygon_layer(out: &mut String, pieces: &[Vec<Point>], fill: rune::Color) {
+    if fill.a <= 0.0 {
+        return;
+    }
+    let mut d = String::new();
+    for piece in pieces.iter().filter(|piece| piece.len() >= 3) {
+        d.push_str(&path_d(piece));
+        d.push_str("Z ");
+    }
+    if !d.is_empty() {
+        let _ = writeln!(
+            out,
+            "<path d='{d}' fill='{}' fill-rule='nonzero' fill-opacity='{:.3}'/>",
+            css(fill),
+            fill.a
+        );
+    }
+}
+
 fn stroke_path(out: &mut String, points: &[Point], closed: bool, color: rune::Color, width: f32) {
     stroke_path_dashed(out, points, closed, color, width, None);
 }
@@ -183,7 +204,7 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
             } else {
                 let marker = e.style.fill_style == FillStyle::Marker;
                 let size = if marker {
-                    ink::fill::marker_size(&loops[0]).max(1.0)
+                    ink::fill::marker_width(&loops[0], e.style.stroke_width)
                 } else {
                     e.style.stroke_width.max(2.0)
                 };
@@ -199,7 +220,17 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
                 } else {
                     crate::scene::Brush::Ink
                 };
-                let alpha = color.a * if marker { 0.55 } else { 0.9 };
+                let region: Vec<Vec<Point>> = loops
+                    .iter()
+                    .map(|ring| ring.iter().map(|&p| world(e, p)).collect())
+                    .collect();
+                let (wash, marker_alpha) = ink::fill::marker_opacities(color.a);
+                if marker {
+                    let pieces = crate::render::fill::area_polygons(&region, 0.8);
+                    polygon_layer(out, &pieces, color.alpha(wash));
+                }
+                let fill_hand = ink::fill::fill_hand(&hand);
+                let mut marker_pieces = Vec::new();
                 for (i, pass) in ink::hatch(&loops[0], &options, &e.id).iter().enumerate() {
                     let polygon_points = ink_polygon(
                         e,
@@ -207,7 +238,7 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
                         None,
                         false,
                         fill_brush,
-                        &hand,
+                        if marker { &fill_hand } else { &hand },
                         size,
                         &format!("{}-fill-{i}", e.id),
                         false,
@@ -215,8 +246,16 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
                         &[],
                     );
                     for part in &polygon_points {
-                        polygon(out, part, color.alpha(alpha));
+                        if marker {
+                            marker_pieces
+                                .extend(crate::render::fill::clipped_polygons(&region, part, 0.8));
+                        } else {
+                            polygon(out, part, color.alpha(color.a * 0.9));
+                        }
                     }
+                }
+                if marker {
+                    polygon_layer(out, &marker_pieces, color.alpha(marker_alpha));
                 }
             }
         }
@@ -622,6 +661,78 @@ pub fn svg(document: &Document, options: &Options) -> String {
 mod tests {
     use super::*;
     use crate::scene::{Dash, Element};
+
+    #[test]
+    fn marker_svg_polygons_stay_in_the_region_and_out_of_holes() {
+        let mut e = Element::new("freehand", 100.0, 100.0);
+        e.id = "marker-svg".into();
+        e.x = 100.0;
+        e.y = 100.0;
+        e.w = 200.0;
+        e.h = 180.0;
+        e.d = Some("M0 0 L200 0 L200 180 L0 180 Z M70 55 L70 125 L130 125 L130 55 Z".into());
+        e.closed = true;
+        e.hand = Some(Hand::Loose);
+        e.brush = Some(crate::scene::Brush::Marker);
+        e.style.stroke = "transparent".into();
+        e.style.fill = "#ef7f27".into();
+        e.style.stroke_width = 12.0;
+        e.style.fill_style = FillStyle::Marker;
+        let mut d = Document::default();
+        d.elements.push(e);
+        let viewport = Viewport::default();
+        let text = svg(
+            &d,
+            &Options {
+                viewport: &viewport,
+                size: [400.0, 400.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        let xml = roxmltree::Document::parse(&text).unwrap();
+        let paths: Vec<Vec<Point>> = xml
+            .descendants()
+            .filter(|n| n.has_tag_name("path") && n.attribute("fill") == Some("#ef7f27"))
+            .flat_map(|n| {
+                let mut words = n.attribute("d").unwrap().split_whitespace();
+                let mut pieces = Vec::new();
+                let mut points = Vec::new();
+                while let Some(word) = words.next() {
+                    if word == "Z" {
+                        pieces.push(std::mem::take(&mut points));
+                        continue;
+                    }
+                    let x = word[1..].parse().unwrap();
+                    let y = words.next().unwrap().parse().unwrap();
+                    points.push([x, y]);
+                }
+                pieces
+            })
+            .collect();
+        assert!(!paths.is_empty());
+        for y in (90..290).step_by(2) {
+            for x in (90..310).step_by(2) {
+                let q = [x as f32 + 0.3, y as f32 + 0.4];
+                let clearly_outside = q[0] < 98.0
+                    || q[0] > 302.0
+                    || q[1] < 98.0
+                    || q[1] > 282.0
+                    || (q[0] > 172.0 && q[0] < 228.0 && q[1] > 157.0 && q[1] < 223.0);
+                if clearly_outside {
+                    let hit = paths.iter().find(|p| geometry::inside(q, p));
+                    assert!(hit.is_none(), "colour at {q:?}: {hit:?}");
+                }
+            }
+        }
+        assert!(
+            paths.iter().any(|p| geometry::inside([102.5, 120.5], p)),
+            "wash reaches outline"
+        );
+    }
 
     #[test]
     fn a_taught_hand_is_exported_for_mine_and_sketch_is_the_fallback() {
