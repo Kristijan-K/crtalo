@@ -10,7 +10,11 @@ fn state() -> AppState {
     AppState {
         store: Store::new(Document::default()).unwrap(),
         selected: Vec::new(),
-        mode: Mode::Select,
+        tool: Tool::Select,
+        defaults: Defaults::default(),
+        snap_guides: Vec::new(),
+        laser_trail: Vec::new(),
+        paste_intent: PasteIntent::default(),
         modal: Modal::None,
         prompt: TextEdit::new(""),
         edit: TextEdit::new(""),
@@ -479,7 +483,7 @@ fn pointer_can_select_pen_and_draw_a_stroke() {
     rt.pointer_down(650.0, 42.0);
     rt.pointer_up(650.0, 42.0);
     rt.frame(0.016);
-    assert!(rt.state.mode == Mode::Pen);
+    assert!(rt.state.tool == Tool::Pen);
     rt.pointer_move(300.0, 300.0);
     rt.pointer_down(300.0, 300.0);
     rt.pointer_move(350.0, 330.0);

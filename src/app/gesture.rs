@@ -1,7 +1,7 @@
 //! Pointer gestures and viewport changes: selection, drawing, resizing, erasing and panning.
 use super::command::Tool;
 use super::headless::fitted;
-use super::selection::{self, Handle, HANDLES};
+use super::selection::{self, HANDLES, Handle};
 use super::{AppState, Modal};
 use crate::geometry::{self, Point};
 use crate::scene::{Author, Bindings, Brush, Document, Element};
@@ -281,7 +281,9 @@ impl AppState {
 
     /// When exactly one line or arrow is selected: which endpoint, if any, is under point.
     fn connector_endpoint_at(&self, point: Point) -> Option<bool> {
-        let [ref id] = self.selected[..] else { return None };
+        let [ref id] = self.selected[..] else {
+            return None;
+        };
         let e = self.store.document.elements.iter().find(|e| &e.id == id)?;
         if !geometry::is_connector(e) || e.locked {
             return None;
@@ -357,7 +359,11 @@ impl AppState {
             return;
         }
         if self.tool.is_connector() {
-            let kind = if self.tool == Tool::Line { "line" } else { "arrow" };
+            let kind = if self.tool == Tool::Line {
+                "line"
+            } else {
+                "arrow"
+            };
             self.gesture = Some(Gesture::Connector {
                 kind,
                 start: point,
@@ -375,7 +381,11 @@ impl AppState {
             let element = self.defaults.element(kind, point[0], point[1]);
             let id = element.id.clone();
             self.store.document.elements.push(element);
-            self.gesture = Some(Gesture::ShapeDrag { before, id, start: point });
+            self.gesture = Some(Gesture::ShapeDrag {
+                before,
+                id,
+                start: point,
+            });
             return;
         }
         // Select tool: handles first, then an existing element, then a marquee.
@@ -551,7 +561,11 @@ impl AppState {
                 start_angle,
             }) => {
                 let delta = angle(*pivot, point) - *start_angle;
-                let step = if mods.shift { 15.0_f32.to_radians() } else { 0.0 };
+                let step = if mods.shift {
+                    15.0_f32.to_radians()
+                } else {
+                    0.0
+                };
                 let delta = if step > 0.0 {
                     (delta / step).round() * step
                 } else {
@@ -564,7 +578,13 @@ impl AppState {
                     let centre = geometry::centre(e0);
                     let moved = geometry::rotate(centre, *pivot, delta.to_degrees());
                     let (w0, h0, rot0) = (e0.w, e0.h, e0.rotation);
-                    if let Some(e) = self.store.document.elements.iter_mut().find(|e| &e.id == id) {
+                    if let Some(e) = self
+                        .store
+                        .document
+                        .elements
+                        .iter_mut()
+                        .find(|e| &e.id == id)
+                    {
                         e.x = moved[0] - w0 / 2.0;
                         e.y = moved[1] - h0 / 2.0;
                         e.rotation = (rot0 + delta.to_degrees()).rem_euclid(360.0);
@@ -578,9 +598,19 @@ impl AppState {
                     .document
                     .bindable_near(point[0], point[1], 12.0 / zoom)
                     .filter(|other| other != id);
-                if let Some(e) = self.store.document.elements.iter_mut().find(|e| &e.id == id) {
+                if let Some(e) = self
+                    .store
+                    .document
+                    .elements
+                    .iter_mut()
+                    .find(|e| &e.id == id)
+                {
                     let local = geometry::rotate(point, geometry::centre(e), -e.rotation);
-                    let at = if *end { e.points.len().saturating_sub(1) } else { 0 };
+                    let at = if *end {
+                        e.points.len().saturating_sub(1)
+                    } else {
+                        0
+                    };
                     if let Some(p) = e.points.get_mut(at) {
                         *p = [local[0] - e.x, local[1] - e.y];
                     }
@@ -598,7 +628,12 @@ impl AppState {
                 let moved = (point[0] - start[0]).abs() + (point[1] - start[1]).abs();
                 let zoom = self.store.document.viewport.zoom;
                 if moved > 3.0 / zoom
-                    && let Some(e) = self.store.document.elements.iter_mut().find(|e| &e.id == id)
+                    && let Some(e) = self
+                        .store
+                        .document
+                        .elements
+                        .iter_mut()
+                        .find(|e| &e.id == id)
                 {
                     let (x0, y0) = (start[0].min(point[0]), start[1].min(point[1]));
                     let (w, h) = ((start[0] - point[0]).abs(), (start[1] - point[1]).abs());
@@ -699,7 +734,8 @@ impl AppState {
                         Some(kind) => {
                             let (x0, y0, x1, y1) = bounds_of(&pen.points);
                             let mut e =
-                                self.defaults.element(kind, (x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                                self.defaults
+                                    .element(kind, (x0 + x1) / 2.0, (y0 + y1) / 2.0);
                             e.x = x0;
                             e.y = y0;
                             e.w = (x1 - x0).max(12.0);
@@ -798,11 +834,13 @@ impl AppState {
                 if e.kind != "freehand" || e.d.is_some() {
                     return true;
                 }
-                let world: Vec<Point> =
-                    e.points.iter().map(|p| [e.x + p[0], e.y + p[1]]).collect();
+                let world: Vec<Point> = e.points.iter().map(|p| [e.x + p[0], e.y + p[1]]).collect();
                 let hit: Vec<bool> = world
                     .iter()
-                    .map(|p| path.iter().any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) <= reach))
+                    .map(|p| {
+                        path.iter()
+                            .any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) <= reach)
+                    })
                     .collect();
                 if !hit.iter().any(|h| *h) {
                     return true;
@@ -948,16 +986,16 @@ impl AppState {
     }
 
     pub(super) fn cancel_gesture(&mut self) {
-        match self.gesture.take() {
-            Some(
-                Gesture::Move { before, .. }
-                | Gesture::Resize { before, .. }
-                | Gesture::Rotate { before, .. }
-                | Gesture::ConnectorPoint { before, .. }
-                | Gesture::ShapeDrag { before, .. }
-                | Gesture::Erase { before, .. },
-            ) => self.store.document = before,
-            _ => {}
+        if let Some(
+            Gesture::Move { before, .. }
+            | Gesture::Resize { before, .. }
+            | Gesture::Rotate { before, .. }
+            | Gesture::ConnectorPoint { before, .. }
+            | Gesture::ShapeDrag { before, .. }
+            | Gesture::Erase { before, .. },
+        ) = self.gesture.take()
+        {
+            self.store.document = before;
         }
         self.snap_guides.clear();
     }

@@ -50,7 +50,6 @@ impl Tool {
     pub fn is_connector(self) -> bool {
         matches!(self, Tool::Line | Tool::Arrow)
     }
-
 }
 
 /// The style and stroke settings a new element is drawn with. The chrome agent's style panel
@@ -146,7 +145,8 @@ pub enum Align2 {
 /// Every user action that changes the document, the selection or the tool. Keyboard shortcuts
 /// and the chrome agent's toolbar, style panel and layers list both call `AppState::run` with
 /// one of these instead of reaching into `AppState` directly.
-#[allow(dead_code)] // Most of these are constructed by the chrome agent's toolbar, style
+#[allow(dead_code)]
+// Most of these are constructed by the chrome agent's toolbar, style
 // panel and layers list, which this tree does not build.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -159,7 +159,9 @@ pub enum Command {
     Delete,
     SelectAll,
     Deselect,
-    CycleSelection { backward: bool },
+    CycleSelection {
+        backward: bool,
+    },
     Group,
     Ungroup,
     Lock,
@@ -176,7 +178,10 @@ pub enum Command {
     MatchSize,
     FlipHorizontal,
     FlipVertical,
-    Nudge { dx: f32, dy: f32 },
+    Nudge {
+        dx: f32,
+        dy: f32,
+    },
     Copy,
     Cut,
     Paste,
@@ -184,7 +189,9 @@ pub enum Command {
     Duplicate,
     CopyStyle,
     PasteStyle,
-    Fit { selection: bool },
+    Fit {
+        selection: bool,
+    },
     ZoomTo(f32),
     ZoomBy(f32),
 }
@@ -249,9 +256,7 @@ impl AppState {
                 !busy && self.selected.len() >= 2 && unlocked()
             }
             Command::Nudge { .. } => !busy && !self.selected.is_empty() && unlocked(),
-            Command::Copy | Command::Cut | Command::Duplicate => {
-                !busy && !self.selected.is_empty()
-            }
+            Command::Copy | Command::Cut | Command::Duplicate => !busy && !self.selected.is_empty(),
             Command::Paste | Command::PasteInPlace => !busy,
             Command::PasteStyle => !busy && !self.selected.is_empty(),
             Command::Fit { .. } | Command::ZoomTo(_) | Command::ZoomBy(_) => !busy,

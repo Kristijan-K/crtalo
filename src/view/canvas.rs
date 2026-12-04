@@ -61,7 +61,14 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
 /// What is being drawn right now: a hand-drawn stroke (through the same ink engine a finished
 /// stroke replays with, so the preview is what stays) or the straight line of a connector
 /// being dragged out.
-fn gesture_preview(mut root: El, s: &AppState, context: &RenderContext, theme: &Theme, w: f32, h: f32) -> El {
+fn gesture_preview(
+    mut root: El,
+    s: &AppState,
+    context: &RenderContext,
+    theme: &Theme,
+    w: f32,
+    h: f32,
+) -> El {
     if let Some((points, time_ms)) = s.gesture_pen() {
         if points.len() < 2 {
             return root;
@@ -131,8 +138,7 @@ fn marquee(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         .absolute(0.0, 0.0),
     );
     root.child(
-        el()
-            .key("marquee-outline")
+        el().key("marquee-outline")
             .absolute(x, y)
             .size((x2 - x).max(0.0), (y2 - y).max(0.0))
             .border(1.0, p.accent),
@@ -174,12 +180,7 @@ fn laser(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         let b = s.world_to_screen(pair[1].0[0], pair[1].0[1]);
         shape = shape.line(a, b, 4.0, LineCap::Round, p.accent.alpha(1.0 - age));
     }
-    root = root.child(
-        canvas(shape)
-            .key("laser")
-            .size(w, h)
-            .absolute(0.0, 0.0),
-    );
+    root = root.child(canvas(shape).key("laser").size(w, h).absolute(0.0, 0.0));
     root
 }
 
@@ -223,8 +224,7 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette) -> El {
             let Some(point) = point else { continue };
             let [x, y] = s.world_to_screen(point[0], point[1]);
             root = root.child(
-                el()
-                    .key(format!("connector-handle-{key}-{}", e.id))
+                el().key(format!("connector-handle-{key}-{}", e.id))
                     .absolute(x - 5.0, y - 5.0)
                     .size(10.0, 10.0)
                     .radius(5.0)
@@ -247,8 +247,7 @@ fn handles(mut root: El, s: &AppState, p: &Palette, set: &HandleSet) -> El {
         let key = format!("selection-handle-{}", handle_key(handle));
         root = if handle == Handle::Rotate {
             root.child(
-                el()
-                    .key(key)
+                el().key(key)
                     .absolute(x - 5.0, y - 5.0)
                     .size(10.0, 10.0)
                     .radius(5.0)
@@ -257,8 +256,7 @@ fn handles(mut root: El, s: &AppState, p: &Palette, set: &HandleSet) -> El {
             )
         } else {
             root.child(
-                el()
-                    .key(key)
+                el().key(key)
                     .absolute(x - 4.0, y - 4.0)
                     .size(8.0, 8.0)
                     .radius(2.0)

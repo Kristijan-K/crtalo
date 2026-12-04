@@ -93,7 +93,7 @@ pub fn handles_for(document: &Document, selected: &[String]) -> Option<HandleSet
         .iter()
         .filter(|e| selected.contains(&e.id) && !e.locked && !e.hidden)
         .collect();
-    if elements.is_empty() || elements.iter().any(|e| geometry::is_path(e)) {
+    if elements.is_empty() || elements.iter().any(|e| geometry::is_connector(e)) {
         return None;
     }
     if let [only] = elements[..] {
@@ -167,12 +167,11 @@ pub fn resize_element(e: &mut Element, new_w: f32, new_h: f32) {
         } else {
             1.0
         };
-        if let Some(stroke) = e
-            .d
-            .as_deref()
-            .map(geometry::svg_path)
-            .filter(|strokes| strokes.len() == 1)
-            .and_then(|mut strokes| strokes.pop())
+        if let Some(stroke) =
+            e.d.as_deref()
+                .map(geometry::svg_path)
+                .filter(|strokes| strokes.len() == 1)
+                .and_then(|mut strokes| strokes.pop())
         {
             e.d = None;
             e.points = stroke.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
@@ -213,7 +212,11 @@ pub fn place_scaled(e: &mut Element, original: &Element, x: f32, y: f32, w: f32,
             e.points = stroke.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
             (e.pressure, e.time_ms) = (Vec::new(), Vec::new());
         } else {
-            e.points = original.points.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
+            e.points = original
+                .points
+                .iter()
+                .map(|p| [p[0] * sx, p[1] * sy])
+                .collect();
         }
     }
 }
@@ -388,7 +391,13 @@ impl AppState {
         if bounds.len() < 3 {
             return;
         }
-        let axis = |b: &[f32; 4]| if horizontal { (b[0] + b[2]) / 2.0 } else { (b[1] + b[3]) / 2.0 };
+        let axis = |b: &[f32; 4]| {
+            if horizontal {
+                (b[0] + b[2]) / 2.0
+            } else {
+                (b[1] + b[3]) / 2.0
+            }
+        };
         bounds.sort_by(|a, b| axis(&a.1).total_cmp(&axis(&b.1)));
         let first = axis(&bounds[0].1);
         let last = axis(&bounds[bounds.len() - 1].1);
