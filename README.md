@@ -1,95 +1,135 @@
 # OpenDraw
 
-OpenDraw is a local-first, GPU-rendered diagram and wireframe editor built with [Rune](https://github.com/anomalyco/rune). Draw on the canvas or ask the existing OpenCode service to generate or beautify a drawing. AI results remain editable shapes, not a flattened image.
+OpenDraw is a desktop drawing app for Linux. It draws in a hand-drawn ink style or as clean diagrams, pastes almost anything into a drawing (a Mermaid chart, a screenshot, a table, code) and lets you annotate pictures. Drawings stay editable: every shape, stroke and label is a real element. An AI panel can draw into the open window, and OpenCode chats can draw stroke by stroke through a local service. OpenDraw is built with [Rune](https://github.com/anomalyco/rune).
 
-**Status:** early Linux development build. See [Current limitations](#current-limitations) before using it for important work.
+**Status:** early Linux development build. Read [Current limitations](#current-limitations) before you use it for work that matters.
 
-![OpenDraw running with an AI-generated checkout diagram](demo/live-app.png)
+![A sleeping fox drawn in OpenDraw, in the light theme](demo/fox-light.png)
 
-[Watch live generation and editing (80s)](demo/opendraw-live.mp4) · [Watch live AI cleanup (85s)](demo/opendraw-editing-live.mp4) · [Original design](DESIGN.md) · [Earlier fixture prototype](demo/opendraw-design-preview.mp4)
-
-The two live recordings were captured from the actual development application on an isolated X11 desktop. Cua Driver sent real input; the diagrams and cleanup came from OpenCode Go / DeepSeek, not prerecorded fixtures. The first shows the safety-updated build, with an idle interval trimmed; the cleanup recording was made before those fixes. The original fixture prototype is separate and explicitly labelled.
+[Watch the 53-second tour (MP4)](demo/opendraw-tour.mp4)
 
 ## Build and run
 
-Requires Linux, Rust 1.98.1 or later, a Vulkan- or OpenGL-capable graphics stack, and a working X11 or Wayland desktop. Open/Save dialogs use the XDG desktop portal. AI also needs the OpenCode V2 CLI and a running, authenticated OpenCode service.
+You need Linux, Rust 1.98.1 or later, a Vulkan- or OpenGL-capable graphics stack, and an X11 or Wayland desktop. Open and Save dialogs use the XDG desktop portal.
 
 ```bash
 cargo build --locked
 ./target/debug/opendraw
-# Or open an existing document:
+# or open an existing drawing:
 ./target/debug/opendraw --file /absolute/path/to/drawing.rune-canvas.json
 ```
 
-Without a file argument, OpenDraw starts with a blank, unsaved drawing. **Save** (Ctrl+S) creates an editable document in your Pictures/OpenDraw folder, named with the local date and an index, such as `2026-12-03-1.rune-canvas.json`. Once saved, changes autosave to that file. **Save as** chooses a name and location; **New** starts another blank drawing; **Open** loads an existing one. **PNG** exports the visible content bounds with padding at 2×, in the window's current light or dark theme, without the dot grid. Large exports are reduced to a maximum of 8,000 pixels per side; an empty drawing cannot be exported. New and Open ask what to do with an unsaved drawing. To avoid silently replacing unrelated files, Save As and PNG export require a new path. Autosave uses a debounced atomic replacement and pauses if it detects an external conflict. When a saved drawing's close-time save fails, OpenDraw attempts to write a separate recovery copy in `~/.local/share/opendraw/recovery/`.
+Without a file argument, OpenDraw opens a blank, unsaved drawing. AI is optional. It needs the OpenCode V2 CLI and a running, signed-in OpenCode service (see [AI in the app](#ai-in-the-app)). Local drawing, saving and export work without it.
 
-Images belong in a folder beside the drawing: `name.rune-canvas.json` uses `name.assets/`, with files named by their SHA-256 content hash. Move or copy the folder with the JSON file. Untitled drawings keep images in a private session folder; first Save and Save As copy the required images before writing the document. Saving pauses if a referenced image is missing, including for recovery copies. Missing or broken images appear as placeholders in the canvas. The storage accepts PNG, JPEG, WebP and SVG with size and pixel limits.
+Run the tests with `cargo test --locked`. The GPU render tests and the headless service test are opt-in; see [Tests and headless rendering](#tests-and-headless-rendering).
 
-Version 1 drawings still open; they upgrade to version 2 on the first edit. Explicit colours are preserved in both themes, while `auto` ink follows the paper. New pen strokes record their points and elapsed milliseconds; pressure is not invented when the input device does not supply it.
+## Feature tour
 
-An untitled drawing is never written to disk as a document. While it has changes, OpenDraw copies it to a private recovery folder, `~/.local/share/opendraw/recovery/`, every 30 seconds and on close. On the next start with no file, a banner offers to recover the newest copy left by a window that is no longer running (the check uses `/proc`, so it works on Linux). **Recover** loads it as an untitled drawing; **Discard** moves it to `recovery/trash/`, which is deleted after seven days. Saving the drawing removes its copy. Older `recovered-*` copies from failed close-time saves are not opened automatically; use Open to access one if needed.
+### Drawing and ink
 
-**Named versions.** Ctrl+Alt+S saves a named version of a saved drawing, "Version 3, 10:42" by default, into `<name>.history/` beside it. File > History lists the versions, newest first. **Preview** shows one read-only until you close it; **Restore** makes its content the drawing in one undo step, after first saving the current content as an automatic "Before restore" version (file names end in `-auto`). Rename changes a version's name. At most 200 versions are kept; the oldest automatic ones go first.
+![The fox drawing in the dark theme](demo/fox-dark.png)
 
-**Presenting.** F5 or File > Present shows each frame as a slide, in drawing order (reorder frames in the Layers panel), fitted to the window. Arrow keys, space or a click go to the next slide, Left or Backspace to the previous; R replays the current slide; Q still gives the laser pointer; Esc leaves and the drawing's own view is unchanged. A drawing without frames presents as one slide.
+Pick a tool with a single key (full list in [Keyboard shortcuts](#keyboard-shortcuts)). The pen draws ink with brushes and four hands: clean, careful, sketch and loose. Each new pen stroke records its points and timing. OpenDraw does not invent pressure when the device does not give it.
 
-## Draw
+The **style panel** sets stroke, fill, width, opacity, dash and fill style for new and selected elements. It has palettes, a recent-colours row and a hex field. A **My hand** calibration (Settings) measures your own handwriting from six strokes. Choose the **Mine** hand to draw with it.
 
-| Shortcut | Action |
-|---|---|
-| `R` | Insert a rectangle at the pointer; use the viewport center if the pointer has not entered. |
-| `O` / `C` | Insert an ellipse. |
-| `D` / `P` | Freehand pen; drag on the canvas. |
-| `A` | Drag an arrow; endpoints near shapes bind to them. |
-| `T` | Add text. Double-click an element to edit its label. |
-| `U`, then `B` / `I` / `K` / `N` | Insert a button, input, card, or navbar. |
-| `V` / `Esc` | Select; Escape clears selection or closes the active modal. |
-| Shift + click | Add/remove a shape from the selection. |
-| `Delete` | Delete the selection; bound arrows detach at their last visible positions. |
-| Ctrl/Cmd+`Z` / Ctrl/Cmd+Shift+`Z` | Undo / redo. One AI patch is one undo step. |
-| Ctrl/Cmd+`N` / Ctrl/Cmd+`O` | New / Open. |
-| Ctrl/Cmd+`S` / Ctrl/Cmd+Shift+`S` | Save / Save as. |
-| Shift+`1` / Shift+`2` | Fit all content / fit the selection. |
-| Ctrl/Cmd+`0` | Zoom to 100%, keeping the viewport centre fixed. |
-| Ctrl/Cmd+`K` | Generate from a prompt near the pointer. |
-| Ctrl/Cmd+Enter / Shift+`C` | Beautify the selected elements, or the whole canvas when nothing is selected. |
-| `?` | Show shortcuts. |
+### Shapes and diagrams
 
-Drag a selection to move it; drag its bottom-right handle to resize. Scroll to pan; Ctrl+scroll zooms at the pointer, while the zoom buttons use the viewport centre. Paper follows the system light/dark appearance unless the document specifies a paper colour. The document renderer also supports wrapped and aligned text, dashed and rotated shapes, connector routes and heads, sticky notes, frames, tables, syntax-coloured code cards and cropped images; not all of these have editor insertion controls yet.
+Rectangles, ellipses, diamonds, lines, arrows, text, sticky notes, frames and UI pieces (button, input, card, navbar) are all editable. Arrows bind to shapes at their ends and follow them when they move. Selection has handles for resizing and rotation. Snapping, alignment, distribution and grouping help with layout. Layers lists everything in order, and you can reorder frames there.
 
-### Drawing tablets on Linux
+### Paste anything
 
-Rune's native Wayland backend does not yet receive tablet-pen events. If a drawing tablet is connected at launch and XWayland is available, OpenDraw automatically uses XWayland so the stylus can select tools and draw. Connect the tablet before starting OpenDraw, or restart the app after plugging it in. If the tablet is not detected, start with `OPENDRAW_BACKEND=x11 ./target/debug/opendraw` to request the same compatibility mode. Set `OPENDRAW_BACKEND=wayland` to keep native Wayland, or `OPENDRAW_BACKEND=auto` for the default. If XWayland is unavailable, OpenDraw continues in native Wayland and the stylus may not work.
+Paste at the pointer with Ctrl+V. OpenDraw reads what you pasted, places its best guess and shows a small chooser (for example **Shapes**, **Code**, **Picture** or **Text**) so you can switch the reading. It understands:
 
-This mode treats the stylus as a pointer: pressure, tilt, and eraser support are not yet available. Fractional scaling and other XWayland behavior may differ from native Wayland.
+- Mermaid diagrams such as flowcharts and ER diagrams, SQL DDL, docker-compose and OpenAPI, as editable diagrams with bound arrows
+- OpenDraw and Excalidraw JSON
+- SVG, PNG, JPEG and WebP images, and image files
+- CSV and Markdown tables, as tables
+- Code, as a code card with syntax colours and line numbers
+- URLs and plain text, as cards or text
 
-## Mark up a screenshot
+![A Mermaid ER diagram pasted into OpenDraw, drawn as editable tables and relationships](demo/paste-er-diagram.png)
 
-`opendraw annotate FILE.png` opens a new untitled drawing with the picture at 100% (fitted when it is larger than the window), selected, with the image toolbar above it. `opendraw annotate -` reads the PNG (or JPEG or WebP) from stdin, up to 32 MB.
+Files dragged in from a file manager do not reach native Wayland windows yet (see [Current limitations](#current-limitations)).
 
-With the picture selected, the toolbar offers: **Crop** (drag a rectangle, then Enter applies it, Escape cancels), **Redact** (each drag adds a solid block that export destroys), **Trace** (35% opacity and locked, so you can draw over it; again restores it), **Steps** (click to drop numbered markers that continue from the highest existing number), **Callout** (drag from the point to where the note goes; the note is typed into a box), **Spotlight** (dims everything outside a dragged rectangle), **Lock**, **Reset** (removes the crop, redactions and spotlight) and **Renumber** (numbers the steps 1, 2, 3... in drawing order). Marks drawn over a picture belong to it: they move, scale and delete with it.
+### Images and annotation
 
-**Ctrl+Shift+C** copies the selection (or the whole drawing when nothing is selected) to the clipboard as a PNG.
+Select a picture to show the image toolbar:
 
-On Omarchy, bind a screenshot region straight into the editor:
+- **Crop**: drag a rectangle, then Enter applies it or Escape cancels.
+- **Redact**: each drag adds a solid block. Export destroys the pixels under it.
+- **Trace**: dims the picture to 35% and locks it, so you can draw over it. Trace again to restore it.
+- **Steps**: click to drop numbered markers. Renumber puts them in drawing order.
+- **Callout**: drag from a point to where the note goes, then type the note.
+- **Spotlight**: dims everything outside a rectangle you drag.
+- **Lock**, **Reset** (removes the crop, redactions and spotlight) and **Renumber**.
+
+Marks drawn over a picture belong to it. They move, scale and delete with it. Ctrl+Shift+C copies the selection, or the whole drawing, as a PNG.
+
+To mark up a screenshot straight from the command line, use `opendraw annotate`. On Omarchy you can bind a region capture to it:
 
 ```bash
 grim -g "$(slurp)" - | opendraw annotate -
 ```
 
-## AI and privacy
+`opendraw annotate FILE.png` opens a new untitled drawing with the picture at 100% (fitted if larger than the window). `opendraw annotate -` reads a PNG, JPEG or WebP from standard input, up to 32 MB.
 
-OpenDraw connects to the existing shared OpenCode V2 service through the `opencode` CLI; it does not start a dedicated OpenCode daemon or need model-provider credentials. Leave the server blank for the local service. The gear button discovers enabled tool-capable chat models; choose **Default** to use the server default, select a discovered model, or enter `provider/model#variant`. Existing explicit model settings are preserved. Use Refresh after changing the server. OpenDraw does not substitute a different model: if the server default lacks tools, select a tool-capable model in Settings. Text-only tool models are supported; vision models additionally receive the frozen canvas PNG. A configured server must be able to reach the private per-window MCP listener and the preview file on the same host. Port `7331` is used by that listener; change `mcp_port` in `~/.config/opendraw/settings.json` and restart the app if occupied.
+![A screenshot from a grim capture, annotated with steps, a redaction and a callout](demo/annotated-screenshot.png)
 
-Each prompt creates a fresh root OpenCode session with only the three OpenDraw canvas tools allowed. The app supplies the frozen scene, shows a provisional patch and commits it as one undoable change only when the session succeeds and its revision is still current. The app archives the session **after prompt admission** (which can unarchive a session), and again on success, failure, or cancellation. Archiving hides it from active session lists but retains it in OpenCode. App-owned pending IDs are kept for crash recovery. OpenDraw polls short authenticated OpenCode CLI requests for progress, supports cancel, and interrupts after 15 minutes instead of relying on a single long CLI wait. The prompt and relevant canvas content are sent to the configured model provider when AI is used; local drawing and saving work without AI.
+### Code and tables
 
-OpenDraw invokes the OpenCode CLI with request data in command-line arguments, which other local users may be able to inspect on a shared machine. Starting a canvas gesture cancels an active AI request to keep that gesture and the AI patch from colliding.
+Code cards show syntax-coloured code with line numbers and highlighted lines. Arrows can bind to a single line of a code card. Tables are editable grids. Both render and export like other elements, and replay types the code in.
 
-## Headless service and MCP
+### Slides and presentation
 
-A separate local service handles independent drawings while the editor is closed or open. It never mutates the editor's live document. Its MCP tool accepts a structured plan **from the current chat's model** and makes no additional model call. HTTP also accepts a prompt-only job, which uses the OpenDraw OpenCode settings, isolated session and archive lifecycle described above. A tool-capable configured model is required for prompt jobs. OpenDraw never archives the user's ordinary chat session.
+Frames are slides. F5 or File > Present shows each frame in drawing order, fitted to the window. Arrow keys, Space or a click go to the next slide; Left, Up, Backspace or PageUp go back. R replays the current slide. Q gives a laser pointer. Esc leaves, and the drawing's own view is unchanged. A drawing without frames presents as one slide.
 
-The service needs a Rune-compatible headless GPU/graphics stack. MP4 additionally needs `ffmpeg` with `libx264` on PATH. It binds **only** `127.0.0.1`; every route requires a bearer token. Create a long random token readable only by the user, and keep it outside version control:
+![The showcase drawing with its elements on one canvas, in the light theme](demo/showcase-light.png)
+
+### History and recovery
+
+Ctrl+Alt+S saves a named version of a saved drawing next to it, in `<name>.history/`. File > History lists the versions, newest first. You can preview one read-only, restore it (the current content is first saved as a "Before restore" version) or rename it. At most 200 versions are kept, and the oldest automatic ones go first.
+
+Autosave writes saved drawings to disk with an atomic replace, and it pauses if it detects an external change. An untitled drawing is never written as a document. While it has changes, OpenDraw keeps a recovery copy every 30 seconds and on close. The next start offers to recover the newest copy left by a window that is no longer running. See [Files and folders](#files-and-folders).
+
+### Replay
+
+File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. You can pause, seek, pick the speed and export it as MP4. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form.
+
+### Stamps
+
+Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are reusable pieces you can place again from the stamps panel. They are stored in your data folder (see [Files and folders](#files-and-folders)).
+
+### Export
+
+The File menu exports PNG, SVG and PDF. `--export` (see [Command line](#command-line)) also writes Excalidraw. These formats are available:
+
+- **PNG**: the visible content with padding, in the window's current light or dark theme and without the dot grid. Large pictures are limited to 8,000 pixels per side. An empty drawing cannot be exported.
+- **SVG**
+- **PDF**
+- **Excalidraw** (`.excalidraw`, with `--export`): shapes keep their colours, dashes and roughness. Pictures are embedded.
+- **MP4**: the replay, from the replay bar or the service.
+
+Save As and PNG export need a new path, so they never replace an unrelated file.
+
+### AI in the app
+
+Press Ctrl+K near the pointer, or the **AI** button, to open the AI panel. It has four modes:
+
+- **Draw**: draw something new, in the sketch hand
+- **Annotate**: mark up the picture or drawing you select
+- **Diagram**: make a clean, editable diagram
+- **Tidy**: beautify the selected elements, or the whole canvas when nothing is selected (Ctrl+Enter or Shift+C)
+
+The model draws as it works. You see live strokes, and you can pause, take the pen yourself, stop, or send a follow-up. Each AI run is one undo step. Starting a gesture on the canvas cancels an AI run that is still going, so the two cannot collide.
+
+Settings holds the OpenCode server and the model. The gear button lists tool-capable models. See [Privacy and security](#privacy-and-security) for what leaves your machine.
+
+### AI from OpenCode chats (MCP and HTTP)
+
+OpenDraw also runs a separate local service. It draws independent drawings while the editor is open or closed, and it never changes the open window's document. Its MCP tool takes a structured plan written by the chat's own model, so it makes no extra model call. The HTTP API also accepts a prompt, which uses the OpenDraw OpenCode settings.
+
+**Connect OpenCode.** Create a token that only you can read, then start the service in the foreground (manage it with your own service manager if you want it always on):
 
 ```bash
 mkdir -p "$HOME/.config/opendraw"
@@ -98,9 +138,7 @@ mkdir -p "$HOME/.config/opendraw"
   --token-file "$HOME/.config/opendraw/service-token"
 ```
 
-This runs in the foreground; manage it with your preferred user service manager. `--port` defaults to `7332`; `--data-dir` overrides the default `$XDG_DATA_HOME/opendraw/jobs` (or `~/.local/share/opendraw/jobs`). Files and job directories are private to the user. Run only one service per port and data directory. Jobs persist until manually removed; this service does not delete them. On restart, jobs whose original service process is no longer running are marked interrupted. The service accepts at most four concurrent jobs. Do not expose it through a network proxy or share the token. It rejects browser Origin requests.
-
-To connect the service to OpenCode, merge this fragment into the desired OpenCode V2 configuration (replace `/home/YOU` with the actual absolute home path):
+The service binds **only** `127.0.0.1` and needs a bearer token on every route. Merge this fragment into the OpenCode V2 configuration, replacing `/home/YOU` with your absolute home path:
 
 ```jsonc
 {
@@ -116,9 +154,9 @@ To connect the service to OpenCode, merge this fragment into the desired OpenCod
 }
 ```
 
-Then check `opencode mcp list`. An example chat request: “Use OpenDraw to create an editable three-box checkout diagram, and make a short drawing replay video. Return the document and preview.” The current model calls `opendraw-headless_create_drawing` with a structured plan, then `opendraw-headless_get_drawing` until it completes. `include_preview: true` returns a PNG image in the MCP result when it is at most 2 MB. The result also contains authenticated relative artifact URLs and absolute local paths. The returned document can be opened in OpenDraw.
+Then check `opencode mcp list`. An example chat request: "Use OpenDraw to create an editable three-box checkout diagram, and make a short drawing replay video. Return the document and preview." The model calls `opendraw-headless_create_drawing` with a plan, then `opendraw-headless_get_drawing` until the job completes. `include_preview: true` returns a PNG in the result when it is at most 2 MB. The result has authenticated artifact URLs and absolute local paths. The returned document opens in OpenDraw.
 
-### HTTP job example
+**Over HTTP.** `POST /v1/jobs` returns HTTP 202 and a job ID. Send exactly one of `plan` or `prompt`:
 
 ```bash
 TOKEN="$(cat "$HOME/.config/opendraw/service-token")"
@@ -137,41 +175,198 @@ curl -sS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7332/v1/jobs/JOB_ID
 # Use the returned document, png, or mp4 URL with the same Authorization header.
 ```
 
-Alternatively send `{"prompt":"Draw a checkout flow"}` in place of `plan`; this makes a separate OpenCode request and can incur model usage. Send exactly one of `plan` or `prompt`. The MCP interface intentionally accepts plans only. A plan uses a 1200×800 canvas and an ordered array of editable elements. Each element needs `id`, `kind`, `x`, `y`, `w`, `h`; paths (`freehand`, `line`, `arrow`) need at least two `points` relative to `x,y`. Optional `label`, `style` and connector `bindings` use the same fields as the saved document. Coordinates outside the viewport are not automatically fitted. The MCP tool's schema includes the complete allowed kinds and fields.
+A plan uses a 1200×800 canvas and an ordered list of editable elements. Each element needs `id`, `kind`, `x`, `y`, `w` and `h`. Paths (`freehand`, `line`, `arrow`) need at least two `points` relative to `x,y`. Coordinates outside the canvas are not fitted automatically. The MCP tool's schema lists every allowed kind and field.
 
-`POST /v1/jobs` returns HTTP 202 and an ID. `GET /v1/jobs/{id}` reports `queued`, `running`, `succeeded` or `failed`, stage, error, and any ready artifact paths. `GET /v1/jobs/{id}/files/{name}` serves only the listed document, PNG and optional MP4. Rendering is asynchronous; an MP4 may take much longer than the initial preview. Freehand paths replay in input order with length-based changing speed, pauses and pen lifts; the optional tip moves between paths. Clean shapes reveal as outlines then their final filled/labelled editable shapes. The final frame is the same scene as the PNG, not a reconstruction from a flattened image.
+A `prompt` job makes a separate OpenCode request and can use model credits. It needs a tool-capable configured model. The MCP interface accepts plans only.
+
+Jobs run asynchronously. `GET /v1/jobs/{id}` reports `queued`, `running`, `succeeded` or `failed`, with the stage, any error and the ready artifacts. `GET /v1/jobs/{id}/files/{name}` serves only the document, the PNG and the optional MP4. The MP4 can take much longer than the preview. The final frame is the same scene as the PNG.
+
+## Keyboard shortcuts
+
+On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool keys only work when no text field has focus.
+
+| Keys | Action |
+|---|---|
+| **Tools** | |
+| `V` | Select |
+| `H` | Hand (pan) |
+| `D` or `P` | Pen (ink) |
+| `M` | Highlighter |
+| `E` | Eraser |
+| `R` | Rectangle at the pointer |
+| `O` or `C` | Ellipse at the pointer |
+| `G` | Diamond at the pointer |
+| `L` | Line |
+| `A` | Arrow (drag; ends bind to shapes) |
+| `T` | Text (opens a text box; double-click an element to edit its label) |
+| `S` | Sticky note at the pointer |
+| `F` | Frame at the pointer |
+| ```` | Code card at the pointer (the backtick key) |
+| `I` | Image tool |
+| `U`, then `B` / `I` / `K` / `N` | UI button, input, card or navbar |
+| `Y` | Eyedropper |
+| `Q` | Laser pointer |
+| `Esc` | Clear the tool and selection; closes the open panel or dialog first |
+| `?` | Show all shortcuts |
+| **Selection and editing** | |
+| Shift+click | Add or remove an element from the selection |
+| `Tab` / `Shift+Tab` | Select the next or previous element |
+| Ctrl+A | Select all |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
+| Ctrl+Shift+V | Paste in place |
+| Ctrl+Alt+C / Ctrl+Alt+V | Copy style / paste style |
+| Ctrl+Shift+C | Copy the selection (or the whole drawing) as PNG |
+| Ctrl+D | Duplicate |
+| Delete or Backspace | Delete the selection |
+| Ctrl+G / Ctrl+Shift+G | Group / ungroup |
+| Ctrl+] / Ctrl+[ | Bring forward / send backward |
+| Ctrl+Shift+] / Ctrl+Shift+[ | Bring to front / send to back |
+| Arrow keys | Nudge the selection by 1 unit |
+| Shift+Arrow keys | Nudge the selection by 10 units |
+| Enter | Apply the crop (while cropping an image) |
+| Ctrl+Alt+K | Save the selection as a stamp |
+| **View** | |
+| Shift+1 | Fit all content |
+| Shift+2 | Fit the selection |
+| Ctrl+0 | Zoom to 100%, keeping the view centre |
+| **Files** | |
+| Ctrl+N / Ctrl+O | New / open |
+| Ctrl+S / Ctrl+Shift+S | Save / save as |
+| Ctrl+Alt+S | Save a named version |
+| **AI** | |
+| Ctrl+K | Open the AI panel near the pointer |
+| Ctrl+Enter or Shift+C | Tidy (beautify) the selection or the whole canvas |
+| Esc | Cancel an AI run, or close the AI panel |
+| **Presenting (F5)** | |
+| Right, Down, Space, click, PageDown | Next slide |
+| Left, Up, Backspace, PageUp | Previous slide |
+| R | Replay the current slide |
+| Q | Laser pointer |
+| Esc | Leave presentation |
+| **Replay bar** | |
+| Space | Play or pause |
+| Esc | Close the replay |
+
+Mouse and trackpad: scroll pans; Ctrl+scroll zooms at the pointer; the zoom buttons zoom around the view centre. Right-click opens a context menu.
+
+## Command line
+
+### Starting
+
+| Command | Effect |
+|---|---|
+| `opendraw` | Start with a blank, unsaved drawing |
+| `opendraw --file PATH` | Open a drawing |
+| `opendraw annotate FILE` | Open a picture as a new untitled drawing. `-` reads the picture from standard input |
+| `opendraw --serve --token-file PATH [--port N] [--data-dir DIR]` | Run the headless service. Default port 7332; default data folder `$XDG_DATA_HOME/opendraw/jobs` |
+| `opendraw --smoke-ai` | Check the configured model. Calls the real model and can use credits |
+
+Environment variables:
+
+| Variable | Effect |
+|---|---|
+| `OPENDRAW_BACKEND=auto` (default) | Use XWayland when a tablet is connected at launch and XWayland is available; otherwise native Wayland |
+| `OPENDRAW_BACKEND=x11` | Force XWayland (or X11) |
+| `OPENDRAW_BACKEND=wayland` | Keep native Wayland |
+| `OPENDRAW_PRESSURE=1` | Read stylus pressure from XInput2. Needs XWayland (or X11) and a tablet with a pressure axis. Off by default |
+
+### Pictures and exports (no window)
+
+These run without a window. They use a GPU and do not need a display.
+
+```bash
+./target/debug/opendraw --headless-document drawing.rune-canvas.json \
+  --snap out.png --theme light --size 1440x900 --scale 1 --frames 1
+```
+
+| Flag | Effect |
+|---|---|
+| `--headless-document FILE` | The drawing to render or export. `--file` also works |
+| `--export OUT` | Write `.png`, `.svg`, `.pdf` or `.excalidraw` and exit. PNG uses the same renderer as `--snap` |
+| `--export-scale 1\|2\|3` | Pixels per drawing unit for PNG export |
+| `--assets DIR` | The image folder, when it is not beside the drawing |
+| `--snap OUT.png` | Render a picture with the full window UI |
+| `--frames N` | Number of frames to render (use 1 for a still) |
+| `--size WxH` | Picture size in pixels, 1 to 8192 per side. Default 1200x800 |
+| `--scale N` | Device scale for the picture |
+| `--theme light\|dark` | Theme. Pass it explicitly for repeatable results |
+| `--canvas-only` | Draw only the canvas, without window UI |
+| `--view X,Y,W,H` | Fit a world rectangle into the picture |
+| `--fit [PADDING]` | Fit the visible content, with optional padding in world units |
+| `--only ID,ID` | Draw only these elements. With `--fit`, fit to them |
+| `--paper '#rrggbb'\|none` | Paper colour, or a transparent background |
+| `--plain` | No dot grid |
+| `--grid-overlay` | Draw a labelled world-coordinate grid (for checking positions) |
+| `--hand-json JSON` | Use this hand profile for `Mine` strokes instead of the saved one |
+| `--replay` | Render the replay instead of the live drawing. `--replay-duration S`, `--replay-tip` tune it |
+| `--until S` | With `--replay`: one still of the replay at S seconds |
+| `--video OUT.mp4 --fps 30 --frames N` | Render a video with `ffmpeg` and `libx264` on PATH |
+| `--script FILE.json` | Drive the window with scripted input (clicks, keys, paste, drags). Used for tests and demos |
+| `--keys`, `--pointer`, `--duration S` | With `--script` and `--video`: show key presses, show the pointer, set the length |
+
+The `--video`, `--script`, `--keys`, `--pointer` and `--duration` flags come from Rune. The others are OpenDraw's.
+
+## Privacy and security
+
+- **What goes to a model.** Only when you use AI. The prompt, the frozen canvas as structured data, and for vision models the frozen canvas as a PNG go to the OpenCode service you configure. That service sends them to its model provider. Local drawing, saving and export never call a model.
+- **OpenCode CLI arguments.** OpenDraw passes request data to the OpenCode CLI as command-line arguments. On a shared machine, other local users may be able to read them.
+- **Chats are not archived.** Each AI prompt runs in a fresh OpenCode session with only the three OpenDraw canvas tools allowed. OpenDraw archives that session after the prompt. It never archives your ordinary chat sessions.
+- **The service.** `--serve` listens on `127.0.0.1` only. Every route needs the bearer token. It rejects requests that carry a browser `Origin`. Keep the token in a file only you can read, outside version control. Do not put the service behind a network proxy or share the token. It accepts at most four jobs at once. Jobs stay on disk until you remove them; the service does not delete them. On restart, jobs whose process is gone are marked interrupted.
+- **Live drawing from chats.** OpenCode chats draw in an open window only when **Let OpenCode chats draw in this window** (Settings > OpenCode connection) is on. It is **off** by default, and you can turn it off at any time. The AI panel only runs when you send a prompt.
+- **Images.** Images are stored beside the drawing, named by their SHA-256 hash, and are checked before they are stored. PNG, JPEG, WebP and SVG are accepted. Files up to 32 MB (SVG up to 4 MB), up to 8,192 pixels per side and 48 million pixels in total. Saving pauses if a referenced image is missing.
+
+## Files and folders
+
+| Path | What it is |
+|---|---|
+| `name.rune-canvas.json` | A saved drawing (format version 2). Version 1 drawings open and upgrade on the first edit |
+| `name.assets/` | Images for that drawing, named by SHA-256. Move or copy it with the JSON file |
+| `name.history/` | Named versions of that drawing. Automatic "Before restore" versions end in `-auto` |
+| `~/Pictures/OpenDraw/` | Default folder for Save. Files are named with the date and an index, such as `2026-12-03-1.rune-canvas.json` |
+| `~/.local/share/opendraw/recovery/` | Recovery copies of unsaved drawings. `trash/` holds discarded copies and is emptied after seven days |
+| `~/.local/share/opendraw/stamps/` | Saved stamps |
+| `~/.local/share/opendraw/jobs/` | Service jobs (default; set with `--data-dir`) |
+| `~/.config/opendraw/settings.json` | Settings: the OpenCode server, the model, and `mcp_port` (default 7331) |
+| `~/.config/opendraw/hand.json` | Your calibrated hand, from Settings > My hand |
+| `~/.config/opendraw/service-token` | The service's bearer token (you create it; keep it private) |
+
+Environment variables `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `HOME` change these locations as usual.
+
+Autosave replaces the file with a new one, so it does not follow a symlink. Open the real file directly.
+
+## Current limitations
+
+- **Platforms.** Linux is the only tested platform. macOS and Windows are untested. This is not a packaged desktop release.
+- **Tablets.** Rune's native Wayland backend does not receive tablet pen events yet. With a tablet connected at launch, OpenDraw uses XWayland so the stylus works as a pointer. Connect the tablet before you start the app, or restart it after you plug the tablet in. Pressure needs XWayland (or X11) and `OPENDRAW_PRESSURE=1`. Pressure has not been tested on hardware. Tilt and eraser-end support are not available.
+- **Drag and drop.** Files dragged from a file manager do not reach native Wayland windows. Paste works. XWayland windows may behave differently.
+- **Fonts and scaling.** Fractional scaling and other XWayland behaviour may differ from native Wayland.
+- **AI previews** use a fixed 1200×800 view and Rune's default appearance, which can differ from the window.
+- **Replay** uses geometric outlines and simple timing. It is not a handwriting synthesis.
+- **Connectors.** Arrows are created by dragging. A click-click connector workflow and space-drag panning are still to do.
+- **External changes** are detected on a best-effort basis. This is not multi-writer synchronisation.
+- **Close-time failures.** If both saving and the close-time recovery copy fail, the current Rune close hook cannot keep the window open. The failure is written to standard error.
+- **Acceptance.** Local editing, autosave, pointer interaction and a live AI generation flow have been exercised. The full acceptance matrix in [DESIGN.md](DESIGN.md) is not finished.
 
 ## Tests and headless rendering
 
 ```bash
 cargo test --locked
-cargo build --locked && python3 tests/headless_service.py  # opt-in: GPU and ffmpeg
+cargo build --locked && python3 tests/headless_service.py  # opt-in: needs a GPU and ffmpeg
 ./target/debug/opendraw --smoke-ai   # opt-in: calls the real configured model
-./target/debug/opendraw --headless-document /absolute/path/to/drawing.rune-canvas.json \
-  --snap /tmp/opendraw.png --theme light --size 1200x800 --scale 1 --frames 1
 ```
 
-For canvas-only headless renders, add `--canvas-only` and optionally:
+The test suite covers rendering and shared geometry, assets and save ordering, headless flags, editor zoom and pen recording, the scene patch boundary, one-step undo, persistence conflicts and recovery, and Rune input routing.
 
-| Flag | Effect |
-|---|---|
-| `--view X,Y,W,H` | Fit the given world-coordinate rectangle into `--size`. |
-| `--fit [PADDING]` | Fit visible content, optionally adding padding in world units. |
-| `--paper '#rrggbb'` / `--paper none` | Override the paper colour / render a transparent background. |
-| `--plain` | Omit the dot grid. |
-| `--grid-overlay` | Draw a labelled world-coordinate grid over the content. |
-| `--only ID,ID` | Draw only the named elements; `--fit` fits those elements. |
-| `--replay` | Render the existing progressive replay; `--replay-duration` and `--replay-tip` configure it. |
+The pictures in this README were rendered headless at 1440×900, and the tour at 1280×800, with the flags described above. The tour was recorded from a Rune script.
 
-Pass `--theme light` or `--theme dark` explicitly for predictable results. Without the new framing flags, rendering retains the document viewport. `--until` is reserved for the upcoming replay work and is not implemented here.
+## Recordings
 
-The test suite covers rendering and shared geometry, assets and save ordering, headless flags, editor zoom and pen recording, the scene patch boundary, one-step undo, persistence conflicts and recovery, and Rune input routing. The live smoke test creates and archives a disposable synthetic session and may incur model-provider usage.
+- [Tour (MP4, 53 s)](demo/opendraw-tour.mp4): draws, colour changes, a pasted Mermaid chart, a pasted screenshot with a callout and a redaction, the AI panel with a typed (not run) request, the fox drawing's replay, and one presented slide.
+- Earlier, from the development app on an isolated X11 desktop: [live generation and editing (80 s)](demo/opendraw-live.mp4) and [live AI cleanup (85 s)](demo/opendraw-editing-live.mp4). The diagrams there came from OpenCode Go / DeepSeek. The first shows the safety-updated build with an idle interval trimmed; the cleanup recording was made before those fixes. The [fixture prototype](demo/opendraw-design-preview.mp4) is separate and is labelled as such.
 
-## Current limitations
+## More
 
-- This is an early development build, not a packaged desktop release. Linux is the tested platform.
-- UI primitives are editable labelled shapes rather than a full component library. Sketch roughness is saved in the format but is not yet rendered; there is no Excalidraw import.
-- AI previews still use a fixed 1200×800 view and Rune's default appearance, which may differ from the window. Replay uses simple geometric outlines and is not handwriting synthesis.
-- Arrow creation currently uses a drag; a click-click connector workflow and space-drag panning remain future work.
-- External-change detection is best effort rather than multi-writer synchronization. Autosave replaces a symlink rather than following it; open the real file directly. If both saving and close-time recovery fail, the current Rune close hook cannot keep the window open; the failure is written to standard error.
-- Local editing, autosave, native pointer interaction, and a live AI generation flow have been exercised; the complete planned acceptance matrix in [DESIGN.md](DESIGN.md) is not yet finished.
+- [DESIGN.md](DESIGN.md): the design record, with a status section at the top.
+- [docs/next/design.md](docs/next/design.md) and [docs/next/contract.md](docs/next/contract.md): the planning notes for the ink engine, paste, AI protocol and document format 2.
+- The OpenCode tool guide is in `src/canvas_api/guide.md`.
