@@ -489,6 +489,7 @@ impl Host for ServiceHost {
     }
     fn export(&mut self, document: &Document, request: &ExportRequest) -> Result<Value, String> {
         let assets = [asset_dir(&self.dir)];
+        let mine = crate::app::hand::saved();
         let shot = render::Shot {
             document,
             assets: &assets,
@@ -498,6 +499,7 @@ impl Host for ServiceHost {
             plain: true,
             grid: false,
             only: &[],
+            mine: mine.as_ref(),
         };
         let (name, output) = match request.format {
             ExportFormat::Png => ("preview.png", None),

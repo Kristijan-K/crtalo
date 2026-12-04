@@ -749,6 +749,7 @@ impl Client {
             Some(s) if vision => std::iter::once(s.main).chain(s.overview).collect(),
             _ => Vec::new(),
         };
+        let mine = crate::app::hand::saved();
         let shots: Vec<Result<Picture, String>> = std::thread::scope(|scope| {
             let handles: Vec<_> = frames
                 .iter()
@@ -762,6 +763,7 @@ impl Client {
                         plain: true,
                         grid: false,
                         only: &[],
+                        mine: mine.as_ref(),
                     };
                     scope.spawn(move || {
                         let png = render::picture(&shot, &self.location)?;

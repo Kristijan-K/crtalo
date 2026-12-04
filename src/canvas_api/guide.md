@@ -21,7 +21,7 @@ Coordinates are world units: x grows right, y grows down. The page is usually 12
 - 30–90 strokes for an animal or a person; 15–40 for an object. Fur is clumps at turns of the form, not a fringe everywhere.
 - Straight lines only where the thing is straight. Symmetric, evenly spaced and parallel reads as a machine.
 - Brushes: `ink` lines, `pencil` construction and shading, `brush` bold outlines, `marker` colour areas, `highlighter` emphasis.
-- Hands: `sketch` (default), `careful`, `loose`, `clean` (exact, for diagrams), `mine` (the person's own).
+- Hands: `sketch` (default), `careful`, `loose`, `clean` (exact, for diagrams), `mine` (the person's own: if they taught OpenDraw their hand under Settings, it draws in that hand; otherwise it is the sketch hand).
 
 ## Words
 

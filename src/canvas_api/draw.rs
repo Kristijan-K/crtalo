@@ -963,7 +963,10 @@ pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         None => text.clone(),
     };
     let hand = hand.unwrap_or(draft.mode.hand());
-    let hand_profile = ink::profile(hand);
+    let hand_profile = match hand {
+        Hand::Mine => crate::app::hand::saved().unwrap_or_else(|| ink::profile(hand)),
+        _ => ink::profile(hand),
+    };
     let align = align.unwrap_or(Align::Left);
     let lettering = ink::letter_slanted(&wrapped, size, hand_profile.slant);
     let mut e = Element::new("freehand", 0.0, 0.0);

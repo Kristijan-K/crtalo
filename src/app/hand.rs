@@ -132,6 +132,11 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::write(path, bytes)
 }
 
+/// The profile saved in the config folder, if there is one.
+pub fn saved() -> Option<HandProfile> {
+    default_path().as_deref().and_then(load)
+}
+
 /// The saved profile, if there is a readable one.
 pub fn load(path: &Path) -> Option<HandProfile> {
     let bytes = std::fs::read(path).ok()?;

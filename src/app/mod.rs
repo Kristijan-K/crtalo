@@ -210,6 +210,7 @@ impl AppState {
                 eprintln!("OpenDraw: {e}");
                 std::process::exit(2);
             });
+        let mine_hand = headless.hand.clone().or_else(hand::saved);
         let mut assets = match (&headless.assets, &file) {
             (Some(folder), _) => Assets::at(folder.clone()),
             (None, Some(path)) => Assets::for_document(path),
@@ -258,7 +259,7 @@ impl AppState {
             paste_intent: PasteIntent::default(),
             copied: Vec::new(),
             paste_choice: None,
-            mine_hand: hand::default_path().as_deref().and_then(hand::load),
+            mine_hand,
             hand_path: None,
             calibration: hand::Calibration::default(),
             settings_model: TextEdit::new(settings.model.clone()),
