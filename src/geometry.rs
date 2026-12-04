@@ -644,6 +644,39 @@ pub struct Head {
     pub trim: f32,
 }
 
+/// The visible shaft, cut back around filled heads and optionality circles. For the new hollow
+/// cardinalities, omit the shaft entirely when a very short connector fits inside the heads;
+/// retaining the old 45% cap there would paint a line through the circle. Other heads keep their
+/// historical short-line behaviour.
+pub fn connector_shaft(path: &[Point], kinds: [Arrowhead; 2], trims: [f32; 2]) -> Vec<Point> {
+    let total = path_length(path);
+    let hollow = kinds
+        .iter()
+        .any(|k| matches!(k, Arrowhead::ZeroOrOne | Arrowhead::ZeroOrMany));
+    if path.len() < 2 || total <= 0.0 {
+        return if hollow { Vec::new() } else { path.to_vec() };
+    }
+    let limit = if hollow { total } else { total * 0.45 };
+    let start = trims[0].min(limit).max(0.0);
+    let end = trims[1].min(limit).max(0.0);
+    if start + end >= total {
+        return Vec::new();
+    }
+    if start == 0.0 && end == 0.0 {
+        return path.to_vec();
+    }
+    let mut out = vec![along(path, start)];
+    let mut done = 0.0;
+    for pair in path.windows(2) {
+        done += distance(pair[0], pair[1]);
+        if done > start && done < total - end {
+            out.push(pair[1]);
+        }
+    }
+    out.push(along(path, total - end));
+    out
+}
+
 pub fn heads(e: &Element) -> [Arrowhead; 2] {
     let arrow = e.kind == "arrow";
     [
@@ -658,7 +691,16 @@ pub fn heads(e: &Element) -> [Arrowhead; 2] {
 
 /// The head at the end of `path`.
 pub fn head(kind: Arrowhead, path: &[Point], width: f32) -> Head {
-    head_sized(kind, path, 10.0_f32.max(width * 3.2))
+    let cardinal = matches!(
+        kind,
+        Arrowhead::ZeroOrOne | Arrowhead::ExactlyOne | Arrowhead::ZeroOrMany | Arrowhead::OneOrMany
+    );
+    let size = if cardinal {
+        14.0_f32.max(width * 4.2)
+    } else {
+        10.0_f32.max(width * 3.2)
+    };
+    head_sized(kind, path, size)
 }
 
 /// A connector's head, including any explicit size from scaling a whole drawing.
@@ -669,7 +711,7 @@ pub fn element_head(e: &Element, kind: Arrowhead, path: &[Point]) -> Head {
     }
 }
 
-fn head_sized(kind: Arrowhead, path: &[Point], size: f32) -> Head {
+pub(crate) fn head_sized(kind: Arrowhead, path: &[Point], size: f32) -> Head {
     let length = path_length(path);
     if path.len() < 2 || length <= 0.0 {
         return Head::default();
@@ -724,6 +766,53 @@ fn head_sized(kind: Arrowhead, path: &[Point], size: f32) -> Head {
                     at(0.0, -size * 0.6),
                 ],
                 vec![at(size * 1.1, 0.0), tip],
+            ];
+        }
+        // The circle is an outline, not a filled dot. Trim the shaft behind it and
+        // draw the short inner stem explicitly so the shaft cannot show through the hole.
+        Arrowhead::ZeroOrOne | Arrowhead::ZeroOrMany => {
+            let many = kind == Arrowhead::ZeroOrMany;
+            let (centre, radius) = if many { (1.00, 0.32) } else { (0.80, 0.32) };
+            let near = centre - radius;
+            let ring: Vec<Point> = (0..=24)
+                .map(|i| {
+                    let angle = std::f32::consts::TAU * i as f32 / 24.0;
+                    at(
+                        size * (centre + radius * angle.cos()),
+                        size * radius * angle.sin(),
+                    )
+                })
+                .collect();
+            head.strokes.push(vec![tip, at(size * near, 0.0)]);
+            if many {
+                head.strokes.push(vec![
+                    at(0.0, size * 0.55),
+                    at(size * near, 0.0),
+                    at(0.0, -size * 0.55),
+                ]);
+            } else {
+                head.strokes.push(vec![
+                    at(size * 0.20, size * 0.55),
+                    at(size * 0.20, -size * 0.55),
+                ]);
+            }
+            head.strokes.push(ring);
+            head.trim = size * (centre + radius);
+        }
+        Arrowhead::ExactlyOne => {
+            head.strokes = [0.20, 0.75]
+                .into_iter()
+                .map(|x| vec![at(size * x, size * 0.55), at(size * x, -size * 0.55)])
+                .collect();
+        }
+        Arrowhead::OneOrMany => {
+            head.strokes = vec![
+                vec![
+                    at(0.0, size * 0.55),
+                    at(size * 0.75, 0.0),
+                    at(0.0, -size * 0.55),
+                ],
+                vec![at(size * 1.10, size * 0.55), at(size * 1.10, -size * 0.55)],
             ];
         }
     }

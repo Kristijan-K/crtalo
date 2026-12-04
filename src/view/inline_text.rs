@@ -57,7 +57,7 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
     )
     .key("inline-text-input")
     .label(if erd {
-        "ERD: title, then name | type | PK/FK per line"
+        "ERD: keep #number on existing rows; + starts a new row"
     } else {
         "Text"
     })
@@ -93,9 +93,9 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
                 .padding(8.0)
                 .gap(6.0)
                 .child(
-                    text("Title, then name | type | PK/FK per line · Ctrl+Enter to save")
+                    text("Keep #number to rename or reorder. New row: + name | type | PK/FK. Ctrl+Enter saves.")
                         .font(rune::tok::type_::LABEL)
-                        .color(p.muted),
+                        .color(p.muted).w(width).wrap(),
                 )
                 .child(field),
         )

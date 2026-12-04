@@ -106,7 +106,7 @@ fn architecture_editor_insert_edit_and_undo() {
         .unwrap();
     assert_eq!(initial.table.as_ref().unwrap().rows[0][0], "Entity");
     s.edit_id = Some(id.clone());
-    s.edit = TextEdit::new("Accounts\nname | text | \nid | uuid | PK");
+    s.edit = TextEdit::new("Accounts\n#2 name | text | \n#1 id | uuid | PK");
     s.modal = Modal::Text;
     s.finish_text(false);
     let table = s
@@ -134,6 +134,51 @@ fn architecture_editor_insert_edit_and_undo() {
             .unwrap()
             .rows[0][0],
         "Entity"
+    );
+}
+
+#[test]
+fn erd_editor_keeps_text_open_when_a_replacement_would_remove_a_bound_field() {
+    use crate::scene::{Anchor, Bindings};
+    let mut s = state();
+    s.insert_erd();
+    let id = s.selected[0].clone();
+    let mut target = rect_at("target", 800.0, 300.0);
+    target.id = "target".into();
+    let mut arrow = Element::new("arrow", 0.0, 0.0);
+    arrow.id = "rel".into();
+    arrow.bindings = Some(Bindings {
+        start_id: Some(id.clone()),
+        start_anchor: Some(Anchor::Row(1)),
+        end_id: Some("target".into()),
+        ..Default::default()
+    });
+    s.store.document.elements.extend([target, arrow]);
+    let before = s.store.document.clone();
+    s.edit_id = Some(id.clone());
+    s.edit = TextEdit::new("Entity\n+ unrelated | text | FK\n#2 name | text |");
+    s.modal = Modal::Text;
+    s.finish_text(false);
+    assert!(s.modal == Modal::Text);
+    assert!(s.error.as_deref().unwrap_or("").contains("relationship"));
+    assert!(s.edit.text.contains("unrelated"));
+    assert_eq!(s.store.document, before);
+    s.edit = TextEdit::new("Entity\n#2 renamed_name | text |\n#1 renamed_id | uuid | PK");
+    s.finish_text(false);
+    assert!(s.modal == Modal::None);
+    assert!(s.error.is_none());
+    assert_eq!(
+        s.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "rel")
+            .unwrap()
+            .bindings
+            .as_ref()
+            .unwrap()
+            .start_anchor,
+        Some(Anchor::Row(2))
     );
 }
 

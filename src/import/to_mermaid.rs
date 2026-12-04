@@ -147,15 +147,17 @@ fn er(elements: &[Element]) -> String {
         ) else {
             continue;
         };
-        let start = if e.style.arrow_start == Some(Arrowhead::Many) {
-            "}o"
-        } else {
-            "||"
+        let start = match e.style.arrow_start {
+            Some(Arrowhead::ZeroOrOne) => "|o",
+            Some(Arrowhead::ZeroOrMany | Arrowhead::Many) => "}o",
+            Some(Arrowhead::OneOrMany) => "}|",
+            _ => "||",
         };
-        let end = if e.style.arrow_end == Some(Arrowhead::Many) {
-            "o{"
-        } else {
-            "||"
+        let end = match e.style.arrow_end {
+            Some(Arrowhead::ZeroOrOne) => "o|",
+            Some(Arrowhead::ZeroOrMany | Arrowhead::Many) => "o{",
+            Some(Arrowhead::OneOrMany) => "|{",
+            _ => "||",
         };
         let dash = if e.style.dash == Dash::Solid {
             "--"
@@ -195,5 +197,25 @@ mod tests {
                 "{converted}"
             );
         }
+    }
+
+    #[test]
+    fn er_round_trip_preserves_cardinality_at_both_ends() {
+        let first = import::import(
+            Format::Mermaid,
+            "erDiagram\nA |o--|{ B : has\nB }o..o| C : maybe\nC ||--|| D : only",
+            &Options::default(),
+        )
+        .unwrap();
+        let ends = |elements: &[Element]| {
+            elements
+                .iter()
+                .filter(|e| e.kind == "arrow")
+                .map(|e| (e.style.arrow_start, e.style.arrow_end, e.style.dash))
+                .collect::<Vec<_>>()
+        };
+        let converted = convert(&first.elements);
+        let second = import::import(Format::Mermaid, &converted, &Options::default()).unwrap();
+        assert_eq!(ends(&first.elements), ends(&second.elements), "{converted}");
     }
 }

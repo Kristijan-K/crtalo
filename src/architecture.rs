@@ -152,12 +152,26 @@ fn update_erd_inner(
 
 pub fn editor_text(e: &Element) -> Option<String> {
     let t = e.table.as_ref().filter(|t| !t.row_ids.is_empty())?;
-    let mut lines = vec![t.rows.first()?.first()?.clone()];
-    lines.extend(t.rows.iter().skip(1).map(|row| row.join(" | ")));
+    let title = t.rows.first()?.first()?;
+    // Keep multiline titles on one editor line, so they cannot become accidental fields.
+    let title = if title.contains(['\n', '\r']) {
+        serde_json::to_string(title).ok()?
+    } else {
+        title.clone()
+    };
+    let mut lines = vec![title];
+    lines.extend(
+        t.rows
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(i, row)| format!("#{i} {}", row.join(" | "))),
+    );
     Some(lines.join("\n"))
 }
 
-/// Human-friendly rows preserve IDs by name when reordered, then by position for renames.
+/// Each existing row carries a visible edit-local marker. It identifies the original row,
+/// regardless of its position or new name. New rows must explicitly start with `+`.
 pub fn parse_editor(e: &Element, text: &str) -> Result<(String, Vec<Field>), String> {
     let t = e
         .table
@@ -165,64 +179,58 @@ pub fn parse_editor(e: &Element, text: &str) -> Result<(String, Vec<Field>), Str
         .filter(|t| !t.row_ids.is_empty())
         .ok_or("Not an ERD table")?;
     let mut lines = text.lines();
-    let title = lines.next().unwrap_or("").trim().to_owned();
-    let parsed: Vec<Vec<String>> = lines
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| s.split('|').map(|s| s.trim().to_owned()).collect())
-        .collect();
-    if parsed.iter().any(|r| r.len() > 3) {
-        return Err("Use one field per line: name | type | PK/FK".into());
-    }
+    let title_line = lines.next().unwrap_or("").trim();
+    let title = if t
+        .rows
+        .first()
+        .and_then(|row| row.first())
+        .is_some_and(|title| title.contains(['\n', '\r']))
+    {
+        serde_json::from_str::<String>(title_line).map_err(|_| {
+            "A multiline title is JSON-quoted; keep it quoted or edit the title via MCP".to_owned()
+        })?
+    } else {
+        title_line.to_owned()
+    };
     let mut used = HashSet::new();
-    let mut found = vec![None; parsed.len()];
-    // Match complete rows first: duplicate names with different types or key markers can still
-    // be reordered without silently moving their relationships to another field.
-    for (i, row) in parsed.iter().enumerate() {
-        let matches: Vec<usize> = t
-            .rows
-            .iter()
-            .enumerate()
-            .skip(1)
-            .filter(|(_, old)| {
-                (0..3).all(|c| {
-                    old.get(c).map(String::as_str).unwrap_or("")
-                        == row.get(c).map(String::as_str).unwrap_or("")
-                })
-            })
-            .map(|(i, _)| i)
-            .collect();
-        if let [j] = matches.as_slice()
-            && used.insert(*j)
-        {
-            found[i] = Some(*j);
-        }
-    }
-    for (i, row) in parsed.iter().enumerate() {
-        if found[i].is_some() {
-            continue;
-        }
-        let matches: Vec<usize> = t
-            .rows
-            .iter()
-            .enumerate()
-            .skip(1)
-            .filter(|(j, old)| !used.contains(j) && old.first() == row.first())
-            .map(|(i, _)| i)
-            .collect();
-        if let [j] = matches.as_slice()
-            && used.insert(*j)
-        {
-            found[i] = Some(*j);
-        }
-    }
     let mut fields = Vec::new();
-    for (i, row) in parsed.iter().enumerate() {
-        let j = found[i].or_else(|| {
-            let j = i + 1;
-            (j < t.rows.len() && used.insert(j)).then_some(j)
-        });
+    for (line_no, line) in lines.enumerate().filter(|(_, s)| !s.trim().is_empty()) {
+        let line = line.trim();
+        let Some((marker, cells)) = line.split_once(char::is_whitespace) else {
+            return Err(format!(
+                "Line {}: keep #number for an existing field, or use + for a new field",
+                line_no + 2
+            ));
+        };
+        let id = if marker == "+" {
+            String::new()
+        } else {
+            let Some(number) = marker
+                .strip_prefix('#')
+                .and_then(|n| n.parse::<usize>().ok())
+            else {
+                return Err(format!(
+                    "Line {}: keep #number for an existing field, or use + for a new field",
+                    line_no + 2
+                ));
+            };
+            if number == 0 || number >= t.row_ids.len() || !used.insert(number) {
+                return Err(format!(
+                    "Line {}: unknown or repeated field marker {marker}; reopen the editor and keep each #number once",
+                    line_no + 2
+                ));
+            }
+            t.row_ids[number].clone()
+        };
+        let row: Vec<String> = cells.split('|').map(|s| s.trim().to_owned()).collect();
+        if row.len() > 3 {
+            return Err(format!(
+                "Line {}: use #number name | type | PK/FK, or + for a new field",
+                line_no + 2
+            ));
+        }
         fields.push(Field {
-            id: j.map(|j| t.row_ids[j].clone()).unwrap_or_default(),
+            id,
             name: row.first().cloned().unwrap_or_default(),
             field_type: row.get(1).cloned().unwrap_or_default(),
             key: row.get(2).cloned().unwrap_or_default(),
@@ -478,12 +486,15 @@ mod tests {
             0.0,
         )
         .unwrap();
-        let (_, fields) = parse_editor(&e, "Users\ntwo | uuid | FK\none | text | PK").unwrap();
+        assert!(editor_text(&e).unwrap().contains("#1 one | uuid | PK"));
+        let (_, fields) =
+            parse_editor(&e, "Users\n#2 two | uuid | FK\n#1 one | text | PK").unwrap();
         assert_eq!(
             fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(),
             ["two", "one"]
         );
-        let (_, fields) = parse_editor(&e, "Users\nrenamed | text | PK\ntwo | uuid | FK").unwrap();
+        let (_, fields) =
+            parse_editor(&e, "Users\n#1 renamed | text | PK\n#2 two | uuid | FK").unwrap();
         assert_eq!(
             fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(),
             ["one", "two"]
@@ -508,15 +519,108 @@ mod tests {
             0.0,
         )
         .unwrap();
-        let (_, fields) = parse_editor(&e, "T\nvalue | uuid | FK\nvalue | text | ").unwrap();
+        let (_, fields) = parse_editor(&e, "T\n#2 value | uuid | FK\n#1 value | text | ").unwrap();
         assert_eq!(
             fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(),
             ["b", "a"]
         );
-        let (_, fields) = parse_editor(&e, "T\nvalue | uuid | FK\nvalue | integer | ").unwrap();
+        let (_, fields) =
+            parse_editor(&e, "T\n#2 value | uuid | FK\n#1 value | integer | ").unwrap();
         assert_eq!(
             fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(),
             ["b", "a"]
         );
+    }
+
+    #[test]
+    fn human_editor_markers_prevent_bulk_rename_guessing_and_retarget_on_replacement() {
+        let mut table = erd(
+            "Users",
+            &[field("old_a", "alpha"), field("old_b", "beta")],
+            0.0,
+            0.0,
+        )
+        .unwrap();
+        table.id = "users".into();
+        let (title, fields) = parse_editor(
+            &table,
+            "Users\n#2 new_beta | text | FK\n#1 new_alpha | text | PK",
+        )
+        .unwrap();
+        assert_eq!(
+            fields.iter().map(|f| f.id.as_str()).collect::<Vec<_>>(),
+            ["old_b", "old_a"]
+        );
+        assert_eq!(title, "Users");
+        assert!(
+            parse_editor(&table, "Users\nnew_beta | text | FK\nnew_alpha | text | PK")
+                .unwrap_err()
+                .contains("#number")
+        );
+        assert!(
+            parse_editor(&table, "Users\n#1 a | text\n#1 b | text")
+                .unwrap_err()
+                .contains("repeated")
+        );
+        assert!(
+            parse_editor(&table, "Users\n#3 a | text")
+                .unwrap_err()
+                .contains("unknown")
+        );
+        let mut other = Element::new("rect", 500.0, 0.0);
+        other.id = "other".into();
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "rel".into();
+        arrow.bindings = Some(Bindings {
+            start_id: Some("users".into()),
+            start_anchor: Some(Anchor::Row(1)),
+            end_id: Some("other".into()),
+            ..Default::default()
+        });
+        let mut doc = Document {
+            elements: vec![table.clone(), other, arrow],
+            ..Document::default()
+        };
+        let before = doc.clone();
+        // A replacement is a *new* field, never an implicit rename of the deleted row.
+        let (title, fields) = parse_editor(
+            &table,
+            "Users\n+ unrelated | text | FK\n#2 beta | uuid | PK",
+        )
+        .unwrap();
+        assert!(fields[0].id.is_empty());
+        assert!(
+            update_erd(&mut doc, "users", &title, &fields)
+                .unwrap_err()
+                .contains("relationship")
+        );
+        assert_eq!(doc, before);
+        let (title, fields) = parse_editor(
+            &table,
+            "Users\n#2 renamed_beta | text | FK\n#1 renamed_alpha | text | PK\n+ created | text |",
+        )
+        .unwrap();
+        update_erd(&mut doc, "users", &title, &fields).unwrap();
+        assert_eq!(
+            doc.elements[2].bindings.as_ref().unwrap().start_anchor,
+            Some(Anchor::Row(2))
+        );
+        assert_ne!(doc.elements[0].table.as_ref().unwrap().row_ids[3], "old_a");
+    }
+
+    #[test]
+    fn multiline_title_cannot_be_interpreted_as_a_field() {
+        let table = erd(
+            "Users\n+ not_a_field | text",
+            &[field("id", "id")],
+            0.0,
+            0.0,
+        )
+        .unwrap();
+        let text = editor_text(&table).unwrap();
+        let (title, fields) = parse_editor(&table, &text).unwrap();
+        assert_eq!(title, "Users\n+ not_a_field | text");
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].id, "id");
     }
 }

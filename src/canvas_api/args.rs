@@ -515,7 +515,18 @@ impl<'a> Object<'a> {
         )
     }
     pub fn arrowhead(&self, name: &str, problems: &mut Problems) -> Option<Arrowhead> {
-        self.one_of(name, Arrowhead::NAMES, Arrowhead::parse, &[], problems)
+        self.one_of(
+            name,
+            Arrowhead::NAMES,
+            Arrowhead::parse,
+            &[
+                ("zero_or_one", "0..1"),
+                ("exactly_one", "1"),
+                ("zero_or_many", "0..*"),
+                ("one_or_many", "1..*"),
+            ],
+            problems,
+        )
     }
     pub fn align(&self, problems: &mut Problems) -> Option<Align> {
         self.one_of(

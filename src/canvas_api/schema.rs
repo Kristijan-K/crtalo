@@ -173,14 +173,14 @@ fn revise() -> Tool {
         title: "Change the drawing",
         read_only: false,
         destructive: true,
-        description: r##"Change parts without resending the rest. ids: element ids or group names. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"scale":[{"ids":["head"],"by":1.15}],"replace":[{"id":"s12","d":"M300 400 Q340 380 380 410"}],"delete":["s7"]}"##,
+        description: r##"Change parts without resending the rest. ids: element ids or group names. In style, head and tail change a connector's endpoint marks without detaching it. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"scale":[{"ids":["head"],"by":1.15}],"replace":[{"id":"s12","d":"M300 400 Q340 380 380 410"}],"delete":["s7"]}"##,
         schema: object(
             &[],
             json!({
                 "move": step(json!({"ids":ids(),"by":point(),"to":point()}), &["ids"]),
                 "scale": step(json!({"ids":ids(),"by":{"type":"number"},"about":point()}), &["ids","by"]),
                 "rotate": step(json!({"ids":ids(),"degrees":number(),"about":point()}), &["ids","degrees"]),
-                "style": step(with(json!({"ids":ids(),"fill":{"type":"string"},"fill_style":choice(FillStyle::NAMES),"label":{"type":"string"}}), &[]), &["ids"]),
+                "style": step(with(json!({"ids":ids(),"fill":{"type":"string"},"fill_style":choice(FillStyle::NAMES),"label":{"type":"string"},"head":choice(Arrowhead::NAMES),"tail":choice(Arrowhead::NAMES)}), &[]), &["ids"]),
                 "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"}}), &["id"]),
                 "delete": ids(),
                 "front": ids(),
@@ -197,7 +197,7 @@ fn shapes() -> Tool {
         title: "Draw shapes and arrows",
         read_only: false,
         destructive: false,
-        description: r##"Editable shapes and bound arrows. at is top left, box is [width,height]. Use lane with orientation horizontal/vertical; parent a shape to its lane. Use database for a cylinder, erd_table with label and fields [{id,name,type,key}], and {id,field} arrow ends. Rearrange fields with diagram, not replace. Example: {"shapes":[{"id":"db","kind":"database","at":[100,100],"label":"Database"},{"id":"users","kind":"erd_table","at":[400,100],"label":"Users","fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"db","to":{"id":"users","field":"pk"},"head":"many","tail":"one"}]}"##,
+        description: r##"Editable shapes and bound arrows. at is top left, box is [width,height]. Use lane with orientation horizontal/vertical; parent a shape to its lane. Use database for a cylinder, erd_table with label and fields [{id,name,type,key}], and {id,field} arrow ends. ERD head/tail cardinalities: 0..1, 1, 0..*, 1..* (one/many remain legacy marks). Rearrange fields with diagram. Example: {"shapes":[{"id":"db","kind":"database","at":[100,100],"label":"Database"},{"id":"users","kind":"erd_table","at":[400,100],"label":"Users","fields":[{"id":"pk","name":"id","type":"uuid","key":"PK"}]}],"arrows":[{"from":"db","to":{"id":"users","field":"pk"},"head":"1..*","tail":"1"}]}"##,
         schema: object(
             &[],
             json!({
@@ -629,7 +629,7 @@ How to work: get_state, then look closely at the part in question with crop and 
         Mode::Diagram => {
             r##"You make editable diagrams and wireframes on a person's canvas.
 
-How to work: get_state, then place shapes near the pointer inside the view, and connect them with arrows whose from and to are element ids so they stay attached. Read left to right or top to bottom, with equal gaps of 60–120 units, boxes wide enough for their labels, and short labels. For architecture use lane, database, and erd_table shapes. Give lane contents a parent; use field ids for ERD endpoints and one/many for cardinality. Use diagram to edit membership or ERD fields. Colour by meaning with at most four hues. Use letter or draw only for handwritten extras the request asks for. Connect to existing elements by their ids instead of drawing them again. look to check for overlaps, crossing arrows and text that does not fit, correct it with revise or layout_align, then finish."##
+How to work: get_state, then place shapes near the pointer inside the view, and connect them with arrows whose from and to are element ids so they stay attached. Read left to right or top to bottom, with equal gaps of 60–120 units, boxes wide enough for their labels, and short labels. For architecture use lane, database, and erd_table shapes. Give lane contents a parent; use field ids for ERD endpoints and 0..1, 1, 0..*, 1..* for cardinality. Use diagram to edit membership or ERD fields. Colour by meaning with at most four hues. Use letter or draw only for handwritten extras the request asks for. Connect to existing elements by their ids instead of drawing them again. look to check for overlaps, crossing arrows and text that does not fit, correct it with revise or layout_align, then finish."##
         }
         Mode::Tidy => {
             r##"You clean up what is already on a person's canvas without changing what it says or means.

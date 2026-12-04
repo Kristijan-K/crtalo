@@ -284,13 +284,26 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     for (i, item) in call.list("style", 100, &mut problems).iter().enumerate() {
         let path = at("style", i);
         // Here "group" moves elements to another group, so it cannot also pick them.
-        let own = fields(&[("ids", &["id", "elements"]), ("label", &["text"])]);
+        let own = fields(&[
+            ("ids", &["id", "elements"]),
+            ("label", &["text"]),
+            ("head", &["arrow_end"]),
+            ("tail", &["arrow_start"]),
+        ]);
         let object = Object::read(item, &path, &own, &mut problems);
         let ids = target(draft, &object, &mut problems);
         let look = Look::read(&object, &mut problems);
         let label = object.text("label", 20_000, &mut problems);
+        let head = object.arrowhead("head", &mut problems);
+        let tail = object.arrowhead("tail", &mut problems);
         for id in ids {
             if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+                if (head.is_some() || tail.is_some())
+                    && !matches!(e.kind.as_str(), "line" | "arrow")
+                {
+                    problems.add(&path, format!("{} is not a connector", e.id));
+                    continue;
+                }
                 // A coloured region's colour is its fill; its outline is deliberately invisible.
                 if e.kind == "freehand" && e.style.stroke == "transparent" && look.fill.is_none() {
                     let mut look = look.clone();
@@ -301,6 +314,12 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 }
                 if let Some(label) = &label {
                     e.label = (!label.is_empty()).then(|| label.clone());
+                }
+                if let Some(head) = head {
+                    e.style.arrow_end = Some(head);
+                }
+                if let Some(tail) = tail {
+                    e.style.arrow_start = Some(tail);
                 }
                 // A style the assistant gives is its own choice; the editor records the person's the same way.
                 e.author.get_or_insert(crate::scene::Author::Ai);

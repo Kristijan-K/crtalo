@@ -527,20 +527,6 @@ fn outline_element(out: &mut String, e: &Element, theme: &Theme, mine: Option<&i
     }
 }
 
-/// The part of a polyline between two lengths along it.
-fn slice(points: &[Point], from: f32, to: f32) -> Vec<Point> {
-    let mut out = vec![geometry::along(points, from)];
-    let mut done = 0.0;
-    for w in points.windows(2) {
-        done += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
-        if done > from && done < to {
-            out.push(w[1]);
-        }
-    }
-    out.push(geometry::along(points, to));
-    out
-}
-
 fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
     let paths = geometry::paths(index, e);
     let Some(path) = paths.first() else { return };
@@ -551,7 +537,6 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
     if color.a <= 0.0 {
         return;
     }
-    let total = geometry::path_length(path);
     let mut back = path.clone();
     back.reverse();
     let heads = geometry::heads(e);
@@ -560,15 +545,7 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
         geometry::element_head(e, heads[1], path),
     ];
     // Leave room for the head rather than painting over it.
-    let (start, end) = (
-        ends[0].trim.min(total * 0.45),
-        ends[1].trim.min(total * 0.45),
-    );
-    let body = if start > 0.0 || end > 0.0 {
-        slice(path, start, total - end)
-    } else {
-        path.clone()
-    };
+    let body = geometry::connector_shaft(path, heads, [ends[0].trim, ends[1].trim]);
     stroke_path(out, &body, false, color, width);
     for head in &ends {
         for s in &head.strokes {

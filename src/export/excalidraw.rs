@@ -27,10 +27,14 @@ fn arrowhead(head: Option<Arrowhead>, default: bool) -> Value {
         None if default => json!("arrow"),
         None => Value::Null,
         Some(Arrowhead::None) => Value::Null,
-        Some(Arrowhead::Arrow) | Some(Arrowhead::Many) => json!("arrow"),
+        Some(Arrowhead::Arrow | Arrowhead::Many | Arrowhead::ZeroOrMany | Arrowhead::OneOrMany) => {
+            json!("arrow")
+        }
         Some(Arrowhead::Triangle) => json!("triangle"),
         Some(Arrowhead::Dot) => json!("circle"),
-        Some(Arrowhead::Bar) | Some(Arrowhead::One) => json!("bar"),
+        Some(Arrowhead::Bar | Arrowhead::One | Arrowhead::ZeroOrOne | Arrowhead::ExactlyOne) => {
+            json!("bar")
+        }
         Some(Arrowhead::Diamond) => json!("diamond"),
     }
 }

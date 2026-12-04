@@ -223,4 +223,67 @@ mod tests {
         assert!(fails(&mut edit, "diagram", json!({"tables":[{"id":"table","title":"T","fields":[{"id":"b","name":"b"},{"id":"a","name":"a"}]}]})).contains("outside"));
         assert_eq!(edit.document, before);
     }
+
+    #[test]
+    fn mcp_creates_and_restyles_each_optional_cardinality_without_detaching() {
+        use crate::scene::Arrowhead;
+        for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
+            let schema = super::super::tools(profile);
+            let shapes = schema
+                .iter()
+                .find(|t| t["name"] == "shapes")
+                .unwrap()
+                .to_string();
+            let revise = schema
+                .iter()
+                .find(|t| t["name"] == "revise")
+                .unwrap()
+                .to_string();
+            for name in ["0..1", "1", "0..*", "1..*"] {
+                assert!(shapes.contains(name) && revise.contains(name));
+            }
+            let mut d = Draft::new(Document::default(), 0, profile, Mode::Diagram);
+            run(
+                &mut d,
+                "shapes",
+                json!({"shapes":[{"id":"a","kind":"rect","at":[0,0]},{"id":"b","kind":"rect","at":[500,0]}],"arrows":[{"id":"rel","from":"a","to":"b","tail":"0..1","head":"1..*"}]}),
+            );
+            let rel = d.element("rel").unwrap();
+            assert_eq!(
+                (rel.style.arrow_start, rel.style.arrow_end),
+                (Some(Arrowhead::ZeroOrOne), Some(Arrowhead::OneOrMany))
+            );
+            let binding = rel.bindings.clone();
+            run(
+                &mut d,
+                "revise",
+                json!({"style":[{"ids":["rel"],"tail":"1","head":"0..*"}]}),
+            );
+            let rel = d.element("rel").unwrap();
+            assert_eq!(
+                (rel.style.arrow_start, rel.style.arrow_end),
+                (Some(Arrowhead::ExactlyOne), Some(Arrowhead::ZeroOrMany))
+            );
+            assert_eq!(rel.bindings, binding);
+            run(
+                &mut d,
+                "revise",
+                json!({"style":[{"ids":["rel"],"tail":"none","head":"one_or_many"}]}),
+            );
+            assert_eq!(
+                d.element("rel").unwrap().style.arrow_end,
+                Some(Arrowhead::OneOrMany)
+            );
+            let before = d.document.clone();
+            assert!(
+                fails(
+                    &mut d,
+                    "revise",
+                    json!({"style":[{"ids":["a"],"head":"0..1"}]})
+                )
+                .contains("not a connector")
+            );
+            assert_eq!(d.document, before);
+        }
+    }
 }

@@ -122,6 +122,7 @@ impl AppState {
                         self.error = Some(error);
                         return;
                     }
+                    self.error = None;
                 } else if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
                     e.label = (!value.is_empty()).then_some(value);
                 } else {

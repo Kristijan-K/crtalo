@@ -238,20 +238,6 @@ fn dashes(points: &[Point], on: f32, off: f32) -> Option<Vec<Vec<Point>>> {
     Some(out)
 }
 
-/// The part of a polyline between two lengths along it.
-pub fn slice(points: &[Point], from: f32, to: f32) -> Vec<Point> {
-    let mut out = vec![geometry::along(points, from)];
-    let mut done = 0.0;
-    for w in points.windows(2) {
-        done += (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]);
-        if done > from && done < to {
-            out.push(w[1]);
-        }
-    }
-    out.push(geometry::along(points, to));
-    out
-}
-
 /// Add a polyline to a shape with the element's dash pattern.
 fn stroke(
     shape: Shape,
@@ -377,12 +363,7 @@ pub fn connector(local: &Local, e: &Element, theme: &Theme, path: &[Point]) -> V
     let mut out = Vec::new();
     if let Some(lw) = line_width(e, local.zoom) {
         out.extend(layer(local, theme.color(&e.style.stroke), |color| {
-            let [start, end] = [0, 1].map(|i| heads[i].trim.min(total * 0.45));
-            let body = if start > 0.0 || end > 0.0 {
-                slice(path, start, total - end)
-            } else {
-                path.to_vec()
-            };
+            let body = geometry::connector_shaft(path, kinds, [heads[0].trim, heads[1].trim]);
             let gap = label.as_ref().map(|l| {
                 let pad = 4.0;
                 [
@@ -395,7 +376,8 @@ pub fn connector(local: &Local, e: &Element, theme: &Theme, path: &[Point]) -> V
             let parts = match gap {
                 // Leave room for the label rather than painting over what is behind it.
                 Some(gap) => around(&body, gap),
-                None => vec![body],
+                None if body.len() >= 2 => vec![body],
+                None => Vec::new(),
             };
             let mut shape = Shape::new();
             for part in parts {

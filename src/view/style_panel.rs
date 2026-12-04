@@ -720,36 +720,83 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
             ),
         ));
         let heads: &'static [Option<Arrowhead>] = &[
-            None,
+            Some(Arrowhead::None),
             Some(Arrowhead::Arrow),
             Some(Arrowhead::Triangle),
             Some(Arrowhead::Dot),
             Some(Arrowhead::Bar),
+            Some(Arrowhead::Diamond),
+            Some(Arrowhead::One),
+            Some(Arrowhead::Many),
         ];
-        let head_name = |h: Option<Arrowhead>| h.map_or("None", Arrowhead::name);
+        let cardinalities: &'static [Option<Arrowhead>] = &[
+            Some(Arrowhead::ZeroOrOne),
+            Some(Arrowhead::ExactlyOne),
+            Some(Arrowhead::ZeroOrMany),
+            Some(Arrowhead::OneOrMany),
+        ];
+        let head_name = |h: Option<Arrowhead>| match h {
+            None | Some(Arrowhead::None) => "None",
+            Some(h) => h.name(),
+        };
+        let start = s.style_value(
+            |st| Some(st.arrow_start.unwrap_or(Arrowhead::None)),
+            Some(s.defaults.arrow_start.unwrap_or(Arrowhead::None)),
+        );
+        let default_end = if (kinds.is_empty() && s.tool == Tool::Line)
+            || (!kinds.is_empty() && kinds.iter().all(|k| k == "line"))
+        {
+            Arrowhead::None
+        } else {
+            Arrowhead::Arrow
+        };
+        let end = s.style_value(
+            |st| Some(st.arrow_end.unwrap_or(default_end)),
+            Some(s.defaults.arrow_end.unwrap_or(default_end)),
+        );
         more.push(section(
             p,
             "ARROW START",
-            choice_row(
-                "arrow-start-choice",
-                heads,
-                head_name,
-                s.style_value(|st| st.arrow_start, s.defaults.arrow_start),
-                p,
-                |s, h| s.set_arrow_start(h),
-            ),
+            col()
+                .gap(2.0)
+                .child(choice_row(
+                    "arrow-start-choice",
+                    heads,
+                    head_name,
+                    start,
+                    p,
+                    |s, h| s.set_arrow_start(h),
+                ))
+                .child(choice_row(
+                    "arrow-start-cardinality",
+                    cardinalities,
+                    head_name,
+                    start,
+                    p,
+                    |s, h| s.set_arrow_start(h),
+                )),
         ));
         more.push(section(
             p,
             "ARROW END",
-            choice_row(
-                "arrow-end-choice",
-                heads,
-                head_name,
-                s.style_value(|st| st.arrow_end, s.defaults.arrow_end),
-                p,
-                |s, h| s.set_arrow_end(h),
-            ),
+            col()
+                .gap(2.0)
+                .child(choice_row(
+                    "arrow-end-choice",
+                    heads,
+                    head_name,
+                    end,
+                    p,
+                    |s, h| s.set_arrow_end(h),
+                ))
+                .child(choice_row(
+                    "arrow-end-cardinality",
+                    cardinalities,
+                    head_name,
+                    end,
+                    p,
+                    |s, h| s.set_arrow_end(h),
+                )),
         ));
     }
     if want.radius {

@@ -80,7 +80,7 @@ names!(
 );
 names!(Dash { Solid = "solid", Dashed = "dashed", Dotted = "dotted" });
 names!(Route { Straight = "straight", Curved = "curved", Elbow = "elbow" });
-names!(Arrowhead { Arrow = "arrow", None = "none", Triangle = "triangle", Dot = "dot", Bar = "bar", Diamond = "diamond", One = "one", Many = "many" });
+names!(Arrowhead { Arrow = "arrow", None = "none", Triangle = "triangle", Dot = "dot", Bar = "bar", Diamond = "diamond", One = "one", Many = "many", ZeroOrOne = "0..1", ExactlyOne = "1", ZeroOrMany = "0..*", OneOrMany = "1..*" });
 names!(Font { Sans = "sans", Hand = "hand", Mono = "mono", Serif = "serif" });
 names!(Align { Center = "center", Left = "left", Right = "right" });
 names!(Author { User = "user", Ai = "ai", Import = "import" });

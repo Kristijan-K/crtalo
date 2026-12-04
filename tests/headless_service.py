@@ -133,7 +133,7 @@ def main():
                     {"id":"request", "from":"web", "to":"api"},
                     {"id":"queue", "from":"api", "to":"worker", "route":"elbow"},
                     {"id":"write", "from":"worker", "to":"store"},
-                    {"id":"relation", "from":{"id":"customers","field":"customer_id"}, "to":{"id":"orders","field":"customer_fk"}, "tail":"one", "head":"many"}
+                    {"id":"relation", "from":{"id":"customers","field":"customer_id"}, "to":{"id":"orders","field":"customer_fk"}, "tail":"1", "head":"0..*"}
                 ]})
             assert made["revision"] == 1
             state, _ = tool("get_state", {"id":aid, "detail":"full", "ids":["orders"]})
@@ -144,12 +144,16 @@ def main():
             assert changed["revision"] == 2
             bad, _ = tool("diagram", {"id":aid,"revision":2,"tables":[{"id":"orders","title":"Orders","fields":[{"id":"order_id","name":"id"}]}]}, True)
             assert "relationship" in str(bad)
-            moved, _ = tool("revise", {"id":aid,"revision":2,"move":[{"ids":["ops"],"by":[0,20]}]})
-            assert moved["revision"] == 3
+            styled, _ = tool("revise", {"id":aid,"revision":2,"style":[{"ids":["relation"],"tail":"0..1","head":"1..*"}]})
+            assert styled["revision"] == 3
+            moved, _ = tool("revise", {"id":aid,"revision":3,"move":[{"ids":["ops"],"by":[0,20]}]})
+            assert moved["revision"] == 4
             document = json.loads(pathlib.Path(arch["document_path"]).read_text())
             elements = {e["id"]:e for e in document["elements"]}
             assert elements["store"]["parent"] == "ops" and elements["store"]["y"] == 285
             assert elements["relation"]["bindings"]["end_anchor"] == {"row":1}
+            assert elements["relation"]["style"]["arrow_start"] == "0..1"
+            assert elements["relation"]["style"]["arrow_end"] == "1..*"
             svg, _ = tool("export", {"id":aid, "format":"svg"})
             png, _ = tool("export", {"id":aid, "format":"png", "theme":"light"})
             assert b"Customers" in pathlib.Path(svg["export"]["path"]).read_bytes()
@@ -177,6 +181,18 @@ def main():
             if os.environ.get("OPENDRAW_ARCH_ARTIFACTS"):
                 shutil.copyfile(vertical["document_path"], dest / "vertical.rune-canvas.json")
                 shutil.copyfile(vp["export"]["path"], dest / "vertical.png")
+
+            cardinality, _ = tool("canvas_open", {"title":"ERD cardinalities", "mode":"diagram", "size":[1200,650]})
+            cid = cardinality["id"]
+            marks = ["0..1", "1", "0..*", "1..*"]
+            tool("shapes", {"id":cid,"revision":0,
+                "shapes":[{"id":"label"+str(i),"kind":"text","at":[75,100+i*115],"label":m,"font_size":24} for i,m in enumerate(marks)],
+                "arrows":[{"id":"mark"+str(i),"from":[260,115+i*115],"to":[1080,115+i*115],"tail":m,"head":m,"size":4} for i,m in enumerate(marks)]})
+            cp, _ = tool("export", {"id":cid,"format":"png","theme":"light","scale":2})
+            assert pathlib.Path(cp["export"]["path"]).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+            if os.environ.get("OPENDRAW_ARCH_ARTIFACTS"):
+                shutil.copyfile(cardinality["document_path"], dest / "cardinality.rune-canvas.json")
+                shutil.copyfile(cp["export"]["path"], dest / "cardinality.png")
 
             opened, _ = tool("canvas_open", {"title":"Synthetic fox", "brief":"an orange fox", "theme":"light", "size":[1200,800]})
             drawing = opened["id"]

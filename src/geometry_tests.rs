@@ -247,6 +247,67 @@ fn every_head_ends_at_the_tip_and_survives_tiny_lines() {
 }
 
 #[test]
+fn optional_cardinalities_are_distinct_hollow_and_keep_legacy_heads() {
+    let path = [[0.0, 0.0], [100.0, 0.0]];
+    let legacy_one = head(Arrowhead::One, &path, 2.0);
+    assert_eq!(legacy_one.strokes, vec![vec![[93.0, 6.0], [93.0, -6.0]]]);
+    let legacy_many = head(Arrowhead::Many, &path, 2.0);
+    assert_eq!(
+        legacy_many.strokes,
+        vec![
+            vec![[100.0, 6.0], [89.0, 0.0], [100.0, -6.0]],
+            vec![[89.0, 0.0], [100.0, 0.0]]
+        ]
+    );
+    let variants = [
+        Arrowhead::ZeroOrOne,
+        Arrowhead::ExactlyOne,
+        Arrowhead::ZeroOrMany,
+        Arrowhead::OneOrMany,
+    ];
+    let heads: Vec<_> = variants
+        .iter()
+        .map(|&kind| head(kind, &path, 2.0))
+        .collect();
+    for (i, a) in heads.iter().enumerate() {
+        assert!(a.fills.is_empty(), "cardinality circles must be hollow");
+        for b in &heads[i + 1..] {
+            assert_ne!(a.strokes, b.strokes);
+        }
+    }
+    for i in [0, 2] {
+        let h = &heads[i];
+        let ring = h.strokes.last().unwrap();
+        assert!(ring.len() >= 16 && close(ring[0], *ring.last().unwrap()));
+        assert!(h.trim > 0.0, "shaft must stop before the hollow circle");
+        let farthest = ring.iter().map(|p| 100.0 - p[0]).fold(0.0_f32, f32::max);
+        assert!((h.trim - farthest).abs() < 0.001);
+    }
+    let short = [[0.0, 0.0], [8.0, 0.0]];
+    let optional = head(Arrowhead::ZeroOrOne, &short, 2.0);
+    assert!(
+        connector_shaft(
+            &short,
+            [Arrowhead::None, Arrowhead::ZeroOrOne],
+            [0.0, optional.trim]
+        )
+        .is_empty(),
+        "a short shaft must not show through a hollow circle"
+    );
+    let legacy = connector_shaft(&short, [Arrowhead::None, Arrowhead::Triangle], [0.0, 20.0]);
+    assert_eq!(
+        legacy,
+        [[0.0, 0.0], [4.4, 0.0]],
+        "legacy short-head trimming stays unchanged"
+    );
+    let zero = [[0.0, 0.0], [0.0, 0.0]];
+    assert_eq!(
+        connector_shaft(&zero, [Arrowhead::None, Arrowhead::Many], [0.0, 0.0]),
+        zero
+    );
+}
+
+#[test]
 fn arrowhead_shapes_are_hit_at_both_ends() {
     for kind in Arrowhead::ALL
         .iter()
@@ -514,6 +575,10 @@ fn painted_bounds_hold_every_connector_head() {
         Arrowhead::Diamond,
         Arrowhead::One,
         Arrowhead::Many,
+        Arrowhead::ZeroOrOne,
+        Arrowhead::ExactlyOne,
+        Arrowhead::ZeroOrMany,
+        Arrowhead::OneOrMany,
     ] {
         let mut e = shape("head", "arrow", 100.0, 100.0, 1.0, 0.0);
         e.points = vec![[0.0, 0.0], [1.0, 0.0]];
