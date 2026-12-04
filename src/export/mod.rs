@@ -329,8 +329,8 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
     back.reverse();
     let heads = geometry::heads(e);
     let ends = [
-        geometry::head(heads[0], &back, width),
-        geometry::head(heads[1], path, width),
+        geometry::element_head(e, heads[0], &back),
+        geometry::element_head(e, heads[1], path),
     ];
     // Leave room for the head rather than painting over it.
     let (start, end) = (
@@ -622,6 +622,39 @@ pub fn svg(document: &Document, options: &Options) -> String {
 mod tests {
     use super::*;
     use crate::scene::{Dash, Element};
+
+    #[test]
+    fn connector_export_keeps_a_scaled_arrowhead() {
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (10.0, 10.0, 100.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        arrow.style.arrow_size = Some(20.0);
+        let head = geometry::element_head(
+            &arrow,
+            crate::scene::Arrowhead::Arrow,
+            &[[10.0, 10.0], [110.0, 10.0]],
+        );
+        let expected = path_d(&head.strokes[0]);
+        let mut doc = Document::default();
+        doc.elements.push(arrow);
+        let viewport = Viewport::default();
+        let result = svg(
+            &doc,
+            &Options {
+                viewport: &viewport,
+                size: [200.0, 100.0],
+                dark: false,
+                paper: None,
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        assert!(
+            result.contains(&format!("d='{expected}'")),
+            "export lost the scaled arrowhead: {result}"
+        );
+    }
 
     #[test]
     fn a_taught_hand_is_exported_for_mine_and_sketch_is_the_fallback() {

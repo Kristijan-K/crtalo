@@ -80,6 +80,48 @@ fn images_are_stored_once_under_their_hash() {
 }
 
 #[test]
+fn shared_preview_cache_keeps_asset_folders_distinct() {
+    let dir = Folder::new();
+    let window = Assets::at(dir.0.join("document.assets")).blocking();
+    let first = window.for_folder(dir.0.join("first.assets"));
+    let second = window.for_folder(dir.0.join("second.assets"));
+    let added = first.add_bytes(&png()).unwrap();
+    assert!(matches!(first.picture(&added.name), Picture::Ready(_)));
+    assert!(
+        matches!(second.picture(&added.name), Picture::Broken(_)),
+        "a missing stamp image must not use another folder's cached pixels"
+    );
+    assert!(matches!(first.picture(&added.name), Picture::Ready(_)));
+    assert!(Arc::ptr_eq(&window.decoded, &first.decoded));
+    assert!(Arc::ptr_eq(&first.pending, &second.pending));
+    assert!(Arc::ptr_eq(&first.waker, &second.waker));
+    assert_eq!(window.decoded.lock().unwrap().slots.len(), 2);
+}
+
+#[test]
+fn a_preview_image_wakes_the_window_after_asynchronous_loading() {
+    let dir = Folder::new();
+    let window = Assets::at(dir.0.join("document.assets"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    window.set_waker(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+    let stamp = window.for_folder(dir.0.join("stamp.assets"));
+    let added = stamp.add_bytes(&png()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut picture = stamp.picture(&added.name);
+    while matches!(picture, Picture::Loading) {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("preview did not wake the window");
+        picture = stamp.picture(&added.name);
+    }
+    assert!(
+        matches!(picture, Picture::Ready(_)),
+        "the loaded preview should contain pixels"
+    );
+}
+
+#[test]
 fn bad_images_are_refused() {
     let dir = Folder::new();
     let assets = Assets::at(dir.0.join("a.assets"));

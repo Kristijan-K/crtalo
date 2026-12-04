@@ -218,6 +218,7 @@ fn fingerprints_change_with_anything_drawn_but_not_with_place() {
     assert!(!same(|e| e.label = Some("x".into())));
     assert!(!same(|e| e.style.text_color = Some("auto".into())));
     assert!(!same(|e| e.style.arrow_end = Some(Arrowhead::Bar)));
+    assert!(!same(|e| e.style.arrow_size = Some(12.0)));
     assert!(!same(|e| e.style.route = Route::Elbow));
     assert!(!same(|e| e.style.font_size = Some(20.0)));
     assert!(!same(|e| e.points.push([1.0, 2.0])));

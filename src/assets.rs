@@ -52,12 +52,12 @@ struct Slot {
 
 #[derive(Default)]
 struct Decoded {
-    slots: HashMap<String, Slot>,
+    slots: HashMap<(PathBuf, String), Slot>,
     clock: u64,
 }
 
 impl Decoded {
-    fn prune(&mut self, keep: &str) {
+    fn prune(&mut self, keep: &(PathBuf, String)) {
         loop {
             let bytes: u64 = self
                 .slots
@@ -76,7 +76,7 @@ impl Decoded {
             let Some(oldest) = self
                 .slots
                 .iter()
-                .filter(|(name, _)| name.as_str() != keep)
+                .filter(|(key, _)| *key != keep)
                 .min_by_key(|(_, slot)| slot.used)
                 .map(|(name, _)| name.clone())
             else {
@@ -444,6 +444,19 @@ impl Assets {
         Self::at(folder_for(path))
     }
 
+    /// Read another folder using the same bounded cache, decode workers and window waker.
+    pub fn for_folder(&self, folder: PathBuf) -> Self {
+        Self {
+            folder,
+            temporary: false,
+            decoded: self.decoded.clone(),
+            cache: self.cache.clone(),
+            pending: self.pending.clone(),
+            waker: self.waker.clone(),
+            blocking: self.blocking,
+        }
+    }
+
     /// A private folder for a drawing that has no file yet. Created when first used and removed
     /// with this value.
     pub fn untitled() -> Self {
@@ -540,17 +553,18 @@ impl Assets {
     /// The picture for an asset. The first request starts loading it; the window wakes when it
     /// is ready.
     pub fn picture(&self, name: &str) -> Picture {
+        let key = (self.folder.clone(), name.to_owned());
         let Ok(mut decoded) = self.decoded.lock() else {
             return Picture::Broken("Images are unavailable".into());
         };
         decoded.clock += 1;
         let clock = decoded.clock;
-        if let Some(slot) = decoded.slots.get_mut(name) {
+        if let Some(slot) = decoded.slots.get_mut(&key) {
             let stale = matches!(slot.picture, Picture::Broken(_)) && slot.since.elapsed() > RETRY;
             if !stale {
                 slot.used = clock;
                 let picture = settle(slot);
-                decoded.prune(name);
+                decoded.prune(&key);
                 return picture;
             }
         }
@@ -566,19 +580,20 @@ impl Assets {
             return Picture::Loading;
         }
         decoded.slots.insert(
-            name.to_owned(),
+            key.clone(),
             Slot {
                 picture: Picture::Loading,
                 since: Instant::now(),
                 used: clock,
             },
         );
-        decoded.prune(name);
+        decoded.prune(&key);
         drop(decoded);
         let (folder, owned) = (self.folder.clone(), name.to_owned());
         let (cache, slots, waker) = (self.cache.clone(), self.decoded.clone(), self.waker.clone());
         let blocking = self.blocking;
         let pending = self.pending.clone();
+        let work_key = key.clone();
         let work = move || {
             let wake = {
                 let waker = waker.clone();
@@ -603,11 +618,11 @@ impl Assets {
                 let _ = image.wait();
             }
             if let Ok(mut decoded) = slots.lock()
-                && let Some(slot) = decoded.slots.get_mut(&owned)
+                && let Some(slot) = decoded.slots.get_mut(&work_key)
             {
                 slot.picture = picture;
                 slot.since = Instant::now();
-                decoded.prune(&owned);
+                decoded.prune(&work_key);
             }
             if !blocking {
                 pending.fetch_sub(1, Ordering::AcqRel);
@@ -623,7 +638,7 @@ impl Assets {
         {
             self.pending.fetch_sub(1, Ordering::AcqRel);
             if let Ok(mut decoded) = self.decoded.lock()
-                && let Some(slot) = decoded.slots.get_mut(name)
+                && let Some(slot) = decoded.slots.get_mut(&key)
             {
                 slot.picture = Picture::Broken("Could not start image loading".into());
                 slot.since = Instant::now();
@@ -632,7 +647,7 @@ impl Assets {
         self.decoded
             .lock()
             .ok()
-            .and_then(|mut d| d.slots.get_mut(name).map(settle))
+            .and_then(|mut d| d.slots.get_mut(&key).map(settle))
             .unwrap_or(Picture::Loading)
     }
 }

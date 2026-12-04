@@ -442,6 +442,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         route,
         arrow_start,
         arrow_end,
+        arrow_size,
         font,
         font_size,
         align,
@@ -462,7 +463,15 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         arrow_end,
     )
         .hash(state);
-    (font, align, text_color, bits(fill_angle), bits(font_size)).hash(state);
+    (
+        font,
+        align,
+        text_color,
+        bits(fill_angle),
+        bits(font_size),
+        bits(arrow_size),
+    )
+        .hash(state);
     points(std::slice::from_ref(own), state);
     for p in pressure {
         p.to_bits().hash(state);
