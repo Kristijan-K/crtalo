@@ -35,11 +35,11 @@ The `note` returned with each `look` says where a picture pixel is on the canvas
 
 ## Pins
 
-A pin is a numbered circle on anything: a picture, code card, table, shape, lane or the canvas. Use `pins` for numbered callouts rather than a `letter` and a circle: each pin is one element, numbers continue per host (1, 2, 3 on each element), and it moves with what it is on.
+A pin is a numbered circle on anything: a picture, code card, table, shape, lane or the canvas. Use `pins` for numbered callouts rather than a `letter` and a circle: each pin is one element, and it moves with what it is on. Pins on a picture count on that picture (1, 2, 3); all other pins count 1, 2, 3 across the drawing.
 
 - Give each pin an `on` id when it should belong to a particular element. Without `on`, it belongs to what is under `at`.
-- Add a `note` for the words beside the pin. The note is text on the same host, in the pin's colour.
-- Pass `renumber` (host ids, or `"canvas"`) to put a host's pins back in order after adding more.
+- Add a `note` for the words beside the pin. The note is text on the same element, in the pin's colour.
+- Pass `renumber` (picture ids, or `"canvas"` for the drawing) to put that series back in order after adding more.
 - `pins` works in annotate, draw and diagram modes.
 
 ## Redaction and hiding content

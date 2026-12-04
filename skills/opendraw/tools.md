@@ -236,7 +236,7 @@ Answer: as for `draw`.
 
 ### `pins`
 
-Drops numbered pins on anything: a picture, code card, table, shape, lane or the blank canvas. A pin belongs to what it is on and moves and deletes with it. Numbers continue per host.
+Drops numbered pins on anything: a picture, code card, table, shape, lane or the blank canvas. A pin belongs to what it is on and moves and deletes with it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing.
 
 | Argument | Meaning |
 |---|---|
@@ -246,9 +246,9 @@ Drops numbered pins on anything: a picture, code card, table, shape, lane or the
 | `on` | An element id to pin to instead. Lines, arrows, strokes, text and other pins cannot hold a pin. |
 | `note` | Text beside the pin, up to 500 characters. It is a text element in the pin's colour, on the same host and in the same group. |
 | `color` | The pin's colour, `#rrggbb`. Default `#e03131`. |
-| `renumber` | Host ids, or `"canvas"`, to renumber after placing. |
+| `renumber` | Picture ids, or `"canvas"` for the drawing series, to renumber after placing. Another element id also means the drawing series. |
 
-Answer: as for `draw`, plus `pins`: one `{"id", "number", "host"}` per pin, with `host` null on the canvas.
+Answer: as for `draw`, plus `pins`: one `{"id", "number", "host", "series"}` per pin. `host` is null on the canvas; `series` is `"drawing"` or the picture id.
 
 ### `place`
 
