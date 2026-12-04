@@ -143,6 +143,8 @@ Press `Z` (or pick **Region** in the toolbar, the last tool) and drag a rectangl
 
 Selecting a few elements works the same way: Tidy and the AI panel act on the selection when there is no region. The tests cover the scope rules (`canvas_api::draft`), the tidy algorithm (`app::region`) and the toolbar flow (`view::panel_tests`). [A 24-second recording](demo/region/region-scope.mp4) shows the whole flow on the real window; it types a request but does not run the AI.
 
+**A real AI run.** In [demo/region/real-ai](demo/region/real-ai) the real window (not an offscreen render) is driven by [window.script.json](demo/region/real-ai/window.script.json) with Rune's `--window-script`: two pen strokes (a fish and a house), the Region tool around the fish, Ask AI in Draw mode, and the prompt "Color this fish and make it look nicer…". The model (`openai/gpt-6-luna#max`) took about 4½ minutes and replaced the fish stroke with 57 elements (outline, fins, orange and teal colour, scales, an eye, shading). The saved drawing shows all 57 inside the region and the house untouched. This run calls a real model and costs credits, so it is a manual check and not part of `cargo test`: `opendraw --file X.rune-canvas.json --window-script SCRIPT.json` on a scratch copy.
+
 ### AI from OpenCode chats (MCP and HTTP)
 
 OpenDraw also runs a separate local service. It draws independent drawings while the editor is open or closed, and it never changes the open window's document. Its MCP tool takes a structured plan written by the chat's own model, so it makes no extra model call. The HTTP API also accepts a prompt, which uses the OpenDraw OpenCode settings.
