@@ -142,9 +142,7 @@ pub fn create_new(path: &Path, document: &Document) -> Result<Option<Vec<u8>>, S
         file.sync_all().map_err(|e| e.to_string())?;
         match fs::hard_link(&temp, path) {
             Ok(()) => {
-                if let Ok(directory) = fs::File::open(parent) {
-                    let _ = directory.sync_all();
-                }
+                sync_directory(parent);
                 Ok(Some(bytes))
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
@@ -174,6 +172,25 @@ pub fn create_private_dir(directory: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Makes a rename or a new link in `directory` survive a crash. The entry is already in place
+/// when this runs, so a failure is reported rather than turned into a failed save. Windows cannot
+/// open a directory to sync it, and its rename is a single metadata operation.
+fn sync_directory(directory: &Path) {
+    #[cfg(unix)]
+    {
+        let synced = fs::File::open(directory).and_then(|handle| handle.sync_all());
+        if let Err(e) = synced {
+            eprintln!("OpenDraw: could not sync {}: {e}", directory.display());
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = directory;
+    }
+}
+
+/// Writes `bytes` to a temporary file in the same folder, syncs it, renames it over `path` and
+/// syncs the folder. A failure leaves `path` as it was and no temporary file behind.
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("Document has no parent directory")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -190,9 +207,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
         f.write_all(bytes).map_err(|e| e.to_string())?;
         f.sync_all().map_err(|e| e.to_string())?;
         fs::rename(&temp, path).map_err(|e| e.to_string())?;
-        if let Ok(directory) = fs::File::open(parent) {
-            let _ = directory.sync_all();
-        }
+        sync_directory(parent);
         Ok(())
     })();
     if result.is_err() {
@@ -573,5 +588,75 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), bytes);
         let _ = fs::remove_file(path);
         let _ = fs::remove_dir(dir);
+    }
+
+    fn private_test_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("opendraw-{name}-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// The write is synced, renamed and its folder synced: the document is replaced, it keeps its
+    /// owner-only permissions, and no temporary file is left behind.
+    #[test]
+    fn replacing_a_document_leaves_only_the_document_behind() {
+        let dir = private_test_dir("replace");
+        let path = dir.join("drawing.rune-canvas.json");
+        let mut document = Document::default();
+        document.meta.title = "First".into();
+        write_private(&path, &document).unwrap();
+        document.meta.title = "Second".into();
+        write_private(&path, &document).unwrap();
+        assert_eq!(load(&path).unwrap().0.meta.title, "Second");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A folder cannot be renamed over, so the replace fails after the temporary file is synced:
+    /// the error comes back, the existing entry is untouched, and the temporary file is removed.
+    #[test]
+    fn a_refused_replace_keeps_the_original_and_leaves_no_temporary_file() {
+        let dir = private_test_dir("refused");
+        let path = dir.join("drawing.rune-canvas.json");
+        write_private(&path, &Document::default()).unwrap();
+        let before = fs::read(&path).unwrap();
+        let blocked = dir.join("blocked.rune-canvas.json");
+        fs::create_dir(&blocked).unwrap();
+        assert!(atomic_write(&blocked, b"{}").is_err());
+        assert_eq!(fs::read(&path).unwrap(), before);
+        assert_eq!(
+            fs::read_dir(&dir).unwrap().count(),
+            2,
+            "the drawing and the folder only"
+        );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Images are copied before the document that refers to them: a copy whose image cannot be
+    /// copied is not written at all, so no document ever points at a missing image.
+    #[test]
+    fn a_recovery_copy_is_not_written_when_its_image_cannot_be_copied() {
+        let dir = private_test_dir("recovery-order");
+        let recovery = dir.join("recovery");
+        let mut document = Document::default();
+        let mut picture = crate::scene::Element::new("image", 0.0, 0.0);
+        picture.image = Some(crate::scene::ImageData {
+            asset: format!("sha256-{}.png", "0".repeat(64)),
+            natural: [1.0, 1.0],
+            ..Default::default()
+        });
+        document.elements.push(picture);
+        let no_images = Assets::at(dir.join("no-images"));
+        assert!(save_recovery(&recovery, &document, Some(&no_images)).is_err());
+        assert_eq!(fs::read_dir(&recovery).unwrap().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
     }
 }
