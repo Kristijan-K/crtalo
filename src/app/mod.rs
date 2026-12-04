@@ -9,13 +9,16 @@ pub mod headless;
 mod keys;
 pub mod palette;
 pub mod paste;
+mod replay_bar;
 mod selection;
 pub mod style;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod text;
 
+pub use assist::{AiPanel, RunView};
 pub use clipboard::PasteIntent;
+pub use replay_bar::{ReplayBar, Speed};
 // Command and Align2 are the chrome agent's entry point into this module; re-exported for a
 // bin crate, where unused_imports cannot see a consumer outside this tree.
 #[allow(unused_imports)]
@@ -55,12 +58,13 @@ const UNSAVED_STATUS: &str = "Unsaved · Ctrl+S to save";
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Modal {
     None,
-    Prompt,
     Text,
     Picker,
     Settings,
     Help,
     ConfirmDiscard,
+    /// The replay bar is open; the canvas shows the replay and editing is off.
+    Replay,
 }
 
 enum DocumentAction {
@@ -117,7 +121,13 @@ pub struct AppState {
     pub model_index: usize,
     pub model_message: String,
     pub settings: Settings,
-    pub cleanup: bool,
+    pub ai_panel: AiPanel,
+    /// The window's switch for chats drawing here, when on.
+    pub live: Option<crate::canvas_api::live::LiveBridge>,
+    /// The chat drawing in this window now, if any; its session is also `active_session`.
+    pub live_draft: Option<String>,
+    /// The replay being shown, while Modal::Replay is open.
+    pub replay_bar: Option<ReplayBar>,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -246,7 +256,10 @@ impl AppState {
             model_index: 0,
             model_message: String::new(),
             settings,
-            cleanup: false,
+            ai_panel: AiPanel::default(),
+            live: None,
+            live_draft: None,
+            replay_bar: None,
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status: status.into(),
@@ -307,6 +320,9 @@ impl AppState {
 
     /// What the canvas shows: the document, or a provisional AI change to it.
     pub fn drawn_document(&self) -> &Document {
+        if let Some(bar) = &self.replay_bar {
+            return &bar.frame;
+        }
         self.preview.as_ref().unwrap_or(&self.store.document)
     }
 
@@ -325,6 +341,9 @@ impl AppState {
     }
 
     pub fn commit(&mut self, document: Document) {
+        // A change to elements the run was drawing against ends the run once it is applied.
+        let ends_run = self.active_session.is_some()
+            && assist::touches_existing(&self.store.document, &document);
         // Any edit ends the chooser; choosing again re-opens it after its own commit.
         self.paste_choice = None;
         match self.store.commit(document) {
@@ -334,6 +353,9 @@ impl AppState {
             }
             Ok(false) => {}
             Err(e) => self.error = Some(e),
+        }
+        if ends_run {
+            self.cancel_ai();
         }
     }
 }

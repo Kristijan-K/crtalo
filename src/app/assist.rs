@@ -1,23 +1,154 @@
 //! AI runs, their events, and the connection settings.
-use super::{AppState, Modal, SPINNER_FRAME};
+use super::{AppState, Modal, SPINNER_FRAME, Tool};
+use crate::ai::Scope;
 use crate::ai::{self, Client, Event};
+use crate::canvas_api::live::{LiveBridge, LiveEvent};
 use crate::persistence::Event as SaveEvent;
+use crate::scene::{Document, Element, Patch, Stage};
 use rune::{TextEdit, Tx};
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+/// What the AI panel shows and remembers while it is open.
+#[derive(Default)]
+pub struct AiPanel {
+    pub open: bool,
+    /// The mode the person picked; None means guess it from the prompt text.
+    pub mode: Option<ai::Mode>,
+    /// What the current run has shown so far.
+    pub run: RunView,
+    /// The person pressed Pause; a gesture does not resume the run then.
+    pub user_paused: bool,
+    /// The last run's session and mode, for a follow-up.
+    pub last: Option<(String, ai::Mode)>,
+    /// The follow-up field under a finished run.
+    pub follow_up: TextEdit,
+}
+
+/// The live view of one run: its stage, the strokes it has staged, and what it looked at.
+#[derive(Default)]
+pub struct RunView {
+    pub stage: Option<Stage>,
+    /// Elements the run has added or changed, in drawing order. Committed only at Finished.
+    pub staged: Vec<Element>,
+    /// Elements of the frozen document that the run has removed.
+    pub removed: Vec<String>,
+    /// The last world rectangle the AI looked at: x, y, width, height.
+    pub looked: Option<[f32; 4]>,
+}
+
 impl AppState {
-    pub fn show_prompt(&mut self, cleanup: bool) {
-        if self.active_session.is_some() || self.gesture.is_some() || self.modal != Modal::None {
+    /// Opens the AI panel. Beautify (`tidy`) preselects Tidy and the clean-up prompt.
+    pub fn show_prompt(&mut self, tidy: bool) {
+        if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        self.cleanup = cleanup;
-        self.prompt = TextEdit::new(if cleanup { ai::CLEANUP } else { "" });
-        self.prompt.focused = true;
-        self.modal = Modal::Prompt;
+        let was_open = self.ai_panel.open;
+        self.ai_panel.open = true;
+        if tidy {
+            self.ai_panel.mode = Some(ai::Mode::Tidy);
+            if self.active_session.is_none() {
+                self.prompt = TextEdit::new(ai::CLEANUP);
+            }
+        } else if !was_open {
+            self.ai_panel.mode = None;
+        }
+        self.prompt.focused = self.active_session.is_none();
+    }
+
+    /// Time since the current run started, while one is running.
+    pub fn run_elapsed(&self) -> Option<std::time::Duration> {
+        self.spinner_started.map(|started| started.elapsed())
+    }
+
+    /// The frozen document with this run's strokes applied: what the canvas shows while the AI works.
+    pub fn staged_document(&self) -> Document {
+        let run = &self.ai_panel.run;
+        let mut document = self.store.document.clone();
+        let mut elements: Vec<Element> = document
+            .elements
+            .into_iter()
+            .filter(|e| !run.removed.contains(&e.id))
+            .collect();
+        for staged in &run.staged {
+            match elements.iter_mut().find(|e| e.id == staged.id) {
+                Some(slot) => *slot = staged.clone(),
+                None => elements.push(staged.clone()),
+            }
+        }
+        document.elements = elements;
+        document
+    }
+
+    /// Records one accepted call of the run and shows it on the canvas (not committed).
+    fn stage_strokes(
+        &mut self,
+        elements: Vec<Element>,
+        removed_ids: Vec<String>,
+        stage: Option<Stage>,
+    ) {
+        let run = &mut self.ai_panel.run;
+        if let Some(stage) = stage {
+            run.stage = Some(stage);
+        }
+        for id in removed_ids {
+            let before = run.staged.len();
+            run.staged.retain(|e| e.id != id);
+            if run.staged.len() == before {
+                run.removed.push(id);
+            }
+        }
+        for element in elements {
+            match run.staged.iter_mut().find(|e| e.id == element.id) {
+                Some(slot) => *slot = element,
+                None => run.staged.push(element),
+            }
+        }
+        if self.gesture.is_none() {
+            self.preview = Some(self.staged_document());
+        }
+    }
+
+    /// A finished or failed run no longer has staged strokes; its stage list stays visible.
+    fn end_run_view(&mut self) {
+        self.ai_panel.run.staged.clear();
+        self.ai_panel.run.removed.clear();
+    }
+
+    pub fn close_ai_panel(&mut self) {
+        self.ai_panel.open = false;
+        self.prompt.focused = false;
+    }
+
+    fn request(&self, mode: ai::Mode, text: String) -> ai::Request {
+        ai::Request {
+            document: self.store.document.clone(),
+            revision: self.store.revision,
+            selection: self.selected.clone(),
+            pointer: self.cursor_world(),
+            window: self.canvas_size,
+            dark: self.dark.get(),
+            text,
+            mode,
+            assets: Some(self.assets.folder().to_path_buf()),
+        }
+    }
+
+    fn begin_run(&mut self, id: String, tx: &mut Tx) {
+        self.active_session = Some(id);
+        self.ai_panel.run = RunView::default();
+        self.ai_panel.user_paused = false;
+        self.spinner = 0;
+        self.spinner_started = Some(Instant::now());
+        self.prompt.focused = false;
+        self.ai_panel.follow_up.focused = false;
+        self.status = "Working…".into();
+        self.error = None;
+        tx.wake_after(Duration::from_millis(100));
     }
 
     pub fn submit_prompt(&mut self, tx: &mut Tx) {
-        if self.gesture.is_some() {
+        if self.gesture.is_some() || self.active_session.is_some() {
             return;
         }
         let Some(client) = &self.client else {
@@ -25,44 +156,251 @@ impl AppState {
                 Some("AI is offline. Check the MCP port and OpenCode installation.".into());
             return;
         };
+        let mode = self
+            .ai_panel
+            .mode
+            .unwrap_or_else(|| ai::Mode::guess(&self.prompt.text));
         let request = client.submit(
-            ai::Request {
-                document: self.store.document.clone(),
-                revision: self.store.revision,
-                selection: self.selected.clone(),
-                pointer: self.cursor_world(),
-                window: self.canvas_size,
-                dark: self.dark.get(),
-                text: self.prompt.text.clone(),
-                mode: if self.cleanup {
-                    ai::Mode::Tidy
-                } else {
-                    ai::Mode::guess(&self.prompt.text)
-                },
-                assets: Some(self.assets.folder().to_path_buf()),
-            },
+            self.request(mode, self.prompt.text.clone()),
             self.tx.clone(),
             self.waker.clone(),
         );
         match request {
             Ok(id) => {
-                self.active_session = Some(id);
-                self.spinner = 0;
-                self.spinner_started = Some(Instant::now());
-                self.modal = Modal::None;
-                self.prompt.focused = false;
-                self.status = "Working…".into();
-                self.error = None;
-                tx.wake_after(Duration::from_millis(100));
+                self.ai_panel.last = Some((id.clone(), mode));
+                self.begin_run(id, tx);
             }
             Err(e) => self.error = Some(e),
         }
     }
 
+    /// Continues the last run in the same conversation with the follow-up field's text.
+    pub fn send_follow_up(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() || self.active_session.is_some() {
+            return;
+        }
+        let text = self.ai_panel.follow_up.text.trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        let Some((id, mode)) = self.ai_panel.last.clone() else {
+            self.error = Some("Start a request before following up.".into());
+            return;
+        };
+        let Some(client) = &self.client else {
+            self.error =
+                Some("AI is offline. Check the MCP port and OpenCode installation.".into());
+            return;
+        };
+        let request = client.follow_up(
+            &id,
+            self.request(mode, text),
+            self.tx.clone(),
+            self.waker.clone(),
+        );
+        match request {
+            Ok(()) => {
+                self.ai_panel.follow_up = TextEdit::new("");
+                self.begin_run(id, tx);
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// The person pauses or resumes the running AI.
+    pub fn toggle_pause(&mut self) {
+        let (Some(id), Some(client)) = (self.active_session.as_deref(), &self.client) else {
+            return;
+        };
+        if client.is_paused(id) {
+            client.resume(id);
+            self.ai_panel.user_paused = false;
+        } else {
+            client.pause(id);
+            self.ai_panel.user_paused = true;
+        }
+    }
+
+    /// The person takes the pen: the AI stops, and what it has drawn is committed as one step
+    /// through the usual Finished event.
+    pub fn take_the_pen(&mut self) {
+        let (Some(id), Some(client)) = (self.active_session.clone(), &self.client) else {
+            return;
+        };
+        if client.finish_now(&id) {
+            self.tool = Tool::Pen;
+            self.ai_panel.user_paused = false;
+            self.status = "Keeping what is drawn…".into();
+        }
+    }
+
+    /// Whether the running AI is paused, by the person or by a gesture on the canvas.
+    pub fn ai_paused(&self) -> bool {
+        match (&self.active_session, &self.client) {
+            (Some(id), Some(client)) => client.is_paused(id),
+            _ => false,
+        }
+    }
+
+    /// Switches drawing from OpenCode chats in this window on or off. Off by default, not saved.
+    pub fn toggle_live(&mut self) {
+        let on = self.live.is_some();
+        self.set_live(!on, LiveBridge::new);
+    }
+
+    /// Turns the switch on with the given bridge, or off (dropping any chat's drawing in view).
+    pub(crate) fn set_live(&mut self, on: bool, make: impl FnOnce(ai::SharedWake) -> LiveBridge) {
+        if !on {
+            self.live = None;
+            if let Some(id) = self.live_draft.take() {
+                if self.active_session.as_deref() == Some(id.as_str()) {
+                    self.active_session = None;
+                    self.spinner_started = None;
+                }
+                self.end_run_view();
+                self.preview = None;
+            }
+            self.status = "Chats can no longer draw here".into();
+            return;
+        }
+        if self.live.is_some() {
+            return;
+        }
+        let mut bridge = make(self.waker.clone());
+        let title = self.store.document.meta.title.clone();
+        match bridge.enable(&title) {
+            Ok(()) => {
+                self.live = Some(bridge);
+                self.error = None;
+                self.status = "Chats can draw in this window".into();
+            }
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    /// Whether a chat is drawing in this window now.
+    pub fn live_drawing(&self) -> bool {
+        self.live_draft.is_some()
+    }
+
+    /// Answers the bridge's requests and shows a chat's drawing as a run.
+    pub(crate) fn handle_live(&mut self, event: LiveEvent) {
+        match event {
+            LiveEvent::Open {
+                draft_id,
+                client: _,
+                reply,
+            } => {
+                let answer = if self.live.is_none() {
+                    Err("Drawing from chats is off in this window.".to_owned())
+                } else if self.active_session.is_some() || self.gesture.is_some() {
+                    Err(
+                        "This window is busy with another drawing; try again when it is done."
+                            .to_owned(),
+                    )
+                } else {
+                    self.live_draft = Some(draft_id.clone());
+                    self.active_session = Some(draft_id);
+                    self.ai_panel.open = true;
+                    self.ai_panel.run = RunView::default();
+                    self.spinner = 0;
+                    self.spinner_started = Some(Instant::now());
+                    self.status = "OpenCode chat is drawing".into();
+                    self.error = None;
+                    Ok(crate::canvas_api::live::LiveScene {
+                        document: self.store.document.clone(),
+                        revision: self.store.revision,
+                        selection: self.selected.clone(),
+                        pointer: self.cursor_world(),
+                        window: self.canvas_size,
+                        dark: self.dark.get(),
+                        assets: Some(self.assets.folder().to_path_buf()),
+                    })
+                };
+                let _ = reply.send(answer);
+            }
+            // Progress from a chat is shown exactly like progress from an AI run.
+            LiveEvent::Canvas(event) => {
+                let _ = self.tx.send(event);
+            }
+            LiveEvent::Commit {
+                draft_id,
+                patch,
+                scope,
+                images,
+                reply,
+            } => {
+                let answer = self.commit_live(&draft_id, &patch, &scope, &images);
+                let _ = reply.send(answer);
+            }
+            LiveEvent::Ended { draft_id, reason } => {
+                if self.live_draft.as_deref() == Some(draft_id.as_str()) {
+                    self.live_draft = None;
+                    if self.active_session.as_deref() == Some(draft_id.as_str()) {
+                        self.active_session = None;
+                    }
+                    self.spinner_started = None;
+                    self.end_run_view();
+                    self.preview = None;
+                    self.status = reason;
+                }
+            }
+        }
+    }
+
+    /// Applies a chat's whole drawing as one undo step, if that drawing is still the current one.
+    fn commit_live(
+        &mut self,
+        draft_id: &str,
+        patch: &Patch,
+        scope: &Scope,
+        images: &[PathBuf],
+    ) -> Result<u64, String> {
+        if self.live.is_none() || self.live_draft.as_deref() != Some(draft_id) {
+            return Err("This drawing is no longer current.".to_owned());
+        }
+        if self.gesture.is_some() {
+            return Err("The canvas is being edited; try again in a moment.".to_owned());
+        }
+        ai::install_assets(images, &self.assets)?;
+        let changed = scope.commit(&mut self.store, patch)?;
+        if changed {
+            self.selected.clear();
+            self.queue_save();
+        }
+        self.live_draft = None;
+        if self.active_session.as_deref() == Some(draft_id) {
+            self.active_session = None;
+        }
+        self.spinner_started = None;
+        self.end_run_view();
+        self.preview = None;
+        self.status = if changed {
+            "Chat drawing added".into()
+        } else {
+            "No changes".into()
+        };
+        if let Some(live) = &self.live {
+            live.end("The chat's drawing was added");
+        }
+        Ok(self.store.revision)
+    }
+
+    /// Whether a canvas gesture is in progress.
+    pub fn drawing_now(&self) -> bool {
+        self.gesture.is_some()
+    }
+
     pub fn cancel_ai(&mut self) {
         if let Some(id) = self.active_session.take() {
             self.spinner_started = None;
-            if let Some(client) = &self.client {
+            self.end_run_view();
+            if self.live_draft.as_deref() == Some(id.as_str()) {
+                self.live_draft = None;
+                if let Some(live) = &self.live {
+                    live.end("Stopped in this window");
+                }
+            } else if let Some(client) = &self.client {
                 client.cancel(&id);
             }
             self.preview = None;
@@ -158,6 +496,17 @@ impl AppState {
 
     pub fn poll(&mut self, tx: &mut Tx) -> bool {
         let mut changed = false;
+        let live_events: Vec<LiveEvent> = match &self.live {
+            Some(live) => std::iter::from_fn(|| live.next_event()).collect(),
+            None => Vec::new(),
+        };
+        for event in live_events {
+            changed = true;
+            self.handle_live(event);
+        }
+        if self.tick_replay() {
+            changed = true;
+        }
         while let Ok(event) = self.rx.try_recv() {
             changed = true;
             match event {
@@ -212,6 +561,24 @@ impl AppState {
                         });
                     }
                 }
+                Event::Strokes {
+                    session_id,
+                    elements,
+                    removed_ids,
+                    stage,
+                } if self.active_session.as_deref() == Some(&session_id) => {
+                    self.stage_strokes(elements, removed_ids, stage);
+                }
+                Event::Stage { session_id, stage }
+                    if self.active_session.as_deref() == Some(&session_id) =>
+                {
+                    self.ai_panel.run.stage = Some(stage);
+                }
+                Event::Look { session_id, world }
+                    if self.active_session.as_deref() == Some(&session_id) =>
+                {
+                    self.ai_panel.run.looked = Some(world);
+                }
                 Event::Assets { session_id, files }
                     if self.active_session.as_deref() == Some(&session_id) =>
                 {
@@ -220,12 +587,16 @@ impl AppState {
                         self.error = Some(format!("AI image was not applied: {e}"));
                     }
                 }
+                // A chat's drawing is committed through LiveEvent::Commit, not here.
                 Event::Finished { session_id, patch }
-                    if self.active_session.as_deref() == Some(&session_id) =>
+                    if self.active_session.as_deref() == Some(&session_id)
+                        && self.live_draft.as_deref() != Some(session_id.as_str()) =>
                 {
                     self.active_session = None;
                     self.spinner_started = None;
                     self.preview = None;
+                    self.end_run_view();
+                    self.ai_panel.follow_up.focused = self.ai_panel.open;
                     if self.gesture.is_some() {
                         self.status = "No changes".into();
                         self.error = Some(
@@ -261,6 +632,7 @@ impl AppState {
                     self.active_session = None;
                     self.spinner_started = None;
                     self.preview = None;
+                    self.end_run_view();
                     self.status = "AI unavailable".into();
                     self.error = Some(message);
                 }
@@ -311,6 +683,15 @@ impl AppState {
                 }
             }
         }
+        // A gesture pauses the run; resume it once the gesture is over, unless the person paused it.
+        if let Some(id) = self.active_session.clone()
+            && self.gesture.is_none()
+            && !self.ai_panel.user_paused
+            && let Some(client) = &self.client
+            && client.is_paused(&id)
+        {
+            client.resume(&id);
+        }
         if self.active_session.is_some() && self.advance_spinner(Instant::now()) {
             changed = true;
         }
@@ -332,4 +713,13 @@ impl AppState {
         self.spinner = frame;
         true
     }
+}
+
+/// Whether a document change alters or removes an element that was there before. Adding new
+/// elements leaves a run's work intact; changing existing ones does not.
+pub(super) fn touches_existing(before: &Document, after: &Document) -> bool {
+    before
+        .elements
+        .iter()
+        .any(|old| after.elements.iter().find(|e| e.id == old.id) != Some(old))
 }

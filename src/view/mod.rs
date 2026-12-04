@@ -1,4 +1,5 @@
 //! The window: canvas, chrome, style panel and dialogs.
+mod ai_panel;
 mod canvas;
 mod chrome;
 mod inline_text;
@@ -7,6 +8,7 @@ mod modal;
 #[cfg(test)]
 mod panel_tests;
 mod paste_chooser;
+mod replay_bar;
 mod style_panel;
 mod toolbar;
 
@@ -139,6 +141,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = chrome::chrome(root, s, w, h, &p);
     root = style_panel::panel_view(root, s, h, &p);
     root = layers::panel_view(root, s, h, &p);
+    root = ai_panel::panel_view(root, s, w, h, &p);
     root = chrome::status(root, s, &p);
     if s.popover.is_some() {
         root = root.child(
@@ -170,6 +173,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     if s.modal == Modal::Text {
         root = inline_text::inline_text(root, s, w, h, &p);
+    } else if s.modal == Modal::Replay {
+        root = replay_bar::bar(root, s, w, h, &p);
     } else if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }

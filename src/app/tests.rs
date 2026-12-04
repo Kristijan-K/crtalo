@@ -37,7 +37,10 @@ pub(crate) fn state() -> AppState {
         model_index: 0,
         model_message: String::new(),
         settings: Settings::default(),
-        cleanup: false,
+        ai_panel: AiPanel::default(),
+        live: None,
+        live_draft: None,
+        replay_bar: None,
         cursor: None,
         canvas_size: [1200.0, 800.0],
         status: String::new(),
@@ -435,7 +438,7 @@ fn prompt_input_receives_typing_without_triggering_canvas_hotkeys() {
         },
     });
     rt.frame(0.016);
-    assert!(rt.state.modal == Modal::Prompt);
+    assert!(rt.state.ai_panel.open);
     rt.key(key(Key::Text("r".into())));
     rt.frame(0.016);
     assert_eq!(rt.state.prompt.text, "r");
@@ -2289,4 +2292,270 @@ fn a_pen_stroke_held_still_at_its_end_snaps_to_a_line() {
     rt.frame(0.04);
     assert_eq!(rt.state.store.document.elements.len(), 1);
     assert_eq!(rt.state.store.document.elements[0].kind, "line");
+}
+
+#[test]
+fn ai_panel_opens_as_draw_or_tidy_and_escape_closes_it_without_stopping_a_run() {
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.key(KeyEvent {
+        key: Key::Command('k'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(rt.state.ai_panel.open);
+    assert_eq!(rt.state.ai_panel.mode, None);
+    rt.key(key(Key::Escape));
+    rt.frame(0.016);
+    assert!(!rt.state.ai_panel.open);
+
+    rt.state.show_prompt(true);
+    assert!(rt.state.ai_panel.open);
+    assert_eq!(rt.state.ai_panel.mode, Some(ai::Mode::Tidy));
+    assert_eq!(rt.state.prompt.text, ai::CLEANUP);
+
+    // Escape with a run in progress closes the panel but leaves the run alone.
+    rt.state.active_session = Some("ses_running".into());
+    rt.key(key(Key::Escape));
+    rt.frame(0.016);
+    assert!(!rt.state.ai_panel.open);
+    assert_eq!(rt.state.active_session.as_deref(), Some("ses_running"));
+}
+
+#[test]
+fn a_run_shows_its_strokes_on_the_canvas_before_it_finishes_and_commits_nothing() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("frozen", 0.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    s.active_session = Some("ses_live".into());
+    let mut stroke = rect_at("ai-1", 100.0, 100.0);
+    stroke.stage = Some(crate::scene::Stage::Contour);
+    s.tx.send(Event::Stage {
+        session_id: "ses_live".into(),
+        stage: crate::scene::Stage::Construct,
+    })
+    .unwrap();
+    s.tx.send(Event::Strokes {
+        session_id: "ses_live".into(),
+        elements: vec![stroke.clone()],
+        removed_ids: vec![],
+        stage: Some(crate::scene::Stage::Contour),
+    })
+    .unwrap();
+    s.tx.send(Event::Look {
+        session_id: "ses_live".into(),
+        world: [100.0, 100.0, 240.0, 160.0],
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+
+    let preview = s
+        .preview
+        .as_ref()
+        .expect("staged strokes show on the canvas");
+    assert!(preview.elements.iter().any(|e| e.id == "ai-1"));
+    assert!(preview.elements.iter().any(|e| e.id == "frozen"));
+    assert_eq!(
+        s.store.document.elements.len(),
+        1,
+        "nothing is committed yet"
+    );
+    assert_eq!(s.ai_panel.run.stage, Some(crate::scene::Stage::Contour));
+    assert_eq!(s.ai_panel.run.looked, Some([100.0, 100.0, 240.0, 160.0]));
+
+    // A later call that changes the same stroke replaces it rather than adding a second one.
+    let mut moved = stroke.clone();
+    moved.x = 300.0;
+    s.tx.send(Event::Strokes {
+        session_id: "ses_live".into(),
+        elements: vec![moved],
+        removed_ids: vec![],
+        stage: None,
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    let preview = s.preview.as_ref().unwrap();
+    assert_eq!(
+        preview.elements.iter().filter(|e| e.id == "ai-1").count(),
+        1
+    );
+    assert_eq!(
+        preview.elements.iter().find(|e| e.id == "ai-1").unwrap().x,
+        300.0
+    );
+
+    // Events from another session are ignored.
+    s.tx.send(Event::Stage {
+        session_id: "ses_other".into(),
+        stage: crate::scene::Stage::Finish,
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    assert_eq!(s.ai_panel.run.stage, Some(crate::scene::Stage::Contour));
+
+    // Failure ends the run's view: nothing staged is left, and nothing was committed.
+    s.tx.send(Event::Failed {
+        session_id: "ses_live".into(),
+        message: "boom".into(),
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    assert!(s.preview.is_none());
+    assert!(s.ai_panel.run.staged.is_empty());
+    assert_eq!(s.store.document.elements.len(), 1);
+}
+
+#[test]
+fn stop_and_a_change_to_what_the_run_depends_on_commit_nothing() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("frozen", 0.0, 0.0));
+    s.store = Store::new(doc.clone()).unwrap();
+    let revision = s.store.revision;
+
+    // Stop: the run's work is dropped and the document keeps its revision.
+    s.active_session = Some("ses_stop".into());
+    s.preview = Some(doc.clone());
+    s.cancel_ai();
+    assert!(s.active_session.is_none());
+    assert!(s.preview.is_none());
+    assert_eq!(s.store.revision, revision);
+
+    // Adding elements while a run is going keeps the run.
+    s.active_session = Some("ses_add".into());
+    let mut added = doc.clone();
+    added.elements.push(rect_at("person", 300.0, 300.0));
+    s.commit(added);
+    assert_eq!(s.active_session.as_deref(), Some("ses_add"));
+
+    // Moving an element the run was drawing against cancels it.
+    let mut moved = s.store.document.clone();
+    moved.elements[0].x = 500.0;
+    s.commit(moved);
+    assert!(s.active_session.is_none());
+    assert_eq!(s.status, "AI cancelled");
+    assert_eq!(s.store.document.elements[0].x, 500.0);
+}
+
+#[test]
+fn follow_up_needs_a_finished_run_and_text() {
+    let mut s = state();
+    let mut tx = Tx::default();
+    s.ai_panel.follow_up = rune::TextEdit::new("make it blue");
+    s.send_follow_up(&mut tx);
+    assert_eq!(
+        s.error.as_deref(),
+        Some("Start a request before following up.")
+    );
+    assert!(s.active_session.is_none());
+}
+
+#[test]
+fn take_the_pen_and_pause_do_nothing_without_a_run() {
+    let mut s = state();
+    s.tool = Tool::Select;
+    s.take_the_pen();
+    s.toggle_pause();
+    assert_eq!(s.tool, Tool::Select);
+    assert!(!s.ai_panel.user_paused);
+    assert!(!s.ai_paused());
+}
+
+#[test]
+fn chat_drawing_is_off_by_default_and_the_switch_removes_its_listener_when_off() {
+    let mut s = state();
+    assert!(s.live.is_none());
+    let dir = test_directory("live-switch");
+    s.set_live(true, |waker| {
+        crate::canvas_api::live::LiveBridge::in_directory(dir.clone(), waker)
+    });
+    assert!(s.live.as_ref().is_some_and(|l| l.is_enabled()));
+    let files = std::fs::read_dir(&dir).unwrap().count();
+    assert_eq!(files, 1, "one registration file while on");
+
+    s.set_live(false, |_| unreachable!());
+    assert!(s.live.is_none());
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
+    use crate::canvas_api::live::{LiveEvent, LiveScene};
+    use std::sync::mpsc::sync_channel;
+
+    let mut s = state();
+    let dir = test_directory("live-chat");
+    s.set_live(true, |waker| {
+        crate::canvas_api::live::LiveBridge::in_directory(dir.clone(), waker)
+    });
+
+    // The chat asks to draw: the window answers with its scene and shows the drawing as a run.
+    let (reply, answer) = sync_channel::<Result<LiveScene, String>>(1);
+    s.handle_live(LiveEvent::Open {
+        draft_id: "draft_1".into(),
+        client: "test".into(),
+        reply,
+    });
+    assert!(answer.recv().unwrap().is_ok());
+    assert!(s.live_drawing());
+    assert_eq!(s.active_session.as_deref(), Some("draft_1"));
+
+    // A second chat is refused while this one draws.
+    let (reply, answer) = sync_channel::<Result<LiveScene, String>>(1);
+    s.handle_live(LiveEvent::Open {
+        draft_id: "draft_2".into(),
+        client: "test".into(),
+        reply,
+    });
+    assert!(answer.recv().unwrap().is_err());
+
+    // A commit from a drawing that is not the current one changes nothing.
+    let (reply, answer) = sync_channel::<Result<u64, String>>(1);
+    s.handle_live(LiveEvent::Commit {
+        draft_id: "draft_2".into(),
+        patch: crate::scene::Patch {
+            base_revision: 0,
+            operation_id: "op".into(),
+            summary: "x".into(),
+            delete_ids: vec![],
+            upsert_elements: vec![Element::new("rect", 1.0, 1.0)],
+        },
+        scope: crate::ai::Scope::default(),
+        images: vec![],
+        reply,
+    });
+    assert!(answer.recv().unwrap().is_err());
+    assert!(s.store.document.elements.is_empty());
+
+    // Stop ends the chat's drawing and commits nothing.
+    s.cancel_ai();
+    assert!(!s.live_drawing());
+    assert!(s.active_session.is_none());
+    assert!(s.store.document.elements.is_empty());
+
+    // Switching off while a chat is drawing drops its view.
+    let (reply, _answer) = sync_channel::<Result<LiveScene, String>>(1);
+    s.handle_live(LiveEvent::Open {
+        draft_id: "draft_3".into(),
+        client: "test".into(),
+        reply,
+    });
+    s.set_live(false, |_| unreachable!());
+    assert!(!s.live_drawing());
+    assert!(s.active_session.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
 }

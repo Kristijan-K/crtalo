@@ -406,6 +406,34 @@ fn cursor(pose: &Pose, ink: &str) -> Vec<Element> {
     out
 }
 
+/// How long a replay runs at a wanted length (`None`: the hand's own pace), and where each stage
+/// starts and ends in it. None for a drawing without strokes.
+pub fn schedule(
+    document: &Document,
+    target: Option<f32>,
+) -> Option<(f32, Vec<ink::timeline::StageRange>)> {
+    let parts = plan(document, None);
+    if parts.is_empty() {
+        return None;
+    }
+    let mut colours = Vec::new();
+    let timed: Vec<Timed> = parts
+        .iter()
+        .map(|part| {
+            let source = &document.elements[part.source];
+            Timed {
+                stroke: &part.stroke,
+                brush: part.brush,
+                colour: colour_index(&mut colours, &part.colour),
+                stage: source.stage.unwrap_or(Stage::Construct),
+                group: source.group.as_deref().unwrap_or(&source.id),
+            }
+        })
+        .collect();
+    let line = timeline(&timed, target, &document.meta.title);
+    Some((line.duration, line.stages))
+}
+
 /// A moment of the replay. `seconds` is absolute, however many strokes that is; `target` is the
 /// wanted total length, or `None` for the hand's own unhurried pace (`natural`).
 pub fn moment(document: &Document, seconds: f32, target: Option<f32>, show_tip: bool) -> Document {
