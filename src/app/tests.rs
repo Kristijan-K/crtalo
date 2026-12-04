@@ -16,6 +16,17 @@ fn state() -> AppState {
         edit: TextEdit::new(""),
         edit_id: None,
         draft_text: None,
+        defaults: Defaults::default(),
+        popover: None,
+        context_menu: None,
+        recent_colors: Vec::new(),
+        palette_set: 0,
+        stroke_hex: std::cell::RefCell::new(TextEdit::new("")),
+        fill_hex: std::cell::RefCell::new(TextEdit::new("")),
+        style_drag: None,
+        renaming: None,
+        layers_panel: false,
+        paste_intent: crate::app::clipboard::PasteIntent::default(),
         settings_model: TextEdit::new(""),
         settings_server: TextEdit::new(""),
         models: Vec::new(),
@@ -474,10 +485,16 @@ fn pointer_can_select_pen_and_draw_a_stroke() {
     );
     rt.frame(0.0);
     rt.frame(1.0);
-    // The middle of the Pen button in the 1200x800 toolbar.
-    rt.pointer_move(650.0, 42.0);
-    rt.pointer_down(650.0, 42.0);
-    rt.pointer_up(650.0, 42.0);
+    let pen = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("tool-pen"))
+        .expect("tool-pen");
+    let [x, y, w, h] = pen.rect;
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(cx, cy);
+    rt.pointer_down(cx, cy);
+    rt.pointer_up(cx, cy);
     rt.frame(0.016);
     assert!(rt.state.tool == Tool::Pen);
     rt.pointer_move(300.0, 300.0);
@@ -513,7 +530,7 @@ fn canvas_edits_do_not_move_or_fade_the_toolbar() {
             "tool-ellipse",
             "tool-arrow",
             "open-ai",
-            "open",
+            "file-menu-trigger",
         ]
         .into_iter()
         .map(|key| {

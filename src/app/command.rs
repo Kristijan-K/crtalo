@@ -5,6 +5,9 @@ use super::{AppState, Modal};
 use crate::scene::{Align, Arrowhead, Brush, Dash, Element, FillStyle, Font, Hand, Route, Style};
 
 /// The active tool: what a canvas gesture does. Replaces the old three-way `Mode`.
+/// Most variants await the editor agent's gesture work (drag-to-size, pan, erase, laser,
+/// eyedropper); `Select`, `Pen` and `Arrow` are wired today.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Select,
@@ -27,6 +30,7 @@ pub enum Tool {
     Eyedropper,
 }
 
+#[allow(dead_code)] // Awaits the click/drag-to-insert gesture (Command::Insert).
 impl Tool {
     /// The element kind a drag or click with this tool inserts, for the tools that insert a
     /// plain box element. Pen-like and connector tools build their element from the gesture
@@ -148,6 +152,9 @@ pub enum Align2 {
 /// Every user action that changes the document, the selection or the tool. Keyboard shortcuts
 /// and the chrome agent's toolbar, style panel and layers list both call `AppState::run` with
 /// one of these instead of reaching into `AppState` directly.
+/// `Insert` awaits the drag-to-size gesture; `CycleSelection`/`Nudge` await a safe keyboard
+/// binding that will not fight Tab/arrow focus navigation elsewhere in the chrome.
+#[allow(dead_code)]
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     SelectTool(Tool),
@@ -159,7 +166,9 @@ pub enum Command {
     Delete,
     SelectAll,
     Deselect,
-    CycleSelection { backward: bool },
+    CycleSelection {
+        backward: bool,
+    },
     Group,
     Ungroup,
     Lock,
@@ -178,7 +187,10 @@ pub enum Command {
     MatchSize,
     FlipHorizontal,
     FlipVertical,
-    Nudge { dx: f32, dy: f32 },
+    Nudge {
+        dx: f32,
+        dy: f32,
+    },
     Copy,
     Cut,
     Paste,
@@ -186,7 +198,9 @@ pub enum Command {
     Duplicate,
     CopyStyle,
     PasteStyle,
-    Fit { selection: bool },
+    Fit {
+        selection: bool,
+    },
     ZoomTo(f32),
     ZoomBy(f32),
 }
@@ -271,9 +285,7 @@ impl AppState {
                 !busy && self.selected.len() >= 2 && unlocked()
             }
             Command::Nudge { .. } => !busy && !self.selected.is_empty() && unlocked(),
-            Command::Copy | Command::Cut | Command::Duplicate => {
-                !busy && !self.selected.is_empty()
-            }
+            Command::Copy | Command::Cut | Command::Duplicate => !busy && !self.selected.is_empty(),
             Command::Paste | Command::PasteInPlace => !busy,
             Command::PasteStyle => !busy && !self.selected.is_empty(),
             Command::Fit { .. } | Command::ZoomTo(_) | Command::ZoomBy(_) => !busy,
@@ -351,5 +363,20 @@ impl AppState {
         if let Some(kind) = self.tool.shape_kind() {
             self.insert(kind);
         }
+    }
+
+    /// A right-click: selects the element under it (if any, and not already part of the
+    /// selection) before showing the context menu at `window_point`.
+    pub fn open_context_menu(&mut self, world: [f32; 2], window_point: [f32; 2]) {
+        if self.modal != Modal::None || self.gesture_active() {
+            return;
+        }
+        match self.store.document.hit(world[0], world[1]) {
+            Some(id) if !self.selected.contains(&id) => self.selected = vec![id],
+            Some(_) => {}
+            None => self.selected.clear(),
+        }
+        self.popover = None;
+        self.context_menu = Some(window_point);
     }
 }

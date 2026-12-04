@@ -104,5 +104,4 @@ impl AppState {
         self.commit(next);
         self.selected.clear();
     }
-
 }

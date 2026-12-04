@@ -1,7 +1,7 @@
 //! The icon toolbar, the file menu beneath the title, and the brush flyout.
-use super::{Palette, button, panel, small};
+use super::{Palette, panel, small};
 use crate::app::style::Mixed;
-use crate::app::{AppState, Modal, Popover, Tool};
+use crate::app::{AppState, Command, Modal, Popover, Tool};
 use rune::tok::type_;
 use rune::{Color, El, LineCap, Path, Shape, canvas, col, el, row, text};
 
@@ -68,8 +68,14 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             ),
         "pen" => shape()
             .stroke(vec![[6.0, 19.0], [15.5, 9.5]], 2.1, color)
-            .fill(vec![[14.6, 9.0], [20.2, 3.4], [21.6, 4.8], [16.0, 10.4]], color)
-            .fill(vec![[5.0, 20.4], [6.6, 18.8], [7.6, 19.8], [6.0, 21.4]], color),
+            .fill(
+                vec![[14.6, 9.0], [20.2, 3.4], [21.6, 4.8], [16.0, 10.4]],
+                color,
+            )
+            .fill(
+                vec![[5.0, 20.4], [6.6, 18.8], [7.6, 19.8], [6.0, 21.4]],
+                color,
+            ),
         "highlighter" => shape()
             .fill(
                 vec![[7.0, 19.0], [12.0, 7.0], [16.0, 8.6], [11.0, 20.6]],
@@ -78,7 +84,13 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             .stroke(vec![[12.0, 7.0], [16.4, 3.2]], 2.0, color),
         "eraser" => shape()
             .fill(
-                vec![[5.5, 14.0], [13.5, 6.0], [19.5, 12.0], [13.0, 18.5], [8.0, 18.5]],
+                vec![
+                    [5.5, 14.0],
+                    [13.5, 6.0],
+                    [19.5, 12.0],
+                    [13.0, 18.5],
+                    [8.0, 18.5],
+                ],
                 color,
             )
             .stroke(vec![[8.0, 18.5], [5.0, 15.5]], 1.6, color),
@@ -107,17 +119,31 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             .stroke(vec![[12.0, 5.5], [12.0, 19.0]], STROKE, color),
         "sticky" => shape()
             .stroke_with(
-                vec![[5.0, 5.0], [19.0, 5.0], [19.0, 14.5], [14.5, 19.0], [5.0, 19.0]],
+                vec![
+                    [5.0, 5.0],
+                    [19.0, 5.0],
+                    [19.0, 14.5],
+                    [14.5, 19.0],
+                    [5.0, 19.0],
+                ],
                 true,
                 STROKE,
                 LineCap::Round,
                 color,
             )
-            .stroke(vec![[14.5, 19.0], [14.5, 14.5], [19.0, 14.5]], STROKE, color),
+            .stroke(
+                vec![[14.5, 19.0], [14.5, 14.5], [19.0, 14.5]],
+                STROKE,
+                color,
+            ),
         "frame" => shape()
             .stroke(vec![[5.0, 9.0], [5.0, 5.0], [9.0, 5.0]], STROKE, color)
             .stroke(vec![[15.0, 5.0], [19.0, 5.0], [19.0, 9.0]], STROKE, color)
-            .stroke(vec![[19.0, 15.0], [19.0, 19.0], [15.0, 19.0]], STROKE, color)
+            .stroke(
+                vec![[19.0, 15.0], [19.0, 19.0], [15.0, 19.0]],
+                STROKE,
+                color,
+            )
             .stroke(vec![[9.0, 19.0], [5.0, 19.0], [5.0, 15.0]], STROKE, color),
         "image" => shape()
             .stroke_with(
@@ -129,7 +155,13 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             )
             .fill(circle_points(9.0, 10.0, 1.6), color)
             .stroke(
-                vec![[5.5, 17.5], [10.5, 11.5], [14.0, 15.0], [16.5, 12.0], [18.5, 14.5]],
+                vec![
+                    [5.5, 17.5],
+                    [10.5, 11.5],
+                    [14.0, 15.0],
+                    [16.5, 12.0],
+                    [18.5, 14.5],
+                ],
                 STROKE,
                 color,
             ),
@@ -144,11 +176,17 @@ pub(super) fn icon(name: &str, color: Color) -> El {
                 LineCap::Round,
                 color,
             )
-            .fill(vec![[4.5, 5.5], [19.5, 5.5], [19.5, 9.0], [4.5, 9.0]], color),
+            .fill(
+                vec![[4.5, 5.5], [19.5, 5.5], [19.5, 9.0], [4.5, 9.0]],
+                color,
+            ),
         "eyedropper" => shape()
             .stroke(vec![[6.5, 17.5], [14.5, 9.5]], 2.1, color)
             .fill(circle_points(16.5, 7.5, 3.0), color)
-            .fill(vec![[5.4, 18.6], [7.0, 17.0], [8.0, 18.0], [6.4, 19.6]], color),
+            .fill(
+                vec![[5.4, 18.6], [7.0, 17.0], [8.0, 18.0], [6.4, 19.6]],
+                color,
+            ),
         "laser" => shape()
             .stroke(vec![[6.0, 18.0], [15.0, 9.0]], 2.1, color)
             .fill(circle_points(17.0, 7.0, 1.6), color)
@@ -157,6 +195,13 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             .stroke(vec![[17.0, 3.0], [17.0, 1.3]], 1.4, color),
         "chevron-down" => shape().stroke_with(
             vec![[8.0, 10.0], [12.0, 14.0], [16.0, 10.0]],
+            false,
+            1.6,
+            LineCap::Round,
+            color,
+        ),
+        "chevron-up" => shape().stroke_with(
+            vec![[8.0, 14.0], [12.0, 10.0], [16.0, 14.0]],
             false,
             1.6,
             LineCap::Round,
@@ -230,7 +275,11 @@ pub(super) fn icon(name: &str, color: Color) -> El {
                 color,
             )
             .stroke(vec![[4.5, 7.5], [19.5, 7.5]], STROKE, color)
-            .stroke(vec![[9.5, 7.5], [10.0, 4.5], [14.0, 4.5], [14.5, 7.5]], STROKE, color),
+            .stroke(
+                vec![[9.5, 7.5], [10.0, 4.5], [14.0, 4.5], [14.5, 7.5]],
+                STROKE,
+                color,
+            ),
         "grip" => shape()
             .fill(circle_points(9.0, 7.0, 1.3), color)
             .fill(circle_points(15.0, 7.0, 1.3), color)
@@ -244,7 +293,15 @@ pub(super) fn icon(name: &str, color: Color) -> El {
 }
 
 /// An icon button: no text glyph, a tooltip with its shortcut, and the active wash when `on`.
-fn tool(p: &Palette, key: &str, name: &str, tip: &str, shortcut: &str, on: bool, enabled: bool) -> El {
+fn tool(
+    p: &Palette,
+    key: &str,
+    name: &str,
+    tip: &str,
+    shortcut: &str,
+    on: bool,
+    enabled: bool,
+) -> El {
     let ink = if !enabled {
         p.muted.alpha(0.45)
     } else if on {
@@ -280,13 +337,8 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
         .gap(0.0)
         .items_center()
         .child(
-            tool(p, "tool-pen", "pen", "Pen", "P", s.tool == Tool::Pen, true).on_press(
-                |s: &mut AppState| {
-                    if s.modal == Modal::None {
-                        s.tool = Tool::Pen;
-                    }
-                },
-            ),
+            tool(p, "tool-pen", "pen", "Pen", "P", s.tool == Tool::Pen, true)
+                .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Pen), tx)),
         )
         .child(
             col()
@@ -313,12 +365,16 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
         .padding(5.0)
         .items_center()
         .child(
-            tool(p, "tool-select", "select", "Select", "V", s.tool == Tool::Select, true)
-                .on_press(|s: &mut AppState| {
-                    if s.modal == Modal::None {
-                        s.tool = Tool::Select;
-                    }
-                }),
+            tool(
+                p,
+                "tool-select",
+                "select",
+                "Select",
+                "V",
+                s.tool == Tool::Select,
+                true,
+            )
+            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Select), tx)),
         )
         .child(
             tool(p, "tool-hand", "hand", "Hand", "H", false, false)
@@ -326,8 +382,16 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
         )
         .child(pen_group)
         .child(
-            tool(p, "tool-highlighter", "highlighter", "Highlighter", "M", false, false)
-                .help("Highlighter — M (coming soon)"),
+            tool(
+                p,
+                "tool-highlighter",
+                "highlighter",
+                "Highlighter",
+                "M",
+                false,
+                false,
+            )
+            .help("Highlighter — M (coming soon)"),
         )
         .child(
             tool(p, "tool-eraser", "eraser", "Eraser", "E", false, false)
@@ -351,18 +415,21 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                 .on_press(|s: &mut AppState| s.insert("line")),
         )
         .child(
-            tool(p, "tool-arrow", "arrow", "Arrow", "A", s.tool == Tool::Arrow, true).on_press(
-                |s: &mut AppState| {
-                    if s.modal == Modal::None {
-                        s.tool = Tool::Arrow;
-                    }
-                },
-            ),
+            tool(
+                p,
+                "tool-arrow",
+                "arrow",
+                "Arrow",
+                "A",
+                s.tool == Tool::Arrow,
+                true,
+            )
+            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Arrow), tx)),
         )
         .child(divider(p))
         .child(
             tool(p, "tool-text", "text", "Text", "T", false, true)
-                .on_press(|s: &mut AppState| s.open_text()),
+                .on_press_tx(|s: &mut AppState, tx| s.run(Command::OpenText, tx)),
         )
         .child(
             tool(p, "tool-sticky", "sticky", "Sticky note", "S", false, true)
@@ -382,17 +449,33 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                 .on_press(|s: &mut AppState| s.insert("code")),
         )
         .child(
-            tool(p, "tool-ui", "ui", "UI primitive", "U", s.modal == Modal::Picker, true)
-                .on_press(|s: &mut AppState| {
-                    if s.modal == Modal::None {
-                        s.modal = Modal::Picker
-                    }
-                }),
+            tool(
+                p,
+                "tool-ui",
+                "ui",
+                "UI primitive",
+                "U",
+                s.modal == Modal::Picker,
+                true,
+            )
+            .on_press(|s: &mut AppState| {
+                if s.modal == Modal::None {
+                    s.modal = Modal::Picker
+                }
+            }),
         )
         .child(divider(p))
         .child(
-            tool(p, "tool-eyedropper", "eyedropper", "Eyedropper", "Q", false, false)
-                .help("Eyedropper — Q (coming soon)"),
+            tool(
+                p,
+                "tool-eyedropper",
+                "eyedropper",
+                "Eyedropper",
+                "Q",
+                false,
+                false,
+            )
+            .help("Eyedropper — Q (coming soon)"),
         )
         .child(
             tool(p, "tool-laser", "laser", "Laser pointer", "Y", false, false)
@@ -405,7 +488,11 @@ const BRUSHES: &[(crate::scene::Brush, &str, &str)] = &[
     (crate::scene::Brush::Ink, "pen", "Ink"),
     (crate::scene::Brush::Brush, "pen", "Brush"),
     (crate::scene::Brush::Marker, "highlighter", "Marker"),
-    (crate::scene::Brush::Highlighter, "highlighter", "Highlighter"),
+    (
+        crate::scene::Brush::Highlighter,
+        "highlighter",
+        "Highlighter",
+    ),
 ];
 
 /// The brush flyout under the Pen button.
@@ -438,7 +525,11 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette) -> El {
                 }),
         );
     }
-    panel(p).key("brush-flyout").child(body).absolute(90.0, 62.0).w(170.0)
+    panel(p)
+        .key("brush-flyout")
+        .child(body)
+        .absolute(90.0, 62.0)
+        .w(170.0)
 }
 
 /// The compact file menu under the title: New, Open, Save, Save as, and Export.
@@ -462,22 +553,32 @@ pub(super) fn file_menu(p: &Palette) -> El {
             s.popover = None;
             s.new_document();
         }))
-        .child(item("menu-open", "Open…").on_press_tx(|s: &mut AppState, tx| {
-            s.popover = None;
-            s.open_file(tx);
-        }))
+        .child(
+            item("menu-open", "Open…").on_press_tx(|s: &mut AppState, tx| {
+                s.popover = None;
+                s.open_file(tx);
+            }),
+        )
         .child(item("menu-save", "Save").on_press(|s: &mut AppState| {
             s.popover = None;
             s.save_drawing();
         }))
-        .child(item("menu-save-as", "Save as…").on_press_tx(|s: &mut AppState, tx| {
-            s.popover = None;
-            s.save_as(tx);
-        }))
+        .child(
+            item("menu-save-as", "Save as…").on_press_tx(|s: &mut AppState, tx| {
+                s.popover = None;
+                s.save_as(tx);
+            }),
+        )
         .child(el().h(1.0).fill(p.border))
-        .child(item("menu-export-png", "Export PNG…").on_press_tx(|s: &mut AppState, tx| {
-            s.popover = None;
-            s.export_png(tx);
-        }));
-    panel(p).key("file-menu").child(body).absolute(20.0, 76.0).w(190.0)
+        .child(
+            item("menu-export-png", "Export PNG…").on_press_tx(|s: &mut AppState, tx| {
+                s.popover = None;
+                s.export_png(tx);
+            }),
+        );
+    panel(p)
+        .key("file-menu")
+        .child(body)
+        .absolute(20.0, 76.0)
+        .w(190.0)
 }

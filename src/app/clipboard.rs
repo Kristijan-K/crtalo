@@ -150,7 +150,11 @@ impl AppState {
 
     /// Fresh ids, groups, parents and connectors, shifted by \`shift\`; drops any reference to
     /// something outside what is being inserted. Used by paste and duplicate alike.
-    pub(super) fn insert_elements(&mut self, mut elements: Vec<Element>, shift: [f32; 2]) -> Vec<String> {
+    pub(super) fn insert_elements(
+        &mut self,
+        mut elements: Vec<Element>,
+        shift: [f32; 2],
+    ) -> Vec<String> {
         if elements.is_empty() || elements.len() > MAX_CLIPBOARD_ELEMENTS {
             return Vec::new();
         }
@@ -172,7 +176,10 @@ impl AppState {
             });
             e.parent = e.parent.take().and_then(|p| ids.get(&p).cloned());
             if let Some(bindings) = &mut e.bindings {
-                bindings.start_id = bindings.start_id.take().and_then(|id| ids.get(&id).cloned());
+                bindings.start_id = bindings
+                    .start_id
+                    .take()
+                    .and_then(|id| ids.get(&id).cloned());
                 bindings.end_id = bindings.end_id.take().and_then(|id| ids.get(&id).cloned());
             }
             e.author = Some(Author::User);
@@ -209,7 +216,7 @@ impl AppState {
     /// The root paste hook: every form, so our own JSON, a screenshot or plain text can each be
     /// recognised. \`Tx::request_paste\` for Ctrl+Shift+V and Ctrl+Alt+V set \`paste_intent\` first;
     /// a plain Ctrl+V reaches here directly from Rune without going through \`on_key\` at all.
-    pub(super) fn handle_paste_content(&mut self, content: &ClipboardContent, _tx: &mut Tx) {
+    pub fn handle_paste_content(&mut self, content: &ClipboardContent, _tx: &mut Tx) {
         let intent = std::mem::replace(&mut self.paste_intent, PasteIntent::Normal);
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
@@ -219,9 +226,11 @@ impl AppState {
         {
             match intent {
                 PasteIntent::Style => {
-                    self.apply_style_to_selection(payload.style.or_else(|| {
-                        payload.elements.first().map(|e| e.style.clone())
-                    }));
+                    self.apply_style_to_selection(
+                        payload
+                            .style
+                            .or_else(|| payload.elements.first().map(|e| e.style.clone())),
+                    );
                 }
                 PasteIntent::Normal if !payload.elements.is_empty() => {
                     let at = self.cursor_world();

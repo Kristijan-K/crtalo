@@ -14,7 +14,7 @@ pub mod style;
 mod tests;
 pub mod text;
 
-pub use command::{Defaults, Tool};
+pub use command::{Command, Defaults, Tool};
 pub use document::close;
 pub use keys::on_key;
 
@@ -37,12 +37,8 @@ use std::time::{Duration, Instant};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Popover {
     FileMenu,
-    ExportMenu,
     BrushFlyout,
     PaletteSets,
-    ArrowStart,
-    ArrowEnd,
-    Font,
 }
 
 const SPINNER_FRAME: Duration = Duration::from_millis(350);
@@ -97,11 +93,9 @@ pub struct AppState {
     style_drag: Option<Document>,
     /// A layer row's name is being renamed in place.
     pub renaming: Option<(String, TextEdit)>,
-    /// The layer list's keyboard cursor, for roving tab-index navigation.
-    pub layers_cursor: Option<String>,
     /// Whether the layers/object list panel is open.
     pub layers_panel: bool,
-    pub(super) paste_intent: clipboard::PasteIntent,
+    paste_intent: clipboard::PasteIntent,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     pub models: Vec<ai::Model>,
@@ -217,7 +211,6 @@ impl AppState {
             fill_hex: RefCell::new(TextEdit::new("")),
             style_drag: None,
             renaming: None,
-            layers_cursor: None,
             layers_panel: false,
             paste_intent: clipboard::PasteIntent::default(),
             settings_model: TextEdit::new(settings.model.clone()),

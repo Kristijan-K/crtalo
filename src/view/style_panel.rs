@@ -14,12 +14,31 @@ const TRACK_W: f32 = 196.0;
 const DANGER: &str = "#d1443c";
 
 const AREA_KINDS: &[&str] = &[
-    "rect", "ellipse", "diamond", "sticky", "frame", "table", "code", "ui_button", "ui_input",
-    "ui_card", "ui_modal", "ui_navbar",
+    "rect",
+    "ellipse",
+    "diamond",
+    "sticky",
+    "frame",
+    "table",
+    "code",
+    "ui_button",
+    "ui_input",
+    "ui_card",
+    "ui_modal",
+    "ui_navbar",
 ];
 const RADIUS_KINDS: &[&str] = &[
-    "rect", "sticky", "frame", "image", "table", "code", "ui_button", "ui_input", "ui_card",
-    "ui_modal", "ui_navbar",
+    "rect",
+    "sticky",
+    "frame",
+    "image",
+    "table",
+    "code",
+    "ui_button",
+    "ui_input",
+    "ui_card",
+    "ui_modal",
+    "ui_navbar",
 ];
 const LINE_KINDS: &[&str] = &["line", "arrow"];
 const TEXT_KINDS: &[&str] = &["text"];
@@ -41,17 +60,24 @@ fn applies(kinds: &[String], of: &[&str]) -> bool {
 }
 
 fn section(p: &Palette, label: &str, body: El) -> El {
-    col().key(format!("style-section-{label}")).gap(6.0).w_full().child(small(p, label)).child(body)
+    col()
+        .key(format!("style-section-{label}"))
+        .gap(6.0)
+        .w_full()
+        .child(small(p, label))
+        .child(body)
 }
 
 fn swatch(key: String, color: Color, active: bool, p: &Palette) -> El {
-    el()
-        .key(key)
+    el().key(key)
         .w(22.0)
         .h(22.0)
         .radius(6.0)
         .fill(color)
-        .border(if active { 2.0 } else { 1.0 }, if active { p.accent } else { p.border })
+        .border(
+            if active { 2.0 } else { 1.0 },
+            if active { p.accent } else { p.border },
+        )
         .focusable(true)
         .role("button")
 }
@@ -61,13 +87,15 @@ fn auto_swatch(key: &str, active: bool, p: &Palette) -> El {
         .view_box(20.0, 20.0)
         .fill(vec![[0.0, 0.0], [20.0, 0.0], [0.0, 20.0]], Color::BLACK)
         .fill(vec![[20.0, 0.0], [20.0, 20.0], [0.0, 20.0]], Color::WHITE);
-    el()
-        .key(key.to_owned())
+    el().key(key.to_owned())
         .w(22.0)
         .h(22.0)
         .radius(6.0)
         .clip_rounded(6.0)
-        .border(if active { 2.0 } else { 1.0 }, if active { p.accent } else { p.border })
+        .border(
+            if active { 2.0 } else { 1.0 },
+            if active { p.accent } else { p.border },
+        )
         .focusable(true)
         .role("button")
         .label("Auto")
@@ -84,9 +112,11 @@ fn swatch_row(
 ) -> El {
     let mut r = row().key(key).gap(5.0).flex_wrap();
     let on_auto = on.clone();
-    r = r.child(auto_swatch("", current == Mixed::Value("auto".into()), p).key(format!("{key}-auto")).on_press(
-        move |s: &mut AppState| on_auto(s, "auto"),
-    ));
+    r = r.child(
+        auto_swatch("", current == Mixed::Value("auto".into()), p)
+            .key(format!("{key}-auto"))
+            .on_press(move |s: &mut AppState| on_auto(s, "auto")),
+    );
     for color in colors {
         let active = current == Mixed::Value((*color).into());
         let on = on.clone();
@@ -128,11 +158,11 @@ fn choice_row<T: Copy + PartialEq + 'static>(
                 .role("button")
                 .label(text_label)
                 .focusable(true)
-                .child(
-                    text(text_label)
-                        .font(type_::LABEL)
-                        .color(if active { p.accent } else { p.ink }),
-                )
+                .child(text(text_label).font(type_::LABEL).color(if active {
+                    p.accent
+                } else {
+                    p.ink
+                }))
                 .on_press(move |s: &mut AppState| on(s, opt)),
         );
     }
@@ -172,18 +202,21 @@ fn icon_choice_row<T: Copy + PartialEq + 'static>(
 }
 
 /// A track the user can click or drag anywhere along; `Phase::Up` is where the caller commits.
-fn slider(key: &'static str, frac: f32, p: &Palette, on: impl Fn(&mut AppState, Phase, f32) + 'static) -> El {
+fn slider(
+    key: &'static str,
+    frac: f32,
+    p: &Palette,
+    on: impl Fn(&mut AppState, Phase, f32) + 'static,
+) -> El {
     let frac = frac.clamp(0.0, 1.0);
     let thumb_x = frac * (TRACK_W - 14.0);
-    el()
-        .key(key)
+    el().key(key)
         .w(TRACK_W)
         .h(18.0)
         .focusable(true)
         .role("slider")
         .child(
-            el()
-                .key(format!("{key}-rail"))
+            el().key(format!("{key}-rail"))
                 .absolute(0.0, 7.0)
                 .w(TRACK_W)
                 .h(4.0)
@@ -191,8 +224,7 @@ fn slider(key: &'static str, frac: f32, p: &Palette, on: impl Fn(&mut AppState, 
                 .fill(p.border),
         )
         .child(
-            el()
-                .key(format!("{key}-fill"))
+            el().key(format!("{key}-fill"))
                 .absolute(0.0, 7.0)
                 .w(thumb_x + 7.0)
                 .h(4.0)
@@ -200,8 +232,7 @@ fn slider(key: &'static str, frac: f32, p: &Palette, on: impl Fn(&mut AppState, 
                 .fill(p.accent),
         )
         .child(
-            el()
-                .key(format!("{key}-thumb"))
+            el().key(format!("{key}-thumb"))
                 .absolute(thumb_x, 2.0)
                 .w(14.0)
                 .h(14.0)
@@ -241,10 +272,14 @@ fn hex_field(key: &'static str, edit: &rune::TextEdit, p: &Palette, valid: bool)
 /// open popover (palette-set menu) via `popover`.
 pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
     let kinds = selected_kinds(s);
-    let stroke_valid =
-        crate::scene::valid_color(&format!("#{}", s.stroke_hex.borrow().text.trim().to_lowercase()));
-    let fill_valid =
-        crate::scene::valid_color(&format!("#{}", s.fill_hex.borrow().text.trim().to_lowercase()));
+    let stroke_valid = crate::scene::valid_color(&format!(
+        "#{}",
+        s.stroke_hex.borrow().text.trim().to_lowercase()
+    ));
+    let fill_valid = crate::scene::valid_color(&format!(
+        "#{}",
+        s.fill_hex.borrow().text.trim().to_lowercase()
+    ));
     let palette_colors = s.active_palette();
 
     let mut body = col().key("style-body").gap(14.0).w_full();
@@ -280,9 +315,11 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
             .key("hex-row")
             .gap(10.0)
             .items_center()
-            .child(hex_field("stroke-hex", &s.stroke_hex.borrow(), p, stroke_valid).on_submit(
-                |s: &mut AppState, _| s.apply_stroke_hex(),
-            ).on_edit(|s: &mut AppState| s.stroke_hex.get_mut()))
+            .child(
+                hex_field("stroke-hex", &s.stroke_hex.borrow(), p, stroke_valid)
+                    .on_submit(|s: &mut AppState, _| s.apply_stroke_hex())
+                    .on_edit(|s: &mut AppState| s.stroke_hex.get_mut()),
+            )
             .child(
                 row()
                     .key("add-palette")
@@ -297,7 +334,9 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                     .help("Add stroke colour to the document palette")
                     .child(text("+").font(type_::LABEL).color(p.ink))
                     .on_press(|s: &mut AppState| {
-                        if let Mixed::Value(c) = s.style_value(|st| st.stroke.clone(), s.defaults.stroke.clone()) {
+                        if let Mixed::Value(c) =
+                            s.style_value(|st| st.stroke.clone(), s.defaults.stroke.clone())
+                        {
                             s.add_document_color(&c);
                         }
                     }),
@@ -305,13 +344,11 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
     );
     if applies(&kinds, AREA_KINDS) || applies(&kinds, TEXT_KINDS) || kinds.is_empty() {
         body = body.child(
-            row()
-                .key("fill-hex-row")
-                .gap(10.0)
-                .items_center()
-                .child(hex_field("fill-hex", &s.fill_hex.borrow(), p, fill_valid).on_submit(
-                    |s: &mut AppState, _| s.apply_fill_hex(),
-                ).on_edit(|s: &mut AppState| s.fill_hex.get_mut())),
+            row().key("fill-hex-row").gap(10.0).items_center().child(
+                hex_field("fill-hex", &s.fill_hex.borrow(), p, fill_valid)
+                    .on_submit(|s: &mut AppState, _| s.apply_fill_hex())
+                    .on_edit(|s: &mut AppState| s.fill_hex.get_mut()),
+            ),
         );
     }
 
@@ -334,7 +371,11 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
             .px(8.0)
             .py(5.0)
             .radius(6.0)
-            .fill(if s.popover == Some(Popover::PaletteSets) { p.wash } else { Color::TRANSPARENT })
+            .fill(if s.popover == Some(Popover::PaletteSets) {
+                p.wash
+            } else {
+                Color::TRANSPARENT
+            })
             .role("button")
             .label("Palette")
             .focusable(true)
@@ -371,9 +412,14 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
     body = body.child(section(
         p,
         "HAND",
-        choice_row("hand-choice", Hand::ALL, Hand::name, s.hand_value(), p, |s: &mut AppState, h: Hand| {
-            s.set_hand(h)
-        }),
+        choice_row(
+            "hand-choice",
+            Hand::ALL,
+            Hand::name,
+            s.hand_value(),
+            p,
+            |s: &mut AppState, h: Hand| s.set_hand(h),
+        ),
     ));
 
     let show_area = applies(&kinds, AREA_KINDS);
@@ -395,7 +441,10 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 |s: &mut AppState, f: FillStyle| s.set_fill_style(f),
             ),
         ));
-        if matches!(fill_style, Mixed::Value(FillStyle::Hatch | FillStyle::Marker)) {
+        if matches!(
+            fill_style,
+            Mixed::Value(FillStyle::Hatch | FillStyle::Marker)
+        ) {
             let angle = match s.style_value(|st| st.fill_angle.map(|a| a.to_bits()), None) {
                 Mixed::Value(Some(bits)) => f32::from_bits(bits),
                 _ => 0.0,
@@ -415,16 +464,26 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         body = body.child(section(
             p,
             "DASH",
-            choice_row("dash-choice", Dash::ALL, Dash::name, s.style_value(|st| st.dash, s.defaults.dash), p, |s, d| {
-                s.set_dash(d)
-            }),
+            choice_row(
+                "dash-choice",
+                Dash::ALL,
+                Dash::name,
+                s.style_value(|st| st.dash, s.defaults.dash),
+                p,
+                |s, d| s.set_dash(d),
+            ),
         ));
         body = body.child(section(
             p,
             "ROUTE",
-            choice_row("route-choice", Route::ALL, Route::name, s.style_value(|st| st.route, s.defaults.route), p, |s, r| {
-                s.set_route(r)
-            }),
+            choice_row(
+                "route-choice",
+                Route::ALL,
+                Route::name,
+                s.style_value(|st| st.route, s.defaults.route),
+                p,
+                |s, r| s.set_route(r),
+            ),
         ));
         let heads: &'static [Option<Arrowhead>] = &[
             None,
@@ -460,6 +519,23 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         ));
     }
 
+    if show_area && applies(&kinds, AREA_KINDS) && !kinds.is_empty() {
+        body = body.child(section(
+            p,
+            "LABEL COLOUR",
+            swatch_row(
+                "label-color-swatches",
+                palette_colors,
+                s.style_value(
+                    |st| st.text_color.clone().unwrap_or_default(),
+                    String::new(),
+                ),
+                p,
+                |s: &mut AppState, c: &str| s.set_text_color(c),
+            ),
+        ));
+    }
+
     if applies(&kinds, RADIUS_KINDS) {
         let radius = match s.style_value(|st| st.corner_radius.to_bits(), 12.0_f32.to_bits()) {
             Mixed::Value(bits) => f32::from_bits(bits),
@@ -488,17 +564,29 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 |s, f| s.set_font(f),
             ),
         ));
-        let size = match s.style_value(|st| st.font_size.map(|v| v.to_bits()), Some(s.defaults.font_size.to_bits())) {
+        let size = match s.style_value(
+            |st| st.font_size.map(|v| v.to_bits()),
+            Some(s.defaults.font_size.to_bits()),
+        ) {
             Mixed::Value(Some(bits)) => f32::from_bits(bits),
             _ => 20.0,
         };
         body = body.child(section(
             p,
             "SIZE",
-            slider("font-size-slider", (size - 8.0) / 112.0, p, |s, phase, frac| {
-                let size = 8.0 + frac * 112.0;
-                s.style_slider(phase, move |st| st.font_size = Some(size), move |d| d.font_size = size);
-            }),
+            slider(
+                "font-size-slider",
+                (size - 8.0) / 112.0,
+                p,
+                |s, phase, frac| {
+                    let size = 8.0 + frac * 112.0;
+                    s.style_slider(
+                        phase,
+                        move |st| st.font_size = Some(size),
+                        move |d| d.font_size = size,
+                    );
+                },
+            ),
         ));
         body = body.child(section(
             p,
@@ -529,14 +617,22 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         "WIDTH",
         slider("width-slider", width / 40.0, p, |s, phase, frac| {
             let width = (frac * 40.0).max(0.5);
-            s.style_slider(phase, move |st| st.stroke_width = width, move |d| d.width = width);
+            s.style_slider(
+                phase,
+                move |st| st.stroke_width = width,
+                move |d| d.width = width,
+            );
         }),
     ));
     body = body.child(section(
         p,
         "OPACITY",
         slider("opacity-slider", opacity, p, |s, phase, frac| {
-            s.style_slider(phase, move |st| st.opacity = frac, move |d| d.opacity = frac);
+            s.style_slider(
+                phase,
+                move |st| st.opacity = frac,
+                move |d| d.opacity = frac,
+            );
         }),
     ));
 
@@ -569,7 +665,9 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                     .w_full()
                     .shrink()
                     .min_h(0.0)
-                    .scroll(rune::ScrollSpec { stick_bottom: false })
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
                     .child(body),
             ),
     )
@@ -595,5 +693,9 @@ pub(super) fn palette_set_popover(p: &Palette) -> El {
                 }),
         );
     }
-    panel(p).key("palette-set-popover").child(body).absolute(20.0, 400.0).w(180.0)
+    panel(p)
+        .key("palette-set-popover")
+        .child(body)
+        .absolute(20.0, 400.0)
+        .w(180.0)
 }

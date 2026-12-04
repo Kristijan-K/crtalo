@@ -33,8 +33,8 @@ pub fn font_family(font: crate::scene::Font) -> Family {
     match font {
         Font::Sans | Font::Hand => Family::Sans,
         Font::Mono => Family::Mono,
-        Font::Serif => Family::Named(
-            "Noto Serif, Source Serif 4, Liberation Serif, DejaVu Serif, Georgia",
-        ),
+        Font::Serif => {
+            Family::Named("Noto Serif, Source Serif 4, Liberation Serif, DejaVu Serif, Georgia")
+        }
     }
 }

@@ -1,5 +1,5 @@
 //! Keyboard shortcuts.
-use super::{AppState, Modal, Tool};
+use super::{AppState, Command, Modal, Tool};
 use rune::{Key, KeyEvent, Tx};
 
 pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -19,10 +19,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Text => s.finish_text(true),
             Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::None if s.active_session.is_some() => s.cancel_ai(),
-            Modal::None => {
-                s.selected.clear();
-                s.tool = Tool::Select;
-            }
+            Modal::None => s.run(Command::Deselect, tx),
             _ => {
                 s.modal = Modal::None;
                 s.prompt.focused = false;
@@ -60,7 +57,42 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     match &ev.key {
         Key::Command('z') => {
-            s.undo(ev.mods.shift);
+            s.run(
+                if ev.mods.shift {
+                    Command::Redo
+                } else {
+                    Command::Undo
+                },
+                tx,
+            );
+            true
+        }
+        Key::Command('a') => {
+            s.run(Command::SelectAll, tx);
+            true
+        }
+        Key::Command('c') if ev.mods.alt => {
+            s.run(Command::CopyStyle, tx);
+            true
+        }
+        Key::Command('c') => {
+            s.run(Command::Copy, tx);
+            true
+        }
+        Key::Command('x') => {
+            s.run(Command::Cut, tx);
+            true
+        }
+        Key::Command('d') => {
+            s.run(Command::Duplicate, tx);
+            true
+        }
+        Key::Command('v') if ev.mods.alt => {
+            s.request_paste_style(tx);
+            true
+        }
+        Key::Command('v') if ev.mods.shift => {
+            s.run(Command::PasteInPlace, tx);
             true
         }
         Key::Command('k') => {
@@ -76,7 +108,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Command('0') => {
-            s.zoom_to(1.0);
+            s.run(Command::ZoomTo(1.0), tx);
             true
         }
         Key::Command('n') => {
@@ -101,11 +133,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         // Shift turns the digit into a symbol that depends on the keyboard layout.
         Key::Text(c) if c == "!" || (c == "1" && ev.mods.shift) => {
-            s.fit(false);
+            s.run(Command::Fit { selection: false }, tx);
             true
         }
         Key::Text(c) if matches!(c.as_str(), "@" | "\"") || (c == "2" && ev.mods.shift) => {
-            s.fit(true);
+            s.run(Command::Fit { selection: true }, tx);
             true
         }
         Key::Text(c) if c == "r" => {
@@ -117,19 +149,19 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Text(c) if c == "p" || c == "d" => {
-            s.tool = Tool::Pen;
+            s.run(Command::SelectTool(Tool::Pen), tx);
             true
         }
         Key::Text(c) if c == "a" => {
-            s.tool = Tool::Arrow;
+            s.run(Command::SelectTool(Tool::Arrow), tx);
             true
         }
         Key::Text(c) if c == "v" => {
-            s.tool = Tool::Select;
+            s.run(Command::SelectTool(Tool::Select), tx);
             true
         }
         Key::Text(c) if c == "t" => {
-            s.open_text();
+            s.run(Command::OpenText, tx);
             true
         }
         Key::Text(c) if c == "u" => {

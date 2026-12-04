@@ -13,15 +13,15 @@ pub const SETS: &[PaletteSet] = &[
     PaletteSet {
         name: "Default",
         colors: &[
-            "#282839", "#5541bf", "#e03131", "#f08c00", "#2f9e44", "#1098ad", "#eeebff",
-            "#ffe99a", "#ffe3e3", "#e5f6ed", "#e5f1ff",
+            "#282839", "#5541bf", "#e03131", "#f08c00", "#2f9e44", "#1098ad", "#eeebff", "#ffe99a",
+            "#ffe3e3", "#e5f6ed", "#e5f1ff",
         ],
     },
     PaletteSet {
         name: "Warm marker",
         colors: &[
-            "#7a2e00", "#b4421f", "#d9480f", "#e8590c", "#f08c00", "#f5a524", "#fff3bf",
-            "#ffe8cc", "#ffd8a8", "#fff9db",
+            "#7a2e00", "#b4421f", "#d9480f", "#e8590c", "#f08c00", "#f5a524", "#fff3bf", "#ffe8cc",
+            "#ffd8a8", "#fff9db",
         ],
     },
     PaletteSet {
@@ -39,8 +39,7 @@ pub const SETS: &[PaletteSet] = &[
     PaletteSet {
         name: "Colour-blind safe",
         colors: &[
-            "#000000", "#e69f00", "#56b4e9", "#009e73", "#f0e442", "#0072b2", "#d55e00",
-            "#cc79a7",
+            "#000000", "#e69f00", "#56b4e9", "#009e73", "#f0e442", "#0072b2", "#d55e00", "#cc79a7",
         ],
     },
 ];
@@ -72,6 +71,7 @@ impl AppState {
     }
 
     pub fn active_palette(&self) -> &'static [&'static str] {
-        SETS.get(self.palette_set).map_or(SETS[0].colors, |s| s.colors)
+        SETS.get(self.palette_set)
+            .map_or(SETS[0].colors, |s| s.colors)
     }
 }

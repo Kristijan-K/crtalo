@@ -1,7 +1,7 @@
 //! Editing the selection's style, or the active tool's Defaults when nothing is selected.
 //! One commit per change; a slider's drag coalesces into a single commit on release.
-use super::command::Defaults;
 use super::AppState;
+use super::command::Defaults;
 use crate::scene::{Align, Arrowhead, Brush, Dash, Font, Hand, Route, Style};
 use rune::{Phase, TextEdit};
 

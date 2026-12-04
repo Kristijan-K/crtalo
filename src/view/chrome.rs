@@ -2,7 +2,7 @@
 //! `toolbar.rs`.
 use super::toolbar;
 use super::{Palette, button, panel, small};
-use crate::app::{AppState, Popover};
+use crate::app::{AppState, Command, Popover};
 use rune::tok::type_;
 use rune::{El, row, text};
 
@@ -84,10 +84,8 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 .child(
                     row()
                         .padding(4.0)
-                        .child(button(p, "−", false).key("zoom-out").on_press(
-                            |s: &mut AppState| {
-                                s.zoom_by(1.0 / 1.2);
-                            },
+                        .child(button(p, "−", false).key("zoom-out").on_press_tx(
+                            |s: &mut AppState, tx| s.run(Command::ZoomBy(1.0 / 1.2), tx),
                         ))
                         .child(button(
                             p,
@@ -95,28 +93,31 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                             false,
                         ))
                         .child(
-                            button(p, "+", false)
-                                .key("zoom-in")
-                                .on_press(|s: &mut AppState| {
-                                    s.zoom_by(1.2);
-                                }),
+                            button(p, "+", false).key("zoom-in").on_press_tx(
+                                |s: &mut AppState, tx| s.run(Command::ZoomBy(1.2), tx),
+                            ),
                         )
-                        .child(
-                            button(p, "Fit", false)
-                                .key("fit")
-                                .on_press(|s: &mut AppState| s.fit(!s.selected.is_empty())),
-                        )
+                        .child(button(p, "Fit", false).key("fit").on_press_tx(
+                            |s: &mut AppState, tx| {
+                                s.run(
+                                    Command::Fit {
+                                        selection: !s.selected.is_empty(),
+                                    },
+                                    tx,
+                                )
+                            },
+                        ))
                         .child(
                             button(p, "↶", false)
                                 .key("undo")
                                 .label("Undo")
-                                .on_press(|s: &mut AppState| s.undo(false)),
+                                .on_press_tx(|s: &mut AppState, tx| s.run(Command::Undo, tx)),
                         )
                         .child(
                             button(p, "↷", false)
                                 .key("redo")
                                 .label("Redo")
-                                .on_press(|s: &mut AppState| s.undo(true)),
+                                .on_press_tx(|s: &mut AppState, tx| s.run(Command::Redo, tx)),
                         )
                         .child(
                             button(p, "Layers", s.layers_panel)

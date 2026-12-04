@@ -15,6 +15,9 @@ pub enum Order {
     Backward,
 }
 
+// This resize/rotate handle geometry awaits being drawn and hit-tested by view/canvas.rs and
+// app/gesture.rs (outside this agent's area); it is not dead, only not wired in yet.
+#[allow(dead_code)]
 /// One of the eight resize handles, or the rotation handle above them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handle {
@@ -29,6 +32,7 @@ pub enum Handle {
     Rotate,
 }
 
+#[allow(dead_code)]
 pub const HANDLES: [Handle; 9] = [
     Handle::Nw,
     Handle::N,
@@ -41,6 +45,7 @@ pub const HANDLES: [Handle; 9] = [
     Handle::Rotate,
 ];
 
+#[allow(dead_code)]
 impl Handle {
     /// Whether dragging this handle changes width, and whether it changes height.
     pub fn axes(self) -> (bool, bool) {
@@ -67,6 +72,7 @@ impl Handle {
     }
 }
 
+#[allow(dead_code)]
 /// Where a selection's handles are: an axis-aligned box, rotated around its centre.
 #[derive(Clone, Copy, Debug)]
 pub struct HandleSet {
@@ -74,6 +80,7 @@ pub struct HandleSet {
     pub rotation: f32,
 }
 
+#[allow(dead_code)]
 impl HandleSet {
     pub fn centre(&self) -> [f32; 2] {
         let [l, t, r, b] = self.bounds;
@@ -101,6 +108,7 @@ impl HandleSet {
 /// rotated with it, when exactly one ordinary shape is selected; otherwise the axis-aligned
 /// box around every selected element, which never rotates. None for an empty, locked,
 /// connector-only or path-only selection (those get no box handles).
+#[allow(dead_code)]
 pub fn handles_for(document: &Document, selected: &[String]) -> Option<HandleSet> {
     let elements: Vec<&Element> = document
         .elements
@@ -154,6 +162,7 @@ pub fn with_descendants(document: &Document, ids: &[String]) -> Vec<String> {
     }
 }
 
+#[allow(dead_code)] // Awaits gesture.rs selecting a whole group when any member is clicked.
 /// Every element sharing group.
 pub fn group_members(document: &Document, group: &str) -> Vec<String> {
     document
@@ -181,12 +190,11 @@ pub fn resize_element(e: &mut Element, new_w: f32, new_h: f32) {
         } else {
             1.0
         };
-        if let Some(stroke) = e
-            .d
-            .as_deref()
-            .map(geometry::svg_path)
-            .filter(|strokes| strokes.len() == 1)
-            .and_then(|mut strokes| strokes.pop())
+        if let Some(stroke) =
+            e.d.as_deref()
+                .map(geometry::svg_path)
+                .filter(|strokes| strokes.len() == 1)
+                .and_then(|mut strokes| strokes.pop())
         {
             e.d = None;
             e.points = stroke.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
@@ -397,7 +405,13 @@ impl AppState {
         if bounds.len() < 3 {
             return;
         }
-        let axis = |b: &[f32; 4]| if horizontal { (b[0] + b[2]) / 2.0 } else { (b[1] + b[3]) / 2.0 };
+        let axis = |b: &[f32; 4]| {
+            if horizontal {
+                (b[0] + b[2]) / 2.0
+            } else {
+                (b[1] + b[3]) / 2.0
+            }
+        };
         bounds.sort_by(|a, b| axis(&a.1).total_cmp(&axis(&b.1)));
         let first = axis(&bounds[0].1);
         let last = axis(&bounds[bounds.len() - 1].1);
