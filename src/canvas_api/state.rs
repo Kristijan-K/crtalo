@@ -325,13 +325,20 @@ pub(super) fn legacy_apply_patch(
     for (i, item) in items.iter().enumerate() {
         let id = item.get("id").and_then(Value::as_str).unwrap_or("");
         let existing = draft.document.elements.iter().find(|e| e.id == id);
-        upsert_elements.extend(legacy::element(
+        let element = legacy::element(
             item,
             &at("upsert_elements", i),
             existing,
             true,
             &mut problems,
-        ));
+        );
+        // An element the assistant adds records that, as the other tools' elements do.
+        upsert_elements.extend(element.map(|mut e| {
+            if existing.is_none() {
+                e.author.get_or_insert(crate::scene::Author::Ai);
+            }
+            e
+        }));
     }
     problems.check()?;
     let (Some(base_revision), Some(operation_id)) = (base_revision, operation_id) else {
@@ -430,6 +437,11 @@ mod tests {
         let patch = json!({"base_revision":0,"operation_id":"once","summary":"Add a box","delete_ids":[],"upsert_elements":[{"id":"box","kind":"rect","x":10,"y":10,"w":40,"h":40}]});
         run(&mut d, "canvas_apply_patch", patch.clone());
         assert!(d.element("stroke").is_some() && d.element("box").is_some());
+        assert_eq!(
+            d.element("box").unwrap().author,
+            Some(crate::scene::Author::Ai),
+            "an element the assistant adds says so"
+        );
         run(
             &mut d,
             "revise",

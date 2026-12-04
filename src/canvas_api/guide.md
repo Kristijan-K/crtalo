@@ -49,7 +49,7 @@ Choose the look with `fill_style`:
 
 Fills lie under the ink, so outlines drawn earlier stay visible. Colour and shade stages are painted under the ink too.
 
-To fill a shape made of several strokes, pass its group name (`"region":"head"`) or all its stroke ids. The strokes must meet end to start: a gap over 40 units means nothing is filled, and the warning names the two strokes and how far apart their ends are. Fix that by extending one stroke, or pass one closed path or an SVG path that traces the region.
+To fill a shape made of several strokes, pass its group name (`"region":"head"`) or all its stroke ids. The strokes must meet end to start: a gap over 40 units means nothing is filled, and the warning names the strokes and the gap. Fix that by extending one stroke, or pass one closed path or an SVG path that traces the region. A path takes the group whose strokes it lies inside or matches; with none, it gets a new group, named in the result.
 
 ## Words
 

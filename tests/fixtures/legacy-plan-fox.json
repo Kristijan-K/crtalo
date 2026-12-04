@@ -1,0 +1,657 @@
+{
+  "version": 2,
+  "meta": {
+    "title": "Sleeping Fox",
+    "grid_size": 16.0
+  },
+  "viewport": {
+    "pan_x": 0.0,
+    "pan_y": 0.0,
+    "zoom": 1.0
+  },
+  "elements": [
+    {
+      "id": "s_body",
+      "kind": "ellipse",
+      "x": 320.0,
+      "y": 260.0,
+      "w": 540.0,
+      "h": 340.0,
+      "label": "",
+      "style": {
+        "stroke": "#a0aec0",
+        "fill": "#eeebff",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 1.0
+      }
+    },
+    {
+      "id": "s_head",
+      "kind": "ellipse",
+      "x": 680.0,
+      "y": 340.0,
+      "w": 250.0,
+      "h": 200.0,
+      "style": {
+        "stroke": "#a0aec0",
+        "fill": "#eeebff",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 1.0
+      }
+    },
+    {
+      "id": "s_tail",
+      "kind": "ellipse",
+      "x": 270.0,
+      "y": 380.0,
+      "w": 380.0,
+      "h": 240.0,
+      "style": {
+        "stroke": "#a0aec0",
+        "fill": "#eeebff",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 1.0
+      }
+    },
+    {
+      "id": "s_ear1",
+      "kind": "freehand",
+      "x": 720.0,
+      "y": 280.0,
+      "w": 100.0,
+      "h": 90.0,
+      "style": {
+        "stroke": "#a0aec0",
+        "fill": "#eeebff",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 1.0
+      },
+      "points": [
+        [
+          5.0,
+          85.0
+        ],
+        [
+          30.0,
+          10.0
+        ],
+        [
+          90.0,
+          60.0
+        ]
+      ]
+    },
+    {
+      "id": "s_ear2",
+      "kind": "freehand",
+      "x": 810.0,
+      "y": 285.0,
+      "w": 100.0,
+      "h": 90.0,
+      "style": {
+        "stroke": "#a0aec0",
+        "fill": "#eeebff",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 1.0
+      },
+      "points": [
+        [
+          10.0,
+          60.0
+        ],
+        [
+          70.0,
+          10.0
+        ],
+        [
+          95.0,
+          85.0
+        ]
+      ]
+    },
+    {
+      "id": "s_backline",
+      "kind": "freehand",
+      "x": 320.0,
+      "y": 260.0,
+      "w": 540.0,
+      "h": 100.0,
+      "style": {
+        "stroke": "#a0aec0",
+        "fill": "#eeebff",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 1.0
+      },
+      "points": [
+        [
+          0.0,
+          80.0
+        ],
+        [
+          135.0,
+          20.0
+        ],
+        [
+          270.0,
+          5.0
+        ],
+        [
+          405.0,
+          20.0
+        ],
+        [
+          540.0,
+          70.0
+        ]
+      ]
+    },
+    {
+      "id": "b_body",
+      "kind": "freehand",
+      "x": 320.0,
+      "y": 260.0,
+      "w": 540.0,
+      "h": 340.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#eeebff",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 1.2
+      },
+      "points": [
+        [
+          80.0,
+          250.0
+        ],
+        [
+          40.0,
+          180.0
+        ],
+        [
+          100.0,
+          80.0
+        ],
+        [
+          250.0,
+          20.0
+        ],
+        [
+          400.0,
+          20.0
+        ],
+        [
+          500.0,
+          80.0
+        ],
+        [
+          535.0,
+          180.0
+        ],
+        [
+          515.0,
+          280.0
+        ],
+        [
+          420.0,
+          330.0
+        ],
+        [
+          300.0,
+          335.0
+        ],
+        [
+          180.0,
+          320.0
+        ]
+      ]
+    },
+    {
+      "id": "b_tail",
+      "kind": "freehand",
+      "x": 270.0,
+      "y": 380.0,
+      "w": 420.0,
+      "h": 240.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#eeebff",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 1.2
+      },
+      "points": [
+        [
+          10.0,
+          120.0
+        ],
+        [
+          60.0,
+          80.0
+        ],
+        [
+          90.0,
+          100.0
+        ],
+        [
+          130.0,
+          60.0
+        ],
+        [
+          170.0,
+          90.0
+        ],
+        [
+          210.0,
+          50.0
+        ],
+        [
+          260.0,
+          80.0
+        ],
+        [
+          300.0,
+          60.0
+        ],
+        [
+          350.0,
+          90.0
+        ],
+        [
+          380.0,
+          130.0
+        ],
+        [
+          360.0,
+          180.0
+        ],
+        [
+          280.0,
+          210.0
+        ],
+        [
+          180.0,
+          220.0
+        ],
+        [
+          80.0,
+          200.0
+        ],
+        [
+          20.0,
+          170.0
+        ],
+        [
+          10.0,
+          120.0
+        ]
+      ]
+    },
+    {
+      "id": "b_head",
+      "kind": "freehand",
+      "x": 680.0,
+      "y": 340.0,
+      "w": 250.0,
+      "h": 200.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#eeebff",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 1.2
+      },
+      "points": [
+        [
+          20.0,
+          100.0
+        ],
+        [
+          40.0,
+          50.0
+        ],
+        [
+          110.0,
+          20.0
+        ],
+        [
+          190.0,
+          30.0
+        ],
+        [
+          230.0,
+          90.0
+        ],
+        [
+          210.0,
+          150.0
+        ],
+        [
+          140.0,
+          185.0
+        ],
+        [
+          60.0,
+          170.0
+        ],
+        [
+          20.0,
+          100.0
+        ]
+      ]
+    },
+    {
+      "id": "b_earL",
+      "kind": "freehand",
+      "x": 710.0,
+      "y": 270.0,
+      "w": 110.0,
+      "h": 100.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#eeebff",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 1.2
+      },
+      "points": [
+        [
+          5.0,
+          95.0
+        ],
+        [
+          25.0,
+          10.0
+        ],
+        [
+          105.0,
+          75.0
+        ],
+        [
+          50.0,
+          70.0
+        ],
+        [
+          5.0,
+          95.0
+        ]
+      ]
+    },
+    {
+      "id": "b_earR",
+      "kind": "freehand",
+      "x": 805.0,
+      "y": 275.0,
+      "w": 110.0,
+      "h": 100.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#eeebff",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 1.2
+      },
+      "points": [
+        [
+          10.0,
+          75.0
+        ],
+        [
+          80.0,
+          10.0
+        ],
+        [
+          105.0,
+          95.0
+        ],
+        [
+          55.0,
+          70.0
+        ],
+        [
+          10.0,
+          75.0
+        ]
+      ]
+    },
+    {
+      "id": "b_eye",
+      "kind": "freehand",
+      "x": 760.0,
+      "y": 430.0,
+      "w": 80.0,
+      "h": 30.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#eeebff",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 1.0
+      },
+      "points": [
+        [
+          5.0,
+          10.0
+        ],
+        [
+          25.0,
+          22.0
+        ],
+        [
+          50.0,
+          22.0
+        ],
+        [
+          75.0,
+          8.0
+        ]
+      ]
+    },
+    {
+      "id": "b_paw",
+      "kind": "freehand",
+      "x": 700.0,
+      "y": 520.0,
+      "w": 180.0,
+      "h": 70.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#eeebff",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 1.2
+      },
+      "points": [
+        [
+          10.0,
+          20.0
+        ],
+        [
+          50.0,
+          10.0
+        ],
+        [
+          110.0,
+          12.0
+        ],
+        [
+          170.0,
+          25.0
+        ],
+        [
+          150.0,
+          55.0
+        ],
+        [
+          80.0,
+          60.0
+        ],
+        [
+          20.0,
+          50.0
+        ],
+        [
+          10.0,
+          20.0
+        ]
+      ]
+    },
+    {
+      "id": "f_body",
+      "kind": "ellipse",
+      "x": 330.0,
+      "y": 270.0,
+      "w": 520.0,
+      "h": 320.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#e67e22",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      }
+    },
+    {
+      "id": "f_tail",
+      "kind": "ellipse",
+      "x": 280.0,
+      "y": 390.0,
+      "w": 400.0,
+      "h": 220.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#dd6a1f",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      }
+    },
+    {
+      "id": "f_tailtip",
+      "kind": "ellipse",
+      "x": 280.0,
+      "y": 430.0,
+      "w": 150.0,
+      "h": 140.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#ffffff",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      }
+    },
+    {
+      "id": "f_head",
+      "kind": "ellipse",
+      "x": 690.0,
+      "y": 350.0,
+      "w": 230.0,
+      "h": 180.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#e67e22",
+        "stroke_width": 4.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      }
+    },
+    {
+      "id": "f_muzzle",
+      "kind": "ellipse",
+      "x": 810.0,
+      "y": 460.0,
+      "w": 130.0,
+      "h": 90.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#fdf1dc",
+        "stroke_width": 3.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      }
+    },
+    {
+      "id": "f_earL_in",
+      "kind": "ellipse",
+      "x": 730.0,
+      "y": 295.0,
+      "w": 50.0,
+      "h": 50.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#5b2c0b",
+        "stroke_width": 3.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      }
+    },
+    {
+      "id": "f_earR_in",
+      "kind": "ellipse",
+      "x": 830.0,
+      "y": 300.0,
+      "w": 50.0,
+      "h": 50.0,
+      "style": {
+        "stroke": "#2b1a0e",
+        "fill": "#5b2c0b",
+        "stroke_width": 3.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      }
+    },
+    {
+      "id": "f_nose",
+      "kind": "ellipse",
+      "x": 875.0,
+      "y": 475.0,
+      "w": 30.0,
+      "h": 22.0,
+      "style": {
+        "stroke": "#1a1a1a",
+        "fill": "#1a1a1a",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      }
+    },
+    {
+      "id": "f_cheek",
+      "kind": "ellipse",
+      "x": 760.0,
+      "y": 470.0,
+      "w": 40.0,
+      "h": 25.0,
+      "style": {
+        "stroke": "#fab1a0",
+        "fill": "#fab1a0",
+        "stroke_width": 1.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      }
+    },
+    {
+      "id": "zzz",
+      "kind": "text",
+      "x": 950.0,
+      "y": 250.0,
+      "w": 120.0,
+      "h": 80.0,
+      "label": "Z z z",
+      "style": {
+        "stroke": "#5541bf",
+        "fill": "#eeebff",
+        "stroke_width": 2.0,
+        "corner_radius": 12.0,
+        "roughness": 0.0
+      }
+    }
+  ]
+}

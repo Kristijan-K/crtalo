@@ -117,7 +117,7 @@ pub fn load(dir: &Path, slug: &str) -> Result<Stamp, String> {
         return Err("That stamp file is not a plain file of a sensible size".into());
     }
     let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
-    let document: Document = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let document = crate::persistence::read_document(&bytes).map_err(|e| e.to_string())?;
     document.validate()?;
     Ok(Stamp {
         slug: slug.to_owned(),

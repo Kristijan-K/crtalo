@@ -74,10 +74,18 @@ pub fn load(path: &Path) -> Result<(Document, Option<Vec<u8>>), String> {
     let Some(bytes) = read_bytes(path)? else {
         return Ok((Document::default(), None));
     };
-    let document: Document = serde_json::from_slice(&bytes)
-        .map_err(|e| format!("Cannot parse {}: {e}", path.display()))?;
+    let document =
+        read_document(&bytes).map_err(|e| format!("Cannot parse {}: {e}", path.display()))?;
     document.validate()?;
     Ok((document, Some(bytes)))
+}
+
+/// A document as it loads from disk: old plans' retired default fill is dropped (see
+/// [`crate::scene::retire_default_fills`]).
+pub fn read_document(bytes: &[u8]) -> Result<Document, serde_json::Error> {
+    let mut document: Document = serde_json::from_slice(bytes)?;
+    crate::scene::retire_default_fills(&mut document);
+    Ok(document)
 }
 
 fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
@@ -354,7 +362,7 @@ fn worker(
             }
             match current {
                 Some(bytes) => {
-                    let parsed = serde_json::from_slice::<Document>(&bytes)
+                    let parsed = read_document(&bytes)
                         .map_err(|e| e.to_string())
                         .and_then(|doc| doc.validate().map(|_| doc));
                     match parsed {
@@ -443,6 +451,49 @@ mod tests {
             1,
             "temporary files were cleaned up"
         );
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The sleeping fox an old headless plan saved, with lavender on every element it did not colour.
+    #[test]
+    fn an_old_plan_loses_its_lavender_on_load_and_the_next_save_keeps_that() {
+        let dir = std::env::temp_dir().join(format!("opendraw-legacy-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("fox.rune-canvas.json");
+        let old = include_bytes!("../tests/fixtures/legacy-plan-fox.json");
+        fs::write(&path, old).unwrap();
+        assert!(String::from_utf8_lossy(old).contains("#eeebff"));
+        let (document, _) = load(&path).unwrap();
+        assert!(document.elements.iter().all(|e| e.style.fill != "#eeebff"));
+        assert!(
+            document.elements.iter().any(|e| e.style.fill == "#e67e22"),
+            "the colours were chosen"
+        );
+        // The next save writes the drawing as it now renders, and loading that again changes nothing.
+        write_private(&path, &document).unwrap();
+        let saved = fs::read_to_string(&path).unwrap();
+        assert!(!saved.contains("#eeebff") && saved.contains("\"fill\": \"transparent\""));
+        assert_eq!(load(&path).unwrap().0, document);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_editor_shape_keeps_the_lavender_it_was_drawn_with() {
+        let dir = std::env::temp_dir().join(format!("opendraw-editor-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shapes.rune-canvas.json");
+        let mut document = Document::default();
+        // The shape tool's drag gives no author; the insert key gives one.
+        document
+            .elements
+            .push(crate::scene::Element::new("ellipse", 100.0, 100.0));
+        let mut inserted = crate::scene::Element::new("rect", 300.0, 100.0);
+        inserted.author = Some(crate::scene::Author::User);
+        document.elements.push(inserted);
+        write_private(&path, &document).unwrap();
+        let (loaded, _) = load(&path).unwrap();
+        assert_eq!(loaded, document);
+        assert!(loaded.elements.iter().all(|e| e.style.fill == "#eeebff"));
         fs::remove_dir_all(dir).unwrap();
     }
 

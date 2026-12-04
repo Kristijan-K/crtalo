@@ -333,6 +333,92 @@ pub fn polygon_area(points: &[Point]) -> f32 {
     (sum / 2.0).abs() as f32
 }
 
+/// Scanlines across a region's height at which its overlap with a shape is measured.
+const OVERLAP_ROWS: usize = 128;
+
+/// How much of `region` a shape covers: the share of the region inside the shape, and the
+/// intersection over union of the two. Both are measured on horizontal scanlines, so a thin region
+/// counts as well as a broad one. The region's loops fill even-odd, as an SVG path with holes does.
+/// Each loop of the shape is closed and the loops are unioned, as an open stroke's fill is. None
+/// when the region has no area.
+pub fn overlap(region: &[Vec<Point>], shape: &[Vec<Point>]) -> Option<(f32, f32)> {
+    let [_, top, _, height] = bounds(&region.concat())?;
+    if height <= 0.0 {
+        return None;
+    }
+    let step = height / OVERLAP_ROWS as f32;
+    let (mut area, mut both) = (0.0_f64, 0.0_f64);
+    for row in 0..OVERLAP_ROWS {
+        let at = top + (row as f32 + 0.5) * step;
+        let inside = spans(region, at);
+        if inside.is_empty() {
+            continue;
+        }
+        area += f64::from(span_length(&inside));
+        both += f64::from(common_length(&inside, &union_spans(shape, at)));
+    }
+    let (area, both) = (area * f64::from(step), both * f64::from(step));
+    if area <= 0.0 {
+        return None;
+    }
+    let shape_area: f64 = shape.iter().map(|l| f64::from(polygon_area(l))).sum();
+    let coverage = (both / area).min(1.0);
+    let union = (area + shape_area - both).max(area);
+    Some((coverage as f32, (both / union) as f32))
+}
+
+/// The x-ranges of a scanline inside the loops together, filled even-odd.
+fn spans(loops: &[Vec<Point>], y: f32) -> Vec<(f32, f32)> {
+    let mut xs: Vec<f32> = Vec::new();
+    for points in loops.iter().filter(|p| p.len() > 1) {
+        for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
+            if (a[1] > y) != (b[1] > y) {
+                xs.push(a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]));
+            }
+        }
+    }
+    xs.sort_by(f32::total_cmp);
+    xs.as_chunks::<2>().0.iter().map(|&[a, b]| (a, b)).collect()
+}
+
+/// The x-ranges of a scanline inside any one loop: each loop is filled on its own, then merged.
+fn union_spans(loops: &[Vec<Point>], y: f32) -> Vec<(f32, f32)> {
+    let mut all: Vec<(f32, f32)> = loops
+        .iter()
+        .flat_map(|l| spans(std::slice::from_ref(l), y))
+        .collect();
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut merged: Vec<(f32, f32)> = Vec::new();
+    for (start, end) in all {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    merged
+}
+
+fn span_length(spans: &[(f32, f32)]) -> f32 {
+    spans.iter().map(|(a, b)| b - a).sum()
+}
+
+/// The length that two sorted, non-overlapping sets of spans have in common.
+fn common_length(a: &[(f32, f32)], b: &[(f32, f32)]) -> f32 {
+    let (mut i, mut j, mut total) = (0, 0, 0.0);
+    while i < a.len() && j < b.len() {
+        let (lo, hi) = (a[i].0.max(b[j].0), a[i].1.min(b[j].1));
+        if hi > lo {
+            total += hi - lo;
+        }
+        if a[i].1 < b[j].1 {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    total
+}
+
 /// Strokes joined end to end into one outline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Joined {
@@ -578,5 +664,46 @@ mod tests {
         ];
         assert_eq!(crossings(&a, &b, &mut 100), 1);
         assert_eq!(crossings(&a, &b, &mut 0), 0);
+    }
+
+    fn square(x: f32, y: f32, side: f32) -> Vec<Vec<Point>> {
+        vec![vec![
+            [x, y],
+            [x + side, y],
+            [x + side, y + side],
+            [x, y + side],
+        ]]
+    }
+
+    #[test]
+    fn overlap_measures_coverage_and_intersection_over_union() {
+        let outer = square(0.0, 0.0, 100.0);
+        let (same, matched) = overlap(&outer, &outer).unwrap();
+        assert!(same > 0.99 && matched > 0.99, "{same} {matched}");
+        // A small square inside the big one is all covered, but is a small share of the union.
+        let (inside, share) = overlap(&square(40.0, 40.0, 20.0), &outer).unwrap();
+        assert!(
+            inside > 0.99 && (share - 0.04).abs() < 0.01,
+            "{inside} {share}"
+        );
+        // Half of this region lies inside.
+        let (half, _) = overlap(&square(90.0, 0.0, 20.0), &outer).unwrap();
+        assert!((half - 0.5).abs() < 0.02, "{half}");
+        // A thin region is measured as well as a broad one.
+        let (thin, _) = overlap(
+            &[vec![[10.0, 50.0], [90.0, 50.0], [90.0, 52.0], [10.0, 52.0]]],
+            &outer,
+        )
+        .unwrap();
+        assert!(thin > 0.99, "{thin}");
+        assert_eq!(overlap(&square(200.0, 200.0, 10.0), &outer).unwrap().0, 0.0);
+        assert!(overlap(&[vec![[0.0, 0.0], [10.0, 0.0]]], &outer).is_none());
+    }
+
+    #[test]
+    fn an_open_outline_fills_as_if_closed() {
+        let open = vec![vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]]];
+        let (inside, _) = overlap(&square(40.0, 40.0, 20.0), &open).unwrap();
+        assert!(inside > 0.99, "{inside}");
     }
 }

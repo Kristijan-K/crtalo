@@ -302,6 +302,8 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 if let Some(label) = &label {
                     e.label = (!label.is_empty()).then(|| label.clone());
                 }
+                // A style the assistant gives is its own choice; the editor records the person's the same way.
+                e.author.get_or_insert(crate::scene::Author::Ai);
                 touched.push(id);
             }
         }
@@ -454,6 +456,26 @@ mod tests {
         );
         let b1 = d.element("b1").unwrap();
         assert_eq!([b1.x + b1.w / 2.0, b1.y + b1.h / 2.0], [600.0, 400.0]);
+    }
+
+    #[test]
+    fn a_restyled_element_records_the_assistant_as_its_author() {
+        // An element from an old plan has no author; a colour given to it now is the assistant's.
+        let mut doc = crate::scene::Document::default();
+        let mut old = crate::scene::Element::new("ellipse", 100.0, 100.0);
+        old.id = "s_body".into();
+        old.author = None;
+        doc.elements.push(old);
+        let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[{"ids":["s_body"],"color":"#eeebff"}]}),
+        );
+        assert_eq!(
+            d.element("s_body").unwrap().author,
+            Some(crate::scene::Author::Ai)
+        );
     }
 
     #[test]

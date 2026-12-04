@@ -64,6 +64,9 @@ where
     }
     let mut elements: Vec<Element> =
         serde_json::from_value(Value::Array(values)).map_err(D::Error::custom)?;
+    for e in &mut elements {
+        e.author.get_or_insert(crate::scene::Author::Ai);
+    }
     // Only what a diagram draws makes the whole plan clean: a UI component, an arrow, a frame or
     // sticky note, a line bound to shapes, or a labelled box. Everything else is a hand drawing,
     // so an unlabelled outline, a sparse freehand contour or a bare pencil line is sketched.
@@ -779,6 +782,23 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_plan_that_asks_for_the_old_lavender_keeps_it_after_a_save() {
+        let plan: super::Plan = serde_json::from_value(serde_json::json!({"elements":[
+            {"id":"s_body","kind":"ellipse","x":0,"y":0,"w":100,"h":60,"style":{"stroke":"#a0aec0","fill":"#eeebff"}}
+        ]})).unwrap();
+        let doc = super::document(&plan).unwrap();
+        assert_eq!(doc.elements[0].author, Some(crate::scene::Author::Ai));
+        let dir =
+            std::env::temp_dir().join(format!("opendraw-plan-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("plan.rune-canvas.json");
+        crate::persistence::write_private(&path, &doc).unwrap();
+        let (loaded, _) = crate::persistence::load(&path).unwrap();
+        assert_eq!(loaded.elements[0].style.fill, "#eeebff");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn legacy_hand_plans_do_not_invent_fills_and_use_ink() {
         let plan: super::Plan = serde_json::from_value(serde_json::json!({"elements":[
