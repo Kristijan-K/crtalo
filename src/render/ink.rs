@@ -1,13 +1,15 @@
 //! Hand-drawn ink for freehand strokes, their fills, and sketchy basic shapes.
 //!
-//! One `ink::InkStroke` per document stroke becomes one filled polygon (its painted area, drawn
-//! with the nonzero rule), so a stroke is one `Shape::fill` call however many samples it has.
+//! One `ink::InkStroke` per document stroke becomes one filled polygon (its painted area). Rune's
+//! own fill expects a simple polygon, so a there-and-back ink outline (closed strokes trace their
+//! ring in one direction then back along the other side) is decomposed the same way any other
+//! self-intersecting region is, in `super::fill`, before it is drawn: still one `Shape` per stroke.
 use super::shapes::layer;
 use super::{Local, Theme};
 use crate::geometry::{self, Point};
 use crate::ink::{self, BrushLook, HandProfile, StrokeInput};
 use crate::scene::{Brush, Element, FillStyle, Hand};
-use rune::{Color, El, Shape};
+use rune::{Color, El, LineCap, Shape};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 /// Whether a freehand element says enough about how it was drawn to go through the ink engine.
@@ -39,6 +41,23 @@ fn place(local: &Local, e: &Element, p: Point) -> Point {
 
 fn placed(local: &Local, e: &Element, points: &[[f32; 2]]) -> Vec<Point> {
     points.iter().map(|&p| place(local, e, p)).collect()
+}
+
+/// Fills a painted-ink polygon into `shape`, splitting it into the simple polygons Rune can draw
+/// first (an open stroke already is one; a closed stroke's ring is not).
+fn paint(shape: Shape, polygon: &[Point], color: Color) -> Shape {
+    if polygon.len() < 3 {
+        return shape;
+    }
+    let found = super::fill::fill(std::slice::from_ref(&polygon.to_vec()));
+    let mut shape = found
+        .polygons
+        .into_iter()
+        .fold(shape, |shape, p| shape.fill(p, color));
+    for [a, b] in found.seams {
+        shape = shape.line(a, b, 1.6, LineCap::Butt, color);
+    }
+    shape
 }
 
 /// A stable pseudo-random value in 0..1 from a seed and an index. Cheap, and the same every time.
@@ -98,7 +117,7 @@ fn textured(
         })
         .collect();
     layer(local, color.alpha(color.a * look.grain * 0.4), |color| {
-        Shape::new().fill(jittered, color)
+        paint(Shape::new(), &jittered, color)
     })
 }
 
@@ -118,6 +137,7 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Option
         return None;
     }
     if style == FillStyle::Solid {
+        // Already simple polygons under the nonzero rule: nothing more to split.
         let polygons = ink::fill::solid_loops(&loops);
         return layer(local, color, |color| {
             polygons.into_iter().fold(Shape::new(), |shape, polygon| {
@@ -159,13 +179,8 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Option
                     seed: &format!("{}-fill-{i}", e.id),
                     natural: false,
                 };
-                let stroke = ink::ink(&input);
-                let polygon = stroke.outline_polygon();
-                if polygon.len() < 3 {
-                    shape
-                } else {
-                    shape.fill(placed(local, e, &polygon), color)
-                }
+                let polygon = ink::ink(&input).outline_polygon();
+                paint(shape, &placed(local, e, &polygon), color)
             })
     })
 }
@@ -193,11 +208,10 @@ pub(super) fn freehand(
             if polygon.len() >= 3 {
                 let look = ink::look(brush);
                 let on_screen = placed(local, e, &polygon);
-                let for_texture = on_screen.clone();
                 out.extend(layer(local, color.alpha(color.a * look.opacity), |color| {
-                    Shape::new().fill(on_screen, color)
+                    paint(Shape::new(), &on_screen, color)
                 }));
-                out.extend(textured(local, e, &for_texture, &look, color));
+                out.extend(textured(local, e, &on_screen, &look, color));
             }
         }
     }
@@ -252,13 +266,8 @@ pub(super) fn hand_shape(
                     seed: &format!("{}-side-{i}", e.id),
                     natural: false,
                 };
-                let stroke = ink::ink(&input);
-                let polygon = stroke.outline_polygon();
-                if polygon.len() < 3 {
-                    shape
-                } else {
-                    shape.fill(placed(local, e, &polygon), color)
-                }
+                let polygon = ink::ink(&input).outline_polygon();
+                paint(shape, &placed(local, e, &polygon), color)
             })
     }));
     out

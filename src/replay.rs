@@ -1,11 +1,21 @@
-//! Deterministic, ordered vector replay. The final frame is the original document.
-use crate::geometry::{self, Index};
-use crate::scene::{Document, Element};
+//! Replays a document as a hand would make it: real timing, pen-up travel between strokes, and
+//! a cursor that lifts. Built on `ink::timeline`; the last frame is always the original document.
+use crate::geometry::{self, Index, Point};
+use crate::ink::{self, Current, HandProfile, Pose, StrokeInput, Timed, timeline};
+use crate::scene::{Brush, Document, Element, Hand, Stage};
 
-fn path(index: &Index, e: &Element) -> Vec<[f32; 2]> {
-    if geometry::is_path(e) {
-        return geometry::paths(index, e).concat();
-    }
+/// One planned stroke: where it came from, and how to draw it unfinished.
+struct Part {
+    source: usize,
+    stroke: ink::InkStroke,
+    brush: Brush,
+    colour: String,
+    width: f32,
+}
+
+/// The strokes a hand would make for an element that is not itself drawn with ink: its outline,
+/// traced once. Shares the shapes `geometry::painted_bounds` already knows about everything by.
+fn outline_points(e: &Element) -> Vec<Point> {
     let p = |x: f32, y: f32| geometry::rotate([e.x + x, e.y + y], geometry::centre(e), e.rotation);
     match e.kind.as_str() {
         "ellipse" => (0..=48)
@@ -32,105 +42,273 @@ fn path(index: &Index, e: &Element) -> Vec<[f32; 2]> {
     }
 }
 
-fn length(p: &[[f32; 2]]) -> f32 {
-    p.windows(2)
-        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
-        .sum()
+/// A small, quick stroke: an arrowhead, or anything not meant to take real drawing time.
+fn quick(points: &[Point], seed: &str) -> ink::InkStroke {
+    ink::ink(&StrokeInput {
+        points,
+        d: None,
+        closed: false,
+        brush: Brush::Ink,
+        hand: &ink::profile(Hand::Clean),
+        size: 1.5,
+        pressure: &[],
+        time_ms: &[],
+        seed,
+        natural: false,
+    })
 }
 
-fn partial(p: &[[f32; 2]], progress: f32) -> Vec<[f32; 2]> {
-    if p.len() < 2 {
-        return p.to_vec();
-    }
-    let mut remaining = length(p) * progress.clamp(0.0, 1.0);
-    let mut out = vec![p[0]];
-    for pair in p.windows(2) {
-        let d = (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]);
-        if d <= remaining {
-            out.push(pair[1]);
-            remaining -= d;
-        } else {
-            let t = if d > 0.0 { remaining / d } else { 0.0 };
-            out.push([
-                pair[0][0] + (pair[1][0] - pair[0][0]) * t,
-                pair[0][1] + (pair[1][1] - pair[0][1]) * t,
-            ]);
-            break;
+/// Index of a stroke's colour in `colours`, adding it if new. Only used to time "reaching for
+/// another colour"; the string itself is kept on the `Part` to draw with.
+fn colour_index(colours: &mut Vec<String>, colour: &str) -> usize {
+    match colours.iter().position(|c| c == colour) {
+        Some(i) => i,
+        None => {
+            colours.push(colour.to_owned());
+            colours.len() - 1
         }
     }
-    out
 }
 
-pub fn frame(doc: &Document, progress: f32, show_tip: bool) -> Document {
-    if progress >= 1.0 {
-        return doc.clone();
-    }
-    let index = Index::new(doc);
-    let paths: Vec<_> = doc.elements.iter().map(|e| path(&index, e)).collect();
-    // The short pen-up interval creates an actual pause between strokes. Weight drawing
-    // time by length, with a minimum so small details remain visible.
-    let weights: Vec<f32> = paths.iter().map(|p| length(p).max(80.0)).collect();
-    let total: f32 = weights.iter().map(|w| w + 35.0).sum();
-    let mut cursor = total * progress.clamp(0.0, 1.0);
-    let mut out = doc.clone();
-    out.elements.clear();
-    let mut tip = None;
-    for (i, element) in doc.elements.iter().enumerate() {
-        let weight = weights[i];
-        if cursor >= weight + 35.0 {
-            out.elements.push(element.clone());
-            cursor -= weight + 35.0;
+/// Every element's strokes, in drawing order, ready for `ink::timeline`.
+fn plan(document: &Document, mine: Option<&HandProfile>) -> Vec<Part> {
+    let index = Index::new(document);
+    let mut parts = Vec::new();
+    for (i, e) in document.elements.iter().enumerate() {
+        if e.hidden {
             continue;
         }
-        if cursor >= weight {
-            out.elements.push(element.clone());
-            let a = *paths[i].last().unwrap_or(&[element.x, element.y]);
-            let b = paths
-                .get(i + 1)
-                .and_then(|p| p.first())
-                .copied()
-                .unwrap_or(a);
-            let t = ((cursor - weight) / 35.0).clamp(0.0, 1.0);
-            tip = Some([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        let width = if e.style.stroke_width > 0.0 {
+            e.style.stroke_width
         } else {
-            // Smooth acceleration with a slight deterministic speed variation.
-            let t = (cursor / weight).clamp(0.0, 1.0);
-            let t = (t + (t * std::f32::consts::TAU).sin() * 0.06).clamp(0.0, 1.0);
-            let points = partial(&paths[i], t);
-            tip = points.last().copied();
-            if points.len() >= 2 && element.kind != "text" && !element.hidden {
-                let mut stroke = element.clone();
-                stroke.kind = "freehand".into();
-                stroke.bindings = None;
-                stroke.label = None;
-                // The resolved points already hold these, and a partial outline has no inside.
-                stroke.d = None;
-                stroke.closed = false;
-                stroke.rotation = 0.0;
-                stroke.pressure.clear();
-                stroke.time_ms.clear();
-                stroke.style.fill = "transparent".into();
-                stroke.x = 0.0;
-                stroke.y = 0.0;
-                stroke.w = 1_000_000.0;
-                stroke.h = 1_000_000.0;
-                stroke.points = points;
-                out.elements.push(stroke);
+            1.5
+        };
+        let colour = if e.style.stroke != "transparent" {
+            e.style.stroke.clone()
+        } else {
+            e.style.fill.clone()
+        };
+        if geometry::is_path(e) {
+            let hand = match e.hand.unwrap_or(Hand::Clean) {
+                Hand::Mine => mine.copied().unwrap_or_else(|| ink::profile(Hand::Mine)),
+                other => ink::profile(other),
+            };
+            let brush = e.brush.unwrap_or(Brush::Ink);
+            let natural = !e.time_ms.is_empty();
+            let strokes = geometry::paths(&index, e);
+            if e.kind == "freehand" {
+                let several = strokes.len() > 1;
+                for stroke in &strokes {
+                    let input = StrokeInput {
+                        points: stroke,
+                        d: None,
+                        closed: e.closed && !several,
+                        brush,
+                        hand: &hand,
+                        size: width,
+                        pressure: if several { &[] } else { &e.pressure },
+                        time_ms: if several { &[] } else { &e.time_ms },
+                        seed: &e.id,
+                        natural: natural && !several,
+                    };
+                    parts.push(Part {
+                        source: i,
+                        stroke: ink::ink(&input),
+                        brush,
+                        colour: colour.clone(),
+                        width,
+                    });
+                }
+                continue;
+            }
+            // A line or arrow: the shaft, then its head or heads.
+            let Some(path) = strokes.into_iter().next() else {
+                continue;
+            };
+            let total = geometry::path_length(&path);
+            let input = StrokeInput {
+                points: &path,
+                d: None,
+                closed: false,
+                brush,
+                hand: &hand,
+                size: width,
+                pressure: &[],
+                time_ms: &[],
+                seed: &e.id,
+                natural: false,
+            };
+            parts.push(Part {
+                source: i,
+                stroke: ink::ink(&input),
+                brush,
+                colour: colour.clone(),
+                width,
+            });
+            let mut back = path.clone();
+            back.reverse();
+            for (k, (kind, line)) in geometry::heads(e)
+                .into_iter()
+                .zip([&back, &path])
+                .enumerate()
+            {
+                let head = geometry::head(kind, line, width);
+                if total <= 0.0 {
+                    continue;
+                }
+                for (j, stroke) in head.strokes.iter().chain(&head.fills).enumerate() {
+                    if stroke.len() < 2 {
+                        continue;
+                    }
+                    parts.push(Part {
+                        source: i,
+                        stroke: quick(stroke, &format!("{}-head-{k}-{j}", e.id)),
+                        brush,
+                        colour: colour.clone(),
+                        width,
+                    });
+                }
+            }
+            continue;
+        }
+        let points = outline_points(e);
+        parts.push(Part {
+            source: i,
+            stroke: quick(&points, &e.id),
+            brush: Brush::Ink,
+            colour,
+            width,
+        });
+    }
+    parts
+}
+
+/// A plain, already-drawn stroke: the ink has already been computed, so the renderer need only
+/// draw its points.
+fn plain(part: &Part, stroke: &ink::InkStroke) -> Option<Element> {
+    let points: Vec<Point> = stroke
+        .samples
+        .iter()
+        .filter(|s| s.width > 0.0)
+        .map(|s| [s.x, s.y])
+        .collect();
+    if points.len() < 2 {
+        return None;
+    }
+    let b = points
+        .iter()
+        .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, p| {
+            [
+                b[0].min(p[0]),
+                b[1].min(p[1]),
+                b[2].max(p[0]),
+                b[3].max(p[1]),
+            ]
+        });
+    let mut e = Element::new("freehand", 0.0, 0.0);
+    e.id = format!("opendraw-replay-{}", part.source);
+    [e.x, e.y, e.w, e.h] = [b[0], b[1], (b[2] - b[0]).max(1.0), (b[3] - b[1]).max(1.0)];
+    e.points = points
+        .into_iter()
+        .map(|p| [p[0] - e.x, p[1] - e.y])
+        .collect();
+    e.style.stroke = part.colour.clone();
+    e.style.stroke_width = part.width;
+    e.style.fill = "transparent".into();
+    Some(e)
+}
+
+/// The pen, with a shadow that lifts off the paper between strokes.
+fn cursor(pose: &Pose) -> Vec<Element> {
+    let lift = pose.lift.clamp(0.0, 1.0);
+    let shadow_at = [pose.x + 2.0 + lift * 5.0, pose.y + 3.0 + lift * 7.0];
+    let mut shadow = Element::new("ellipse", shadow_at[0], shadow_at[1]);
+    shadow.id = "opendraw-replay-shadow".into();
+    let sr = 5.0 + lift * 2.0;
+    (shadow.x, shadow.y, shadow.w, shadow.h) =
+        (shadow_at[0] - sr, shadow_at[1] - sr, sr * 2.0, sr * 2.0);
+    shadow.style.stroke = "transparent".into();
+    shadow.style.fill = "#000000".into();
+    shadow.style.opacity = (0.22 - lift * 0.12).max(0.03);
+    let mut tip = Element::new("ellipse", pose.x, pose.y);
+    tip.id = "opendraw-replay-tip".into();
+    let r = 4.0;
+    (tip.x, tip.y, tip.w, tip.h) = (pose.x - r, pose.y - r, r * 2.0, r * 2.0);
+    tip.style.fill = "#282839".into();
+    tip.style.stroke = "#ffffff".into();
+    tip.style.stroke_width = 1.0;
+    tip.style.opacity = (1.0 - lift * 0.45).max(0.4);
+    tip.rotation = pose.angle.to_degrees();
+    vec![shadow, tip]
+}
+
+/// A moment of the replay. `seconds` is absolute, however many strokes that is; `target` is the
+/// wanted total length, or `None` for the hand's own unhurried pace (`natural`).
+pub fn moment(document: &Document, seconds: f32, target: Option<f32>, show_tip: bool) -> Document {
+    moment_with(document, seconds, target, show_tip, None)
+}
+
+pub fn moment_with(
+    document: &Document,
+    seconds: f32,
+    target: Option<f32>,
+    show_tip: bool,
+    mine: Option<&HandProfile>,
+) -> Document {
+    let parts = plan(document, mine);
+    if parts.is_empty() {
+        return document.clone();
+    }
+    let mut colours = Vec::new();
+    let timed: Vec<Timed> = parts
+        .iter()
+        .map(|part| {
+            let source = &document.elements[part.source];
+            Timed {
+                stroke: &part.stroke,
+                brush: part.brush,
+                colour: colour_index(&mut colours, &part.colour),
+                stage: source.stage.unwrap_or(Stage::Construct),
+                group: source.group.as_deref().unwrap_or(&source.id),
+            }
+        })
+        .collect();
+    let line = timeline(&timed, target, &document.meta.title);
+    if line.is_empty() || seconds >= line.duration {
+        return document.clone();
+    }
+    let seconds = seconds.max(0.0);
+    let pose = line.at(seconds);
+    let mut out = document.clone();
+    out.elements.clear();
+    let mut by_source: Vec<Vec<usize>> = vec![Vec::new(); document.elements.len()];
+    for (i, part) in parts.iter().enumerate() {
+        by_source[part.source].push(i);
+    }
+    for (ei, element) in document.elements.iter().enumerate() {
+        let own = &by_source[ei];
+        if own.is_empty() || element.hidden {
+            continue;
+        }
+        if own.iter().all(|&i| i < pose.finished) {
+            out.elements.push(element.clone());
+            continue;
+        }
+        for &i in own {
+            if i < pose.finished {
+                if let Some(e) = plain(&parts[i], &parts[i].stroke) {
+                    out.elements.push(e);
+                }
+            } else if let Some(Current { stroke, time, .. }) = pose.current
+                && stroke == i
+                && let Some(e) = plain(&parts[i], &parts[i].stroke.slice(time))
+            {
+                out.elements.push(e);
             }
         }
-        break;
     }
-    if show_tip && let Some([x, y]) = tip {
-        let mut pen = Element::new("ellipse", x, y);
-        pen.id = "opendraw-replay-tip".into();
-        pen.x = x - 4.0;
-        pen.y = y - 4.0;
-        pen.w = 8.0;
-        pen.h = 8.0;
-        pen.style.fill = "#282839".into();
-        pen.style.stroke = "#ffffff".into();
-        pen.style.stroke_width = 1.0;
-        out.elements.push(pen);
+    if show_tip {
+        out.elements.extend(cursor(&pose));
     }
     out
 }
@@ -144,9 +322,15 @@ mod tests {
         let mut e = Element::new("freehand", 100.0, 100.0);
         e.points = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0]];
         doc.elements.push(e);
-        let a = frame(&doc, 0.2, false);
-        let b = frame(&doc, 0.7, false);
-        assert!(length(&a.elements[0].points) < length(&b.elements[0].points));
-        assert_eq!(frame(&doc, 1.0, true), doc);
+        let a = moment(&doc, 0.5, Some(1.0), false);
+        let b = moment(&doc, 0.85, Some(1.0), false);
+        let length = |d: &Document| -> f32 {
+            d.elements
+                .first()
+                .map(|e| geometry::path_length(&e.points))
+                .unwrap_or(0.0)
+        };
+        assert!(length(&a) < length(&b));
+        assert_eq!(moment(&doc, 1.0, Some(1.0), true), doc);
     }
 }
