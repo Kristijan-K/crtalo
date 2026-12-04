@@ -447,6 +447,23 @@ mod timeline_tests {
     }
 
     #[test]
+    fn a_threads_timeline_places_at_the_short_size_when_no_box_is_given() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "place",
+            json!({"timeline": "style threads\ntrack a A\n0 start a\n5 end a", "at": [0, 0]}),
+        );
+        let e = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "timeline")
+            .expect("a timeline is placed");
+        assert_eq!((e.w, e.h), (540.0, 960.0));
+    }
+
+    #[test]
     fn a_bad_timeline_is_refused_with_its_line_number() {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
         let message = fails(

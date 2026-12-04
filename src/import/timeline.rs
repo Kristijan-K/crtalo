@@ -1,6 +1,7 @@
 //! Paste of timeline source: one timeline element holding the text, so it stays editable.
 use super::build::Canvas;
 use crate::scene::{Element, Hand, TimelineData};
+use crate::timeline::Look;
 
 /// Size of a pasted timeline, in local units.
 const WIDTH: f32 = 760.0;
@@ -8,6 +9,9 @@ const HEIGHT: f32 = 520.0;
 /// Times beyond this many need more height, one row per extra time.
 const ROOMY: usize = 30;
 const ROW: f32 = 12.0;
+/// A threads timeline is sized for a vertical, 9:16 video.
+const THREADS_WIDTH: f32 = 540.0;
+const THREADS_HEIGHT: f32 = 960.0;
 
 /// One timeline element with the source as its text. Source that does not parse still becomes
 /// the element, so its error shows in the box and the text can be fixed by editing it.
@@ -18,11 +22,17 @@ pub fn import(source: &str, hand: Hand) -> Result<Canvas, String> {
         .unwrap_or_default();
     times.sort_by(f32::total_cmp);
     times.dedup();
+    let threads = crate::timeline::parse(source).is_ok_and(|tl| tl.look == Look::Threads);
     let mut element = Element::new("timeline", 0.0, 0.0);
     element.x = 0.0;
     element.y = 0.0;
-    element.w = WIDTH;
-    element.h = HEIGHT + ROW * times.len().saturating_sub(ROOMY) as f32;
+    if threads {
+        element.w = THREADS_WIDTH;
+        element.h = THREADS_HEIGHT;
+    } else {
+        element.w = WIDTH;
+        element.h = HEIGHT + ROW * times.len().saturating_sub(ROOMY) as f32;
+    }
     element.timeline = Some(TimelineData {
         text: source.to_owned(),
         until: None,

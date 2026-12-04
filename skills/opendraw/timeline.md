@@ -11,6 +11,7 @@ The source is plain text, one statement per line. `//` starts a comment line, an
 | Line | Meaning |
 |---|---|
 | `direction up` or `direction down` | Which way time runs. Up is the default. |
+| `style chart` or `style threads` | How it is drawn. Chart is the default (see Threads style below). |
 | `lane <id> <label>` | A column. |
 | `track <id> [#rrggbb] <label>` | An entity. Without a colour, tracks take the next of eight default colours. |
 | `<t> start <track> <lane> [label]` | The track begins in the lane. |
@@ -61,6 +62,30 @@ A timeline is 760 by 520 units. A timeline with many distinct times is taller. T
 ## In the app
 
 Insert ▾ > Timeline places one at the centre of the view and opens its source. Double-click any timeline to edit its source. Ctrl+Enter saves. A source error keeps the editor open and shows its message. Pasting text whose first line is `timeline` makes a timeline.
+
+## Threads style
+
+`style threads` draws each track as a glowing thread rising through time on a night sky, with a bright head at its tip and its name riding above the head. It suits vertical 9:16 videos, so a timeline placed in this style without a `box` is 540 by 960 units. Without any `lane` lines, each track has its own column, in the order the tracks are declared, and a `start` needs no lane:
+
+```
+timeline
+style threads
+track grandma #8ea2ff Grandma
+track mom #ff7aa8 Mom
+track me #d4ff5e Me
+track dad #7ab8ff Dad
+track grandpa #e6e9f2 Grandpa
+0 start grandma
+0 start mom
+0 start dad
+0 start grandpa
+30 start me Born
+62 end grandpa
+71 end grandma
+80 event mom Retires
+```
+
+In a replay the heads stay near a fixed height and the threads scroll down behind them. Ended tracks keep a dim head. Only ends and explicit events show their labels in this style.
 
 ## Replay
 

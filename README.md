@@ -102,7 +102,7 @@ Autosave writes saved drawings to disk with an atomic replace, and it pauses if 
 
 ### Replay
 
-File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. A timeline replays as a clock: a now line sweeps up the time axis and every track grows at the same moment. You can pause, seek, pick the speed and export it as MP4. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form.
+File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. A timeline replays as a clock: a now line sweeps up the time axis and every track grows at the same moment. In `style threads` each track is a glowing thread that rises and scrolls, with its name on its head. You can pause, seek, pick the speed and export it as MP4. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form.
 
 ### Stamps
 
