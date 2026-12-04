@@ -250,7 +250,7 @@ fn slider(
 /// values, or just cleared) shows the placeholder instead.
 fn hex_invalid(edit: &rune::TextEdit) -> bool {
     let text = edit.text.trim();
-    !text.is_empty() && !crate::scene::valid_color(&format!("#{}", text.to_lowercase()))
+    !text.is_empty() && crate::app::style::hex_value(text).is_none()
 }
 
 /// A labelled hex field for one colour section.

@@ -106,16 +106,14 @@ impl AppState {
 
     pub fn apply_stroke_hex(&mut self) {
         let text = self.stroke_hex.borrow().text.trim().to_lowercase();
-        let value = format!("#{text}");
-        if crate::scene::valid_color(&value) {
+        if let Some(value) = hex_value(&text) {
             self.set_stroke(&value);
         }
     }
 
     pub fn apply_fill_hex(&mut self) {
         let text = self.fill_hex.borrow().text.trim().to_lowercase();
-        let value = format!("#{text}");
-        if crate::scene::valid_color(&value) {
+        if let Some(value) = hex_value(&text) {
             self.set_fill(&value);
         }
     }
@@ -236,5 +234,34 @@ impl AppState {
             let after = std::mem::replace(&mut self.store.document, before);
             self.commit(after);
         }
+    }
+}
+
+/// What a hex field holds as a colour: `#rrggbb` from bare hex digits, or one of the words the
+/// document accepts (`auto`, `transparent`), so showing the current colour never reads as an error.
+pub(crate) fn hex_value(text: &str) -> Option<String> {
+    let text = text.trim().to_lowercase();
+    if text.is_empty() {
+        return None;
+    }
+    let value = if text == "auto" || text == "transparent" || text.starts_with('#') {
+        text
+    } else {
+        format!("#{text}")
+    };
+    crate::scene::valid_color(&value).then_some(value)
+}
+
+#[cfg(test)]
+mod hex_tests {
+    use super::hex_value;
+    #[test]
+    fn words_and_hex_digits_are_colours() {
+        assert_eq!(hex_value("auto").as_deref(), Some("auto"));
+        assert_eq!(hex_value("Transparent").as_deref(), Some("transparent"));
+        assert_eq!(hex_value("d6336c").as_deref(), Some("#d6336c"));
+        assert_eq!(hex_value("#D6336C").as_deref(), Some("#d6336c"));
+        assert_eq!(hex_value("zz"), None);
+        assert_eq!(hex_value(""), None);
     }
 }
