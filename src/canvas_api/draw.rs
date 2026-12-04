@@ -926,33 +926,6 @@ fn wrap(text: &str, width: f32, size: f32, font: Font) -> Vec<String> {
     out
 }
 
-/// Handwritten text as one combined path: each letter stroke is its own subpath, so `ink` lifts
-/// the pen between them and replays them one at a time.
-fn lettered_path(lettering: &ink::Lettering, align: Align) -> String {
-    use std::fmt::Write;
-    let mut d = String::new();
-    for stroke in &lettering.strokes {
-        let Some(&first) = stroke.points.first() else {
-            continue;
-        };
-        let used = lettering
-            .lines
-            .get(stroke.line)
-            .copied()
-            .unwrap_or(lettering.width);
-        let dx = match align {
-            Align::Left => 0.0,
-            Align::Center => (lettering.width - used) / 2.0,
-            Align::Right => lettering.width - used,
-        };
-        let _ = write!(d, "M{:.2} {:.2}", first[0] + dx, first[1]);
-        for p in &stroke.points[1..] {
-            let _ = write!(d, "L{:.2} {:.2}", p[0] + dx, p[1]);
-        }
-    }
-    d
-}
-
 pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
     let mut problems = Problems::default();
     let call = Object::read(
@@ -1033,7 +1006,7 @@ pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         Align::Center => x - e.w / 2.0,
         Align::Right => x - e.w,
     };
-    e.d = Some(lettered_path(&lettering, align));
+    e.d = Some(ink::letter::svg_path(&lettering, align));
     e.closed = false;
     e.author = Some(crate::scene::Author::Ai);
     e.stage = Some(stage);

@@ -80,6 +80,9 @@ where
     });
     let drawing = !diagram;
     if drawing {
+        for e in elements.iter_mut().filter(|e| e.kind == "text") {
+            hand_lettering(e);
+        }
         use crate::scene::{Brush, FillStyle, Hand, Stage};
         for (e, specified) in elements.iter_mut().zip(closed_specified) {
             if !matches!(e.kind.as_str(), "freehand" | "rect" | "ellipse" | "diamond") {
@@ -106,6 +109,54 @@ where
         canvas_api::legacy::measure(e);
     }
     Ok(elements)
+}
+
+/// A text element of a hand drawing is hand lettering, written as the letter tool writes it: the
+/// same strokes, so the replay writes it with the pen and the still shows that handwriting. A
+/// clean diagram keeps its typeset text, which stays readable.
+fn hand_lettering(e: &mut Element) {
+    use crate::scene::{Align, Brush, FillStyle, Hand, SourceData, Stage};
+    let Some(text) = e.label.clone().filter(|t| !t.trim().is_empty()) else {
+        return;
+    };
+    // A label's box says how big its letters are: most of its height, and never a tiny hand.
+    let size = if e.h > 0.0 {
+        (e.h * 0.6).clamp(14.0, 40.0)
+    } else {
+        crate::geometry::font_size(e)
+    };
+    let align = crate::geometry::align(e);
+    let slant = crate::ink::profile(Hand::Sketch).slant;
+    let lines = if e.w > 0.0 {
+        crate::ink::wrap(&text, size, e.w).join("\n")
+    } else {
+        text.clone()
+    };
+    let lettering = crate::ink::letter_slanted(&lines, size, slant);
+    let (w, h) = (lettering.width.max(1.0), lettering.height.max(1.0));
+    // Placed where the typeset text was: aligned across the box and centred down it.
+    e.x = match align {
+        Align::Left => e.x,
+        Align::Center => e.x + (e.w - w) / 2.0,
+        Align::Right => e.x + e.w - w,
+    };
+    e.y += ((e.h - h) / 2.0).max(0.0);
+    (e.w, e.h) = (w, h);
+    e.d = Some(crate::ink::letter::svg_path(&lettering, align));
+    e.points.clear();
+    e.kind = "freehand".into();
+    e.closed = false;
+    e.label = None;
+    e.hand = Some(Hand::Sketch);
+    e.brush = Some(Brush::Ink);
+    e.stage.get_or_insert(Stage::Detail);
+    e.style.stroke_width = lettering.pen.max(0.6);
+    e.style.fill = "transparent".into();
+    e.style.fill_style = FillStyle::None;
+    e.source = Some(SourceData {
+        format: "text".into(),
+        text,
+    });
 }
 
 /// Thin, light neutral outlines are construction pencil, not a coloured shape.
@@ -779,6 +830,35 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_text_label_in_a_hand_drawing_is_hand_lettering_and_a_diagram_keeps_its_text() {
+        let drawing: Plan = serde_json::from_value(json!({"elements": [
+            {"id": "ink", "kind": "freehand", "x": 10, "y": 10, "w": 100, "h": 40,
+             "points": [[0, 0], [100, 40]]},
+            {"id": "label", "kind": "text", "x": 20, "y": 120, "w": 160, "h": 30, "label": "Z z z"}
+        ]}))
+        .unwrap();
+        let doc = document(&drawing).unwrap();
+        let label = doc.elements.iter().find(|e| e.id == "label").unwrap();
+        assert_eq!(label.kind, "freehand");
+        assert!(label.d.as_deref().is_some_and(|d| d.starts_with('M')));
+        assert_eq!(
+            label.source.as_ref().map(|s| s.text.as_str()),
+            Some("Z z z")
+        );
+        assert!(label.label.is_none());
+        let diagram: Plan = serde_json::from_value(json!({"elements": [
+            {"id": "a", "kind": "arrow", "x": 0, "y": 0, "w": 100, "h": 0,
+             "points": [[0, 0], [100, 0]]},
+            {"id": "label", "kind": "text", "x": 20, "y": 30, "w": 160, "h": 30, "label": "Step"}
+        ]}))
+        .unwrap();
+        let doc = document(&diagram).unwrap();
+        let label = doc.elements.iter().find(|e| e.id == "label").unwrap();
+        assert_eq!(label.kind, "text");
+        assert_eq!(label.label.as_deref(), Some("Step"));
+    }
+
     #[test]
     fn legacy_hand_plans_do_not_invent_fills_and_use_ink() {
         let plan: super::Plan = serde_json::from_value(serde_json::json!({"elements":[
