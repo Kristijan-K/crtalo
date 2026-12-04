@@ -22,6 +22,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Text => s.finish_text(true),
             Modal::Replay => s.close_replay(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
+            Modal::None if s.presenting() => s.stop_presenting(),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.active_session.is_some() => s.cancel_ai(),
             Modal::None => s.run(Command::Deselect, tx),
@@ -66,6 +67,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     if s.modal != Modal::None {
         return false;
+    }
+    // While presenting, keys turn slides; only the laser key still reaches the editor.
+    if s.presenting() && !matches!(&ev.key, Key::Text(c) if c == "q") {
+        return s.present_key(ev);
     }
     // Typing in the AI prompt belongs to its text field, not to the canvas shortcuts.
     if s.ai_panel.open && (s.prompt.focused || s.ai_panel.follow_up.focused) {
@@ -287,6 +292,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Text(c) if c == "?" => {
             s.modal = Modal::Help;
+            true
+        }
+        Key::Function(5) => {
+            s.start_presenting();
             true
         }
         _ => false,

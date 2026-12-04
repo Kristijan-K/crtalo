@@ -814,6 +814,12 @@ pub(super) fn file_menu(p: &Palette) -> El {
                 s.open_replay();
             }),
         )
+        .child(
+            item("menu-present", "Present").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.start_presenting();
+            }),
+        )
         .child(el().h(1.0).fill(p.border))
         .child(
             item("menu-export-png", "Export PNG…").on_press_tx(|s: &mut AppState, tx| {

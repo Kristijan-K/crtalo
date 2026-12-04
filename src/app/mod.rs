@@ -9,6 +9,7 @@ pub mod headless;
 mod keys;
 pub mod palette;
 pub mod paste;
+mod present;
 mod replay_bar;
 mod selection;
 pub mod style;
@@ -128,6 +129,8 @@ pub struct AppState {
     pub live_draft: Option<String>,
     /// The replay being shown, while Modal::Replay is open.
     pub replay_bar: Option<ReplayBar>,
+    /// The presentation running, if any: its slide and camera. See present.rs.
+    pub slideshow: Option<present::Presenting>,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -260,6 +263,7 @@ impl AppState {
             live: None,
             live_draft: None,
             replay_bar: None,
+            slideshow: None,
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status: status.into(),
@@ -307,6 +311,9 @@ impl AppState {
 
     /// The viewport to draw with: the window's, or what headless flags ask for.
     pub fn drawn_viewport(&self, size: [f32; 2]) -> Viewport {
+        if let Some(viewport) = self.presented_viewport(size, Instant::now()) {
+            return viewport;
+        }
         if !self.canvas_only {
             return self.store.document.viewport.clone();
         }
@@ -367,7 +374,8 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         s.store.document = crate::replay::moment(document, seconds, *target, *tip);
         return true;
     }
-    s.poll(tx) || expired
+    let presenting = s.presentation_busy(Instant::now());
+    s.poll(tx) || expired || presenting
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());

@@ -41,6 +41,7 @@ pub(crate) fn state() -> AppState {
         live: None,
         live_draft: None,
         replay_bar: None,
+        slideshow: None,
         cursor: None,
         canvas_size: [1200.0, 800.0],
         status: String::new(),

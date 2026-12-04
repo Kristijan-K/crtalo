@@ -5,6 +5,7 @@ mod chrome;
 mod inline_text;
 mod layers;
 mod modal;
+mod present;
 #[cfg(test)]
 mod panel_tests;
 mod paste_chooser;
@@ -125,7 +126,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
     // The canvas follows its paper, which need not match the app's theme.
     let canvas_palette = Palette::new(theme.dark);
-    if !(s.canvas_only && s.headless.plain) {
+    if !(s.canvas_only && s.headless.plain) && !s.presenting() {
         root = root.child(canvas::grid(&context, &canvas_palette));
     }
     root = root.child(canvas::document(s, &context, &theme, &canvas_palette));
@@ -137,6 +138,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     if s.canvas_only {
         return root;
+    }
+    // A presentation is the slide alone: no chrome, panels or status.
+    if s.presenting() {
+        return present::overlay(root, s, w, h, &p);
     }
     root = chrome::chrome(root, s, w, h, &p);
     root = style_panel::panel_view(root, s, h, &p);
