@@ -155,7 +155,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = chrome::chrome(root, s, w, h, &p);
     root = style_panel::panel_view(root, s, h, &p);
     root = layers::panel_view(root, s, h, &p);
-    root = history::panel_view(root, s, w, &p);
+    root = history::panel_view(root, s, w, h, &p);
     root = ai_panel::panel_view(root, s, w, h, &p);
     root = recovery::banner(root, s, w, &p);
     root = chrome::status(root, s, &p);
