@@ -609,8 +609,20 @@ fn read_region(draft: &Draft, object: &Object, problems: &mut Problems) -> Optio
     }
 }
 
-/// The outlines to colour: closed strokes each on their own, open ones joined end to end.
-fn outlines(draft: &Draft, ids: &[String]) -> (Vec<Vec<Point>>, f32, Vec<String>) {
+/// A gap between open strokes that is too wide to close: the strokes it lies between and its size.
+struct Gap {
+    value: f32,
+    from: String,
+    to: String,
+}
+
+/// Open strokes that do not meet by more than this are not filled: closing them would paint
+/// outside the shape.
+const MAX_GAP: f32 = 40.0;
+
+/// The outlines to colour: closed strokes each on their own, open ones joined end to end. The gap
+/// is reported when the open strokes had to be joined.
+fn outlines(draft: &Draft, ids: &[String]) -> (Vec<Vec<Point>>, Option<Gap>, Vec<String>) {
     let all: Vec<&Element> = draft
         .document
         .elements
@@ -634,15 +646,26 @@ fn outlines(draft: &Draft, ids: &[String]) -> (Vec<Vec<Point>>, f32, Vec<String>
         .collect();
     let used = if closed.is_empty() { &chosen } else { &closed };
     let names = used.iter().map(|e| e.id.clone()).collect();
-    let lines: Vec<Vec<Point>> = used
-        .iter()
-        .flat_map(|e| geometry::lines(&draft.document, e))
-        .collect();
-    if !closed.is_empty() {
-        return (lines, 0.0, names);
+    let mut lines: Vec<Vec<Point>> = Vec::new();
+    let mut owners: Vec<String> = Vec::new();
+    for e in used.iter() {
+        for line in geometry::lines(&draft.document, e) {
+            lines.push(line);
+            owners.push(e.id.clone());
+        }
     }
-    let (outline, gap) = geometry::chain(lines);
-    (vec![outline], gap, names)
+    if !closed.is_empty() {
+        return (lines, None, names);
+    }
+    let Some(joined) = geometry::join(&lines) else {
+        return (Vec::new(), None, names);
+    };
+    let gap = Gap {
+        value: joined.gap,
+        from: owners[joined.between.0].clone(),
+        to: owners[joined.between.1].clone(),
+    };
+    (vec![joined.outline], Some(gap), names)
 }
 
 pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
@@ -730,13 +753,18 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
                 }
                 if !strokes.is_empty() {
                     let (found, gap, used) = outlines(draft, &strokes);
+                    if let Some(gap) = gap.as_ref().filter(|g| g.value > MAX_GAP) {
+                        warnings.push(json!({"code":"open_region","ids":[gap.from, gap.to],"gap":gap.value.round(),"say":format!("The strokes {} and {} do not meet: their ends are {} units apart, more than {} allowed, so nothing was filled. Extend one of them until they meet, or pass a closed path or an SVG path that traces the region.", gap.from, gap.to, gap.value.round(), MAX_GAP)}));
+                        continue;
+                    }
                     let largest = found
                         .iter()
                         .filter_map(|o| geometry::bounds(o))
                         .map(geometry::diagonal)
                         .fold(0.0, f32::max);
-                    if gap > (largest * 0.08).max(6.0) {
-                        warnings.push(json!({"code":"open_region","ids":used,"say":format!("The outline has a {}-unit gap that was closed with a straight line. Join the strokes, or pass a path that traces the region.", gap.round())}));
+                    if let Some(gap) = gap.as_ref().filter(|g| g.value > (largest * 0.08).max(6.0))
+                    {
+                        warnings.push(json!({"code":"open_region","ids":[gap.from, gap.to],"gap":gap.value.round(),"say":format!("The strokes {} and {} are {} units apart; they were joined with a straight line. Join them exactly, or pass a closed path.", gap.from, gap.to, gap.value.round())}));
                     }
                     before = draft
                         .document
@@ -1155,6 +1183,105 @@ mod tests {
         );
         let ids: Vec<_> = d.document.elements.iter().map(|e| e.id.as_str()).collect();
         assert_eq!(ids, ["w.1", "w.2", "w.3"]);
+    }
+
+    #[test]
+    fn a_group_of_open_strokes_fills_only_where_they_meet() {
+        // A square drawn as four strokes, out of order and some reversed: it closes exactly.
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"box","strokes":[
+                {"id":"s1","points":[[100,300],[100,100]]},
+                {"id":"s2","points":[[300,300],[300,100]]},
+                {"id":"s3","points":[[100,100],[300,100]]},
+                {"id":"s4","points":[[300,300],[100,300]]}
+            ]}),
+        );
+        let before = d.document.elements.len();
+        let value = run(&mut d, "fill", json!({"region":"box","color":"orange"}));
+        assert_eq!(d.document.elements.len(), before + 1, "{value}");
+        let fill = d.document.elements.last().unwrap().clone();
+        let points: Vec<Point> = geometry::lines(&d.document, &fill)
+            .into_iter()
+            .flatten()
+            .collect();
+        let lo = points
+            .iter()
+            .fold([f32::MAX; 2], |m, p| [m[0].min(p[0]), m[1].min(p[1])]);
+        let hi = points
+            .iter()
+            .fold([f32::MIN; 2], |m, p| [m[0].max(p[0]), m[1].max(p[1])]);
+        assert!(
+            lo[0] >= 97.0 && lo[1] >= 97.0 && hi[0] <= 303.0 && hi[1] <= 303.0,
+            "{lo:?} {hi:?}"
+        );
+        assert!(
+            value
+                .get("warnings")
+                .is_none_or(|w| !w.to_string().contains("open_region"))
+        );
+
+        // A small gap (30 units) is closed, and the warning says so.
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"small","strokes":[
+                {"id":"a","points":[[100,300],[100,100]]},
+                {"id":"b","points":[[100,100],[300,100]]},
+                {"id":"c","points":[[300,100],[300,300]]},
+                {"id":"e","points":[[300,300],[130,300]]}
+            ]}),
+        );
+        let value = run(&mut d, "fill", json!({"region":"small","color":"orange"}));
+        assert_eq!(d.document.elements.len(), 5, "{value}");
+        assert!(value.to_string().contains("open_region"), "{value}");
+
+        // A wide gap (200 units) is not closed: nothing is filled and the strokes are named.
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"cup","strokes":[
+                {"id":"left","points":[[100,300],[100,100]]},
+                {"id":"top","points":[[100,100],[300,100]]},
+                {"id":"right","points":[[300,100],[300,300]]}
+            ]}),
+        );
+        let value = run(&mut d, "fill", json!({"region":"cup","color":"orange"}));
+        assert_eq!(d.document.elements.len(), 3, "{value}");
+        let warning = value.to_string();
+        assert!(
+            warning.contains("open_region") && warning.contains("do not meet"),
+            "{warning}"
+        );
+        assert!(
+            warning.contains("left") && warning.contains("right"),
+            "{warning}"
+        );
+        assert!(warning.contains("200"), "{warning}");
+    }
+
+    #[test]
+    fn a_group_of_closed_strokes_fills_each_loop() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"rings","strokes":[
+                {"id":"outer","points":[[100,100],[300,100],[300,300],[100,300],[100,100]],"closed":true},
+                {"id":"inner","points":[[150,150],[250,150],[250,250],[150,250],[150,150]],"closed":true}
+            ]}),
+        );
+        let value = run(&mut d, "fill", json!({"region":"rings","color":"orange"}));
+        assert_eq!(d.document.elements.len(), 4, "{value}");
+        assert!(
+            value
+                .get("warnings")
+                .is_none_or(|w| !w.to_string().contains("open_region"))
+        );
     }
 
     #[test]
