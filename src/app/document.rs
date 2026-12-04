@@ -305,23 +305,25 @@ impl AppState {
         );
     }
 
-    pub fn export_png(&mut self, tx: &mut Tx) {
+    /// File > Export: asks for a file, then writes the whole drawing in that format.
+    pub fn export_as(&mut self, tx: &mut Tx, format: ExportFormat) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
         tx.save_file(
             FileDialogOptions {
-                title: "Export PNG".into(),
-                file_name: Some("drawing.png".into()),
+                title: format.title().into(),
+                file_name: Some(format!("drawing.{}", format.extension())),
                 ..Default::default()
             }
-            .filter("PNG image", &["png"]),
-            |s: &mut AppState, result, _| match result {
+            .filter(format.filter(), &[format.extension()]),
+            move |s: &mut AppState, result, _| match result {
                 Ok(Some(path)) => {
                     if path.exists() {
-                        s.error = Some(
-                            "Choose a new PNG file to avoid overwriting an existing file.".into(),
-                        );
+                        s.error = Some(format!(
+                            "Choose a new {} file to avoid overwriting an existing file.",
+                            format.extension().to_uppercase()
+                        ));
                         return;
                     }
                     let document = s.store.document.clone();
@@ -329,9 +331,9 @@ impl AppState {
                     let dark = s.dark.get();
                     let tx = s.tx.clone();
                     let waker = s.waker.clone();
-                    s.status = "Exporting PNG…".into();
+                    s.status = format!("Exporting {}…", format.extension().to_uppercase());
                     std::thread::spawn(move || {
-                        let result = export_png_worker(&document, &folder, dark, path);
+                        let result = export_worker(&document, &folder, dark, path, format);
                         let _ = tx.send(Event::Exported(result));
                         ai::wake(&waker);
                     });
@@ -340,6 +342,40 @@ impl AppState {
                 Err(e) => s.error = Some(e.to_string()),
             },
         );
+    }
+}
+
+/// The formats File > Export offers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExportFormat {
+    Png,
+    Svg,
+    Pdf,
+}
+
+impl ExportFormat {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png => "png",
+            Self::Svg => "svg",
+            Self::Pdf => "pdf",
+        }
+    }
+
+    fn title(self) -> &'static str {
+        match self {
+            Self::Png => "Export PNG",
+            Self::Svg => "Export SVG",
+            Self::Pdf => "Export PDF",
+        }
+    }
+
+    fn filter(self) -> &'static str {
+        match self {
+            Self::Png => "PNG image",
+            Self::Svg => "SVG drawing",
+            Self::Pdf => "PDF document",
+        }
     }
 }
 
@@ -370,15 +406,20 @@ pub(super) fn export_area(document: &Document) -> Result<Export, String> {
     })
 }
 
-fn export_png_worker(
+fn export_worker(
     document: &Document,
     assets: &Path,
     dark: bool,
     path: PathBuf,
+    format: ExportFormat,
 ) -> Result<PathBuf, String> {
     let area = export_area(document)?;
-    let parent = path.parent().ok_or("PNG has no parent directory")?;
-    let temp_png = parent.join(format!(".opendraw-{}.png", uuid::Uuid::new_v4().simple()));
+    let parent = path.parent().ok_or("The file has no parent directory")?;
+    let temp = parent.join(format!(
+        ".opendraw-{}.{}",
+        uuid::Uuid::new_v4().simple(),
+        format.extension()
+    ));
     let temp_dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
@@ -397,41 +438,60 @@ fn export_png_worker(
             serde_json::to_vec(document).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
-        let output =
-            std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-                .args([
-                    "--headless-document",
-                    &scene.to_string_lossy(),
-                    "--canvas-only",
-                    "--snap",
-                    &temp_png.to_string_lossy(),
-                    "--frames",
-                    "1",
-                    "--theme",
-                    if dark { "dark" } else { "light" },
-                    "--plain",
-                    "--view",
-                    &area.view.map(|n| n.to_string()).join(","),
-                    "--size",
-                    &format!("{}x{}", area.size[0], area.size[1]),
-                    "--scale",
-                    &area.scale.to_string(),
-                ])
-                .arg("--assets")
-                .arg(assets)
-                .env_remove("DISPLAY")
-                .env_remove("WAYLAND_DISPLAY")
-                .output()
-                .map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            return Err("Could not render the PNG with Rune".into());
+        let mut command =
+            std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+        command
+            .args([
+                "--headless-document",
+                &scene.to_string_lossy(),
+                "--canvas-only",
+                "--plain",
+                "--view",
+                &area.view.map(|n| n.to_string()).join(","),
+                "--size",
+                &format!("{}x{}", area.size[0], area.size[1]),
+                "--theme",
+                if dark { "dark" } else { "light" },
+            ])
+            .arg("--assets")
+            .arg(assets);
+        match format {
+            ExportFormat::Png => {
+                command
+                    .args([
+                        "--snap",
+                        &temp.to_string_lossy(),
+                        "--frames",
+                        "1",
+                        "--scale",
+                    ])
+                    .arg(area.scale.to_string());
+            }
+            // The export flag writes the file itself and needs no window.
+            ExportFormat::Svg | ExportFormat::Pdf => {
+                command.arg("--export").arg(&temp);
+            }
+        }
+        let output = command
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() || !temp.is_file() {
+            let error = String::from_utf8_lossy(&output.stderr);
+            return Err(format!(
+                "Could not write the {}: {}",
+                format.extension().to_uppercase(),
+                error.trim()
+            ));
         }
         // A hard link is atomic and refuses to replace a file created after the dialog closed.
-        std::fs::hard_link(&temp_png, &path).map_err(|e| format!("Cannot save PNG: {e}"))?;
+        std::fs::hard_link(&temp, &path)
+            .map_err(|e| format!("Cannot save the {}: {e}", format.extension().to_uppercase()))?;
         Ok(path)
     })();
     let _ = std::fs::remove_file(scene);
-    let _ = std::fs::remove_file(temp_png);
+    let _ = std::fs::remove_file(temp);
     result
 }
 

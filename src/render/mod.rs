@@ -5,11 +5,11 @@ pub mod overlay;
 
 mod cards;
 mod shapes;
-mod text;
+pub(crate) mod text;
 
 use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
-use crate::scene::{Document, Element, FillStyle, Hand, Style, Viewport};
+use crate::scene::{Brush, Document, Element, FillStyle, Hand, Style, Viewport};
 use rune::{Color, El, el};
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -172,12 +172,32 @@ thread_local! {
     static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Whether an element lays colour down under the ink: a marker or highlighter stroke, or a hatch
+/// or marker fill. Real markers sit under pen work, so these are painted first.
+pub(super) fn is_wash(e: &Element) -> bool {
+    matches!(e.brush, Some(Brush::Marker | Brush::Highlighter))
+        || matches!(e.style.fill_style, FillStyle::Hatch | FillStyle::Marker)
+}
+
+/// The order elements are painted in: frames and washes first, then everything else. Each group
+/// keeps document order (and frames still come before the elements inside them), so ink always
+/// lands on top of colour.
+pub(crate) fn paint_order(document: &Document) -> Vec<usize> {
+    let (mut back, front): (Vec<usize>, Vec<usize>) =
+        geometry::draw_order(document).into_iter().partition(|&i| {
+            let e = &document.elements[i];
+            e.kind == "frame" || is_wash(e)
+        });
+    back.extend(front);
+    back
+}
+
 /// Draw every visible element onto `root`, in painting order.
 pub fn document(mut root: El, document: &Document, context: &RenderContext) -> El {
     let theme = Theme::new(document, context);
     let index = Index::new(document);
     let zoom = context.viewport.zoom;
-    for i in geometry::draw_order(document) {
+    for i in paint_order(document) {
         let e = &document.elements[i];
         if e.hidden || context.only.is_some_and(|only| !only.contains(&e.id)) {
             continue;

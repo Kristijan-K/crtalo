@@ -20,6 +20,14 @@ pub struct Headless {
     pub until: Option<f32>,
     /// The asset folder, when it is not beside the document.
     pub assets: Option<PathBuf>,
+    /// Write the drawing to this file and exit. The format follows the extension.
+    pub export: Option<PathBuf>,
+    /// The picture size in pixels for exports and pictures. 1200x800 when absent.
+    pub size: Option<[f32; 2]>,
+    /// The dark theme for exports and pictures.
+    pub dark: bool,
+    /// Pixels per drawing unit for PNG exports: 1, 2 or 3.
+    pub export_scale: Option<f32>,
 }
 
 impl Headless {
@@ -108,6 +116,48 @@ impl Headless {
                     out.assets = Some(needed()?.into());
                     i += 1;
                 }
+                "--export" => {
+                    let path = needed()?;
+                    if path.trim().is_empty() {
+                        return Err("--export needs a file name, such as out.svg".into());
+                    }
+                    out.export = Some(path.into());
+                    i += 1;
+                }
+                "--size" => {
+                    let text = needed()?;
+                    let n: Vec<f32> = text
+                        .split('x')
+                        .map(|n| n.trim().parse::<f32>())
+                        .collect::<Result<_, _>>()
+                        .map_err(|_| format!("--size is WxH in pixels: {text}"))?;
+                    let ok = n.len() == 2
+                        && n.iter()
+                            .all(|n| n.is_finite() && (1.0..=8192.0).contains(n));
+                    if !ok {
+                        return Err(format!(
+                            "--size is WxH with each side from 1 to 8192: {text}"
+                        ));
+                    }
+                    out.size = Some([n[0], n[1]]);
+                    i += 1;
+                }
+                "--export-scale" => {
+                    let text = needed()?;
+                    let scale = text
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|s| [1.0, 2.0, 3.0].contains(s));
+                    let Some(scale) = scale else {
+                        return Err(format!("--export-scale is 1, 2 or 3: {text}"));
+                    };
+                    out.export_scale = Some(scale);
+                    i += 1;
+                }
+                "--theme" => {
+                    out.dark = needed()? == "dark";
+                    i += 1;
+                }
                 _ => {}
             }
             i += 1;
@@ -171,7 +221,17 @@ mod tests {
         assert_eq!(h.only.unwrap().len(), 2);
         assert_eq!(parse("--fit --plain").unwrap().fit, Some(PADDING));
         assert_eq!(parse("--fit 8").unwrap().fit, Some(8.0));
-        assert_eq!(parse("--size 10x10").unwrap(), Headless::default());
+        assert_eq!(parse("--size 10x10").unwrap().size, Some([10.0, 10.0]));
+        assert_eq!(
+            parse("--export out.svg").unwrap().export,
+            Some("out.svg".into())
+        );
+        assert!(parse("--theme dark").unwrap().dark);
+        assert_eq!(parse("--export-scale 2").unwrap().export_scale, Some(2.0));
+        assert!(parse("--export-scale 4").is_err());
+        for bad in ["--size 0x10", "--size 10", "--size 10x10x10"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
         for bad in [
             "--view 1,2,3",
             "--view 0,0,0,5",
