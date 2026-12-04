@@ -3,8 +3,10 @@
 mod cards;
 pub mod excalidraw;
 pub mod files;
+mod font_metrics;
 pub mod mermaid;
 pub mod pdf;
+mod shadow;
 
 use crate::geometry::{self, Index, Point};
 use crate::ink::{self, StrokeInput};
@@ -256,6 +258,39 @@ fn outline_element(out: &mut String, e: &Element, theme: &Theme, mine: Option<&i
     };
     let Some(kind) = kind else { return };
     let fill = theme.fill(e);
+    if kind == ink::outline::Shape::Rect && e.hand.is_none_or(|h| h == Hand::Clean) {
+        // Keep true rounded rectangles in the vector formats instead of flattening the corners
+        // into line segments. Rotation is applied to the complete box, including its stroke.
+        let radius = e.style.corner_radius.min(e.w / 2.0).min(e.h / 2.0).max(0.0);
+        let stroke = theme.color(&e.style.stroke);
+        let fill_text = if fill.a > 0.0 {
+            css(fill)
+        } else {
+            "none".into()
+        };
+        let stroke_text = if stroke.a > 0.0 && e.style.stroke_width > 0.0 {
+            css(stroke)
+        } else {
+            "none".into()
+        };
+        let dashes = dash_array(e.style.dash, e.style.stroke_width)
+            .map_or(String::new(), |d| format!(" stroke-dasharray='{d}'"));
+        let transform = if e.rotation != 0.0 {
+            let c = geometry::centre(e);
+            format!(
+                " transform='rotate({:.2} {:.2} {:.2})'",
+                e.rotation, c[0], c[1]
+            )
+        } else {
+            String::new()
+        };
+        let _ = writeln!(
+            out,
+            "<rect x='{:.2}' y='{:.2}' width='{:.2}' height='{:.2}' rx='{radius:.2}' fill='{fill_text}' fill-opacity='{:.3}' stroke='{stroke_text}' stroke-opacity='{:.3}' stroke-width='{:.2}' stroke-linecap='round' stroke-linejoin='round'{dashes}{transform}/>",
+            e.x, e.y, e.w, e.h, fill.a, stroke.a, e.style.stroke_width
+        );
+        return;
+    }
     let outline: Vec<Point> = geometry::outline(e, 0.1);
     polygon(out, &outline, fill);
     if e.hand.is_some_and(|h| h != Hand::Clean) {
@@ -530,7 +565,8 @@ fn label_text(out: &mut String, e: &Element, theme: &Theme) {
         let y = e.y + placed.at[1] + (i as f32 + 0.5) * line;
         let _ = writeln!(
             out,
-            "<text x='{x:.2}' y='{y:.2}' font-family='{family}' font-size='{size:.2}' fill='{}' text-anchor='{anchor}' dominant-baseline='middle'>{}</text>",
+            "<text x='{x:.2}' y='{y:.2}' font-family='{family}' font-size='{size:.2}' font-weight='{:.0}' fill='{}' text-anchor='{anchor}' dominant-baseline='middle' xml:space='preserve'>{}</text>",
+            placed.look.weight,
             css(color),
             esc(text)
         );
@@ -556,7 +592,15 @@ fn element_svg(
         "line" | "arrow" => connector(out, index, e, theme),
         "ellipse" | "diamond" | "rect" | "ui_button" | "ui_input" | "ui_card" | "ui_modal"
         | "ui_navbar" => {
+            shadow::element(out, e);
             outline_element(out, e, theme, mine);
+            label_text(out, e, theme);
+        }
+        "sticky" => {
+            shadow::element(out, e);
+            let mut r = e.clone();
+            r.kind = "rect".into();
+            outline_element(out, &r, theme, mine);
             label_text(out, e, theme);
         }
         "text" => label_text(out, e, theme),
@@ -682,6 +726,142 @@ mod tests {
         assert_eq!(dash_array(Dash::Solid, 2.0), None);
         assert!(dash_array(Dash::Dashed, 2.0).is_some_and(|d| d.contains(' ')));
         assert!(dash_array(Dash::Dotted, 2.0).is_some_and(|d| d.starts_with("0.01 ")));
+    }
+
+    #[test]
+    fn cards_modals_stickies_and_code_export_soft_shadows_in_both_formats() {
+        let mut d = Document::default();
+        for (i, kind) in ["ui_card", "ui_modal", "sticky", "code", "rect"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut e = Element::new(kind, 10.0 + i as f32 * 80.0, 40.0);
+            e.w = 60.0;
+            e.h = 50.0;
+            if kind == "code" {
+                e.code = Some(crate::scene::CodeData {
+                    text: "let x = 1;".into(),
+                    ..Default::default()
+                });
+            }
+            d.elements.push(e);
+        }
+        let viewport = Viewport::default();
+        let svg = svg(
+            &d,
+            &Options {
+                viewport: &viewport,
+                size: [450.0, 150.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        for kind in ["ui_card", "ui_modal", "sticky", "code"] {
+            assert!(
+                svg.contains(&format!("data-shadow='{kind}'")),
+                "missing {kind} shadow: {svg}"
+            );
+        }
+        assert!(!svg.contains("data-shadow='rect'"));
+        let pdf = pdf::from_svg(&svg).unwrap();
+        let pdf = String::from_utf8_lossy(&pdf);
+        assert!(
+            pdf.matches(" c\n").count() >= 300,
+            "soft rounded layers are absent: {pdf}"
+        );
+        assert!(
+            pdf.contains("/ca 0.0"),
+            "shadow transparency is absent: {pdf}"
+        );
+    }
+
+    #[test]
+    fn shadow_rotation_opacity_and_visibility_follow_the_element() {
+        let mut d = Document::default();
+        let mut card = Element::new("ui_modal", 150.0, 100.0);
+        card.rotation = 30.0;
+        card.style.opacity = 0.4;
+        d.elements.push(card.clone());
+        let viewport = Viewport::default();
+        let options = Options {
+            viewport: &viewport,
+            size: [400.0, 300.0],
+            dark: false,
+            paper: Some("#ffffff"),
+            only: None,
+            assets: &[],
+            mine: None,
+        };
+        let output = svg(&d, &options);
+        assert!(output.contains("<g opacity='0.400'>"));
+        assert!(output.contains("<g data-shadow='ui_modal' transform='rotate(30.00"));
+        let pdf = String::from_utf8_lossy(&pdf::from_svg(&output).unwrap()).into_owned();
+        assert!(pdf.contains("0.8660254 0.5 -0.5 0.8660254"), "{pdf}");
+        d.elements[0].hidden = true;
+        assert!(!svg(&d, &options).contains("data-shadow="));
+    }
+
+    #[test]
+    fn clean_rounded_boxes_remain_rounded_rects_in_vector_output() {
+        let mut d = Document::default();
+        let mut e = Element::new("rect", 10.0, 20.0);
+        e.x = 10.0;
+        e.y = 20.0;
+        e.w = 40.0;
+        e.h = 20.0;
+        e.style.corner_radius = 50.0;
+        d.elements.push(e);
+        let viewport = Viewport::default();
+        let svg = svg(
+            &d,
+            &Options {
+                viewport: &viewport,
+                size: [100.0, 100.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        assert!(svg.contains("rx='10.00'"), "{svg}");
+        let pdf = pdf::from_svg(&svg).unwrap();
+        let pdf = String::from_utf8_lossy(&pdf);
+        assert!(
+            pdf.contains("45.523 20.000 50.000 24.477 50.000 30.000 c"),
+            "{pdf}"
+        );
+    }
+
+    #[test]
+    fn svg_labels_preserve_spaces_that_are_used_for_text_alignment() {
+        let mut d = Document::default();
+        let mut e = Element::new("text", 100.0, 60.0);
+        e.w = 300.0;
+        e.h = 50.0;
+        e.label = Some("one   two".into());
+        d.elements.push(e);
+        let viewport = Viewport::default();
+        let output = svg(
+            &d,
+            &Options {
+                viewport: &viewport,
+                size: [400.0, 200.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        let label = output
+            .lines()
+            .find(|line| line.contains("one   two</text>"))
+            .unwrap();
+        assert!(label.contains("xml:space='preserve'"), "{label}");
     }
 
     #[test]
