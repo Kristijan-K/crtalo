@@ -221,6 +221,9 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             color,
         ),
         "ellipse" => shape().stroke_path(&circle(12.0, 12.0, 7.6), STROKE, LineCap::Round, color),
+        "pin" => shape()
+            .stroke_path(&circle(12.0, 9.0, 5.4), STROKE, LineCap::Round, color)
+            .stroke(vec![[12.0, 14.4], [12.0, 20.5]], STROKE, color),
         "diamond" => shape().stroke_with(
             vec![[12.0, 4.0], [20.0, 12.0], [12.0, 20.0], [4.0, 12.0]],
             true,
@@ -304,6 +307,19 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             .fill(circle_points(16.5, 7.5, 3.0), color)
             .fill(
                 vec![[5.4, 18.6], [7.0, 17.0], [8.0, 18.0], [6.4, 19.6]],
+                color,
+            ),
+        // A dashed marquee with a corner handle: mark part of the canvas.
+        "region" => shape()
+            .stroke(vec![[5.0, 8.0], [5.0, 5.0], [8.0, 5.0]], STROKE, color)
+            .stroke(vec![[11.0, 5.0], [13.0, 5.0]], STROKE, color)
+            .stroke(vec![[16.0, 5.0], [19.0, 5.0], [19.0, 8.0]], STROKE, color)
+            .stroke(vec![[19.0, 11.0], [19.0, 13.0]], STROKE, color)
+            .stroke(vec![[5.0, 11.0], [5.0, 13.0]], STROKE, color)
+            .stroke(vec![[5.0, 16.0], [5.0, 19.0], [8.0, 19.0]], STROKE, color)
+            .stroke(vec![[11.0, 19.0], [13.0, 19.0]], STROKE, color)
+            .fill(
+                vec![[14.0, 14.0], [20.0, 16.5], [17.0, 17.3], [16.3, 20.2]],
                 color,
             ),
         "laser" => shape()
@@ -458,9 +474,9 @@ fn divider(p: &Palette) -> El {
 /// used tools into the More flyout and adds its button.
 fn width_of(collapsed: bool, gap: f32) -> f32 {
     let (tools, dividers, children) = if collapsed {
-        (492.0, 3.0, 20.0)
+        (526.0, 3.0, 21.0)
     } else {
-        (628.0, 4.0, 25.0)
+        (662.0, 4.0, 26.0)
     };
     tools + dividers + (children - 1.0) * gap + 12.0
 }
@@ -596,6 +612,17 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
             tool(p, "tool-frame", "frame", "Frame", "F", false)
                 .on_press(|s: &mut AppState| s.insert("frame")),
         )
+        .child(
+            tool(
+                p,
+                "tool-pin",
+                "pin",
+                "Pin (numbered marker)",
+                "N",
+                s.tool == Tool::Pin,
+            )
+            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Pin), tx)),
+        )
         .child(divider(p));
     if collapsed {
         row = row.child(
@@ -608,7 +635,7 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                 s.popover == Some(Popover::MoreTools),
             )
             .label("More tools")
-            .help("More tools — image, code card, UI primitive, laser, eyedropper")
+            .help("More tools — image, code card, UI primitive, laser, eyedropper, region")
             .on_press(|s: &mut AppState| {
                 s.popover = if s.popover == Some(Popover::MoreTools) {
                     None
@@ -659,6 +686,13 @@ const MORE_TOOLS: &[(&str, &str, &str, &str, MoreAction)] = &[
         "Eyedropper",
         "Q",
         MoreAction::Tool(Tool::Eyedropper),
+    ),
+    (
+        "tool-region",
+        "region",
+        "Region",
+        "Z",
+        MoreAction::Tool(Tool::Region),
     ),
 ];
 
@@ -822,6 +856,12 @@ pub(super) fn diagram_menu(p: &Palette) -> El {
             item("insert-timeline", "Timeline").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert_timeline();
+            }),
+        )
+        .child(
+            item("insert-markdown", "Markdown note").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.insert_markdown();
             }),
         );
     panel(p)

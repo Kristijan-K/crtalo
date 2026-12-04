@@ -273,9 +273,9 @@ fn stamps() -> Tool {
 
 fn place(profile: Profile) -> Tool {
     let description = if profile == Profile::Headless {
-        r##"Put an image (absolute path or base64), code card, saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; timeline (lanes, tracks and events over time; replays as a clock). They are editable. at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (absolute path or base64), code card, markdown card (a card that scrolls in the window; exports and replay show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; timeline (lanes, tracks and events over time; replays as a clock). They are editable. at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     } else {
-        r##"Put an image (base64), code card, saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; timeline (lanes, tracks and events over time; replays as a clock). They are editable. at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (base64), code card, markdown card (a card that scrolls in the window; exports and replay show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; timeline (lanes, tracks and events over time; replays as a clock). They are editable. at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     };
     Tool {
         name: "place",
@@ -288,6 +288,8 @@ fn place(profile: Profile) -> Tool {
             json!({
                 "image": {"anyOf":[{"type":"string"},{"type":"object","properties":{"path":{"type":"string"},"data":{"type":"string"},"id":{"type":"string"}}}]},
                 "code": {"type":"string"},
+                "markdown": text("Markdown source, at most 200,000 characters"),
+                "plain": {"type":"boolean"},
                 "stamp": text("Name of a saved stamp (see stamps), placed whole"),
                 "mermaid": {"type":"string"},
                 "svg": {"type":"string"},
@@ -300,6 +302,28 @@ fn place(profile: Profile) -> Tool {
                 "title": {"type":"string"},
                 "highlight": {"type":"array","items":{"type":"integer"}},
                 "hand": choice(Hand::NAMES),
+            }),
+        ),
+    }
+}
+
+fn pins() -> Tool {
+    Tool {
+        name: "pins",
+        title: "Pin numbered markers",
+        read_only: false,
+        destructive: false,
+        description: r##"Numbered pins on anything: a picture, code card, table, shape or the canvas. A pin belongs to what it is on and moves with it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing. Example: {"pins":[{"at":[420,180],"note":"Login fails here"},{"at":[600,240]}]}"##,
+        schema: object(
+            &["pins"],
+            json!({
+                "pins": {"type":"array","maxItems":50,"items": object(&["at"], json!({
+                    "at": point(),
+                    "on": text("Element id to pin to; default is what is under at"),
+                    "note": text("Text beside the pin, up to 500 characters"),
+                    "color": text("#rrggbb, default #e03131"),
+                }))},
+                "renumber": {"type":"array","items":{"type":"string"},"description":"Picture ids, or \"canvas\" for the drawing series, to renumber after placing"},
             }),
         ),
     }
@@ -386,6 +410,7 @@ fn headless() -> Vec<Tool> {
         look_tool(),
         revise(),
         place(Profile::Headless),
+        pins(),
         stamps(),
         layout_align(),
         finish(Profile::Headless),
@@ -406,6 +431,8 @@ fn headless() -> Vec<Tool> {
                     "paper": text("#rrggbb or none"),
                     "seconds": {"type":"number","minimum":2,"maximum":60},
                     "show_tip": {"type":"boolean","description":"Widen the video crop for the pen"},
+                    "chrome": {"type":"boolean","description":"Off by default: render the app window with its toolbars (png, mp4, gif)"},
+                    "ui_script": {"type":"array","maxItems":300,"description":"With chrome: clicks, drags and keys to play, see the skill","items":{"type":"object"}},
                 }),
             ),
         },
@@ -477,7 +504,7 @@ pub fn plan_schema() -> Value {
                     "bindings": {"type":"object","properties":{"start_id":{"type":"string"},"end_id":{"type":"string"}}}
                 }))}
             })),
-            "video": {"type":"object","properties":{"duration_seconds":{"type":"number","minimum":2,"maximum":60},"show_tip":{"type":"boolean"}}}
+            "video": {"type":"object","properties":{"duration_seconds":{"type":"number","minimum":2,"maximum":60},"show_tip":{"type":"boolean"},"chrome":{"type":"boolean"}}}
         }),
     )
 }
@@ -537,6 +564,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             look_tool(),
             revise(),
             place(profile),
+            pins(),
             stamps(),
             layout_align(),
             finish(profile),
@@ -760,9 +788,9 @@ mod tests {
         }
         // The typed architecture editor adds a tool and a nested field schema.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 18_200, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 19_800, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 23_000,
+            size(Profile::Headless) <= 25_700,
             "{}",
             size(Profile::Headless)
         );
@@ -888,6 +916,6 @@ mod tests {
         );
         assert!(prompt("draw_like_a_person", &json!({})).is_err());
         assert!(prompt("nope", &json!({})).is_err());
-        assert!(guide().contains("15–60 strokes") && guide().len() < 8_000);
+        assert!(guide().contains("15–60 strokes") && guide().len() < 8_200);
     }
 }

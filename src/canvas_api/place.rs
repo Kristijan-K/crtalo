@@ -3,9 +3,12 @@
 use super::args::{Field, Object, Problems};
 use super::draw::{check_id, receipt};
 use super::{Draft, Host, Outcome, ToolResult, geometry, look, review};
-use crate::scene::{Author, CodeData, Document, Element, Hand, ImageData};
+use crate::scene::{Author, CodeData, Document, Element, Hand, ImageData, MarkdownData};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+
+/// Characters of Markdown source one card may hold (the same limit the document enforces).
+const MAX_MARKDOWN: usize = 200_000;
 
 /// Formats handed to the import module, by the name models use.
 const TEXT_FORMATS: &[&str] = &[
@@ -50,6 +53,8 @@ fn import_text(
 const FIELDS: &[Field] = &[
     ("image", &["picture"]),
     ("code", &[]),
+    ("markdown", &[]),
+    ("plain", &[]),
     ("stamp", &[]),
     ("mermaid", &[]),
     ("svg", &[]),
@@ -73,7 +78,7 @@ const FIELDS: &[Field] = &[
 pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
     let mut problems = Problems::default();
     let call = Object::read(arguments, "", FIELDS, &mut problems);
-    let given: Vec<&str> = ["image", "code", "stamp"]
+    let given: Vec<&str> = ["image", "code", "markdown", "stamp"]
         .iter()
         .chain(TEXT_FORMATS)
         .copied()
@@ -101,7 +106,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         problems.add(
             "arguments",
             if given.is_empty() {
-                "give one of image, code, stamp, mermaid, svg, sql, compose, openapi, excalidraw, table or timeline"
+                "give one of image, code, markdown, stamp, mermaid, svg, sql, compose, openapi, excalidraw, table or timeline"
                     .to_owned()
             } else {
                 format!("give only one of {}", given.join(", "))
@@ -113,8 +118,22 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         .then(|| look::source(draft, &call, "image", &mut problems))
         .flatten();
     let text = (*what != "image")
-        .then(|| call.text(what, 500_000, &mut problems))
+        .then(|| call.text(what, 800_000, &mut problems))
         .flatten();
+    let plain = call.flag("plain", &mut problems).unwrap_or(false);
+    if *what == "markdown"
+        && text
+            .as_ref()
+            .is_some_and(|t| t.chars().count() > MAX_MARKDOWN)
+    {
+        problems.add(
+            "markdown",
+            format!("must be at most {MAX_MARKDOWN} characters"),
+        );
+    }
+    if *what != "markdown" && call.has("plain") {
+        problems.add("plain", "only applies to markdown");
+    }
     if text.as_ref().is_some_and(|t| t.trim().is_empty()) {
         problems.add(*what, "is empty");
     }
@@ -185,6 +204,20 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
             Ok(elements) => elements,
             Err(e) => return Err(Problems::one("stamp", e)),
         },
+        "markdown" => {
+            let text = text.unwrap_or_default();
+            let [natural_w, natural_h] = crate::import::markdown_note_size(&text, plain);
+            let [w, h] = match size {
+                // A single number is the width; the height is the text's own.
+                Some([w, _]) if width_only => [w, natural_h],
+                Some(size) => size,
+                None => [natural_w, natural_h],
+            };
+            let mut e = Element::new("markdown", 0.0, 0.0);
+            (e.w, e.h) = (w, h);
+            e.markdown = Some(MarkdownData { text, plain });
+            vec![e]
+        }
         "code" => {
             let text = text.unwrap_or_default();
             let columns = text
@@ -238,7 +271,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     if elements.is_empty() {
         return Err(Problems::one(*what, "contains nothing to place"));
     }
-    if matches!(*what, "image" | "code") {
+    if matches!(*what, "image" | "code" | "markdown") {
         let e = &mut elements[0];
         [e.x, e.y] = at.unwrap_or([centre[0] - e.w / 2.0, centre[1] - e.h / 2.0]);
         e.id = match id {
@@ -417,6 +450,36 @@ mod tests {
             fails(&mut d, "place", json!({"image":{"path":"/etc/hostname"}}))
                 .contains("cannot be read here")
         );
+    }
+
+    #[test]
+    fn markdown_places_one_card_in_its_box_and_refuses_too_much_text() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "place",
+            json!({"markdown":"# Title\n\nWrite **markdown**.","at":[40,50],"box":[400,200],"id":"note"}),
+        );
+        let note = d.element("note").unwrap();
+        assert_eq!(note.kind, "markdown");
+        assert_eq!([note.x, note.y, note.w, note.h], [40.0, 50.0, 400.0, 200.0]);
+        assert!(!note.markdown.as_ref().unwrap().plain);
+        run(
+            &mut d,
+            "place",
+            json!({"markdown":"*kept* as written","plain":true,"id":"raw"}),
+        );
+        let raw = d.element("raw").unwrap();
+        assert!(raw.markdown.as_ref().unwrap().plain);
+        assert_eq!(raw.w, 520.0, "the default width is 520");
+        assert!((120.0..=640.0).contains(&raw.h), "{}", raw.h);
+        assert_eq!(d.document.elements.len(), 2);
+        let long = "a".repeat(200_001);
+        assert!(fails(&mut d, "place", json!({"markdown": long})).contains("200000"));
+        assert!(
+            fails(&mut d, "place", json!({"markdown":"x","code":"y"})).contains("give only one")
+        );
+        assert_eq!(d.document.elements.len(), 2, "a refused card adds nothing");
     }
 }
 

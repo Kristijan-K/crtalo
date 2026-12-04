@@ -140,7 +140,7 @@ pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
         "wait" => result(wait(s, args)),
         "open_in_editor" => result(open_editor(s, args)),
         "export" => result(export(s, args)),
-        "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "finish"
+        "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins" | "finish"
         | "get_state" | "layout_align" | "diagram" => result(drawing_call(s, name, args)),
         _ => return None,
     })
@@ -324,7 +324,15 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     }
     if matches!(
         name,
-        "draw" | "fill" | "letter" | "shapes" | "revise" | "place" | "layout_align" | "diagram"
+        "draw"
+            | "fill"
+            | "letter"
+            | "shapes"
+            | "revise"
+            | "place"
+            | "pins"
+            | "layout_align"
+            | "diagram"
     ) && rest.get("revision").is_none_or(Value::is_null)
     {
         return Err(failure(
@@ -544,6 +552,9 @@ impl Host for ServiceHost {
             only: &[],
             mine: mine.as_ref(),
         };
+        if request.chrome {
+            return self.export_window(&shot, request);
+        }
         let (extension, output) = match request.format {
             ExportFormat::Png => ("png", None),
             ExportFormat::Svg => ("svg", Some(ExportFormat::Svg)),
@@ -567,6 +578,58 @@ impl Host for ServiceHost {
             Some(ExportFormat::Png) => unreachable!(),
         }
         Ok(json!({"path":path,"file":name,"format":extension,"frame":request.frame.describe()}))
+    }
+}
+
+impl ServiceHost {
+    /// The same export as a picture or video of the whole app window, with toolbar and panels.
+    fn export_window(&self, shot: &render::Shot, request: &ExportRequest) -> Result<Value, String> {
+        use render::chrome;
+        let (extension, name_ext) = match request.format {
+            ExportFormat::Png => ("png", "png"),
+            ExportFormat::Mp4 => ("mp4", "mp4"),
+            ExportFormat::Gif => ("gif", "gif"),
+            ExportFormat::Svg => return Err("chrome is for png, mp4 and gif".into()),
+        };
+        let path = export_file(&self.dir, &self.crop, name_ext);
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        match request.format {
+            ExportFormat::Png => {
+                render::replace_private(&path, &chrome::picture(shot, &request.script, &self.dir)?)?
+            }
+            ExportFormat::Mp4 => chrome::video(
+                shot,
+                request.seconds,
+                request.show_tip,
+                &request.script,
+                &path,
+                &self.dir,
+            )?,
+            _ => {
+                let video = self
+                    .dir
+                    .join(format!("window-{}.mp4", uuid::Uuid::new_v4().simple()));
+                let part = video.with_extension("gif");
+                let made = chrome::video(
+                    shot,
+                    request.seconds,
+                    request.show_tip,
+                    &request.script,
+                    &video,
+                    &self.dir,
+                )
+                .and_then(|()| render::mp4_to_gif(&video, &part, &path));
+                let _ = std::fs::remove_file(&video);
+                let _ = std::fs::remove_file(&part);
+                made?;
+            }
+        }
+        Ok(
+            json!({"path":path,"file":name,"format":extension,"chrome":true,"frame":request.frame.describe()}),
+        )
     }
 }
 
@@ -602,6 +665,8 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             ("paper", &[]),
             ("seconds", &[]),
             ("show_tip", &[]),
+            ("chrome", &[]),
+            ("ui_script", &[]),
         ],
         &mut p,
     );
@@ -649,6 +714,20 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     });
     let seconds = a.number("seconds", 2.0..=60.0, &mut p).unwrap_or(8.0) as f64;
     let show_tip = a.flag("show_tip", &mut p).unwrap_or(false);
+    let chrome = a.flag("chrome", &mut p).unwrap_or(false);
+    let raw_script = args.get("ui_script").filter(|v| !v.is_null());
+    if raw_script.is_some() && !chrome {
+        p.add(
+            "ui_script",
+            "needs chrome: true, which draws the app window",
+        );
+    }
+    if chrome && format == Some(ExportFormat::Svg) {
+        p.add(
+            "chrome",
+            "is for png, mp4 and gif; svg is the drawing alone",
+        );
+    }
     if id.is_empty() {
         p.add("id", "required");
     }
@@ -690,13 +769,34 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     } else {
         target
     };
+    let frame = if chrome {
+        render::chrome::frame(&draft.document, render::chrome::WINDOW)
+    } else {
+        look::frame(target, scale, 1600)
+    };
+    // Elements named in the script are placed in the window this frame draws.
+    let script = match raw_script {
+        Some(value) => {
+            let place = render::chrome::place_in_window(&draft.document, &frame);
+            render::chrome::script(value, &place).map_err(|why| {
+                let mut p = Problems::default();
+                p.add("ui_script", why);
+                checked(p)
+                    .err()
+                    .unwrap_or_else(|| failure("ui_script is not valid"))
+            })?
+        }
+        None => Vec::new(),
+    };
     let request = ExportRequest {
         format: format.unwrap(),
-        frame: look::frame(target, scale, 1600),
+        frame,
         dark: theme.unwrap_or(draft.dark),
         paper: paper.or(draft.paper.clone()),
         seconds,
         show_tip,
+        chrome,
+        script,
     };
     let host = || ServiceHost {
         local: render::LocalHost::new(dir.clone(), asset_dir(&dir), &draft.assets),

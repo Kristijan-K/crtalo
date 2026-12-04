@@ -234,15 +234,33 @@ Changes what is already there, without drawing it again. Every change is in one 
 
 Answer: as for `draw`.
 
+### `pins`
+
+Drops numbered pins on anything: a picture, code card, table, shape, lane or the blank canvas. A pin belongs to what it is on and moves and deletes with it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `pins` | One to 50 pins, each `{"at":[x,y], "on":"id", "note":"text", "color":"#rrggbb"}`. `at` is required. |
+| `at` | The pin's centre. Without `on`, the pin belongs to the topmost element under `at` that can hold a pin, or to the canvas. |
+| `on` | An element id to pin to instead. Lines, arrows, strokes, text and other pins cannot hold a pin. |
+| `note` | Text beside the pin, up to 500 characters. It is a text element in the pin's colour, on the same host and in the same group. |
+| `color` | The pin's colour, `#rrggbb`. Default `#e03131`. |
+| `renumber` | Picture ids, or `"canvas"` for the drawing series, to renumber after placing. Another element id also means the drawing series. |
+
+Answer: as for `draw`, plus `pins`: one `{"id", "number", "host", "series"}` per pin. `host` is null on the canvas; `series` is `"drawing"` or the picture id.
+
 ### `place`
 
-Puts a picture, code, a saved stamp or an import on the canvas. Each call takes one source.
+Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas. Each call takes one source.
 
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required. |
 | `image` | An absolute path string, `{"path": …}`, or `{"data": "<base64>"}`. |
 | `code` | Source text for a code card. |
+| `markdown` | Markdown source, at most 200,000 characters, for a card that shows formatted text. The card scrolls with the wheel in the window; exports and replay show its top. |
+| `plain` | With `markdown`: show the text exactly as written, without reading Markdown. |
 | `lang` | The language of `code`, for colours. |
 | `highlight` | Line numbers of `code` to highlight. |
 | `title` | The title of a code card. |
@@ -253,7 +271,7 @@ Puts a picture, code, a saved stamp or an import on the canvas. Each call takes 
 | `table` | CSV or Markdown: an editable table. |
 | `timeline` | Timeline source: a first line `timeline`, then lane, track and event lines. A bad line is refused with its number. See `timeline.md`. |
 | `at` | The top-left corner, for every source. Without `at`, the content is centred on the page. |
-| `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. |
+| `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. A Markdown card defaults to 520 wide, and as tall as its text up to 640. |
 | `hand` | The hand the element is drawn with (see `hand-drawing.md`). |
 | `element_id` | An id for the new element, for an image or a code card. |
 
@@ -309,6 +327,8 @@ Writes a file of the drawing. `png` and `svg` finish at once; `mp4` and `gif` ru
 | `paper` | A colour, or `none` for a transparent background. |
 | `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`. |
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
+| `chrome` | Off by default. `true` renders the whole app window with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. |
+| `ui_script` | With `chrome`: up to 300 clicks, drags and keys played on the toolbar. See `export-and-replay.md`. |
 
 Answer for `png` and `svg`: `status` `succeeded`, and `export` with `file`, `format`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.
 
@@ -352,7 +372,7 @@ Builds a whole simple diagram or hand drawing from one plan, in one call. The dr
 | Argument | Meaning |
 |---|---|
 | `plan` | `{title, elements}`. `elements` is a list of 1 to 500 items, each with `id`, `kind`, `x`, `y`, `w`, `h`, and optionally `label`, `points`, `d`, `style` (`stroke`, `fill`, `stroke_width`, `corner_radius`) and `bindings` (`start_id`, `end_id`). |
-| `video` | `{duration_seconds, show_tip}`: makes a replay video when given. `duration_seconds` is 2 to 60. |
+| `video` | `{duration_seconds, show_tip, chrome}`: makes a replay video when given. `duration_seconds` is 2 to 60. `chrome` (off by default) replays inside the whole app window, with its toolbar and panels. |
 
 Element kinds: `rect`, `ellipse`, `diamond`, `arrow`, `line`, `text`, `freehand`, `sticky`, `frame`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`. `points` are local to `x` and `y`; an arrow or line needs at least two. Arrows, labelled boxes, frames, sticky notes and UI kinds make a clean diagram; plain shapes and freehand strokes are a hand drawing. There is no fill unless `style.fill` is set.
 

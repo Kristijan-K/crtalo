@@ -443,7 +443,7 @@ mod tests {
                         draft = Some(open(&arguments));
                     }
                     "draw" | "fill" | "letter" | "shapes" | "diagram" | "look" | "revise"
-                    | "place" | "layout_align" | "get_state" | "finish" => {
+                    | "place" | "pins" | "layout_align" | "get_state" | "finish" => {
                         let current = draft.as_mut().unwrap_or_else(|| {
                             panic!("{name} call {i}: {tool} before canvas_open")
                         });

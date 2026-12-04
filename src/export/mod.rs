@@ -790,6 +790,7 @@ fn element_svg(
                 element_svg(out, index, &child, theme, assets, mine);
             }
         }
+        "markdown" => cards::markdown(out, e, theme),
         "frame" => {
             let mut r = e.clone();
             r.kind = "rect".into();

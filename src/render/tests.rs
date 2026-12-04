@@ -158,6 +158,8 @@ struct Canvas {
     only: Option<HashSet<String>>,
     assets: Assets,
     note: TextEdit,
+    /// The window's Markdown scroll, when the test is drawing the live window.
+    scroll: Option<HashMap<String, f32>>,
 }
 
 impl Canvas {
@@ -168,6 +170,7 @@ impl Canvas {
             only: None,
             assets: Assets::at("/nonexistent/opendraw.assets".into()).blocking(),
             note: TextEdit::new(""),
+            scroll: None,
         }
     }
     fn runtime(self) -> Runtime<Canvas> {
@@ -190,6 +193,7 @@ fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
         &s.assets,
     );
     context.only = s.only.as_ref();
+    context.scroll = s.scroll.as_ref();
     let root = el().key("root").w_full().h_full().instant_changes();
     super::document(root, &s.document, &context).child(rune::text(s.note.text.clone()).key("note"))
 }
@@ -594,4 +598,112 @@ fn timeline_at_origin() -> Element {
     let mut e = Element::new("timeline", 380.0, 260.0);
     e.id = "life".into();
     e
+}
+
+/// A Markdown card whose text is about four times as tall as the card.
+fn long_card(id: &str, x: f32, y: f32) -> Element {
+    let mut e = Element::new("markdown", 0.0, 0.0);
+    e.id = id.into();
+    (e.x, e.y, e.w, e.h) = (x, y, 420.0, 200.0);
+    let text = (0..40)
+        .map(|i| format!("Line {i} of the note.\n\n"))
+        .collect();
+    e.markdown = Some(crate::scene::MarkdownData { text, plain: false });
+    e
+}
+
+#[test]
+fn only_the_live_window_asks_a_markdown_card_to_scroll() {
+    let viewport = Viewport::default();
+    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let card = long_card("md", 0.0, 0.0);
+    let plain = context_for(&viewport, &assets, None);
+    assert!(
+        plain.scroll.is_none(),
+        "exports and replay start at the top"
+    );
+    assert_eq!(markdown_scroll(&plain, &card), None);
+    let mut map = HashMap::new();
+    map.insert("md".to_owned(), 60.0);
+    map.insert("huge".to_owned(), 1.0e9);
+    let windowed = context_for(&viewport, &assets, Some(&map));
+    assert_eq!(markdown_scroll(&windowed, &card), Some(60.0));
+    let mut huge = card.clone();
+    huge.id = "huge".into();
+    let max = geometry::markdown_max_scroll(&huge);
+    assert_eq!(
+        markdown_scroll(&windowed, &huge),
+        Some(max),
+        "clamped to the content"
+    );
+    let rect = Element::new("rect", 0.0, 0.0);
+    assert_eq!(markdown_scroll(&windowed, &rect), None);
+}
+
+fn context_for<'a>(
+    viewport: &'a Viewport,
+    assets: &'a Assets,
+    scroll: Option<&'a HashMap<String, f32>>,
+) -> RenderContext<'a> {
+    let mut context = RenderContext::new(viewport, [1200.0, 800.0], false, assets);
+    context.scroll = scroll;
+    context
+}
+
+#[test]
+fn a_scrolled_card_shows_a_thumb_and_fades_only_while_it_can_move() {
+    let theme = theme(None, false);
+    let card = long_card("md", 0.0, 0.0);
+    let max = geometry::markdown_max_scroll(&card);
+    assert!(max > 0.0);
+    let fill = Color::WHITE;
+    assert_eq!(
+        cards::markdown_overlay(&card, 0.0, fill, &theme, 1.0).len(),
+        7,
+        "a thumb and the fade"
+    );
+    assert_eq!(
+        cards::markdown_overlay(&card, max, fill, &theme, 1.0).len(),
+        1,
+        "only the thumb at the end"
+    );
+    let mut short = card.clone();
+    short.markdown.as_mut().unwrap().text = "Short".into();
+    assert!(cards::markdown_overlay(&short, 0.0, fill, &theme, 1.0).is_empty());
+}
+
+#[test]
+fn scrolling_a_card_redraws_that_card_and_nothing_else() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static DRAWN: AtomicUsize = AtomicUsize::new(0);
+    fn counted(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
+        let before = super::DRAWN.get();
+        let out = view(s, cx);
+        DRAWN.fetch_add(super::DRAWN.get() - before, Ordering::SeqCst);
+        out
+    }
+    let mut doc = Document::default();
+    doc.elements.push(long_card("md", 0.0, 0.0));
+    doc.elements.push(Element::new("rect", 700.0, 100.0));
+    let mut canvas = Canvas::new(doc);
+    canvas.scroll = Some(HashMap::from([("md".to_owned(), 0.0)]));
+    let env = Env {
+        system_dark: false,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new(canvas, counted, (1200.0, 800.0), env);
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let settled = DRAWN.load(Ordering::SeqCst);
+    rt.update(|s, _| {
+        s.scroll
+            .get_or_insert_with(HashMap::new)
+            .insert("md".into(), 40.0);
+    });
+    rt.frame(0.016);
+    assert_eq!(
+        DRAWN.load(Ordering::SeqCst),
+        settled + 1,
+        "one card redraws, the rest are reused"
+    );
 }

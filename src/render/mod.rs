@@ -12,7 +12,7 @@ use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
 use crate::scene::{Brush, Document, Element, FillStyle, Hand, Meta, Stage, Style, Viewport};
 use rune::{Color, El, el};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub struct RenderContext<'a> {
@@ -27,6 +27,9 @@ pub struct RenderContext<'a> {
     pub only: Option<&'a HashSet<String>>,
     /// The hand measured for `Hand::Mine`, if one has been saved.
     pub mine: Option<&'a crate::ink::HandProfile>,
+    /// How far each Markdown card is scrolled, by element ID. Only the live window sets it, so
+    /// exports, replay and headless renders always show the top of a card.
+    pub scroll: Option<&'a HashMap<String, f32>>,
 }
 
 impl<'a> RenderContext<'a> {
@@ -39,6 +42,7 @@ impl<'a> RenderContext<'a> {
             paper: None,
             only: None,
             mine: None,
+            scroll: None,
         }
     }
 
@@ -153,6 +157,9 @@ struct Local {
     origin: Point,
     zoom: f32,
     size: [f32; 2],
+    /// A Markdown card's scroll in world units, clamped to its content. None where a card is
+    /// not scrolled in the window: exports, replay and headless renders.
+    scroll: Option<f32>,
 }
 
 impl Local {
@@ -258,6 +265,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
                 ((b[2] - b[0]) * zoom).max(1.0),
                 ((b[3] - b[1]) * zoom).max(1.0),
             ],
+            scroll: markdown_scroll(context, e),
         };
         if x > context.size[0]
             || y > context.size[1]
@@ -275,6 +283,8 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         let mut version = DefaultHasher::new();
         fingerprint(e, &mut version);
         (theme, zoom.to_bits()).hash(&mut version);
+        // A scrolled card is another drawing, so its scroll is part of what it was drawn from.
+        local.scroll.map(f32::to_bits).hash(&mut version);
         if e.kind == "freehand" || e.kind == "timeline" {
             document.version.hash(&mut version);
         }
@@ -314,6 +324,17 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         );
     }
     root
+}
+
+/// The scroll of a Markdown card in the live window, clamped to its content. None for every other
+/// element, and for every card where the caller did not ask for scrolling.
+fn markdown_scroll(context: &RenderContext, e: &Element) -> Option<f32> {
+    if e.kind != "markdown" {
+        return None;
+    }
+    let scrolls = context.scroll?;
+    let raw = scrolls.get(&e.id).copied().unwrap_or(0.0);
+    Some(geometry::clamp_markdown_scroll(e, raw))
 }
 
 /// The parts of one element, in painting order: an elevated box's shadow comes first.
@@ -447,6 +468,10 @@ fn parts(
             .map(|c| turn(c, e))
             .into_iter()
             .collect(),
+        "markdown" => cards::markdown(local, e, theme)
+            .map(|c| turn(c, e))
+            .into_iter()
+            .collect(),
         "image" => cards::image(local, e, theme, picture)
             .map(|c| turn(c, e))
             .into_iter()
@@ -552,6 +577,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         rotation,
         group: _,
         parent: _,
+        pin,
         locked: _,
         hidden: _,
         author: _,
@@ -565,6 +591,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         image,
         code,
         table,
+        markdown,
         lane,
         timeline,
         source: _,
@@ -590,7 +617,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         text_color,
     } = style;
     let bits = |v: &Option<f32>| v.map(f32::to_bits);
-    (id, kind, label, brush, hand, closed, d, time_ms).hash(state);
+    (id, kind, label, brush, hand, closed, d, time_ms, pin).hash(state);
     [w, h, rotation, stroke_width, corner_radius, roughness]
         .map(|v| v.to_bits())
         .hash(state);
@@ -641,6 +668,9 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     }
     if let Some(table) = table {
         (&table.rows, table.header).hash(state);
+    }
+    if let Some(markdown) = markdown {
+        (&markdown.text, markdown.plain).hash(state);
     }
     lane.as_ref().map(|l| l.orientation).hash(state);
     // The replay moves `until` every frame, so it must reach the drawing.

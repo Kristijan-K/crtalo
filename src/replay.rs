@@ -1878,6 +1878,28 @@ mod tests {
         );
         assert_eq!(moment(&doc, 1.0, Some(1.0), true), doc);
     }
+
+    #[test]
+    fn three_pins_replay_in_document_order_and_end_as_the_document() {
+        let mut doc = Document::default();
+        for (i, at) in [[100.0, 100.0], [200.0, 100.0], [300.0, 100.0]]
+            .into_iter()
+            .enumerate()
+        {
+            let mut pin = crate::app::annotate::make_pin(at, i as u32 + 1, "#e03131");
+            pin.id = format!("pin{}", i + 1);
+            doc.elements.push(pin);
+        }
+        let plan = ReplayPlan::new(&doc, Some(1.0), None);
+        let sources: Vec<usize> = plan.parts.iter().map(|part| part.source).collect();
+        assert!(!sources.is_empty());
+        assert!(sources.windows(2).all(|w| w[0] <= w[1]), "{sources:?}");
+        assert!(
+            (0..3).all(|i| sources.contains(&i)),
+            "every pin is drawn: {sources:?}"
+        );
+        assert_eq!(moment(&doc, 1.0, Some(1.0), true), doc);
+    }
 }
 
 #[cfg(test)]

@@ -204,6 +204,7 @@ mod tests {
         edit.scope = Scope {
             add: false,
             edit: super::super::Edit::Only(["lane".to_owned()].into_iter().collect()),
+            region: None,
         };
         let before = edit.document.clone();
         assert!(
@@ -219,6 +220,7 @@ mod tests {
         edit.scope = Scope {
             add: false,
             edit: super::super::Edit::Only(["table".to_owned()].into_iter().collect()),
+            region: None,
         };
         assert!(fails(&mut edit, "diagram", json!({"tables":[{"id":"table","title":"T","fields":[{"id":"b","name":"b"},{"id":"a","name":"a"}]}]})).contains("outside"));
         assert_eq!(edit.document, before);

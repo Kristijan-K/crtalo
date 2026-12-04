@@ -113,6 +113,7 @@ fn rt_sized(s: AppState, w: f32, h: f32) -> Runtime<AppState> {
             scale: 1.0,
         },
     );
+    rt.on_key = Some(crate::app::on_key);
     rt.frame(0.0);
     rt
 }
@@ -307,4 +308,183 @@ fn clicking_a_layer_row_selects_that_element_and_its_toggles_work() {
         .unwrap()
         .hidden;
     assert!(hidden, "the hide toggle hides its own row");
+}
+
+fn small_box(id: &str, x: f32, y: f32) -> crate::scene::Element {
+    let mut e = rect_at(id, x, y);
+    e.w = 96.0;
+    e.h = 48.0;
+    e
+}
+
+fn drag(rt: &mut Runtime<AppState>, from: [f32; 2], to: [f32; 2]) {
+    rt.pointer_down(from[0], from[1]);
+    rt.pointer_move((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0);
+    rt.pointer_move(to[0], to[1]);
+    rt.pointer_up(to[0], to[1]);
+    rt.frame(0.02);
+}
+
+/// Two untidy boxes on the left, two in a clean row far to the right.
+fn two_clusters() -> AppState {
+    let mut s = state();
+    s.store.document.elements.push(small_box("a", 213.0, 301.0));
+    s.store.document.elements.push(small_box("b", 389.0, 313.0));
+    s.store.document.elements.push(small_box("c", 800.0, 300.0));
+    s.store.document.elements.push(small_box("d", 960.0, 300.0));
+    s
+}
+
+#[test]
+fn the_region_tool_is_on_the_toolbar_and_marks_a_region_that_tidy_alone_changes() {
+    let mut rt = rt_sized(two_clusters(), 1440.0, 900.0);
+    assert!(
+        has(&rt, "tool-region"),
+        "the Region tool has a toolbar button"
+    );
+    assert!(!has(&rt, "region-bar"), "nothing is marked yet");
+    click(&mut rt, "tool-region");
+    assert_eq!(rt.state.tool, Tool::Region);
+
+    // Drag a rectangle around the two untidy boxes only.
+    drag(&mut rt, [180.0, 270.0], [520.0, 400.0]);
+    assert_eq!(rt.state.tool, Tool::Select, "the tool returns to Select");
+    assert!(rt.state.region.is_some());
+    let mut inside = rt.state.region_ids();
+    inside.sort();
+    assert_eq!(inside, ["a", "b"]);
+    assert_eq!(
+        rt.state.selected,
+        ["a", "b"],
+        "the region selects what it holds"
+    );
+    assert!(has(&rt, "region-overlay"));
+    assert!(has(&rt, "region-bar"));
+    assert!(has(&rt, "region-ai") && has(&rt, "region-tidy") && has(&rt, "region-clear"));
+
+    let before = rt.state.store.document.clone();
+    click(&mut rt, "region-tidy");
+    let after = &rt.state.store.document;
+    let find = |d: &crate::scene::Document, id: &str| {
+        d.elements.iter().find(|e| e.id == id).unwrap().clone()
+    };
+    for id in ["c", "d"] {
+        assert_eq!(
+            find(after, id),
+            find(&before, id),
+            "{id} is outside the region"
+        );
+    }
+    let (a, b) = (find(after, "a"), find(after, "b"));
+    assert_eq!(
+        a.y + a.h / 2.0,
+        b.y + b.h / 2.0,
+        "the two inside are now level"
+    );
+    assert_ne!(find(&before, "a").y, find(&before, "b").y);
+    assert!(rt.state.status.starts_with("Tidied"), "{}", rt.state.status);
+
+    // One undo puts everything back.
+    assert!(rt.state.store.can_undo());
+    rt.state.undo(false);
+    assert_eq!(rt.state.store.document, before, "tidy is one undo step");
+}
+
+#[test]
+fn a_click_escape_or_the_cross_clears_the_region() {
+    let mut rt = rt_sized(two_clusters(), 1440.0, 900.0);
+    for how in 0..3 {
+        click(&mut rt, "tool-region");
+        drag(&mut rt, [180.0, 270.0], [520.0, 400.0]);
+        assert!(rt.state.region.is_some(), "way {how}: marked");
+        match how {
+            0 => click(&mut rt, "region-clear"),
+            1 => {
+                rt.key(rune::KeyEvent {
+                    key: rune::Key::Escape,
+                    mods: rune::Mods::default(),
+                });
+                rt.frame(0.02);
+            }
+            _ => {
+                click(&mut rt, "tool-region");
+                rt.pointer_down(700.0, 600.0);
+                rt.pointer_up(700.0, 600.0);
+                rt.frame(0.02);
+            }
+        }
+        assert!(rt.state.region.is_none(), "way {how}: cleared");
+        assert!(!has(&rt, "region-bar") && !has(&rt, "region-overlay"));
+    }
+}
+
+#[test]
+fn z_selects_the_region_tool_and_ask_ai_opens_the_panel_scoped_to_it() {
+    let mut rt = rt_sized(two_clusters(), 1440.0, 900.0);
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Text("z".into()),
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+    assert_eq!(rt.state.tool, Tool::Region);
+    drag(&mut rt, [180.0, 270.0], [520.0, 400.0]);
+    click(&mut rt, "region-ai");
+    assert!(rt.state.ai_panel.open);
+    assert_eq!(rt.state.scope_name().as_deref(), Some("Region · 2 objects"));
+    // The request carries the region and only its elements.
+    let request = rt
+        .state
+        .request_for_test(crate::ai::Mode::Tidy, "tidy".into());
+    assert_eq!(request.selection.len(), 2);
+    let region = request.region.expect("a region");
+    assert!(region[0] <= 213.0 && region[2] >= 485.0, "{region:?}");
+    assert!(region[2] < 800.0, "stops before the other cluster");
+}
+
+#[test]
+fn a_narrow_toolbar_offers_region_in_the_more_flyout() {
+    let mut rt = rt_sized(state(), 900.0, 600.0);
+    click(&mut rt, "tool-more");
+    click(&mut rt, "more-tool-region");
+    assert_eq!(rt.state.tool, Tool::Region);
+}
+
+#[test]
+fn the_replay_bar_has_a_ui_toggle_for_the_exported_mp4_and_it_starts_off() {
+    let mut rt = rt_sized(two_clusters(), 1440.0, 900.0);
+    rt.state.open_replay();
+    rt.frame(0.02);
+    assert!(has(&rt, "replay-bar"));
+    assert!(has(&rt, "replay-ui"));
+    assert!(
+        !rt.state.replay_bar.as_ref().unwrap().with_ui,
+        "off by default"
+    );
+    click(&mut rt, "replay-ui");
+    assert!(rt.state.replay_bar.as_ref().unwrap().with_ui);
+    click(&mut rt, "replay-ui");
+    assert!(!rt.state.replay_bar.as_ref().unwrap().with_ui);
+    // The extra button leaves the bar inside the window.
+    let [x, _, w, _] = rect_of(&rt, "replay-bar");
+    assert!(x >= 0.0 && x + w <= 1440.0);
+    let [bx, _, bw, _] = rect_of(&rt, "replay-close");
+    assert!(bx + bw <= x + w, "Close stays inside the bar");
+}
+
+#[test]
+fn the_region_bar_never_covers_the_style_panel() {
+    let mut s = state();
+    s.store.document.elements.push(small_box("a", 30.0, 300.0));
+    s.store.document.elements.push(small_box("b", 200.0, 330.0));
+    let mut rt = rt_sized(s, 1280.0, 800.0);
+    click(&mut rt, "tool-region");
+    // A region that starts at the left edge of the canvas, right under the style panel.
+    drag(&mut rt, [10.0, 280.0], [400.0, 420.0]);
+    assert!(has(&rt, "region-bar") && has(&rt, "style-panel"));
+    assert!(
+        !overlaps(rect_of(&rt, "region-bar"), rect_of(&rt, "style-panel")),
+        "bar {:?} covers panel {:?}",
+        rect_of(&rt, "region-bar"),
+        rect_of(&rt, "style-panel")
+    );
 }

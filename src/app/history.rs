@@ -275,6 +275,7 @@ impl AppState {
         match load_version(&path) {
             Ok(document) => {
                 self.selected.clear();
+                self.region = None;
                 self.status = "Previewing a version · Esc to return".into();
                 self.versions.preview = Some((path, document));
             }

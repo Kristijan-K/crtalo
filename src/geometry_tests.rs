@@ -588,6 +588,9 @@ fn the_showcase_is_valid_and_hit_where_it_is_drawn() {
     d.elements.push(Element::new("lane", 1500.0, 200.0));
     d.elements.push(Element::new("database", 1800.0, 400.0));
     d.elements.push(Element::new("timeline", 2200.0, 200.0));
+    let mut card = Element::new("markdown", 1500.0, 700.0);
+    card.markdown.as_mut().unwrap().text = "# Note\n\nA card of **Markdown**.".into();
+    d.elements.push(card);
     d.validate().unwrap();
     let index = Index::new(&d);
     for e in d.elements.iter().filter(|e| !e.hidden && is_path(e)) {
@@ -761,4 +764,46 @@ fn marker_fill_bounds_follow_the_region_not_the_hands_allowance() {
             "{hand:?}: marker bounds {b:?} reach beyond the region"
         );
     }
+}
+
+#[test]
+fn markdown_height_estimates_the_lines_the_card_shows() {
+    let card = |text: &str, plain: bool| {
+        let mut e = Element::new("markdown", 0.0, 0.0);
+        e.w = 420.0;
+        e.markdown = Some(crate::scene::MarkdownData {
+            text: text.into(),
+            plain,
+        });
+        e
+    };
+    let one = markdown_height(&card("One line", false));
+    assert!((one - 21.0).abs() < 0.5, "one body line is 14 × 1.5: {one}");
+    assert!(
+        markdown_height(&card("# Big", false)) > one * 1.9,
+        "headings are taller"
+    );
+    let gap = markdown_height(&card("a\n\nb", false)) - 2.0 * one;
+    assert!(
+        (gap - 10.0).abs() < 0.5,
+        "a blank line is the paragraph gap: {gap}"
+    );
+    let fenced = markdown_height(&card("```\nx\ny\n```", false));
+    assert!(
+        (fenced - (2.0 * 18.75 + 16.0)).abs() < 0.5,
+        "two code lines and the block's padding: {fenced}"
+    );
+    assert!(
+        markdown_height(&card("# not a heading", true))
+            < markdown_height(&card("# not a heading", false))
+    );
+    let long = card(&"word ".repeat(2_000), false);
+    assert!(markdown_max_scroll(&long) > 0.0);
+    assert_eq!(markdown_max_scroll(&card("Short", false)), 0.0);
+    assert_eq!(clamp_markdown_scroll(&long, f32::NAN), 0.0);
+    assert_eq!(clamp_markdown_scroll(&long, -5.0), 0.0);
+    assert_eq!(
+        clamp_markdown_scroll(&long, 1.0e12),
+        markdown_max_scroll(&long)
+    );
 }

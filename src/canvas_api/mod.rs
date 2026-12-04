@@ -13,6 +13,7 @@ pub mod geometry;
 pub mod legacy;
 pub mod live;
 pub mod look;
+mod pins;
 mod place;
 pub mod render;
 mod review;
@@ -146,6 +147,7 @@ impl Mode {
                 "shapes",
                 "diagram",
                 "place",
+                "pins",
                 "stamps",
                 "finish",
             ],
@@ -158,6 +160,7 @@ impl Mode {
                 "revise",
                 "shapes",
                 "diagram",
+                "pins",
                 "finish",
             ],
             Mode::Diagram => &[
@@ -168,6 +171,7 @@ impl Mode {
                 "look",
                 "revise",
                 "place",
+                "pins",
                 "stamps",
                 "layout_align",
                 "draw",
@@ -198,20 +202,39 @@ impl Mode {
             Mode::Draw | Mode::Diagram => Scope {
                 add: true,
                 edit: only(&[selection, owned]),
+                region: None,
             },
             Mode::Annotate => Scope {
                 add: true,
                 edit: only(&[owned]),
+                region: None,
             },
             Mode::Tidy if selection.is_empty() => Scope {
                 add: true,
                 edit: Edit::All,
+                region: None,
             },
             Mode::Tidy => Scope {
                 add: false,
                 edit: only(&[selection]),
+                region: None,
             },
         }
+    }
+
+    /// The scope for a request about a region of the canvas: `selection` are the elements in it.
+    /// Tidy with nothing in the region changes nothing (it would otherwise mean the whole canvas).
+    pub fn scope_in(
+        self,
+        selection: &[String],
+        owned: &[String],
+        region: Option<[f32; 4]>,
+    ) -> Scope {
+        let mut scope = self.scope(selection, owned);
+        if region.is_some() && self == Mode::Tidy && selection.is_empty() {
+            scope.edit = Edit::Only(owned.iter().cloned().collect());
+        }
+        scope.within(region)
     }
 }
 
@@ -294,6 +317,11 @@ pub struct ExportRequest {
     pub paper: Option<String>,
     pub seconds: f64,
     pub show_tip: bool,
+    /// Render the whole app window, with its toolbar and panels, instead of the canvas alone.
+    /// Off by default; for feature demos. See `render::chrome`.
+    pub chrome: bool,
+    /// Checked events played in that window: clicks, drags and keys on the real toolbar.
+    pub script: Vec<Value>,
 }
 
 /// Where an image comes from.
@@ -371,6 +399,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "diagram" => diagram::diagram(draft, &arguments, host),
         "layout_align" => shapes::layout_align(draft, &arguments, host, true),
         "place" => place::place(draft, &arguments, host),
+        "pins" => pins::pins(draft, &arguments, host),
         "stamps" => stamp::list(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),
         "finish" => state::finish(draft, &arguments),

@@ -7,6 +7,8 @@ use uuid::Uuid;
 
 const MAX_ELEMENTS: usize = 10_000;
 const MAX_POINTS: usize = 50_000;
+/// Characters of Markdown source one card may hold.
+const MAX_MARKDOWN: usize = 200_000;
 
 /// The newest document version this build writes. Version 1 documents still load unchanged.
 pub const VERSION: u32 = 2;
@@ -27,6 +29,7 @@ pub const KINDS: &[&str] = &[
     "image",
     "code",
     "table",
+    "markdown",
     "ui_button",
     "ui_input",
     "ui_card",
@@ -175,6 +178,9 @@ pub struct Element {
     /// The frame, image or code card this element belongs to and moves with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// A numbered pin marker. Its label is its number; its parent, if any, is what it is pinned to.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pin: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -208,6 +214,9 @@ pub struct Element {
     pub code: Option<CodeData>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub table: Option<TableData>,
+    /// A card of Markdown source, drawn as formatted text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markdown: Option<MarkdownData>,
     /// Swimlane orientation. A lane is an independent parent for the content it contains.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lane: Option<LaneData>,
@@ -316,6 +325,15 @@ pub struct TableData {
     /// ordinary imported tables, preserving their existing format and behaviour.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub row_ids: Vec<String>,
+}
+
+/// The source of a Markdown card. A plain card shows its text exactly as written.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct MarkdownData {
+    pub text: String,
+    /// Shows the text as written, without reading Markdown syntax (a pasted `.txt` file).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub plain: bool,
 }
 
 names!(LaneOrientation { Horizontal = "horizontal", Vertical = "vertical" });
@@ -459,6 +477,7 @@ impl Element {
             "code" => (440.0, 200.0),
             "table" => (360.0, 160.0),
             "timeline" => (760.0, 520.0),
+            "markdown" => (420.0, 320.0),
             _ => (160.0, 100.0),
         };
         let label = match kind {
@@ -509,7 +528,7 @@ impl Element {
                 style.fill = "transparent".into();
                 style.corner_radius = 0.0;
             }
-            "code" => {
+            "code" | "markdown" => {
                 style.stroke = "auto".into();
                 style.fill = "auto".into();
                 style.corner_radius = 8.0;
@@ -535,6 +554,7 @@ impl Element {
                 header: true,
                 row_ids: Vec::new(),
             }),
+            markdown: (kind == "markdown").then(MarkdownData::default),
             lane: (kind == "lane").then(LaneData::default),
             timeline: (kind == "timeline").then(|| TimelineData {
                 text: crate::timeline::EXAMPLE.into(),
@@ -675,6 +695,7 @@ fn valid_content(e: &Element) -> bool {
         "image" => e.image.is_some(),
         "code" => e.code.is_some(),
         "table" => e.table.is_some(),
+        "markdown" => e.markdown.is_some(),
         "lane" => e.lane.is_some(),
         "timeline" => e.timeline.is_some(),
         _ => true,
@@ -701,6 +722,9 @@ fn valid_content(e: &Element) -> bool {
                     .flatten()
                     .all(|s| s.len() <= 4_096)
         })
+        && e.markdown
+            .as_ref()
+            .is_none_or(|m| m.text.chars().count() <= MAX_MARKDOWN)
         && e.table.as_ref().is_none_or(|t| {
             t.rows.len() <= 2_000
                 && t.rows.iter().all(|r| r.len() <= 200)
@@ -1067,6 +1091,45 @@ mod tests {
     }
 
     #[test]
+    fn markdown_cards_round_trip_and_leave_plain_out_of_the_file() {
+        let mut e = Element::new("markdown", 0.0, 0.0);
+        e.markdown = Some(MarkdownData {
+            text: "# Title\n\nSome **bold** text".into(),
+            plain: false,
+        });
+        let saved = serde_json::to_value(&e).unwrap();
+        assert!(saved["markdown"].get("plain").is_none());
+        let back: Element = serde_json::from_value(saved).unwrap();
+        assert_eq!(back, e);
+        e.markdown.as_mut().unwrap().plain = true;
+        let saved = serde_json::to_value(&e).unwrap();
+        assert_eq!(saved["markdown"]["plain"], true);
+    }
+
+    #[test]
+    fn markdown_cards_need_their_source_and_a_bounded_length() {
+        let check = |e: &Element| {
+            let mut d = Document::default();
+            d.elements.push(e.clone());
+            d.validate()
+        };
+        let mut e = Element::new("markdown", 0.0, 0.0);
+        assert!(check(&e).is_ok());
+        e.markdown = None;
+        assert!(check(&e).is_err(), "a markdown card needs its source");
+        e.markdown = Some(MarkdownData {
+            text: "a".repeat(200_000),
+            plain: false,
+        });
+        assert!(check(&e).is_ok());
+        e.markdown.as_mut().unwrap().text.push('a');
+        assert!(
+            check(&e).is_err(),
+            "more than 200,000 characters is refused"
+        );
+    }
+
+    #[test]
     fn stale_and_out_of_scope_patches_do_not_modify_the_document() {
         let mut doc = Document::default();
         doc.elements.push(Element::new("rect", 100.0, 100.0));
@@ -1201,6 +1264,22 @@ mod tests {
         let once = doc.clone();
         retire_default_fills(&mut doc);
         assert_eq!(doc, once, "retiring is idempotent");
+    }
+
+    #[test]
+    fn a_pin_flag_is_saved_only_when_set_and_older_documents_load() {
+        let plain = Element::new("ellipse", 0.0, 0.0);
+        let text = serde_json::to_string(&plain).unwrap();
+        assert!(!text.contains("\"pin\""), "{text}");
+        let old: Element = serde_json::from_str(&text).unwrap();
+        assert!(!old.pin);
+
+        let mut pin = plain.clone();
+        pin.pin = true;
+        let text = serde_json::to_string(&pin).unwrap();
+        assert!(text.contains("\"pin\":true"), "{text}");
+        let back: Element = serde_json::from_str(&text).unwrap();
+        assert!(back.pin);
     }
 }
 

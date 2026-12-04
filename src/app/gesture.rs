@@ -7,6 +7,7 @@ use super::{AppState, Modal};
 use crate::geometry::{self, Point};
 use crate::scene::{Author, Bindings, Brush, Document, Element};
 use rune::{Drag, Phase, TextEdit, WheelEvent};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 const MAX_PEN_POINTS: usize = 50_000;
@@ -33,6 +34,11 @@ pub(super) enum Gesture {
         start: [f32; 2],
         current: [f32; 2],
         additive: bool,
+    },
+    /// Marking a region for Tidy or AI with the Region tool.
+    Region {
+        start: [f32; 2],
+        current: [f32; 2],
     },
     Resize {
         before: Document,
@@ -72,6 +78,10 @@ pub(super) enum Gesture {
     },
     Pan {
         last: [f32; 2],
+    },
+    /// A press with the Pin tool. A release close to it places a pin there.
+    Pin {
+        start: Point,
     },
     /// A drag with the image tool over the selected picture.
     Image {
@@ -370,6 +380,13 @@ impl AppState {
             });
             return;
         }
+        if self.tool == Tool::Region {
+            self.gesture = Some(Gesture::Region {
+                start: point,
+                current: point,
+            });
+            return;
+        }
         if self.tool == Tool::Eraser {
             self.gesture = Some(Gesture::Erase {
                 before: self.store.document.clone(),
@@ -402,6 +419,10 @@ impl AppState {
                     12.0 / self.store.document.viewport.zoom,
                 ),
             });
+            return;
+        }
+        if self.tool == Tool::Pin {
+            self.gesture = Some(Gesture::Pin { start: point });
             return;
         }
         if let Some(kind) = self.tool.shape_kind() {
@@ -483,6 +504,7 @@ impl AppState {
                     .and_then(|e| {
                         crate::architecture::editor_text(e)
                             .or_else(|| e.timeline.as_ref().map(|t| t.text.clone()))
+                            .or_else(|| e.markdown.as_ref().map(|m| m.text.clone()))
                             .or_else(|| e.label.clone())
                     })
                     .unwrap_or_default();
@@ -510,6 +532,7 @@ impl AppState {
                 let duplicates = Self::remap_elements(&originals, [0.0, 0.0]);
                 let new_ids: Vec<String> = duplicates.iter().map(|e| e.id.clone()).collect();
                 self.store.document.elements.extend(duplicates);
+                annotate::continue_pins(&mut self.store.document, &new_ids);
                 self.selected = new_ids.clone();
                 self.gesture = Some(Gesture::Move {
                     before,
@@ -574,7 +597,9 @@ impl AppState {
                 }
             }
             Some(Gesture::Marquee { current, .. }) => *current = point,
+            Some(Gesture::Region { current, .. }) => *current = point,
             Some(Gesture::Image { current, .. }) => *current = point,
+            Some(Gesture::Pin { .. }) => {}
             Some(Gesture::Resize {
                 before,
                 ids,
@@ -775,11 +800,16 @@ impl AppState {
                 self.finish_marquee(start, current, additive);
             }
             Some(Gesture::Marquee { .. }) => {}
+            Some(Gesture::Region { start, .. }) if !drag.cancelled() => {
+                self.finish_region(start, point);
+            }
+            Some(Gesture::Region { .. }) => {}
             Some(Gesture::Image {
                 mode, image, start, ..
             }) if !drag.cancelled() => {
                 self.finish_image_gesture(mode, image, start, point);
             }
+            Some(Gesture::Pin { start }) if !drag.cancelled() => self.finish_pin(start, point),
             Some(Gesture::Stroke(mut pen)) if !drag.cancelled() => {
                 // A release can be the first event at its final position.
                 pen.move_to(point);
@@ -1002,11 +1032,58 @@ impl AppState {
             let zoom = self.store.document.viewport.zoom * (1.0 + e.dy * 0.003);
             self.zoom_about([e.x, e.y], zoom);
         } else {
+            // A card with more text than it shows takes the wheel before the canvas pans.
+            if self.scroll_markdown_card(e.x, e.y, e.dy) {
+                return true;
+            }
             self.store.document.viewport.pan_x += e.dx;
             self.store.document.viewport.pan_y += e.dy;
         }
         self.queue_save();
         true
+    }
+
+    /// Scrolls the Markdown card under a screen point by a wheel movement, if the card has more text
+    /// than it shows and can still move that way. Returns whether it moved. The position is window
+    /// state: nothing is saved or undone.
+    fn scroll_markdown_card(&mut self, x: f32, y: f32, dy: f32) -> bool {
+        if !self.scrolls_markdown() {
+            return false;
+        }
+        self.forget_stale_scrolls();
+        let [wx, wy] = self.screen_to_world(x, y);
+        let Some(id) = self.store.document.hit(wx, wy) else {
+            return false;
+        };
+        let zoom = self.store.document.viewport.zoom;
+        let Some(card) = self.store.document.elements.iter().find(|e| e.id == id) else {
+            return false;
+        };
+        if card.kind != "markdown" {
+            return false;
+        }
+        let stored = self.md_scroll.get(&id).copied().unwrap_or(0.0);
+        let old = geometry::clamp_markdown_scroll(card, stored);
+        // Content moves with the wheel, as the canvas and the lists do: a negative dy shows what
+        // lies lower in the card.
+        let new = geometry::clamp_markdown_scroll(card, old - dy / zoom);
+        if new == old {
+            return false;
+        }
+        self.md_scroll.insert(id, new);
+        true
+    }
+
+    /// Drops the scroll of cards that no longer exist, so the map cannot keep deleted cards.
+    fn forget_stale_scrolls(&mut self) {
+        let live: HashSet<&str> = self
+            .store
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        self.md_scroll.retain(|id, _| live.contains(id.as_str()));
     }
 
     /// Change the zoom, keeping what is under a screen point where it is.
@@ -1089,6 +1166,19 @@ impl AppState {
         match &self.gesture {
             Some(Gesture::Stroke(pen)) if pen.highlighter => Some(Brush::Highlighter),
             Some(Gesture::Stroke(_)) => Some(self.defaults.brush),
+            _ => None,
+        }
+    }
+
+    /// The region being dragged out right now, in world units.
+    pub fn region_draft(&self) -> Option<[f32; 4]> {
+        match &self.gesture {
+            Some(Gesture::Region { start, current }) => Some([
+                start[0].min(current[0]),
+                start[1].min(current[1]),
+                start[0].max(current[0]),
+                start[1].max(current[1]),
+            ]),
             _ => None,
         }
     }

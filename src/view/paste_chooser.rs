@@ -234,6 +234,7 @@ mod tests {
             text: "flowchart LR\n A --> B".into(),
             at: [0.0, 0.0],
             shapes: Some(Format::Mermaid),
+            markdown: false,
             chosen: Format::Mermaid,
             shown: Instant::now(),
             ids: vec!["paste".into()],

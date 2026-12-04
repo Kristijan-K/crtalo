@@ -25,6 +25,7 @@ fn row_label(kind: &str, label: Option<&str>, number: usize) -> String {
                 "frame" => "Frame".to_owned(),
                 "image" => "Image".to_owned(),
                 "code" => "Code".to_owned(),
+                "markdown" => "Markdown".to_owned(),
                 "table" => "Table".to_owned(),
                 "ui_button" => "Button".to_owned(),
                 "ui_input" => "Input".to_owned(),
@@ -101,7 +102,10 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
             .and_then(|row| row.first())
             .map(String::as_str)
             .or(e.label.as_deref());
-        let name = row_label(&e.kind, label, numbers[i]);
+        let name = match label.map(str::trim) {
+            Some(n) if e.pin && !n.is_empty() => format!("Pin {n}"),
+            _ => row_label(&e.kind, label, numbers[i]),
+        };
         let renaming = s.renaming.as_ref().filter(|(rid, _)| rid == &id);
         let name_el: El = if let Some((_, edit)) = renaming {
             rune::text_input(edit, type_::LABEL)

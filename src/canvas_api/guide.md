@@ -35,6 +35,7 @@ Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a perso
 - Brushes: `ink` lines, `pencil` construction and shading, `brush` bold outlines, `marker` colour areas, `highlighter` emphasis.
 - Hands: `sketch` (default), `careful`, `loose`, `clean` (exact, for diagrams), `mine` (the person's own hand, if they taught it under Settings).
 - Stamps: `stamps` lists the person's saved stamps by name; `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts one down whole. Use one only when the person asks for it.
+- Markdown: `place` with `markdown` makes a card of formatted text; exports show its top.
 
 ## Colour
 
@@ -78,7 +79,7 @@ Write only what was asked for. Do not name the parts of a picture nobody asked t
 
 ## Annotating
 
-Leave the picture alone. Circle or arrow the exact spot, keep marks off what they explain, write short notes beside it, and use one contrasting colour. Marks attach to what is under them and move with it.
+Leave the picture alone. Circle or arrow the exact spot, keep marks off what they explain, write short notes beside it, and use one contrasting colour. Marks and `pins` attach to what is under them and move with it.
 
 ## Diagrams
 
