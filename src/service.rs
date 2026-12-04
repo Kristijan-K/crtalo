@@ -291,6 +291,7 @@ fn process_start(_pid: u32) -> Option<u64> {
 
 /// Field 22 of a `stat` line. The command name (field 2) is in parentheses and may hold spaces
 /// and parentheses itself, so the fields are counted from the last one.
+#[cfg(any(test, target_os = "linux"))]
 fn parse_start_time(stat: &str) -> Option<u64> {
     let after_name = &stat[stat.rfind(')')? + 1..];
     // The first field after the name is field 3 (state), so field 22 is the 20th.
@@ -303,17 +304,18 @@ fn owner_running(pid: u32, start: u64) -> bool {
     if pid == 0 {
         return false;
     }
-    #[cfg(target_os = "linux")]
-    {
-        match process_start(pid) {
-            Some(now) => start == 0 || now == start,
-            None => false,
-        }
-    }
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = start;
-        true
+    owner_running_with(pid, start, process_start, crate::process::running)
+}
+
+fn owner_running_with(
+    pid: u32,
+    start: u64,
+    read_start: impl FnOnce(u32) -> Option<u64>,
+    running: impl FnOnce(u32) -> bool,
+) -> bool {
+    match read_start(pid) {
+        Some(now) => start == 0 || now == start,
+        None => running(pid),
     }
 }
 
@@ -717,6 +719,69 @@ mod tests {
         );
         assert!(!owner_running(pid, start.wrapping_add(1)));
         assert!(!owner_running(0, start));
+    }
+
+    #[test]
+    fn a_live_owner_is_not_lost_when_its_start_time_is_unreadable() {
+        assert!(owner_running_with(42, 123, |_| None, |_| true));
+        assert!(!owner_running_with(42, 123, |_| None, |_| false));
+        assert!(!owner_running_with(42, 123, |_| Some(124), |_| true));
+    }
+
+    #[cfg(any(unix, windows))]
+    #[test]
+    fn interrupted_job_recovery_preserves_live_owners_and_fails_dead_ones() {
+        let dir = std::env::temp_dir().join(format!("opendraw-jobs-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        let service = Service {
+            token: Arc::new(String::new()),
+            root: Arc::new(dir.clone()),
+            active: Arc::new(AtomicUsize::new(0)),
+            prompt_lock: Arc::new(Mutex::new(())),
+            prompt_client: Arc::new(Mutex::new(None)),
+            canvas_lock: Arc::new(Mutex::new(())),
+            live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        };
+        let mut jobs = Vec::new();
+        for (pid, status) in [
+            (std::process::id(), "running"),
+            (u32::MAX, "running"),
+            (0, "queued"),
+            (u32::MAX, "succeeded"),
+        ] {
+            let job = Job {
+                id: Uuid::new_v4().simple().to_string(),
+                owner_pid: pid,
+                owner_start: if pid == std::process::id() {
+                    process_start(pid).unwrap_or(0)
+                } else {
+                    0
+                },
+                status: status.into(),
+                stage: status.into(),
+                error: None,
+                document: None,
+                png: None,
+                mp4: None,
+                gif: None,
+                gif_path: None,
+                document_path: None,
+                png_path: None,
+                mp4_path: None,
+            };
+            fs::create_dir_all(dir.join(&job.id)).unwrap();
+            write_job(&service, &job).unwrap();
+            jobs.push(job);
+        }
+        recover_interrupted(&service);
+        assert_eq!(read_job(&service, &jobs[0].id).unwrap().status, "running");
+        for job in &jobs[1..3] {
+            let recovered = read_job(&service, &job.id).unwrap();
+            assert_eq!(recovered.status, "failed");
+            assert_eq!(recovered.stage, "interrupted");
+        }
+        assert_eq!(read_job(&service, &jobs[3].id).unwrap().status, "succeeded");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     use super::*;
