@@ -28,6 +28,8 @@ mod corpus;
 #[cfg(test)]
 mod hardening;
 #[cfg(test)]
+mod held_out;
+#[cfg(test)]
 mod probe;
 #[cfg(test)]
 mod tests;
