@@ -259,6 +259,7 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
     let job = Job {
         id: id.clone(),
         owner_pid: std::process::id(),
+        owner_start: super::process_start(std::process::id()).unwrap_or(0),
         status: "succeeded".into(),
         stage: "ready".into(),
         error: None,
