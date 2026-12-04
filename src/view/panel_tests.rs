@@ -189,6 +189,17 @@ fn insert_diagram_menu_creates_editable_shapes() {
             .iter()
             .any(|e| e.table.as_ref().is_some_and(|t| !t.row_ids.is_empty()))
     );
+    click(&mut rt, "diagram-menu-trigger");
+    click(&mut rt, "insert-timeline");
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.kind == "timeline")
+    );
+    assert!(rt.state.modal == crate::app::Modal::Text);
 }
 
 #[test]

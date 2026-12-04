@@ -520,6 +520,86 @@ fn elevated_cards_and_modals_cast_the_exports_shadow_in_both_themes() {
     }
 }
 
+#[test]
+fn a_timeline_draws_its_lanes_tracks_and_events_and_its_errors() {
+    let mut good = Element::new("timeline", 100.0, 100.0);
+    good.id = "life".into();
+    let mut bad = Element::new("timeline", 900.0, 100.0);
+    bad.id = "broken".into();
+    if let Some(timeline) = bad.timeline.as_mut() {
+        timeline.text = "lane a A\nnonsense".into();
+    }
+    let mut doc = Document::default();
+    doc.elements = vec![good, bad];
+    let drawn = shown(&Canvas::new(doc).runtime());
+    assert!(drawn.contains(&"life".to_string()), "{drawn:?}");
+    assert!(drawn.contains(&"broken".to_string()), "{drawn:?}");
+}
+
+#[test]
+fn the_replay_cut_reaches_the_timeline_fingerprint() {
+    let hash = |e: &Element| {
+        let mut h = DefaultHasher::new();
+        fingerprint(e, &mut h);
+        h.finish()
+    };
+    let mut e = Element::new("timeline", 0.0, 0.0);
+    let whole = hash(&e);
+    if let Some(timeline) = e.timeline.as_mut() {
+        timeline.until = Some(1995.0);
+    }
+    let early = hash(&e);
+    if let Some(timeline) = e.timeline.as_mut() {
+        timeline.until = Some(2000.0);
+    }
+    assert_ne!(whole, early);
+    assert_ne!(early, hash(&e));
+}
+
+/// Each text the runtime lays out, with the colour it is drawn in.
+fn texts(rt: &Runtime<Canvas>) -> Vec<(String, Option<Color>)> {
+    rt.elements()
+        .into_iter()
+        .filter_map(|e| Some((e.text?, e.text_color)))
+        .collect()
+}
+
+/// Asserts each word is laid out as text in a colour that shows on the paper.
+fn assert_visible_text(drawn: &[(String, Option<Color>)], words: &[&str]) {
+    for word in words {
+        let found = drawn.iter().find(|(text, _)| text == word);
+        let Some((_, colour)) = found else {
+            panic!("{word} is not drawn: {drawn:?}");
+        };
+        assert!(
+            colour.is_some_and(|c| c.a > 0.0),
+            "{word} is drawn in a transparent colour"
+        );
+    }
+}
+
+#[test]
+fn the_children_of_a_timeline_draw_their_text_when_they_stand_alone() {
+    let mut doc = Document::default();
+    doc.elements = crate::timeline::expand(&timeline_at_origin(), None);
+    let drawn = texts(&Canvas::new(doc).runtime());
+    assert_visible_text(&drawn, &["Home", "Born", "Retires", "1990"]);
+}
+
+#[test]
+fn a_timeline_draws_its_lane_titles_event_labels_and_ticks_in_visible_ink() {
+    let mut doc = Document::default();
+    doc.elements = vec![timeline_at_origin()];
+    let drawn = texts(&Canvas::new(doc).runtime());
+    assert_visible_text(&drawn, &["Home", "Born", "Retires", "1990"]);
+}
+
+fn timeline_at_origin() -> Element {
+    let mut e = Element::new("timeline", 380.0, 260.0);
+    e.id = "life".into();
+    e
+}
+
 /// A Markdown card whose text is about four times as tall as the card.
 fn long_card(id: &str, x: f32, y: f32) -> Element {
     let mut e = Element::new("markdown", 0.0, 0.0);

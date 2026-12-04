@@ -32,6 +32,7 @@ fn row_label(kind: &str, label: Option<&str>, number: usize) -> String {
                 "ui_card" => "Card".to_owned(),
                 "ui_modal" => "Modal".to_owned(),
                 "ui_navbar" => "Navbar".to_owned(),
+                "timeline" => "Timeline".to_owned(),
                 other => {
                     let spaced = other.replace('_', " ");
                     let mut c = spaced.chars();

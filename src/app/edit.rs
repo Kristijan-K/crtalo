@@ -45,6 +45,32 @@ impl AppState {
         self.tool = Tool::Select;
     }
 
+    /// Inserts a timeline at the centre of the view, selects it and opens its source to edit.
+    pub fn insert_timeline(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let [x, y] = self.screen_to_world(self.canvas_size[0] * 0.5, self.canvas_size[1] * 0.5);
+        let mut e = crate::scene::Element::new("timeline", x, y);
+        e.author = Some(Author::User);
+        let id = e.id.clone();
+        let source = e
+            .timeline
+            .as_ref()
+            .map(|t| t.text.clone())
+            .unwrap_or_default();
+        let mut next = self.store.document.clone();
+        next.elements.push(e);
+        self.commit(next);
+        self.selected = vec![id.clone()];
+        self.tool = Tool::Select;
+        self.edit_id = Some(id);
+        self.draft_text = None;
+        self.edit = TextEdit::new(source);
+        self.edit.focused = true;
+        self.modal = Modal::Text;
+    }
+
     pub fn insert_erd(&mut self) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
@@ -130,13 +156,33 @@ impl AppState {
                 next.elements.push(e);
                 super::annotate::adopt(&mut next, std::slice::from_ref(&id));
             } else if let Some(id) = id {
+                let timeline = next
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id)
+                    .is_some_and(|e| e.kind == "timeline");
                 let erd = next
                     .elements
                     .iter()
                     .find(|e| e.id == id)
                     .and_then(crate::architecture::editor_text)
                     .is_some();
-                if erd {
+                if timeline {
+                    // A timeline that does not parse keeps its editor open, showing why.
+                    if let Err(error) = crate::timeline::parse(&value) {
+                        self.error = Some(error);
+                        return;
+                    }
+                    if let Some(timeline) = next
+                        .elements
+                        .iter_mut()
+                        .find(|e| e.id == id)
+                        .and_then(|e| e.timeline.as_mut())
+                    {
+                        timeline.text = value.clone();
+                    }
+                    self.error = None;
+                } else if erd {
                     let result = next
                         .elements
                         .iter()

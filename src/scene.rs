@@ -35,6 +35,7 @@ pub const KINDS: &[&str] = &[
     "ui_card",
     "ui_modal",
     "ui_navbar",
+    "timeline",
 ];
 
 /// Declares a snake_case document enum with the list of names used in tool schemas and errors.
@@ -235,6 +236,9 @@ pub struct Element {
     /// What this element was made from, so it can be edited as source again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<SourceData>,
+    /// A timeline's lanes, tracks and events, as source text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<TimelineData>,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -351,6 +355,15 @@ names!(LaneOrientation { Horizontal = "horizontal", Vertical = "vertical" });
 pub struct LaneData {
     #[serde(default)]
     pub orientation: LaneOrientation,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct TimelineData {
+    /// The source, in the format `crate::timeline` parses.
+    pub text: String,
+    /// The time the replay has reached. Only ever set while a replay is drawn, never saved.
+    #[serde(skip)]
+    pub until: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -476,6 +489,7 @@ impl Element {
             "database" => (160.0, 110.0),
             "code" => (440.0, 200.0),
             "table" => (360.0, 160.0),
+            "timeline" => (760.0, 520.0),
             "markdown" => (420.0, 320.0),
             _ => (160.0, 100.0),
         };
@@ -522,6 +536,11 @@ impl Element {
                 style.stroke = "transparent".into();
                 style.corner_radius = 0.0;
             }
+            "timeline" => {
+                style.stroke = "auto".into();
+                style.fill = "transparent".into();
+                style.corner_radius = 0.0;
+            }
             "code" | "markdown" => {
                 style.stroke = "auto".into();
                 style.fill = "auto".into();
@@ -550,6 +569,10 @@ impl Element {
             }),
             markdown: (kind == "markdown").then(MarkdownData::default),
             lane: (kind == "lane").then(LaneData::default),
+            timeline: (kind == "timeline").then(|| TimelineData {
+                text: crate::timeline::EXAMPLE.into(),
+                until: None,
+            }),
             ..Self::default()
         }
     }
@@ -689,6 +712,7 @@ fn valid_content(e: &Element) -> bool {
         "table" => e.table.is_some(),
         "markdown" => e.markdown.is_some(),
         "lane" => e.lane.is_some(),
+        "timeline" => e.timeline.is_some(),
         _ => true,
     };
     content
@@ -728,6 +752,9 @@ fn valid_content(e: &Element) -> bool {
         && e.source
             .as_ref()
             .is_none_or(|s| s.format.len() <= 64 && s.text.len() <= 500_000)
+        && e.timeline
+            .as_ref()
+            .is_none_or(|t| t.text.chars().count() <= crate::timeline::MAX_CHARS)
 }
 
 pub fn valid_color(s: &str) -> bool {
@@ -1275,5 +1302,52 @@ mod tests {
         assert!(text.contains("\"pin\":true"), "{text}");
         let back: Element = serde_json::from_str(&text).unwrap();
         assert!(back.pin);
+    }
+}
+
+#[cfg(test)]
+mod timeline_serde_tests {
+    use super::*;
+
+    #[test]
+    fn a_timeline_round_trips_and_its_replay_time_is_never_saved() {
+        let mut e = Element::new("timeline", 0.0, 0.0);
+        if let Some(timeline) = e.timeline.as_mut() {
+            timeline.until = Some(1995.0);
+        }
+        let json = serde_json::to_string(&e).expect("serialises");
+        assert!(!json.contains("until"), "{json}");
+        let back: Element = serde_json::from_str(&json).expect("loads");
+        let timeline = back.timeline.expect("the timeline survives");
+        assert_eq!(timeline.until, None);
+        assert_eq!(timeline.text, crate::timeline::EXAMPLE);
+    }
+
+    #[test]
+    fn elements_without_a_timeline_serialise_as_before() {
+        let json = serde_json::to_string(&Element::new("rect", 0.0, 0.0)).expect("serialises");
+        assert!(!json.contains("timeline"), "{json}");
+    }
+
+    #[test]
+    fn a_timeline_source_longer_than_the_limit_is_refused() {
+        let mut e = Element::new("timeline", 0.0, 0.0);
+        if let Some(timeline) = e.timeline.as_mut() {
+            timeline.text = "x".repeat(crate::timeline::MAX_CHARS + 1);
+        }
+        let document = Document {
+            embed_assets: false,
+            embedded_assets: Default::default(),
+            version: VERSION,
+            meta: Meta {
+                title: String::new(),
+                grid_size: 16.0,
+                paper: None,
+                palette: Vec::new(),
+            },
+            viewport: Viewport::default(),
+            elements: vec![e],
+        };
+        assert!(document.validate().is_err());
     }
 }
