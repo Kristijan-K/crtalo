@@ -10,6 +10,7 @@ use crate::scene::{Document, Element};
 use rune::TextEdit;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use uuid::Uuid;
 
 const SUFFIX: &str = ".rune-canvas.json";
@@ -18,13 +19,15 @@ const MAX_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_NAME: usize = 80;
 
 /// A saved stamp, as listed.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Stamp {
     pub slug: String,
     pub name: String,
     /// Width and height in document units.
     pub size: [f32; 2],
     pub document: Document,
+    /// The stamp's own image folder and its preview cache.
+    pub assets: Arc<Assets>,
 }
 
 /// `$XDG_DATA_HOME/opendraw/stamps`, or the same under `~/.local/share`.
@@ -77,10 +80,6 @@ fn file_of(dir: &Path, slug: &str) -> PathBuf {
 
 /// The folder of a stamp's images.
 pub fn assets_folder(dir: &Path, slug: &str) -> PathBuf {
-    assets_of(dir, slug)
-}
-
-fn assets_of(dir: &Path, slug: &str) -> PathBuf {
     dir.join(format!("{slug}.assets"))
 }
 
@@ -88,7 +87,7 @@ fn assets_of(dir: &Path, slug: &str) -> PathBuf {
 fn unique(dir: &Path, base: &str) -> String {
     let mut candidate = base.to_owned();
     let mut n = 2;
-    while file_of(dir, &candidate).exists() || assets_of(dir, &candidate).exists() {
+    while file_of(dir, &candidate).exists() || assets_folder(dir, &candidate).exists() {
         candidate = format!("{base}-{n}");
         n += 1;
     }
@@ -125,6 +124,7 @@ pub fn load(dir: &Path, slug: &str) -> Result<Stamp, String> {
         name: document.meta.title.clone(),
         size: size_of(&document),
         document,
+        assets: Arc::new(Assets::at(assets_folder(dir, slug))),
     })
 }
 
@@ -185,7 +185,7 @@ pub fn save(
     let slug = unique(dir, &slug_of(&name));
     let bytes = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
     replace_private(&file_of(dir, &slug), &bytes)?;
-    if let Err(e) = source.copy_to(&assets_of(dir, &slug), &document, std::iter::empty()) {
+    if let Err(e) = source.copy_to(&assets_folder(dir, &slug), &document, std::iter::empty()) {
         let _ = std::fs::remove_file(file_of(dir, &slug));
         return Err(e);
     }
@@ -210,14 +210,14 @@ pub fn rename(dir: &Path, slug: &str, name: &str) -> Result<String, String> {
     if next == slug {
         return replace_private(&file_of(dir, slug), &bytes).map(|()| next);
     }
-    let old_assets = assets_of(dir, slug);
+    let old_assets = assets_folder(dir, slug);
     let moved = old_assets.is_dir();
     if moved {
-        std::fs::rename(&old_assets, assets_of(dir, &next)).map_err(|e| e.to_string())?;
+        std::fs::rename(&old_assets, assets_folder(dir, &next)).map_err(|e| e.to_string())?;
     }
     let undo_images = || {
         if moved {
-            let _ = std::fs::rename(assets_of(dir, &next), &old_assets);
+            let _ = std::fs::rename(assets_folder(dir, &next), &old_assets);
         }
     };
     if let Err(e) = replace_private(&file_of(dir, &next), &bytes) {
@@ -237,7 +237,7 @@ pub fn delete(dir: &Path, slug: &str) -> Result<(), String> {
     let slug = checked(slug)?;
     std::fs::remove_file(file_of(dir, slug))
         .map_err(|e| format!("Cannot delete the stamp: {e}"))?;
-    let assets = assets_of(dir, slug);
+    let assets = assets_folder(dir, slug);
     if assets.is_dir() {
         std::fs::remove_dir_all(&assets).map_err(|e| e.to_string())?;
     }
@@ -252,6 +252,11 @@ impl AppState {
     /// Re-reads the stamps. Called when the list opens and after any change to it.
     pub fn refresh_stamps(&mut self) {
         self.stamps = self.stamp_folder().map(|d| list(&d)).unwrap_or_default();
+        for stamp in &mut self.stamps {
+            // Share the window's bounded cache, decoder limit and waker, but keep the stamp's
+            // own folder. In snapshot mode this also keeps image decoding synchronous.
+            stamp.assets = Arc::new(self.assets.for_folder(stamp.assets.folder().to_path_buf()));
+        }
     }
 
     pub fn open_stamps(&mut self) {
@@ -339,7 +344,7 @@ impl AppState {
             }
         };
         // Images are stored by content, so the same name works in this window's folder.
-        let source = Assets::at(assets_of(&folder, slug));
+        let source = Assets::at(assets_folder(&folder, slug));
         for name in referenced(&stamp.document) {
             match source
                 .load(name)
@@ -407,7 +412,7 @@ mod tests {
 
         assert!(result.is_err());
         assert_eq!(std::fs::read(file_of(&dir, &slug)).unwrap(), before);
-        assert!(assets_of(&dir, &slug).is_dir());
+        assert!(assets_folder(&dir, &slug).is_dir());
         assert!(!file_of(&dir, "owl").exists());
         let stamp = load(&dir, &slug).expect("the stamp still loads under its old name");
         assert_eq!(stamp.name, "Fox");

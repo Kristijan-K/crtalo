@@ -653,11 +653,22 @@ pub fn heads(e: &Element) -> [Arrowhead; 2] {
 
 /// The head at the end of `path`.
 pub fn head(kind: Arrowhead, path: &[Point], width: f32) -> Head {
+    head_sized(kind, path, 10.0_f32.max(width * 3.2))
+}
+
+/// A connector's head, including any explicit size from scaling a whole drawing.
+pub fn element_head(e: &Element, kind: Arrowhead, path: &[Point]) -> Head {
+    match e.style.arrow_size {
+        Some(size) => head_sized(kind, path, size),
+        None => head(kind, path, e.style.stroke_width),
+    }
+}
+
+fn head_sized(kind: Arrowhead, path: &[Point], size: f32) -> Head {
     let length = path_length(path);
     if path.len() < 2 || length <= 0.0 {
         return Head::default();
     }
-    let size = 10.0_f32.max(width * 3.2);
     let tip = path[path.len() - 1];
     // The way the last stretch runs, so a tiny final segment does not twist the head.
     let back = along(path, (length - size.min(length)).max(0.0));
@@ -914,7 +925,12 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
     let mut b = bounds_with(e, strokes);
     let width = e.style.stroke_width;
     let grow = match e.kind.as_str() {
-        "arrow" | "line" => width + 10.0_f32.max(width * 3.2),
+        "arrow" | "line" => {
+            width
+                + e.style
+                    .arrow_size
+                    .unwrap_or_else(|| 10.0_f32.max(width * 3.2))
+        }
         "freehand" => width / 2.0 + 1.0,
         "sticky" | "code" | "table" => 14.0,
         "diamond" => width,
@@ -1025,7 +1041,7 @@ pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
         return heads(e)
             .into_iter()
             .zip([&reversed, path])
-            .map(|(kind, path)| head(kind, path, e.style.stroke_width))
+            .map(|(kind, path)| element_head(e, kind, path))
             .any(|head| {
                 let on = |line: &Vec<Point>| {
                     line.windows(2)

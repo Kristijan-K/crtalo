@@ -180,7 +180,7 @@ fn plan(document: &Document, mine: Option<&HandProfile>) -> Vec<Part> {
             let mut back = path.clone();
             back.reverse();
             for (kind, line) in geometry::heads(e).into_iter().zip([&back, &path]) {
-                let head = geometry::head(kind, line, width);
+                let head = geometry::element_head(e, kind, line);
                 if total <= 0.0 {
                     continue;
                 }
@@ -509,6 +509,26 @@ pub fn moment_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_uses_the_connectors_scaled_arrowhead() {
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (10.0, 10.0, 100.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        arrow.style.arrow_size = Some(20.0);
+        let expected = geometry::element_head(
+            &arrow,
+            crate::scene::Arrowhead::Arrow,
+            &[[10.0, 10.0], [110.0, 10.0]],
+        );
+        let mut doc = Document::default();
+        doc.elements.push(arrow);
+        let parts = plan(&doc, None);
+        assert_eq!(parts.len(), 2);
+        for (sample, point) in parts[1].stroke.samples.iter().zip(&expected.strokes[0]) {
+            assert!((sample.x - point[0]).abs() < 0.001 && (sample.y - point[1]).abs() < 0.001);
+        }
+    }
     #[test]
     fn stroke_is_progressive_and_final_is_original() {
         let mut doc = Document::default();

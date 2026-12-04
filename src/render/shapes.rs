@@ -256,8 +256,8 @@ pub fn connector(local: &Local, e: &Element, theme: &Theme, path: &[Point]) -> V
     let mut back = path.to_vec();
     back.reverse();
     let heads = [
-        geometry::head(kinds[0], &back, e.style.stroke_width),
-        geometry::head(kinds[1], path, e.style.stroke_width),
+        geometry::element_head(e, kinds[0], &back),
+        geometry::element_head(e, kinds[1], path),
     ];
     let mut out = Vec::new();
     if let Some(lw) = line_width(e, local.zoom) {

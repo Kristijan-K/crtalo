@@ -73,6 +73,16 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         .collect();
     let at = call.point("at", &mut problems);
     let size = call.pair("box", 4.0..=20_000.0, &mut problems);
+    let width_only = call.get("box").is_some_and(|value| {
+        super::args::number(value).is_some()
+            || value.as_array().is_some_and(|a| a.len() == 1)
+            || value.as_str().is_some_and(|s| {
+                serde_json::from_str::<Value>(s)
+                    .ok()
+                    .and_then(|v| v.as_array().map(Vec::len))
+                    == Some(1)
+            })
+    });
     let hand = call.hand(&mut problems).unwrap_or(draft.mode.hand());
     let group = call.id("group", &mut problems);
     let id = call.id("id", &mut problems);
@@ -156,7 +166,14 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
             e.label = title;
             vec![e]
         }
-        "stamp" => match super::stamp::elements(draft, host, &text.unwrap_or_default(), size, at) {
+        "stamp" => match super::stamp::elements(
+            draft,
+            host,
+            &text.unwrap_or_default(),
+            size,
+            width_only,
+            at,
+        ) {
             Ok(elements) => elements,
             Err(e) => return Err(Problems::one("stamp", e)),
         },
