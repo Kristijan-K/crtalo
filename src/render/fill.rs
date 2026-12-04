@@ -14,10 +14,16 @@ const MAX_CHAIN: usize = 48;
 
 /// The inside of `region` under the nonzero rule as simple polygons, and the horizontal seams
 /// where two of them meet (antialiased edges would leave a hairline there).
+#[derive(Default)]
 pub struct Filled {
     pub polygons: Vec<Vec<Point>>,
     pub seams: Vec<[Point; 2]>,
 }
+
+/// Clipping gave up: the region and the mark together have more edges, crossings or pieces than
+/// the budget allows. Nothing is painted for that mark, so a caller must paint something else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Exceeded;
 
 struct Edge {
     top: Point,
@@ -96,10 +102,10 @@ fn edges_in_set(regions: &[Vec<Point>], set: usize, simplify: bool) -> Vec<Edge>
 }
 
 /// Every height at which the set of spans can change: vertices and crossings.
-fn levels(edges: &[Edge], fail_closed: bool) -> Vec<f32> {
+fn levels(edges: &[Edge], fail_closed: bool) -> Result<Vec<f32>, Exceeded> {
     let mut ys: Vec<f32> = edges.iter().flat_map(|e| [e.top[1], e.bottom[1]]).collect();
     if fail_closed && ys.len() > MAX_PIECES {
-        return Vec::new();
+        return Err(Exceeded);
     }
     let mut order: Vec<usize> = (0..edges.len()).collect();
     order.sort_by(|a, b| edges[*a].top[1].total_cmp(&edges[*b].top[1]));
@@ -113,7 +119,7 @@ fn levels(edges: &[Edge], fail_closed: bool) -> Vec<f32> {
             }
             pairs += 1;
             if fail_closed && pairs > MAX_CLIP_EDGE_PAIRS {
-                return Vec::new();
+                return Err(Exceeded);
             }
             let (y0, y1) = (a.top[1].max(b.top[1]), a.bottom[1].min(b.bottom[1]));
             let (d0, d1) = (a.x(y0) - b.x(y0), a.x(y1) - b.x(y1));
@@ -124,14 +130,14 @@ fn levels(edges: &[Edge], fail_closed: bool) -> Vec<f32> {
         if ys.len() > MAX_PIECES {
             if fail_closed {
                 // Missing a crossing could make a clipped band extend outside its boundary.
-                return Vec::new();
+                return Err(Exceeded);
             }
             break;
         }
     }
     ys.sort_by(f32::total_cmp);
     ys.dedup_by(|a, b| (*a - *b).abs() < 0.002);
-    ys
+    Ok(ys)
 }
 
 /// The left and right edge of every filled span between two levels.
@@ -174,23 +180,24 @@ impl Chain {
 
 pub fn fill(regions: &[Vec<Point>]) -> Filled {
     let edges = edges(regions);
-    let ys = levels(&edges, false);
-    bands(edges, ys, false)
+    let ys = levels(&edges, false).unwrap_or_default();
+    bands(edges, ys, false).unwrap_or_default()
 }
 
 /// A filled brush polygon intersected with a region. The first loop is the outer boundary;
 /// remaining loops are holes, irrespective of their direction, as in the hatch generator.
 /// Unlike clipping only pass centrelines, this also contains caps, joins, wobble and overshoot.
-pub fn intersection(regions: &[Vec<Point>], painted: &[Point]) -> Filled {
+pub fn intersection(regions: &[Vec<Point>], painted: &[Point]) -> Result<Filled, Exceeded> {
     intersection_inner(regions, painted, true)
 }
 
-fn intersection_inner(regions: &[Vec<Point>], painted: &[Point], simplify_mark: bool) -> Filled {
+fn intersection_inner(
+    regions: &[Vec<Point>],
+    painted: &[Point],
+    simplify_mark: bool,
+) -> Result<Filled, Exceeded> {
     let Some((outer, holes)) = regions.split_first() else {
-        return Filled {
-            polygons: Vec::new(),
-            seams: Vec::new(),
-        };
+        return Ok(Filled::default());
     };
     let mut edges = edges_in_set(std::slice::from_ref(outer), 0, false);
     for (i, hole) in holes.iter().enumerate() {
@@ -198,7 +205,7 @@ fn intersection_inner(regions: &[Vec<Point>], painted: &[Point], simplify_mark: 
     }
     // A dense brush may be simplified; the region boundary must never be moved outwards.
     edges.extend(edges_in_set(&[painted.to_vec()], 1, simplify_mark));
-    let ys = levels(&edges, true);
+    let ys = levels(&edges, true)?;
     bands(edges, ys, true)
 }
 
@@ -219,33 +226,37 @@ pub fn capsule(a: Point, b: Point, radius: f32) -> Vec<Point> {
 }
 
 /// Contained pieces plus seam repairs. A repair is clipped too, otherwise its width leaks.
-pub fn clipped_polygons(
+pub fn clipped(
     region: &[Vec<Point>],
     mark: &[Point],
     seam_radius: f32,
-) -> Vec<Vec<Point>> {
-    repair_seams(region, intersection(region, mark), seam_radius)
+) -> Result<Vec<Vec<Point>>, Exceeded> {
+    repair_seams(region, intersection(region, mark)?, seam_radius)
 }
 
 /// A wash of the entire area, using its exact boundary (never a simplified copy).
-pub fn area_polygons(region: &[Vec<Point>], seam_radius: f32) -> Vec<Vec<Point>> {
+pub fn area(region: &[Vec<Point>], seam_radius: f32) -> Result<Vec<Vec<Point>>, Exceeded> {
     let Some(outer) = region.first() else {
-        return Vec::new();
+        return Ok(Vec::new());
     };
     repair_seams(
         region,
-        intersection_inner(region, outer, false),
+        intersection_inner(region, outer, false)?,
         seam_radius,
     )
 }
 
-fn repair_seams(region: &[Vec<Point>], mut result: Filled, seam_radius: f32) -> Vec<Vec<Point>> {
+fn repair_seams(
+    region: &[Vec<Point>],
+    mut result: Filled,
+    seam_radius: f32,
+) -> Result<Vec<Vec<Point>>, Exceeded> {
     for [a, b] in std::mem::take(&mut result.seams) {
         result
             .polygons
-            .extend(intersection(region, &capsule(a, b, seam_radius)).polygons);
+            .extend(intersection(region, &capsule(a, b, seam_radius))?.polygons);
     }
-    result.polygons
+    Ok(result.polygons)
 }
 
 /// Intersection spans: maintain the winding of the boundary, holes and brush separately.
@@ -282,11 +293,8 @@ fn intersection_spans(edges: &[Edge], active: &[usize], y: f32) -> Vec<(usize, u
     out
 }
 
-fn bands(edges: Vec<Edge>, ys: Vec<f32>, clipped: bool) -> Filled {
-    let mut out = Filled {
-        polygons: Vec::new(),
-        seams: Vec::new(),
-    };
+fn bands(edges: Vec<Edge>, ys: Vec<f32>, clipped: bool) -> Result<Filled, Exceeded> {
+    let mut out = Filled::default();
     let mut starts: Vec<usize> = (0..edges.len()).collect();
     starts.sort_by(|a, b| edges[*a].top[1].total_cmp(&edges[*b].top[1]));
     let mut next = 0;
@@ -313,12 +321,9 @@ fn bands(edges: Vec<Edge>, ys: Vec<f32>, clipped: bool) -> Filled {
             if pieces > MAX_PIECES {
                 if clipped {
                     // Fail closed rather than returning an unbounded or partially clipped stroke.
-                    return Filled {
-                        polygons: Vec::new(),
-                        seams: Vec::new(),
-                    };
+                    return Err(Exceeded);
                 }
-                return out;
+                return Ok(out);
             }
             let (a, b) = ([edges[l].x(y0), y0], [edges[r].x(y0), y0]);
             let (c, d) = ([edges[l].x(y1), y1], [edges[r].x(y1), y1]);
@@ -360,7 +365,7 @@ fn bands(edges: Vec<Edge>, ys: Vec<f32>, clipped: bool) -> Filled {
     }
     out.polygons.extend(open.into_iter().map(Chain::close));
     out.polygons.retain(|p| p.len() >= 3);
-    out
+    Ok(out)
 }
 
 fn seam(out: &mut Filled, above: &Chain, a: Point, b: Point) {
@@ -430,7 +435,7 @@ mod tests {
         let hole = vec![[10.0, 35.0], [35.0, 35.0], [35.0, 60.0], [10.0, 60.0]];
         let mark = vec![[-10.0, 10.0], [75.0, -5.0], [100.0, 65.0], [20.0, 100.0]];
         for hole in [hole.clone(), hole.into_iter().rev().collect()] {
-            let clipped = intersection(&[outer.clone(), hole.clone()], &mark);
+            let clipped = intersection(&[outer.clone(), hole.clone()], &mark).unwrap();
             assert!(!clipped.polygons.is_empty());
             for y in 0..96 {
                 for x in 0..96 {
@@ -445,7 +450,7 @@ mod tests {
         let outer = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]];
         let a = vec![[20.0, 20.0], [70.0, 20.0], [70.0, 70.0], [20.0, 70.0]];
         let b = vec![[40.0, 40.0], [40.0, 80.0], [80.0, 80.0], [80.0, 40.0]];
-        let result = intersection(&[outer.clone(), a, b], &outer);
+        let result = intersection(&[outer.clone(), a, b], &outer).unwrap();
         assert!(result.polygons.iter().any(|p| inside([10.3, 10.4], p)));
         for q in [[30.3, 30.4], [50.3, 50.4], [75.3, 75.4]] {
             assert!(
@@ -534,11 +539,38 @@ mod tests {
         // A boundary too complex for an exact intersection is skipped, never approximated
         // beyond its true edge. This cap also bounds clipping work on untrusted documents.
         let boundary: Vec<Point> = (0..10_010).map(|i| [i as f32, (i % 2) as f32]).collect();
-        assert!(
-            intersection(&[boundary], &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]])
-                .polygons
-                .is_empty()
+        assert_eq!(
+            intersection(&[boundary], &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]).err(),
+            Some(Exceeded)
         );
+    }
+
+    /// A zigzag comb spanning the full height: every tooth overlaps every other in height, so the
+    /// clipping sweep is quadratic in its teeth and exceeds its budget.
+    fn comb(teeth: usize) -> Vec<Point> {
+        let mut p: Vec<Point> = (0..=2 * teeth)
+            .map(|i| [i as f32 * 0.5, (i % 2) as f32 * 100.0])
+            .collect();
+        p.push([teeth as f32, 200.0]);
+        p.push([0.0, 200.0]);
+        p
+    }
+
+    #[test]
+    fn clipping_past_the_budget_is_reported_not_silently_empty() {
+        let mark = [
+            [-10.0, -10.0],
+            [500.0, -10.0],
+            [500.0, 300.0],
+            [-10.0, 300.0],
+        ];
+        let region = comb(800);
+        assert_eq!(
+            clipped(std::slice::from_ref(&region), &mark, 0.8).err(),
+            Some(Exceeded)
+        );
+        let square = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0], [0.0, 100.0]];
+        assert!(clipped(&[square], &mark, 0.8).is_ok_and(|p| !p.is_empty()));
     }
 
     #[test]

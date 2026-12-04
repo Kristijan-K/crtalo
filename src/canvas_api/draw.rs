@@ -489,6 +489,7 @@ pub(super) fn draw(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     if coloured == 0 {
         warnings.extend(review::colour_missing(draft));
     }
+    warnings.extend(review::marker_budget(draft, &ids));
     Ok(receipt(draft, &ids, warnings))
 }
 
@@ -865,6 +866,7 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     problems.check()?;
     draft.accept(next, Some(stage), host)?;
     warnings.extend(review::general(draft));
+    warnings.extend(review::marker_budget(draft, &ids));
     Ok(receipt(draft, &ids, warnings))
 }
 
@@ -1276,6 +1278,43 @@ mod tests {
     }
 
     #[test]
+    fn a_marker_region_too_intricate_to_clip_is_named_in_the_fill_result() {
+        // A zigzag with 1,600 teeth: its clipping sweep exceeds the budget, so its passes cannot be
+        // clipped to it. The fill still paints (as a solid wash), and the result says which element.
+        let mut d = draft();
+        let mut path = String::from("M0 0");
+        for i in 1..=1_600 {
+            path.push_str(&format!(" L{} {}", i as f32 * 0.5, (i % 2) * 100));
+        }
+        path.push_str(" L800 200 L0 200 Z");
+        let value = run(
+            &mut d,
+            "fill",
+            json!({"region": path, "color": "#ef7f27", "style": "marker"}),
+        );
+        let fill = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.style.fill_style == FillStyle::Marker)
+            .expect("the fill was added");
+        let warning = value["warnings"]
+            .as_array()
+            .and_then(|w| w.iter().find(|w| w["code"] == "marker_clip_budget"))
+            .unwrap_or_else(|| panic!("no budget warning: {value}"));
+        assert_eq!(warning["ids"][0], fill.id.as_str());
+        assert!(warning["say"].as_str().unwrap().contains(&fill.id));
+        // A simple region of the same colour is not reported.
+        let mut simple = draft();
+        let value = run(
+            &mut simple,
+            "fill",
+            json!({"region": "M0 0 L100 0 L100 100 L0 100 Z", "color": "#ef7f27", "style": "marker"}),
+        );
+        assert!(!value.to_string().contains("marker_clip_budget"), "{value}");
+    }
+
+    #[test]
     fn marker_fill_from_a_group_of_strokes_keeps_its_boundary() {
         let mut d = draft();
         run(
@@ -1308,7 +1347,7 @@ mod tests {
             [fill.w + 50.0, fill.h + 50.0],
             [-50.0, fill.h + 50.0],
         ];
-        let clipped = crate::render::fill::intersection(&rings, &outside_mark);
+        let clipped = crate::render::fill::intersection(&rings, &outside_mark).unwrap();
         assert!(
             clipped
                 .polygons

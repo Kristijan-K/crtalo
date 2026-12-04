@@ -333,6 +333,39 @@ fn element(
         .collect()
 }
 
+/// Whether the marker fill of `e` is too intricate to clip. Such a fill is drawn as one solid
+/// wash, so a caller should say so. `strokes` are the element's own paths in world units.
+pub fn marker_overflows(
+    e: &Element,
+    strokes: &[Vec<Point>],
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+) -> bool {
+    if e.style.fill_style != FillStyle::Marker || !geometry::has_fill(e, version) {
+        return false;
+    }
+    let angle = e.style.fill_angle.unwrap_or(-45.0);
+    match e.kind.as_str() {
+        "freehand" if ink::wants_ink(e) => e.closed && ink::marker_overflows(e, mine),
+        "freehand" => {
+            let regions = geometry::regions_of(e, strokes);
+            !regions.is_empty() && shapes::plain_marker_overflows(&regions, 1.0, angle)
+        }
+        "rect" | "ellipse" | "diamond" if ink::wants_hand_shape(e) => {
+            // The same region a hand-drawn shape fills with: its outline, in world units.
+            let mut region = e.clone();
+            (region.x, region.y, region.rotation) = (0.0, 0.0, 0.0);
+            region.points = geometry::outline(&region, 0.06);
+            (region.x, region.y, region.rotation) = (e.x, e.y, e.rotation);
+            ink::marker_overflows(&region, mine)
+        }
+        "rect" | "ellipse" | "diamond" => {
+            shapes::plain_marker_overflows(&[geometry::outline(e, 0.06)], 1.0, angle)
+        }
+        _ => false,
+    }
+}
+
 /// The drawing of one element, without the shadow an elevated box casts beneath it.
 fn parts(
     local: &Local,

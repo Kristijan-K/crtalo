@@ -239,11 +239,34 @@ pub fn general(draft: &Draft) -> Vec<Value> {
     out
 }
 
+/// Marker fills too intricate for the clipping budget. Each is painted as one solid wash instead
+/// of its passes, which the person may not expect, so the warning names the element.
+pub fn marker_budget(draft: &Draft, ids: &[String]) -> Vec<Value> {
+    let index = crate::geometry::Index::new(&draft.document);
+    draft
+        .document
+        .elements
+        .iter()
+        .filter(|e| ids.contains(&e.id))
+        .filter(|e| {
+            let strokes = crate::geometry::paths(&index, e);
+            let mine = (e.hand == Some(crate::scene::Hand::Mine))
+                .then(crate::app::hand::saved)
+                .flatten();
+            crate::render::marker_overflows(e, &strokes, draft.document.version, mine.as_ref())
+        })
+        .map(|e| {
+            json!({"code":"marker_clip_budget","ids":[e.id],"say":format!("The marker colour of {} is too intricate to clip to its outline, so it is painted as one solid wash of the whole region instead of marker passes. Give the region a simpler outline (fewer points or fewer tight turns) to keep the marker passes.", e.id)})
+        })
+        .collect()
+}
+
 /// What a careful artist would still fix before stopping.
 pub fn final_check(draft: &Draft) -> Vec<Value> {
     let mut out = general(draft);
     let all: Vec<String> = draft.added().map(|e| e.id.clone()).collect();
     out.extend(off_canvas(draft, &all));
+    out.extend(marker_budget(draft, &all));
     let missing = missing_colours(draft);
     if !missing.is_empty() && !all.is_empty() {
         out.push(json!({"code":"missing_colour","say":format!("The request names {} and nothing in the drawing has that colour.", missing.join(", "))}));
