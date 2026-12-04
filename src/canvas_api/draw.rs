@@ -697,6 +697,12 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
         let object = Object::read(item, &path, FILL, &mut problems);
         object.require("color", "#rrggbb", &mut problems);
         let color = object.colour("color", &mut problems);
+        if color.as_deref() == Some("transparent") {
+            problems.add(
+                object.path("color"),
+                "transparent draws nothing; give a colour such as #cc3300",
+            );
+        }
         let style = object
             .fill_style("style", &mut problems)
             .unwrap_or(FillStyle::Solid);
@@ -1262,6 +1268,35 @@ mod tests {
             "{warning}"
         );
         assert!(warning.contains("200"), "{warning}");
+    }
+
+    #[test]
+    fn a_hatch_fill_must_have_a_colour_that_shows() {
+        let mut d = draft();
+        let error = fails(
+            &mut d,
+            "fill",
+            json!({"region":"M100 100 L400 100 L400 300 L100 300 Z","color":"transparent","style":"hatch"}),
+        );
+        assert!(
+            error.contains("color") && error.contains("draws nothing"),
+            "{error}"
+        );
+        assert!(
+            d.document.elements.is_empty(),
+            "nothing is added on an error"
+        );
+        run(
+            &mut d,
+            "fill",
+            json!({"region":"M100 100 L400 100 L400 300 L100 300 Z","color":"#cc3300","style":"hatch","size":1}),
+        );
+        let e = &d.document.elements[0];
+        assert_eq!(
+            (e.style.fill_style, e.style.fill.as_str(), e.closed),
+            (FillStyle::Hatch, "#cc3300", true)
+        );
+        assert!(e.style.stroke_width > 0.0 && e.style.fill != "transparent");
     }
 
     #[test]
