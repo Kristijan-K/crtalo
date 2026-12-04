@@ -62,6 +62,7 @@ pub fn entity(name: &str, columns: &[Column]) -> Node {
         shape: Shape::Table,
         role: Some(Role::Plain),
         rows,
+        erd: true,
         ..Node::default()
     }
 }
@@ -229,16 +230,21 @@ pub fn parse(source: &Source) -> Graph {
                         || n.strip_suffix("id")
                             .is_some_and(|n| n == target || n.trim_end_matches('s') == target))
             })?;
-            let key = columns[parent].iter().position(|c| c.primary)?;
-            (at < MAX_ROWS && key < MAX_ROWS).then_some((at + 1, key + 1))
+            // The parent's key is bound when it has one; the child's foreign key binds regardless.
+            let key = columns[parent]
+                .iter()
+                .position(|c| c.primary)
+                .filter(|&key| key < MAX_ROWS)
+                .map(|key| key + 1);
+            (at < MAX_ROWS).then_some((at + 1, key))
         };
         if e.from == e.to {
             continue;
         }
         if let Some((child, parent)) = tie(e.to, e.from) {
-            (e.to_row, e.from_row) = (Some(child), Some(parent));
+            (e.to_row, e.from_row) = (Some(child), parent);
         } else if let Some((child, parent)) = tie(e.from, e.to) {
-            (e.from_row, e.to_row) = (Some(child), Some(parent));
+            (e.from_row, e.to_row) = (Some(child), parent);
         }
     }
     if skipped > 0 {
@@ -412,6 +418,53 @@ mod tests {
 
     fn read(text: &str) -> Graph {
         parse(&open(text).unwrap())
+    }
+
+    #[test]
+    fn entity_fields_get_stable_ids_and_relationships_bind_to_their_keys() {
+        use crate::scene::{Anchor, Document, Hand};
+        let canvas = super::super::import(
+            "erDiagram\nCUSTOMER ||--o{ ORDER : places\nCUSTOMER {\n string id PK\n string name\n}\nORDER {\n int id PK\n string customer_id FK\n}",
+            Hand::Clean,
+        )
+        .unwrap();
+        let doc = Document {
+            elements: canvas.elements,
+            ..Document::default()
+        };
+        doc.validate().unwrap();
+        let table = |title: &str| {
+            doc.elements
+                .iter()
+                .find(|e| e.table.as_ref().is_some_and(|t| t.rows[0][0] == title))
+                .unwrap()
+        };
+        let (customer, order) = (table("CUSTOMER"), table("ORDER"));
+        let rows = customer.table.as_ref().unwrap();
+        assert_eq!(rows.row_ids[0], crate::architecture::TITLE_ROW_ID);
+        assert!(rows.row_ids[1..].iter().all(|id| id.starts_with("field_")));
+        let arrow = doc.elements.iter().find(|e| e.kind == "arrow").unwrap();
+        let b = arrow.bindings.as_ref().unwrap();
+        assert_eq!(b.start_id.as_deref(), Some(customer.id.as_str()));
+        assert_eq!(b.start_anchor, Some(Anchor::Row(1)), "the parent's key");
+        assert_eq!(b.end_id.as_deref(), Some(order.id.as_str()));
+        assert_eq!(
+            b.end_anchor,
+            Some(Anchor::Row(2)),
+            "the child's foreign key"
+        );
+        assert_eq!(rows.rows[1][0], "id");
+        assert_eq!(order.table.as_ref().unwrap().rows[2][0], "customer_id");
+
+        // Without a key on the parent, the foreign key still binds to its row.
+        let canvas = super::super::import(
+            "erDiagram\nA ||--o{ B : has\nB {\n string a_id FK\n}\nA {\n string name\n}",
+            Hand::Clean,
+        )
+        .unwrap();
+        let arrow = canvas.elements.iter().find(|e| e.kind == "arrow").unwrap();
+        let b = arrow.bindings.as_ref().unwrap();
+        assert_eq!(b.end_anchor, Some(Anchor::Row(1)));
     }
 
     #[test]

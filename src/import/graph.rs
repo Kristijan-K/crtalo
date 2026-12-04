@@ -244,6 +244,8 @@ pub struct Node {
     pub paint: Paint,
     /// Table rows, the first being the header.
     pub rows: Vec<Vec<String>>,
+    /// An entity relationship table: its rows get the stable field IDs that new ERD tables use.
+    pub erd: bool,
 }
 
 #[derive(Clone, Debug, Default)]

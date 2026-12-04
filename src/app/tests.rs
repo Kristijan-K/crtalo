@@ -1627,6 +1627,82 @@ fn rotate_handle_turns_the_selection_around_its_centre() {
 }
 
 #[test]
+fn rotating_a_lane_turns_its_members_and_bound_arrows_in_one_undo_step() {
+    let mut s = state();
+    let mut lane = crate::architecture::lane(
+        500.0,
+        380.0,
+        crate::scene::LaneOrientation::Horizontal,
+        "Sales",
+    );
+    lane.id = "lane".into();
+    (lane.x, lane.y, lane.w, lane.h) = (300.0, 300.0, 400.0, 160.0);
+    let mut member = rect_at("member", 540.0, 350.0);
+    member.parent = Some("lane".into());
+    let target = rect_at("target", 760.0, 60.0);
+    let mut arrow = Element::new("arrow", 0.0, 0.0);
+    arrow.id = "rel".into();
+    arrow.points = vec![[0.0, 0.0], [10.0, 10.0]];
+    arrow.bindings = Some(crate::scene::Bindings {
+        start_id: Some("member".into()),
+        end_id: Some("target".into()),
+        ..Default::default()
+    });
+    s.store
+        .document
+        .elements
+        .extend([lane, member, target, arrow]);
+    s.selected = vec!["lane".into()];
+    let before = s.store.document.clone();
+    let arrow_before = crate::geometry::connector_vertices(
+        &before,
+        before.elements.iter().find(|e| e.id == "rel").unwrap(),
+    );
+    let mut rt = rt_for(s);
+    // The lane's rotate handle sits 26 above its top centre, (500, 300).
+    rt.pointer_down(500.0, 274.0);
+    rt.pointer_move(900.0, 380.0);
+    rt.pointer_up(900.0, 380.0);
+    rt.frame(0.02);
+    let doc = rt.state.store.document.clone();
+    let find = |id: &str| doc.elements.iter().find(|e| e.id == id).unwrap();
+    let lane = find("lane");
+    assert!(
+        (lane.rotation - 90.0).abs() < 0.5,
+        "lane turns: {}",
+        lane.rotation
+    );
+    let member = find("member");
+    assert_eq!(member.parent.as_deref(), Some("lane"), "membership is kept");
+    assert!((member.rotation - 90.0).abs() < 0.5, "member turns with it");
+    // The member's centre was (620, 400), 120 right and 20 below the lane centre (500, 380);
+    // a quarter turn about that centre puts it 20 left and 120 below: (480, 500).
+    let c = crate::geometry::centre(member);
+    assert!(
+        (c[0] - 480.0).abs() < 0.5 && (c[1] - 500.0).abs() < 0.5,
+        "member centre turns about the lane centre: {c:?}"
+    );
+    let arrow = find("rel");
+    let arrow_after = crate::geometry::connector_vertices(&doc, arrow);
+    assert_ne!(
+        arrow_after[0], arrow_before[0],
+        "the bound start follows the member"
+    );
+    let b = arrow.bindings.as_ref().unwrap();
+    assert_eq!(b.start_id.as_deref(), Some("member"));
+    assert_eq!(b.end_id.as_deref(), Some("target"));
+    assert!(
+        (arrow_after[0][0] - c[0]).hypot(arrow_after[0][1] - c[1]) < 100.0,
+        "the start sits on the turned member"
+    );
+    rt.state.undo(false);
+    assert_eq!(
+        rt.state.store.document, before,
+        "one undo restores the lane and its members"
+    );
+}
+
+#[test]
 fn multi_selection_resize_scales_every_element_with_the_group() {
     let mut s = state();
     s.store.document.elements.push(rect_at("a", 300.0, 300.0));

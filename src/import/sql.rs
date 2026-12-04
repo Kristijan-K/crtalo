@@ -408,4 +408,47 @@ ALTER TABLE orders ADD CONSTRAINT fk FOREIGN KEY (user_id) REFERENCES users(id);
         .validate()
         .unwrap();
     }
+
+    #[test]
+    fn create_table_fields_get_stable_ids_that_relationships_bind_to() {
+        use crate::scene::{Anchor, Document};
+        let sql = "CREATE TABLE users (id int PRIMARY KEY, name text);\nCREATE TABLE orders (id int PRIMARY KEY, user_id int REFERENCES users(id));";
+        let canvas = import(sql, Hand::Clean).unwrap();
+        let doc = Document {
+            elements: canvas.elements,
+            ..Document::default()
+        };
+        doc.validate().unwrap();
+        let table = |title: &str| {
+            doc.elements
+                .iter()
+                .find(|e| e.table.as_ref().is_some_and(|t| t.rows[0][0] == title))
+                .unwrap()
+        };
+        let (users, orders) = (table("users"), table("orders"));
+        let users_rows = users.table.as_ref().unwrap();
+        assert_eq!(users_rows.row_ids.len(), users_rows.rows.len());
+        assert_eq!(users_rows.row_ids[0], crate::architecture::TITLE_ROW_ID);
+        assert!(
+            users_rows.row_ids[1..]
+                .iter()
+                .all(|id| id.starts_with("field_"))
+        );
+        assert_eq!(users_rows.rows[1][0], "id");
+        assert!(crate::architecture::editor_text(users).is_some());
+        let arrow = doc.elements.iter().find(|e| e.kind == "arrow").unwrap();
+        let b = arrow.bindings.as_ref().unwrap();
+        assert_eq!(b.start_id.as_deref(), Some(orders.id.as_str()));
+        assert_eq!(b.end_id.as_deref(), Some(users.id.as_str()));
+        let Some(Anchor::Row(child)) = b.start_anchor else {
+            panic!("the foreign key binds to its row");
+        };
+        let Some(Anchor::Row(parent)) = b.end_anchor else {
+            panic!("the referenced key binds to its row");
+        };
+        let order_rows = orders.table.as_ref().unwrap();
+        assert_eq!(order_rows.rows[child as usize][0], "user_id");
+        assert_eq!(users_rows.rows[parent as usize][0], "id");
+        assert!(order_rows.row_ids[child as usize].starts_with("field_"));
+    }
 }

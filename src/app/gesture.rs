@@ -461,7 +461,10 @@ impl AppState {
             if handle == Handle::Rotate {
                 self.gesture = Some(Gesture::Rotate {
                     before: self.store.document.clone(),
-                    ids: self.selected.clone(),
+                    ids: crate::architecture::with_lane_members(
+                        &self.store.document,
+                        &self.selected,
+                    ),
                     pivot: set.centre(),
                     start_angle: angle(set.centre(), point),
                 });

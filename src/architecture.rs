@@ -17,8 +17,25 @@ pub struct Field {
     pub key: String,
 }
 
-fn new_field_id() -> String {
+/// The row ID of an ERD table's title. Field rows get `field_` IDs from `new_field_id`.
+pub const TITLE_ROW_ID: &str = "__title";
+
+/// A fresh, stable ID for one ERD field row, shared by new, imported and edited tables.
+pub fn new_field_id() -> String {
     format!("field_{}", Uuid::new_v4().simple())
+}
+
+/// Row IDs for an imported ERD table of `rows` rows: the title, then one fresh field ID per row.
+pub fn new_row_ids(rows: usize) -> Vec<String> {
+    (0..rows)
+        .map(|row| {
+            if row == 0 {
+                TITLE_ROW_ID.to_owned()
+            } else {
+                new_field_id()
+            }
+        })
+        .collect()
 }
 
 pub fn erd(title: &str, fields: &[Field], x: f32, y: f32) -> Result<Element, String> {
@@ -34,9 +51,9 @@ fn make_table(title: &str, fields: &[Field]) -> Result<TableData, String> {
         return Err("An ERD needs a title and at most 199 fields".into());
     }
     let mut rows = vec![vec![title.to_owned()]];
-    let mut ids = vec!["__title".to_owned()];
+    let mut ids = vec![TITLE_ROW_ID.to_owned()];
     let mut used = HashSet::new();
-    used.insert("__title".to_owned());
+    used.insert(TITLE_ROW_ID.to_owned());
     for field in fields {
         if field.name.trim().is_empty()
             || [&field.name, &field.field_type, &field.key]
@@ -160,14 +177,45 @@ pub fn editor_text(e: &Element) -> Option<String> {
         title.clone()
     };
     let mut lines = vec![title];
-    lines.extend(
-        t.rows
-            .iter()
-            .enumerate()
-            .skip(1)
-            .map(|(i, row)| format!("#{i} {}", row.join(" | "))),
-    );
+    lines.extend(t.rows.iter().enumerate().skip(1).map(|(i, row)| {
+        let cells: Vec<String> = row.iter().map(|cell| escape_cell(cell)).collect();
+        format!("#{i} {}", cells.join(" | "))
+    }));
     Some(lines.join("\n"))
+}
+
+/// Escapes one field cell for an editor line: a `|` or a `\` gains a leading backslash, so every
+/// name and type round-trips through `split_cells`.
+fn escape_cell(cell: &str) -> String {
+    let mut out = String::with_capacity(cell.len());
+    for c in cell.chars() {
+        if matches!(c, '|' | '\\') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// Splits an editor line into cells at each unescaped `|`. `\|` and `\\` stand for a literal pipe
+/// and backslash. Any other backslash is kept as typed, so text written before escapes still reads.
+fn split_cells(text: &str) -> Vec<String> {
+    let mut cells = Vec::new();
+    let mut cell = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        let peeked = chars.peek().copied();
+        match (c, peeked) {
+            ('|', _) => cells.push(std::mem::take(&mut cell)),
+            ('\\', Some(next @ ('|' | '\\'))) => {
+                cell.push(next);
+                chars.next();
+            }
+            _ => cell.push(c),
+        }
+    }
+    cells.push(cell);
+    cells
 }
 
 /// Each existing row carries a visible edit-local marker. It identifies the original row,
@@ -222,7 +270,10 @@ pub fn parse_editor(e: &Element, text: &str) -> Result<(String, Vec<Field>), Str
             }
             t.row_ids[number].clone()
         };
-        let row: Vec<String> = cells.split('|').map(|s| s.trim().to_owned()).collect();
+        let row: Vec<String> = split_cells(cells)
+            .into_iter()
+            .map(|s| s.trim().to_owned())
+            .collect();
         if row.len() > 3 {
             return Err(format!(
                 "Line {}: use #number name | type | PK/FK, or + for a new field",
@@ -355,6 +406,31 @@ pub fn carry_moved_lanes(
     Ok(changes.into_iter().map(|(id, _)| id).collect())
 }
 
+/// The ids a rotation turns: `ids` plus every unlocked descendant of a selected lane, so members turn
+/// with their lane about its centre and keep their membership. Locked members stay where they are.
+pub fn with_lane_members(document: &Document, ids: &[String]) -> Vec<String> {
+    let mut all = ids.to_vec();
+    let mut queue: Vec<String> = ids
+        .iter()
+        .filter(|id| {
+            document
+                .elements
+                .iter()
+                .any(|e| &e.id == *id && e.kind == "lane")
+        })
+        .cloned()
+        .collect();
+    while let Some(parent) = queue.pop() {
+        for e in &document.elements {
+            if e.parent.as_deref() == Some(parent.as_str()) && !e.locked && !all.contains(&e.id) {
+                all.push(e.id.clone());
+                queue.push(e.id.clone());
+            }
+        }
+    }
+    all
+}
+
 /// Two ordinary paths generated from the database element's live bounds, so resizing remains editable.
 pub fn database_paths(e: &Element) -> (Element, Element) {
     let cap = (e.h / 5.0).clamp(1.0, 18.0);
@@ -382,7 +458,7 @@ pub fn database_paths(e: &Element) -> (Element, Element) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{Bindings, LaneOrientation};
+    use crate::scene::{Bindings, LaneOrientation, TableData};
 
     fn field(id: &str, name: &str) -> Field {
         Field {
@@ -622,5 +698,115 @@ mod tests {
         assert_eq!(title, "Users\n+ not_a_field | text");
         assert_eq!(fields.len(), 1);
         assert_eq!(fields[0].id, "id");
+    }
+
+    #[test]
+    fn erd_editor_round_trips_pipes_and_backslashes_in_names_and_types() {
+        let names = ["a|b", "back\\slash", "trail\\", "\\|", "x\\\\y", "plain"];
+        let fields: Vec<Field> = names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| Field {
+                id: format!("f{i}"),
+                name: (*name).into(),
+                field_type: format!("t|{name}\\"),
+                key: if i % 2 == 0 {
+                    "PK".into()
+                } else {
+                    String::new()
+                },
+            })
+            .collect();
+        let mut table = erd("Pipes | and \\ slashes", &fields, 0.0, 0.0).unwrap();
+        table.id = "t".into();
+        let text = editor_text(&table).unwrap();
+        assert_eq!(
+            text.lines().nth(1),
+            Some(r"#1 a\|b | t\|a\|b\\ | PK"),
+            "pipes and backslashes are escaped in the editor"
+        );
+        let (title, parsed) = parse_editor(&table, &text).unwrap();
+        assert_eq!(title, "Pipes | and \\ slashes");
+        assert_eq!(parsed, fields, "every field round-trips through the editor");
+        // Escaped text is also what a person types for a new row.
+        let (_, typed) = parse_editor(&table, "Pipes\n#1 a\\|b | t\\|x | PK").unwrap();
+        assert_eq!(
+            (typed[0].name.as_str(), typed[0].field_type.as_str()),
+            ("a|b", "t|x")
+        );
+    }
+
+    #[test]
+    fn erd_editor_keeps_backslashes_that_are_not_escapes_and_rejects_extra_cells() {
+        let table = erd("T", &[field("id", "id")], 0.0, 0.0).unwrap();
+        let (_, fields) =
+            parse_editor(&table, "T\n#1 C:\\temp | text | PK\n+ a\\ | b\\\\|c").unwrap();
+        assert_eq!(
+            (fields[0].name.as_str(), fields[0].key.as_str()),
+            ("C:\\temp", "PK")
+        );
+        assert_eq!(
+            (
+                fields[1].name.as_str(),
+                fields[1].field_type.as_str(),
+                fields[1].key.as_str()
+            ),
+            ("a\\", "b\\", "c")
+        );
+        assert!(
+            parse_editor(&table, "T\n#1 a | b | c | d")
+                .unwrap_err()
+                .contains("name | type | PK/FK")
+        );
+    }
+
+    #[test]
+    fn lane_members_turn_with_their_lane_but_locked_and_unrelated_shapes_do_not() {
+        let mut lane = lane(0.0, 0.0, LaneOrientation::Horizontal, "Sales");
+        lane.id = "lane".into();
+        let mut member = Element::new("rect", 0.0, 0.0);
+        member.id = "member".into();
+        member.parent = Some("lane".into());
+        let mut mark = Element::new("rect", 0.0, 0.0);
+        mark.id = "mark".into();
+        mark.parent = Some("member".into());
+        let mut locked = Element::new("rect", 0.0, 0.0);
+        locked.id = "locked".into();
+        locked.parent = Some("lane".into());
+        locked.locked = true;
+        let mut other = Element::new("rect", 0.0, 0.0);
+        other.id = "other".into();
+        let doc = Document {
+            elements: vec![lane, member, mark, locked, other],
+            ..Document::default()
+        };
+        let mut lane_ids = with_lane_members(&doc, &["lane".into()]);
+        lane_ids.sort();
+        assert_eq!(lane_ids, vec!["lane", "mark", "member"]);
+        assert_eq!(with_lane_members(&doc, &["other".into()]), ["other"]);
+    }
+
+    #[test]
+    fn legacy_tables_without_field_ids_still_load_and_are_not_erd_tables() {
+        let mut legacy = Element::new("table", 0.0, 0.0);
+        legacy.table = Some(TableData {
+            rows: vec![
+                vec!["T".into()],
+                vec!["id".into(), "uuid".into(), "PK".into()],
+            ],
+            header: true,
+            row_ids: Vec::new(),
+        });
+        assert!(editor_text(&legacy).is_none());
+        assert!(
+            parse_editor(&legacy, "T")
+                .unwrap_err()
+                .contains("Not an ERD")
+        );
+        let doc = Document {
+            elements: vec![legacy],
+            ..Document::default()
+        };
+        doc.validate().unwrap();
     }
 }
