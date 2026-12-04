@@ -1080,6 +1080,30 @@ fn fit_all_handles_the_largest_supported_world() {
     s.store.document.validate().unwrap();
 }
 
+/// A colour the person picks on an old plan's element is their choice: it survives a reload.
+#[test]
+fn a_colour_picked_on_an_old_plan_element_survives_a_reload() {
+    let mut plan_element = crate::scene::Element::new("ellipse", 100.0, 100.0);
+    plan_element.id = "s_body".into();
+    plan_element.author = None;
+    let mut s = state();
+    s.store = Store::new(crate::scene::Document {
+        elements: vec![plan_element],
+        ..crate::scene::Document::default()
+    })
+    .unwrap();
+    s.selected = vec!["s_body".into()];
+    s.set_fill("#eeebff");
+    let dir =
+        std::env::temp_dir().join(format!("opendraw-picked-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("picked.rune-canvas.json");
+    crate::persistence::write_private(&path, &s.store.document).unwrap();
+    let (loaded, _) = crate::persistence::load(&path).unwrap();
+    assert_eq!(loaded.elements[0].style.fill, "#eeebff");
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 #[test]
 fn a_document_becomes_version_two_when_first_edited() {
     let mut old = Document {
