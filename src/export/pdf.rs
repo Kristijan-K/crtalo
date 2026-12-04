@@ -336,13 +336,16 @@ fn path_ops(d: &str) -> String {
     out
 }
 
-fn decode_image(href: &str) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
+/// A picture in a `data:` URL as the PDF's pixels: width, height, colour and alpha. An SVG is
+/// rasterized for the page at its size there, as its raster in the editor is.
+fn decode_image(href: &str, page: [f32; 2]) -> Option<(u32, u32, Vec<u8>, Vec<u8>)> {
     let (meta, data) = href.split_once("base64,")?;
-    if meta.contains("svg") {
-        return None;
-    }
     let bytes = STANDARD.decode(data).ok()?;
-    let image = image::load_from_memory(&bytes).ok()?.to_rgba8();
+    let image = if meta.contains("svg") {
+        super::rasterize_svg(&bytes, page, super::WHOLE)?
+    } else {
+        image::load_from_memory(&bytes).ok()?.to_rgba8()
+    };
     let (w, h) = image.dimensions();
     let mut colour = Vec::with_capacity((w * h * 3) as usize);
     let mut alpha = Vec::with_capacity((w * h) as usize);
@@ -629,13 +632,13 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                 let href = get(list, "xlink:href")
                     .or_else(|| get(list, "href"))
                     .unwrap_or("");
-                if let (Some(x), Some(y), Some(w), Some(h), Some((iw, ih, colour, alphas))) = (
+                if let (Some(x), Some(y), Some(w), Some(h)) = (
                     number(list, "x"),
                     number(list, "y"),
                     number(list, "width"),
                     number(list, "height"),
-                    decode_image(href),
-                ) {
+                ) && let Some((iw, ih, colour, alphas)) = decode_image(href, [w, h])
+                {
                     let index = page.images.list.len();
                     page.images.list.push((iw, ih, colour, alphas));
                     let transform = get(list, "transform").and_then(rotation);

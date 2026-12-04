@@ -13,7 +13,7 @@ use crate::geometry::{self, Index, Point};
 use crate::ink::{self, StrokeInput};
 use crate::render::Theme;
 use crate::render::text;
-use crate::scene::{Document, Element, FillStyle, Hand, Viewport};
+use crate::scene::{Document, Element, FillStyle, Hand, ImageData, Viewport};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -602,41 +602,108 @@ pub(super) fn asset_path(e: &Element, assets: &[PathBuf]) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The picture of an image element as a file to embed: MIME type and bytes. Vector pictures are
-/// kept as they are; others become PNG with the crop and redactions applied. `None` when the
-/// file is missing or cannot be read or decoded.
+/// The largest side, in pixels, an SVG picture is rasterized to for export.
+const SVG_PICTURE_MAX_SIDE: f32 = 8_000.0;
+
+/// The whole picture, as `[x, y, w, h]` fractions: what an uncropped picture shows.
+const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+/// The picture of an image element as a file to embed: MIME type and bytes. A vector picture is
+/// kept as it is unless a crop or redaction has to be applied to its pixels; those, and every other
+/// picture, become PNG with the crop and redactions applied. `None` when the file is missing or
+/// cannot be read or decoded.
 pub(super) fn picture_file(e: &Element, assets: &[PathBuf]) -> Option<(&'static str, Vec<u8>)> {
     let data = e.image.as_ref()?;
     let path = asset_path(e, assets)?;
     let bytes = std::fs::read(&path).ok()?;
-    if data.asset.ends_with(".svg") {
+    let vector = data.asset.ends_with(".svg");
+    if vector && !edited(data) {
         return Some(("image/svg+xml", bytes));
     }
-    let decoded = image::load_from_memory(&bytes).ok()?;
-    let mut rgba = decoded.to_rgba8();
-    let (nw, nh) = (rgba.width() as f32, rgba.height() as f32);
-    for [rx, ry, rw, rh] in &data.redact {
-        let (x0, y0) = ((rx * nw) as u32, (ry * nh) as u32);
-        let (x1, y1) = (((rx + rw) * nw) as u32, ((ry + rh) * nh) as u32);
-        for y in y0.min(rgba.height())..y1.min(rgba.height()) {
-            for x in x0.min(rgba.width())..x1.min(rgba.width()) {
-                rgba.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+    let crop = data.crop.unwrap_or(WHOLE);
+    let mut picture = if vector {
+        rasterize_svg(&bytes, [e.w, e.h], crop)?
+    } else {
+        image::load_from_memory(&bytes).ok()?.to_rgba8()
+    };
+    black_out(&mut picture, &data.redact);
+    let picture = crop_picture(&picture, crop);
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(("image/png", png.into_inner()))
+}
+
+/// Whether a vector picture must be rasterized: a crop or a redaction changes its pixels, and an
+/// SVG has no pixels until it is drawn.
+fn edited(data: &ImageData) -> bool {
+    !data.redact.is_empty() || data.crop.is_some_and(|crop| crop != WHOLE)
+}
+
+/// The side, in pixels, an SVG picture is rasterized to: at least twice its size on the page, with
+/// the whole picture drawn at `page / crop` so the crop window keeps that resolution, at the
+/// picture's own aspect ratio, and at most `SVG_PICTURE_MAX_SIDE`.
+fn svg_side(natural: [f32; 2], page: [f32; 2], crop: [f32; 4]) -> u32 {
+    let [nw, nh] = natural;
+    let [_, _, cw, ch] = crop;
+    let across_w = 2.0 * page[0] / cw.max(0.001);
+    let across_h = 2.0 * page[1] / ch.max(0.001);
+    // The raster's longest side is `side`, so its shorter side is `side` times the ratio.
+    let side = (across_w / nw).max(across_h / nh) * nw.max(nh);
+    let side = if side.is_finite() { side.ceil() } else { 1.0 };
+    side.clamp(1.0, SVG_PICTURE_MAX_SIDE) as u32
+}
+
+/// An SVG picture drawn the way the editor draws one: Rune's sandboxed SVG renderer, at
+/// `svg_side` pixels. Rune caps its raster at 4096 pixels a side, so a larger ask comes back smaller.
+fn rasterize_svg(bytes: &[u8], page: [f32; 2], crop: [f32; 4]) -> Option<image::RgbaImage> {
+    let (_, natural) = crate::assets::sniff(bytes).ok()?;
+    if !(natural[0] > 0.0 && natural[1] > 0.0) {
+        return None;
+    }
+    let (w, h, rgba) = rune::image::svg_rgba(bytes, svg_side(natural, page, crop)).ok()?;
+    image::RgbaImage::from_raw(w, h, rgba)
+}
+
+/// The pixels a redaction covers, as `[x0, y0, x1, y1)` on a picture of `width` by `height`
+/// pixels. The start is floored and the end ceiled, so every pixel the region touches is covered,
+/// and the rectangle stays inside the picture.
+fn redaction_pixels(rect: [f32; 4], width: u32, height: u32) -> [u32; 4] {
+    let [x, y, w, h] = rect;
+    let (x0, x1) = pixel_span(x, w, width);
+    let (y0, y1) = pixel_span(y, h, height);
+    [x0, y0, x1, y1]
+}
+
+/// A span of `length` starting at `start`, both fractions of `side` pixels, as whole pixels
+/// `from..to` inside `0..=side`. Written with `max` and `min` so that a NaN becomes an edge.
+fn pixel_span(start: f32, length: f32, side: u32) -> (u32, u32) {
+    let side = side as f32;
+    let from = (start * side).floor().max(0.0).min(side);
+    let to = ((start + length) * side).ceil().max(from).min(side);
+    (from as u32, to as u32)
+}
+
+/// Paints each redaction black on the picture's own pixels, before the crop.
+fn black_out(picture: &mut image::RgbaImage, redact: &[[f32; 4]]) {
+    for rect in redact {
+        let [x0, y0, x1, y1] = redaction_pixels(*rect, picture.width(), picture.height());
+        for y in y0..y1 {
+            for x in x0..x1 {
+                picture.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
             }
         }
     }
-    let [cx, cy, cw, ch] = data.crop.unwrap_or([0.0, 0.0, 1.0, 1.0]);
-    let crop_rect = (
-        (cx * nw).clamp(0.0, nw) as u32,
-        (cy * nh).clamp(0.0, nh) as u32,
-        (cw * nw).clamp(1.0, nw) as u32,
-        (ch * nh).clamp(1.0, nh) as u32,
-    );
-    let cropped =
-        image::imageops::crop_imm(&rgba, crop_rect.0, crop_rect.1, crop_rect.2, crop_rect.3)
-            .to_image();
-    let mut png = std::io::Cursor::new(Vec::new());
-    cropped.write_to(&mut png, image::ImageFormat::Png).ok()?;
-    Some(("image/png", png.into_inner()))
+}
+
+/// The part of the picture a crop keeps, at whole pixels.
+fn crop_picture(picture: &image::RgbaImage, crop: [f32; 4]) -> image::RgbaImage {
+    let [cx, cy, cw, ch] = crop;
+    let (pw, ph) = (picture.width(), picture.height());
+    let x = ((cx * pw as f32) as u32).min(pw - 1);
+    let y = ((cy * ph as f32) as u32).min(ph - 1);
+    let w = ((cw * pw as f32) as u32).clamp(1, pw - x);
+    let h = ((ch * ph as f32) as u32).clamp(1, ph - y);
+    image::imageops::crop_imm(picture, x, y, w, h).to_image()
 }
 
 fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
@@ -653,6 +720,34 @@ fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
     };
     let href = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
     image_tag(out, e, &href);
+    if let Some(spotlight) = data.spotlight {
+        spotlight_dim(out, e, data.crop.unwrap_or(WHOLE), spotlight);
+    }
+}
+
+/// The spotlight as the renderer draws it: the picture outside the lit area is dimmed by
+/// translucent black. The dimming is in the picture's frame, so it turns with the picture.
+fn spotlight_dim(out: &mut String, e: &Element, crop: [f32; 4], spotlight: [f32; 4]) {
+    let [cx, cy, cw, ch] = crop;
+    let [sx, sy, sw, sh] = spotlight;
+    let (w, h) = (e.w.max(0.0), e.h.max(0.0));
+    let (fw, fh) = (w / cw.max(0.001), h / ch.max(0.001));
+    let l = ((sx - cx) * fw).max(0.0).min(w);
+    let t = ((sy - cy) * fh).max(0.0).min(h);
+    let r = ((sx + sw - cx) * fw).max(l).min(w);
+    let b = ((sy + sh - cy) * fh).max(t).min(h);
+    let dim = rune::Color::BLACK.alpha(0.55);
+    for [x0, y0, x1, y1] in [
+        [0.0, 0.0, w, t],
+        [0.0, b, w, h],
+        [0.0, t, l, b],
+        [r, t, w, b],
+    ] {
+        if x1 > x0 && y1 > y0 {
+            let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+            polygon(out, &corners.map(|p| world(e, p)), dim);
+        }
+    }
 }
 
 fn image_tag(out: &mut String, e: &Element, href: &str) {
@@ -842,6 +937,8 @@ pub fn svg(document: &Document, options: &Options) -> String {
 
 #[cfg(test)]
 mod hatch_tests;
+#[cfg(test)]
+mod picture_tests;
 
 #[cfg(test)]
 mod tests {
