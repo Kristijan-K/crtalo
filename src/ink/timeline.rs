@@ -433,6 +433,7 @@ mod tests {
                     hand: &hand,
                     size: 4.0,
                     pressure: &[],
+                    tilt: &[],
                     time_ms: &[],
                     seed: &seed,
                     natural: false,

@@ -214,6 +214,7 @@ fn hand_hatch(out: &mut String, e: &Element, color: rune::Color, hand: &ink::Han
                 false,
                 &[],
                 &[],
+                &[],
             );
             for part in &parts {
                 match crate::render::fill::clipped(&region, part, 0.8) {
@@ -294,6 +295,7 @@ fn ink_polygon(
     natural: bool,
     pressure: &[f32],
     time_ms: &[u32],
+    tilt: &[[f32; 2]],
 ) -> Vec<Vec<Point>> {
     let stroke = ink::ink(&StrokeInput {
         points,
@@ -304,6 +306,7 @@ fn ink_polygon(
         size: size.max(0.05),
         pressure,
         time_ms,
+        tilt,
         seed,
         natural,
     });
@@ -372,6 +375,7 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
                         false,
                         &[],
                         &[],
+                        &[],
                     );
                     for part in &polygon_points {
                         if marker {
@@ -412,6 +416,7 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
                 natural,
                 &e.pressure,
                 &e.time_ms,
+                &e.tilt,
             );
             for part in &polygon_points {
                 polygon(out, part, color.alpha(color.a * look.opacity));
@@ -507,6 +512,7 @@ fn outline_element(out: &mut String, e: &Element, theme: &Theme, mine: Option<&i
                 width,
                 &format!("{}-side-{i}", e.id),
                 false,
+                &[],
                 &[],
                 &[],
             );

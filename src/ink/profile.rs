@@ -549,6 +549,7 @@ mod tests {
                     hand,
                     size: 4.0,
                     pressure: &[],
+                    tilt: &[],
                     time_ms: &[],
                     seed: &seed,
                     natural: false,

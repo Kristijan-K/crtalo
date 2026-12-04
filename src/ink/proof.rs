@@ -64,6 +64,7 @@ fn draw(
         hand,
         size,
         pressure: &[],
+        tilt: &[],
         time_ms: &[],
         seed,
         natural: false,
@@ -393,6 +394,7 @@ fn recorded_strokes_keep_their_shape_time_and_pressure() {
         hand: &profile(Hand::Loose),
         size: 4.0,
         pressure: &pressure,
+        tilt: &[],
         time_ms: &time,
         seed: "mine",
         natural: true,
@@ -412,6 +414,7 @@ fn recorded_strokes_keep_their_shape_time_and_pressure() {
     let other = ink(&StrokeInput {
         seed: "else",
         pressure: &[],
+        tilt: &[],
         ..input
     });
     assert_eq!(other.samples[50].x, stroke.samples[50].x);
@@ -431,6 +434,7 @@ fn constant_recorded_pressure_is_not_replaced_by_simulated_pressure() {
         hand: &hand,
         size: 4.0,
         pressure: &[0.25; 3],
+        tilt: &[],
         time_ms: &[0, 100, 200],
         seed: "first",
         natural: true,
@@ -438,6 +442,7 @@ fn constant_recorded_pressure_is_not_replaced_by_simulated_pressure() {
     let light = ink(&input);
     let firm = ink(&StrokeInput {
         pressure: &[0.8; 3],
+        tilt: &[],
         ..input
     });
     let other_seed = ink(&StrokeInput {
@@ -456,12 +461,14 @@ fn constant_recorded_pressure_is_not_replaced_by_simulated_pressure() {
     let tap = ink(&StrokeInput {
         points: &tap_points,
         pressure: &[0.25],
+        tilt: &[],
         time_ms: &[100],
         ..input
     });
     let heavy_tap = ink(&StrokeInput {
         points: &tap_points,
         pressure: &[0.8],
+        tilt: &[],
         time_ms: &[100],
         seed: "other",
         ..input
@@ -499,6 +506,7 @@ fn tiny_strokes_and_hostile_input_are_safe() {
                         hand: &hand,
                         size: if closed { f32::NAN } else { 6.0 },
                         pressure: &vec![f32::NAN; points.len()],
+                        tilt: &[],
                         time_ms: &vec![u32::MAX; points.len()],
                         seed: "",
                         natural,
@@ -539,6 +547,7 @@ fn tiny_strokes_and_hostile_input_are_safe() {
         hand: &hand,
         size: 4.0,
         pressure: &[],
+        tilt: &[],
         time_ms: &[],
         seed: "d",
         natural: false,
@@ -556,6 +565,7 @@ fn several_subpaths_are_one_stroke_with_pen_ups() {
         hand: &profile(Hand::Clean),
         size: 2.0,
         pressure: &[],
+        tilt: &[],
         time_ms: &[],
         seed: "d",
         natural: false,
@@ -749,6 +759,7 @@ fn lettered(d: &str, pen: f32, hand: Hand, seed: &str) -> InkStroke {
         hand: &profile(hand),
         size: pen,
         pressure: &[],
+        tilt: &[],
         time_ms: &[],
         seed,
         natural: false,
@@ -1274,4 +1285,50 @@ fn staged_fox() {
         );
     }
     svg.save("fox-moments");
+}
+
+/// Tilt widens the round nibs of a pencil where the pen leans, and changes nothing otherwise.
+#[test]
+fn tilt_widens_a_pencil_only_where_the_pen_leans() {
+    let points: Vec<[f32; 2]> = (0..40).map(|i| [i as f32 * 6.0, 0.0]).collect();
+    let widths = |brush: Brush, tilt: &[[f32; 2]]| -> Vec<f32> {
+        let hand = profile(Hand::Clean);
+        let stroke = ink(&StrokeInput {
+            points: &points,
+            d: None,
+            closed: false,
+            brush,
+            hand: &hand,
+            size: 4.0,
+            pressure: &[],
+            tilt,
+            time_ms: &[],
+            seed: "tilt",
+            natural: false,
+        });
+        stroke.samples.iter().map(|s| s.width).collect()
+    };
+    let plain = widths(Brush::Pencil, &[]);
+    assert!(!plain.is_empty());
+    assert_eq!(
+        widths(Brush::Pencil, &[[0.0, 0.0]; 40]),
+        plain,
+        "an upright pen is the same as no tilt"
+    );
+    let leaning = widths(Brush::Pencil, &[[0.6, 0.8]; 40]);
+    assert_eq!(leaning.len(), plain.len());
+    for (w, base) in leaning.iter().zip(&plain) {
+        // A lean of 1 (the magnitude of 0.6 and 0.8 is exactly 1) widens the pencil by 35 per cent.
+        assert!((w / base - 1.35).abs() < 1e-4, "{w} against {base}");
+    }
+    assert_eq!(
+        widths(Brush::Ink, &[[0.6, 0.8]; 40]),
+        widths(Brush::Ink, &[]),
+        "the ink nib keeps its width"
+    );
+    assert_eq!(
+        widths(Brush::Pencil, &[[0.6, 0.8]; 3]),
+        plain,
+        "a tilt that does not match the points is ignored"
+    );
 }

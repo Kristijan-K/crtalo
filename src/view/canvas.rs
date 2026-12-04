@@ -85,6 +85,7 @@ fn gesture_preview(
             hand: &hand,
             size: s.defaults.width,
             pressure: &[],
+            tilt: &[],
             time_ms,
             seed: "gesture-preview",
             natural: true,

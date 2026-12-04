@@ -200,6 +200,10 @@ pub struct Element {
     /// Recorded milliseconds from the start of the stroke. Empty or the same length as `points`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub time_ms: Vec<u32>,
+    /// Recorded pen tilt per point, each axis from -1 to 1 (0 is upright). Empty or the same length
+    /// as `points`; never invented, so a tablet that reports no tilt leaves it empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tilt: Vec<[f32; 2]>,
 
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<ImageData>,
@@ -622,6 +626,8 @@ fn valid_stroke(e: &Element) -> bool {
     (e.pressure.is_empty() || e.pressure.len() == e.points.len())
         && (e.time_ms.is_empty() || e.time_ms.len() == e.points.len())
         && e.pressure.iter().all(|p| (0.0..=1.0).contains(p))
+        && (e.tilt.is_empty() || e.tilt.len() == e.points.len())
+        && e.tilt.iter().flatten().all(|t| (-1.0..=1.0).contains(t))
         && e.time_ms.windows(2).all(|t| t[0] <= t[1])
         && e.d.as_ref().is_none_or(|d| d.len() <= 200_000)
         && [&e.group, &e.parent]
@@ -1027,6 +1033,13 @@ mod tests {
         e.time_ms = vec![0, 16];
         e.style.stroke = "auto".into();
         assert!(check(&e).is_ok());
+        e.tilt = vec![[0.1, -0.2]];
+        assert!(check(&e).is_err(), "tilt must match points");
+        e.tilt = vec![[0.1, -0.2], [1.5, 0.0]];
+        assert!(check(&e).is_err(), "tilt is at most 1 on each axis");
+        e.tilt = vec![[0.1, -0.2], [0.9, 0.0]];
+        assert!(check(&e).is_ok(), "tilt that matches is kept");
+        e.tilt = Vec::new();
         let mut image = Element::new("image", 0.0, 0.0);
         assert!(check(&image).is_err(), "an image needs its data");
         image.image = Some(ImageData {

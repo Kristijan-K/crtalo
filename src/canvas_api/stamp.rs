@@ -424,6 +424,7 @@ mod tests {
         (points.x, points.y, points.w, points.h) = (110.0, 160.0, 40.0, 20.0);
         points.points = vec![[0.0, 0.0], [20.0, 20.0], [40.0, 10.0]];
         points.pressure = vec![0.4, 0.8, 0.6];
+        points.tilt = vec![[0.1, 0.2], [-0.3, 0.0], [0.5, -0.5]];
         points.time_ms = vec![0, 50, 100];
         points.brush = Some(Brush::Ink);
         points.style.stroke_width = 4.0;
@@ -509,6 +510,7 @@ mod tests {
                 (original.document.elements[1].x - original.document.elements[0].x) * actual_scale,
             );
             assert_eq!(placed[1].pressure, original.document.elements[1].pressure);
+            assert_eq!(placed[1].tilt, original.document.elements[1].tilt);
             assert_eq!(placed[1].time_ms, original.document.elements[1].time_ms);
             assert_eq!(placed[1].parent.as_deref(), Some(placed[0].id.as_str()));
             assert_eq!(placed[1].group, placed[0].group);

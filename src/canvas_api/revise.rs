@@ -30,7 +30,7 @@ fn transform(e: &mut Element, f: impl Fn(Point) -> Point, affine: Affine) {
             .iter()
             .map(|p| f([e.x + p[0], e.y + p[1]]))
             .collect();
-        // Point counts must not change, or recorded pressure and time would no longer match.
+        // Point counts must not change, or recorded pressure, tilt and time would no longer match.
         let b = geometry::bounds(&points)
             .unwrap_or_default()
             .map(geometry::round);
@@ -447,10 +447,22 @@ mod tests {
         );
         let t1 = d.element("t1").unwrap();
         assert_eq!([t1.x, t1.y, t1.w, t1.h], [150.0, 80.0, 100.0, 100.0]);
+        let t1 = d
+            .document
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "t1")
+            .unwrap();
+        t1.tilt = vec![[0.1, 0.0], [0.2, 0.0], [0.3, -0.4]];
         run(
             &mut d,
             "revise",
             json!({"scale":[{"ids":"tail","by":2,"about":[150,80]}]}),
+        );
+        assert_eq!(
+            d.element("t1").unwrap().tilt,
+            [[0.1, 0.0], [0.2, 0.0], [0.3, -0.4]],
+            "recorded tilt survives a scale, as pressure does"
         );
         for id in ["t1", "t2"] {
             let e = d.element(id).unwrap();
