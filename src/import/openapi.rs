@@ -204,4 +204,21 @@ mod tests {
             .is_ok()
         );
     }
+    #[test]
+    fn empty_document_is_a_titled_note_not_an_error() {
+        let c = import(
+            "swagger: '2.0'\ninfo: {title: A, version: '1'}\npaths: {}",
+            Hand::Clean,
+        )
+        .unwrap();
+        assert!(!c.elements.is_empty());
+        assert!(c.elements.iter().any(|e| e.label.as_deref() == Some("A")));
+        assert!(!c.warnings.is_empty());
+        crate::scene::Document {
+            elements: c.elements,
+            ..Default::default()
+        }
+        .validate()
+        .unwrap();
+    }
 }

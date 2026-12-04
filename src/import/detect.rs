@@ -392,7 +392,10 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     if let Some(lang) = language::guess(trimmed) {
         // An unfenced guess from a weak, keyword-shaped rule is still worth keeping (a UI can
         // offer it), but must not outrank Text when the paste reads as an ordinary sentence.
-        let confidence = if fence.is_some() {
+        // A few guesses are recognisable boilerplate (a diff header, a Dockerfile's FROM line,
+        // a traceback, valid JSON) and stay confident regardless of incidental stopwords.
+        let unambiguous = matches!(lang, "diff" | "dockerfile" | "json" | "text");
+        let confidence = if fence.is_some() || unambiguous {
             0.94
         } else if prose_signal(s) >= 0.3 {
             0.15

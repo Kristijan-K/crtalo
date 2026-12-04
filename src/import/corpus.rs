@@ -864,3 +864,258 @@ fn corpus_detection_quality() {
         recall * 100.0
     );
 }
+
+#[cfg(test)]
+mod review2_additions {
+    use super::*;
+
+    pub fn samples() -> Vec<Sample> {
+        vec![
+            Sample {
+                text: "From: Marko\nTo: Ana\nSubject: Re: invoice\nDate: 3 Dec 2026\n\nHi, the total is 1,200.50, not 1,250.",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "From: Ana\nTo: Marko\nSubject: Lunch\nDate: 4 Dec 2026\n\nAre we still on for lunch at noon?",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "From: HR\nSubject: Holiday schedule\n\nPlease submit your requests by Friday.",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "To: Everyone\nSubject: Office closed\n\nThe office will be closed on Monday for maintenance.",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "FROM: The whole team\n\nGreat job on the launch this week!",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "name: not sure yet\ndate: tomorrow\nplace: somewhere nice",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "Cijena: 25,00 EUR\nKoličina: 3\nUkupno: 75,00 EUR",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "Meeting notes\nAttendees: Ana, Marko, Petra\nDecisions: move launch to January, keep scope\nActions: Ana -> contract, Marko -> budget",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "mood: pretty good actually\nweather: a bit cold\nplan: stay in tonight",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "ime: još nije sigurno\ndatum: sutra\nmjesto: negdje lijepo",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "let me know if you want to select a date; from my side any day works. where should we meet?",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "let's grab dinner later; I should be free after six, just tell me where.",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "javi mi ako želiš odabrati datum; s moje strane svaki dan odgovara, gdje da se nađemo?",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "let the kids pick the movie; they always argue about it anyway.",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "Breakfast, 8:00\nLunch, 12:30\nDinner, 19:00",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "Dinner, 7pm\nMovie, 9pm",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "Milk, 2L\nBread, 1 loaf\nEggs, 12",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "Petra, 555-0199\nIvan, 555-0147",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "Vlaška 12, Zagreb\nIlica 5, Zagreb",
+                expect: None,
+                category: "ordinary-review2",
+            },
+            Sample {
+                text: "FROM rust:1.98\nWORKDIR /app\nCOPY . .\nRUN cargo build --release\nCMD [\"./app\"]",
+                expect: Some(Format::Code),
+                category: "dockerfile",
+            },
+            Sample {
+                text: "FROM python:3.12-slim\nWORKDIR /srv\nCOPY requirements.txt .\nRUN pip install -r requirements.txt\nCOPY . .\nCMD [\"python\", \"app.py\"]",
+                expect: Some(Format::Code),
+                category: "dockerfile",
+            },
+            Sample {
+                text: "FROM node:20 AS build\nWORKDIR /app\nCOPY package.json .\nRUN npm install\nCOPY . .\nRUN npm run build\nFROM nginx:alpine\nCOPY --from=build /app/dist /usr/share/nginx/html",
+                expect: Some(Format::Code),
+                category: "dockerfile",
+            },
+            Sample {
+                text: "FROM golang:1.22\nENV CGO_ENABLED=0\nWORKDIR /src\nCOPY . .\nRUN go build -o /app\nENTRYPOINT [\"/app\"]",
+                expect: Some(Format::Code),
+                category: "dockerfile",
+            },
+            Sample {
+                text: "Traceback (most recent call last):\n  File \"app.py\", line 10, in <module>\n    main()\nValueError: bad input",
+                expect: Some(Format::Code),
+                category: "traceback",
+            },
+            Sample {
+                text: "Traceback (most recent call last):\n  File \"server.py\", line 42, in handle\n    return process(data)\n  File \"server.py\", line 12, in process\n    return data[\"id\"]\nKeyError: 'id'",
+                expect: Some(Format::Code),
+                category: "traceback",
+            },
+            Sample {
+                text: "Exception in thread \"main\" java.lang.NullPointerException\n	at com.example.App.run(App.java:21)\n	at com.example.App.main(App.java:9)",
+                expect: Some(Format::Code),
+                category: "traceback",
+            },
+            Sample {
+                text: "TypeError: Cannot read properties of undefined (reading 'name')\n    at Object.<anonymous> (/app/index.js:14:18)\n    at Module._compile (node:internal/modules/cjs/loader:1105:14)",
+                expect: Some(Format::Code),
+                category: "traceback",
+            },
+            Sample {
+                text: "id;name;amount\n1;Ana;12,5\n2;Marko;7,0",
+                expect: Some(Format::Table),
+                category: "csv-semicolon",
+            },
+            Sample {
+                text: "sku;qty;price\nA100;5;9,99\nA101;2;14,50",
+                expect: Some(Format::Table),
+                category: "csv-semicolon",
+            },
+            Sample {
+                text: "date;event;user\n2026-01-05;login;ana\n2026-01-05;logout;marko",
+                expect: Some(Format::Table),
+                category: "csv-semicolon",
+            },
+            Sample {
+                text: "ime;prezime;grad\nAna;Kovač;Zagreb\nMarko;Perić;Split",
+                expect: Some(Format::Table),
+                category: "csv-semicolon",
+            },
+            Sample {
+                text: "id|name|price\n1|Widget|9.99\n2|Gadget|14.50",
+                expect: Some(Format::Table),
+                category: "csv-pipe",
+            },
+            Sample {
+                text: "sku|qty|warehouse\nA100|5|North\nA101|12|South",
+                expect: Some(Format::Table),
+                category: "csv-pipe",
+            },
+            Sample {
+                text: "date|amount|note\n2026-01-05|120.50|Rent\n2026-01-10|45.00|Groceries",
+                expect: Some(Format::Table),
+                category: "csv-pipe",
+            },
+            Sample {
+                text: "Here's a quick sketch of the flow we discussed:\n\n~~~mermaid\nflowchart LR\nUser-->API\nAPI-->DB\n~~~\n\nLet me know if that matches what you had in mind.",
+                expect: Some(Format::Mermaid),
+                category: "mermaid-tilde-fence",
+            },
+            Sample {
+                text: "Attaching the state machine as we talked about this morning.\n\n~~~mermaid\nstateDiagram-v2\n[*] --> Pending\nPending --> Paid\nPaid --> Shipped\nShipped --> [*]\n~~~\n\nHappy to adjust the transitions.",
+                expect: Some(Format::Mermaid),
+                category: "mermaid-tilde-fence",
+            },
+            Sample {
+                text: "~~~mermaid\nflowchart LR\nA-->B\n~~~",
+                expect: Some(Format::Mermaid),
+                category: "mermaid-tilde-fence",
+            },
+            Sample {
+                text: "Quick class sketch, nothing final yet:\n\n~~~mermaid\nclassDiagram\nclass Account\nclass User\nUser --> Account\n~~~\n\nFeedback welcome.",
+                expect: Some(Format::Mermaid),
+                category: "mermaid-tilde-fence",
+            },
+            Sample {
+                text: "name,score\nAna,95\nMarko,88",
+                expect: Some(Format::Table),
+                category: "csv-2col-header",
+            },
+            Sample {
+                text: "year,count\n2024,10\n2025,25",
+                expect: Some(Format::Table),
+                category: "csv-2col-header",
+            },
+        ]
+    }
+
+    #[test]
+    fn detection_quality() {
+        let all = samples();
+        let ordinary: Vec<_> = all.iter().filter(|s| s.expect.is_none()).collect();
+        let structured: Vec<_> = all.iter().filter(|s| s.expect.is_some()).collect();
+        let mut ordinary_failures = Vec::new();
+        for s in &ordinary {
+            let got = detect(s.text, Some(s.text))[0].format;
+            if !matches!(got, Format::Text | Format::Prose | Format::Url) {
+                ordinary_failures.push((s.category, s.text, got));
+            }
+        }
+        for (cat, text, got) in &ordinary_failures {
+            eprintln!("ORDINARY MISDETECTED [{cat}] as {got:?}: {text:?}");
+        }
+        let mut structured_failures = Vec::new();
+        for s in &structured {
+            let expect = s.expect.unwrap();
+            let got = detect(s.text, Some(s.text))[0].format;
+            if got != expect {
+                structured_failures.push((s.category, s.text, expect, got));
+            }
+        }
+        for (cat, text, expect, got) in &structured_failures {
+            eprintln!("STRUCTURED MISS [{cat}] wanted {expect:?} got {got:?}: {text:?}");
+        }
+        eprintln!(
+            "review2 additions: {} ordinary ({} wrong), {} structured ({} wrong)",
+            ordinary.len(),
+            ordinary_failures.len(),
+            structured.len(),
+            structured_failures.len()
+        );
+        assert!(
+            ordinary_failures.is_empty(),
+            "{} ordinary samples misdetected",
+            ordinary_failures.len()
+        );
+        assert!(
+            structured_failures.is_empty(),
+            "{} structured samples missed",
+            structured_failures.len()
+        );
+    }
+}
