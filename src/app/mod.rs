@@ -1,5 +1,6 @@
 //! The editor's state. Behaviour lives in the sibling modules.
 mod assist;
+mod changes;
 mod clipboard;
 mod command;
 mod document;
@@ -134,6 +135,8 @@ pub struct AppState {
     pub slideshow: Option<present::Presenting>,
     /// Named versions of this drawing: the History panel and a preview. See history.rs.
     pub versions: history::VersionState,
+    /// What the last AI run changed, until the next edit. See changes.rs.
+    pub changes: changes::ChangeSet,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -268,6 +271,7 @@ impl AppState {
             replay_bar: None,
             slideshow: None,
             versions: Default::default(),
+            changes: Default::default(),
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status: status.into(),
@@ -368,6 +372,7 @@ impl AppState {
         match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;
+                self.changes = changes::ChangeSet::default();
                 self.queue_save();
             }
             Ok(false) => {}

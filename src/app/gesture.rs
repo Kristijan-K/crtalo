@@ -930,6 +930,11 @@ impl AppState {
         }
     }
 
+    /// Shows or hides the outlines of what the last AI run changed.
+    pub fn toggle_changes(&mut self) {
+        self.changes.shown = !self.changes.shown;
+    }
+
     pub fn wheel(&mut self, e: WheelEvent) -> bool {
         // Never serialize the uncommitted geometry of a drag; a presentation has its own camera.
         if self.gesture.is_some() || self.modal != Modal::None || self.presenting() {
