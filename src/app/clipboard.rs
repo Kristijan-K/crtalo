@@ -266,7 +266,7 @@ impl AppState {
     }
 
     /// Insert copied elements centred on `at`, select them and switch to the select tool.
-    pub(super) fn paste_elements(&mut self, elements: Vec<Element>, at: [f32; 2]) {
+    pub(crate) fn paste_elements(&mut self, elements: Vec<Element>, at: [f32; 2]) {
         let shift = Self::centroid_shift(&elements, at);
         let ids = self.insert_elements(elements, shift);
         if !ids.is_empty() {

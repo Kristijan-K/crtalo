@@ -51,6 +51,8 @@ pub enum Popover {
     BrushFlyout,
     PaletteSets,
     MoreTools,
+    /// The saved stamps, to place, rename or delete.
+    Stamps,
 }
 
 const SPINNER_FRAME: Duration = Duration::from_millis(350);
@@ -62,6 +64,8 @@ pub enum Modal {
     Text,
     Picker,
     Settings,
+    /// Naming a stamp: a new one from the selection, or a new name for an existing one.
+    StampName,
     /// The "My hand" calibration view: the canvas is replaced by six prompts.
     Calibrate,
     Help,
@@ -124,6 +128,14 @@ pub struct AppState {
     pub model_index: usize,
     pub model_message: String,
     pub settings: Settings,
+    /// Where stamps are kept; `None` uses `stamps::dir`.
+    pub stamp_dir: Option<PathBuf>,
+    /// The saved stamps, as last listed.
+    pub stamps: Vec<crate::stamps::Stamp>,
+    /// The name being typed for a stamp.
+    pub stamp_name: TextEdit,
+    /// The stamp being renamed; `None` saves the selection as a new one.
+    pub stamp_target: Option<String>,
     /// The person's own hand, taught in Settings; drawn for `Hand::Mine`.
     pub mine_hand: Option<crate::ink::HandProfile>,
     /// Where the taught hand is saved; `None` uses `hand::default_path`.
@@ -260,6 +272,10 @@ impl AppState {
             copied: Vec::new(),
             paste_choice: None,
             mine_hand,
+            stamp_dir: None,
+            stamps: Vec::new(),
+            stamp_name: TextEdit::new(""),
+            stamp_target: None,
             hand_path: None,
             calibration: hand::Calibration::default(),
             settings_model: TextEdit::new(settings.model.clone()),

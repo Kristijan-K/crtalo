@@ -28,6 +28,48 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         match s.modal {
             // Modal::Text is drawn inline over the canvas (view::inline_text), not as a dialog.
             Modal::Text | Modal::Replay | Modal::Calibrate => body,
+            Modal::StampName => body
+                .child(small(p, "STAMP"))
+                .child(title(
+                    p,
+                    if s.stamp_target.is_some() {
+                        "Rename stamp"
+                    } else {
+                        "Save as stamp"
+                    },
+                ))
+                .child(small(
+                    p,
+                    "Stamps are kept on this computer and listed under More → Stamps.",
+                ))
+                .child(
+                    text_input(&s.stamp_name, type_::BODY)
+                        .key("stamp-name")
+                        .label("Name")
+                        .single_line()
+                        .on_edit(|s: &mut AppState| &mut s.stamp_name)
+                        .caret(p.accent, p.wash)
+                        .color(p.ink)
+                        .w_full()
+                        .h(36.0)
+                        .padding(8.0)
+                        .radius(6.0)
+                        .fill(p.wash),
+                )
+                .child(
+                    row()
+                        .gap(8.0)
+                        .child(
+                            button(p, "Cancel", false)
+                                .key("stamp-cancel")
+                                .on_press(|s: &mut AppState| s.close_stamp_name()),
+                        )
+                        .child(
+                            button(p, "Save stamp", true)
+                                .key("stamp-save")
+                                .on_press(|s: &mut AppState| s.confirm_stamp_name()),
+                        ),
+                ),
             Modal::Picker => {
                 body.child(small(p, "UI PRIMITIVES"))
                     .child(title(p, "Add a component"))

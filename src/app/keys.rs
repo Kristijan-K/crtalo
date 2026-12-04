@@ -22,6 +22,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Text => s.finish_text(true),
             Modal::Replay => s.close_replay(),
             Modal::Calibrate => s.close_calibration(),
+            Modal::StampName => s.close_stamp_name(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.active_session.is_some() => s.cancel_ai(),
@@ -79,6 +80,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('z') => {
             s.run(Command::Undo, tx);
+            true
+        }
+        Key::Command('k') if ev.mods.alt => {
+            s.run(Command::SaveStamp, tx);
             true
         }
         Key::Command('k') => {

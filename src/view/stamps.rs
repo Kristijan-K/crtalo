@@ -1,0 +1,100 @@
+//! The Stamps popover: each stamp with a small preview, to place at the pointer, rename or delete.
+use super::{Palette, button, panel, small, title};
+use crate::app::AppState;
+use crate::geometry;
+use crate::render::{self, RenderContext};
+use crate::scene::Viewport;
+use rune::{El, col, el, row};
+
+const PREVIEW: [f32; 2] = [72.0, 52.0];
+
+pub(super) fn popover(s: &AppState, p: &Palette) -> El {
+    let mut body = col().key("stamps-list").gap(6.0).w_full();
+    if s.stamps.is_empty() {
+        body = body.child(small(
+            p,
+            "No stamps yet. Select something and press Ctrl+Alt+K.",
+        ));
+    }
+    for stamp in &s.stamps {
+        body = body.child(stamp_row(s, stamp, p));
+    }
+    panel(p)
+        .key("stamps")
+        .absolute(24.0, 96.0)
+        .w(340.0)
+        .padding(14.0)
+        .gap(10.0)
+        .child(small(p, "STAMPS"))
+        .child(title(p, "Place a saved drawing"))
+        .child(small(p, "Click a stamp to place it where the pointer was."))
+        .child(body)
+}
+
+fn stamp_row(s: &AppState, stamp: &crate::stamps::Stamp, p: &Palette) -> El {
+    let slug = stamp.slug.clone();
+    let rename = slug.clone();
+    let delete = slug.clone();
+    let place = slug.clone();
+    row()
+        .key(format!("stamp-{slug}"))
+        .w_full()
+        .gap(10.0)
+        .items_center()
+        .padding(6.0)
+        .radius(8.0)
+        .fill(p.wash)
+        .role("menuitem")
+        .label(stamp.name.clone())
+        .focusable(true)
+        .on_press(move |s: &mut AppState| s.insert_stamp(&place))
+        .child(preview(s, stamp, p))
+        .child(
+            col()
+                .grow(1.0)
+                .gap(2.0)
+                .child(col().child(small(p, stamp.name.clone())).child(small(
+                    p,
+                    format!("{} × {}", stamp.size[0].round(), stamp.size[1].round()),
+                ))),
+        )
+        .child(
+            button(p, "Rename", false)
+                .key(format!("stamp-rename-{slug}"))
+                .on_press(move |s: &mut AppState| s.begin_rename_stamp(&rename)),
+        )
+        .child(
+            button(p, "Delete", false)
+                .key(format!("stamp-delete-{slug}"))
+                .on_press(move |s: &mut AppState| s.delete_stamp(&delete)),
+        )
+}
+
+/// The stamp scaled to fit the preview box, drawn with the document renderer.
+fn preview(s: &AppState, stamp: &crate::stamps::Stamp, p: &Palette) -> El {
+    let mut document = stamp.document.clone();
+    let mut viewport = Viewport::default();
+    if let Some(b) = geometry::content_bounds(&document, |_| true) {
+        let width = (b[2] - b[0]).max(1.0);
+        let height = (b[3] - b[1]).max(1.0);
+        let zoom = ((PREVIEW[0] - 8.0) / width)
+            .min((PREVIEW[1] - 8.0) / height)
+            .min(2.0);
+        viewport.zoom = zoom;
+        viewport.pan_x = 4.0 - b[0] * zoom;
+        viewport.pan_y = 4.0 - b[1] * zoom;
+    }
+    document.viewport = viewport.clone();
+    let context = RenderContext::new(&viewport, PREVIEW, p.dark, &s.assets);
+    let layer = render::document(
+        el().key(format!("stamp-preview-{}", stamp.slug))
+            .absolute(0.0, 0.0)
+            .size(PREVIEW[0], PREVIEW[1]),
+        &document,
+        &context,
+    );
+    el().size(PREVIEW[0], PREVIEW[1])
+        .radius(6.0)
+        .fill(p.panel)
+        .child(layer)
+}

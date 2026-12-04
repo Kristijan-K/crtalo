@@ -31,6 +31,10 @@ pub(crate) fn state() -> AppState {
         copied: Vec::new(),
         paste_choice: None,
         mine_hand: None,
+        stamp_dir: None,
+        stamps: Vec::new(),
+        stamp_name: TextEdit::new(""),
+        stamp_target: None,
         hand_path: None,
         calibration: super::hand::Calibration::default(),
         settings_model: TextEdit::new(""),
@@ -2560,5 +2564,48 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
     s.set_live(false, |_| unreachable!());
     assert!(!s.live_drawing());
     assert!(s.active_session.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_saved_stamp_is_placed_at_the_pointer_with_fresh_ids() {
+    let dir = test_directory("stamp-place");
+    let mut s = state();
+    s.stamp_dir = Some(dir.clone());
+    let mut e = Element::new("rect", 0.0, 0.0);
+    e.id = "original".into();
+    (e.x, e.y, e.w, e.h) = (300.0, 300.0, 60.0, 40.0);
+    s.selected = vec!["original".into()];
+    let mut doc = s.store.document.clone();
+    doc.elements.push(e);
+    s.commit(doc);
+    s.selected = vec!["original".into()];
+
+    s.begin_save_stamp();
+    assert!(s.modal == Modal::StampName);
+    s.stamp_name = rune::TextEdit::new("Box");
+    s.confirm_stamp_name();
+    assert!(s.modal == Modal::None && s.error.is_none(), "{:?}", s.error);
+    assert_eq!(s.stamps.len(), 1);
+    let slug = s.stamps[0].slug.clone();
+
+    // Place it at the pointer, with the canvas's own copy left alone.
+    s.cursor = Some([500.0, 400.0]);
+    let before = s.store.document.elements.len();
+    s.insert_stamp(&slug);
+    assert_eq!(s.store.document.elements.len(), before + 1);
+    let placed = s.store.document.elements.last().expect("placed");
+    assert_ne!(placed.id, "original", "fresh id");
+    assert_eq!(s.selected, vec![placed.id.clone()]);
+    assert!((placed.x + placed.w / 2.0 - 500.0).abs() < 1.0);
+    assert!((placed.y + placed.h / 2.0 - 400.0).abs() < 1.0);
+
+    // Rename and delete from the list.
+    s.begin_rename_stamp(&slug);
+    s.stamp_name = rune::TextEdit::new("Crate");
+    s.confirm_stamp_name();
+    assert_eq!(s.stamps[0].name, "Crate");
+    s.delete_stamp(&s.stamps[0].slug.clone());
+    assert!(s.stamps.is_empty());
     let _ = std::fs::remove_dir_all(&dir);
 }

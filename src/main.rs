@@ -14,6 +14,7 @@ mod render;
 mod replay;
 mod scene;
 mod service;
+mod stamps;
 mod view;
 
 use rune::AppSpec;

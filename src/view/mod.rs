@@ -10,6 +10,7 @@ mod modal;
 mod panel_tests;
 mod paste_chooser;
 mod replay_bar;
+mod stamps;
 mod style_panel;
 mod toolbar;
 
@@ -159,6 +160,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(Popover::FileMenu) => root = root.child(toolbar::file_menu(&p)),
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p)),
         Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(&p)),
+        Some(Popover::Stamps) => root = root.child(stamps::popover(s, &p)),
         Some(Popover::MoreTools) => {
             let (x, _, _) = toolbar::placement(w);
             root = root.child(toolbar::more_flyout(s, &p, x));
@@ -216,6 +218,7 @@ const MENU: &[(&str, Command)] = &[
     ("Flip horizontal", Command::FlipHorizontal),
     ("Flip vertical", Command::FlipVertical),
     ("Paste style", Command::PasteStyle),
+    ("Save as stamp", Command::SaveStamp),
 ];
 
 fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
