@@ -69,6 +69,7 @@ pub(crate) fn state() -> AppState {
         client: None,
         active_session: None,
         preview: None,
+        md_scroll: HashMap::new(),
         spinner: 0,
         spinner_started: None,
         waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
@@ -3089,4 +3090,99 @@ fn a_video_segment_is_blank_before_its_first_frame_and_the_replay_from_it() {
         replay_frame(&plan, &document, 1.0 - 1e-5, false, Some(1.0)),
         plan.moment(&document, 1.0 - 1e-5, false)
     );
+}
+
+/// A Markdown card at (100, 100) whose text is far taller than the card.
+fn long_card(id: &str) -> Element {
+    let mut e = Element::new("markdown", 0.0, 0.0);
+    e.id = id.into();
+    (e.x, e.y, e.w, e.h) = (100.0, 100.0, 420.0, 200.0);
+    let text = (0..40)
+        .map(|i| format!("Line {i} of the note.\n\n"))
+        .collect();
+    e.markdown = Some(crate::scene::MarkdownData { text, plain: false });
+    e
+}
+
+fn wheel_state() -> AppState {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(long_card("md"));
+    doc.elements.push(rect_at("box", 700.0, 100.0));
+    s.store = Store::new(doc).unwrap();
+    s
+}
+
+#[test]
+fn wheel_over_a_long_markdown_card_scrolls_the_card_and_not_the_canvas() {
+    let mut s = wheel_state();
+    let before = s.store.document.viewport.clone();
+    assert!(s.wheel(WheelEvent::new(0.0, -40.0).at(200.0, 180.0)));
+    assert_eq!(s.store.document.viewport, before, "the canvas must not pan");
+    assert_eq!(
+        s.md_scroll.get("md"),
+        Some(&40.0),
+        "a negative dy shows what lies lower"
+    );
+    assert!(!s.store.undo(), "scrolling is not an edit");
+    let json = serde_json::to_string(&s.store.document).unwrap();
+    assert!(!json.contains("scroll"), "the document keeps no scroll");
+}
+
+#[test]
+fn wheel_over_a_short_card_or_empty_canvas_pans_as_before() {
+    let mut s = wheel_state();
+    assert!(s.wheel(WheelEvent::new(5.0, -40.0).at(800.0, 150.0)));
+    assert_eq!(s.store.document.viewport.pan_y, -40.0);
+    assert_eq!(s.store.document.viewport.pan_x, 5.0);
+    assert!(s.md_scroll.is_empty());
+    assert!(s.wheel(WheelEvent::new(0.0, 25.0).at(10.0, 10.0)));
+    assert_eq!(s.store.document.viewport.pan_y, -15.0);
+}
+
+#[test]
+fn a_card_at_its_end_lets_the_wheel_pan_the_canvas() {
+    let mut s = wheel_state();
+    let max = crate::geometry::markdown_max_scroll(&s.store.document.elements[0]);
+    s.md_scroll.insert("md".into(), max);
+    assert!(s.wheel(WheelEvent::new(0.0, -40.0).at(200.0, 180.0)));
+    assert_eq!(s.md_scroll.get("md"), Some(&max), "already at the end");
+    assert_eq!(
+        s.store.document.viewport.pan_y, -40.0,
+        "the canvas moves instead"
+    );
+    s.md_scroll.insert("md".into(), 0.0);
+    assert!(s.wheel(WheelEvent::new(0.0, 40.0).at(200.0, 180.0)));
+    assert_eq!(
+        s.store.document.viewport.pan_y, 0.0,
+        "at the top, scrolling up pans"
+    );
+}
+
+#[test]
+fn ctrl_wheel_zooms_even_over_a_markdown_card() {
+    let mut s = wheel_state();
+    let zoom = s.store.document.viewport.zoom;
+    let mods = Mods {
+        ctrl: true,
+        ..Default::default()
+    };
+    assert!(s.wheel(WheelEvent::new(0.0, -100.0).at(200.0, 180.0).mods(mods)));
+    assert!(s.store.document.viewport.zoom != zoom, "ctrl+wheel zooms");
+    assert!(s.md_scroll.is_empty());
+}
+
+#[test]
+fn wheel_forgets_the_scroll_of_deleted_cards_and_does_nothing_outside_the_window() {
+    let mut s = wheel_state();
+    s.md_scroll.insert("gone".into(), 30.0);
+    s.wheel(WheelEvent::new(0.0, -10.0).at(200.0, 180.0));
+    assert!(!s.md_scroll.contains_key("gone"));
+    s.canvas_only = true;
+    assert!(!s.scrolls_markdown(), "a headless picture shows the top");
+    s.canvas_only = false;
+    s.preview = Some(s.store.document.clone());
+    assert!(!s.scrolls_markdown(), "a suggested change shows the top");
+    s.preview = None;
+    assert!(s.scrolls_markdown());
 }
