@@ -773,7 +773,7 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette) -> El {
         .w(170.0)
 }
 
-/// The compact file menu under the title: New, Open, Save, Save as, and Export.
+/// The Insert menu under the document title.
 pub(super) fn diagram_menu(p: &Palette) -> El {
     let item = |key: &'static str, label: &'static str| {
         row()
@@ -791,7 +791,7 @@ pub(super) fn diagram_menu(p: &Palette) -> El {
         .padding(6.0)
         .gap(1.0)
         .child(
-            item("insert-horizontal-lanes", "Swimlanes · horizontal").on_press(
+            item("insert-horizontal-lanes", "Swimlanes · left to right").on_press(
                 |s: &mut AppState| {
                     s.popover = None;
                     s.insert_lanes(crate::scene::LaneOrientation::Horizontal);
@@ -799,10 +799,12 @@ pub(super) fn diagram_menu(p: &Palette) -> El {
             ),
         )
         .child(
-            item("insert-vertical-lanes", "Swimlanes · vertical").on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.insert_lanes(crate::scene::LaneOrientation::Vertical);
-            }),
+            item("insert-vertical-lanes", "Swimlanes · top to bottom").on_press(
+                |s: &mut AppState| {
+                    s.popover = None;
+                    s.insert_lanes(crate::scene::LaneOrientation::Vertical);
+                },
+            ),
         )
         .child(
             item("insert-database", "Database cylinder").on_press(|s: &mut AppState| {
@@ -823,6 +825,7 @@ pub(super) fn diagram_menu(p: &Palette) -> El {
         .w(230.0)
 }
 
+/// The compact file menu under the title: New, Open, Save, Save as, and Export.
 pub(super) fn file_menu(p: &Palette) -> El {
     let item = |key: &'static str, label: &'static str| {
         row()
