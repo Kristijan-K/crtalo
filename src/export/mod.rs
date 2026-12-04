@@ -372,29 +372,29 @@ fn connector_label(out: &mut String, e: &Element, theme: &Theme, path: &[Point])
     );
 }
 
-fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
-    let Some(data) = &e.image else { return };
+/// The file behind an image element, if it is there: its path among the asset folders.
+pub(super) fn asset_path(e: &Element, assets: &[PathBuf]) -> Option<PathBuf> {
+    let data = e.image.as_ref()?;
     if !crate::scene::valid_asset(&data.asset) {
-        return;
+        return None;
     }
-    let Some(path) = assets
+    assets
         .iter()
         .map(|d| d.join(&data.asset))
         .find(|p| p.is_file())
-    else {
-        return missing_image(out, e);
-    };
-    let Ok(bytes) = std::fs::read(&path) else {
-        return missing_image(out, e);
-    };
+}
+
+/// The picture of an image element as a file to embed: MIME type and bytes. Vector pictures are
+/// kept as they are; others become PNG with the crop and redactions applied. `None` when the
+/// file is missing or cannot be read or decoded.
+pub(super) fn picture_file(e: &Element, assets: &[PathBuf]) -> Option<(&'static str, Vec<u8>)> {
+    let data = e.image.as_ref()?;
+    let path = asset_path(e, assets)?;
+    let bytes = std::fs::read(&path).ok()?;
     if data.asset.ends_with(".svg") {
-        // Vector pictures are embedded as they are.
-        let href = format!("data:image/svg+xml;base64,{}", STANDARD.encode(&bytes));
-        return image_tag(out, e, &href);
+        return Some(("image/svg+xml", bytes));
     }
-    let Ok(decoded) = image::load_from_memory(&bytes) else {
-        return;
-    };
+    let decoded = image::load_from_memory(&bytes).ok()?;
     let mut rgba = decoded.to_rgba8();
     let (nw, nh) = (rgba.width() as f32, rgba.height() as f32);
     for [rx, ry, rw, rh] in &data.redact {
@@ -417,13 +417,23 @@ fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
         image::imageops::crop_imm(&rgba, crop_rect.0, crop_rect.1, crop_rect.2, crop_rect.3)
             .to_image();
     let mut png = std::io::Cursor::new(Vec::new());
-    if cropped.write_to(&mut png, image::ImageFormat::Png).is_err() {
+    cropped.write_to(&mut png, image::ImageFormat::Png).ok()?;
+    Some(("image/png", png.into_inner()))
+}
+
+fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
+    let Some(data) = &e.image else { return };
+    if !crate::scene::valid_asset(&data.asset) {
         return;
     }
-    let href = format!(
-        "data:image/png;base64,{}",
-        STANDARD.encode(png.into_inner())
-    );
+    if asset_path(e, assets).is_none() {
+        // Only a picture whose file is not there gets the placeholder; an unreadable one draws nothing.
+        return missing_image(out, e);
+    }
+    let Some((mime, bytes)) = picture_file(e, assets) else {
+        return;
+    };
+    let href = format!("data:{mime};base64,{}", STANDARD.encode(bytes));
     image_tag(out, e, &href);
 }
 
