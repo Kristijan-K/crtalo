@@ -251,6 +251,7 @@ Puts a picture, code, a saved stamp or an import on the canvas. Each call takes 
 | `svg` | SVG markup. Rectangles, ellipses, lines and paths become editable elements, and text stays text. Scripts and external references are refused; images and gradients are skipped with a warning. |
 | `sql` | CREATE TABLE statements: one ERD table per statement, with its keys, and a bound arrow for each reference. |
 | `table` | CSV or Markdown: an editable table. |
+| `timeline` | Timeline source: a first line `timeline`, then lane, track and event lines. A bad line is refused with its number. See `timeline.md`. |
 | `at` | The top-left corner, for every source. Without `at`, the content is centred on the page. |
 | `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. |
 | `hand` | The hand the element is drawn with (see `hand-drawing.md`). |

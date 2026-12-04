@@ -16,6 +16,7 @@ const TEXT_FORMATS: &[&str] = &[
     "openapi",
     "excalidraw",
     "table",
+    "timeline",
 ];
 
 /// The one place that calls crate::import: the format names models use, mapped to the importer's.
@@ -35,6 +36,11 @@ fn import_text(
         "openapi" => Format::OpenApi,
         "excalidraw" => Format::Excalidraw,
         "table" => Format::Table,
+        // The source is read first, so a bad line is reported with its number.
+        "timeline" => {
+            crate::timeline::parse(text)?;
+            Format::Timeline
+        }
         other => return Err(format!("Placing {other} is not supported.")),
     };
     let imported = crate::import::import(kind, text, &Options { at, hand, dark })?;
@@ -52,6 +58,7 @@ const FIELDS: &[Field] = &[
     ("openapi", &[]),
     ("excalidraw", &[]),
     ("table", &["csv"]),
+    ("timeline", &[]),
     ("at", &["position", "pos"]),
     ("box", &["size", "wh"]),
     ("lang", &["language"]),
@@ -94,7 +101,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         problems.add(
             "arguments",
             if given.is_empty() {
-                "give one of image, code, stamp, mermaid, svg, sql, compose, openapi, excalidraw or table"
+                "give one of image, code, stamp, mermaid, svg, sql, compose, openapi, excalidraw, table or timeline"
                     .to_owned()
             } else {
                 format!("give only one of {}", given.join(", "))
@@ -410,5 +417,47 @@ mod tests {
             fails(&mut d, "place", json!({"image":{"path":"/etc/hostname"}}))
                 .contains("cannot be read here")
         );
+    }
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::super::testing::{fails, run};
+    use super::super::{Draft, Mode, Profile};
+    use super::*;
+    use crate::scene::Document;
+
+    #[test]
+    fn a_timeline_argument_places_one_timeline_element() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "place",
+            json!({"timeline": crate::timeline::EXAMPLE, "at": [100, 100]}),
+        );
+        let timelines: Vec<_> = d
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "timeline")
+            .collect();
+        assert_eq!(timelines.len(), 1);
+        let text = timelines[0].timeline.as_ref().map(|t| t.text.as_str());
+        assert!(text.is_some_and(|t| t.contains("1990 start ana home Born")));
+    }
+
+    #[test]
+    fn a_bad_timeline_is_refused_with_its_line_number() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        let message = fails(
+            &mut d,
+            "place",
+            json!({"timeline": "lane a A\ntrack x X\n1990 start x zz", "at": [0, 0]}),
+        );
+        assert!(
+            message.contains("line 3: lane zz is not declared"),
+            "{message}"
+        );
+        assert!(d.document.elements.is_empty());
     }
 }

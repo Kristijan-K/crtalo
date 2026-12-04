@@ -37,11 +37,13 @@ The **style panel** sets stroke, fill, width, opacity, dash and fill style for n
 
 Rectangles, ellipses, diamonds, lines, arrows, text, sticky notes, frames and UI pieces (button, input, card, navbar) are all editable. Arrows bind to shapes at their ends and follow them when they move. Selection has handles for resizing and rotation. Snapping, alignment, distribution and grouping help with layout. Layers lists everything in order, and you can reorder frames there.
 
-The **Insert ▾** menu under the document title offers *Swimlanes · left to right* (horizontal rows), *Swimlanes · top to bottom* (vertical columns), *Database cylinder* and *ERD table*. The three lanes are separate editable elements: double-click a name, resize with handles, duplicate a lane to add one, or drag it to reorder. Dropping a shape in a lane makes it a member; moving the lane moves its members. Drag a member out to detach it or into another lane to move it. Cross-lane arrows stay bound to the shapes rather than either lane.
+The **Insert ▾** menu under the document title offers *Swimlanes · left to right* (horizontal rows), *Swimlanes · top to bottom* (vertical columns), *Database cylinder*, *ERD table* and *Timeline*. The three lanes are separate editable elements: double-click a name, resize with handles, duplicate a lane to add one, or drag it to reorder. Dropping a shape in a lane makes it a member; moving the lane moves its members. Drag a member out to detach it or into another lane to move it. Cross-lane arrows stay bound to the shapes rather than either lane.
 
 Double-click a newly inserted ERD table to edit it. The first line is its title (a multiline title appears as a JSON-quoted string). Existing fields appear as `#1 name | type | PK/FK`; keep each `#number` with its field when renaming or moving it. Add a field on a new line as `+ name | type | PK/FK`. The numbers are edit-session markers, regenerated when the editor opens; they identify the original rows rather than their position after a reorder. Ctrl+Enter saves; Esc cancels. Drag an arrow to a table row to bind it. Deleting a referenced field is refused until its relationship is detached or deleted; a `+` replacement is a new field, never an implicit rename. Existing imported tables remain unchanged and use the same renderer.
 
 Select a connector and open **More** in the style panel to set each end to **0..1** (circle and bar), **1** (two bars), **0..*** (circle and crow's foot) or **1..*** (bar and crow's foot). The older **one** and **many** styles retain their previous appearance. Mermaid ER import and export preserve the four optionalities.
+
+A **Timeline** is a life or project story on a time axis. Its lanes are columns such as Home, School and Work. Its tracks are people or systems, drawn as coloured lines that can move between lanes, split, merge or end, and its events are labelled dots. The source is plain text (`timeline`, then `lane` and `track` lines, then lines such as `2008 move ana work First job`), so you can double-click to edit it, paste it, or send it with the `place` tool. A source error is shown in the box with its line number. See `skills/opendraw/timeline.md` for the full format.
 
 ### Paste anything
 
@@ -100,7 +102,7 @@ Autosave writes saved drawings to disk with an atomic replace, and it pauses if 
 
 ### Replay
 
-File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. You can pause, seek, pick the speed and export it as MP4. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form.
+File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. A timeline replays as a clock: a now line sweeps up the time axis and every track grows at the same moment. You can pause, seek, pick the speed and export it as MP4. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form.
 
 ### Stamps
 
