@@ -1005,9 +1005,11 @@ fn dot_style(colour: &str) -> Style {
     }
 }
 
+/// The style of a text child. For text, the stroke is the ink, so it is `auto` (the theme's ink)
+/// unless the child names its own colour.
 fn text_style(size: f32, align: Align, colour: Option<&str>) -> Style {
     Style {
-        stroke: "transparent".into(),
+        stroke: "auto".into(),
         fill: "transparent".into(),
         stroke_width: 0.0,
         font_size: Some(size),
