@@ -343,13 +343,17 @@ pub(super) fn look(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     let png = match host.look(&request) {
         Ok(png) => png,
         Err(e) => {
-            // Without a picture the model still gets positions, and is not asked to look again.
-            draft.vision = false;
-            return Ok(ToolResult::ok(json!({
-                "error": format!("The picture could not be rendered: {e}"),
-                "say": "Continue from the measured bounds. Looking is not available in this run.",
-                "drawing": geometry::content_bounds(&draft.document).map(geometry::report),
-            })));
+            // A look that has no picture is an error, never a bare note. The measured bounds go with
+            // it so the model can still work.
+            return Ok(ToolResult {
+                value: json!({
+                    "error": format!("The picture could not be rendered: {e}"),
+                    "say": "No picture was made. Continue from the measured bounds, or call look again with a smaller crop.",
+                    "drawing": geometry::content_bounds(&draft.document).map(geometry::report),
+                }),
+                pictures: Vec::new(),
+                error: true,
+            });
         }
     };
     let png = match reference {
@@ -564,6 +568,37 @@ mod tests {
     }
 
     #[test]
+    fn every_crop_returns_a_picture_or_a_clear_error() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"fish","strokes":[{"points":[[100,300],[400,250],[900,350],[1100,600]]},{"points":[[1000,700],[1150,760]]}]}),
+        );
+        for crop in [
+            json!("all"),
+            json!("everything"),
+            json!("drawing"),
+            json!("page"),
+            json!("fish"),
+            json!([0, 0, 1200, 800]),
+        ] {
+            let mut host = Recorder::default();
+            let result = call(&mut d, "look", &json!({"crop": crop}), &mut host);
+            assert!(
+                !result.pictures.is_empty() || result.error || result.value.get("error").is_some(),
+                "{crop}: {}",
+                result.value
+            );
+            assert!(
+                !result.pictures.is_empty(),
+                "{crop} gave no picture: {}",
+                result.value
+            );
+        }
+    }
+
+    #[test]
     fn a_reference_is_shown_beside_the_drawing() {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
         run(
@@ -609,9 +644,17 @@ mod tests {
             ..Recorder::default()
         };
         let result = call(&mut d, "look", &json!({}), &mut host);
-        assert!(!result.error && result.pictures.is_empty());
+        assert!(
+            result.error && result.pictures.is_empty(),
+            "{}",
+            result.value
+        );
+        assert!(
+            result.value["error"]
+                .as_str()
+                .is_some_and(|e| e.contains("could not be rendered"))
+        );
         assert_eq!(result.value["drawing"], json!([20, 50, 160, 100]));
-        assert!(!d.vision, "the model is not told to look again");
     }
 
     #[test]
