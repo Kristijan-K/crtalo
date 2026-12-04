@@ -57,6 +57,60 @@ pub fn close_recovery_dirs() -> Vec<PathBuf> {
     dirs
 }
 
+/// Where the start looks for copies left by a window that is gone: the recovery folder and every
+/// close-time fallback that can hold one. Temp fallbacks of other processes are included only when
+/// they belong to this user, as the recovery folder does.
+pub fn recovery_search_dirs() -> Vec<PathBuf> {
+    let mut dirs = close_recovery_dirs();
+    // The last one is this process's own temp fallback; others' are found by name below.
+    dirs.pop();
+    let temp = std::env::temp_dir();
+    if let Ok(entries) = std::fs::read_dir(&temp) {
+        let mut found: Vec<PathBuf> = entries
+            .flatten()
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("opendraw-recovery-")
+            })
+            .map(|entry| entry.path())
+            .filter(|path| owned_by_this_user(path))
+            .collect();
+        found.sort();
+        dirs.extend(found);
+    }
+    dirs
+}
+
+/// A private folder (not a link) owned by the same user as the app data folder.
+#[cfg(unix)]
+fn owned_by_this_user(path: &Path) -> bool {
+    use std::os::unix::fs::{MetadataExt, PermissionsExt};
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    let Ok(home) = std::fs::metadata(app_data()).or_else(|_| {
+        std::env::var_os("HOME")
+            .map_or_else(|| Err(std::io::Error::other("no home")), std::fs::metadata)
+    }) else {
+        return false;
+    };
+    meta.is_dir() && meta.uid() == home.uid() && meta.permissions().mode() & 0o077 == 0
+}
+
+#[cfg(not(unix))]
+fn owned_by_this_user(path: &Path) -> bool {
+    path.is_dir()
+}
+
+/// The trash beside a copy: a copy in a fallback folder is discarded within that folder, because a
+/// rename cannot cross from a runtime or temp file system into the data folder.
+fn trash_for(copy: &Path) -> PathBuf {
+    copy.parent()
+        .map_or_else(|| recovery_dir().join("trash"), |dir| dir.join("trash"))
+}
+
 /// The process that wrote a recovery copy, from its file name.
 pub fn owner_pid(file_name: &str) -> Option<u32> {
     file_name
@@ -243,13 +297,16 @@ impl AppState {
                 Duration::from_secs(TRASH_DAYS * 24 * 60 * 60),
             );
         }
-        self.recovery.offer = orphans(&dir, std::process::id(), process_running)
-            .into_iter()
-            .next()
-            .map(|(path, modified)| Offer {
-                path,
-                when: DateTime::<Local>::from(modified).naive_local(),
-            });
+        let own = std::process::id();
+        let mut found: Vec<(PathBuf, SystemTime)> = recovery_search_dirs()
+            .iter()
+            .flat_map(|dir| orphans(dir, own, process_running))
+            .collect();
+        found.sort_by_key(|a| std::cmp::Reverse(a.1));
+        self.recovery.offer = found.into_iter().next().map(|(path, modified)| Offer {
+            path,
+            when: DateTime::<Local>::from(modified).naive_local(),
+        });
     }
 
     /// Recover: loads the offered copy as this untitled drawing, as one undo step on a blank one.
@@ -287,11 +344,7 @@ impl AppState {
         self.recovery.path = None;
         self.recovery.written = None;
         self.status = UNSAVED_STATUS.into();
-        if let Err(e) = move_to_trash(
-            &recovery_dir().join("trash"),
-            &offer.path,
-            SystemTime::now(),
-        ) {
+        if let Err(e) = move_to_trash(&trash_for(&offer.path), &offer.path, SystemTime::now()) {
             self.error = Some(e);
         }
     }
@@ -301,11 +354,7 @@ impl AppState {
         let Some(offer) = self.recovery.offer.take() else {
             return;
         };
-        if let Err(e) = move_to_trash(
-            &recovery_dir().join("trash"),
-            &offer.path,
-            SystemTime::now(),
-        ) {
+        if let Err(e) = move_to_trash(&trash_for(&offer.path), &offer.path, SystemTime::now()) {
             self.error = Some(e);
         }
         self.find_recovery_offer();
@@ -607,6 +656,25 @@ mod tests {
         assert!(s.write_recovery_to(&dir).is_err());
         assert_eq!(s.recovery.path.as_deref(), Some(good.as_path()));
         assert_eq!(crate::persistence::load(&good).unwrap().0.elements.len(), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A copy that closing left in a fallback folder is discarded inside that folder, not moved
+    /// across file systems into the data folder's trash.
+    #[test]
+    fn a_fallback_copy_is_trashed_beside_itself() {
+        let dir = temp("fallback-trash");
+        let copy = dir.join(format!("{}1-x{}", super::PREFIX, super::SUFFIX));
+        std::fs::write(&copy, b"{}").unwrap();
+        assert_eq!(super::trash_for(&copy), dir.join("trash"));
+        super::move_to_trash(
+            &super::trash_for(&copy),
+            &copy,
+            std::time::SystemTime::now(),
+        )
+        .unwrap();
+        assert!(!copy.exists());
+        assert_eq!(std::fs::read_dir(dir.join("trash")).unwrap().count(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
