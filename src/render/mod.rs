@@ -529,6 +529,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         image,
         code,
         table,
+        markdown,
         lane,
         source: _,
     } = e;
@@ -604,6 +605,9 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     }
     if let Some(table) = table {
         (&table.rows, table.header).hash(state);
+    }
+    if let Some(markdown) = markdown {
+        (&markdown.text, markdown.plain).hash(state);
     }
     lane.as_ref().map(|l| l.orientation).hash(state);
 }

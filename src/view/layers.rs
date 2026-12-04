@@ -25,6 +25,7 @@ fn row_label(kind: &str, label: Option<&str>, number: usize) -> String {
                 "frame" => "Frame".to_owned(),
                 "image" => "Image".to_owned(),
                 "code" => "Code".to_owned(),
+                "markdown" => "Markdown".to_owned(),
                 "table" => "Table".to_owned(),
                 "ui_button" => "Button".to_owned(),
                 "ui_input" => "Input".to_owned(),
