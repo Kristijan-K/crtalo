@@ -1,0 +1,70 @@
+# Architecture, databases and ERD diagrams
+
+Use this reference for swimlanes, the database cylinder, ERD tables with fields and cardinalities, the `diagram` tool for editing them, `layout_align` for siblings, tidying, and importing Mermaid or SQL. Copy from `examples/cloud-architecture.json` (lanes and databases) and `examples/orders-erd.json` (four tables, cardinalities, and a field edit).
+
+## Swimlanes
+
+- One `lane` per group: a tier, a team, a stage. `orientation` `horizontal` gives rows that flow left to right; `vertical` gives columns that flow top to bottom. Give each lane a `label` and a `box` (its width and height).
+- Put the lanes first in the `shapes` list, so they sit behind their contents.
+- Make each child of a lane a shape with `"parent": "<lane id>"`. A child moves with its lane.
+- A horizontal lane's label sits in a header stripe at its left (about 150 units wide). Start its children to the right of it: a lane at `x` 40 takes children from `x` 260.
+- Connect shapes across lanes with arrows whose `from` and `to` are the shape ids. Never make an arrow a child of a lane.
+- Choose positions so each cross-lane arrow runs straight: put connected shapes in the same column (or row). An elbow route from a shape that sits beside another box can run back through that box.
+- To move a child into another lane, or out of one, call `diagram` with `parents`: `[{"id": "node", "lane": "lane_id"}]`. `"lane": null` detaches it.
+- To move a lane, `revise` its id with `move`. Its children move with it. Do not lay out a lane and its children in the same `layout_align` call; use `layout_align` for siblings in one lane, as the cloud example does for three stores.
+
+## Database
+
+`kind` `database` draws a cylinder. It takes `label`, `box`, `color`, `fill` and `parent` like any other shape, and arrows bind to it the same way:
+
+`{"id": "orders_db", "kind": "database", "at": [260, 600], "box": [170, 90], "label": "Orders DB", "parent": "lane_data"}`
+
+## ERD tables
+
+- `kind` `erd_table`. `label` is the table title. `box` `[w, h]` sets the width (the height follows the number of fields).
+- `fields` is a list of `{id, name, type, key}`. `id` is stable: it keeps the relationships attached when you edit the table. Give every field one. `key` is `PK`, `FK`, `PK/FK`, or blank.
+- A relationship arrow has `from` and `to` as `{"id": "table", "field": "field_id"}`. `tail` is the cardinality at the `from` end, `head` at the `to` end.
+- Cardinalities are strings: `"0..1"` (zero or one), `"1"` (exactly one), `"0..*"` (zero or many), `"1..*"` (one or many). The older `"one"` and `"many"` still draw their old marks; use the four new values.
+- Convention: at the table that owns the key, the "one" side is the `tail` with `"1"`, and the "many" side is the `head` at the table with the foreign key. In the example, `customers.id` to `orders.customer_id` has `"tail": "1"` and `"head": "0..*"`.
+- A relationship's cardinality can be changed without detaching it: `revise` `style` with `head` and/or `tail`.
+
+A complete table:
+
+`{"id": "orders", "kind": "erd_table", "at": [420, 120], "box": [250, 100], "label": "Orders", "fields": [{"id": "id", "name": "id", "type": "uuid", "key": "PK"}, {"id": "customer_id", "name": "customer_id", "type": "uuid", "key": "FK"}, {"id": "total", "name": "total", "type": "numeric"}]}`
+
+## Reading and editing fields: diagram
+
+`get_state` with `detail` `full` and the table's ids shows an ERD table with kind `table`. Its `table.rows` has the title in `rows[0][0]`, and each later row is `[name, type, key]`. `table.row_ids` gives the field id for each row (the title's is `__title`). Read the ids from there before you edit.
+
+`diagram` edits fields and lane membership in one call:
+
+- `tables`: each entry is `{id, title, fields}` and replaces that table's fields. Send the whole list. A field that keeps its id keeps its relationships, however you reorder or rename it. A new field can leave out its id; get full state afterwards to read the id it was given.
+- Deleting a field that a relationship uses is refused with `Field customer_id is used by relationship c_o; detach or delete the relationship first`. Delete the arrow first (`revise` `delete`), then edit the table.
+- `parents`: lane membership, as above.
+
+## Layout for ERDs
+
+- Put tables that share a relationship on one row or column, with 120–160 units between them. The relationship label goes in that gap.
+- When a straight relationship would run along a table's edge, use `route` `elbow` (the `contains` relationship in the example).
+- Use a page of 1280 by 800 or larger for four or more tables: `size` in `canvas_open`.
+
+## Mermaid and SQL import
+
+- `place` with `mermaid` takes Mermaid source (a flowchart, or an ER diagram such as `CUSTOMER ||--o{ ORDER : places`). It places editable shapes and bound arrows. `sql` takes CREATE TABLE statements and places tables. `table` takes CSV or Markdown.
+- The layout of an import is the importer's, not yours. Check it with `look`, then move things with `revise` or `layout_align`.
+- Imported tables may not have stable field ids (the README lists this as a limitation). Read full state, then use `diagram` to give the fields ids before you rely on editing them.
+
+## Tidying an existing architecture drawing
+
+When asked to clean up what is already there, without changing what it says:
+
+- Keep every label, lane parent, connection and field id. Relationship endpoints must stay bound.
+- Move lanes, not their contents one by one. Use `layout_align` for even spacing of siblings and `revise` for nudges.
+- Read the elements with `get_state` `detail` `full` before changing them, then `look` after.
+- Keep changes small. Change nothing that is already fine.
+
+## Checks before you finish
+
+- `look` the whole diagram, with `grid` when you need exact positions.
+- Look for crossing arrows, labels that run into boxes, databases or tables that overlap, and anything `off_canvas`.
+- Confirm each relationship is bound to the intended field (`get_state` `full` shows the arrow ends).

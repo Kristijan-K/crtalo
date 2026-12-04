@@ -20,6 +20,7 @@ mod revise;
 pub mod rpc;
 mod schema;
 mod shapes;
+mod skill;
 mod stamp;
 mod state;
 

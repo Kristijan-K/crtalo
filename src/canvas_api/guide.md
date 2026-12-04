@@ -2,6 +2,8 @@
 
 Coordinates are world units: x grows right, y grows down. The page is usually 1200 × 800. Strokes are given in world coordinates; boxes are measured for you.
 
+The opendraw skill (`opendraw://skill/SKILL.md`) has the full workflow, diagrams, architecture and worked examples.
+
 ## The order of work
 
 In short: sketch, ink, colour, then shade and highlights.

@@ -1,0 +1,53 @@
+---
+name: opendraw
+description: Draw, sketch, illustrate, diagram or annotate with OpenDraw, the local drawing app, through its opendraw-headless MCP tools. Use this whenever the person asks to draw, sketch or doodle something by hand (an animal, a person, an object, a scene), to make a flowchart, sequence, swimlane or architecture diagram, a database or ERD (entity relationship) diagram with cardinalities, a UI wireframe or mockup, to circle, label or annotate a screenshot or picture, to export a drawing as PNG or SVG, to make a replay video (mp4) or GIF of a drawing, or to continue or edit an existing OpenDraw drawing. Also use it whenever OpenDraw, canvas_open, draw, fill, look or finish is mentioned.
+---
+
+# OpenDraw
+
+OpenDraw keeps each drawing on this computer as an editable document. You work on it through the `opendraw-headless` MCP tools: open a drawing, add strokes or shapes in calls, look at the picture, fix what is wrong, finish, export. Each call that changes a drawing takes the `revision` from the previous answer. Each answer lists measured bounds, coverage and warnings. Read the warnings before you go on.
+
+## Pick the reference
+
+Read only what the task needs.
+
+| Task | Read |
+|---|---|
+| Hand drawing of an animal, person, object or scene | `hand-drawing.md`, then `examples/fox-sleeping.json` |
+| Flowchart, sequence, boxes and arrows, UI wireframe | `diagrams.md` |
+| Swimlanes, database cylinder, ERD tables and cardinalities, Mermaid or SQL import | `architecture.md` |
+| Circles, steps and notes over a picture or screenshot | `annotate.md` |
+| PNG, SVG, MP4, GIF, crops, waiting for a job, where files go | `export-and-replay.md` |
+| Exact arguments, result fields, errors, warnings and recovery | `tools.md` |
+| Complete call sequences to copy | `examples/README.md` and the JSON files in `examples/` |
+
+If your client reads MCP resources instead of this folder, the same files are at `opendraw://skill/<file>`, for example `opendraw://skill/hand-drawing.md` or `opendraw://skill/examples/fox-sleeping.json`.
+
+## The loop
+
+1. `canvas_open` with `brief` set to the person's request, so colours and words can be checked against it. Keep the `id` and the `revision` from the answer. `mode` is `draw` for a sketch in pen strokes, `diagram` for clean shapes and arrows, `annotate` for marks over a picture, `tidy` to clean up.
+2. Make changes in stages. Each edit passes `id` and the latest `revision`. Draw the big masses first, then the detail. Give every object its own `group` (or, for diagrams, its own id).
+3. `look` after the outline, and again before you finish. Fix what is wrong with `revise`, not by drawing over it.
+4. `finish` with a short `summary`. `finished` is true only when no warnings remain. Fix the warnings that matter, or accept them with a reason, then finish again.
+5. `export` a `png` (and an `mp4` when a replay was asked for). `wait` for a video. Give the person the absolute `path` from the answer.
+
+## Rules that prevent most failures
+
+- Coordinates are world units: x grows right, y grows down. The page is 1200 by 800 unless `size` says otherwise.
+- A stale `revision` is refused. Call `look`, take the revision from the newest answer, and send the call again.
+- An error lists every problem in the call and changes nothing. Fix all of them in one new call.
+- Warnings are the tool telling you what to fix. Each code has a fix in `tools.md` and in the reference for the task.
+- Write words only when the request asks for them. Unrequested words get an `unasked_label` warning.
+- Never invent a file path. A `place` image must be an absolute path to a real picture (not inside a hidden folder such as `~/.cache`), or base64 data.
+- Keep the strokes you draw as a person would: one pull of the pen per stroke, curves for organic shapes, no fringe of identical hairs.
+
+## Do not
+
+- Call `stamps`. It is listed by the server, but the headless service answers `Unknown tool`. Use `place` with an image or code instead.
+- Promise a redaction through these tools. Redaction is an in-app action (see `annotate.md`).
+- Promise a PDF through these tools. The MCP exports are PNG, SVG, MP4 and GIF; PDF is in the app's File menu.
+- Use `live` unless the person has allowed OpenCode chats to draw in an open window.
+
+## What to report back
+
+The drawing `id`, the absolute path of each exported file (or the `mp4_path`), and each warning you chose not to fix, with the reason.
