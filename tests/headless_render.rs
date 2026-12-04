@@ -3,6 +3,8 @@
 //! user's desktop (src/service.rs `render`, src/canvas_api/render.rs `run`). These tests run the
 //! child that way with the same flags and check what it wrote. A Rune pin that needs a display to
 //! take a `--snap` or a `--video` fails here, not later in the MCP tools.
+//! Debug builds always take Rune's agent flags, so a release-only break shows only in a release run:
+//! `cargo test --release --locked --test headless_render` is the build `bin/install` ships.
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
