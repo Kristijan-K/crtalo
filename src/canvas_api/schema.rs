@@ -127,7 +127,7 @@ fn letter() -> Tool {
         title: "Write text",
         read_only: false,
         destructive: false,
-        description: r##"Editable text; pen-stroke lettering is not available until the ink adapter is connected. at is its top left corner; size is the letter height. Only when words were asked for. Example: {"text":"Fig. 1","at":[90,720],"size":28}"##,
+        description: r##"Editable text. at anchors align: top left (left, the default), top centre (center) or top right (right). size is the letter height. Only when words were asked for. Example: {"text":"Fig. 1","at":[90,720],"size":28}"##,
         schema: object(
             &["text", "at"],
             json!({
@@ -734,6 +734,23 @@ mod tests {
             assert_eq!(tool["inputSchema"]["type"], "object");
             assert!(tool["annotations"]["openWorldHint"] == false);
         }
+    }
+
+    #[test]
+    fn letter_says_what_at_anchors() {
+        let letter = tools(Profile::Headless)
+            .into_iter()
+            .find(|t| t["name"] == "letter")
+            .unwrap();
+        let text = letter["description"].as_str().unwrap();
+        assert!(
+            !text.contains("at is its top left"),
+            "at is only the top left for align left: {text}"
+        );
+        assert!(
+            text.contains("align") && text.contains("centre") && text.contains("right"),
+            "{text}"
+        );
     }
 
     #[test]
