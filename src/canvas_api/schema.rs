@@ -405,6 +405,8 @@ fn headless() -> Vec<Tool> {
                     "paper": text("#rrggbb or none"),
                     "seconds": {"type":"number","minimum":2,"maximum":60},
                     "show_tip": {"type":"boolean","description":"Widen the video crop for the pen"},
+                    "chrome": {"type":"boolean","description":"Off by default: render the app window with its toolbars (png, mp4, gif)"},
+                    "ui_script": {"type":"array","maxItems":300,"description":"With chrome: clicks, drags and keys to play, see the skill","items":{"type":"object"}},
                 }),
             ),
         },
@@ -476,7 +478,7 @@ pub fn plan_schema() -> Value {
                     "bindings": {"type":"object","properties":{"start_id":{"type":"string"},"end_id":{"type":"string"}}}
                 }))}
             })),
-            "video": {"type":"object","properties":{"duration_seconds":{"type":"number","minimum":2,"maximum":60},"show_tip":{"type":"boolean"}}}
+            "video": {"type":"object","properties":{"duration_seconds":{"type":"number","minimum":2,"maximum":60},"show_tip":{"type":"boolean"},"chrome":{"type":"boolean"}}}
         }),
     )
 }
@@ -761,7 +763,7 @@ mod tests {
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 18_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 23_000,
+            size(Profile::Headless) <= 23_500,
             "{}",
             size(Profile::Headless)
         );

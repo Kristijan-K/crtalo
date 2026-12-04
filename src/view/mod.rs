@@ -13,6 +13,7 @@ mod panel_tests;
 mod paste_chooser;
 mod present;
 mod recovery;
+mod region_bar;
 mod replay_bar;
 mod stamps;
 mod style_panel;
@@ -101,6 +102,7 @@ const CHROME_KEYS: &[&str] = &[
     "layers-panel",
     "history-panel",
     "ai-panel",
+    "region-bar",
     "image-tools",
     "recovery-banner",
     "empty-hint",
@@ -192,6 +194,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = layers::panel_view(root, s, h, &p);
     root = history::panel_view(root, s, w, h, &p);
     root = ai_panel::panel_view(root, s, w, h, &p);
+    root = region_bar::bar(root, s, w, h, &p);
     root = recovery::banner(root, s, w, &p);
     root = chrome::status(root, s, &p);
     // Above the chrome, so the picture's tools are never hidden behind the title or toolbar.

@@ -121,11 +121,18 @@ impl AppState {
         self.prompt.focused = false;
     }
 
+    #[cfg(test)]
+    pub(crate) fn request_for_test(&self, mode: ai::Mode, text: String) -> ai::Request {
+        self.request(mode, text)
+    }
+
     fn request(&self, mode: ai::Mode, text: String) -> ai::Request {
         ai::Request {
             document: self.store.document.clone(),
             revision: self.store.revision,
-            selection: self.selected.clone(),
+            // A marked region wins: the run is about what it holds, and stays inside it.
+            selection: self.scope_ids(),
+            region: self.region_for_ai(),
             pointer: self.cursor_world(),
             window: self.canvas_size,
             dark: self.dark.get(),

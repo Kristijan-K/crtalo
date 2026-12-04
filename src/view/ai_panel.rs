@@ -17,11 +17,11 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         .ai_panel
         .mode
         .unwrap_or_else(|| ai::Mode::guess(&s.prompt.text));
-    let scope = match s.selected.len() {
-        0 if mode == ai::Mode::Tidy => "Whole canvas".to_owned(),
-        0 => "Generate near cursor".to_owned(),
-        1 => "Selection · 1 object".to_owned(),
-        n => format!("Selection · {n} objects"),
+    let scope = match s.scope_name() {
+        Some(name) if s.region.is_some() => format!("{name} · AI stays inside it"),
+        Some(name) => name,
+        None if mode == ai::Mode::Tidy => "Whole canvas".to_owned(),
+        None => "Generate near cursor".to_owned(),
     };
 
     // One segmented row: each mode takes an equal share of the panel's width.
