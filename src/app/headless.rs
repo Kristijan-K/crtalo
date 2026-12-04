@@ -26,6 +26,8 @@ pub struct Headless {
     pub size: Option<[f32; 2]>,
     /// The dark theme for exports and pictures.
     pub dark: bool,
+    /// Pixels per drawing unit for PNG exports: 1, 2 or 3.
+    pub export_scale: Option<f32>,
 }
 
 impl Headless {
@@ -140,6 +142,18 @@ impl Headless {
                     out.size = Some([n[0], n[1]]);
                     i += 1;
                 }
+                "--export-scale" => {
+                    let text = needed()?;
+                    let scale = text
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|s| [1.0, 2.0, 3.0].contains(s));
+                    let Some(scale) = scale else {
+                        return Err(format!("--export-scale is 1, 2 or 3: {text}"));
+                    };
+                    out.export_scale = Some(scale);
+                    i += 1;
+                }
                 "--theme" => {
                     out.dark = needed()? == "dark";
                     i += 1;
@@ -213,6 +227,8 @@ mod tests {
             Some("out.svg".into())
         );
         assert!(parse("--theme dark").unwrap().dark);
+        assert_eq!(parse("--export-scale 2").unwrap().export_scale, Some(2.0));
+        assert!(parse("--export-scale 4").is_err());
         for bad in ["--size 0x10", "--size 10", "--size 10x10x10"] {
             assert!(parse(bad).is_err(), "{bad}");
         }

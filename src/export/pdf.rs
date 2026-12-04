@@ -45,7 +45,9 @@ fn nodes(svg: &str) -> Vec<Node<'_>> {
         if !before.trim().is_empty() {
             out.push(Node::Text(unescape(before)));
         }
-        let Some(end) = rest[start..].find('>') else { break };
+        let Some(end) = rest[start..].find('>') else {
+            break;
+        };
         let tag = &rest[start + 1..start + end];
         rest = &rest[start + end + 1..];
         if tag.starts_with('?') || tag.starts_with('!') {
@@ -67,11 +69,17 @@ fn nodes(svg: &str) -> Vec<Node<'_>> {
 }
 
 fn get<'a>(list: &'a Attrs, name: &str) -> Option<&'a str> {
-    list.iter().find(|(n, _)| *n == name).map(|(_, v)| v.as_str())
+    list.iter()
+        .find(|(n, _)| *n == name)
+        .map(|(_, v)| v.as_str())
 }
 
 fn number(list: &Attrs, name: &str) -> Option<f32> {
-    get(list, name)?.trim().parse().ok().filter(|v: &f32| v.is_finite())
+    get(list, name)?
+        .trim()
+        .parse()
+        .ok()
+        .filter(|v: &f32| v.is_finite())
 }
 
 /// `#rrggbb` as PDF components; `none` and anything else are not a colour.
@@ -80,7 +88,11 @@ fn rgb(text: &str) -> Option<(f32, f32, f32)> {
     if hex.len() != 6 {
         return None;
     }
-    let part = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok().map(|v| f32::from(v) / 255.0);
+    let part = |i: usize| {
+        u8::from_str_radix(&hex[i..i + 2], 16)
+            .ok()
+            .map(|v| f32::from(v) / 255.0)
+    };
     Some((part(0)?, part(2)?, part(4)?))
 }
 
@@ -136,7 +148,11 @@ fn measure(family: Family, text: &str, size: f32) -> f32 {
                 } else {
                     556.0
                 };
-                if family == Family::Serif { base * 0.9 } else { base }
+                if family == Family::Serif {
+                    base * 0.9
+                } else {
+                    base
+                }
             }
         })
         .sum::<f32>()
@@ -176,7 +192,10 @@ fn pdf_string(text: &str) -> String {
 /// `rotate(a cx cy)` as a PDF matrix in the same (SVG) coordinates.
 fn rotation(text: &str) -> Option<[f32; 6]> {
     let inner = text.strip_prefix("rotate(")?.strip_suffix(')')?;
-    let n: Vec<f32> = inner.split_whitespace().map(|v| v.parse().ok()).collect::<Option<_>>()?;
+    let n: Vec<f32> = inner
+        .split_whitespace()
+        .map(|v| v.parse().ok())
+        .collect::<Option<_>>()?;
     let [angle, cx, cy] = n[..] else { return None };
     let (s, c) = angle.to_radians().sin_cos();
     Some([c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy])
@@ -189,7 +208,9 @@ fn path_ops(d: &str) -> String {
     let mut numbers = Vec::new();
     let mut first = true;
     for token in d.split_whitespace() {
-        let mut text = token.strip_prefix(|c: char| c == 'M' || c == 'L').unwrap_or(token);
+        let mut text = token
+            .strip_prefix(|c: char| c == 'M' || c == 'L')
+            .unwrap_or(token);
         let close = match text.strip_suffix('Z') {
             Some(rest) => {
                 text = rest;
@@ -245,7 +266,10 @@ impl Page {
     fn alpha(&mut self, a: f32) -> String {
         let key = (a.clamp(0.0, 1.0) * 1000.0).round() as u32;
         let next = self.alphas.len();
-        self.alphas.entry(key).or_insert_with(|| format!("G{next}")).clone()
+        self.alphas
+            .entry(key)
+            .or_insert_with(|| format!("G{next}"))
+            .clone()
     }
 
     fn paint(&mut self, colour: (f32, f32, f32), alpha: f32, set: &str) -> String {
@@ -278,7 +302,12 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
     };
     let scale = width / ww.max(1e-6);
     let mut page = Page {
-        content: format!("{scale} 0 0 {} {} {} cm\n", -scale, -wx * scale, height + wy * scale),
+        content: format!(
+            "{scale} 0 0 {} {} {} cm\n",
+            -scale,
+            -wx * scale,
+            height + wy * scale
+        ),
         alphas: BTreeMap::new(),
         images: Images { list: Vec::new() },
     };
@@ -291,7 +320,11 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                 let opacity = number(list, "opacity").unwrap_or(1.0);
                 page.content.push_str("q\n");
                 if let Some(m) = get(list, "transform").and_then(rotation) {
-                    let _ = writeln!(page.content, "{} {} {} {} {} {} cm", m[0], m[1], m[2], m[3], m[4], m[5]);
+                    let _ = writeln!(
+                        page.content,
+                        "{} {} {} {} {} {} cm",
+                        m[0], m[1], m[2], m[3], m[4], m[5]
+                    );
                 }
                 stack.push(alpha * opacity);
             }
@@ -320,7 +353,11 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                 if transform.is_some() || !body.is_empty() {
                     page.content.push_str("q\n");
                     if let Some(m) = transform {
-                        let _ = writeln!(page.content, "{} {} {} {} {} {} cm", m[0], m[1], m[2], m[3], m[4], m[5]);
+                        let _ = writeln!(
+                            page.content,
+                            "{} {} {} {} {} {} cm",
+                            m[0], m[1], m[2], m[3], m[4], m[5]
+                        );
                     }
                     if let Some(c) = fill {
                         let a = alpha * number(list, "fill-opacity").unwrap_or(1.0);
@@ -340,17 +377,20 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                         }
                     }
                     page.content.push_str(&body);
-                    page.content.push_str(match (fill.is_some(), stroke.is_some()) {
-                        (true, true) => "B\n",
-                        (true, false) => "f\n",
-                        (false, true) => "S\n",
-                        (false, false) => "n\n",
-                    });
+                    page.content
+                        .push_str(match (fill.is_some(), stroke.is_some()) {
+                            (true, true) => "B\n",
+                            (true, false) => "f\n",
+                            (false, true) => "S\n",
+                            (false, false) => "n\n",
+                        });
                     page.content.push_str("Q\n");
                 }
             }
             Node::Open("image", list) => {
-                let href = get(list, "xlink:href").or_else(|| get(list, "href")).unwrap_or("");
+                let href = get(list, "xlink:href")
+                    .or_else(|| get(list, "href"))
+                    .unwrap_or("");
                 if let (Some(x), Some(y), Some(w), Some(h), Some((iw, ih, colour, alphas))) = (
                     number(list, "x"),
                     number(list, "y"),
@@ -363,7 +403,11 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                     let transform = get(list, "transform").and_then(rotation);
                     page.content.push_str("q\n");
                     if let Some(m) = transform {
-                        let _ = writeln!(page.content, "{} {} {} {} {} {} cm", m[0], m[1], m[2], m[3], m[4], m[5]);
+                        let _ = writeln!(
+                            page.content,
+                            "{} {} {} {} {} {} cm",
+                            m[0], m[1], m[2], m[3], m[4], m[5]
+                        );
                     }
                     // Image rows run top to bottom, so the unit square is flipped back upright.
                     let _ = writeln!(page.content, "{w} 0 0 {} {x} {} cm", -h, y + h);
@@ -391,7 +435,11 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                 let transform = get(list, "transform").and_then(rotation);
                 page.content.push_str("q\n");
                 if let Some(m) = transform {
-                    let _ = writeln!(page.content, "{} {} {} {} {} {} cm", m[0], m[1], m[2], m[3], m[4], m[5]);
+                    let _ = writeln!(
+                        page.content,
+                        "{} {} {} {} {} {} cm",
+                        m[0], m[1], m[2], m[3], m[4], m[5]
+                    );
                 }
                 page.paint(colour, alpha, "rg");
                 let _ = writeln!(
@@ -457,8 +505,11 @@ fn assemble(page: Page, width: f32, height: f32) -> Vec<u8> {
     objects.push(resources.into_bytes());
     for family in [Family::Sans, Family::Serif, Family::Mono] {
         objects.push(
-            format!("<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding /WinAnsiEncoding >>", family.base())
-                .into_bytes(),
+            format!(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding /WinAnsiEncoding >>",
+                family.base()
+            )
+            .into_bytes(),
         );
     }
     objects.extend(gs_objects);
@@ -473,12 +524,18 @@ fn assemble(page: Page, width: f32, height: f32) -> Vec<u8> {
         out.extend_from_slice(b"\nendobj\n");
     }
     let xref = out.len();
-    out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes());
+    out.extend_from_slice(
+        format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+    );
     for offset in offsets {
         out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
     }
     out.extend_from_slice(
-        format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes(),
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+            objects.len() + 1
+        )
+        .as_bytes(),
     );
     out
 }
@@ -510,13 +567,22 @@ mod tests {
         assert!(text.contains("/MediaBox [0 0 200 100]"));
         assert!(text.contains("(Hi \\(there\\))"));
         assert!(text.contains("startxref"));
-        assert_eq!(text.matches(" 0 obj\n").count(), text.matches("endobj").count());
+        assert_eq!(
+            text.matches(" 0 obj\n").count(),
+            text.matches("endobj").count()
+        );
     }
 
     #[test]
     fn path_commands_are_read_with_their_letters() {
-        assert_eq!(path_ops("M1.00 2.00 L3.00 4.00 Z"), "1.000 2.000 m 3.000 4.000 l h ");
-        assert_eq!(path_ops("M1.00 2.00 L3.00 4.00 "), "1.000 2.000 m 3.000 4.000 l ");
+        assert_eq!(
+            path_ops("M1.00 2.00 L3.00 4.00 Z"),
+            "1.000 2.000 m 3.000 4.000 l h "
+        );
+        assert_eq!(
+            path_ops("M1.00 2.00 L3.00 4.00 "),
+            "1.000 2.000 m 3.000 4.000 l "
+        );
     }
 
     #[test]

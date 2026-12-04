@@ -22,6 +22,9 @@ pub fn run(args: &[String]) -> Option<Result<(), String>> {
     };
     let out = headless.export.clone()?;
     Some((|| {
+        if extension_of(&out) == "png" {
+            return picture(args, &headless, &out);
+        }
         let source = value(args, "--headless-document")
             .or_else(|| value(args, "--file"))
             .ok_or("--export needs --headless-document FILE to say what to draw")?;
@@ -37,6 +40,64 @@ pub fn run(args: &[String]) -> Option<Result<(), String>> {
 
 fn headless_error(args: &[String], error: String) -> Option<Result<(), String>> {
     args.iter().any(|a| a == "--export").then_some(Err(error))
+}
+
+fn extension_of(path: &Path) -> String {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default()
+}
+
+/// A PNG, drawn by this same program in snapshot mode so it looks exactly like the screen. The
+/// export flags are not passed on; the picture flags are.
+fn picture(args: &[String], headless: &Headless, out: &Path) -> Result<(), String> {
+    const OWN: [&str; 6] = [
+        "--export",
+        "--export-scale",
+        "--scale",
+        "--snap",
+        "--frames",
+        "--canvas-only",
+    ];
+    let mut forwarded = Vec::new();
+    let mut skip = false;
+    for arg in args {
+        if skip {
+            skip = false;
+            continue;
+        }
+        if OWN.contains(&arg.as_str()) {
+            skip = !arg.eq("--canvas-only");
+            continue;
+        }
+        forwarded.push(arg.clone());
+    }
+    let scale = headless.export_scale.unwrap_or(1.0);
+    let mut command = std::process::Command::new(
+        std::env::current_exe().map_err(|e| format!("Cannot find this program: {e}"))?,
+    );
+    command
+        .args(&forwarded)
+        .args([
+            "--canvas-only",
+            "--frames",
+            "1",
+            "--scale",
+            &scale.to_string(),
+            "--snap",
+        ])
+        .arg(out)
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("DISPLAY");
+    let result = command
+        .output()
+        .map_err(|e| format!("Cannot start the renderer: {e}"))?;
+    if !result.status.success() || !out.is_file() {
+        let error = String::from_utf8_lossy(&result.stderr);
+        return Err(format!("Rendering the PNG failed: {}", error.trim()));
+    }
+    Ok(())
 }
 
 /// The drawing as SVG text, framed as the flags ask.
@@ -78,8 +139,18 @@ pub fn write(
             let bytes = pdf::from_svg(&text)?;
             std::fs::write(out, bytes).map_err(|e| format!("Cannot write {}: {e}", out.display()))
         }
+        "excalidraw" => {
+            let scene = export::excalidraw::scene(
+                document,
+                headless.paper.as_deref(),
+                headless.dark,
+                headless.only.as_ref(),
+            );
+            let text = serde_json::to_string_pretty(&scene).map_err(|e| e.to_string())?;
+            std::fs::write(out, text).map_err(|e| format!("Cannot write {}: {e}", out.display()))
+        }
         other => Err(format!(
-            "Cannot export .{other} yet. Use .svg (PNG, PDF and Excalidraw come next)."
+            "Cannot export .{other}. Use .svg, .pdf or .excalidraw (PNG comes next)."
         )),
     }
 }

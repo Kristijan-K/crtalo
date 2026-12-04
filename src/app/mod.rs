@@ -19,7 +19,7 @@ pub use clipboard::PasteIntent;
 // bin crate, where unused_imports cannot see a consumer outside this tree.
 #[allow(unused_imports)]
 pub use command::{Align2, Command, Defaults, Tool};
-pub use document::close;
+pub use document::{ExportFormat, close};
 pub use keys::on_key;
 #[allow(unused_imports)]
 pub use selection::{HANDLES, Handle, HandleSet, Order, handles_for};
