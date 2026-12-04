@@ -18,6 +18,11 @@ const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
 /// Largest source file pasted as a code card.
 const MAX_CODE_BYTES: u64 = 500_000;
 const PICTURE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "svg"];
+const MARKDOWN_EXTENSIONS: [&str; 2] = ["md", "markdown"];
+/// Plain text files: a Markdown note that shows its text exactly as written.
+const TEXT_EXTENSIONS: [&str; 3] = ["txt", "log", "text"];
+/// Delimited tables, imported as editable tables.
+const TABLE_EXTENSIONS: [&str; 2] = ["csv", "tsv"];
 const CODE_EXTENSIONS: [&str; 26] = [
     "rs", "py", "js", "jsx", "ts", "tsx", "go", "c", "h", "cc", "cpp", "hpp", "java", "kt", "cs",
     "swift", "rb", "php", "sh", "sql", "toml", "yaml", "yml", "json", "html", "css",
@@ -39,6 +44,8 @@ pub struct PasteChoice {
     pub at: [f32; 2],
     /// The diagram reading, when the paste is one: offered as "Shapes".
     pub shapes: Option<Format>,
+    /// Whether the text reads as Markdown or is a Markdown table: offered as "Markdown".
+    pub markdown: bool,
     pub chosen: Format,
     pub shown: Instant,
     /// The elements the current reading put in the document.
@@ -55,6 +62,9 @@ impl PasteChoice {
         if self.offers_picture() {
             rows.push(("Picture", Format::Picture));
         }
+        if self.markdown {
+            rows.push(("Markdown", Format::Markdown));
+        }
         rows.push(("Code", Format::Code));
         rows.push(("Text", Format::Text));
         rows
@@ -64,6 +74,7 @@ impl PasteChoice {
     pub fn row_of(format: Format) -> &'static str {
         match format {
             Format::Picture => "Picture",
+            Format::Markdown => "Markdown",
             Format::Code => "Code",
             Format::Text | Format::Prose | Format::Url => "Text",
             _ => "Shapes",
@@ -259,6 +270,7 @@ impl AppState {
         }
         self.paste_choice = Some(PasteChoice {
             revision: self.store.revision,
+            markdown: import::markdown_offered(&text),
             text,
             at,
             shapes,
@@ -451,9 +463,23 @@ impl AppState {
             let bytes = read_limited(path, MAX_FILE_BYTES)?;
             return Ok(vec![self.picture_element(&bytes, share)?]);
         }
+        if MARKDOWN_EXTENSIONS.contains(&extension.as_str()) {
+            let text = read_text(path, MAX_CODE_BYTES)?;
+            let note = import::markdown_note(&text, &self.import_options([0.0, 0.0]), false)?;
+            return Ok(note.elements);
+        }
+        if TEXT_EXTENSIONS.contains(&extension.as_str()) {
+            let text = read_text(path, MAX_CODE_BYTES)?;
+            let note = import::markdown_note(&text, &self.import_options([0.0, 0.0]), true)?;
+            return Ok(note.elements);
+        }
+        if TABLE_EXTENSIONS.contains(&extension.as_str()) {
+            let text = read_text(path, MAX_CODE_BYTES)?;
+            let table = import::import(Format::Table, &text, &self.import_options([0.0, 0.0]))?;
+            return Ok(table.elements);
+        }
         if CODE_EXTENSIONS.contains(&extension.as_str()) {
-            let bytes = read_limited(path, MAX_CODE_BYTES)?;
-            let text = String::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())?;
+            let text = read_text(path, MAX_CODE_BYTES)?;
             let imported = import::import(Format::Code, &text, &self.import_options([0.0, 0.0]))?;
             return Ok(imported.elements);
         }
@@ -509,6 +535,12 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_default()
+}
+
+/// The text of a UTF-8 file of at most `max` bytes.
+fn read_text(path: &Path, max: u64) -> Result<String, String> {
+    let bytes = read_limited(path, max)?;
+    String::from_utf8(bytes).map_err(|_| "not UTF-8 text".to_string())
 }
 
 /// Read a regular file of at most `max` bytes; links and folders are refused.

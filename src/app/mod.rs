@@ -45,6 +45,7 @@ use gesture::Gesture;
 use headless::Headless;
 use rune::{TextEdit, Tx};
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
@@ -188,6 +189,9 @@ pub struct AppState {
     pub client: Option<Client>,
     pub active_session: Option<String>,
     pub preview: Option<Document>,
+    /// How far each Markdown card is scrolled in the window, by element ID. Window state only:
+    /// it is not saved, not undone and not in any export. See `scrolls_markdown`.
+    pub md_scroll: HashMap<String, f32>,
     pub spinner: usize,
     spinner_started: Option<Instant>,
     waker: ai::SharedWake,
@@ -343,6 +347,7 @@ impl AppState {
             client,
             active_session: None,
             preview: None,
+            md_scroll: HashMap::new(),
             spinner: 0,
             spinner_started: None,
             waker,
@@ -402,6 +407,15 @@ impl AppState {
         self.preview.as_ref().unwrap_or(&self.store.document)
     }
 
+    /// Whether the window scrolls Markdown cards: the live canvas showing the document itself. A
+    /// picture, a presentation, a replay, a preview of an earlier version or of a suggested change
+    /// shows every card from its top.
+    pub fn scrolls_markdown(&self) -> bool {
+        !self.canvas_only
+            && !self.presenting()
+            && std::ptr::eq(self.drawn_document(), &self.store.document)
+    }
+
     pub fn render_context<'a>(
         &'a self,
         viewport: &'a Viewport,
@@ -410,6 +424,9 @@ impl AppState {
     ) -> RenderContext<'a> {
         let mut context = RenderContext::new(viewport, size, dark, &self.assets);
         context.mine = self.mine_hand.as_ref();
+        if self.scrolls_markdown() {
+            context.scroll = Some(&self.md_scroll);
+        }
         if self.canvas_only {
             context.paper = self.headless.paper.as_deref();
             context.only = self.headless.only.as_ref();

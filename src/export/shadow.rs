@@ -10,7 +10,7 @@ pub(super) fn element(out: &mut String, e: &Element) {
         // The two shadows used by render::cards::sticky.
         "sticky" => &[(2.0, 8.0, 0.16), (0.5, 1.5, 0.12)],
         // The code-card shadow, which elevated UI cards share.
-        "code" | "ui_card" | "ui_modal" => &[geometry::CARD_SHADOW],
+        "code" | "markdown" | "ui_card" | "ui_modal" => &[geometry::CARD_SHADOW],
         _ => return,
     };
     if e.w <= 0.0 || e.h <= 0.0 {

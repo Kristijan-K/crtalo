@@ -10,6 +10,7 @@ mod excalidraw;
 mod graph;
 mod language;
 mod layout;
+mod markdown;
 mod mermaid;
 mod openapi;
 mod preflight;
@@ -49,6 +50,8 @@ pub enum Format {
     Compose,
     OpenApi,
     Table,
+    /// A Markdown note: one card that shows the text as formatted Markdown.
+    Markdown,
     Code,
     Url,
     Prose,
@@ -97,6 +100,35 @@ pub fn mermaid_kind(text: &str) -> Option<&'static str> {
     mermaid::looks_like(text).map(|kind| kind.name())
 }
 
+/// Whether a text reads as Markdown first: several Markdown signals, and not a Mermaid diagram, a
+/// single fenced block or a Markdown table alone.
+pub fn markdown_first(text: &str) -> bool {
+    detect::markdown_first(text)
+}
+
+/// Whether the paste chooser offers Markdown for a text: any text that reads as Markdown, or a
+/// Markdown table.
+pub fn markdown_offered(text: &str) -> bool {
+    detect::markdown_offered(text)
+}
+
+/// The size a new Markdown note of `text` starts at (see `markdown::note_size`).
+pub fn markdown_note_size(text: &str, plain: bool) -> [f32; 2] {
+    markdown::note_size(text, plain)
+}
+
+/// A Markdown note from a file or a paste. A plain note shows its text exactly as written.
+pub fn markdown_note(text: &str, options: &Options, plain: bool) -> Result<Imported, String> {
+    if text.len() > MAX_SOURCE {
+        return Err("Source exceeds the 500 KB import limit".into());
+    }
+    if text.trim().is_empty() {
+        return Err("Nothing to import".into());
+    }
+    let mut canvas = markdown::canvas(text, options.hand, plain);
+    finish(&mut canvas, Format::Markdown, text, options)
+}
+
 pub fn guess_language(text: &str) -> Option<&'static str> {
     language::guess(text)
 }
@@ -134,6 +166,8 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
         Format::Mermaid => mermaid::import(source, options.hand)?,
         Format::Sql => sql::import(source, options.hand)?,
         Format::Table => table::import(source, options.hand)?,
+        // Markdown keeps its text whole: a fence around all of it is part of the document.
+        Format::Markdown => markdown::canvas(text, options.hand, false),
         Format::Code => code::import(text, options.hand, options.dark),
         Format::Compose => compose::import(source, options.hand)?,
         Format::Excalidraw => excalidraw::import(source, options.hand)?,
@@ -213,10 +247,13 @@ fn finish(
         e.hand = Some(options.hand);
         e.source = None;
     }
-    canvas.elements[0].source = Some(SourceData {
-        format: format_name(format).into(),
-        text: source.into(),
-    });
+    // A Markdown card already holds its source, so it does not keep a second copy.
+    if format != Format::Markdown {
+        canvas.elements[0].source = Some(SourceData {
+            format: format_name(format).into(),
+            text: source.into(),
+        });
+    }
     let doc = Document {
         elements: canvas.elements.clone(),
         ..Document::default()
@@ -240,6 +277,7 @@ fn format_name(format: Format) -> &'static str {
         Format::Compose => "compose",
         Format::OpenApi => "openapi",
         Format::Table => "table",
+        Format::Markdown => "markdown",
         Format::Code => "code",
         Format::Url => "url",
         Format::Prose => "prose",

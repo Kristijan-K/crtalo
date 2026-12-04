@@ -819,6 +819,158 @@ pub(crate) fn head_sized(kind: Arrowhead, path: &[Point], size: f32) -> Head {
     head
 }
 
+// Markdown cards
+
+/// Body text of a Markdown card in world units, set at this many times its size per line.
+pub const MARKDOWN_BODY: f32 = 14.0;
+pub const MARKDOWN_BODY_LINE: f32 = 1.5;
+/// Heading sizes for levels 1 to 4 in world units; deeper levels use the body size.
+pub const MARKDOWN_HEADINGS: [f32; 4] = [22.0, 18.0, 16.0, 14.0];
+/// Fenced code text in world units, set at this many times its size per line.
+pub const MARKDOWN_CODE: f32 = 12.5;
+pub const MARKDOWN_CODE_LINE: f32 = 1.5;
+/// Room between a Markdown card's edge and its text, in world units.
+pub const MARKDOWN_PAD: f32 = 16.0;
+/// Space between blocks, which a blank line stands for when the height is estimated.
+pub const MARKDOWN_GAP: f32 = 10.0;
+/// Space after each list item, and above and below the text of a code block.
+const MARKDOWN_ITEM_GAP: f32 = 4.0;
+const MARKDOWN_CODE_PAD: f32 = 8.0;
+/// Space a table row takes beyond its text.
+const MARKDOWN_ROW_PAD: f32 = 8.0;
+
+/// The height of a Markdown card's content in world units, estimated from its source at the
+/// card's inner width. It is only used to limit scrolling, size the scroll thumb and size new
+/// cards, so it is close rather than exact.
+pub fn markdown_height(e: &Element) -> f32 {
+    let Some(md) = e.markdown.as_ref() else {
+        return 0.0;
+    };
+    let width = (e.w - 2.0 * MARKDOWN_PAD).max(1.0);
+    let mut flow = MarkdownFlow::default();
+    md.text
+        .lines()
+        .map(|line| flow.line(line, md.plain, width))
+        .sum()
+}
+
+/// The furthest a Markdown card's content can scroll, in world units.
+pub fn markdown_max_scroll(e: &Element) -> f32 {
+    (markdown_height(e) - (e.h - 2.0 * MARKDOWN_PAD)).max(0.0)
+}
+
+/// A scroll position kept within what the card's content allows. A position that is not a
+/// number reads as the top.
+pub fn clamp_markdown_scroll(e: &Element, scroll: f32) -> f32 {
+    if scroll.is_finite() {
+        scroll.clamp(0.0, markdown_max_scroll(e))
+    } else {
+        0.0
+    }
+}
+
+/// Where the height estimate is as it walks a card's lines.
+#[derive(Default)]
+struct MarkdownFlow {
+    fenced: bool,
+    after_heading: bool,
+}
+
+impl MarkdownFlow {
+    /// The height one source line takes up.
+    fn line(&mut self, line: &str, plain: bool, width: f32) -> f32 {
+        let trimmed = line.trim();
+        if plain {
+            return if trimmed.is_empty() {
+                MARKDOWN_GAP
+            } else {
+                wrapped_lines(line, MARKDOWN_BODY, width) as f32 * body_line()
+            };
+        }
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            self.fenced = !self.fenced;
+            return if self.fenced {
+                2.0 * MARKDOWN_CODE_PAD
+            } else {
+                0.0
+            };
+        }
+        if self.fenced {
+            // Code keeps its lines whole and scrolls sideways, so each source line is one line.
+            return MARKDOWN_CODE * MARKDOWN_CODE_LINE;
+        }
+        if trimmed.is_empty() {
+            // A heading already left its gap below, so a blank line after it adds nothing.
+            let gap = if self.after_heading {
+                0.0
+            } else {
+                MARKDOWN_GAP
+            };
+            self.after_heading = false;
+            return gap;
+        }
+        if let Some((size, text)) = heading(trimmed) {
+            self.after_heading = true;
+            let lines = wrapped_lines(text, size, width) as f32;
+            return lines * size * 1.3 + 0.6 * size;
+        }
+        self.after_heading = false;
+        if trimmed.starts_with('|') {
+            return body_line() + MARKDOWN_ROW_PAD;
+        }
+        let lines = wrapped_lines(trimmed, MARKDOWN_BODY, width) as f32;
+        let item = is_list_item(trimmed);
+        lines * body_line() + if item { MARKDOWN_ITEM_GAP } else { 0.0 }
+    }
+}
+
+fn body_line() -> f32 {
+    MARKDOWN_BODY * MARKDOWN_BODY_LINE
+}
+
+/// The level, size and text of an ATX heading line, if it is one.
+fn heading(line: &str) -> Option<(f32, &str)> {
+    let level = line.bytes().take_while(|b| *b == b'#').count();
+    let rest = line.get(level..)?;
+    if !(1..=6).contains(&level) || !(rest.is_empty() || rest.starts_with(' ')) {
+        return None;
+    }
+    let size = MARKDOWN_HEADINGS
+        .get(level - 1)
+        .copied()
+        .unwrap_or(MARKDOWN_BODY);
+    Some((size, rest.trim()))
+}
+
+/// Whether a trimmed line starts a bulleted or numbered list item.
+fn is_list_item(line: &str) -> bool {
+    let bullet = matches!(line.as_bytes(), [b'-' | b'*' | b'+', b' ', ..]);
+    let digits = line.bytes().take_while(u8::is_ascii_digit).count();
+    bullet
+        || (digits > 0
+            && line
+                .get(digits..)
+                .is_some_and(|rest| rest.starts_with(". ")))
+}
+
+/// How many lines a text takes when wrapped to a width at a size. Very long lines are measured
+/// whole, because the wrapper gives up on them.
+fn wrapped_lines(text: &str, size: f32, width: f32) -> usize {
+    let look = crate::render::text::Type {
+        font: Font::Sans,
+        size,
+        weight: 400.0,
+    };
+    if text.len() > 4_096 {
+        let whole = crate::render::text::advance(text, look);
+        return (whole / width).ceil().max(1.0) as usize;
+    }
+    crate::render::text::wrap(text, look, width, usize::MAX)
+        .lines
+        .len()
+        .max(1)
+}
+
 // Code cards and tables
 
 pub struct CodeLayout {
@@ -1033,7 +1185,7 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
         }
         "freehand" => width / 2.0 + 1.0,
         // How far their shadows reach (see `CARD_SHADOW` and the sticky's).
-        "sticky" | "code" | "table" | "ui_card" | "ui_modal" => 14.0,
+        "sticky" | "code" | "markdown" | "table" | "ui_card" | "ui_modal" => 14.0,
         "diamond" => width,
         "text" => e.style.font_size.unwrap_or(14.0),
         _ => 1.0,

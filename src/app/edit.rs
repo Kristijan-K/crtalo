@@ -76,6 +76,32 @@ impl AppState {
         self.tool = Tool::Select;
     }
 
+    /// Inserts a Markdown note in the middle of the window and opens its source for editing.
+    pub fn insert_markdown(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let [x, y] = self.screen_to_world(self.canvas_size[0] / 2.0, self.canvas_size[1] / 2.0);
+        let source = "# Title\n\nWrite **markdown** here.".to_owned();
+        let mut e = self.defaults.element("markdown", x, y);
+        e.markdown = Some(crate::scene::MarkdownData {
+            text: source.clone(),
+            plain: false,
+        });
+        e.author = Some(Author::User);
+        let id = e.id.clone();
+        let mut next = self.store.document.clone();
+        next.elements.push(e);
+        self.commit(next);
+        self.selected = vec![id.clone()];
+        self.tool = Tool::Select;
+        self.edit_id = Some(id);
+        self.draft_text = None;
+        self.edit = TextEdit::new(source);
+        self.edit.focused = true;
+        self.modal = Modal::Text;
+    }
+
     pub fn open_text(&mut self) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
@@ -96,6 +122,8 @@ impl AppState {
         let mut next = self.store.document.clone();
         if !cancel {
             let value = self.edit.text.trim().to_owned();
+            // A Markdown card keeps its source as typed, indentation included.
+            let source = self.edit.text.clone();
             if let Some(mut e) = draft.filter(|_| !value.is_empty()) {
                 e.label = Some(value.clone());
                 let id = e.id.clone();
@@ -124,7 +152,10 @@ impl AppState {
                     }
                     self.error = None;
                 } else if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
-                    e.label = (!value.is_empty()).then_some(value);
+                    match e.markdown.as_mut() {
+                        Some(markdown) => markdown.text = source,
+                        None => e.label = (!value.is_empty()).then_some(value),
+                    }
                 } else {
                     self.error = Some(
                         "The edited element no longer exists; copy the text before cancelling."

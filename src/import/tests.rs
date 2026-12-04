@@ -305,3 +305,21 @@ fn sql_tables_have_a_single_title_cell_and_no_fixed_text_colour() {
         "cells take their ink from the theme"
     );
 }
+
+#[test]
+fn a_markdown_note_keeps_its_whole_text_and_one_card() {
+    let text = "```\n# still text\n```";
+    let imported = import(Format::Markdown, text, &Options::default()).unwrap();
+    assert_eq!(imported.elements.len(), 1);
+    let card = &imported.elements[0];
+    assert_eq!(card.kind, "markdown");
+    assert_eq!(
+        card.markdown.as_ref().unwrap().text,
+        text,
+        "a fence around all of it is kept"
+    );
+    assert!(card.source.is_none(), "the card already holds its source");
+    let plain = markdown_note("# as written", &Options::default(), true).unwrap();
+    assert!(plain.elements[0].markdown.as_ref().unwrap().plain);
+    assert!(markdown_note("   ", &Options::default(), false).is_err());
+}

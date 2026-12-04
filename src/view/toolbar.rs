@@ -851,6 +851,12 @@ pub(super) fn diagram_menu(p: &Palette) -> El {
                 s.popover = None;
                 s.insert_erd();
             }),
+        )
+        .child(
+            item("insert-markdown", "Markdown note").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.insert_markdown();
+            }),
         );
     panel(p)
         .key("diagram-menu")

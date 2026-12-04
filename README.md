@@ -51,8 +51,11 @@ Paste at the pointer with Ctrl+V. OpenDraw reads what you pasted, places its bes
 - OpenDraw and Excalidraw JSON
 - SVG, PNG, JPEG and WebP images, and image files
 - CSV and Markdown tables, as tables
+- Markdown text, as a Markdown note: headings, lists, code, tables and links rendered as formatted text
 - Code, as a code card with syntax colours and line numbers
 - URLs and plain text, as cards or text
+
+Files work the same way. A `.md` or `.markdown` file becomes a Markdown note, a `.txt`, `.log` or `.text` file becomes a note that shows its text exactly as written, and a `.csv` or `.tsv` file becomes an editable table.
 
 ![A Mermaid ER diagram pasted into OpenDraw, drawn as editable tables and relationships](demo/paste-er-diagram.png)
 
@@ -87,6 +90,12 @@ grim -g "$(slurp)" - | opendraw annotate -
 ### Code and tables
 
 Code cards show syntax-coloured code with line numbers and highlighted lines. Arrows can bind to a single line of a code card. Tables are editable grids. Both render and export like other elements, and replay types the code in.
+
+### Markdown notes
+
+A Markdown note renders its source as formatted text: headings, emphasis, inline code, code blocks, lists, quotes, tables and links (shown as their text, since a note cannot be clicked on the canvas). Insert one from the Insert menu, or paste or drop Markdown. Double-click a note to edit its source; Ctrl+Enter saves and Escape cancels.
+
+A note whose text is taller than it is scrolls with the mouse wheel in the window. Scrolling is not saved, not undoable and not part of the drawing: exports (PNG, SVG, PDF and Excalidraw), Copy as PNG, replay, presentation and the version preview always show the top of the note. Ctrl+wheel still zooms.
 
 ### Slides and presentation
 

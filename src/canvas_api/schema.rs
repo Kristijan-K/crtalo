@@ -273,9 +273,9 @@ fn stamps() -> Tool {
 
 fn place(profile: Profile) -> Tool {
     let description = if profile == Profile::Headless {
-        r##"Put an image (absolute path or base64), code card, saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table. They are editable. at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (absolute path or base64), code card, markdown card (a card that scrolls in the window; exports and replay show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table. They are editable. at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     } else {
-        r##"Put an image (base64), code card, saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table. They are editable. at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (base64), code card, markdown card (a card that scrolls in the window; exports and replay show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table. They are editable. at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     };
     Tool {
         name: "place",
@@ -288,6 +288,8 @@ fn place(profile: Profile) -> Tool {
             json!({
                 "image": {"anyOf":[{"type":"string"},{"type":"object","properties":{"path":{"type":"string"},"data":{"type":"string"},"id":{"type":"string"}}}]},
                 "code": {"type":"string"},
+                "markdown": text("Markdown source, at most 200,000 characters"),
+                "plain": {"type":"boolean"},
                 "stamp": text("Name of a saved stamp (see stamps), placed whole"),
                 "mermaid": {"type":"string"},
                 "svg": {"type":"string"},
@@ -785,9 +787,9 @@ mod tests {
         }
         // The typed architecture editor adds a tool and a nested field schema.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 19_200, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 19_400, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 25_500,
+            size(Profile::Headless) <= 25_700,
             "{}",
             size(Profile::Headless)
         );
@@ -913,6 +915,6 @@ mod tests {
         );
         assert!(prompt("draw_like_a_person", &json!({})).is_err());
         assert!(prompt("nope", &json!({})).is_err());
-        assert!(guide().contains("15–60 strokes") && guide().len() < 8_000);
+        assert!(guide().contains("15–60 strokes") && guide().len() < 8_200);
     }
 }

@@ -7,6 +7,7 @@ use super::{AppState, Modal};
 use crate::geometry::{self, Point};
 use crate::scene::{Author, Bindings, Brush, Document, Element};
 use rune::{Drag, Phase, TextEdit, WheelEvent};
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 const MAX_PEN_POINTS: usize = 50_000;
@@ -500,7 +501,11 @@ impl AppState {
                     .elements
                     .iter()
                     .find(|e| e.id == id)
-                    .and_then(|e| crate::architecture::editor_text(e).or_else(|| e.label.clone()))
+                    .and_then(|e| {
+                        crate::architecture::editor_text(e)
+                            .or_else(|| e.markdown.as_ref().map(|m| m.text.clone()))
+                            .or_else(|| e.label.clone())
+                    })
                     .unwrap_or_default();
                 self.edit_id = Some(id);
                 self.draft_text = None;
@@ -1026,11 +1031,58 @@ impl AppState {
             let zoom = self.store.document.viewport.zoom * (1.0 + e.dy * 0.003);
             self.zoom_about([e.x, e.y], zoom);
         } else {
+            // A card with more text than it shows takes the wheel before the canvas pans.
+            if self.scroll_markdown_card(e.x, e.y, e.dy) {
+                return true;
+            }
             self.store.document.viewport.pan_x += e.dx;
             self.store.document.viewport.pan_y += e.dy;
         }
         self.queue_save();
         true
+    }
+
+    /// Scrolls the Markdown card under a screen point by a wheel movement, if the card has more text
+    /// than it shows and can still move that way. Returns whether it moved. The position is window
+    /// state: nothing is saved or undone.
+    fn scroll_markdown_card(&mut self, x: f32, y: f32, dy: f32) -> bool {
+        if !self.scrolls_markdown() {
+            return false;
+        }
+        self.forget_stale_scrolls();
+        let [wx, wy] = self.screen_to_world(x, y);
+        let Some(id) = self.store.document.hit(wx, wy) else {
+            return false;
+        };
+        let zoom = self.store.document.viewport.zoom;
+        let Some(card) = self.store.document.elements.iter().find(|e| e.id == id) else {
+            return false;
+        };
+        if card.kind != "markdown" {
+            return false;
+        }
+        let stored = self.md_scroll.get(&id).copied().unwrap_or(0.0);
+        let old = geometry::clamp_markdown_scroll(card, stored);
+        // Content moves with the wheel, as the canvas and the lists do: a negative dy shows what
+        // lies lower in the card.
+        let new = geometry::clamp_markdown_scroll(card, old - dy / zoom);
+        if new == old {
+            return false;
+        }
+        self.md_scroll.insert(id, new);
+        true
+    }
+
+    /// Drops the scroll of cards that no longer exist, so the map cannot keep deleted cards.
+    fn forget_stale_scrolls(&mut self) {
+        let live: HashSet<&str> = self
+            .store
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        self.md_scroll.retain(|id, _| live.contains(id.as_str()));
     }
 
     /// Change the zoom, keeping what is under a screen point where it is.
