@@ -2,7 +2,7 @@
 //! a cursor that lifts. Built on `ink::timeline`; the last frame is always the original document.
 use crate::geometry::{self, Index, Point};
 use crate::ink::{self, Current, HandProfile, Pose, StrokeInput, Timed, timeline};
-use crate::scene::{Brush, Document, Element, Hand, Stage};
+use crate::scene::{Brush, Document, Element, FillStyle, Hand, Stage};
 
 /// One planned stroke: where it came from, and how to draw it unfinished.
 struct Part {
@@ -246,28 +246,164 @@ fn plain(part: &Part, stroke: &ink::InkStroke) -> Option<Element> {
     Some(e)
 }
 
-/// The pen, with a shadow that lifts off the paper between strokes.
-fn cursor(pose: &Pose) -> Vec<Element> {
+/// The tool in hand, drawn as a pencil, a pen or a marker from the brush it is using.
+#[derive(Clone, Copy, PartialEq)]
+enum Tool {
+    Pencil,
+    Pen,
+    Marker,
+}
+
+/// The parts of a tool as polygons, with its body along +x from the tip at the origin.
+fn tool_parts(tool: Tool, ink: &str) -> Vec<(Vec<Point>, String)> {
+    match tool {
+        Tool::Pencil => {
+            let (len, half) = (120.0, 8.0);
+            vec![
+                (
+                    vec![
+                        [16.0, -half],
+                        [len, -half],
+                        [len + 3.0, 0.0],
+                        [len, half],
+                        [16.0, half],
+                    ],
+                    "#f2c230".into(),
+                ),
+                (
+                    vec![[0.0, 0.0], [16.0, -half], [16.0, half]],
+                    "#e9c9a0".into(),
+                ),
+                (vec![[0.0, 0.0], [5.0, -2.5], [5.0, 2.5]], "#3a3a44".into()),
+                (
+                    vec![
+                        [len - 18.0, -half - 0.5],
+                        [len - 12.0, -half - 0.5],
+                        [len - 12.0, half + 0.5],
+                        [len - 18.0, half + 0.5],
+                    ],
+                    "#c9ccd3".into(),
+                ),
+            ]
+        }
+        Tool::Pen => {
+            let (len, half) = (130.0, 6.0);
+            vec![
+                (
+                    vec![
+                        [10.0, -half],
+                        [len, -half],
+                        [len + 2.0, 0.0],
+                        [len, half],
+                        [10.0, half],
+                    ],
+                    ink.to_owned(),
+                ),
+                (
+                    vec![[0.0, 0.0], [10.0, -half], [10.0, half]],
+                    ink.to_owned(),
+                ),
+                (
+                    vec![
+                        [len - 22.0, -half - 0.5],
+                        [len - 16.0, -half - 0.5],
+                        [len - 16.0, half + 0.5],
+                        [len - 22.0, half + 0.5],
+                    ],
+                    "#c9ccd3".into(),
+                ),
+            ]
+        }
+        Tool::Marker => {
+            let (len, half) = (130.0, 11.0);
+            vec![
+                (
+                    vec![
+                        [12.0, -half],
+                        [len, -half],
+                        [len + 4.0, 0.0],
+                        [len, half],
+                        [12.0, half],
+                    ],
+                    ink.to_owned(),
+                ),
+                (vec![[0.0, 0.0], [12.0, -6.0], [12.0, 6.0]], ink.to_owned()),
+                (
+                    vec![
+                        [len - 24.0, -half - 0.5],
+                        [len - 16.0, -half - 0.5],
+                        [len - 16.0, half + 0.5],
+                        [len - 24.0, half + 0.5],
+                    ],
+                    "#202026".into(),
+                ),
+            ]
+        }
+    }
+}
+
+/// A closed, filled polygon as an element, in document coordinates.
+fn solid(id: String, points: &[Point], fill: &str, opacity: f32) -> Element {
+    let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+    for p in points {
+        for k in 0..2 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    let mut e = Element::new("freehand", lo[0], lo[1]);
+    e.id = id;
+    e.closed = true;
+    e.points = points
+        .iter()
+        .map(|p| [p[0] - lo[0], p[1] - lo[1]])
+        .collect();
+    (e.w, e.h) = (hi[0] - lo[0], hi[1] - lo[1]);
+    e.style.fill = fill.to_owned();
+    e.style.fill_style = FillStyle::Solid;
+    e.style.stroke = "transparent".into();
+    e.style.stroke_width = 0.0;
+    e.style.opacity = opacity;
+    e
+}
+
+/// The pen in hand, turned to the pose's angle, with a shadow on the paper. The shadow spreads
+/// and fades as the tool lifts, so a pen-up moment reads as off the page.
+fn cursor(pose: &Pose, ink: &str) -> Vec<Element> {
     let lift = pose.lift.clamp(0.0, 1.0);
-    let shadow_at = [pose.x + 2.0 + lift * 5.0, pose.y + 3.0 + lift * 7.0];
-    let mut shadow = Element::new("ellipse", shadow_at[0], shadow_at[1]);
-    shadow.id = "opendraw-replay-shadow".into();
-    let sr = 5.0 + lift * 2.0;
-    (shadow.x, shadow.y, shadow.w, shadow.h) =
-        (shadow_at[0] - sr, shadow_at[1] - sr, sr * 2.0, sr * 2.0);
-    shadow.style.stroke = "transparent".into();
-    shadow.style.fill = "#000000".into();
-    shadow.style.opacity = (0.22 - lift * 0.12).max(0.03);
-    let mut tip = Element::new("ellipse", pose.x, pose.y);
-    tip.id = "opendraw-replay-tip".into();
-    let r = 4.0;
-    (tip.x, tip.y, tip.w, tip.h) = (pose.x - r, pose.y - r, r * 2.0, r * 2.0);
-    tip.style.fill = "#282839".into();
-    tip.style.stroke = "#ffffff".into();
-    tip.style.stroke_width = 1.0;
-    tip.style.opacity = (1.0 - lift * 0.45).max(0.4);
-    tip.rotation = pose.angle.to_degrees();
-    vec![shadow, tip]
+    let tool = match pose.brush {
+        Brush::Marker | Brush::Highlighter => Tool::Marker,
+        Brush::Ink => Tool::Pen,
+        Brush::Pencil | Brush::Brush => Tool::Pencil,
+    };
+    let ink = if ink.starts_with('#') { ink } else { "#282839" };
+    let (c, s) = (pose.angle.cos(), pose.angle.sin());
+    let turn = |p: Point, [dx, dy]: Point| {
+        [
+            pose.x + dx + p[0] * c - p[1] * s,
+            pose.y + dy + p[0] * s + p[1] * c,
+        ]
+    };
+    let shadow_offset = [2.0 + lift * 7.0, 3.0 + lift * 10.0];
+    let shadow_opacity = (0.26 - lift * 0.18).max(0.04);
+    let mut out = Vec::new();
+    for (i, (points, fill)) in tool_parts(tool, ink).into_iter().enumerate() {
+        let placed: Vec<Point> = points.iter().map(|&p| turn(p, [0.0, 0.0])).collect();
+        let shadowed: Vec<Point> = points.iter().map(|&p| turn(p, shadow_offset)).collect();
+        out.push(solid(
+            format!("opendraw-replay-shadow-{i}"),
+            &shadowed,
+            "#000000",
+            shadow_opacity,
+        ));
+        out.push(solid(
+            format!("opendraw-replay-tool-{i}"),
+            &placed,
+            &fill,
+            1.0,
+        ));
+    }
+    out
 }
 
 /// How long a replay runs at a wanted length (`None`: the hand's own pace), and where each stage
@@ -364,7 +500,8 @@ pub fn moment_with(
         }
     }
     if show_tip {
-        out.elements.extend(cursor(&pose));
+        let ink = colours.get(pose.colour).map(String::as_str).unwrap_or("");
+        out.elements.extend(cursor(&pose, ink));
     }
     out
 }
@@ -387,6 +524,29 @@ mod tests {
                 .unwrap_or(0.0)
         };
         assert!(length(&a) < length(&b));
+        assert_eq!(moment(&doc, 1.0, Some(1.0), true), doc);
+    }
+
+    #[test]
+    fn the_tool_in_hand_is_drawn_mid_replay_and_not_on_the_still() {
+        let mut doc = Document::default();
+        let mut e = Element::new("freehand", 100.0, 100.0);
+        e.points = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0]];
+        e.brush = Some(Brush::Marker);
+        e.style.stroke = "#e9772c".into();
+        doc.elements.push(e);
+        let mid = moment(&doc, 0.5, Some(1.0), true);
+        let tool = mid
+            .elements
+            .iter()
+            .filter(|e| e.id.starts_with("opendraw-replay-tool"))
+            .count();
+        assert!(tool >= 3, "{tool} tool parts");
+        assert!(
+            mid.elements
+                .iter()
+                .any(|e| e.id.starts_with("opendraw-replay-shadow"))
+        );
         assert_eq!(moment(&doc, 1.0, Some(1.0), true), doc);
     }
 }

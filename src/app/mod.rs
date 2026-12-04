@@ -8,11 +8,12 @@ mod gesture;
 pub mod headless;
 mod keys;
 pub mod palette;
+pub mod paste;
 mod replay_bar;
 mod selection;
 pub mod style;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod text;
 
 pub use assist::{AiPanel, RunView};
@@ -22,7 +23,7 @@ pub use replay_bar::{ReplayBar, Speed};
 // bin crate, where unused_imports cannot see a consumer outside this tree.
 #[allow(unused_imports)]
 pub use command::{Align2, Command, Defaults, Tool};
-pub use document::close;
+pub use document::{ExportFormat, close};
 pub use keys::on_key;
 #[allow(unused_imports)]
 pub use selection::{HANDLES, Handle, HandleSet, Order, handles_for};
@@ -48,6 +49,7 @@ pub enum Popover {
     FileMenu,
     BrushFlyout,
     PaletteSets,
+    MoreTools,
 }
 
 const SPINNER_FRAME: Duration = Duration::from_millis(350);
@@ -105,7 +107,13 @@ pub struct AppState {
     pub renaming: Option<(String, TextEdit)>,
     /// Whether the layers/object list panel is open.
     pub layers_panel: bool,
+    /// Whether the style panel's "More" group is open.
+    pub style_more: bool,
     paste_intent: PasteIntent,
+    /// The last elements copied in this window, so paste works without a system clipboard.
+    copied: Vec<Element>,
+    /// The alternatives offered for the last foreign paste.
+    pub paste_choice: Option<paste::PasteChoice>,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     pub models: Vec<ai::Model>,
@@ -237,7 +245,10 @@ impl AppState {
             style_drag: None,
             renaming: None,
             layers_panel: false,
+            style_more: false,
             paste_intent: PasteIntent::default(),
+            copied: Vec::new(),
+            paste_choice: None,
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
             models: Vec::new(),
@@ -333,6 +344,8 @@ impl AppState {
         // A change to elements the run was drawing against ends the run once it is applied.
         let ends_run = self.active_session.is_some()
             && assist::touches_existing(&self.store.document, &document);
+        // Any edit ends the chooser; choosing again re-opens it after its own commit.
+        self.paste_choice = None;
         match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;
@@ -348,12 +361,13 @@ impl AppState {
 }
 
 pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
+    let expired = s.prune_paste_choice();
     if let Some((document, target, tip)) = &s.replay {
         let seconds = s.headless.until.unwrap_or(clock as f32);
         s.store.document = crate::replay::moment(document, seconds, *target, *tip);
         return true;
     }
-    s.poll(tx)
+    s.poll(tx) || expired
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());

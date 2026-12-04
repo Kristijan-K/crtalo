@@ -26,6 +26,14 @@ fn main() {
         }
         return;
     }
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(result) = export::files::run(&args) {
+        if let Err(e) = result {
+            eprintln!("OpenDraw export: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().any(|a| a == "--smoke-ai") {
         if let Err(e) = ai::smoke() {
             eprintln!("OpenDraw live AI check: {e}");

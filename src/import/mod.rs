@@ -88,6 +88,11 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     detect::detect(text, html)
 }
 
+/// The Mermaid kind a text is, when it reads as Mermaid at all, whether or not it can be drawn.
+pub fn mermaid_kind(text: &str) -> Option<&'static str> {
+    mermaid::looks_like(text).map(|kind| kind.name())
+}
+
 pub fn guess_language(text: &str) -> Option<&'static str> {
     language::guess(text)
 }

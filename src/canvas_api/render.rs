@@ -19,8 +19,8 @@ const VIDEO_TIMEOUT: Duration = Duration::from_secs(900);
 const SLOTS: usize = 2;
 pub const FPS: u32 = 30;
 
-/// The renderer writes SVG through a --export flag once it has one; see export_svg.
-const SVG_EXPORT: bool = false;
+/// The renderer writes SVG through its --export flag (src/export/files.rs).
+const SVG_EXPORT: bool = true;
 
 static RUNNING: Mutex<usize> = Mutex::new(0);
 static FREED: Condvar = Condvar::new();
@@ -281,7 +281,7 @@ pub fn gif(
     result
 }
 
-/// The single hook for vector export. Set SVG_EXPORT when the renderer has --export.
+/// The single hook for vector export, through the renderer's --export flag.
 pub fn svg(shot: &Shot, out: &Path, directory: &Path) -> Result<(), String> {
     if !SVG_EXPORT {
         return Err(

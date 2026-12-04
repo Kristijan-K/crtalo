@@ -269,3 +269,29 @@ pub fn svg(elements: &[Element]) -> String {
     }
     out + "</svg>\n"
 }
+
+#[test]
+fn sql_tables_have_a_single_title_cell_and_no_fixed_text_colour() {
+    let imported = super::import(
+        super::Format::Sql,
+        "CREATE TABLE customers (id int primary key, email text);",
+        &super::Options::default(),
+    )
+    .unwrap();
+    let table = imported
+        .elements
+        .iter()
+        .find(|e| e.kind == "table")
+        .expect("an ER table");
+    let rows = &table.table.as_ref().unwrap().rows;
+    assert_eq!(
+        rows[0],
+        ["customers"],
+        "the title is one cell spanning the table"
+    );
+    assert!(rows[1..].iter().all(|r| r.len() > 1));
+    assert!(
+        table.style.text_color.is_none(),
+        "cells take their ink from the theme"
+    );
+}

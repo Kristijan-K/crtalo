@@ -5,21 +5,42 @@ use super::toolbar::icon;
 use super::{Palette, panel, small};
 use crate::app::{AppState, Command};
 use rune::tok::type_;
-use rune::{Color, El, Tx, col, row, text};
+use rune::{Color, El, Tx, col, el, row, text};
 
-fn row_label(kind: &str, label: Option<&str>) -> String {
+/// A row's name: its label if it has one, else the kind's name and its number among elements of
+/// that kind ("Stroke 3"), so an unlabelled list still tells rows apart.
+fn row_label(kind: &str, label: Option<&str>, number: usize) -> String {
     match label {
         Some(l) if !l.trim().is_empty() => l.trim().to_owned(),
-        _ => kind
-            .split('_')
-            .next()
-            .map(|s| {
-                let mut c = s.chars();
-                c.next().map_or_else(String::new, |f| {
-                    f.to_uppercase().collect::<String>() + c.as_str()
-                })
-            })
-            .unwrap_or_else(|| kind.to_owned()),
+        _ => {
+            let title = match kind {
+                "freehand" => "Stroke".to_owned(),
+                "rect" => "Box".to_owned(),
+                "ellipse" => "Ellipse".to_owned(),
+                "diamond" => "Diamond".to_owned(),
+                "line" => "Line".to_owned(),
+                "arrow" => "Arrow".to_owned(),
+                "text" => "Text".to_owned(),
+                "sticky" => "Sticky".to_owned(),
+                "frame" => "Frame".to_owned(),
+                "image" => "Image".to_owned(),
+                "code" => "Code".to_owned(),
+                "table" => "Table".to_owned(),
+                "ui_button" => "Button".to_owned(),
+                "ui_input" => "Input".to_owned(),
+                "ui_card" => "Card".to_owned(),
+                "ui_modal" => "Modal".to_owned(),
+                "ui_navbar" => "Navbar".to_owned(),
+                other => {
+                    let spaced = other.replace('_', " ");
+                    let mut c = spaced.chars();
+                    c.next().map_or_else(String::new, |f| {
+                        f.to_uppercase().collect::<String>() + c.as_str()
+                    })
+                }
+            };
+            format!("{title} {number}")
+        }
     }
 }
 
@@ -50,6 +71,19 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         .focus_group()
         .gap(1.0)
         .w_full();
+    // Each element's number among the elements of its kind, in document order.
+    let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    let numbers: Vec<usize> = s
+        .store
+        .document
+        .elements
+        .iter()
+        .map(|e| {
+            let n = seen.entry(e.kind.as_str()).or_insert(0);
+            *n += 1;
+            *n
+        })
+        .collect();
     for (i, e) in s.store.document.elements.iter().enumerate().rev() {
         let id = e.id.clone();
         let id_select = id.clone();
@@ -58,7 +92,7 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         let id_up = id.clone();
         let id_down = id.clone();
         let selected = s.selected.contains(&id);
-        let name = row_label(&e.kind, e.label.as_deref());
+        let name = row_label(&e.kind, e.label.as_deref(), numbers[i]);
         let renaming = s.renaming.as_ref().filter(|(rid, _)| rid == &id);
         let name_el: El = if let Some((_, edit)) = renaming {
             rune::text_input(edit, type_::LABEL)
@@ -141,8 +175,14 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                         .on_press(move |s: &mut AppState| s.toggle_lock(&id_lock)),
                 )
                 .child(
-                    icon_toggle(format!("layer-hide-{id}"), "eye", e.hidden, p, "Hide")
-                        .on_press(move |s: &mut AppState| s.toggle_hide(&id_hide)),
+                    icon_toggle(
+                        format!("layer-hide-{id}"),
+                        if e.hidden { "eye-off" } else { "eye" },
+                        e.hidden,
+                        p,
+                        "Hide",
+                    )
+                    .on_press(move |s: &mut AppState| s.toggle_hide(&id_hide)),
                 )
                 .on_press(move |s: &mut AppState| s.selected = vec![id_select.clone()])
                 .on_double_press({
@@ -160,17 +200,30 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                     }
                 }),
         );
-        let _ = i;
     }
     if s.store.document.elements.is_empty() {
         list = list.child(small(p, "No objects yet"));
     }
+    let count = s.store.document.elements.len();
+    let list = col()
+        .key("layers-body")
+        .gap(6.0)
+        .w_full()
+        .child(
+            row()
+                .gap(6.0)
+                .items_center()
+                .child(small(p, "LAYERS"))
+                .child(el().grow(1.0))
+                .child(small(p, format!("{count}"))),
+        )
+        .child(list);
     root.child(
         panel(p)
             .key("layers-panel")
-            .pin(Some(20.0), None, None, Some(78.0))
+            .pin(None, Some(78.0), Some(20.0), None)
             .w(240.0)
-            .max_h((h - 160.0).max(180.0))
+            .max_h((h - 190.0).max(180.0))
             .padding(10.0)
             .child(
                 col()

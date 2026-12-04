@@ -382,10 +382,16 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
             }
         }
     }
+    // A bare `www.` address is a web link too; it is opened as https.
+    let web = if s.starts_with("www.") {
+        format!("https://{s}")
+    } else {
+        s.to_owned()
+    };
     if s.len() < 4_096
         && !s.contains(char::is_whitespace)
-        && (s.starts_with("https://") || s.starts_with("http://"))
-        && reqwest::Url::parse(s).is_ok_and(|url| url.host_str().is_some())
+        && (web.starts_with("https://") || web.starts_with("http://"))
+        && reqwest::Url::parse(&web).is_ok_and(|url| url.host_str().is_some())
     {
         add(Format::Url, "URL", 0.99);
     }
@@ -394,7 +400,8 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
         // offer it), but must not outrank Text when the paste reads as an ordinary sentence.
         // A few guesses are recognisable boilerplate (a diff header, a Dockerfile's FROM line,
         // a traceback, valid JSON) and stay confident regardless of incidental stopwords.
-        let unambiguous = matches!(lang, "diff" | "dockerfile" | "json" | "text");
+        let unambiguous = matches!(lang, "diff" | "dockerfile" | "json" | "text")
+            || language::strong_shape(trimmed);
         let confidence = if fence.is_some() || unambiguous {
             0.94
         } else if prose_signal(s) >= 0.3 {
@@ -464,6 +471,50 @@ mod tests {
         ];
         for (input, expected) in cases {
             assert_eq!(detect(input, None)[0].format, expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn code_shapes_without_braces_and_bare_www_links_are_recognised() {
+        let code = [
+            ("for name in names:\n    print(name)", "python"),
+            ("if ready:\n    start()\nelse:\n    wait()", "python"),
+            ("while retries > 0:\n    retries -= 1", "python"),
+            ("for i in range(3):\n\tprint(i)", "python"),
+            ("git status", "shell"),
+            ("cargo build --release", "shell"),
+            ("docker run -it ubuntu bash", "shell"),
+            ("kubectl get pods -n prod\nkubectl logs api-0", "shell"),
+            ("2026-12-04T05:59:17Z ERROR api: request failed", "log"),
+            ("2026-12-04 05:59:18 WARN worker: retrying job 42", "log"),
+            (
+                "[2026-12-04T05:59:19Z] INFO server listening on :8080",
+                "log",
+            ),
+            ("<?php echo 'hi'; ?>", "php"),
+            ("<?php\necho 'hi';\n?>", "php"),
+            ("<?= $name ?>", "php"),
+        ];
+        for (input, lang) in code {
+            let top = &detect(input, None)[0];
+            assert_eq!(top.format, Format::Code, "{input:?} is code: {top:?}");
+            assert_eq!(top.detail, lang, "{input:?}");
+        }
+        for input in [
+            "www.example.com/path",
+            "www.example.org",
+            "www.docs.rs/serde/latest",
+        ] {
+            assert_eq!(detect(input, None)[0].format, Format::Url, "{input}");
+        }
+        // Sentences that happen to start with those words stay text.
+        for input in [
+            "Git is a version control system used by many teams.",
+            "For each name in the list, send a reminder to the team.",
+            "Docker and Kubernetes are tools that many teams use.",
+            "The log says that the server started and then stopped.",
+        ] {
+            assert_eq!(detect(input, None)[0].format, Format::Text, "{input}");
         }
     }
 }
