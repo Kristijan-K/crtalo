@@ -2,6 +2,7 @@
 mod ai_panel;
 mod canvas;
 mod chrome;
+mod image_tools;
 mod inline_text;
 mod layers;
 mod modal;
@@ -131,6 +132,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = root.child(canvas::document(s, &context, &theme, &canvas_palette));
     if let Some(chooser) = paste_chooser::paste_chooser(s, w, h, &p) {
         root = root.child(chooser);
+    }
+    if s.modal == Modal::None
+        && let Some(tools) = image_tools::bar(s, w, &p)
+    {
+        root = root.child(tools);
     }
     if s.canvas_only && s.headless.grid_overlay {
         root = root.child(overlay::grid(&viewport, [w, h]));

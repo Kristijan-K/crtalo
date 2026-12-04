@@ -1,5 +1,5 @@
 //! The editor's state. Behaviour lives in the sibling modules.
-mod annotate;
+pub mod annotate;
 mod assist;
 mod clipboard;
 mod command;
@@ -115,6 +115,8 @@ pub struct AppState {
     copied: Vec<Element>,
     /// The alternatives offered for the last foreign paste.
     pub paste_choice: Option<paste::PasteChoice>,
+    /// The image tool: what a drag over the selected picture does, and a crop waiting for Enter.
+    pub image_tool: annotate::ImageTool,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     pub models: Vec<ai::Model>,
@@ -250,6 +252,7 @@ impl AppState {
             paste_intent: PasteIntent::default(),
             copied: Vec::new(),
             paste_choice: None,
+            image_tool: annotate::ImageTool::default(),
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
             models: Vec::new(),
@@ -347,6 +350,8 @@ impl AppState {
             && assist::touches_existing(&self.store.document, &document);
         // Any edit ends the chooser; choosing again re-opens it after its own commit.
         self.paste_choice = None;
+        // A crop waiting for Enter refers to the picture as it was.
+        self.image_tool.draft = None;
         match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;

@@ -53,6 +53,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     }
     drawing = gesture_preview(drawing, s, context, theme, w, h);
     drawing = marquee(drawing, s, p, w, h);
+    drawing = image_drag(drawing, s, p);
     drawing = snap_guides(drawing, s, p, w, h);
     drawing = laser(drawing, s, p, w, h);
     drawing
@@ -119,6 +120,25 @@ fn gesture_preview(
                 .absolute(0.0, 0.0),
         );
     }
+    root
+}
+
+/// The rectangle an image tool is drawing: a crop, redaction, spotlight or callout box.
+fn image_drag(mut root: El, s: &AppState, p: &Palette) -> El {
+    let Some([left, top, right, bottom]) = s.image_drag_rect().or(s.crop_draft()) else {
+        return root;
+    };
+    let [x, y] = s.world_to_screen(left, top);
+    let [x2, y2] = s.world_to_screen(right, bottom);
+    let mut outline = el()
+        .key("image-drag")
+        .absolute(x, y)
+        .size((x2 - x).max(0.0), (y2 - y).max(0.0))
+        .border(1.0, p.accent);
+    if s.image_mode() == crate::app::annotate::Mode::Redact {
+        outline = outline.fill(p.ink.alpha(0.55));
+    }
+    root = root.child(outline);
     root
 }
 

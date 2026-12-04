@@ -18,6 +18,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.paste_choice.take().is_some() {
             return true;
         }
+        if s.clear_image_tool() {
+            return true;
+        }
         match s.modal {
             Modal::Text => s.finish_text(true),
             Modal::Replay => s.close_replay(),
@@ -102,6 +105,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('o') => {
             s.open_file(tx);
+            true
+        }
+        Key::Enter if s.crop_draft().is_some() => {
+            s.apply_crop_draft();
             true
         }
         Key::Enter if ev.mods.cmd || ev.mods.ctrl => {

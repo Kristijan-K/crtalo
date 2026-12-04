@@ -1,6 +1,45 @@
 //! Marks on pictures: a mark drawn over a picture belongs to it, moves, scales and deletes with
 //! it, and the image toolbar's tools (crop, redact, trace, steps, callouts, spotlight).
-use crate::scene::{Document, Element};
+use super::{AppState, Modal};
+use crate::scene::{Author, Bindings, Document, Element, Trace};
+use rune::TextEdit;
+
+/// The image tool in use: what the next drag or click over the selected picture does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum Mode {
+    #[default]
+    Off,
+    Crop,
+    Redact,
+    Spotlight,
+    Steps,
+    Callout,
+}
+
+/// The toolbar's one-shot actions: each is one undo step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Trace,
+    Lock,
+    Reset,
+    Renumber,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ImageTool {
+    pub mode: Mode,
+    /// A crop waiting for Enter: the picture and the world rectangle it keeps.
+    pub draft: Option<(String, [f32; 4])>,
+}
+
+/// Opacity of a traced picture: faint enough to draw over.
+const TRACE_OPACITY: f32 = 0.35;
+/// Diameter of a step marker, in world units.
+const STEP_SIZE: f32 = 32.0;
+/// Size of the text box a callout's note goes into, in world units.
+const CALLOUT_SIZE: [f32; 2] = [180.0, 56.0];
+/// A drag shorter than this (world units) is a click.
+const MIN_DRAG: f32 = 4.0;
 
 /// Whether `e` is a picture element.
 pub fn is_image(e: &Element) -> bool {
@@ -78,11 +117,392 @@ pub fn with_marks(document: &Document, ids: &[String]) -> Vec<String> {
     }
 }
 
+/// The picture element under a world point, topmost first, hidden ones skipped.
+pub fn picture_at(document: &Document, point: [f32; 2]) -> Option<String> {
+    document
+        .elements
+        .iter()
+        .rev()
+        .find(|e| {
+            is_image(e)
+                && !e.hidden
+                && point[0] >= e.x
+                && point[0] <= e.x + e.w
+                && point[1] >= e.y
+                && point[1] <= e.y + e.h
+        })
+        .map(|e| e.id.clone())
+}
+
+/// The part of a picture a world rectangle covers, as fractions of the original picture.
+pub fn to_original(e: &Element, world: [f32; 4]) -> [f32; 4] {
+    let [cx, cy, cw, ch] = e
+        .image
+        .as_ref()
+        .and_then(|data| data.crop)
+        .unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let fx = |x: f32| ((x - e.x) / e.w.max(f32::EPSILON)).clamp(0.0, 1.0);
+    let fy = |y: f32| ((y - e.y) / e.h.max(f32::EPSILON)).clamp(0.0, 1.0);
+    let (x0, y0, x1, y1) = (fx(world[0]), fy(world[1]), fx(world[2]), fy(world[3]));
+    [cx + x0 * cw, cy + y0 * ch, (x1 - x0) * cw, (y1 - y0) * ch]
+}
+
+/// Keep only the world rectangle of a picture. The box becomes that rectangle and the crop
+/// records what it kept, so the pixels keep their scale on screen.
+pub fn crop_to(e: &mut Element, world: [f32; 4]) {
+    let kept = to_original(e, world);
+    let left = world[0].clamp(e.x, e.x + e.w);
+    let top = world[1].clamp(e.y, e.y + e.h);
+    let right = world[2].clamp(left, e.x + e.w);
+    let bottom = world[3].clamp(top, e.y + e.h);
+    (e.x, e.y, e.w, e.h) = (left, top, right - left, bottom - top);
+    if let Some(data) = e.image.as_mut() {
+        let whole = kept
+            .iter()
+            .zip([0.0, 0.0, 1.0, 1.0])
+            .all(|(a, b)| (a - b).abs() < 1e-4);
+        data.crop = (!whole).then_some(kept);
+    }
+}
+
+/// Back to the whole picture at its scale, keeping where the visible part was.
+pub fn uncrop(e: &mut Element) {
+    let Some([cx, cy, cw, ch]) = e.image.as_ref().and_then(|data| data.crop) else {
+        return;
+    };
+    let (w, h) = (e.w / cw.max(0.001), e.h / ch.max(0.001));
+    e.x -= cx * w;
+    e.y -= cy * h;
+    (e.w, e.h) = (w, h);
+    if let Some(data) = e.image.as_mut() {
+        data.crop = None;
+    }
+}
+
+/// The step number a marker's label reads as, if it is one.
+fn step_number(e: &Element) -> Option<u32> {
+    (e.kind == "ellipse")
+        .then(|| e.label.as_deref()?.trim().parse::<u32>().ok())
+        .flatten()
+}
+
+/// Whether `e` is a numbered step marker on `image`.
+fn is_step_of(e: &Element, image: &str) -> bool {
+    e.parent.as_deref() == Some(image) && step_number(e).is_some()
+}
+
+/// The number the next step on a picture gets: one more than the highest existing step.
+pub fn next_step(document: &Document, image: &str) -> u32 {
+    document
+        .elements
+        .iter()
+        .filter(|e| is_step_of(e, image))
+        .filter_map(step_number)
+        .max()
+        .unwrap_or(0)
+        + 1
+}
+
+/// Number the steps on a picture 1, 2, 3... in drawing order.
+pub fn renumber(document: &mut Document, image: &str) {
+    let mut n = 0;
+    for e in &mut document.elements {
+        if is_step_of(e, image) {
+            n += 1;
+            e.label = Some(n.to_string());
+        }
+    }
+}
+
+fn author(e: &mut Element) {
+    e.author = Some(Author::User);
+}
+
+impl AppState {
+    /// The picture the selection is exactly one of, if any.
+    pub fn selected_picture(&self) -> Option<&Element> {
+        let [id] = self.selected.as_slice() else {
+            return None;
+        };
+        self.store
+            .document
+            .elements
+            .iter()
+            .find(|e| &e.id == id && is_image(e) && !e.hidden)
+    }
+
+    /// The image tool's mode, for the toolbar and the canvas.
+    pub fn image_mode(&self) -> Mode {
+        self.image_tool.mode
+    }
+
+    /// The crop waiting for Enter, as a world rectangle.
+    pub fn crop_draft(&self) -> Option<[f32; 4]> {
+        self.image_tool.draft.as_ref().map(|(_, rect)| *rect)
+    }
+
+    /// The world rectangle a crop, redaction or spotlight drag covers right now.
+    pub fn image_drag_rect(&self) -> Option<[f32; 4]> {
+        match &self.gesture {
+            Some(super::gesture::Gesture::Image { start, current, .. }) => {
+                Some(rect_of(*start, *current))
+            }
+            _ => None,
+        }
+    }
+
+    /// Switch the image tool to `mode`, or back to the pointer when it is already on.
+    pub fn set_image_mode(&mut self, mode: Mode) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let next = if self.image_tool.mode == mode {
+            Mode::Off
+        } else {
+            mode
+        };
+        self.image_tool = ImageTool {
+            mode: next,
+            draft: None,
+        };
+    }
+
+    /// Escape: leave the image tool and drop an unapplied crop. Returns whether there was one.
+    pub fn clear_image_tool(&mut self) -> bool {
+        let live = self.image_tool.mode != Mode::Off || self.image_tool.draft.is_some();
+        self.image_tool = ImageTool::default();
+        live
+    }
+
+    /// Apply the crop waiting for Enter, if one is waiting.
+    pub fn apply_crop_draft(&mut self) -> bool {
+        let Some((image, rect)) = self.image_tool.draft.take() else {
+            return false;
+        };
+        self.image_tool.mode = Mode::Off;
+        self.change_image(&image, |e| crop_to(e, rect))
+    }
+
+    /// Apply a crop waiting for Enter, a click elsewhere, or a press that does not hit the
+    /// picture. Returns whether the press was used up by it.
+    pub(super) fn image_tool_down(&mut self, point: [f32; 2]) -> bool {
+        if let Some((_, rect)) = self.image_tool.draft.clone() {
+            if point[0] >= rect[0]
+                && point[0] <= rect[2]
+                && point[1] >= rect[1]
+                && point[1] <= rect[3]
+            {
+                return true;
+            }
+            self.apply_crop_draft();
+            return true;
+        }
+        if self.image_tool.mode == Mode::Off {
+            return false;
+        }
+        let Some(picture) = self.selected_picture().map(|e| e.id.clone()) else {
+            return false;
+        };
+        if picture_at(&self.store.document, point).as_deref() != Some(picture.as_str()) {
+            return false;
+        }
+        self.gesture = Some(super::gesture::Gesture::Image {
+            mode: self.image_tool.mode,
+            image: picture,
+            start: point,
+            current: point,
+        });
+        true
+    }
+
+    /// The release of an image-tool drag: crop, redact, spotlight, step or callout.
+    pub(super) fn finish_image_gesture(
+        &mut self,
+        mode: Mode,
+        image: String,
+        start: [f32; 2],
+        end: [f32; 2],
+    ) {
+        let rect = rect_of(start, end);
+        let moved = (rect[2] - rect[0]).max(rect[3] - rect[1]);
+        let zoom = self.store.document.viewport.zoom.max(0.0001);
+        let drag = moved * zoom >= MIN_DRAG;
+        match mode {
+            Mode::Off => {}
+            Mode::Steps => {
+                if !drag {
+                    self.add_step(&image, start);
+                }
+            }
+            Mode::Crop if drag => {
+                self.image_tool.draft = Some((image, rect));
+            }
+            Mode::Redact if drag => {
+                self.change_image(&image, |e| {
+                    let fraction = to_original(e, rect);
+                    if let Some(data) = e.image.as_mut() {
+                        data.redact.push(fraction);
+                    }
+                });
+            }
+            Mode::Spotlight if drag => {
+                self.change_image(&image, |e| {
+                    let fraction = to_original(e, rect);
+                    if let Some(data) = e.image.as_mut() {
+                        data.spotlight = Some(fraction);
+                    }
+                });
+            }
+            Mode::Callout if drag => self.add_callout(&image, start, end),
+            _ => {}
+        }
+    }
+
+    /// One image-toolbar action, as one undo step.
+    pub fn image_action(&mut self, action: Action) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let Some(id) = self.selected_picture().map(|e| e.id.clone()) else {
+            return;
+        };
+        match action {
+            Action::Trace => {
+                self.change_image(&id, toggle_trace);
+            }
+            Action::Lock => {
+                self.change_image(&id, |e| e.locked = !e.locked);
+            }
+            Action::Reset => {
+                self.change_image(&id, |e| {
+                    uncrop(e);
+                    if let Some(data) = e.image.as_mut() {
+                        data.redact.clear();
+                        data.spotlight = None;
+                    }
+                });
+                self.image_tool = ImageTool::default();
+            }
+            Action::Renumber => {
+                let mut next = self.store.document.clone();
+                renumber(&mut next, &id);
+                self.commit(next);
+            }
+        }
+    }
+
+    /// Change one element of the document, as one undo step. Returns whether it was found.
+    fn change_image(&mut self, id: &str, change: impl FnOnce(&mut Element)) -> bool {
+        let mut next = self.store.document.clone();
+        let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
+            return false;
+        };
+        change(e);
+        self.commit(next);
+        true
+    }
+
+    /// A numbered marker at a point on a picture.
+    fn add_step(&mut self, image: &str, at: [f32; 2]) {
+        let number = next_step(&self.store.document, image);
+        let mut e = Element::new("ellipse", at[0] - STEP_SIZE / 2.0, at[1] - STEP_SIZE / 2.0);
+        e.w = STEP_SIZE;
+        e.h = STEP_SIZE;
+        e.label = Some(number.to_string());
+        e.style.fill = self.defaults.stroke.clone();
+        e.style.stroke = self.defaults.stroke.clone();
+        e.style.text_color = Some("#ffffff".into());
+        e.parent = Some(image.to_owned());
+        author(&mut e);
+        let mut next = self.store.document.clone();
+        next.elements.push(e);
+        self.commit(next);
+    }
+
+    /// An arrow from a point on the picture to a rounded box, and inline editing in the box.
+    fn add_callout(&mut self, image: &str, from: [f32; 2], to: [f32; 2]) {
+        let [bw, bh] = CALLOUT_SIZE;
+        let mut boxed = Element::new("rect", to[0] - bw / 2.0, to[1] - bh / 2.0);
+        boxed.w = bw;
+        boxed.h = bh;
+        boxed.style.corner_radius = 12.0;
+        boxed.style.stroke = self.defaults.stroke.clone();
+        boxed.style.fill = "#ffffff".into();
+        boxed.parent = Some(image.to_owned());
+        author(&mut boxed);
+        let centre = [to[0], to[1]];
+        let mut arrow = Element::new("arrow", from[0].min(centre[0]), from[1].min(centre[1]));
+        arrow.w = (from[0] - centre[0]).abs();
+        arrow.h = (from[1] - centre[1]).abs();
+        arrow.points = vec![
+            [from[0] - arrow.x, from[1] - arrow.y],
+            [centre[0] - arrow.x, centre[1] - arrow.y],
+        ];
+        arrow.bindings = Some(Bindings {
+            end_id: Some(boxed.id.clone()),
+            ..Bindings::default()
+        });
+        arrow.style.stroke = self.defaults.stroke.clone();
+        arrow.style.stroke_width = self.defaults.width;
+        arrow.style.arrow_end = self.defaults.arrow_end;
+        arrow.parent = Some(image.to_owned());
+        author(&mut arrow);
+        let box_id = boxed.id.clone();
+        let mut next = self.store.document.clone();
+        next.elements.push(arrow);
+        next.elements.push(boxed);
+        self.commit(next);
+        // The note is typed straight into its box.
+        self.image_tool = ImageTool::default();
+        self.selected = vec![box_id.clone()];
+        self.edit_id = Some(box_id);
+        self.draft_text = None;
+        self.edit = TextEdit::new("");
+        self.edit.focused = true;
+        self.modal = Modal::Text;
+    }
+}
+
+fn rect_of(a: [f32; 2], b: [f32; 2]) -> [f32; 4] {
+    [
+        a[0].min(b[0]),
+        a[1].min(b[1]),
+        a[0].max(b[0]),
+        a[1].max(b[1]),
+    ]
+}
+
+fn toggle_trace(e: &mut Element) {
+    let saved = e.image.as_ref().and_then(|data| data.trace.clone());
+    match saved {
+        Some(Trace { opacity, locked }) => {
+            e.style.opacity = opacity;
+            e.locked = locked;
+            if let Some(data) = e.image.as_mut() {
+                data.trace = None;
+            }
+        }
+        None => {
+            let before = Trace {
+                opacity: e.style.opacity,
+                locked: e.locked,
+            };
+            e.style.opacity = TRACE_OPACITY;
+            e.locked = true;
+            if let Some(data) = e.image.as_mut() {
+                data.trace = Some(before);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::Modal;
     use crate::app::tests::{rt_for, state};
     use crate::scene::ImageData;
+    use rune::{Key, KeyEvent, Mods};
 
     fn picture(id: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
         let mut e = Element::new("image", x, y);
@@ -212,5 +632,245 @@ mod tests {
             4,
             "one undo brings them all back"
         );
+    }
+
+    /// A picture at 100,100 of 200x200 showing a 200x200 original, with one mark on it.
+    fn picture_state() -> crate::app::AppState {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements
+            .push(picture("img", 100.0, 100.0, 200.0, 200.0));
+        s.store.document = doc;
+        s.selected = vec!["img".into()];
+        s
+    }
+
+    fn element<'a>(s: &'a crate::app::AppState, id: &str) -> &'a Element {
+        s.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+    }
+
+    fn data(s: &crate::app::AppState, id: &str) -> ImageData {
+        element(s, id).image.clone().unwrap()
+    }
+
+    #[test]
+    fn crop_keeps_the_pixels_at_their_scale_and_place() {
+        // A picture 50 points in from the corner, shown at half its natural size.
+        let mut e = picture("img", 50.0, 40.0, 200.0, 100.0);
+        e.image.as_mut().unwrap().natural = [400.0, 200.0];
+        let before_scale = e.w / 1.0;
+        crop_to(&mut e, [100.0, 40.0, 150.0, 90.0]);
+        assert_eq!((e.x, e.y, e.w, e.h), (100.0, 40.0, 50.0, 50.0));
+        let crop = e.image.as_ref().unwrap().crop.unwrap();
+        assert_eq!(
+            crop,
+            [0.25, 0.0, 0.25, 0.5],
+            "a quarter of the width, from its left edge"
+        );
+        assert!(
+            (e.w / crop[2] - before_scale).abs() < 1e-3,
+            "the same points per original pixel"
+        );
+        // The point at the crop's top-left is the same original pixel as before the crop.
+        assert_eq!(
+            to_original(&e, [100.0, 40.0, 100.0, 40.0]),
+            [0.25, 0.0, 0.0, 0.0]
+        );
+
+        // Cropping again nests inside the visible part.
+        crop_to(&mut e, [125.0, 40.0, 150.0, 65.0]);
+        let nested = e.image.as_ref().unwrap().crop.unwrap();
+        assert_eq!(nested, [0.375, 0.0, 0.125, 0.25]);
+        assert!((e.w / nested[2] - before_scale).abs() < 1e-3);
+
+        uncrop(&mut e);
+        assert_eq!(
+            (e.x, e.y, e.w, e.h),
+            (50.0, 40.0, 200.0, 100.0),
+            "reset puts it back"
+        );
+        assert!(e.image.as_ref().unwrap().crop.is_none());
+    }
+
+    #[test]
+    fn cropping_from_the_canvas_applies_on_enter_and_escape_cancels() {
+        let s = picture_state();
+        let mut rt = rt_for(s);
+        rt.state.set_image_mode(Mode::Crop);
+        drag(&mut rt, [150.0, 150.0], [250.0, 250.0]);
+        assert_eq!(rt.state.crop_draft(), Some([150.0, 150.0, 250.0, 250.0]));
+        assert_eq!(rt.state.store.revision, 0, "nothing changes until Enter");
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        rt.frame(0.05);
+        assert!(rt.state.crop_draft().is_none());
+        assert!(
+            element(&rt.state, "img")
+                .image
+                .as_ref()
+                .unwrap()
+                .crop
+                .is_none()
+        );
+
+        rt.state.set_image_mode(Mode::Crop);
+        drag(&mut rt, [150.0, 150.0], [250.0, 250.0]);
+        rt.key(KeyEvent {
+            key: Key::Enter,
+            mods: Mods::default(),
+        });
+        rt.frame(0.1);
+        let img = element(&rt.state, "img");
+        assert_eq!((img.x, img.y, img.w, img.h), (150.0, 150.0, 100.0, 100.0));
+        assert_eq!(
+            img.image.as_ref().unwrap().crop,
+            Some([0.25, 0.25, 0.5, 0.5])
+        );
+        assert_eq!(rt.state.store.revision, 1, "one undo step");
+    }
+
+    #[test]
+    fn each_redaction_is_a_fraction_rectangle_in_one_step() {
+        let s = picture_state();
+        let mut rt = rt_for(s);
+        rt.state.set_image_mode(Mode::Redact);
+        drag(&mut rt, [150.0, 150.0], [200.0, 200.0]);
+        rt.frame(1.0);
+        // Second drag on the picture's lower right, clear of the side panels.
+        drag(&mut rt, [250.0, 250.0], [280.0, 270.0]);
+        let redact = data(&rt.state, "img").redact;
+        assert_eq!(redact.len(), 2);
+        assert_eq!(redact[0], [0.25, 0.25, 0.25, 0.25]);
+        assert!(
+            redact[1]
+                .iter()
+                .zip([0.75, 0.75, 0.15, 0.1])
+                .all(|(a, b)| (a - b).abs() < 1e-4),
+            "{:?}",
+            redact[1]
+        );
+        assert_eq!(rt.state.store.revision, 2, "one undo step each");
+    }
+
+    #[test]
+    fn spotlight_keeps_one_lit_area_and_trace_restores_the_picture() {
+        let s = picture_state();
+        let mut rt = rt_for(s);
+        rt.state.set_image_mode(Mode::Spotlight);
+        drag(&mut rt, [110.0, 110.0], [190.0, 190.0]);
+        let lit = data(&rt.state, "img").spotlight.unwrap();
+        assert!(
+            lit.iter()
+                .zip([0.05, 0.05, 0.4, 0.4])
+                .all(|(a, b)| (a - b).abs() < 1e-4),
+            "{lit:?}"
+        );
+
+        rt.state.store.document.elements[0].style.opacity = 0.8;
+        rt.state.image_action(Action::Trace);
+        let traced = element(&rt.state, "img");
+        assert_eq!(traced.style.opacity, TRACE_OPACITY);
+        assert!(traced.locked);
+        rt.state.image_action(Action::Trace);
+        let back = element(&rt.state, "img");
+        assert_eq!(back.style.opacity, 0.8, "the opacity it had");
+        assert!(!back.locked);
+        assert!(back.image.as_ref().unwrap().trace.is_none());
+
+        rt.state.image_action(Action::Lock);
+        assert!(element(&rt.state, "img").locked);
+        rt.state.image_action(Action::Reset);
+        assert!(
+            data(&rt.state, "img").spotlight.is_none(),
+            "reset clears the spotlight"
+        );
+    }
+
+    #[test]
+    fn clicks_drop_numbered_steps_that_continue_and_renumber_on_request() {
+        let s = picture_state();
+        let mut rt = rt_for(s);
+        rt.state.set_image_mode(Mode::Steps);
+        for at in [[150.0, 150.0], [180.0, 150.0]] {
+            rt.pointer_down(at[0], at[1]);
+            rt.frame(0.01);
+            rt.pointer_up(at[0], at[1]);
+            rt.frame(0.02);
+        }
+        let labels = |s: &crate::app::AppState| -> Vec<String> {
+            s.store
+                .document
+                .elements
+                .iter()
+                .filter(|e| e.kind == "ellipse")
+                .map(|e| e.label.clone().unwrap_or_default())
+                .collect()
+        };
+        assert_eq!(labels(&rt.state), ["1", "2"]);
+        let step = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "ellipse")
+            .unwrap();
+        assert_eq!(
+            step.parent.as_deref(),
+            Some("img"),
+            "a step belongs to the picture"
+        );
+
+        // Deleting step 1 does not renumber; the next step continues from the highest.
+        rt.state.selected = vec![step.id.clone()];
+        rt.state.delete_selected();
+        assert_eq!(labels(&rt.state), ["2"]);
+        assert_eq!(next_step(&rt.state.store.document, "img"), 3);
+        rt.state.selected = vec!["img".into()];
+        rt.state.image_action(Action::Renumber);
+        assert_eq!(labels(&rt.state), ["1"]);
+    }
+
+    #[test]
+    fn a_callout_is_an_arrow_bound_to_a_box_that_takes_the_note() {
+        let s = picture_state();
+        let mut rt = rt_for(s);
+        rt.state.set_image_mode(Mode::Callout);
+        drag(&mut rt, [150.0, 150.0], [400.0, 300.0]);
+        let arrow = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "arrow")
+            .unwrap()
+            .clone();
+        let boxed = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "rect")
+            .unwrap()
+            .clone();
+        let bindings = arrow.bindings.clone().unwrap();
+        assert_eq!(bindings.end_id.as_deref(), Some(boxed.id.as_str()));
+        assert!(bindings.start_id.is_none(), "the start stays on the point");
+        assert_eq!(boxed.style.corner_radius, 12.0);
+        assert_eq!(rt.state.edit_id.as_deref(), Some(boxed.id.as_str()));
+        assert!(
+            rt.state.modal == Modal::Text,
+            "inline editing has started in the box"
+        );
+        assert_eq!(rt.state.image_mode(), Mode::Off);
     }
 }

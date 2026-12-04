@@ -73,6 +73,13 @@ pub(super) enum Gesture {
     Pan {
         last: [f32; 2],
     },
+    /// A drag with the image tool over the selected picture.
+    Image {
+        mode: super::annotate::Mode,
+        image: String,
+        start: Point,
+        current: Point,
+    },
 }
 
 /// A pen stroke as it happened.
@@ -314,6 +321,9 @@ impl AppState {
     }
 
     fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point) {
+        if self.image_tool_down(point) {
+            return;
+        }
         // A gesture mutates the working copy before it is committed. Invalidate any in-flight
         // AI preview before that temporary state becomes visible, but let a pen stroke that
         // does not touch the AI's own work merely pause it (see pause_or_cancel_ai).
@@ -542,6 +552,7 @@ impl AppState {
                 }
             }
             Some(Gesture::Marquee { current, .. }) => *current = point,
+            Some(Gesture::Image { current, .. }) => *current = point,
             Some(Gesture::Resize {
                 before,
                 ids,
@@ -728,6 +739,11 @@ impl AppState {
                 self.finish_marquee(start, current, additive);
             }
             Some(Gesture::Marquee { .. }) => {}
+            Some(Gesture::Image {
+                mode, image, start, ..
+            }) if !drag.cancelled() => {
+                self.finish_image_gesture(mode, image, start, point);
+            }
             Some(Gesture::Stroke(mut pen)) if !drag.cancelled() => {
                 // A release can be the first event at its final position.
                 pen.move_to(point);
