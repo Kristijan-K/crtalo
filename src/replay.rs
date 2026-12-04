@@ -2,7 +2,7 @@
 //! a cursor that lifts. Built on `ink::timeline`; the last frame is always the original document.
 use crate::geometry::{self, Index, Point};
 use crate::ink::{self, Current, HandProfile, Pose, StrokeInput, Timed, timeline};
-use crate::scene::{Brush, Document, Element, FillStyle, Hand, SourceData, Stage};
+use crate::scene::{Align, Brush, Document, Element, FillStyle, Hand, SourceData, Stage};
 
 /// One planned stroke: where it came from, and how to draw it unfinished.
 struct Part {
@@ -13,7 +13,23 @@ struct Part {
     width: f32,
     opacity: f32,
     is_fill: bool,
+    /// Set for one line of a clean text label, which is written a character at a time.
+    writing: Option<Writing>,
 }
+
+/// One line of a clean text label as it is written, left to right.
+struct Writing {
+    line: String,
+    /// Top left of the line, relative to the element.
+    at: Point,
+    /// Replay seconds of the pen per character.
+    step: f32,
+}
+
+/// Seconds the pen takes to write one character of a clean text label, before the replay's pace.
+const WRITE_STEP: f32 = 0.05;
+/// Labels with longer lines are written as one stroke, so every character is placed in linear time.
+const WRITE_EXACT: usize = 200;
 
 /// The strokes a hand would make for an element that is not itself drawn with ink: its outline,
 /// traced once. Shares the shapes `geometry::painted_bounds` already knows about everything by.
@@ -161,6 +177,66 @@ fn regions(e: &Element) -> Vec<Vec<Point>> {
     }
 }
 
+/// A clean text label, one line at a time, as the pen writes it: along each line, one character
+/// per step, so the label reads as it is written and its pen is on the character being written.
+fn text_lines(e: &Element, source: usize) -> Vec<Part> {
+    let Some(placed) = crate::render::text::place(e) else {
+        return Vec::new();
+    };
+    let size = placed.look.size;
+    let mut out = Vec::new();
+    for (number, line) in placed.lines.iter().enumerate() {
+        let count = line.chars().count();
+        if count == 0 {
+            continue;
+        }
+        let used = crate::render::text::advance(line, placed.look);
+        let left = placed.at[0]
+            + match placed.align {
+                Align::Left => 0.0,
+                Align::Center => (placed.width - used) / 2.0,
+                Align::Right => placed.width - used,
+            };
+        let top = placed.at[1] + number as f32 * size * crate::render::text::LINE;
+        // The pen runs along the middle of the line, through the end of each character.
+        let middle = top + size * 0.5;
+        let mut samples = Vec::with_capacity(count + 1);
+        for k in 0..=count {
+            let x = if count <= WRITE_EXACT {
+                let prefix = line.chars().take(k).collect::<String>();
+                left + crate::render::text::advance(&prefix, placed.look)
+            } else {
+                left + used * k as f32 / count as f32
+            };
+            samples.push(ink::Sample {
+                x: e.x + x,
+                y: e.y + middle,
+                width: size,
+                t: k as f32 * WRITE_STEP,
+            });
+        }
+        out.push(Part {
+            source,
+            stroke: ink::InkStroke {
+                duration: count as f32 * WRITE_STEP,
+                samples,
+                corners: Vec::new(),
+            },
+            brush: Brush::Ink,
+            colour: e.style.stroke.clone(),
+            width: size,
+            opacity: e.style.opacity,
+            is_fill: false,
+            writing: Some(Writing {
+                line: line.clone(),
+                at: [left, top],
+                step: WRITE_STEP,
+            }),
+        });
+    }
+    out
+}
+
 /// Every element's strokes, in document order, ready for `ink::timeline`.
 fn plan(
     document: &Document,
@@ -214,10 +290,15 @@ fn plan(
                         width,
                         opacity: e.style.opacity,
                         is_fill,
+                        writing: None,
                     });
                 }
             };
         let visible_outline = e.style.stroke != "transparent" && e.style.stroke_width > 0.0;
+        if e.kind == "text" {
+            parts.extend(text_lines(e, i));
+            continue;
+        }
         if e.kind == "freehand" && visible_outline {
             if wants_ink(e) {
                 let drawn = ink::ink(&StrokeInput {
@@ -323,6 +404,9 @@ fn plan(
                 } else {
                     ink::Hatch::pen(size)
                 };
+                if e.style.fill_style == FillStyle::Solid {
+                    options.inset = -size * SOLID_INSET;
+                }
                 options.angle = e.style.fill_angle.unwrap_or(options.angle);
                 options.holes = loops[1..].to_vec();
                 let fill_brush = if marker { Brush::Marker } else { Brush::Ink };
@@ -561,6 +645,28 @@ fn pencil_parts(ink: &str) -> Vec<(Vec<Point>, String)> {
     ]
 }
 
+/// Where a solid fill's passes run, as a share of their width beyond the outline. A pass that reaches
+/// the outline lets its reveal cover the region right up to it, so the flat colour is complete when
+/// the last pass ends. These passes are only the replay's timing and reveal; the picture is solid.
+const SOLID_INSET: f32 = 0.4;
+
+/// How far ahead of the pen a solid fill's colour is revealed, in replay seconds: one frame at 30
+/// frames a second. Each pass is then complete in the frame before it ends.
+const REVEAL_LEAD: f32 = 1.0 / 30.0;
+
+/// How far a solid fill's passes reach beyond their centre line, in world units, on each side of
+/// the width they are drawn with. It closes the paper streaks between passes and the strip the
+/// passes leave at the outline, so the revealed colour covers the whole region by the last pass.
+const REVEAL_GROWTH: f32 = 12.0;
+
+/// A solid fill's region, and how its flat colour is revealed while its passes are drawn.
+struct Solid {
+    /// The region as simple polygons, exactly as the finished fill paints it.
+    pieces: Vec<Vec<Point>>,
+    /// Whether the passes cannot all be clipped within the budget: the region then fades in whole.
+    whole: bool,
+}
+
 /// Cached, deterministic drawing instructions. Generating marker passes is expensive; do it once
 /// when replay starts, not once for every video or interactive frame.
 pub struct ReplayPlan {
@@ -569,6 +675,10 @@ pub struct ReplayPlan {
     colours: Vec<String>,
     by_source: Vec<Vec<usize>>,
     complete: Vec<Option<Element>>,
+    /// Per element: the reveal of its solid fill, if it has one.
+    solid: Vec<Option<Solid>>,
+    /// Per part: the flat colour its pass covers, in document coordinates (solid fills only).
+    covered: Vec<Vec<Vec<Point>>>,
 }
 
 impl ReplayPlan {
@@ -606,15 +716,21 @@ impl ReplayPlan {
             .iter()
             .enumerate()
             .map(|(i, part)| {
+                if part.writing.is_some() {
+                    return None;
+                }
                 plain(part, &part.stroke, i).map(|e| tag_source(e, &document.elements[part.source]))
             })
             .collect();
+        let (solid, covered) = solid_reveals(document, &parts, &by_source);
         Self {
             parts,
             line,
             colours,
             by_source,
             complete,
+            solid,
+            covered,
         }
     }
 
@@ -638,18 +754,96 @@ impl ReplayPlan {
                 out.elements.push(element.clone());
                 continue;
             }
-            for &i in own {
-                if i < pose.finished {
-                    if let Some(e) = &self.complete[i] {
-                        out.elements.push(e.clone());
-                    }
-                } else if let Some(Current { stroke, time, .. }) = pose.current
-                    && stroke == i
-                    && let Some(e) = plain(&self.parts[i], &self.parts[i].stroke.slice(time), i)
-                {
-                    out.elements.push(tag_source(e, element));
+            // A solid fill is drawn as flat colour under the area its passes have covered, beneath
+            // its outline, as the finished drawing draws it. Its passes are never drawn as marker.
+            let mut under = Vec::new();
+            let mut over = Vec::new();
+            let solid = self.solid[ei].as_ref();
+            if let Some(solid) = solid.filter(|s| s.whole) {
+                // Passes that cannot be clipped: the whole region fades in as its passes go.
+                let fills = own
+                    .iter()
+                    .filter(|&&i| self.parts[i].is_fill)
+                    .count()
+                    .max(1);
+                let done = own
+                    .iter()
+                    .filter(|&&i| self.parts[i].is_fill && i < pose.finished)
+                    .count();
+                let opacity = element.style.opacity * done as f32 / fills as f32;
+                for (k, piece) in solid.pieces.iter().enumerate() {
+                    let id = format!("opendraw-replay-{ei}-whole-{k}");
+                    under.push(revealed(id, piece, element, opacity));
                 }
             }
+            for &i in own {
+                let part = &self.parts[i];
+                match solid {
+                    _ if part.writing.is_some() => {
+                        if let Some(writing) = &part.writing {
+                            let count = writing.line.chars().count();
+                            let shown = if i < pose.finished {
+                                count
+                            } else {
+                                match pose.current {
+                                    Some(Current { stroke, time, .. }) if stroke == i => {
+                                        ((time / writing.step + 1e-3).floor() as usize).min(count)
+                                    }
+                                    _ => 0,
+                                }
+                            };
+                            if shown > 0 {
+                                let id = format!("opendraw-replay-{ei}-text-{i}");
+                                over.push(written(id, element, writing, shown));
+                            }
+                        }
+                    }
+                    // A solid fill's passes are never drawn: their colour is the reveal above.
+                    Some(solid) if part.is_fill => {
+                        if solid.whole {
+                            continue;
+                        }
+                        let pieces = if i < pose.finished {
+                            self.covered[i].clone()
+                        } else {
+                            // The reveal runs one frame ahead of the pen, so the colour is complete
+                            // by the last frame before the fill finishes.
+                            let ahead = self
+                                .line
+                                .at((seconds + REVEAL_LEAD).min(self.line.duration));
+                            let drawn = match ahead.current {
+                                _ if ahead.finished > i => Some(part.stroke.clone()),
+                                Some(Current { stroke, time, .. }) if stroke == i => {
+                                    Some(part.stroke.slice(time))
+                                }
+                                _ => None,
+                            };
+                            drawn
+                                .and_then(|drawn| reveal_pieces(&solid.pieces, &drawn))
+                                .unwrap_or_default()
+                        };
+                        for (k, piece) in pieces.iter().enumerate() {
+                            let id = format!("opendraw-replay-{ei}-fill-{i}-{k}");
+                            under.push(revealed(id, piece, element, element.style.opacity));
+                        }
+                    }
+                    _ if i < pose.finished => {
+                        if let Some(e) = &self.complete[i] {
+                            over.push(e.clone());
+                        }
+                    }
+                    _ => {
+                        if let Some(Current { stroke, time, .. }) = pose.current
+                            && stroke == i
+                            && let Some(e) = plain(part, &part.stroke.slice(time), i)
+                        {
+                            over.push(tag_source(e, element));
+                        }
+                    }
+                }
+            }
+            out.elements.extend(under);
+            out.elements.extend(over);
         }
         if show_tip {
             let ink = self
@@ -670,6 +864,100 @@ fn tag_source(mut part: Element, source: &Element) -> Element {
         text: source.id.clone(),
     });
     part
+}
+
+/// The first `shown` characters of one line of a clean text label, in the label's own style and
+/// place. Left aligned at the line's place, so the characters already written stay where they are.
+fn written(id: String, source: &Element, writing: &Writing, shown: usize) -> Element {
+    let size = crate::geometry::font_size(source);
+    let mut e = source.clone();
+    e.id = id;
+    e.label = Some(writing.line.chars().take(shown).collect());
+    e.x = source.x + writing.at[0];
+    e.y = source.y + writing.at[1];
+    // One line, as tall as the line's height, so the layout keeps it on a single row.
+    e.h = size * crate::render::text::LINE * 1.02;
+    e.style.align = Some(Align::Left);
+    tag_source(e, source)
+}
+
+/// A piece of a solid fill's flat colour, belonging to `source`.
+fn revealed(id: String, piece: &[Point], source: &Element, opacity: f32) -> Element {
+    tag_source(solid(id, piece, &source.style.fill, opacity), source)
+}
+
+/// A region in document coordinates, as the loops a closed element's solid fill covers.
+fn world_region(e: &Element) -> Vec<Vec<Point>> {
+    regions(e)
+        .iter()
+        .map(|ring| {
+            ring.iter()
+                .map(|&p| {
+                    geometry::rotate([e.x + p[0], e.y + p[1]], geometry::centre(e), e.rotation)
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The flat colour a pass has covered: the region's simple `pieces` where the pass's painted
+/// outline, widened by `REVEAL_GROWTH`, reaches. `None` when a piece is too intricate to clip.
+fn reveal_pieces(pieces: &[Vec<Point>], stroke: &ink::InkStroke) -> Option<Vec<Vec<Point>>> {
+    let mut wide = stroke.clone();
+    for sample in wide.samples.iter_mut().filter(|s| s.width > 0.0) {
+        sample.width += REVEAL_GROWTH;
+    }
+    let mut out = Vec::new();
+    for outline in wide.outlines() {
+        for piece in pieces {
+            out.extend(
+                crate::render::fill::clipped(std::slice::from_ref(piece), &outline, 0.8).ok()?,
+            );
+        }
+    }
+    Some(out)
+}
+
+/// How each solid fill is revealed. An element whose passes cannot all be clipped within budget
+/// is marked `whole`: its region is then faded in, so it still ends as the finished colour.
+fn solid_reveals(
+    document: &Document,
+    parts: &[Part],
+    by_source: &[Vec<usize>],
+) -> (Vec<Option<Solid>>, Vec<Vec<Vec<Point>>>) {
+    let mut solid: Vec<Option<Solid>> = document.elements.iter().map(|_| None).collect();
+    let mut covered = vec![Vec::new(); parts.len()];
+    for (ei, e) in document.elements.iter().enumerate() {
+        let fills: Vec<usize> = by_source[ei]
+            .iter()
+            .copied()
+            .filter(|&i| parts[i].is_fill)
+            .collect();
+        if fills.is_empty() || e.style.fill_style != FillStyle::Solid {
+            continue;
+        }
+        let pieces = crate::ink::fill::solid_loops(&world_region(e));
+        let revealed: Option<Vec<Vec<Vec<Point>>>> = fills
+            .iter()
+            .map(|&i| reveal_pieces(&pieces, &parts[i].stroke))
+            .collect();
+        solid[ei] = Some(match revealed {
+            Some(revealed) => {
+                for (&i, piece) in fills.iter().zip(revealed) {
+                    covered[i] = piece;
+                }
+                Solid {
+                    pieces,
+                    whole: false,
+                }
+            }
+            None => Solid {
+                pieces,
+                whole: true,
+            },
+        });
+    }
+    (solid, covered)
 }
 
 /// A moment of the replay at absolute seconds.
@@ -818,18 +1106,81 @@ mod tests {
     }
 
     #[test]
-    fn a_text_label_is_not_replayed_as_its_box() {
-        // The still draws a text element as its label alone, so a replay must not outline its box
-        // while the label is pending and then drop the box when the element is complete.
+    fn a_text_label_is_written_inside_its_box_and_never_outlined() {
+        // The still draws a text element as its label alone, so a replay writes the label within
+        // its box and never outlines the box.
         let mut doc = Document::default();
-        let mut label = Element::new("text", 100.0, 100.0);
+        let mut label = Element::new("text", 0.0, 0.0);
         label.id = "label".into();
+        (label.x, label.y, label.w, label.h) = (100.0, 100.0, 160.0, 36.0);
         label.label = Some("Z z z".into());
         label.style.stroke = "#5541bf".into();
         label.style.stroke_width = 2.0;
         doc.elements.push(label);
         let parts = plan(&doc, None, None);
-        assert!(parts.is_empty(), "{} parts for a label", parts.len());
+        assert!(!parts.is_empty());
+        for part in &parts {
+            assert!(part.writing.is_some(), "a label part is writing, not a box");
+            for s in &part.stroke.samples {
+                assert!(
+                    (100.0..=260.0).contains(&s.x) && (100.0..=136.0).contains(&s.y),
+                    "pen at {},{} outside the label box",
+                    s.x,
+                    s.y
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_clean_label_is_written_one_character_at_a_time_and_ends_as_the_label() {
+        let mut doc = Document::default();
+        let mut label = Element::new("text", 0.0, 0.0);
+        label.id = "label".into();
+        (label.x, label.y, label.w, label.h) = (100.0, 100.0, 160.0, 36.0);
+        label.label = Some("Step one".into());
+        label.style.stroke = "#5541bf".into();
+        doc.elements.push(label.clone());
+        let plan = ReplayPlan::new(&doc, Some(4.0), None);
+        let (start, end) = plan.line.stroke(0).unwrap();
+        let mut written = Vec::new();
+        let mut t = start;
+        while t < end {
+            let frame = plan.moment(&doc, t, false);
+            let shown: Vec<String> = frame
+                .elements
+                .iter()
+                .filter(|e| e.id.starts_with("opendraw-replay-0-text-"))
+                .filter_map(|e| e.label.clone())
+                .collect();
+            assert!(shown.len() <= 1, "{shown:?}");
+            written.push(shown.first().cloned().unwrap_or_default());
+            t += 1.0 / 30.0;
+        }
+        // Each frame shows the same characters as before, or one more, in order.
+        assert!(written.windows(2).all(|w| w[1].len() >= w[0].len()));
+        assert!(written.iter().any(|w| !w.is_empty() && w != "Step one"));
+        assert!(written.iter().all(|w| "Step one".starts_with(w.as_str())));
+        // Once the label is written it is the label itself, with its own box.
+        let finished = plan.moment(&doc, end + 1e-3, false);
+        assert!(
+            finished
+                .elements
+                .iter()
+                .any(|e| e.id == "label" && e.label == label.label),
+            "{:?}",
+            finished
+                .elements
+                .iter()
+                .map(|e| (e.id.clone(), e.label.clone()))
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            !finished
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("opendraw-replay-0-text-"))
+        );
     }
 
     #[test]
@@ -1195,6 +1546,131 @@ mod tests {
             assert!((a.x - b.x - e.x).abs() < 0.02 && (a.y - b.y - e.y).abs() < 0.02);
         }
     }
+    /// Pixel centres of a `w`x`h` grid with its corner at `origin` (one unit a pixel) that lie
+    /// inside any of `polygons`, each painted nonzero.
+    fn raster(polygons: &[Vec<Point>], origin: Point, w: usize, h: usize) -> Vec<bool> {
+        let mut bits = vec![false; w * h];
+        for polygon in polygons {
+            for row in 0..h {
+                let y = origin[1] + row as f32 + 0.5;
+                let mut crossings: Vec<(f32, i32)> = Vec::new();
+                for k in 0..polygon.len() {
+                    let (a, b) = (polygon[k], polygon[(k + 1) % polygon.len()]);
+                    if (a[1] <= y) != (b[1] <= y) {
+                        let x = a[0] + (y - a[1]) / (b[1] - a[1]) * (b[0] - a[0]);
+                        crossings.push((x, if b[1] > a[1] { 1 } else { -1 }));
+                    }
+                }
+                crossings.sort_by(|p, q| p.0.total_cmp(&q.0));
+                let mut winding = 0;
+                for pair in crossings.windows(2) {
+                    winding += pair[0].1;
+                    if winding == 0 {
+                        continue;
+                    }
+                    for col in 0..w {
+                        let x = origin[0] + col as f32 + 0.5;
+                        if x >= pair[0].0 && x < pair[1].0 {
+                            bits[row * w + col] = true;
+                        }
+                    }
+                }
+            }
+        }
+        bits
+    }
+
+    /// What one frame paints as solid colour, in document coordinates: the flat pieces a replay
+    /// draws, or a finished solid fill's region.
+    fn painted(frame: &Document) -> Vec<Vec<Point>> {
+        frame
+            .elements
+            .iter()
+            .filter(|e| e.closed && e.style.fill != "transparent")
+            .flat_map(|e| {
+                if e.id.starts_with("opendraw-replay-") {
+                    vec![e.points.iter().map(|p| [e.x + p[0], e.y + p[1]]).collect()]
+                } else {
+                    crate::ink::fill::solid_loops(&world_region(e))
+                }
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_solid_fill_is_revealed_as_its_passes_cover_it_and_finishes_without_a_jump() {
+        // A closed blob of solid colour with no outline, so only its fill is measured.
+        let mut doc = Document::default();
+        let mut e = Element::new("freehand", 100.0, 100.0);
+        e.id = "blob".into();
+        e.points = (0..24)
+            .map(|i| {
+                let a = i as f32 * std::f32::consts::TAU / 24.0;
+                [90.0 + 80.0 * a.cos(), 60.0 + 50.0 * a.sin()]
+            })
+            .collect();
+        e.closed = true;
+        e.hand = Some(Hand::Sketch);
+        e.style.stroke = "transparent".into();
+        e.style.fill = "#e9772c".into();
+        e.style.fill_style = FillStyle::Solid;
+        doc.elements.push(e);
+        let plan = ReplayPlan::new(&doc, Some(3.0), None);
+        let (start, end) = plan.by_source[0]
+            .iter()
+            .map(|&i| plan.line.stroke(i).unwrap())
+            .fold((f32::MAX, 0.0_f32), |(lo, hi), (a, b)| {
+                (lo.min(a), hi.max(b))
+            });
+        let origin = [60.0, 40.0];
+        let (w, h) = (200, 150);
+        let finished = raster(&painted(&plan.moment(&doc, end, false)), origin, w, h);
+        let before = raster(
+            &painted(&plan.moment(&doc, end - 1.0 / 60.0, false)),
+            origin,
+            w,
+            h,
+        );
+        let area = |bits: &[bool]| bits.iter().filter(|&&b| b).count();
+        let whole = area(&finished);
+        assert!(whole > 5_000, "{whole} pixels in the finished fill");
+        let missing = before
+            .iter()
+            .zip(&finished)
+            .filter(|(b, f)| **f && !**b)
+            .count();
+        let stray = before
+            .iter()
+            .zip(&finished)
+            .filter(|(b, f)| **b && !**f)
+            .count();
+        let share_before = area(&before) as f32 / whole as f32;
+        // The colour never leaves the region (a seam where two pieces overlap may show a pixel
+        // beyond it), and mid-replay it is partly there, growing with the passes.
+        assert!(
+            stray * 1000 <= whole,
+            "{stray} pixels of colour outside the region"
+        );
+        let middle = raster(
+            &painted(&plan.moment(&doc, (start + end) / 2.0, false)),
+            origin,
+            w,
+            h,
+        );
+        let share_middle = area(&middle) as f32 / whole as f32;
+        assert!((0.2..0.8).contains(&share_middle), "{share_middle}");
+        assert!(
+            share_before > share_middle,
+            "{share_before} <= {share_middle}"
+        );
+        // The last frame before completion differs from the first finished one by a sliver.
+        let differ = missing as f32 / whole as f32;
+        assert!(
+            differ < 0.005,
+            "{missing} of {whole} pixels ({differ:.4}) change at completion"
+        );
+    }
+
     #[test]
     fn stroke_is_progressive_and_final_is_original() {
         let mut doc = Document::default();
