@@ -8,6 +8,7 @@ use super::{
     hand::Rng,
     path::{self, Cubic},
 };
+use kurbo::Shape as _;
 use std::{collections::HashMap, fmt::Write, sync::OnceLock};
 
 /// Longest text lettered, in characters.
@@ -47,6 +48,21 @@ pub struct LetterStroke {
     pub line: usize,
 }
 
+impl Lettering {
+    /// Bounds of the visible pen strokes, including the nib, as [x, y, width, height].
+    /// Unlike `width` and `height` (the layout box), whitespace has no ink bounds.
+    pub fn ink_bounds(&self) -> Option<[f32; 4]> {
+        let (lo, hi) = extent(self)?;
+        let r = f64::from(self.pen) / 2.0;
+        Some([
+            (lo[0] - r) as f32,
+            (lo[1] - r) as f32,
+            (hi[0] - lo[0] + 2.0 * r) as f32,
+            (hi[1] - lo[1] + 2.0 * r) as f32,
+        ])
+    }
+}
+
 /// Writes `text` by hand. Line breaks are kept; nothing is wrapped (see [`wrap`]).
 pub fn letter(text: &str, size: f32) -> Lettering {
     letter_slanted(text, size, 0.0)
@@ -71,16 +87,20 @@ pub fn letter_slanted(text: &str, size: f32, slant: f32) -> Lettering {
     out
 }
 
-/// The smallest and largest x and y of the pen's points, or `None` for no ink.
+/// The exact cubic path extent, rather than a potentially smaller box of sampled points.
 fn extent(out: &Lettering) -> Option<([f64; 2], [f64; 2])> {
     let mut found: Option<([f64; 2], [f64; 2])> = None;
-    for p in out.strokes.iter().flat_map(|s| s.points.iter()) {
-        let p = [f64::from(p[0]), f64::from(p[1])];
+    for path in out
+        .strokes
+        .iter()
+        .filter_map(|s| kurbo::BezPath::from_svg(&s.d).ok())
+    {
+        let b = path.bounding_box();
         found = Some(match found {
-            None => (p, p),
+            None => ([b.x0, b.y0], [b.x1, b.y1]),
             Some((lo, hi)) => (
-                [lo[0].min(p[0]), lo[1].min(p[1])],
-                [hi[0].max(p[0]), hi[1].max(p[1])],
+                [lo[0].min(b.x0), lo[1].min(b.y0)],
+                [hi[0].max(b.x1), hi[1].max(b.y1)],
             ),
         });
     }
@@ -143,7 +163,7 @@ fn layout(text: &str, size: f32, slant: f32, shift: [f64; 2]) -> Lettering {
             index += 1;
         }
         let trailing = line.iter().rev().take_while(|c| c.0 == ' ').count() as f64;
-        let width = ((right + trailing * SPACE) * k) as f32;
+        let width = ((right + trailing * SPACE) * k + shift[0]) as f32;
         out.lines.push(width);
         out.width = out.width.max(width);
     }
@@ -151,17 +171,11 @@ fn layout(text: &str, size: f32, slant: f32, shift: [f64; 2]) -> Lettering {
     out
 }
 
-/// Width and height of `text` without writing it.
+/// Width and height of the layout box, including all ink and the nib. For the tight visible
+/// box without whitespace, use [`Lettering::ink_bounds`].
 pub fn measure(text: &str, size: f32) -> [f32; 2] {
-    let k = scale(size);
-    let clusters = clusters(text);
-    let mut width = 0.0f64;
-    let mut lines = 0;
-    for line in clusters.split(|c| c.0 == '\n') {
-        width = width.max(line_width(line));
-        lines += 1;
-    }
-    [(width * k) as f32, (LINE * k * 100.0) as f32 * lines as f32]
+    let written = letter(text, size);
+    [written.width, written.height]
 }
 
 /// Breaks text into lines no wider than `width` where it can, splitting only words that are too
@@ -853,6 +867,45 @@ mod tests {
         let unknown = letter("漢🦊", 20.0);
         assert_eq!(unknown.missing, ['漢', '🦊']);
         assert!(!unknown.strokes.is_empty());
+    }
+
+    #[test]
+    fn measurement_includes_all_written_ink() {
+        for text in ["j", "Ágy", "Šumska životinja\nspava.", "\u{301}", "oo   "] {
+            let l = letter(text, 100.0);
+            let m = measure(text, 100.0);
+            assert!(
+                (m[0] - l.width).abs() < 0.01 && (m[1] - l.height).abs() < 0.01,
+                "{text:?}: measured {m:?}, written {} x {}",
+                l.width,
+                l.height
+            );
+        }
+    }
+
+    #[test]
+    fn tight_ink_bounds_include_curves_and_pen_but_not_whitespace() {
+        assert_eq!(letter("  \n ", 48.0).ink_bounds(), None);
+        for slant in [-25.0, 0.0, 25.0] {
+            let l = letter_slanted(" Ágy\nj   ", 80.0, slant);
+            let [x, y, w, h] = l.ink_bounds().unwrap();
+            assert!(
+                x >= -0.01 && y >= -0.01 && x + w <= l.width + 0.01 && y + h <= l.height + 0.01,
+                "{slant}: {:?} in {} x {}",
+                [x, y, w, h],
+                l.width,
+                l.height
+            );
+            for stroke in &l.strokes {
+                let path = kurbo::BezPath::from_svg(&stroke.d).unwrap();
+                let b = path.bounding_box();
+                let r = f64::from(l.pen) / 2.0;
+                assert!(b.x0 - r >= f64::from(x) - 0.001 && b.y0 - r >= f64::from(y) - 0.001);
+                assert!(
+                    b.x1 + r <= f64::from(x + w) + 0.001 && b.y1 + r <= f64::from(y + h) + 0.001
+                );
+            }
+        }
     }
 
     #[test]

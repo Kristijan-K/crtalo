@@ -211,6 +211,52 @@ fn plan(document: &Document, mine: Option<&HandProfile>) -> Vec<Part> {
     parts
 }
 
+/// Bounds of all intermediate ink, optionally including the travelling tool and shadow.
+/// The hand can overshoot the final scene. The cursor also follows curved pen-up trips,
+/// starts 46x58 units off the first stroke and has a 134-unit body and an offset shadow.
+pub fn painted_bounds(
+    document: &Document,
+    mine: Option<&HandProfile>,
+    keep: impl Fn(&Element) -> bool,
+    show_tip: bool,
+) -> Option<[f32; 4]> {
+    let mut result: Option<[f32; 4]> = None;
+    for part in plan(document, mine) {
+        if !keep(&document.elements[part.source]) {
+            continue;
+        }
+        let mut b = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for sample in part.stroke.samples.iter().filter(|s| s.width > 0.0) {
+            b = [
+                b[0].min(sample.x),
+                b[1].min(sample.y),
+                b[2].max(sample.x),
+                b[3].max(sample.y),
+            ];
+        }
+        if b[0] > b[2] {
+            continue;
+        }
+        let radius = part.width.max(0.0) / 2.0 + 1.0;
+        b = [b[0] - radius, b[1] - radius, b[2] + radius, b[3] + radius];
+        result = Some(result.map_or(b, |old| geometry::union(old, b)));
+    }
+    result.map(|b| {
+        if !show_tip {
+            return b;
+        }
+        // The largest bend is 15% of the distance along the other axis; 214 covers
+        // the cursor, its shadow, the first approach, the final lift and small sway.
+        let margin = 214.0 + 0.15 * (b[2] - b[0]).max(b[3] - b[1]);
+        [b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin]
+    })
+}
+
 /// A plain, already-drawn stroke: the ink has already been computed, so the renderer need only
 /// draw its points.
 fn plain(
@@ -425,7 +471,7 @@ fn solid(id: String, points: &[Point], fill: &str, opacity: f32) -> Element {
         .iter()
         .map(|p| [p[0] - lo[0], p[1] - lo[1]])
         .collect();
-    (e.w, e.h) = (hi[0] - lo[0], hi[1] - lo[1]);
+    (e.x, e.y, e.w, e.h) = (lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]);
     e.style.fill = fill.to_owned();
     e.style.fill_style = FillStyle::Solid;
     e.style.stroke = "transparent".into();
@@ -577,6 +623,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn replay_tool_is_anchored_at_its_pose_not_the_default_element_centre() {
+        let pose = Pose {
+            finished: 0,
+            current: None,
+            x: 20.0,
+            y: 30.0,
+            lift: 0.0,
+            angle: 0.0,
+            brush: Brush::Ink,
+            colour: 0,
+            stage: Stage::Contour,
+        };
+        let parts = cursor(&pose, "#000000");
+        let doc = Document {
+            elements: parts,
+            ..Document::default()
+        };
+        let index = Index::new(&doc);
+        let min_x = doc
+            .elements
+            .iter()
+            .flat_map(|e| geometry::paths(&index, e))
+            .flatten()
+            .map(|p| p[0])
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            (min_x - pose.x).abs() < 0.01,
+            "tip x {min_x}, pose {}",
+            pose.x
+        );
+    }
+
+    #[test]
     fn a_replaying_marker_fill_does_not_draw_outside_its_region() {
         let mut doc = Document::default();
         let mut e = Element::new("freehand", 0.0, 0.0);
@@ -628,6 +707,7 @@ mod tests {
             "examined at least one intermediate marker frame"
         );
     }
+
     #[test]
     fn replay_uses_the_connectors_scaled_arrowhead() {
         let mut arrow = Element::new("arrow", 0.0, 0.0);
@@ -647,6 +727,7 @@ mod tests {
             assert!((sample.x - point[0]).abs() < 0.001 && (sample.y - point[1]).abs() < 0.001);
         }
     }
+
     #[test]
     fn stroke_is_progressive_and_final_is_original() {
         let mut doc = Document::default();

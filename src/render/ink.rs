@@ -275,7 +275,7 @@ pub(super) fn hand_shape(
         super::shapes::region(local, e, std::slice::from_ref(&outline), true, fill_color)
             .into_iter()
             .collect();
-    let Some(lw) = lw else { return out };
+    let Some(_) = lw else { return out };
     if ink_color.a <= 0.0 {
         return out;
     }
@@ -292,7 +292,8 @@ pub(super) fn hand_shape(
                     closed,
                     brush: Brush::Ink,
                     hand: &hand,
-                    size: lw,
+                    // StrokeInput is in world units; `placed` applies zoom afterwards.
+                    size: e.style.stroke_width,
                     pressure: &[],
                     time_ms: &[],
                     seed: &format!("{}-side-{i}", e.id),

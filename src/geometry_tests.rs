@@ -499,3 +499,120 @@ fn the_showcase_is_valid_and_hit_where_it_is_drawn() {
         );
     }
 }
+#[test]
+fn painted_bounds_hold_every_connector_head() {
+    use crate::scene::Arrowhead;
+    for kind in [
+        Arrowhead::Arrow,
+        Arrowhead::Triangle,
+        Arrowhead::Dot,
+        Arrowhead::Bar,
+        Arrowhead::Diamond,
+        Arrowhead::One,
+        Arrowhead::Many,
+    ] {
+        let mut e = shape("head", "arrow", 100.0, 100.0, 1.0, 0.0);
+        e.points = vec![[0.0, 0.0], [1.0, 0.0]];
+        e.style.stroke_width = 0.1;
+        e.style.arrow_end = Some(kind);
+        let d = document([e.clone()]);
+        let strokes = paths(&Index::new(&d), &e);
+        let b = painted_bounds(&e, &strokes);
+        let h = head(kind, &strokes[0], e.style.stroke_width);
+        for p in h.strokes.iter().chain(&h.fills).flatten() {
+            let r = e.style.stroke_width / 2.0;
+            assert!(
+                p[0] - r >= b[0] && p[0] + r <= b[2] && p[1] - r >= b[1] && p[1] + r <= b[3],
+                "{kind:?} {p:?} outside {b:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn painted_bounds_hold_the_actual_brush_and_hand_ink() {
+    use crate::ink::{self, StrokeInput};
+    use crate::scene::{Brush, Hand};
+    for hand in [Hand::Clean, Hand::Sketch, Hand::Loose, Hand::Mine] {
+        for brush in [Brush::Ink, Brush::Brush, Brush::Marker] {
+            let mut e = Element::new("freehand", 0.0, 0.0);
+            (e.x, e.y, e.w, e.h, e.rotation) = (30.0, 50.0, 300.0, 0.0, 37.0);
+            e.points = vec![[0.0, 0.0], [300.0, 0.0]];
+            e.style.stroke_width = 100.0;
+            e.brush = Some(brush);
+            e.hand = Some(hand);
+            let doc = Document {
+                elements: vec![e.clone()],
+                ..Document::default()
+            };
+            let paths = paths(&Index::new(&doc), &e);
+            let b = painted_bounds(&e, &paths);
+            let profile = if hand == Hand::Mine {
+                ink::HandProfile {
+                    wobble: 12.0,
+                    tremor: 3.0,
+                    overshoot: 60.0,
+                    ..ink::profile(hand)
+                }
+            } else {
+                ink::profile(hand)
+            };
+            let stroke = ink::ink(&StrokeInput {
+                points: &e.points,
+                d: None,
+                closed: false,
+                brush,
+                hand: &profile,
+                size: e.style.stroke_width,
+                pressure: &[],
+                time_ms: &[],
+                seed: &e.id,
+                natural: false,
+            });
+            for p in stroke.outlines().iter().flatten() {
+                let p = rotate([e.x + p[0], e.y + p[1]], centre(&e), e.rotation);
+                assert!(
+                    p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3],
+                    "{hand:?} {brush:?}: {p:?} outside {b:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_scaled_connector_is_bounded_by_its_scaled_head() {
+    use crate::scene::Arrowhead;
+    // `arrow_size` replaces the default head size, so a small head must not inflate the bounds
+    // to the size of a default head, while the head as drawn must still be covered.
+    let mut e = shape("scaled", "arrow", 100.0, 100.0, 200.0, 0.0);
+    e.points = vec![[0.0, 0.0], [200.0, 0.0]];
+    e.style.stroke_width = 30.0;
+    e.style.arrow_end = Some(Arrowhead::Triangle);
+    e.style.arrow_size = Some(4.0);
+    let d = document([e.clone()]);
+    let strokes = paths(&Index::new(&d), &e);
+    let b = painted_bounds(&e, &strokes);
+    let nominal = bounds_of(strokes.iter().flatten()).unwrap();
+    let reach = e.style.stroke_width + 4.0;
+    let allowed = [
+        nominal[0] - reach,
+        nominal[1] - reach,
+        nominal[2] + reach,
+        nominal[3] + reach,
+    ];
+    assert!(
+        b[0] >= allowed[0] - 0.01
+            && b[1] >= allowed[1] - 0.01
+            && b[2] <= allowed[2] + 0.01
+            && b[3] <= allowed[3] + 0.01,
+        "{b:?} is larger than the scaled head allows: {allowed:?}"
+    );
+    let head = element_head(&e, Arrowhead::Triangle, &strokes[0]);
+    for p in head.strokes.iter().chain(&head.fills).flatten() {
+        assert!(
+            p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3],
+            "{p:?} outside {b:?}"
+        );
+    }
+}
