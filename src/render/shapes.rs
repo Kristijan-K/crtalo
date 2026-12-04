@@ -28,6 +28,10 @@ pub(super) fn layer(local: &Local, color: Color, build: impl FnOnce(Color) -> Sh
     })
 }
 
+/// The spacing and width of the parallel marker strokes a plain (not hand-drawn) marker lays.
+const MARKER_GAP: f32 = 9.0;
+const MARKER_WIDTH: f32 = 10.0;
+
 /// Colour a closed region given in wrapper coordinates.
 pub(super) fn region(
     local: &Local,
@@ -58,7 +62,11 @@ pub(super) fn region(
         }),
         style => {
             let marker = style == FillStyle::Marker;
-            let (gap, width) = if marker { (9.0, 10.0) } else { (7.0, 1.6) };
+            let (gap, width) = if marker {
+                (MARKER_GAP, MARKER_WIDTH)
+            } else {
+                (7.0, 1.6)
+            };
             let (wash, marker_alpha) = crate::ink::fill::marker_opacities(color.a);
             let angle = e.style.fill_angle.unwrap_or(-45.0);
             let mut overflow = false;
@@ -161,10 +169,15 @@ pub(super) fn clipped_passes(
 /// Whether a plain marker over `regions` (drawn at `zoom` as [`region`] lays it) has a mark the
 /// clipping budget cannot hold, so the region falls back to a solid wash.
 pub(super) fn plain_marker_overflows(regions: &[Vec<Point>], zoom: f32, angle: f32) -> bool {
-    fill::hatch(regions, 9.0 * zoom, angle)
+    fill::hatch(regions, MARKER_GAP * zoom, angle)
         .iter()
         .any(|&[a, b]| {
-            fill::clipped(regions, &fill::capsule(a, b, 10.0 * zoom * 0.5), 0.8).is_err()
+            fill::clipped(
+                regions,
+                &fill::capsule(a, b, MARKER_WIDTH * zoom * 0.5),
+                0.8,
+            )
+            .is_err()
         })
 }
 
