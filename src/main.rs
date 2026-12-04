@@ -91,7 +91,9 @@ fn main() {
         ),
         ..AppSpec::new("OpenDraw", (1200.0, 800.0), app::AppState::new, view::view)
     };
-    let mut app = rune::App::new(spec).on_close(app::close);
+    let mut app = rune::App::new(spec)
+        .on_close_request(app::close_request)
+        .on_close(app::close);
     if transparent {
         app = app.window_options(rune::WindowOptions {
             transparent: true,

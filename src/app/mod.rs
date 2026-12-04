@@ -30,7 +30,7 @@ pub use replay_bar::{ReplayBar, Speed};
 // bin crate, where unused_imports cannot see a consumer outside this tree.
 #[allow(unused_imports)]
 pub use command::{Align2, Command, Defaults, Tool};
-pub use document::{ExportFormat, close};
+pub use document::{ExportFormat, close, close_request};
 pub use keys::on_key;
 #[allow(unused_imports)]
 pub use selection::{HANDLES, Handle, HandleSet, Order, handles_for};

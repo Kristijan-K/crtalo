@@ -28,6 +28,11 @@ pub struct RecoveryState {
     due: Option<Instant>,
     /// The banner's offer: the newest copy left by a window that is gone.
     pub offer: Option<Offer>,
+    /// The last close request kept the window open because nothing could be kept. Another one
+    /// closes the window anyway.
+    pub refused_close: bool,
+    /// The close-time copies were already made by the close request, so the close hook makes none.
+    pub kept_for_close: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -38,6 +43,18 @@ pub struct Offer {
 
 pub fn recovery_dir() -> PathBuf {
     app_data().join("recovery")
+}
+
+/// Where a window's copies at close go, first choice first: the recovery folder, then the
+/// per-user runtime folder, then a folder of this process in the system temp directory. Each is
+/// private to this user, and the first that takes the copy is the one named on stderr.
+pub fn close_recovery_dirs() -> Vec<PathBuf> {
+    let mut dirs = vec![recovery_dir()];
+    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
+        dirs.push(PathBuf::from(runtime).join("opendraw-recovery"));
+    }
+    dirs.push(std::env::temp_dir().join(format!("opendraw-recovery-{}", std::process::id())));
+    dirs
 }
 
 /// The process that wrote a recovery copy, from its file name.
@@ -135,6 +152,7 @@ pub fn purge_trash(trash: &Path, now: SystemTime, max_age: Duration) {
 
 impl AppState {
     /// Copies the untitled drawing into `dir` if it changed since the last copy. Returns the copy.
+    /// A copy in another folder is replaced by one in `dir`, so only the newest one is left.
     pub fn write_recovery_to(&mut self, dir: &Path) -> Result<Option<PathBuf>, String> {
         // Headless renders, scripted runs and tests are not someone's unsaved work.
         if self.snapshot_only
@@ -145,25 +163,33 @@ impl AppState {
             return Ok(None);
         }
         persistence::create_private_dir(dir)?;
-        let path = match &self.recovery.path {
-            Some(path) => path.clone(),
-            None => {
-                let path = dir.join(format!(
-                    "{PREFIX}{}-{}{SUFFIX}",
-                    std::process::id(),
-                    uuid::Uuid::new_v4().simple()
-                ));
-                self.recovery.path = Some(path.clone());
-                path
-            }
+        let path = match self.recovery.path.clone() {
+            Some(path) if path.parent() == Some(dir) => path,
+            _ => dir.join(format!(
+                "{PREFIX}{}-{}{SUFFIX}",
+                std::process::id(),
+                uuid::Uuid::new_v4().simple()
+            )),
         };
-        self.assets.copy_to(
-            &assets::folder_for(&path),
-            &self.store.document,
-            self.store.history(),
-        )?;
-        persistence::write_private(&path, &self.store.document)?;
+        let previous = self.recovery.path.replace(path.clone());
+        let written = self
+            .assets
+            .copy_to(
+                &assets::folder_for(&path),
+                &self.store.document,
+                self.store.history(),
+            )
+            .and_then(|()| persistence::write_private(&path, &self.store.document));
+        if let Err(e) = written {
+            // The window keeps pointing at the copy it had, which is still on disk.
+            self.recovery.path = previous;
+            return Err(e);
+        }
         self.recovery.written = Some(self.store.revision);
+        if let Some(old) = previous.filter(|old| *old != path) {
+            let _ = std::fs::remove_file(&old);
+            let _ = std::fs::remove_dir_all(assets::folder_for(&old));
+        }
         Ok(Some(path))
     }
 
@@ -420,6 +446,167 @@ mod tests {
         s.recovery.path = Some(path.clone());
         s.forget_recovery();
         assert!(!path.exists());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A folder that cannot be made, because a plain file is in its place.
+    fn blocked(dir: &std::path::Path, name: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, b"not a folder").unwrap();
+        path
+    }
+
+    /// The recovery copy in `dir`, the one a window writes for an untitled drawing.
+    fn copy_in(dir: &std::path::Path) -> Option<PathBuf> {
+        std::fs::read_dir(dir)
+            .ok()?
+            .flatten()
+            .map(|entry| entry.path())
+            .find(|p| p.to_string_lossy().ends_with(super::SUFFIX))
+    }
+
+    #[test]
+    fn a_close_copy_goes_to_the_next_folder_when_the_recovery_folder_refuses_it() {
+        let dir = temp("fallback");
+        let mut s = drawing();
+        let fallback = dir.join("runtime");
+        let dirs = vec![blocked(&dir, "recovery"), fallback.clone()];
+        crate::app::document::keep_unsaved_work(&mut s, &dirs).unwrap();
+        let copy = copy_in(&fallback).expect("the copy is in the fallback folder");
+        assert_eq!(crate::persistence::load(&copy).unwrap().0.elements.len(), 1);
+        assert_eq!(s.recovery.path.as_deref(), Some(copy.as_path()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            assert_eq!(
+                std::fs::metadata(&fallback).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_close_that_nothing_can_keep_stays_open_once_and_closes_on_the_second_request() {
+        use rune::CloseResponse;
+        let dir = temp("refused");
+        let mut s = drawing();
+        let dirs = vec![blocked(&dir, "recovery"), blocked(&dir, "runtime")];
+        assert_eq!(
+            crate::app::document::decide_close(&mut s, &dirs),
+            CloseResponse::Defer
+        );
+        let error = s.error.clone().expect("the reason is shown");
+        assert!(error.contains("stays open"), "{error}");
+        assert!(s.recovery.refused_close && !s.recovery.kept_for_close);
+        assert_eq!(
+            crate::app::document::decide_close(&mut s, &dirs),
+            CloseResponse::Close
+        );
+        assert!(s.recovery.kept_for_close && !s.recovery.refused_close);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_close_that_keeps_the_drawing_closes_the_window_without_a_second_request() {
+        use rune::CloseResponse;
+        let dir = temp("kept");
+        let mut s = drawing();
+        let dirs = vec![blocked(&dir, "recovery"), dir.join("runtime")];
+        assert_eq!(
+            crate::app::document::decide_close(&mut s, &dirs),
+            CloseResponse::Close
+        );
+        assert!(copy_in(&dir.join("runtime")).is_some());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A saved drawing's pending autosave is written when the window closes, before the window goes.
+    #[test]
+    fn closing_flushes_the_autosave_of_a_saved_drawing() {
+        let dir = temp("flush-on-close");
+        let path = dir.join("drawing.rune-canvas.json");
+        let mut s = super::super::tests::state();
+        s.insert("rect");
+        s.save_named(path.clone()).unwrap();
+        s.insert("ellipse");
+        let latest = s.store.document.clone();
+        crate::app::document::keep_unsaved_work(&mut s, &[dir.join("unused")]).unwrap();
+        assert_eq!(crate::persistence::load(&path).unwrap().0, latest);
+        assert!(copy_in(&dir.join("unused")).is_none(), "no copy was needed");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// When the autosave cannot write because the file changed outside, the window's version is
+    /// kept in the first folder that takes it, and the file on disk is left as the other editor left it.
+    #[test]
+    fn a_saved_drawing_that_conflicts_at_close_keeps_its_version_in_a_fallback_folder() {
+        let dir = temp("conflict-on-close");
+        let path = dir.join("drawing.rune-canvas.json");
+        let mut s = super::super::tests::state();
+        s.insert("rect");
+        s.save_named(path.clone()).unwrap();
+        let mut outside = s.store.document.clone();
+        outside.meta.title = "Outside".into();
+        std::fs::write(&path, serde_json::to_vec(&outside).unwrap()).unwrap();
+        s.insert("ellipse");
+        let local = s.store.document.clone();
+        let fallback = dir.join("runtime");
+        crate::app::document::keep_unsaved_work(
+            &mut s,
+            &[blocked(&dir, "recovery"), fallback.clone()],
+        )
+        .unwrap();
+        let copy = copy_in(&fallback).expect("the local version is kept");
+        assert_eq!(crate::persistence::load(&copy).unwrap().0, local);
+        assert_eq!(
+            crate::persistence::load(&path).unwrap().0.meta.title,
+            "Outside"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A copy that moves to another folder replaces the one it superseded, so one copy is left.
+    #[test]
+    fn a_copy_written_to_another_folder_replaces_the_one_it_supersedes() {
+        let first = temp("supersede-first");
+        let second = temp("supersede-second");
+        let mut s = drawing();
+        let old = s.write_recovery_to(&first).unwrap().unwrap();
+        let mut next = s.store.document.clone();
+        next.elements.push(rect_at("more", 300.0, 0.0));
+        s.commit(next);
+        let new = s.write_recovery_to(&second).unwrap().unwrap();
+        assert!(!old.exists());
+        assert_eq!(crate::persistence::load(&new).unwrap().0.elements.len(), 2);
+        assert_eq!(std::fs::read_dir(&first).unwrap().count(), 0);
+        std::fs::remove_dir_all(first).unwrap();
+        std::fs::remove_dir_all(second).unwrap();
+    }
+
+    /// The images of a copy are written before the copy, so a copy that cannot get its image is
+    /// not written and the window keeps the copy it had.
+    #[test]
+    fn a_copy_with_a_missing_image_is_not_written_and_keeps_the_previous_copy() {
+        let dir = temp("copy-order");
+        let mut s = drawing();
+        let good = s.write_recovery_to(&dir).unwrap().unwrap();
+        let mut next = s.store.document.clone();
+        let mut picture = crate::scene::Element::new("image", 0.0, 0.0);
+        picture.image = Some(crate::scene::ImageData {
+            asset: format!("sha256-{}.png", "0".repeat(64)),
+            natural: [1.0, 1.0],
+            ..Default::default()
+        });
+        next.elements.push(picture);
+        s.commit(next);
+        assert!(s.write_recovery_to(&dir).is_err());
+        assert_eq!(s.recovery.path.as_deref(), Some(good.as_path()));
+        assert_eq!(crate::persistence::load(&good).unwrap().0.elements.len(), 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
