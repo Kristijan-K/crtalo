@@ -5,7 +5,7 @@ use crate::persistence::{self, Event as SaveEvent};
 use crate::view;
 use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
 
-fn state() -> AppState {
+pub(crate) fn state() -> AppState {
     let (tx, rx) = mpsc::channel();
     AppState {
         store: Store::new(Document::default()).unwrap(),
@@ -26,6 +26,7 @@ fn state() -> AppState {
         style_drag: None,
         renaming: None,
         layers_panel: false,
+        style_more: false,
         paste_intent: PasteIntent::default(),
         copied: Vec::new(),
         paste_choice: None,
@@ -1132,7 +1133,7 @@ fn exports_cover_the_content_at_twice_its_size() {
     assert!(area.size[1] >= 1.0);
 }
 
-fn rt_for(s: AppState) -> Runtime<AppState> {
+pub(crate) fn rt_for(s: AppState) -> Runtime<AppState> {
     let mut rt = Runtime::new(
         s,
         view::view,
@@ -1147,7 +1148,7 @@ fn rt_for(s: AppState) -> Runtime<AppState> {
     rt
 }
 
-fn rect_at(id: &str, x: f32, y: f32) -> Element {
+pub(crate) fn rect_at(id: &str, x: f32, y: f32) -> Element {
     let mut e = Element::new("rect", x + 80.0, y + 50.0);
     e.id = id.into();
     e.x = x;

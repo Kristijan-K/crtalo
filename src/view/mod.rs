@@ -4,6 +4,8 @@ mod chrome;
 mod inline_text;
 mod layers;
 mod modal;
+#[cfg(test)]
+mod panel_tests;
 mod paste_chooser;
 mod style_panel;
 mod toolbar;
@@ -150,6 +152,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(Popover::FileMenu) => root = root.child(toolbar::file_menu(&p)),
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p)),
         Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(&p)),
+        Some(Popover::MoreTools) => {
+            let (x, _, _) = toolbar::placement(w);
+            root = root.child(toolbar::more_flyout(s, &p, x));
+        }
         _ => {}
     }
     if let Some(point) = s.context_menu {
