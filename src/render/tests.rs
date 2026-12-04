@@ -307,10 +307,20 @@ fn washes_are_painted_before_ink_and_keep_document_order() {
         d.elements.push(e);
     };
     push("ink-1", "freehand", Some(Brush::Ink), FillStyle::Solid);
-    push("marker-1", "freehand", Some(Brush::Marker), FillStyle::Solid);
+    push(
+        "marker-1",
+        "freehand",
+        Some(Brush::Marker),
+        FillStyle::Solid,
+    );
     push("ink-2", "freehand", None, FillStyle::Solid);
     push("hatch", "freehand", Some(Brush::Ink), FillStyle::Hatch);
-    push("highlight", "freehand", Some(Brush::Highlighter), FillStyle::Solid);
+    push(
+        "highlight",
+        "freehand",
+        Some(Brush::Highlighter),
+        FillStyle::Solid,
+    );
     push("fill", "freehand", None, FillStyle::Marker);
     push("frame", "frame", None, FillStyle::Solid);
     let ids: Vec<&str> = paint_order(&d)
@@ -319,6 +329,14 @@ fn washes_are_painted_before_ink_and_keep_document_order() {
         .collect();
     assert_eq!(
         ids,
-        ["marker-1", "hatch", "highlight", "fill", "frame", "ink-1", "ink-2"]
+        [
+            "marker-1",
+            "hatch",
+            "highlight",
+            "fill",
+            "frame",
+            "ink-1",
+            "ink-2"
+        ]
     );
 }

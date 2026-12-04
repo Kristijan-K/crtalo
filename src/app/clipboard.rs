@@ -182,7 +182,11 @@ impl AppState {
     }
 
     /// Remaps and inserts in one commit, for paste and the duplicate command.
-    pub(super) fn insert_elements(&mut self, elements: Vec<Element>, shift: [f32; 2]) -> Vec<String> {
+    pub(super) fn insert_elements(
+        &mut self,
+        elements: Vec<Element>,
+        shift: [f32; 2],
+    ) -> Vec<String> {
         let elements = Self::remap_elements(&elements, shift);
         if elements.is_empty() {
             return Vec::new();

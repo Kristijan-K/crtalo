@@ -1,5 +1,7 @@
 //! A document to SVG, by hand: real vector paths, no GPU. Shares colour and geometry logic with
 //! the renderer so an export looks like the screen.
+pub mod files;
+
 use crate::geometry::{self, Index, Point};
 use crate::ink::{self, StrokeInput};
 use crate::render::Theme;
@@ -19,9 +21,10 @@ pub struct Options<'a> {
     pub assets: &'a [PathBuf],
 }
 
+/// The colour as sRGB hex. Rune's colours are linear, so they are encoded here (alpha is written
+/// separately as an opacity).
 fn css(c: rune::Color) -> String {
-    let b = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
-    format!("#{:02x}{:02x}{:02x}", b(c.r), b(c.g), b(c.b))
+    c.hex()[..7].to_owned()
 }
 
 fn esc(s: &str) -> String {
@@ -38,7 +41,13 @@ fn world(e: &Element, p: Point) -> Point {
 fn path_d(points: &[Point]) -> String {
     let mut d = String::new();
     for (i, p) in points.iter().enumerate() {
-        let _ = write!(d, "{}{:.2} {:.2} ", if i == 0 { "M" } else { "L" }, p[0], p[1]);
+        let _ = write!(
+            d,
+            "{}{:.2} {:.2} ",
+            if i == 0 { "M" } else { "L" },
+            p[0],
+            p[1]
+        );
     }
     d
 }
@@ -60,6 +69,30 @@ fn polygon(out: &mut String, points: &[Point], fill: rune::Color) {
 }
 
 fn stroke_path(out: &mut String, points: &[Point], closed: bool, color: rune::Color, width: f32) {
+    stroke_path_dashed(out, points, closed, color, width, None);
+}
+
+/// A dash pattern as the renderer draws it for an element's dash style, in SVG's `dasharray`.
+fn dash_array(dash: crate::scene::Dash, width: f32) -> Option<String> {
+    let unit = width.max(1.0);
+    match dash {
+        crate::scene::Dash::Solid => None,
+        // Round caps make a zero-length dash into a dot.
+        crate::scene::Dash::Dotted => Some(format!("0.01 {:.2}", unit * 2.4)),
+        crate::scene::Dash::Dashed => {
+            Some(format!("{:.2} {:.2}", unit * 3.0 + 2.0, unit * 2.6 + 2.0))
+        }
+    }
+}
+
+fn stroke_path_dashed(
+    out: &mut String,
+    points: &[Point],
+    closed: bool,
+    color: rune::Color,
+    width: f32,
+    dash: Option<String>,
+) {
     if points.len() < 2 || color.a <= 0.0 || width <= 0.0 {
         return;
     }
@@ -67,10 +100,13 @@ fn stroke_path(out: &mut String, points: &[Point], closed: bool, color: rune::Co
     if closed {
         d.push('Z');
     }
+    let dashes = dash.map_or(String::new(), |d| format!(" stroke-dasharray='{d}'"));
     let _ = writeln!(
         out,
-        "<path d='{d}' fill='none' stroke='{}' stroke-opacity='{:.3}' stroke-width='{:.2}' stroke-linecap='round' stroke-linejoin='round'/>",
-        css(color), color.a, width
+        "<path d='{d}' fill='none' stroke='{}' stroke-opacity='{:.3}' stroke-width='{:.2}' stroke-linecap='round' stroke-linejoin='round'{dashes}/>",
+        css(color),
+        color.a,
+        width
     );
 }
 
@@ -146,7 +182,7 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme) {
                 } else {
                     crate::scene::Brush::Ink
                 };
-                let alpha = color.a * if marker { 0.75 } else { 0.9 };
+                let alpha = color.a * if marker { 0.55 } else { 0.9 };
                 for (i, pass) in ink::hatch(&loops[0], &options, &e.id).iter().enumerate() {
                     let polygon_points = ink_polygon(
                         e,
@@ -230,7 +266,14 @@ fn outline_element(out: &mut String, e: &Element, theme: &Theme) {
         }
     } else if let Some(width) = (e.style.stroke_width > 0.0).then_some(e.style.stroke_width) {
         let color = theme.color(&e.style.stroke);
-        stroke_path(out, &outline, true, color, width);
+        stroke_path_dashed(
+            out,
+            &outline,
+            true,
+            color,
+            width,
+            dash_array(e.style.dash, width),
+        );
     }
 }
 
@@ -267,7 +310,10 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
         geometry::head(heads[1], path, width),
     ];
     // Leave room for the head rather than painting over it.
-    let (start, end) = (ends[0].trim.min(total * 0.45), ends[1].trim.min(total * 0.45));
+    let (start, end) = (
+        ends[0].trim.min(total * 0.45),
+        ends[1].trim.min(total * 0.45),
+    );
     let body = if start > 0.0 || end > 0.0 {
         slice(path, start, total - end)
     } else {
@@ -294,11 +340,16 @@ fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
         .map(|d| d.join(&data.asset))
         .find(|p| p.is_file())
     else {
-        return;
+        return missing_image(out, e);
     };
     let Ok(bytes) = std::fs::read(&path) else {
-        return;
+        return missing_image(out, e);
     };
+    if data.asset.ends_with(".svg") {
+        // Vector pictures are embedded as they are.
+        let href = format!("data:image/svg+xml;base64,{}", STANDARD.encode(&bytes));
+        return image_tag(out, e, &href);
+    }
     let Ok(decoded) = image::load_from_memory(&bytes) else {
         return;
     };
@@ -327,11 +378,21 @@ fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
     if cropped.write_to(&mut png, image::ImageFormat::Png).is_err() {
         return;
     }
-    let href = format!("data:image/png;base64,{}", STANDARD.encode(png.into_inner()));
+    let href = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(png.into_inner())
+    );
+    image_tag(out, e, &href);
+}
+
+fn image_tag(out: &mut String, e: &Element, href: &str) {
     let [x, y] = [e.x, e.y];
     let transform = if e.rotation != 0.0 {
         let c = geometry::centre(e);
-        format!(" transform='rotate({:.2} {:.2} {:.2})'", e.rotation, c[0], c[1])
+        format!(
+            " transform='rotate({:.2} {:.2} {:.2})'",
+            e.rotation, c[0], c[1]
+        )
     } else {
         String::new()
     };
@@ -342,28 +403,63 @@ fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
     );
 }
 
+/// A picture whose file is not in the asset folder: a dashed box with its alt text, as on screen.
+fn missing_image(out: &mut String, e: &Element) {
+    let alt = e
+        .image
+        .as_ref()
+        .and_then(|i| i.alt.clone())
+        .unwrap_or_else(|| "Image".into());
+    let _ = writeln!(
+        out,
+        "<rect x='{:.2}' y='{:.2}' width='{:.2}' height='{:.2}' fill='none' stroke='#8d8f98' stroke-width='1.5' stroke-dasharray='6 4'/>",
+        e.x, e.y, e.w, e.h
+    );
+    let mut label = e.clone();
+    label.label = Some(format!("{alt}\nThe image file is missing"));
+    label.kind = "rect".into();
+    label.style.text_color = Some("#656378".into());
+    label_text(out, &label, &Theme::on_paper(Some("#fbf8f1"), false));
+}
+
+/// An element's label, wrapped and placed as the renderer places it.
 fn label_text(out: &mut String, e: &Element, theme: &Theme) {
-    let Some(label) = e.label.as_deref().filter(|t| !t.trim().is_empty()) else {
+    let Some(placed) = crate::render::text::place(e) else {
         return;
     };
-    let size = geometry::font_size(e);
+    let size = placed.look.size;
     let color = theme.label(e);
     let family = match geometry::font(e) {
         crate::scene::Font::Mono => "monospace",
         crate::scene::Font::Serif => "serif",
         _ => "sans-serif",
     };
-    let cx = e.x + e.w / 2.0;
-    let mut y = e.y + e.h / 2.0 - (label.lines().count() as f32 - 1.0) * size * 0.65;
-    for line in label.lines().take(200) {
+    let (anchor, x) = match placed.align {
+        crate::scene::Align::Left => ("start", e.x + placed.at[0]),
+        crate::scene::Align::Center => ("middle", e.x + placed.at[0] + placed.width / 2.0),
+        crate::scene::Align::Right => ("end", e.x + placed.at[0] + placed.width),
+    };
+    let rotate = if e.rotation != 0.0 {
+        let c = geometry::centre(e);
+        format!(
+            " transform='rotate({:.2} {:.2} {:.2})'",
+            e.rotation, c[0], c[1]
+        )
+    } else {
+        String::new()
+    };
+    let _ = writeln!(out, "<g{rotate}>");
+    let line = size * crate::render::text::LINE;
+    for (i, text) in placed.lines.iter().enumerate() {
+        let y = e.y + placed.at[1] + (i as f32 + 0.5) * line;
         let _ = writeln!(
             out,
-            "<text x='{cx:.2}' y='{y:.2}' font-family='{family}' font-size='{size:.1}' fill='{}' text-anchor='middle' dominant-baseline='middle'>{}</text>",
+            "<text x='{x:.2}' y='{y:.2}' font-family='{family}' font-size='{size:.2}' fill='{}' text-anchor='{anchor}' dominant-baseline='middle'>{}</text>",
             css(color),
-            esc(line)
+            esc(text)
         );
-        y += size * 1.3;
     }
+    out.push_str("</g>\n");
 }
 
 fn element_svg(out: &mut String, index: &Index, e: &Element, theme: &Theme, assets: &[PathBuf]) {
@@ -397,7 +493,10 @@ pub fn svg(document: &Document, options: &Options) -> String {
     let v = options.viewport;
     let (wx, wy) = (-v.pan_x / v.zoom, -v.pan_y / v.zoom);
     let (ww, wh) = (options.size[0] / v.zoom, options.size[1] / v.zoom);
-    let theme = Theme::on_paper(options.paper.or(document.meta.paper.as_deref()), options.dark);
+    let theme = Theme::on_paper(
+        options.paper.or(document.meta.paper.as_deref()),
+        options.dark,
+    );
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -412,7 +511,7 @@ pub fn svg(document: &Document, options: &Options) -> String {
         );
     }
     let index = Index::new(document);
-    for i in geometry::draw_order(document) {
+    for i in crate::render::paint_order(document) {
         let e = &document.elements[i];
         if e.hidden || options.only.is_some_and(|only| !only.contains(&e.id)) {
             continue;
@@ -423,4 +522,49 @@ pub fn svg(document: &Document, options: &Options) -> String {
     }
     out.push_str("</svg>\n");
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::{Dash, Element};
+
+    #[test]
+    fn colours_are_written_as_srgb_hex() {
+        assert_eq!(css(rune::color::hex("#fbf8f1").unwrap()), "#fbf8f1");
+        assert_eq!(css(rune::color::hex("#3a241a").unwrap()), "#3a241a");
+    }
+
+    #[test]
+    fn dash_styles_follow_the_renderer() {
+        assert_eq!(dash_array(Dash::Solid, 2.0), None);
+        assert!(dash_array(Dash::Dashed, 2.0).is_some_and(|d| d.contains(' ')));
+        assert!(dash_array(Dash::Dotted, 2.0).is_some_and(|d| d.starts_with("0.01 ")));
+    }
+
+    #[test]
+    fn a_marker_fill_is_a_translucent_layer_and_labels_wrap() {
+        let mut d = Document::default();
+        let mut e = Element::new("rect", 0.0, 0.0);
+        e.w = 120.0;
+        e.h = 80.0;
+        e.label = Some("one two three four five six seven eight nine ten".into());
+        e.style.stroke = "#3a241a".into();
+        e.style.fill = "#e9772c".into();
+        d.elements.push(e);
+        let viewport = crate::scene::Viewport::default();
+        let text = svg(
+            &d,
+            &Options {
+                viewport: &viewport,
+                size: [400.0, 300.0],
+                dark: false,
+                paper: Some("#fbf8f1"),
+                only: None,
+                assets: &[],
+            },
+        );
+        assert!(text.contains("fill='#fbf8f1'"));
+        assert!(text.matches("<text ").count() >= 2, "{text}");
+    }
 }

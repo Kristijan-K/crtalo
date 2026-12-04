@@ -5,7 +5,7 @@ pub mod overlay;
 
 mod cards;
 mod shapes;
-mod text;
+pub(crate) mod text;
 
 use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
@@ -183,9 +183,8 @@ pub(super) fn is_wash(e: &Element) -> bool {
 /// keeps document order (and frames still come before the elements inside them), so ink always
 /// lands on top of colour.
 pub(crate) fn paint_order(document: &Document) -> Vec<usize> {
-    let (mut back, front): (Vec<usize>, Vec<usize>) = geometry::draw_order(document)
-        .into_iter()
-        .partition(|&i| {
+    let (mut back, front): (Vec<usize>, Vec<usize>) =
+        geometry::draw_order(document).into_iter().partition(|&i| {
             let e = &document.elements[i];
             e.kind == "frame" || is_wash(e)
         });
