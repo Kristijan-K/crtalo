@@ -83,6 +83,23 @@ pub fn summary(draft: &Draft) -> Value {
     value
 }
 
+const MAX_WORLD_POINTS: usize = 120;
+
+/// The lines of an element in canvas units, rounded, with each line thinned to a bounded count.
+fn world_lines(document: &Document, e: &Element) -> Value {
+    let lines: Vec<Vec<[f32; 2]>> = geometry::lines(document, e)
+        .into_iter()
+        .map(|line| {
+            let step = line.len().div_ceil(MAX_WORLD_POINTS).max(1);
+            line.into_iter()
+                .step_by(step)
+                .map(|p| [(p[0] * 10.0).round() / 10.0, (p[1] * 10.0).round() / 10.0])
+                .collect()
+        })
+        .collect();
+    json!(lines)
+}
+
 fn listed_count(value: &Value) -> usize {
     value["elements"].as_array().map_or(0, Vec::len)
 }
@@ -145,9 +162,14 @@ pub(super) fn get_state(draft: &mut Draft, arguments: &Value) -> Outcome {
             if !wanted {
                 continue;
             }
-            let Ok(json) = serde_json::to_value(e) else {
+            let Ok(mut json) = serde_json::to_value(e) else {
                 continue;
             };
+            // The stored points are relative to the element; with ids, also give its lines in
+            // canvas units, so detail can be placed against the outline as it is now.
+            if !ids.is_empty() {
+                json["world"] = world_lines(&draft.document, e);
+            }
             bytes += json.to_string().len();
             if bytes > FULL_BYTES {
                 left += 1;
@@ -359,6 +381,26 @@ mod tests {
     use super::super::{Draft, Mode, Picture, Profile, call};
     use super::*;
     use std::sync::Arc;
+
+    #[test]
+    fn asking_by_id_gives_the_element_lines_in_canvas_units() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"id":"hill","points":[[400,300],[500,280],[600,300]]}]}),
+        );
+        let value = run(&mut d, "get_state", json!({"ids":["hill"]}));
+        let world = &value["full_elements"][0]["world"];
+        assert_eq!(
+            world,
+            &json!([[[400.0, 300.0], [500.0, 280.0], [600.0, 300.0]]]),
+            "{value}"
+        );
+        // Without ids the full view stays as it was.
+        let summary = run(&mut d, "get_state", json!({"detail":"full"}));
+        assert!(summary["full_elements"][0].get("world").is_none());
+    }
 
     fn editor(mode: Mode) -> Draft {
         let mut doc = Document::default();

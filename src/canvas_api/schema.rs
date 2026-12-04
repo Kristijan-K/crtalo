@@ -297,7 +297,7 @@ fn get_state() -> Tool {
         title: "Read the canvas",
         read_only: true,
         destructive: false,
-        description: r##"Read the frozen canvas: what you may change, what the person sees, selection, pointer, groups and elements. Summary by default; ask for full elements by ids or region. Example: {} or {"ids":["head"]} or {"region":[0,0,600,400]}"##,
+        description: r##"Read the frozen canvas: what you may change, what the person sees, selection, pointer, groups and elements. Summary by default; ids or region give full elements, with world lines when ids are given. Example: {} or {"ids":["head"]} or {"region":[0,0,600,400]}"##,
         schema: object(
             &[],
             json!({
