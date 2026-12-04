@@ -1,22 +1,28 @@
 //! The editor's state. Behaviour lives in the sibling modules.
 mod assist;
-pub mod clipboard;
-pub mod command;
+mod clipboard;
+mod command;
 mod document;
 mod edit;
 mod gesture;
 pub mod headless;
 mod keys;
 pub mod palette;
-pub mod selection;
+mod selection;
 pub mod style;
 #[cfg(test)]
 mod tests;
 pub mod text;
 
-pub use command::{Command, Defaults, Tool};
+pub use clipboard::PasteIntent;
+// Command and Align2 are the chrome agent's entry point into this module; re-exported for a
+// bin crate, where unused_imports cannot see a consumer outside this tree.
+#[allow(unused_imports)]
+pub use command::{Align2, Command, Defaults, Tool};
 pub use document::close;
 pub use keys::on_key;
+#[allow(unused_imports)]
+pub use selection::{HANDLES, Handle, HandleSet, Order, handles_for};
 
 use crate::ai::{self, Client, Event, Settings};
 use crate::assets::Assets;
@@ -68,13 +74,13 @@ pub struct AppState {
     pub store: Store,
     pub selected: Vec<String>,
     pub tool: Tool,
+    /// Style, brush and hand applied to a new element when nothing is selected.
+    pub defaults: Defaults,
     pub modal: Modal,
     pub prompt: TextEdit,
     pub edit: TextEdit,
     pub edit_id: Option<String>,
     draft_text: Option<Element>,
-    /// Style, brush and hand applied to a new element when nothing is selected.
-    pub defaults: Defaults,
     /// The one small dropdown open at a time (file menu, brush flyout, ...).
     pub popover: Option<Popover>,
     /// Where the last secondary press landed, while the context menu it opened is shown.
@@ -95,7 +101,7 @@ pub struct AppState {
     pub renaming: Option<(String, TextEdit)>,
     /// Whether the layers/object list panel is open.
     pub layers_panel: bool,
-    paste_intent: clipboard::PasteIntent,
+    paste_intent: PasteIntent,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     pub models: Vec<ai::Model>,
@@ -124,6 +130,10 @@ pub struct AppState {
     spinner_started: Option<Instant>,
     waker: ai::SharedWake,
     gesture: Option<Gesture>,
+    /// World-space neighbour-snap guide lines to draw while a selection is being dragged.
+    pub snap_guides: Vec<[f32; 4]>,
+    /// A fading laser trail: world point and when it was drawn. Never saved.
+    pub laser_trail: Vec<([f32; 2], Instant)>,
     pending_action: Option<DocumentAction>,
     persistence: Option<Persistence>,
     tx: Sender<Event>,
@@ -197,12 +207,12 @@ impl AppState {
             store: Store::new(document).expect("loaded documents have already been validated"),
             selected: Vec::new(),
             tool: Tool::Select,
+            defaults: Defaults::default(),
             modal: Modal::None,
             prompt: TextEdit::new(""),
             edit: TextEdit::new(""),
             edit_id: None,
             draft_text: None,
-            defaults: Defaults::default(),
             popover: None,
             context_menu: None,
             recent_colors: Vec::new(),
@@ -212,7 +222,7 @@ impl AppState {
             style_drag: None,
             renaming: None,
             layers_panel: false,
-            paste_intent: clipboard::PasteIntent::default(),
+            paste_intent: PasteIntent::default(),
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
             models: Vec::new(),
@@ -240,6 +250,8 @@ impl AppState {
             spinner_started: None,
             waker,
             gesture: None,
+            snap_guides: Vec::new(),
+            laser_trail: Vec::new(),
             pending_action: None,
             persistence,
             tx,

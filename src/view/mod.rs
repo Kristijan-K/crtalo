@@ -7,8 +7,7 @@ mod modal;
 mod style_panel;
 mod toolbar;
 
-use crate::app::command::Align2;
-use crate::app::{AppState, Command, Modal, Popover};
+use crate::app::{Align2, AppState, Command, Modal, Popover};
 use crate::render::{Theme, overlay};
 use rune::tok::{self, type_};
 use rune::{Color, Cx, El, col, el, row, text};

@@ -69,15 +69,6 @@ pub fn is_connector(e: &Element) -> bool {
     matches!(e.kind.as_str(), "line" | "arrow")
 }
 
-/// Whether the stored bottom-right corner is where the element shows it, so a handle can sit there.
-pub fn has_corner_handle(e: &Element) -> bool {
-    let bound = e
-        .bindings
-        .as_ref()
-        .is_some_and(|b| b.start_id.is_some() || b.end_id.is_some());
-    e.rotation == 0.0 && !bound
-}
-
 /// The element indices in painting order: document order, with a frame pulled behind its
 /// first child.
 pub fn draw_order(document: &Document) -> Vec<usize> {

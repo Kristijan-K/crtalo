@@ -15,7 +15,7 @@ const MAGIC: &str = "opendraw-clipboard";
 /// Which of Ctrl+V, Ctrl+Shift+V or Ctrl+Alt+V requested the clipboard read in flight, since
 /// the OS answers them all through the same hook.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum PasteIntent {
+pub enum PasteIntent {
     #[default]
     Normal,
     InPlace,
@@ -96,10 +96,6 @@ impl AppState {
             },
             tx,
         );
-    }
-
-    pub(super) fn paste_style(&mut self) {
-        self.apply_style_to_selection(None);
     }
 
     fn apply_style_to_selection(&mut self, style: Option<Style>) {

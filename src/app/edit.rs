@@ -104,4 +104,7 @@ impl AppState {
         self.commit(next);
         self.selected.clear();
     }
+
+    // set_fill lives in app/style.rs (falls back to Defaults with nothing selected, syncs the
+    // hex field, and tracks it in Recent colours).
 }

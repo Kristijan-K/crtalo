@@ -15,9 +15,6 @@ pub enum Order {
     Backward,
 }
 
-// This resize/rotate handle geometry awaits being drawn and hit-tested by view/canvas.rs and
-// app/gesture.rs (outside this agent's area); it is not dead, only not wired in yet.
-#[allow(dead_code)]
 /// One of the eight resize handles, or the rotation handle above them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Handle {
@@ -32,7 +29,6 @@ pub enum Handle {
     Rotate,
 }
 
-#[allow(dead_code)]
 pub const HANDLES: [Handle; 9] = [
     Handle::Nw,
     Handle::N,
@@ -45,7 +41,6 @@ pub const HANDLES: [Handle; 9] = [
     Handle::Rotate,
 ];
 
-#[allow(dead_code)]
 impl Handle {
     /// Whether dragging this handle changes width, and whether it changes height.
     pub fn axes(self) -> (bool, bool) {
@@ -56,23 +51,8 @@ impl Handle {
             _ => (true, true),
         }
     }
-    /// The opposite handle: where a resize anchors unless it is from the centre.
-    pub fn opposite(self) -> Self {
-        match self {
-            Handle::N => Handle::S,
-            Handle::S => Handle::N,
-            Handle::E => Handle::W,
-            Handle::W => Handle::E,
-            Handle::Ne => Handle::Sw,
-            Handle::Nw => Handle::Se,
-            Handle::Se => Handle::Nw,
-            Handle::Sw => Handle::Ne,
-            Handle::Rotate => Handle::Rotate,
-        }
-    }
 }
 
-#[allow(dead_code)]
 /// Where a selection's handles are: an axis-aligned box, rotated around its centre.
 #[derive(Clone, Copy, Debug)]
 pub struct HandleSet {
@@ -80,7 +60,6 @@ pub struct HandleSet {
     pub rotation: f32,
 }
 
-#[allow(dead_code)]
 impl HandleSet {
     pub fn centre(&self) -> [f32; 2] {
         let [l, t, r, b] = self.bounds;
@@ -108,14 +87,13 @@ impl HandleSet {
 /// rotated with it, when exactly one ordinary shape is selected; otherwise the axis-aligned
 /// box around every selected element, which never rotates. None for an empty, locked,
 /// connector-only or path-only selection (those get no box handles).
-#[allow(dead_code)]
 pub fn handles_for(document: &Document, selected: &[String]) -> Option<HandleSet> {
     let elements: Vec<&Element> = document
         .elements
         .iter()
         .filter(|e| selected.contains(&e.id) && !e.locked && !e.hidden)
         .collect();
-    if elements.is_empty() || elements.iter().any(|e| geometry::is_path(e)) {
+    if elements.is_empty() || elements.iter().any(|e| geometry::is_connector(e)) {
         return None;
     }
     if let [only] = elements[..] {
@@ -162,7 +140,6 @@ pub fn with_descendants(document: &Document, ids: &[String]) -> Vec<String> {
     }
 }
 
-#[allow(dead_code)] // Awaits gesture.rs selecting a whole group when any member is clicked.
 /// Every element sharing group.
 pub fn group_members(document: &Document, group: &str) -> Vec<String> {
     document
@@ -201,6 +178,45 @@ pub fn resize_element(e: &mut Element, new_w: f32, new_h: f32) {
             (e.pressure, e.time_ms) = (Vec::new(), Vec::new());
         } else {
             e.points = e.points.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
+        }
+    }
+}
+
+/// Places an element at a new box, rescaling its points (or path, flattened to points) from
+/// `original` rather than from its own (possibly already-modified) current state. Used by a
+/// resize drag, which recomputes every frame from the gesture's starting snapshot.
+pub fn place_scaled(e: &mut Element, original: &Element, x: f32, y: f32, w: f32, h: f32) {
+    e.x = x;
+    e.y = y;
+    e.w = w.max(1.0);
+    e.h = h.max(1.0);
+    if matches!(e.kind.as_str(), "freehand" | "line" | "arrow") {
+        let sx = if original.w.abs() > f32::EPSILON {
+            e.w / original.w
+        } else {
+            1.0
+        };
+        let sy = if original.h.abs() > f32::EPSILON {
+            e.h / original.h
+        } else {
+            1.0
+        };
+        if let Some(stroke) = original
+            .d
+            .as_deref()
+            .map(geometry::svg_path)
+            .filter(|strokes| strokes.len() == 1)
+            .and_then(|mut strokes| strokes.pop())
+        {
+            e.d = None;
+            e.points = stroke.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
+            (e.pressure, e.time_ms) = (Vec::new(), Vec::new());
+        } else {
+            e.points = original
+                .points
+                .iter()
+                .map(|p| [p[0] * sx, p[1] * sy])
+                .collect();
         }
     }
 }

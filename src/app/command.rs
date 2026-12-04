@@ -5,9 +5,6 @@ use super::{AppState, Modal};
 use crate::scene::{Align, Arrowhead, Brush, Dash, Element, FillStyle, Font, Hand, Route, Style};
 
 /// The active tool: what a canvas gesture does. Replaces the old three-way `Mode`.
-/// Most variants await the editor agent's gesture work (drag-to-size, pan, erase, laser,
-/// eyedropper); `Select`, `Pen` and `Arrow` are wired today.
-#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tool {
     Select,
@@ -30,7 +27,6 @@ pub enum Tool {
     Eyedropper,
 }
 
-#[allow(dead_code)] // Awaits the click/drag-to-insert gesture (Command::Insert).
 impl Tool {
     /// The element kind a drag or click with this tool inserts, for the tools that insert a
     /// plain box element. Pen-like and connector tools build their element from the gesture
@@ -53,11 +49,6 @@ impl Tool {
 
     pub fn is_connector(self) -> bool {
         matches!(self, Tool::Line | Tool::Arrow)
-    }
-
-    /// Whether this tool draws by dragging a box (click still inserts the default size).
-    pub fn is_box_shape(self) -> bool {
-        self.shape_kind().is_some()
     }
 }
 
@@ -138,7 +129,9 @@ impl Defaults {
     }
 }
 
-/// Which edge or pair of edges an alignment command moves selected elements to.
+/// Which edge or pair of edges an alignment command moves selected elements to. Most of these
+/// are constructed only by the chrome agent's align buttons.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align2 {
     Left,
@@ -152,9 +145,9 @@ pub enum Align2 {
 /// Every user action that changes the document, the selection or the tool. Keyboard shortcuts
 /// and the chrome agent's toolbar, style panel and layers list both call `AppState::run` with
 /// one of these instead of reaching into `AppState` directly.
-/// `Insert` awaits the drag-to-size gesture; `CycleSelection`/`Nudge` await a safe keyboard
-/// binding that will not fight Tab/arrow focus navigation elsewhere in the chrome.
 #[allow(dead_code)]
+// Most of these are constructed by the chrome agent's toolbar, style
+// panel and layers list, which this tree does not build.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     SelectTool(Tool),
@@ -336,7 +329,7 @@ impl AppState {
             Command::PasteInPlace => self.request_paste(tx, true),
             Command::Duplicate => self.duplicate_selected(),
             Command::CopyStyle => self.copy_style(tx),
-            Command::PasteStyle => self.paste_style(),
+            Command::PasteStyle => self.request_paste_style(tx),
             Command::Fit { selection } => self.fit(selection),
             Command::ZoomTo(z) => self.zoom_to(z),
             Command::ZoomBy(f) => self.zoom_by(f),

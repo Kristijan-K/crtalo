@@ -1,17 +1,17 @@
-//! Keyboard shortcuts.
-use super::{AppState, Command, Modal, Tool};
+//! Keyboard shortcuts: every one goes through AppState::run with a Command, or a direct call
+//! for things Command does not cover (the dialogs, AI prompt and modal-specific keys).
+use super::command::{Command, Tool};
+use super::{AppState, Modal};
 use rune::{Key, KeyEvent, Tx};
+
+const NUDGE: f32 = 1.0;
+const NUDGE_FAST: f32 = 10.0;
 
 pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.gesture.is_some() {
         if matches!(ev.key, Key::Escape) {
             s.cancel_gesture();
         }
-        return true;
-    }
-    if matches!(ev.key, Key::Escape) && (s.popover.is_some() || s.context_menu.is_some()) {
-        s.popover = None;
-        s.context_menu = None;
         return true;
     }
     if matches!(ev.key, Key::Escape) {
@@ -56,43 +56,12 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     match &ev.key {
+        Key::Command('z') if ev.mods.shift => {
+            s.run(Command::Redo, tx);
+            true
+        }
         Key::Command('z') => {
-            s.run(
-                if ev.mods.shift {
-                    Command::Redo
-                } else {
-                    Command::Undo
-                },
-                tx,
-            );
-            true
-        }
-        Key::Command('a') => {
-            s.run(Command::SelectAll, tx);
-            true
-        }
-        Key::Command('c') if ev.mods.alt => {
-            s.run(Command::CopyStyle, tx);
-            true
-        }
-        Key::Command('c') => {
-            s.run(Command::Copy, tx);
-            true
-        }
-        Key::Command('x') => {
-            s.run(Command::Cut, tx);
-            true
-        }
-        Key::Command('d') => {
-            s.run(Command::Duplicate, tx);
-            true
-        }
-        Key::Command('v') if ev.mods.alt => {
-            s.request_paste_style(tx);
-            true
-        }
-        Key::Command('v') if ev.mods.shift => {
-            s.run(Command::PasteInPlace, tx);
+            s.run(Command::Undo, tx);
             true
         }
         Key::Command('k') => {
@@ -124,11 +93,90 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Delete | Key::Backspace => {
-            s.delete_selected();
+            s.run(Command::Delete, tx);
             true
         }
-        Key::Text(c) if c.eq_ignore_ascii_case("c") && ev.mods.shift => {
+        Key::Text(c) if c.eq_ignore_ascii_case("c") && ev.mods.shift && !ev.mods.alt => {
             s.show_prompt(true);
+            true
+        }
+        // Copy, cut, paste and duplicate. Plain Ctrl+V never reaches here in the real
+        // windowed app (Rune reads the clipboard itself and calls the root paste hook), but
+        // headless scripts and tests have no such interception, so it is handled the same way.
+        Key::Command('c') if ev.mods.alt => {
+            s.run(Command::CopyStyle, tx);
+            true
+        }
+        Key::Command('c') => {
+            s.run(Command::Copy, tx);
+            true
+        }
+        Key::Command('x') => {
+            s.run(Command::Cut, tx);
+            true
+        }
+        Key::Command('v') if ev.mods.alt => {
+            s.run(Command::PasteStyle, tx);
+            true
+        }
+        Key::Command('v') if ev.mods.shift => {
+            s.run(Command::PasteInPlace, tx);
+            true
+        }
+        Key::Command('v') => {
+            s.run(Command::Paste, tx);
+            true
+        }
+        Key::Command('d') => {
+            s.run(Command::Duplicate, tx);
+            true
+        }
+        Key::Command('a') => {
+            s.run(Command::SelectAll, tx);
+            true
+        }
+        Key::Command('g') if ev.mods.shift => {
+            s.run(Command::Ungroup, tx);
+            true
+        }
+        Key::Command('g') => {
+            s.run(Command::Group, tx);
+            true
+        }
+        Key::Command(']') if ev.mods.shift => {
+            s.run(Command::BringToFront, tx);
+            true
+        }
+        Key::Command(']') => {
+            s.run(Command::BringForward, tx);
+            true
+        }
+        Key::Command('[') if ev.mods.shift => {
+            s.run(Command::SendToBack, tx);
+            true
+        }
+        Key::Command('[') => {
+            s.run(Command::SendBackward, tx);
+            true
+        }
+        Key::Tab => {
+            s.run(
+                Command::CycleSelection {
+                    backward: ev.mods.shift,
+                },
+                tx,
+            );
+            true
+        }
+        Key::Left | Key::Right | Key::Up | Key::Down if !s.selected.is_empty() => {
+            let step = if ev.mods.shift { NUDGE_FAST } else { NUDGE };
+            let (dx, dy) = match ev.key {
+                Key::Left => (-step, 0.0),
+                Key::Right => (step, 0.0),
+                Key::Up => (0.0, -step),
+                _ => (0.0, step),
+            };
+            s.run(Command::Nudge { dx, dy }, tx);
             true
         }
         // Shift turns the digit into a symbol that depends on the keyboard layout.
@@ -141,15 +189,38 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Text(c) if c == "r" => {
-            s.insert("rect");
+            s.run(Command::SelectTool(Tool::Rect), tx);
+            s.run(Command::Insert, tx);
             true
         }
         Key::Text(c) if c == "o" || c == "c" => {
-            s.insert("ellipse");
+            s.run(Command::SelectTool(Tool::Ellipse), tx);
+            s.run(Command::Insert, tx);
+            true
+        }
+        Key::Text(c) if c == "g" => {
+            s.run(Command::SelectTool(Tool::Diamond), tx);
+            s.run(Command::Insert, tx);
+            true
+        }
+        Key::Text(c) if c == "l" => {
+            s.run(Command::SelectTool(Tool::Line), tx);
             true
         }
         Key::Text(c) if c == "p" || c == "d" => {
             s.run(Command::SelectTool(Tool::Pen), tx);
+            true
+        }
+        Key::Text(c) if c == "m" => {
+            s.run(Command::SelectTool(Tool::Highlighter), tx);
+            true
+        }
+        Key::Text(c) if c == "e" => {
+            s.run(Command::SelectTool(Tool::Eraser), tx);
+            true
+        }
+        Key::Text(c) if c == "h" => {
+            s.run(Command::SelectTool(Tool::Hand), tx);
             true
         }
         Key::Text(c) if c == "a" => {
@@ -160,11 +231,41 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::SelectTool(Tool::Select), tx);
             true
         }
+        Key::Text(c) if c == "s" => {
+            s.run(Command::SelectTool(Tool::Sticky), tx);
+            s.run(Command::Insert, tx);
+            true
+        }
+        Key::Text(c) if c == "f" => {
+            s.run(Command::SelectTool(Tool::Frame), tx);
+            s.run(Command::Insert, tx);
+            true
+        }
+        // The backtick key, written by byte to avoid an unescaped backtick in this source file.
+        Key::Text(c) if c.as_bytes() == [0x60] => {
+            s.run(Command::SelectTool(Tool::Code), tx);
+            s.run(Command::Insert, tx);
+            true
+        }
+        Key::Text(c) if c == "i" => {
+            s.run(Command::SelectTool(Tool::Image), tx);
+            true
+        }
+        Key::Text(c) if c == "y" => {
+            s.run(Command::SelectTool(Tool::Eyedropper), tx);
+            true
+        }
+        Key::Text(c) if c == "q" => {
+            s.run(Command::SelectTool(Tool::Laser), tx);
+            true
+        }
         Key::Text(c) if c == "t" => {
+            s.run(Command::SelectTool(Tool::Text), tx);
             s.run(Command::OpenText, tx);
             true
         }
         Key::Text(c) if c == "u" => {
+            s.run(Command::SelectTool(Tool::Ui), tx);
             s.modal = Modal::Picker;
             true
         }
