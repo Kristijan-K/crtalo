@@ -398,11 +398,12 @@ impl AppState {
         context
     }
 
-    pub fn commit(&mut self, document: Document) {
+    /// Commit `document` as one step. Returns whether it is now the current document.
+    pub fn commit(&mut self, document: Document) -> bool {
         // A version being previewed is read-only until the preview is closed.
         if self.versions.preview.is_some() {
             self.status = "Close the version preview to edit".into();
-            return;
+            return false;
         }
         // A change to elements the run was drawing against ends the run once it is applied.
         let ends_run = self.active_session.is_some()
@@ -411,18 +412,23 @@ impl AppState {
         self.paste_choice = None;
         // A crop waiting for Enter refers to the picture as it was.
         self.image_tool.draft = None;
-        match self.store.commit(document) {
+        let committed = match self.store.commit(document) {
             Ok(true) => {
                 self.preview = None;
                 self.changes = changes::ChangeSet::default();
                 self.queue_save();
+                true
             }
-            Ok(false) => {}
-            Err(e) => self.error = Some(e),
-        }
+            Ok(false) => true,
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        };
         if ends_run {
             self.cancel_ai();
         }
+        committed
     }
 }
 

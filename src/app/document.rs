@@ -250,6 +250,7 @@ impl AppState {
     }
 
     pub fn save_drawing(&mut self) {
+        self.settle_text();
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
@@ -284,6 +285,7 @@ impl AppState {
     }
 
     pub fn save_as(&mut self, tx: &mut Tx) {
+        self.settle_text();
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
@@ -312,6 +314,7 @@ impl AppState {
 
     /// File > Export: asks for a file, then writes the whole drawing in that format.
     pub fn export_as(&mut self, tx: &mut Tx, format: ExportFormat) {
+        self.settle_text();
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }

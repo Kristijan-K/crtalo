@@ -716,6 +716,11 @@ impl Store {
         Ok(true)
     }
 
+    /// The document that undo would return to, without changing anything.
+    pub fn undo_target(&self) -> Option<&Document> {
+        self.undo.last()
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(mut previous) = self.undo.pop() else {
             return false;

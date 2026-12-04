@@ -193,6 +193,9 @@ pub fn save(
 }
 
 /// Renames a stamp. Returns its slug, which changes with the name.
+///
+/// The images move first, then the new document is written, then the old document is removed. A
+/// failure at any step undoes the steps before it, so the stamp stays usable under its old name.
 pub fn rename(dir: &Path, slug: &str, name: &str) -> Result<String, String> {
     let mut stamp = load(dir, slug)?;
     let name = clean_name(name);
@@ -204,13 +207,27 @@ pub fn rename(dir: &Path, slug: &str, name: &str) -> Result<String, String> {
         unique(dir, &base)
     };
     let bytes = serde_json::to_vec_pretty(&stamp.document).map_err(|e| e.to_string())?;
-    replace_private(&file_of(dir, &next), &bytes)?;
-    if next != slug {
-        let _ = std::fs::remove_file(file_of(dir, slug));
-        let old = assets_of(dir, slug);
-        if old.is_dir() {
-            std::fs::rename(&old, assets_of(dir, &next)).map_err(|e| e.to_string())?;
+    if next == slug {
+        return replace_private(&file_of(dir, slug), &bytes).map(|()| next);
+    }
+    let old_assets = assets_of(dir, slug);
+    let moved = old_assets.is_dir();
+    if moved {
+        std::fs::rename(&old_assets, assets_of(dir, &next)).map_err(|e| e.to_string())?;
+    }
+    let undo_images = || {
+        if moved {
+            let _ = std::fs::rename(assets_of(dir, &next), &old_assets);
         }
+    };
+    if let Err(e) = replace_private(&file_of(dir, &next), &bytes) {
+        undo_images();
+        return Err(e);
+    }
+    if let Err(e) = std::fs::remove_file(file_of(dir, slug)) {
+        let _ = std::fs::remove_file(file_of(dir, &next));
+        undo_images();
+        return Err(e.to_string());
     }
     Ok(next)
 }
@@ -365,6 +382,36 @@ mod tests {
         e.id = id.into();
         (e.x, e.y, e.w, e.h) = (x, y, 60.0, 40.0);
         e
+    }
+
+    #[test]
+    fn a_rename_that_cannot_move_the_images_leaves_the_stamp_as_it_was() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = folder("rename");
+        let source = Assets::at(folder("rename-source"));
+        let added = source.add_bytes(&png(4)).unwrap();
+        let mut e = boxed("a", 0.0, 0.0);
+        e.kind = "image".into();
+        e.image = Some(ImageData {
+            asset: added.name.clone(),
+            natural: added.natural,
+            ..ImageData::default()
+        });
+        let slug = save(&dir, "Fox", vec![e], &source).unwrap();
+        let before = std::fs::read(file_of(&dir, &slug)).unwrap();
+
+        // The folder refuses new names, so the first step fails before anything has moved.
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+        let result = rename(&dir, &slug, "Owl");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(result.is_err());
+        assert_eq!(std::fs::read(file_of(&dir, &slug)).unwrap(), before);
+        assert!(assets_of(&dir, &slug).is_dir());
+        assert!(!file_of(&dir, "owl").exists());
+        let stamp = load(&dir, &slug).expect("the stamp still loads under its old name");
+        assert_eq!(stamp.name, "Fox");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

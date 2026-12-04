@@ -24,6 +24,9 @@ pub struct Options<'a> {
     pub only: Option<&'a HashSet<String>>,
     /// Folders to look for image assets in, nearest first.
     pub assets: &'a [PathBuf],
+    /// The hand the person taught OpenDraw, drawn for elements with `Hand::Mine`, as on screen.
+    /// Without one, Mine is drawn as Sketch.
+    pub mine: Option<&'a ink::HandProfile>,
 }
 
 /// The families the app draws with (see `main.rs`).
@@ -120,8 +123,12 @@ fn stroke_path_dashed(
     );
 }
 
-fn hand_profile(hand: Hand) -> ink::HandProfile {
-    ink::profile(hand)
+/// The profile a hand is drawn with. Only `Hand::Mine` depends on the taught hand.
+fn hand_profile(hand: Hand, mine: Option<&ink::HandProfile>) -> ink::HandProfile {
+    match hand {
+        Hand::Mine => mine.copied().unwrap_or_else(|| ink::profile(Hand::Mine)),
+        other => ink::profile(other),
+    }
 }
 
 /// The painted-ink polygon of one stroke, in world coordinates.
@@ -158,9 +165,9 @@ fn ink_polygon(
         .collect()
 }
 
-fn freehand(out: &mut String, e: &Element, theme: &Theme) {
+fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::HandProfile>) {
     let hand_kind = e.hand.unwrap_or(Hand::Clean);
-    let hand = hand_profile(hand_kind);
+    let hand = hand_profile(hand_kind, mine);
     let brush = e.brush.unwrap_or(crate::scene::Brush::Ink);
     let natural = !e.time_ms.is_empty();
     if geometry::has_fill(e, 2) && e.closed && e.style.fill_style != FillStyle::None {
@@ -234,7 +241,7 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme) {
     }
 }
 
-fn outline_element(out: &mut String, e: &Element, theme: &Theme) {
+fn outline_element(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::HandProfile>) {
     let kind = match e.kind.as_str() {
         "ellipse" => Some(ink::outline::Shape::Ellipse),
         "diamond" => Some(ink::outline::Shape::Diamond),
@@ -255,7 +262,7 @@ fn outline_element(out: &mut String, e: &Element, theme: &Theme) {
         if color.a <= 0.0 {
             return;
         }
-        let hand = hand_profile(e.hand.unwrap_or(Hand::Sketch));
+        let hand = hand_profile(e.hand.unwrap_or(Hand::Sketch), mine);
         let sides = ink::outline::outline(kind, e.w, e.h, e.style.corner_radius);
         for (i, side) in sides.iter().enumerate() {
             let closed = kind == ink::outline::Shape::Ellipse;
@@ -525,10 +532,17 @@ fn label_text(out: &mut String, e: &Element, theme: &Theme) {
     out.push_str("</g>\n");
 }
 
-fn element_svg(out: &mut String, index: &Index, e: &Element, theme: &Theme, assets: &[PathBuf]) {
+fn element_svg(
+    out: &mut String,
+    index: &Index,
+    e: &Element,
+    theme: &Theme,
+    assets: &[PathBuf],
+    mine: Option<&ink::HandProfile>,
+) {
     match e.kind.as_str() {
         "freehand" => {
-            freehand(out, e, theme);
+            freehand(out, e, theme, mine);
             if e.closed {
                 label_text(out, e, theme);
             }
@@ -536,7 +550,7 @@ fn element_svg(out: &mut String, index: &Index, e: &Element, theme: &Theme, asse
         "line" | "arrow" => connector(out, index, e, theme),
         "ellipse" | "diamond" | "rect" | "ui_button" | "ui_input" | "ui_card" | "ui_modal"
         | "ui_navbar" => {
-            outline_element(out, e, theme);
+            outline_element(out, e, theme, mine);
             label_text(out, e, theme);
         }
         "text" => label_text(out, e, theme),
@@ -546,14 +560,14 @@ fn element_svg(out: &mut String, index: &Index, e: &Element, theme: &Theme, asse
         "frame" => {
             let mut r = e.clone();
             r.kind = "rect".into();
-            outline_element(out, &r, theme);
+            outline_element(out, &r, theme, mine);
             cards::frame_title(out, e, theme);
         }
         _ => {
             // Stickies: a labelled card.
             let mut r = e.clone();
             r.kind = "rect".into();
-            outline_element(out, &r, theme);
+            outline_element(out, &r, theme, mine);
             label_text(out, e, theme);
         }
     }
@@ -591,7 +605,7 @@ pub fn svg(document: &Document, options: &Options) -> String {
             continue;
         }
         let _ = writeln!(out, "<g opacity='{:.3}'>", e.style.opacity);
-        element_svg(&mut out, &index, e, &theme, options.assets);
+        element_svg(&mut out, &index, e, &theme, options.assets, options.mine);
         out.push_str("</g>\n");
     }
     out.push_str("</svg>\n");
@@ -602,6 +616,54 @@ pub fn svg(document: &Document, options: &Options) -> String {
 mod tests {
     use super::*;
     use crate::scene::{Dash, Element};
+
+    #[test]
+    fn a_taught_hand_is_exported_for_mine_and_sketch_is_the_fallback() {
+        let mut stroke = Element::new("freehand", 0.0, 0.0);
+        stroke.points = (0..40)
+            .map(|i| [i as f32 * 6.0, (i as f32 * 0.4).sin() * 10.0])
+            .collect();
+        stroke.style.stroke_width = 3.0;
+        stroke.style.stroke = "#222222".into();
+        let mut document = Document::default();
+        document.elements.push(stroke.clone());
+        let mut export = |hand: Hand, mine: Option<&ink::HandProfile>| {
+            let mut e = stroke.clone();
+            e.hand = Some(hand);
+            document.elements[0] = e;
+            let viewport = Viewport::default();
+            svg(
+                &document,
+                &Options {
+                    viewport: &viewport,
+                    size: [400.0, 300.0],
+                    dark: false,
+                    paper: Some("#ffffff"),
+                    only: None,
+                    assets: &[],
+                    mine,
+                },
+            )
+        };
+        let sketch = export(Hand::Sketch, None);
+        let fallback = export(Hand::Mine, None);
+        assert_eq!(
+            fallback, sketch,
+            "without a taught hand, Mine is drawn as Sketch"
+        );
+        let taught = ink::HandProfile {
+            wobble: 6.0,
+            tremor: 2.0,
+            ..ink::profile(Hand::Sketch)
+        };
+        let mine = export(Hand::Mine, Some(&taught));
+        assert_ne!(mine, sketch, "the taught hand changes the export");
+        assert_eq!(
+            export(Hand::Mine, Some(&taught)),
+            mine,
+            "the same taught hand exports the same way"
+        );
+    }
 
     #[test]
     fn colours_are_written_as_srgb_hex() {
@@ -636,6 +698,7 @@ mod tests {
                 paper: Some("#fbf8f1"),
                 only: None,
                 assets: &[],
+                mine: None,
             },
         );
         assert!(text.contains("fill='#fbf8f1'"));
