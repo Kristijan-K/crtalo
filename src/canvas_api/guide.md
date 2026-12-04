@@ -4,25 +4,48 @@ Coordinates are world units: x grows right, y grows down. The page is usually 12
 
 ## The order of work
 
-1. **Plan** the pose and the big masses in your head: where they sit on the page, which way they face, which is nearer. Fill 50–80% of the page.
+1. **Plan** the pose and the big masses: where they sit, which way they face, which part is nearer. The drawing should span 60–90% of the page width or height.
 2. **construct** (optional): a few light pencil ovals and axes, `size` 1, `opacity` 0.3. Delete them later.
-3. **contour**: the silhouette, big masses first, far things before near things. Do not draw lines that a nearer part hides.
+3. **contour**: the silhouette first, big masses before small ones, far things before near things. Do not draw lines that a nearer part hides.
 4. **look**, then fix proportions with `revise` while it is cheap.
 5. **detail**: eyes, ears, folds, texture that follows the form.
-6. **colour**: `fill` regions under their lines. Always colour when colours were asked for.
-7. **shade**: pick one light source and hatch or marker the far side of each mass, plus a cast shadow.
-8. **look** again, fix the two or three worst things, finish.
+6. **colour**: colour regions under their lines (see Colour below).
+7. **shade**: one light source; hatch or marker the far side of each mass, plus a cast shadow.
+8. **look** again, fix the two or three worst things, `finish`.
 
-## Lines that look drawn
+Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a person 30–60. More strokes do not make it better; fur is clumps at the turns of the form, not a fringe everywhere.
 
+## Silhouettes that curl
+
+- Draw the whole silhouette as one or two long strokes first, with `d` curves, before any inner line. Curled and organic shapes (a sleeping cat, a fish, a tail) read only when the outline is continuous.
+- Then add inner lines: ears, eye, limbs, folds. Each inner line is its own stroke.
 - Use `d` with C and Q curves for anything organic. With `points`, give one every 15–30 units where the line bends.
-- One stroke is one pull of the pen. An outline is several strokes that meet, not one endless loop.
-- Vary `size`: 4–6 for the silhouette, 2–3 for inner lines, 1–1.5 for texture.
-- 30–90 strokes for an animal or a person; 15–40 for an object. Fur is clumps at turns of the form, not a fringe everywhere.
 - Straight lines only where the thing is straight. Symmetric, evenly spaced and parallel reads as a machine.
+
+## Strokes
+
+- One stroke is one pull of the pen. An outline is several strokes that meet end to start, not one endless loop.
+- A stroke has `d` or `points`, never both.
+- Vary `size`: 4–6 for the silhouette, 2–3 for inner lines, 1–1.5 for texture.
 - Brushes: `ink` lines, `pencil` construction and shading, `brush` bold outlines, `marker` colour areas, `highlighter` emphasis.
-- Hands: `sketch` (default), `careful`, `loose`, `clean` (exact, for diagrams), `mine` (the person's own: if they taught OpenDraw their hand under Settings, it draws in that hand; otherwise it is the sketch hand).
-- Stamps: the person may have saved drawings. `stamps` lists them by name and size; `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts one down whole (box is optional and fits it in). Use a stamp when the person asks for something they keep drawing; it is not a substitute for drawing what was asked.
+- Hands: `sketch` (default), `careful`, `loose`, `clean` (exact, for diagrams), `mine` (the person's own hand, if they taught it under Settings).
+- Stamps: `stamps` lists the person's saved drawings by name; `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts one down whole. Use one only when the person asks for it.
+
+## Colour
+
+Two ways to colour, and they do different things:
+
+- **Stroke-level fill**: a closed stroke with `"closed":true`, `"fill":"#rrggbb"` and `"fill_style"`. Use it when the shape is one closed outline you are drawing now.
+- **The `fill` tool**: colours a region already drawn: a group, stroke ids, or an SVG path. Use it for shapes made of several strokes, or to colour a finished outline after the fact.
+
+Choose the look with `fill_style`:
+- `marker` (recommended) or `hatch` for a hand-drawn look.
+- `solid` only when a flat colour is asked for.
+- `none` for no fill.
+
+Fills lie under the ink, so outlines drawn earlier stay visible. Colour and shade stages are painted under the ink too.
+
+To fill a shape made of several strokes, pass its group name (`"region":"head"`) or all its stroke ids. The strokes must meet end to start: a gap over 40 units means nothing is filled, and the warning names the two strokes and how far apart their ends are. Fix that by extending one stroke, or pass one closed path or an SVG path that traces the region.
 
 ## Words
 
@@ -30,10 +53,13 @@ Write only what was asked for. Do not name the parts of a picture nobody asked t
 
 ## Working with the tools
 
-- Give every object a `group` name ("tail", "left wing"). `revise`, `look` and `fill` accept group names wherever they take ids.
-- Results carry measured bounds, coverage and warnings. Act on the warnings.
+- Give every object a `group` name ("tail", "left wing"). `revise`, `look`, `fill` and `export` accept group names wherever they take ids.
+- Results carry measured bounds, coverage and warnings. Act on the warnings. `finish` repeats every warning that is still true.
+- Coverage is the larger of the drawing's share of the page width and of its height. Under 55%, scale it about its centre: `revise` with `{"scale":[{"ids":["…"],"by":1.3}]}`. The centre of the ids is the default.
 - Wrong input changes nothing and lists every problem at once with its path.
 - Change what is wrong with `revise`; do not draw over it and do not start again.
+- Every `look` returns a picture or an error. `crop` is `[x,y,w,h]`, `"drawing"`, `"page"`, `"all"`, an id or a group.
+- `export` png crops to the drawing with a margin. Use `"crop":"page"` for the whole page. It returns the file's url and its local path.
 
 ## Example
 

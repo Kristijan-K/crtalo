@@ -78,7 +78,7 @@ fn draw() -> Tool {
         title: "Draw strokes",
         read_only: false,
         destructive: false,
-        description: r##"Draw pen strokes in order, in world coordinates. Each stroke has an SVG path d (best for curves) or points; fields on the call are defaults for all strokes. Returns measured bounds, coverage and warnings. Example: {"stage":"contour","group":"head","color":"#3a241a","strokes":[{"d":"M610 300 C600 240 640 190 700 185","size":5},{"points":[[700,185],[722,188],[741,199]]}]}"##,
+        description: r##"Draw pen strokes in order, in world coordinates. Each stroke has an SVG path d (curves) or points, not both; call fields default for all strokes. Closed strokes can be filled. Example: {"stage":"contour","group":"head","color":"#3a241a","strokes":[{"d":"M610 300 C600 240 640 190 700 185","size":5},{"points":[[700,185],[722,188],[741,199]]}]}"##,
         schema: object(
             &["strokes"],
             with(
@@ -116,7 +116,7 @@ fn fill() -> Tool {
         title: "Colour a region",
         read_only: false,
         destructive: false,
-        description: r##"Colour or shade regions. The colour lies under its outline and hides what is behind it. Example: {"region":["head"],"color":"#e8833a"} or {"stage":"shade","fills":[{"region":"M610 300 Q650 380 700 390 L640 400 Z","color":"#a8521d","style":"hatch","angle":60}]}"##,
+        description: r##"Colour a region already drawn: a group, stroke ids (open strokes must meet within 40 units), or an SVG path. Example: {"region":["head"],"color":"#e8833a"} or {"stage":"shade","fills":[{"region":"M610 300 Q650 380 700 390 L640 400 Z","color":"#a8521d","style":"hatch","angle":60}]}"##,
         schema: object(&[], whole),
     }
 }
@@ -362,7 +362,7 @@ fn headless() -> Vec<Tool> {
             title: "Export a drawing",
             read_only: false,
             destructive: false,
-            description: r##"Write a file. png is immediate; mp4 and gif replay the drawing and finish in the background, so call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
+            description: r##"Write a file. png crops to the drawing unless crop is "page"; it returns its url and path. mp4 and gif replay the drawing and finish in the background, so call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
             schema: object(
                 &["id", "format"],
                 json!({
@@ -667,6 +667,26 @@ mod tests {
     }
 
     #[test]
+    fn the_guide_is_short_and_says_how_to_colour_and_export() {
+        let guide = super::guide();
+        assert!(
+            guide.lines().count() < 120,
+            "{} lines",
+            guide.lines().count()
+        );
+        for word in [
+            "fill_style",
+            "marker",
+            "closed",
+            "40 units",
+            "\"page\"",
+            "15–60",
+        ] {
+            assert!(guide.contains(word), "guide does not mention {word}");
+        }
+    }
+
+    #[test]
     fn each_server_lists_its_tools_compactly() {
         for name in [
             "canvas_open",
@@ -797,6 +817,6 @@ mod tests {
         );
         assert!(prompt("draw_like_a_person", &json!({})).is_err());
         assert!(prompt("nope", &json!({})).is_err());
-        assert!(guide().contains("30–90 strokes") && guide().len() < 6_000);
+        assert!(guide().contains("15–60 strokes") && guide().len() < 6_000);
     }
 }
