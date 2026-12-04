@@ -242,12 +242,18 @@ pub fn general(draft: &Draft) -> Vec<Value> {
 /// Marker fills too intricate for the clipping budget. Each is painted as one solid wash instead
 /// of its passes, which the person may not expect, so the warning names the element.
 pub fn marker_budget(draft: &Draft, ids: &[String]) -> Vec<Value> {
-    let index = crate::geometry::Index::new(&draft.document);
-    draft
+    let marked: Vec<&Element> = draft
         .document
         .elements
         .iter()
-        .filter(|e| ids.contains(&e.id))
+        .filter(|e| ids.contains(&e.id) && e.style.fill_style == FillStyle::Marker)
+        .collect();
+    if marked.is_empty() {
+        return Vec::new();
+    }
+    let index = crate::geometry::Index::new(&draft.document);
+    marked
+        .into_iter()
         .filter(|e| {
             let strokes = crate::geometry::paths(&index, e);
             let mine = (e.hand == Some(crate::scene::Hand::Mine))

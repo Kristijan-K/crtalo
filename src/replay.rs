@@ -1106,6 +1106,55 @@ mod tests {
     }
 
     #[test]
+    fn a_solid_fill_too_intricate_to_reveal_fades_in_whole_and_ends_as_its_region() {
+        // Teeth spanning the full height: the clipping budget cannot hold the reveal of this fill.
+        let mut doc = Document::default();
+        let mut e = Element::new("freehand", 0.0, 0.0);
+        e.id = "comb".into();
+        let mut points: Vec<Point> = (0..=1_600)
+            .map(|i| [i as f32 * 0.5, (i % 2) as f32 * 100.0])
+            .collect();
+        points.push([800.0, 200.0]);
+        points.push([0.0, 200.0]);
+        e.points = points;
+        e.closed = true;
+        e.hand = Some(Hand::Sketch);
+        e.style.stroke = "transparent".into();
+        e.style.fill = "#e9772c".into();
+        e.style.fill_style = FillStyle::Solid;
+        doc.elements.push(e);
+        let plan = ReplayPlan::new(&doc, Some(4.0), None);
+        assert!(plan.solid[0].as_ref().is_some_and(|s| s.whole));
+        let (start, end) = plan.by_source[0]
+            .iter()
+            .map(|&i| plan.line.stroke(i).unwrap())
+            .fold((f32::MAX, 0.0_f32), |(lo, hi), (a, b)| {
+                (lo.min(a), hi.max(b))
+            });
+        let opacity_at = |t: f32| -> Vec<f32> {
+            plan.moment(&doc, t, false)
+                .elements
+                .iter()
+                .filter(|e| e.id.starts_with("opendraw-replay-0-whole-"))
+                .map(|e| e.style.opacity)
+                .collect()
+        };
+        let early = opacity_at(start + (end - start) * 0.25);
+        let late = opacity_at(start + (end - start) * 0.75);
+        assert!(!early.is_empty() && !late.is_empty());
+        assert!(early[0] < late[0] && late[0] < 1.0, "{early:?} {late:?}");
+        // Once written it is the region itself.
+        let finished = plan.moment(&doc, end + 1e-3, false);
+        assert!(finished.elements.iter().any(|e| e.id == "comb"));
+        assert!(
+            !finished
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("opendraw-replay-0-"))
+        );
+    }
+
+    #[test]
     fn a_text_label_is_written_inside_its_box_and_never_outlined() {
         // The still draws a text element as its label alone, so a replay writes the label within
         // its box and never outlines the box.
@@ -1624,7 +1673,12 @@ mod tests {
             });
         let origin = [60.0, 40.0];
         let (w, h) = (200, 150);
-        let finished = raster(&painted(&plan.moment(&doc, end, false)), origin, w, h);
+        let finished = raster(
+            &painted(&plan.moment(&doc, end + 1e-3, false)),
+            origin,
+            w,
+            h,
+        );
         let before = raster(
             &painted(&plan.moment(&doc, end - 1.0 / 60.0, false)),
             origin,
