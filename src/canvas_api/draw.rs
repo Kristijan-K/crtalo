@@ -1046,8 +1046,17 @@ pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let shown: String = lettering.missing.iter().take(20).collect();
         warnings.push(json!({"code":"missing_glyphs","say":format!("The hand has no letterforms for: {shown}. They are drawn as a small box.")}));
     }
-    if draft.mode == Mode::Draw && draft.profile != Profile::Live && !wants_words(&draft.brief) {
-        warnings.push(json!({"code":"unasked_label","say":"The request did not ask for words. Remove this unless the drawing needs it."}));
+    // The words are asked for when they appear in the brief, whatever else it says.
+    let asked = draft
+        .brief
+        .to_lowercase()
+        .contains(&text.trim().to_lowercase());
+    if draft.mode == Mode::Draw
+        && draft.profile != Profile::Live
+        && !wants_words(&draft.brief)
+        && !asked
+    {
+        warnings.push(json!({"code":"unasked_label","say":"The request did not ask for words. Remove this unless the drawing needs it. If the request did ask for these words, give the request as brief when opening the canvas."}));
     }
     Ok(receipt(draft, &ids, warnings))
 }
@@ -1470,6 +1479,33 @@ mod tests {
             json!({"text":"Fox","at":[300,50],"size":30}),
         );
         assert_eq!(d.document.elements[0].x, 300.0);
+    }
+
+    #[test]
+    fn words_the_brief_asks_for_are_not_flagged() {
+        let mut d = draft();
+        d.brief = "a sign that says Fox den".into();
+        let value = run(
+            &mut d,
+            "letter",
+            json!({"text":"Fox den","at":[100,50],"size":30}),
+        );
+        assert!(
+            !value["warnings"].to_string().contains("unasked_label"),
+            "{value}"
+        );
+        let mut d = draft();
+        d.brief = "a fox".into();
+        let value = run(
+            &mut d,
+            "letter",
+            json!({"text":"Fox den","at":[100,50],"size":30}),
+        );
+        assert!(
+            value["warnings"].to_string().contains("unasked_label"),
+            "{value}"
+        );
+        assert!(value["warnings"].to_string().contains("brief"), "{value}");
     }
 
     #[test]
