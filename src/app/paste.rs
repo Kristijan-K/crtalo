@@ -57,7 +57,12 @@ impl PasteChoice {
     pub fn alternatives(&self) -> Vec<(&'static str, Format)> {
         let mut rows = Vec::new();
         if let Some(shapes) = self.shapes {
-            rows.push(("Shapes", shapes));
+            let label = if shapes == Format::Timeline {
+                "Timeline"
+            } else {
+                "Shapes"
+            };
+            rows.push((label, shapes));
         }
         if self.offers_picture() {
             rows.push(("Picture", Format::Picture));
@@ -74,6 +79,7 @@ impl PasteChoice {
     pub fn row_of(format: Format) -> &'static str {
         match format {
             Format::Picture => "Picture",
+            Format::Timeline => "Timeline",
             Format::Markdown => "Markdown",
             Format::Code => "Code",
             Format::Text | Format::Prose | Format::Url => "Text",

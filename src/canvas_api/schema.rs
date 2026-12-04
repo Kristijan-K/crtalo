@@ -273,9 +273,9 @@ fn stamps() -> Tool {
 
 fn place(profile: Profile) -> Tool {
     let description = if profile == Profile::Headless {
-        r##"Put an image (absolute path or base64), code card, markdown card (a card that scrolls in the window; exports and replay show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table. They are editable. at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (absolute path or base64), code card, markdown card (a card that scrolls in the window; exports and replay show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; timeline (lanes, tracks and events over time; replays as a clock). They are editable. at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     } else {
-        r##"Put an image (base64), code card, markdown card (a card that scrolls in the window; exports and replay show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table. They are editable. at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (base64), code card, markdown card (a card that scrolls in the window; exports and replay show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; timeline (lanes, tracks and events over time; replays as a clock). They are editable. at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     };
     Tool {
         name: "place",
@@ -295,6 +295,7 @@ fn place(profile: Profile) -> Tool {
                 "svg": {"type":"string"},
                 "sql": {"type":"string"},
                 "table": text("CSV or Markdown table"),
+                "timeline": {"type":"string"},
                 "at": point(),
                 "box": {"description":"Width, or [width,height]","anyOf":[{"type":"number"},{"type":"array","items":{"type":"number"}}]},
                 "lang": {"type":"string"},
@@ -787,7 +788,7 @@ mod tests {
         }
         // The typed architecture editor adds a tool and a nested field schema.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 19_400, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 19_800, "{}", size(Profile::Editor));
         assert!(
             size(Profile::Headless) <= 25_700,
             "{}",

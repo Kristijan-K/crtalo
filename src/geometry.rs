@@ -1186,6 +1186,8 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
         "freehand" => width / 2.0 + 1.0,
         // How far their shadows reach (see `CARD_SHADOW` and the sticky's).
         "sticky" | "code" | "markdown" | "table" | "ui_card" | "ui_modal" => 14.0,
+        // A timeline paints exactly its box: its lines and labels are kept inside it.
+        "timeline" => 0.0,
         "diamond" => width,
         "text" => e.style.font_size.unwrap_or(14.0),
         _ => 1.0,

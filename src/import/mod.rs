@@ -19,6 +19,7 @@ mod sql;
 mod svg;
 mod table;
 mod text;
+mod timeline;
 mod to_mermaid;
 
 use crate::scene::{Author, Document, Element, Hand, SourceData};
@@ -50,6 +51,8 @@ pub enum Format {
     Compose,
     OpenApi,
     Table,
+    /// A timeline's source text, as one timeline element that stays editable.
+    Timeline,
     /// A Markdown note: one card that shows the text as formatted Markdown.
     Markdown,
     Code,
@@ -166,6 +169,7 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
         Format::Mermaid => mermaid::import(source, options.hand)?,
         Format::Sql => sql::import(source, options.hand)?,
         Format::Table => table::import(source, options.hand)?,
+        Format::Timeline => timeline::import(source, options.hand)?,
         // Markdown keeps its text whole: a fence around all of it is part of the document.
         Format::Markdown => markdown::canvas(text, options.hand, false),
         Format::Code => code::import(text, options.hand, options.dark),
@@ -277,6 +281,7 @@ fn format_name(format: Format) -> &'static str {
         Format::Compose => "compose",
         Format::OpenApi => "openapi",
         Format::Table => "table",
+        Format::Timeline => "timeline",
         Format::Markdown => "markdown",
         Format::Code => "code",
         Format::Url => "url",
