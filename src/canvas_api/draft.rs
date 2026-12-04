@@ -441,15 +441,21 @@ impl Draft {
         counts
     }
 
-    /// Share of the canvas that the drawing's bounds cover.
+    /// How much of the canvas the drawing uses: the larger of its share of the canvas width and of
+    /// its height, so a long low drawing that spans the page still counts as large. 0 to 1.
     pub fn coverage(&self) -> Option<f32> {
-        let bounds = geometry::union_all(
+        let b = geometry::union_all(
             self.added()
                 .filter(|e| !e.hidden)
                 .map(|e| geometry::element_bounds(&self.document, e)),
         )?;
-        let canvas = geometry::area(self.canvas);
-        (canvas > 0.0).then(|| geometry::overlap_area(bounds, self.canvas) / canvas)
+        let c = self.canvas;
+        if c[2] <= 0.0 || c[3] <= 0.0 {
+            return None;
+        }
+        let across = (b[0] + b[2]).min(c[0] + c[2]) - b[0].max(c[0]);
+        let down = (b[1] + b[3]).min(c[1] + c[3]) - b[1].max(c[1]);
+        Some((across.max(0.0) / c[2]).max(down.max(0.0) / c[3]).min(1.0))
     }
 }
 

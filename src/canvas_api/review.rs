@@ -199,6 +199,9 @@ fn hidden_lines(draft: &Draft) -> Option<Value> {
     })
 }
 
+/// Below this share of the canvas (width or height) a drawing reads as small.
+const SMALL: f32 = 0.55;
+
 /// Warnings about the drawing as a whole.
 pub fn general(draft: &Draft) -> Vec<Value> {
     let mut out = Vec::new();
@@ -215,9 +218,14 @@ pub fn general(draft: &Draft) -> Vec<Value> {
         && total >= 6
         && (draft.profile == Profile::Headless || draft.base.elements.is_empty())
         && let Some(coverage) = draft.coverage()
-        && coverage < 0.35
+        && coverage < SMALL
     {
-        out.push(json!({"code":"small","say":format!("The drawing covers {}% of the canvas. Aim for 50–80%: scale it up with revise.", (coverage * 100.0).round())}));
+        // Scaling about the centre keeps the drawing where it is; revise does that by default.
+        let factor = ((0.75 / coverage.max(0.01)) * 10.0)
+            .round()
+            .clamp(11.0, 30.0)
+            / 10.0;
+        out.push(json!({"code":"small","coverage":(coverage * 100.0).round(),"say":format!("The drawing spans {}% of the canvas at its widest (width or height). Aim for 60–90%: scale it about its centre with revise, e.g. {{\"scale\":[{{\"ids\":[\"the strokes to grow\"],\"by\":{factor}}}]}}. Scaling about the centre is the default.", (coverage * 100.0).round())}));
     }
     out
 }
@@ -314,6 +322,36 @@ mod tests {
             !final_check(&d).iter().any(|w| w["code"] == "no_look"),
             "a model without vision cannot look"
         );
+    }
+
+    #[test]
+    fn a_long_low_animal_is_not_small_and_a_tiny_one_is_scaled_about_its_centre() {
+        // Spans 90% of the width but only 20% of the height: large enough.
+        let mut d = draft("");
+        let long: Vec<Value> = (0..8)
+            .map(|i| json!({"points":[[100+i*120,380],[160+i*120,300],[220+i*120,380]]}))
+            .collect();
+        let value = run(&mut d, "draw", json!({"strokes":long}));
+        assert!(!codes(&value).contains(&"small".to_owned()), "{value}");
+        assert!(d.coverage().unwrap() >= 0.75, "{:?}", d.coverage());
+
+        // A small drawing in the middle of the canvas is called out with a scale to try.
+        let mut d = draft("");
+        let tiny: Vec<Value> = (0..8)
+            .map(|i| json!({"points":[[500+i*5,400],[520+i*5,420]]}))
+            .collect();
+        let value = run(&mut d, "draw", json!({"strokes":tiny}));
+        let small = value["warnings"]
+            .as_array()
+            .and_then(|w| w.iter().find(|w| w["code"] == "small"))
+            .cloned()
+            .unwrap_or_else(|| panic!("no small warning: {value}"));
+        let say = small["say"].as_str().unwrap();
+        assert!(
+            say.contains("% of the canvas") && say.contains("revise") && say.contains("scale"),
+            "{say}"
+        );
+        assert!(say.contains("\"by\":"), "{say}");
     }
 
     #[test]
