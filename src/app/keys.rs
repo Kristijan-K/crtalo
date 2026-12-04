@@ -22,6 +22,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Text => s.finish_text(true),
             Modal::Replay => s.close_replay(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
+            Modal::None if s.versions.preview.is_some() => s.end_preview(),
             Modal::None if s.presenting() => s.stop_presenting(),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.active_session.is_some() => s.cancel_ai(),
@@ -87,6 +88,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('k') => {
             s.show_prompt(false);
+            true
+        }
+        Key::Command('s') if ev.mods.alt => {
+            s.save_version_now();
             true
         }
         Key::Command('s') if ev.mods.shift => {

@@ -9,6 +9,7 @@ pub mod headless;
 mod keys;
 pub mod palette;
 pub mod paste;
+pub mod history;
 mod present;
 mod replay_bar;
 mod selection;
@@ -131,6 +132,8 @@ pub struct AppState {
     pub replay_bar: Option<ReplayBar>,
     /// The presentation running, if any: its slide and camera. See present.rs.
     pub slideshow: Option<present::Presenting>,
+    /// Named versions of this drawing: the History panel and a preview. See history.rs.
+    pub versions: history::VersionState,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -264,6 +267,7 @@ impl AppState {
             live_draft: None,
             replay_bar: None,
             slideshow: None,
+            versions: Default::default(),
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status: status.into(),
@@ -330,6 +334,9 @@ impl AppState {
         if let Some(bar) = &self.replay_bar {
             return &bar.frame;
         }
+        if let Some((_, document)) = &self.versions.preview {
+            return document;
+        }
         self.preview.as_ref().unwrap_or(&self.store.document)
     }
 
@@ -348,6 +355,11 @@ impl AppState {
     }
 
     pub fn commit(&mut self, document: Document) {
+        // A version being previewed is read-only until the preview is closed.
+        if self.versions.preview.is_some() {
+            self.status = "Close the version preview to edit".into();
+            return;
+        }
         // A change to elements the run was drawing against ends the run once it is applied.
         let ends_run = self.active_session.is_some()
             && assist::touches_existing(&self.store.document, &document);

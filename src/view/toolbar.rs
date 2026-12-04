@@ -815,6 +815,12 @@ pub(super) fn file_menu(p: &Palette) -> El {
             }),
         )
         .child(
+            item("menu-history", "History…").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.open_history();
+            }),
+        )
+        .child(
             item("menu-present", "Present").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.start_presenting();

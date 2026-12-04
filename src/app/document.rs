@@ -102,6 +102,8 @@ impl AppState {
         self.tool = Tool::Select;
         self.cursor = None;
         self.preview = None;
+        self.versions.preview = None;
+        self.versions.renaming = None;
         self.saving = false;
         self.error = None;
         self.status = if self.file.is_some() {

@@ -2,6 +2,7 @@
 mod ai_panel;
 mod canvas;
 mod chrome;
+mod history;
 mod inline_text;
 mod layers;
 mod modal;
@@ -146,6 +147,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = chrome::chrome(root, s, w, h, &p);
     root = style_panel::panel_view(root, s, h, &p);
     root = layers::panel_view(root, s, h, &p);
+    root = history::panel_view(root, s, w, &p);
     root = ai_panel::panel_view(root, s, w, h, &p);
     root = chrome::status(root, s, &p);
     if s.popover.is_some() {
