@@ -1030,6 +1030,7 @@ mod tests {
                 paper: None,
                 only: None,
                 assets: &[],
+                mine: None,
             },
         );
         assert!(svg.contains("Pays here"), "the note is in the export");
@@ -1071,6 +1072,7 @@ mod tests {
                 paper: None,
                 only: None,
                 assets: std::slice::from_ref(&dir),
+                mine: None,
             },
         );
         let _ = std::fs::remove_dir_all(&dir);
