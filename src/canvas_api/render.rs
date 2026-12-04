@@ -189,16 +189,34 @@ fn arguments(shot: &Shot, scene: &Path) -> Vec<OsString> {
     args
 }
 
+/// A short error for a renderer that failed or did not run. Its output can name local paths, so
+/// the details go to the service's stderr and the caller gets only a generic message and a code.
+pub fn render_error(what: &str, status: Option<i32>, stderr: &[u8]) -> String {
+    let error = String::from_utf8_lossy(stderr);
+    let tail: String = error
+        .chars()
+        .skip(error.chars().count().saturating_sub(500))
+        .collect();
+    eprintln!(
+        "opendraw: {what} failed (status {status:?}): {}",
+        tail.trim()
+    );
+    let code = status.map_or_else(|| "signal".to_owned(), |code| code.to_string());
+    format!("{what} failed (code {code}). The details are in the service log.")
+}
+
 fn run(mut command: Command, out: &Path, timeout: Duration) -> Result<(), String> {
     command.env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
-    let result = crate::ai::output_with_timeout(&mut command, timeout)?;
+    let result = crate::ai::output_with_timeout(&mut command, timeout).map_err(|e| {
+        eprintln!("opendraw: rendering did not run: {e}");
+        "Rendering did not run (code start). The details are in the service log.".to_owned()
+    })?;
     if !result.status.success() || !out.is_file() {
-        let error = String::from_utf8_lossy(&result.stderr);
-        let tail: String = error
-            .chars()
-            .skip(error.chars().count().saturating_sub(500))
-            .collect();
-        return Err(format!("Rendering failed: {}", tail.trim()));
+        return Err(render_error(
+            "Rendering",
+            result.status.code(),
+            &result.stderr,
+        ));
     }
     #[cfg(unix)]
     {
@@ -362,10 +380,9 @@ pub fn read_image_file(path: &Path) -> Result<Vec<u8>, String> {
     if !path.is_absolute() {
         return Err("The image path must be absolute".into());
     }
-    let link =
-        fs::symlink_metadata(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    let link = fs::symlink_metadata(path).map_err(|_| "Cannot read that image".to_string())?;
     if !link.file_type().is_file() {
-        return Err(format!("{} is not a regular file", path.display()));
+        return Err("That path is not a regular file".into());
     }
     let mut options = fs::OpenOptions::new();
     options.read(true);
@@ -376,10 +393,12 @@ pub fn read_image_file(path: &Path) -> Result<Vec<u8>, String> {
     }
     let file = options
         .open(path)
-        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-    let metadata = file.metadata().map_err(|e| e.to_string())?;
+        .map_err(|_| "Cannot read that image".to_string())?;
+    let metadata = file
+        .metadata()
+        .map_err(|_| "Cannot read that image".to_string())?;
     if !metadata.is_file() {
-        return Err(format!("{} is not a regular file", path.display()));
+        return Err("That path is not a regular file".into());
     }
     if metadata.len() > look::MAX_SOURCE_BYTES as u64 {
         return Err(format!(
@@ -396,6 +415,62 @@ pub fn read_image_file(path: &Path) -> Result<Vec<u8>, String> {
         return Err("The image is too large".into());
     }
     look::decode(&bytes).map(|_| bytes)
+}
+
+const REFUSED: &str = "That image path is not allowed. Give an image file outside hidden folders and OpenDraw's own folders, or send the image as base64.";
+
+/// The place a model may name an image file, checked before anything is read. The path must be
+/// absolute, must not have a hidden folder (a name starting with a dot) in it either as written or
+/// after links are followed, and must not lie in one of OpenDraw's private folders (`private`)
+/// other than the drawing's own folder `own`. Errors never repeat the path.
+pub fn allowed_image_path(path: &Path, own: &Path, private: &[PathBuf]) -> Result<PathBuf, String> {
+    if !path.is_absolute() {
+        return Err("The image path must be absolute".into());
+    }
+    // The drawing's own folder is always allowed, even when it lives under a hidden folder
+    // such as ~/.local/share; everything else under a hidden folder is refused, and that is
+    // decided before the path is resolved, so a refusal says nothing about what exists there.
+    let own = fs::canonicalize(own).unwrap_or_else(|_| own.to_path_buf());
+    if hidden(path) && !path.starts_with(&own) {
+        return Err(REFUSED.into());
+    }
+    let resolved =
+        fs::canonicalize(path).map_err(|_| "No image file is at that path".to_string())?;
+    let in_own = resolved.starts_with(&own);
+    if !in_own && (hidden(&resolved) || private.iter().any(|folder| resolved.starts_with(folder))) {
+        return Err(REFUSED.into());
+    }
+    let metadata =
+        fs::metadata(&resolved).map_err(|_| "No image file is at that path".to_string())?;
+    if !metadata.is_file() {
+        return Err("That path is not a regular file".into());
+    }
+    Ok(resolved)
+}
+
+/// Whether any folder in the path starts with a dot: `.ssh`, `.config`, `.local`.
+fn hidden(path: &Path) -> bool {
+    path.components().any(|c| {
+        matches!(c, std::path::Component::Normal(name) if name.to_string_lossy().starts_with('.'))
+    })
+}
+
+/// OpenDraw's own config, state and job folders, resolved as the app resolves them.
+fn private_folders() -> Vec<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let root = |var: &str, fallback: &str| {
+        std::env::var_os(var)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home.join(fallback))
+    };
+    [
+        root("XDG_CONFIG_HOME", ".config").join("opendraw"),
+        root("XDG_STATE_HOME", ".local/state").join("opendraw"),
+        root("XDG_DATA_HOME", ".local/share").join("opendraw/jobs"),
+    ]
+    .into_iter()
+    .map(|folder| fs::canonicalize(&folder).unwrap_or(folder))
+    .collect()
 }
 
 pub fn private_directory(path: &Path) -> Result<(), String> {
@@ -489,7 +564,10 @@ impl Host for LocalHost {
                 folders.push(self.assets.clone());
                 read_asset(&folders, name)
             }
-            ImageSource::Path(path) if self.files => read_image_file(path),
+            ImageSource::Path(path) if self.files => {
+                let allowed = allowed_image_path(path, &self.directory, &private_folders())?;
+                read_image_file(&allowed)
+            }
             ImageSource::Path(_) => Err("Files cannot be read here".into()),
         }
     }
@@ -508,6 +586,107 @@ impl Host for LocalHost {
 mod tests {
     use super::*;
     use crate::scene::{Bindings, Element};
+
+    fn scratch(name: &str) -> PathBuf {
+        // Hidden folders are refused, so the scratch folder must not be under one even when
+        // TMPDIR points into ~/.cache.
+        let base = std::env::temp_dir();
+        let base = if hidden(&base) {
+            PathBuf::from("/tmp")
+        } else {
+            base
+        };
+        let root = base.join(format!("opendraw-paths-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    fn png_at(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let bytes = super::super::look::encode(&image::RgbaImage::new(2, 2)).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn renderer_errors_keep_local_paths_out_of_the_reply() {
+        let message = render_error(
+            "Rendering",
+            Some(3),
+            b"thread 'main' panicked at /home/someone/.config/opendraw/x.rs:12",
+        );
+        assert_eq!(
+            message,
+            "Rendering failed (code 3). The details are in the service log."
+        );
+        assert!(!message.contains("/home"));
+        assert!(render_error("Rendering", None, b"").contains("code signal"));
+        let missing = scratch("errors").join("nothing.png");
+        let error = read_image_file(&missing).unwrap_err();
+        assert!(
+            !error.contains("nothing.png") && !error.contains("/tmp"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn image_paths_must_be_plain_absolute_files_outside_private_folders() {
+        let root = scratch("paths");
+        let own = root.join("jobs/this-drawing");
+        let private = root.join("config/opendraw");
+        png_at(&root.join("pics/fox.png"));
+        png_at(&root.join(".ssh/key.png"));
+        png_at(&root.join(".hidden/secret.png"));
+        png_at(&private.join("other-job/a.png"));
+        png_at(&own.join("own.png"));
+        fs::create_dir_all(root.join("pics/folder")).unwrap();
+        let folders = [private.clone()];
+        let check = |p: &Path| allowed_image_path(p, &own, &folders);
+
+        // Plain files outside hidden and private folders are fine.
+        assert!(check(&root.join("pics/fox.png")).is_ok());
+        assert!(
+            check(&own.join("own.png")).is_ok(),
+            "the drawing's own folder"
+        );
+        // Relative paths, hidden folders and directories are refused.
+        assert!(check(Path::new("pics/fox.png")).is_err());
+        assert!(check(&root.join(".ssh/key.png")).is_err());
+        assert!(check(&root.join("pics/folder")).is_err());
+        // Another job's or the config folder is refused, and the message keeps the path out.
+        let refused = check(&private.join("other-job/a.png")).unwrap_err();
+        assert!(
+            !refused.contains(root.to_string_lossy().as_ref()),
+            "{refused}"
+        );
+        assert!(check(&private.join("other-job/a.png")).is_err());
+        // The drawing's own folder is allowed even under a hidden parent (~/.local/share).
+        let hidden_own = root.join(".local/share/opendraw/jobs/mine");
+        png_at(&hidden_own.join("own.png"));
+        assert!(
+            allowed_image_path(&hidden_own.join("own.png"), &hidden_own, &folders).is_ok(),
+            "own folder under a hidden parent"
+        );
+        assert!(
+            allowed_image_path(&root.join(".local/share/other.png"), &hidden_own, &folders)
+                .is_err()
+        );
+        // A link that leads into a hidden folder is refused after it is followed.
+        std::os::unix::fs::symlink(root.join(".hidden/secret.png"), root.join("pics/link.png"))
+            .unwrap();
+        assert!(check(&root.join("pics/link.png")).is_err());
+        // Missing files say so without the path.
+        assert!(
+            check(&root.join("pics/missing.png"))
+                .unwrap_err()
+                .contains("No image")
+        );
+        // A file that is not an image is refused by the reader.
+        fs::write(root.join("pics/notes.txt"), "not a picture").unwrap();
+        let resolved = check(&root.join("pics/notes.txt")).unwrap();
+        assert!(read_image_file(&resolved).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
 
     fn shot(document: &Document, frame: Frame) -> Shot<'_> {
         Shot {

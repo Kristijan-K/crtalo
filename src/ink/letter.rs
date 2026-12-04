@@ -54,6 +54,41 @@ pub fn letter(text: &str, size: f32) -> Lettering {
 
 /// [`letter`] leaning `slant` degrees to the right, as `HandProfile::slant` measures it.
 pub fn letter_slanted(text: &str, size: f32, slant: f32) -> Lettering {
+    let mut out = layout(text, size, slant, [0.0; 2]);
+    // Ink reaches past the nominal line box: descenders, accents and the width of the nib. Move
+    // the whole text so none of it falls outside the box, and grow the box to cover it.
+    let margin = f64::from(out.pen) * 0.5;
+    if let Some((lo, _)) = extent(&out) {
+        let shift = [(margin - lo[0]).max(0.0), (margin - lo[1]).max(0.0)];
+        if shift != [0.0; 2] {
+            out = layout(text, size, slant, shift);
+        }
+    }
+    if let Some((_, hi)) = extent(&out) {
+        out.width = out.width.max((hi[0] + margin) as f32);
+        out.height = out.height.max((hi[1] + margin) as f32);
+    }
+    out
+}
+
+/// The smallest and largest x and y of the pen's points, or `None` for no ink.
+fn extent(out: &Lettering) -> Option<([f64; 2], [f64; 2])> {
+    let mut found: Option<([f64; 2], [f64; 2])> = None;
+    for p in out.strokes.iter().flat_map(|s| s.points.iter()) {
+        let p = [f64::from(p[0]), f64::from(p[1])];
+        found = Some(match found {
+            None => (p, p),
+            Some((lo, hi)) => (
+                [lo[0].min(p[0]), lo[1].min(p[1])],
+                [hi[0].max(p[0]), hi[1].max(p[1])],
+            ),
+        });
+    }
+    found
+}
+
+/// The text as written, with every point moved by `shift` (in the box's units).
+fn layout(text: &str, size: f32, slant: f32, shift: [f64; 2]) -> Lettering {
     let k = scale(size);
     let lean = if slant.is_finite() {
         f64::from(slant).clamp(-30.0, 30.0).to_radians().tan()
@@ -62,7 +97,7 @@ pub fn letter_slanted(text: &str, size: f32, slant: f32) -> Lettering {
     };
     let font = font();
     let mut out = Lettering {
-        ascent: (ASCENT * k * 100.0) as f32,
+        ascent: (ASCENT * k * 100.0 + shift[1]) as f32,
         line_height: (LINE * k * 100.0) as f32,
         pen: ((PEN * k * 100.0).max(0.6)) as f32,
         ..Lettering::default()
@@ -81,15 +116,15 @@ pub fn letter_slanted(text: &str, size: f32, slant: f32) -> Lettering {
             }
             let vary = Vary::new(&mut rng);
             let middle = (glyph.x0 + glyph.x1) * 0.5;
-            let mut draw = |cubics: &[Cubic], shift: P| {
+            let mut draw = |cubics: &[Cubic], offset: P| {
                 let moved: Vec<Cubic> = cubics
                     .iter()
                     .map(|cubic| {
                         cubic.map(|q| {
-                            let q = vary.apply([q[0] + shift[0], q[1] + shift[1]], middle);
+                            let q = vary.apply([q[0] + offset[0], q[1] + offset[1]], middle);
                             let x = placed.x + q[0] + q[1] * lean;
                             right = right.max(x);
-                            [x * k, baseline - q[1] * k]
+                            [x * k + shift[0], baseline - q[1] * k + shift[1]]
                         })
                     })
                     .collect();
@@ -99,9 +134,9 @@ pub fn letter_slanted(text: &str, size: f32, slant: f32) -> Lettering {
                 draw(cubics, [0.0; 2]);
             }
             if let Some(mark) = mark.and_then(|m| font.mark(m)) {
-                let shift = mark.over(glyph);
+                let offset = mark.over(glyph);
                 for cubics in &mark.strokes {
-                    draw(cubics, shift);
+                    draw(cubics, offset);
                 }
             }
             right = right.max(placed.x + glyph.x1);
@@ -112,7 +147,7 @@ pub fn letter_slanted(text: &str, size: f32, slant: f32) -> Lettering {
         out.lines.push(width);
         out.width = out.width.max(width);
     }
-    out.height = out.line_height * out.lines.len() as f32;
+    out.height = out.line_height * out.lines.len() as f32 + shift[1] as f32;
     out
 }
 
@@ -769,6 +804,37 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ink_stays_inside_its_box_with_descenders_and_accents() {
+        for text in ["gpjqy Sleeping fox", "ČŽÅ Ťž", "(g)", "Ť\nŽp"] {
+            for size in [12.0, 44.0, 200.0] {
+                for slant in [0.0, 14.0, -14.0] {
+                    let l = letter_slanted(text, size, slant);
+                    let margin = f64::from(l.pen) * 0.5;
+                    let (lo, hi) = extent(&l).expect("ink");
+                    assert!(
+                        lo[0] >= margin - 1e-3 && lo[1] >= margin - 1e-3,
+                        "{text} {lo:?}"
+                    );
+                    assert!(hi[0] + margin <= f64::from(l.width) + 1e-3, "{text} width");
+                    assert!(
+                        hi[1] + margin <= f64::from(l.height) + 1e-3,
+                        "{text} height"
+                    );
+                    assert!(l.ascent > 0.0 && l.ascent < l.height, "{text} ascent");
+                }
+            }
+        }
+        // Descenders reach below the baseline and stay in the box.
+        let g = letter_slanted("gp", 44.0, 0.0);
+        let (_, hi) = extent(&g).expect("ink");
+        assert!(
+            hi[1] > f64::from(g.ascent) + 1.0,
+            "descender {hi:?} base {}",
+            g.ascent
+        );
+    }
+
+    #[test]
     fn the_font_covers_what_it_should() {
         let mut wanted: String = (' '..='~').collect();
         wanted += "čćžšđČĆŽŠĐáéíóúàèìòùâêîôûäëïöüãñõåøæœßçğışłąęńśźżőűřěůďťľ";
@@ -796,7 +862,13 @@ mod tests {
         assert_eq!(written, letter(text, 24.0));
         assert_eq!(written.lines.len(), 2);
         let [w, h] = measure(text, 24.0);
-        assert!((w - written.width).abs() < 3.0 && (h - written.height).abs() < 0.01);
+        // The box is the measured line box grown to take the descenders, accents and nib.
+        assert!((w - written.width).abs() < 3.0);
+        assert!(
+            written.height >= h - 0.01 && written.height < h + 24.0 * 0.5,
+            "{}",
+            written.height
+        );
         let points: Vec<[f32; 2]> = written
             .strokes
             .iter()

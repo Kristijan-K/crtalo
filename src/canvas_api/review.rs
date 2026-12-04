@@ -186,18 +186,30 @@ fn hidden_lines(draft: &Draft) -> Option<Value> {
             }
             let count = geometry::crossings(&a.1, &b.1, &mut budget);
             if count >= 2 {
-                found.push(format!(
-                    "{} and {}",
-                    draft.group_name(a.0),
-                    draft.group_name(b.0)
+                let mut spare = budget;
+                let at = geometry::first_crossing(&a.1, &b.1, &mut spare);
+                found.push((
+                    format!("{} and {}", draft.group_name(a.0), draft.group_name(b.0)),
+                    at,
                 ));
             }
         }
     }
     (!found.is_empty()).then(|| {
-        json!({"code":"overlapping_outlines","groups":found.iter().take(4).collect::<Vec<_>>(),"say":"Outlines of different things cross, so both show through. Draw far to near, stop the far lines where the near thing covers them, or fill the near thing solid."})
+        let spots: Vec<String> = found
+            .iter()
+            .take(4)
+            .map(|(label, at)| match at {
+                Some(p) => format!("{label} near ({}, {})", p[0].round(), p[1].round()),
+                None => label.clone(),
+            })
+            .collect();
+        json!({"code":"overlapping_outlines","groups":found.iter().take(4).map(|(label, _)| label).collect::<Vec<_>>(),"at":found.iter().take(4).filter_map(|(_, at)| at.map(|p| [p[0].round(), p[1].round()])).collect::<Vec<_>>(),"say":format!("Outlines of different things cross, so both show through: {}. Draw far to near, stop the far lines where the near thing covers them, or fill the near thing solid.", spots.join("; "))})
     })
 }
+
+/// Below this share of the canvas (width or height) a drawing reads as small.
+const SMALL: f32 = 0.55;
 
 /// Warnings about the drawing as a whole.
 pub fn general(draft: &Draft) -> Vec<Value> {
@@ -215,9 +227,14 @@ pub fn general(draft: &Draft) -> Vec<Value> {
         && total >= 6
         && (draft.profile == Profile::Headless || draft.base.elements.is_empty())
         && let Some(coverage) = draft.coverage()
-        && coverage < 0.35
+        && coverage < SMALL
     {
-        out.push(json!({"code":"small","say":format!("The drawing covers {}% of the canvas. Aim for 50–80%: scale it up with revise.", (coverage * 100.0).round())}));
+        // Scaling about the centre keeps the drawing where it is; revise does that by default.
+        let factor = ((0.75 / coverage.max(0.01)) * 10.0)
+            .round()
+            .clamp(11.0, 30.0)
+            / 10.0;
+        out.push(json!({"code":"small","coverage":(coverage * 100.0).round(),"say":format!("The drawing spans {}% of the canvas at its widest (width or height). Aim for 60–90%: scale it about its centre with revise, e.g. {{\"scale\":[{{\"ids\":[\"the strokes to grow\"],\"by\":{factor}}}]}}. Scaling about the centre is the default.", (coverage * 100.0).round())}));
     }
     out
 }
@@ -317,6 +334,36 @@ mod tests {
     }
 
     #[test]
+    fn a_long_low_animal_is_not_small_and_a_tiny_one_is_scaled_about_its_centre() {
+        // Spans 90% of the width but only 20% of the height: large enough.
+        let mut d = draft("");
+        let long: Vec<Value> = (0..8)
+            .map(|i| json!({"points":[[100+i*120,380],[160+i*120,300],[220+i*120,380]]}))
+            .collect();
+        let value = run(&mut d, "draw", json!({"strokes":long}));
+        assert!(!codes(&value).contains(&"small".to_owned()), "{value}");
+        assert!(d.coverage().unwrap() >= 0.75, "{:?}", d.coverage());
+
+        // A small drawing in the middle of the canvas is called out with a scale to try.
+        let mut d = draft("");
+        let tiny: Vec<Value> = (0..8)
+            .map(|i| json!({"points":[[500+i*5,400],[520+i*5,420]]}))
+            .collect();
+        let value = run(&mut d, "draw", json!({"strokes":tiny}));
+        let small = value["warnings"]
+            .as_array()
+            .and_then(|w| w.iter().find(|w| w["code"] == "small"))
+            .cloned()
+            .unwrap_or_else(|| panic!("no small warning: {value}"));
+        let say = small["say"].as_str().unwrap();
+        assert!(
+            say.contains("% of the canvas") && say.contains("revise") && say.contains("scale"),
+            "{say}"
+        );
+        assert!(say.contains("\"by\":"), "{say}");
+    }
+
+    #[test]
     fn crossing_outlines_warn_until_the_near_one_hides_the_far_one() {
         let mut d = draft("");
         run(
@@ -333,6 +380,14 @@ mod tests {
             codes(&value).contains(&"overlapping_outlines".to_owned()),
             "{value}"
         );
+        // The warning says where the outlines cross, in world units.
+        let say = value["warnings"]
+            .as_array()
+            .and_then(|w| w.iter().find(|w| w["code"] == "overlapping_outlines"))
+            .and_then(|w| w["say"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        assert!(say.contains("near ("), "{say}");
         let value = run(&mut d, "fill", json!({"region":["body"],"color":"#f0a050"}));
         assert!(!codes(&value).contains(&"overlapping_outlines".to_owned()));
         assert!(

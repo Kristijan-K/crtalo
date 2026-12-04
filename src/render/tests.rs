@@ -297,6 +297,59 @@ fn unrelated_changes_reuse_every_drawing() {
 }
 
 #[test]
+fn flat_fills_and_colour_stage_go_under_the_ink() {
+    use crate::scene::Stage;
+    let mut d = Document::default();
+    let mut outline = Element::new("freehand", 0.0, 0.0);
+    outline.id = "tail-outline".into();
+    outline.closed = true;
+    outline.brush = Some(Brush::Ink);
+    outline.style.stroke = "#000000".into();
+    outline.style.stroke_width = 2.0;
+    d.elements.push(outline);
+    // What the fill tool makes: closed, no stroke, a solid colour.
+    let mut fill = Element::new("freehand", 0.0, 0.0);
+    fill.id = "tail-fill".into();
+    fill.closed = true;
+    fill.style.stroke = "transparent".into();
+    fill.style.stroke_width = 1.0;
+    fill.style.fill = "#ff8800".into();
+    fill.style.fill_style = FillStyle::Solid;
+    d.elements.push(fill);
+    // A closed stroke with a clear line and its own colour: a fill, not an outline.
+    let mut area = Element::new("freehand", 0.0, 0.0);
+    area.id = "area".into();
+    area.closed = true;
+    area.style.stroke_width = 0.0;
+    area.style.fill = "#ff8800".into();
+    area.style.fill_style = FillStyle::Solid;
+    d.elements.push(area);
+    // Colour and shade stage ink is colour too.
+    let mut shade = Element::new("freehand", 0.0, 0.0);
+    shade.id = "shade".into();
+    shade.stage = Some(Stage::Shade);
+    shade.brush = Some(Brush::Ink);
+    d.elements.push(shade);
+    // Ink with a visible outline and a fill stays with the ink.
+    let mut outlined = Element::new("freehand", 0.0, 0.0);
+    outlined.id = "outlined".into();
+    outlined.closed = true;
+    outlined.style.stroke = "#000000".into();
+    outlined.style.stroke_width = 2.0;
+    outlined.style.fill = "#ff8800".into();
+    outlined.style.fill_style = FillStyle::Solid;
+    d.elements.push(outlined);
+    let ids: Vec<&str> = paint_order(&d)
+        .into_iter()
+        .map(|i| d.elements[i].id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        ["tail-fill", "area", "shade", "tail-outline", "outlined"]
+    );
+}
+
+#[test]
 fn washes_are_painted_before_ink_and_keep_document_order() {
     let mut d = Document::default();
     let mut push = |id: &str, kind: &str, brush: Option<Brush>, fill: FillStyle| {

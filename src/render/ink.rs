@@ -180,8 +180,12 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Option
                     seed: &format!("{}-fill-{i}", e.id),
                     natural: false,
                 };
-                let polygon = ink::ink(&input).outline_polygon();
-                paint(shape, &placed(local, e, &polygon), color)
+                ink::ink(&input)
+                    .outlines()
+                    .iter()
+                    .fold(shape, |shape, polygon| {
+                        paint(shape, &placed(local, e, polygon), color)
+                    })
             })
     })
 }
@@ -205,14 +209,21 @@ pub(super) fn freehand(
         let color = theme.color(&e.style.stroke);
         if color.a > 0.0 {
             let stroke = ink_stroke(e, brush, &hand, size, &e.id);
-            let polygon = stroke.outline_polygon();
-            if polygon.len() >= 3 {
+            let on_screen: Vec<Vec<Point>> = stroke
+                .outlines()
+                .iter()
+                .map(|polygon| placed(local, e, polygon))
+                .collect();
+            if !on_screen.is_empty() {
                 let look = ink::look(brush);
-                let on_screen = placed(local, e, &polygon);
                 out.extend(layer(local, color.alpha(color.a * look.opacity), |color| {
-                    paint(Shape::new(), &on_screen, color)
+                    on_screen
+                        .iter()
+                        .fold(Shape::new(), |shape, polygon| paint(shape, polygon, color))
                 }));
-                out.extend(textured(local, e, &on_screen, &look, color));
+                for polygon in &on_screen {
+                    out.extend(textured(local, e, polygon, &look, color));
+                }
             }
         }
     }

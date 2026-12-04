@@ -145,7 +145,7 @@ fn ink_polygon(
     natural: bool,
     pressure: &[f32],
     time_ms: &[u32],
-) -> Vec<Point> {
+) -> Vec<Vec<Point>> {
     let stroke = ink::ink(&StrokeInput {
         points,
         d,
@@ -159,9 +159,9 @@ fn ink_polygon(
         natural,
     });
     stroke
-        .outline_polygon()
+        .outlines()
         .into_iter()
-        .map(|p| world(e, p))
+        .map(|p| p.into_iter().map(|q| world(e, q)).collect())
         .collect()
 }
 
@@ -214,7 +214,9 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
                         &[],
                         &[],
                     );
-                    polygon(out, &polygon_points, color.alpha(alpha));
+                    for part in &polygon_points {
+                        polygon(out, part, color.alpha(alpha));
+                    }
                 }
             }
         }
@@ -236,7 +238,9 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
                 &e.pressure,
                 &e.time_ms,
             );
-            polygon(out, &polygon_points, color.alpha(color.a * look.opacity));
+            for part in &polygon_points {
+                polygon(out, part, color.alpha(color.a * look.opacity));
+            }
         }
     }
 }
@@ -279,7 +283,9 @@ fn outline_element(out: &mut String, e: &Element, theme: &Theme, mine: Option<&i
                 &[],
                 &[],
             );
-            polygon(out, &polygon_points, color);
+            for part in &polygon_points {
+                polygon(out, part, color);
+            }
         }
     } else if let Some(width) = (e.style.stroke_width > 0.0).then_some(e.style.stroke_width) {
         let color = theme.color(&e.style.stroke);

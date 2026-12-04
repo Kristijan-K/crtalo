@@ -333,36 +333,77 @@ pub fn polygon_area(points: &[Point]) -> f32 {
     (sum / 2.0).abs() as f32
 }
 
-/// Joins strokes end to end into one outline. Returns it with the widest gap that had to be bridged.
-pub fn chain(mut strokes: Vec<Vec<Point>>) -> (Vec<Point>, f32) {
-    strokes.retain(|s| s.len() >= 2);
-    if strokes.is_empty() {
-        return (Vec::new(), 0.0);
+/// Strokes joined end to end into one outline.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Joined {
+    pub outline: Vec<Point>,
+    /// The widest gap that had to be bridged with a straight line, and the strokes it lies between
+    /// (indices into the strokes given).
+    pub gap: f32,
+    pub between: (usize, usize),
+}
+
+/// Joins open strokes into one outline. Each join goes to the nearest free end, reversing a
+/// stroke when its far end is nearer, and the outline closes back to its start. The start stroke
+/// and direction are chosen so the widest gap is as small as it can be.
+pub fn join(strokes: &[Vec<Point>]) -> Option<Joined> {
+    let usable: Vec<usize> = (0..strokes.len())
+        .filter(|&i| strokes[i].len() >= 2)
+        .collect();
+    let mut best: Option<Joined> = None;
+    for &start in &usable {
+        for flip in [false, true] {
+            let candidate = join_from(strokes, &usable, start, flip);
+            if best.as_ref().is_none_or(|b| candidate.gap < b.gap) {
+                best = Some(candidate);
+            }
+        }
     }
-    let mut out = strokes.remove(0);
-    let mut gap = 0.0_f32;
-    while !strokes.is_empty() {
+    best
+}
+
+fn join_from(strokes: &[Vec<Point>], usable: &[usize], start: usize, flip: bool) -> Joined {
+    let mut left: Vec<usize> = usable.iter().copied().filter(|&i| i != start).collect();
+    let mut out = strokes[start].clone();
+    if flip {
+        out.reverse();
+    }
+    let (mut gap, mut between, mut owner) = (0.0_f32, (start, start), start);
+    while !left.is_empty() {
         let tail = out[out.len() - 1];
-        let mut best = (f32::INFINITY, 0, false);
-        for (i, s) in strokes.iter().enumerate() {
-            for (d, flip) in [
+        // (distance, position in `left`, reversed)
+        let mut pick = (f32::INFINITY, 0, false);
+        for (k, &i) in left.iter().enumerate() {
+            let s = &strokes[i];
+            for (d, reversed) in [
                 (distance(tail, s[0]), false),
                 (distance(tail, s[s.len() - 1]), true),
             ] {
-                if d < best.0 {
-                    best = (d, i, flip);
+                if d < pick.0 {
+                    pick = (d, k, reversed);
                 }
             }
         }
-        let mut next = strokes.remove(best.1);
-        if best.2 {
-            next.reverse();
+        let next = left.remove(pick.1);
+        if pick.0 > gap {
+            (gap, between) = (pick.0, (owner, next));
         }
-        gap = gap.max(best.0);
-        out.extend(next);
+        let mut part = strokes[next].clone();
+        if pick.2 {
+            part.reverse();
+        }
+        out.extend(part);
+        owner = next;
     }
-    gap = gap.max(distance(out[0], out[out.len() - 1]));
-    (out, gap)
+    let closing = distance(out[0], out[out.len() - 1]);
+    if closing > gap {
+        (gap, between) = (closing, (owner, start));
+    }
+    Joined {
+        outline: out,
+        gap,
+        between,
+    }
 }
 
 fn crosses(a: Point, b: Point, c: Point, d: Point) -> bool {
@@ -370,6 +411,44 @@ fn crosses(a: Point, b: Point, c: Point, d: Point) -> bool {
         (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
     };
     side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
+}
+
+/// Where the first crossing of two sets of lines is, looking at no more than budget segment pairs.
+pub fn first_crossing(a: &[Vec<Point>], b: &[Vec<Point>], budget: &mut usize) -> Option<Point> {
+    for x in a {
+        let Some(xb) = bounds(x) else { continue };
+        for y in b {
+            let Some(yb) = bounds(y) else { continue };
+            if overlap_area(grow(xb, 0.5), grow(yb, 0.5)) <= 0.0 {
+                continue;
+            }
+            for p in x.windows(2) {
+                for q in y.windows(2) {
+                    if *budget == 0 {
+                        return None;
+                    }
+                    *budget -= 1;
+                    if crosses(p[0], p[1], q[0], q[1]) {
+                        return Some(intersection(p[0], p[1], q[0], q[1]));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Where segment ab meets the line through cd, for segments already known to cross.
+fn intersection(a: Point, b: Point, c: Point, d: Point) -> Point {
+    let r = [b[0] - a[0], b[1] - a[1]];
+    let s = [d[0] - c[0], d[1] - c[1]];
+    let denom = r[0] * s[1] - r[1] * s[0];
+    let t = if denom.abs() < 1e-9 {
+        0.5
+    } else {
+        ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / denom
+    };
+    [a[0] + t * r[0], a[1] + t * r[1]]
 }
 
 /// How often two sets of lines cross, looking at no more than budget segment pairs.
@@ -449,19 +528,43 @@ mod tests {
     }
 
     #[test]
-    fn chaining_reverses_strokes_and_reports_the_gap() {
-        let (outline, gap) = chain(vec![
+    fn joining_reverses_strokes_and_reports_the_gap() {
+        let joined = join(&[
             vec![[0.0, 0.0], [10.0, 0.0]],
             vec![[10.0, 10.0], [10.0, 1.0]],
             vec![[9.0, 10.0], [0.0, 2.0]],
-        ]);
-        assert_eq!(outline.len(), 6);
-        assert_eq!(outline[2], [10.0, 1.0]);
-        assert_eq!(gap, 2.0);
-        assert_eq!(
-            polygon_area(&[[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]),
-            100.0
-        );
+        ])
+        .unwrap();
+        assert_eq!(joined.outline.len(), 6);
+        assert_eq!(joined.outline[2], [10.0, 1.0]);
+        assert!((joined.gap - 2.0).abs() < 1e-4, "{joined:?}");
+    }
+
+    #[test]
+    fn joining_starts_where_the_gap_is_smallest() {
+        // A square given as four strokes, the first one out of place: the closing gap must be
+        // zero, not the distance from the first stroke's far end.
+        let square = vec![
+            vec![[100.0, 300.0], [100.0, 100.0]],
+            vec![[300.0, 100.0], [300.0, 300.0]],
+            vec![[100.0, 100.0], [300.0, 100.0]],
+            vec![[300.0, 300.0], [100.0, 300.0]],
+        ];
+        let joined = join(&square).unwrap();
+        assert!(joined.gap < 1e-3, "{joined:?}");
+        let (lo, hi) = bounds_of(&joined.outline);
+        assert!(lo[0] >= 100.0 - 1e-3 && hi[0] <= 300.0 + 1e-3);
+    }
+
+    fn bounds_of(points: &[Point]) -> (Point, Point) {
+        points
+            .iter()
+            .fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), p| {
+                (
+                    [lo[0].min(p[0]), lo[1].min(p[1])],
+                    [hi[0].max(p[0]), hi[1].max(p[1])],
+                )
+            })
     }
 
     #[test]

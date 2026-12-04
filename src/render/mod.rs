@@ -10,7 +10,7 @@ pub(crate) mod text;
 
 use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
-use crate::scene::{Brush, Document, Element, FillStyle, Hand, Style, Viewport};
+use crate::scene::{Brush, Document, Element, FillStyle, Hand, Stage, Style, Viewport};
 use rune::{Color, El, el};
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -173,11 +173,23 @@ thread_local! {
     static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Whether an element lays colour down under the ink: a marker or highlighter stroke, or a hatch
-/// or marker fill. Real markers sit under pen work, so these are painted first.
+/// Whether an element lays colour down under the ink: a marker or highlighter stroke, a hatch or
+/// marker fill, a fill with no outline of its own (the fill tool's areas, or a closed stroke whose
+/// line is clear or zero wide), or anything in the colour or shade stages. Real markers sit under
+/// pen work, and a flat fill must never cover an outline drawn before it, so these are painted
+/// first.
 pub(super) fn is_wash(e: &Element) -> bool {
     matches!(e.brush, Some(Brush::Marker | Brush::Highlighter))
         || matches!(e.style.fill_style, FillStyle::Hatch | FillStyle::Marker)
+        || fill_only(e)
+        || matches!(e.stage, Some(Stage::Colour | Stage::Shade))
+}
+
+/// A closed area with a fill and no visible outline.
+fn fill_only(e: &Element) -> bool {
+    e.closed
+        && geometry::has_fill(e, 2)
+        && (e.style.stroke_width <= 0.0 || e.style.stroke == "transparent")
 }
 
 /// The order elements are painted in: frames and washes first, then everything else. Each group
