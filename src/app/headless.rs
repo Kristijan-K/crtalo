@@ -16,6 +16,8 @@ pub struct Headless {
     pub plain: bool,
     pub grid_overlay: bool,
     pub only: Option<HashSet<String>>,
+    /// A single still moment of the replay, in seconds, instead of the live drawing.
+    pub until: Option<f32>,
     /// The asset folder, when it is not beside the document.
     pub assets: Option<PathBuf>,
 }
@@ -78,6 +80,17 @@ impl Headless {
                 }
                 "--plain" => out.plain = true,
                 "--grid-overlay" => out.grid_overlay = true,
+                "--until" => {
+                    let text = needed()?;
+                    let seconds = text
+                        .parse::<f32>()
+                        .map_err(|_| format!("--until is a number of seconds: {text}"))?;
+                    if !seconds.is_finite() || seconds < 0.0 {
+                        return Err("--until must be 0 or more".into());
+                    }
+                    out.until = Some(seconds);
+                    i += 1;
+                }
                 "--only" => {
                     let ids: HashSet<String> = needed()?
                         .split(',')

@@ -15,7 +15,7 @@ pub fn line_width(e: &Element, zoom: f32) -> Option<f32> {
 
 /// A canvas the size of the element's wrapper. Translucent colours fade the whole canvas once, so
 /// overlapping pieces do not double up.
-fn layer(local: &Local, color: Color, build: impl FnOnce(Color) -> Shape) -> Option<El> {
+pub(super) fn layer(local: &Local, color: Color, build: impl FnOnce(Color) -> Shape) -> Option<El> {
     if color.a <= 0.0 {
         return None;
     }
@@ -29,7 +29,7 @@ fn layer(local: &Local, color: Color, build: impl FnOnce(Color) -> Shape) -> Opt
 }
 
 /// Colour a closed region given in wrapper coordinates.
-fn region(
+pub(super) fn region(
     local: &Local,
     e: &Element,
     regions: &[Vec<Point>],

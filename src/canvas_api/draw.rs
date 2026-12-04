@@ -2,7 +2,8 @@
 use super::args::{self, Field, Object, Problems, at};
 use super::geometry::{self, Point};
 use super::{Draft, Host, Mode, Outcome, Profile, ToolResult, review};
-use crate::scene::{Align, Brush, Dash, Element, FillStyle, Font, Hand, Stage};
+use crate::ink;
+use crate::scene::{Align, Brush, Dash, Element, FillStyle, Font, Hand, SourceData, Stage};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -670,10 +671,7 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
         } else {
             String::new()
         };
-        let object = Object::read(item, &path, FILL, &mut Problems::default());
-        if several {
-            Object::read(item, &path, FILL, &mut problems);
-        }
+        let object = Object::read(item, &path, FILL, &mut problems);
         object.require("color", "#rrggbb", &mut problems);
         let color = object.colour("color", &mut problems);
         let style = object
@@ -878,6 +876,33 @@ fn wrap(text: &str, width: f32, size: f32, font: Font) -> Vec<String> {
     out
 }
 
+/// Handwritten text as one combined path: each letter stroke is its own subpath, so `ink` lifts
+/// the pen between them and replays them one at a time.
+fn lettered_path(lettering: &ink::Lettering, align: Align) -> String {
+    use std::fmt::Write;
+    let mut d = String::new();
+    for stroke in &lettering.strokes {
+        let Some(&first) = stroke.points.first() else {
+            continue;
+        };
+        let used = lettering
+            .lines
+            .get(stroke.line)
+            .copied()
+            .unwrap_or(lettering.width);
+        let dx = match align {
+            Align::Left => 0.0,
+            Align::Center => (lettering.width - used) / 2.0,
+            Align::Right => lettering.width - used,
+        };
+        let _ = write!(d, "M{:.2} {:.2}", first[0] + dx, first[1]);
+        for p in &stroke.points[1..] {
+            let _ = write!(d, "L{:.2} {:.2}", p[0] + dx, p[1]);
+        }
+    }
+    d
+}
+
 pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
     let mut problems = Problems::default();
     let call = Object::read(
@@ -933,42 +958,51 @@ pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     let (Some(text), Some([x, y])) = (text, position) else {
         return Ok(ToolResult::error("text and at are required"));
     };
-    let lines = match width {
-        Some(width) => wrap(&text, width, size, font),
-        None => text.split('\n').map(str::to_owned).collect(),
+    let wrapped = match width {
+        Some(width) => wrap(&text, width, size, font).join("\n"),
+        None => text.clone(),
     };
-    let longest = lines
-        .iter()
-        .map(|l| text_width(l, size, font))
-        .fold(0.0, f32::max);
-    let mut e = Element::new("text", 0.0, 0.0);
+    let hand = hand.unwrap_or(draft.mode.hand());
+    let hand_profile = ink::profile(hand);
+    let align = align.unwrap_or(Align::Left);
+    let lettering = ink::letter_slanted(&wrapped, size, hand_profile.slant);
+    let mut e = Element::new("freehand", 0.0, 0.0);
     e.id = match id {
         Some(id) => id,
         None => draft.new_id(),
     };
     (e.x, e.y) = (x, y);
-    e.w = geometry::round(width.unwrap_or(longest + size * 0.2));
-    e.h = geometry::round(lines.len() as f32 * size * 1.3);
-    e.label = Some(text);
+    e.w = geometry::round(lettering.width.max(1.0));
+    e.h = geometry::round(lettering.height.max(1.0));
+    e.d = Some(lettered_path(&lettering, align));
+    e.closed = false;
     e.author = Some(crate::scene::Author::Ai);
     e.stage = Some(stage);
-    e.hand = Some(hand.unwrap_or(draft.mode.hand()));
+    e.brush = Some(Brush::Ink);
+    e.hand = Some(hand);
     e.group = group.map(|g| draft.group(&g));
     e.style.font = Some(font);
     e.style.font_size = Some(size);
-    e.style.align = Some(align.unwrap_or(Align::Left));
+    e.style.align = Some(align);
     let color = color.unwrap_or_else(|| "auto".into());
-    e.style.stroke = color.clone();
-    e.style.text_color = Some(color);
+    e.style.stroke = color;
+    e.style.stroke_width = lettering.pen.max(0.6);
     e.style.fill = "transparent".into();
     e.style.fill_style = FillStyle::None;
+    e.source = Some(SourceData {
+        format: "text".into(),
+        text: text.clone(),
+    });
     e.parent = on.or_else(|| anchor(draft, &e));
     let ids = vec![e.id.clone()];
     let mut next = draft.document.clone();
     draft.insert(&mut next, vec![e], None);
     draft.accept(next, Some(stage), host)?;
     let mut warnings = review::off_canvas(draft, &ids);
-    warnings.push(json!({"code":"lettering_fallback","say":"Editable text is used until the ink lettering adapter is connected; it does not yet replay as pen strokes."}));
+    if !lettering.missing.is_empty() {
+        let shown: String = lettering.missing.iter().take(20).collect();
+        warnings.push(json!({"code":"missing_glyphs","say":format!("The hand has no letterforms for: {shown}. They are drawn as a small box.")}));
+    }
     if draft.mode == Mode::Draw && draft.profile != Profile::Live && !wants_words(&draft.brief) {
         warnings.push(json!({"code":"unasked_label","say":"The request did not ask for words. Remove this unless the drawing needs it."}));
     }
@@ -1159,6 +1193,11 @@ mod tests {
         run(
             &mut d,
             "fill",
+            json!({"d":"M0 0 L90 0 L90 90 Z","color":"#abcabc"}),
+        );
+        run(
+            &mut d,
+            "fill",
             json!({"fills":[{"region":"M0 0 L90 0 L90 90 Z","color":"#eee"},{"region":[[0,0],[50,0],[50,50]],"color":"#ddd","style":"marker"}]}),
         );
         assert!(
@@ -1168,6 +1207,15 @@ mod tests {
         assert!(
             fails(&mut d, "fill", json!({"region":"M0 0 L9 0","color":"rad"}))
                 .contains("not a colour")
+        );
+        assert!(
+            fails(
+                &mut d,
+                "fill",
+                json!({"region":"M0 0 L90 0 L90 90 Z","color":"#eee","colro":"oops"})
+            )
+            .contains("did you mean"),
+            "a single fill call reports its own unknown fields too"
         );
         assert!(
             fails(&mut d, "fill", json!({"region":"M0 0 L90 0","color":"red"}))
@@ -1236,11 +1284,20 @@ mod tests {
             json!({"text":"Fox den","at":[100,50],"size":30,"width":60}),
         );
         let e = &d.document.elements[0];
+        assert_eq!(e.kind.as_str(), "freehand");
+        assert_eq!(e.style.font, Some(Font::Hand));
         assert_eq!(
-            (e.kind.as_str(), e.style.font, e.label.as_deref()),
-            ("text", Some(Font::Hand), Some("Fox den"))
+            e.label, None,
+            "text goes to source, not label, now it is strokes"
         );
-        assert_eq!((e.w, e.h), (60.0, 78.0), "wrapped to two lines");
+        assert_eq!(
+            e.source
+                .as_ref()
+                .map(|s| (s.format.as_str(), s.text.as_str())),
+            Some(("text", "Fox den"))
+        );
+        assert!(e.d.as_deref().is_some_and(|d| d.matches('M').count() > 1));
+        assert!(e.h > 60.0, "wrapped to two lines: {}", e.h);
         assert!(value["warnings"].to_string().contains("unasked_label"));
         assert!(fails(&mut d, "letter", json!({"text":" "})).contains("at"));
     }

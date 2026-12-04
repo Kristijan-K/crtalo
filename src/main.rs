@@ -2,6 +2,7 @@ mod ai;
 mod app;
 mod assets;
 mod canvas_api;
+mod export;
 mod geometry;
 mod import;
 mod ink;

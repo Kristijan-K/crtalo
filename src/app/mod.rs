@@ -122,7 +122,7 @@ pub struct AppState {
     pub assets: Assets,
     /// The theme last drawn, for work that happens outside the view.
     pub dark: Cell<bool>,
-    replay: Option<(Document, f64, bool)>,
+    replay: Option<(Document, Option<f32>, bool)>,
     pub client: Option<Client>,
     pub active_session: Option<String>,
     pub preview: Option<Document>,
@@ -154,14 +154,19 @@ impl AppState {
             .or_else(|| arg_value("--file"))
             .map(PathBuf::from);
         let (document, opened, error) = startup_document(path);
-        let replay = if std::env::args().any(|a| a == "--replay") {
-            let duration = arg_value("--replay-duration")
-                .and_then(|v| v.parse::<f64>().ok())
-                .unwrap_or(8.0)
-                .clamp(2.0, 60.0);
+        let until = Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
+            .ok()
+            .and_then(|h| h.until);
+        let replay = if std::env::args().any(|a| a == "--replay") || until.is_some() {
+            // "natural" keeps the hand's own unhurried pace; anything else is the wanted length.
+            let target = match arg_value("--replay-duration").as_deref() {
+                Some("natural") => None,
+                Some(v) => Some(v.parse::<f64>().unwrap_or(8.0).clamp(0.05, 24.0 * 3_600.0)),
+                None => Some(8.0),
+            };
             Some((
                 document.clone(),
-                duration,
+                target.map(|t| t as f32),
                 std::env::args().any(|a| a == "--replay-tip"),
             ))
         } else {
@@ -321,9 +326,9 @@ impl AppState {
 }
 
 pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
-    if let Some((document, duration, tip)) = &s.replay {
-        s.store.document =
-            crate::replay::frame(document, (clock / duration).clamp(0.0, 1.0) as f32, *tip);
+    if let Some((document, target, tip)) = &s.replay {
+        let seconds = s.headless.until.unwrap_or(clock as f32);
+        s.store.document = crate::replay::moment(document, seconds, *target, *tip);
         return true;
     }
     s.poll(tx)
