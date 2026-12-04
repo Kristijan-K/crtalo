@@ -516,6 +516,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         rotation,
         group: _,
         parent: _,
+        pin,
         locked: _,
         hidden: _,
         author: _,
@@ -553,7 +554,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         text_color,
     } = style;
     let bits = |v: &Option<f32>| v.map(f32::to_bits);
-    (id, kind, label, brush, hand, closed, d, time_ms).hash(state);
+    (id, kind, label, brush, hand, closed, d, time_ms, pin).hash(state);
     [w, h, rotation, stroke_width, corner_radius, roughness]
         .map(|v| v.to_bits())
         .hash(state);

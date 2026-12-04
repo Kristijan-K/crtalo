@@ -174,6 +174,9 @@ pub struct Element {
     /// The frame, image or code card this element belongs to and moves with.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
+    /// A numbered pin marker. Its label is its number; its parent, if any, is what it is pinned to.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pin: bool,
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -1174,5 +1177,21 @@ mod tests {
         let once = doc.clone();
         retire_default_fills(&mut doc);
         assert_eq!(doc, once, "retiring is idempotent");
+    }
+
+    #[test]
+    fn a_pin_flag_is_saved_only_when_set_and_older_documents_load() {
+        let plain = Element::new("ellipse", 0.0, 0.0);
+        let text = serde_json::to_string(&plain).unwrap();
+        assert!(!text.contains("\"pin\""), "{text}");
+        let old: Element = serde_json::from_str(&text).unwrap();
+        assert!(!old.pin);
+
+        let mut pin = plain.clone();
+        pin.pin = true;
+        let text = serde_json::to_string(&pin).unwrap();
+        assert!(text.contains("\"pin\":true"), "{text}");
+        let back: Element = serde_json::from_str(&text).unwrap();
+        assert!(back.pin);
     }
 }
