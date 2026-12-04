@@ -6,6 +6,7 @@ pub mod files;
 mod font_metrics;
 pub mod mermaid;
 pub mod pdf;
+mod pdf_font;
 mod shadow;
 
 use crate::geometry::{self, Index, Point};
