@@ -60,6 +60,7 @@ impl AppState {
         if elements.is_empty() || elements.len() > MAX_CLIPBOARD_ELEMENTS {
             return;
         }
+        self.copied = elements.clone();
         self.write_payload(
             &Payload {
                 magic: MAGIC.into(),
@@ -236,13 +237,7 @@ impl AppState {
                     );
                 }
                 PasteIntent::Normal if !payload.elements.is_empty() => {
-                    let at = self.cursor_world();
-                    let shift = Self::centroid_shift(&payload.elements, at);
-                    let ids = self.insert_elements(payload.elements, shift);
-                    if !ids.is_empty() {
-                        self.selected = ids;
-                        self.tool = Tool::Select;
-                    }
+                    self.paste_elements(payload.elements, self.cursor_world());
                 }
                 PasteIntent::InPlace if !payload.elements.is_empty() => {
                     let ids = self.insert_elements(payload.elements, [0.0, 0.0]);
@@ -255,8 +250,25 @@ impl AppState {
             }
             return;
         }
-        if intent != PasteIntent::Style {
-            self.paste_foreign(content, self.cursor_world());
+        if intent == PasteIntent::Style {
+            return;
+        }
+        // Nothing readable on the system clipboard: fall back to what this window last copied.
+        if content.text().trim().is_empty() && !self.copied.is_empty() {
+            let copied = self.copied.clone();
+            self.paste_elements(copied, self.cursor_world());
+            return;
+        }
+        self.paste_foreign(content, self.cursor_world());
+    }
+
+    /// Insert copied elements centred on `at`, select them and switch to the select tool.
+    pub(super) fn paste_elements(&mut self, elements: Vec<Element>, at: [f32; 2]) {
+        let shift = Self::centroid_shift(&elements, at);
+        let ids = self.insert_elements(elements, shift);
+        if !ids.is_empty() {
+            self.selected = ids;
+            self.tool = Tool::Select;
         }
     }
 

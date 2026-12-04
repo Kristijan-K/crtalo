@@ -102,6 +102,8 @@ pub struct AppState {
     /// Whether the layers/object list panel is open.
     pub layers_panel: bool,
     paste_intent: PasteIntent,
+    /// The last elements copied in this window, so paste works without a system clipboard.
+    copied: Vec<Element>,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     pub models: Vec<ai::Model>,
@@ -228,6 +230,7 @@ impl AppState {
             renaming: None,
             layers_panel: false,
             paste_intent: PasteIntent::default(),
+            copied: Vec::new(),
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
             models: Vec::new(),

@@ -27,6 +27,7 @@ fn state() -> AppState {
         renaming: None,
         layers_panel: false,
         paste_intent: PasteIntent::default(),
+        copied: Vec::new(),
         settings_model: TextEdit::new(""),
         settings_server: TextEdit::new(""),
         models: Vec::new(),
@@ -1655,6 +1656,70 @@ fn pasting_plain_text_from_another_app_becomes_a_text_element() {
     let e = &rt.state.store.document.elements[0];
     assert_eq!(e.kind, "text");
     assert_eq!(e.label.as_deref(), Some("a note from somewhere else"));
+}
+
+#[test]
+fn copy_all_then_paste_round_trips_with_fresh_bound_elements_as_one_undo_step() {
+    let clipboard = rune::clipboard::memory();
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 600.0, 300.0));
+    let mut arrow = Element::new("arrow", 460.0, 350.0);
+    arrow.id = "arrow".into();
+    arrow.points = vec![[0.0, 0.0], [140.0, 0.0]];
+    arrow.bindings = Some(crate::scene::Bindings {
+        start_id: Some("a".into()),
+        end_id: Some("b".into()),
+        ..Default::default()
+    });
+    s.store.document.elements.push(arrow);
+    let mut rt = rt_for(s);
+    rt.use_clipboard(&clipboard);
+    rt.key(cmd('a', Mods::default()));
+    rt.frame(0.01);
+    rt.key(cmd('c', Mods::default()));
+    rt.frame(0.02);
+    let copied = clipboard.text().expect("copy wrote to the clipboard").to_string();
+    let revision = rt.state.store.revision;
+    rt.pointer_move(1000.0, 600.0);
+    rt.frame(0.03);
+    rt.paste_content(rune::ClipboardContent::new(copied));
+    rt.frame(0.04);
+
+    let doc = &rt.state.store.document;
+    assert_eq!(doc.elements.len(), 6, "three more elements arrive");
+    assert_eq!(rt.state.store.revision, revision + 1, "paste is one undo step");
+    let pasted: Vec<&Element> = doc.elements[3..].iter().collect();
+    assert!(pasted.iter().all(|e| !["a", "b", "arrow"].contains(&e.id.as_str())), "fresh ids");
+    assert_eq!(rt.state.selected.len(), 3, "the pasted elements are selected");
+    assert!(rt.state.selected.iter().all(|id| pasted.iter().any(|e| &e.id == id)));
+    let new_a = pasted.iter().find(|e| e.kind == "rect").unwrap();
+    assert!(new_a.x != 300.0 || new_a.y != 300.0, "offset from the originals");
+    let new_arrow = pasted.iter().find(|e| e.kind == "arrow").unwrap();
+    let b = new_arrow.bindings.as_ref().unwrap();
+    let start = b.start_id.as_ref().expect("start stays bound");
+    let end = b.end_id.as_ref().expect("end stays bound");
+    assert!(pasted.iter().any(|e| &e.id == start && e.kind == "rect"));
+    assert!(pasted.iter().any(|e| &e.id == end && e.kind == "rect"));
+    assert!(rt.state.store.undo());
+    assert_eq!(rt.state.store.document.elements.len(), 3, "undo returns to before the paste");
+}
+
+#[test]
+fn paste_falls_back_to_the_last_copy_in_this_window_when_the_clipboard_is_empty() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.selected = vec!["a".into()];
+    let mut rt = rt_for(s);
+    rt.key(cmd('c', Mods::default()));
+    rt.frame(0.01);
+    rt.pointer_move(900.0, 500.0);
+    rt.frame(0.02);
+    rt.paste_content(rune::ClipboardContent::new(String::new()));
+    rt.frame(0.03);
+    assert_eq!(rt.state.store.document.elements.len(), 2, "the copied rectangle is pasted");
+    assert_eq!(rt.state.selected.len(), 1);
+    assert_ne!(rt.state.selected[0], "a");
 }
 
 fn diagonal_freehand(id: &str, x: f32, y: f32) -> Element {
