@@ -11,7 +11,7 @@ pub mod palette;
 mod selection;
 pub mod style;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 pub mod text;
 
 pub use clipboard::PasteIntent;
@@ -101,6 +101,8 @@ pub struct AppState {
     pub renaming: Option<(String, TextEdit)>,
     /// Whether the layers/object list panel is open.
     pub layers_panel: bool,
+    /// Whether the style panel's "More" group is open.
+    pub style_more: bool,
     paste_intent: PasteIntent,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
@@ -227,6 +229,7 @@ impl AppState {
             style_drag: None,
             renaming: None,
             layers_panel: false,
+            style_more: false,
             paste_intent: PasteIntent::default(),
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),

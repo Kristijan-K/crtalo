@@ -4,6 +4,8 @@ mod chrome;
 mod inline_text;
 mod layers;
 mod modal;
+#[cfg(test)]
+mod panel_tests;
 mod style_panel;
 mod toolbar;
 

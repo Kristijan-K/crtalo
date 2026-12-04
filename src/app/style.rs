@@ -121,7 +121,7 @@ impl AppState {
     }
 
     /// Keeps the hex fields showing the current stroke/fill, unless the user is mid-edit.
-    pub(super) fn sync_hex(&mut self) {
+    pub fn sync_hex(&self) {
         let stroke = match self.style_value(|s| s.stroke.clone(), self.defaults.stroke.clone()) {
             Mixed::Value(c) => c,
             Mixed::Mixed => String::new(),

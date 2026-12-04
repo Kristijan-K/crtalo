@@ -1,0 +1,97 @@
+//! The style panel shows only the groups that apply to the selection or to the active tool.
+use crate::app::tests::{rect_at, rt_for, state};
+use crate::app::{AppState, Tool};
+use crate::view;
+use rune::{Env, Runtime};
+
+fn has(rt: &Runtime<AppState>, key: &str) -> bool {
+    rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+}
+
+fn rect_of(rt: &Runtime<AppState>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is not on screen"))
+        .rect
+}
+
+fn click(rt: &mut Runtime<AppState>, key: &str) {
+    let [x, y, w, h] = rect_of(rt, key);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.02);
+}
+
+fn tool_rt(tool: Tool) -> Runtime<AppState> {
+    let mut s = state();
+    s.tool = tool;
+    rt_for(s)
+}
+
+#[test]
+fn select_tool_with_nothing_selected_shows_no_style_panel() {
+    let rt = tool_rt(Tool::Select);
+    assert!(!has(&rt, "style-panel"));
+}
+
+#[test]
+fn pen_tool_shows_brush_width_and_opacity_but_no_fill() {
+    let rt = tool_rt(Tool::Pen);
+    assert!(has(&rt, "style-section-BRUSH"));
+    assert!(has(&rt, "style-section-WIDTH"));
+    assert!(has(&rt, "style-section-OPACITY"));
+    assert!(!has(&rt, "style-section-FILL"));
+    assert!(!has(&rt, "style-section-HAND"));
+}
+
+#[test]
+fn shape_tool_shows_fill_but_dash_waits_under_more() {
+    let mut rt = tool_rt(Tool::Rect);
+    assert!(has(&rt, "style-section-FILL"));
+    assert!(has(&rt, "style-section-FILL STYLE"));
+    assert!(!has(&rt, "style-section-BRUSH"));
+    assert!(!has(&rt, "style-section-DASH"));
+    click(&mut rt, "style-more");
+    assert!(has(&rt, "style-section-DASH"));
+    assert!(has(&rt, "style-section-CORNER RADIUS"));
+}
+
+#[test]
+fn a_selected_rectangle_gets_label_colour_and_no_brush_or_route() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.selected = vec!["a".into()];
+    let mut rt = rt_for(s);
+    rt.frame(0.02);
+    assert!(has(&rt, "style-section-FILL"));
+    assert!(has(&rt, "style-section-LABEL COLOUR"));
+    assert!(!has(&rt, "style-section-BRUSH"));
+    click(&mut rt, "style-more");
+    assert!(!has(&rt, "style-section-ROUTE"));
+}
+
+#[test]
+fn the_panel_never_runs_past_the_bottom_of_a_short_window() {
+    let mut s = state();
+    s.tool = Tool::Rect;
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        (900.0, 600.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.frame(0.0);
+    let [_, y, _, h] = rect_of(&rt, "style-panel");
+    assert!(y + h <= 600.0 - 60.0, "panel bottom {} overlaps the controls", y + h);
+}
+
+#[test]
+fn the_hex_field_shows_the_current_stroke() {
+    let rt = tool_rt(Tool::Pen);
+    assert_eq!(rt.state.stroke_hex.borrow().text, rt.state.defaults.stroke.trim_start_matches('#'));
+    assert!(has(&rt, "stroke-hex-input"));
+}
