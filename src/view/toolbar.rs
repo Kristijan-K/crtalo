@@ -461,9 +461,9 @@ fn divider(p: &Palette) -> El {
 /// used tools into the More flyout and adds its button.
 fn width_of(collapsed: bool, gap: f32) -> f32 {
     let (tools, dividers, children) = if collapsed {
-        (492.0, 3.0, 20.0)
+        (526.0, 3.0, 21.0)
     } else {
-        (628.0, 4.0, 25.0)
+        (662.0, 4.0, 26.0)
     };
     tools + dividers + (children - 1.0) * gap + 12.0
 }
