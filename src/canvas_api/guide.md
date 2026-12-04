@@ -49,7 +49,7 @@ To fill a shape made of several strokes, pass its group name (`"region":"head"`)
 
 ## Words
 
-Write only what was asked for. Do not name the parts of a picture nobody asked to have named.
+Write only what was asked for. Do not name the parts of a picture nobody asked to have named. Letter boxes include ascenders, descenders and the pen width.
 
 ## Working with the tools
 
@@ -58,8 +58,8 @@ Write only what was asked for. Do not name the parts of a picture nobody asked t
 - Coverage is the larger of the drawing's share of the page width and of its height. Under 55%, scale it about its centre: `revise` with `{"scale":[{"ids":["…"],"by":1.3}]}`. The centre of the ids is the default.
 - Wrong input changes nothing and lists every problem at once with its path.
 - Change what is wrong with `revise`; do not draw over it and do not start again.
-- Every `look` returns a picture or an error. `crop` is `[x,y,w,h]`, `"drawing"`, `"page"`, `"all"`, an id or a group.
-- `export` png crops to the drawing with a margin. Use `"crop":"page"` for the whole page. It returns the file's url and its local path.
+- Every `look` returns a picture or an error. `crop` is `[x,y,w,h]`, `"drawing"`, `"page"`, `"all"`, an id or a group. Content crops include painted ink, rotated objects and labels.
+- `export` png crops to the drawing with a margin. Use `"crop":"page"` for the whole page. It returns the file's url and its local path. Video with `show_tip` uses a wider crop for the moving pen and shadow.
 
 ## Example
 

@@ -4,6 +4,8 @@
 pub mod args;
 pub mod colour;
 pub mod control;
+#[cfg(test)]
+mod crop_check;
 mod draft;
 mod draw;
 pub mod geometry;

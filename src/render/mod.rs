@@ -220,7 +220,11 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         } else {
             Vec::new()
         };
-        let b = geometry::painted_bounds(e, &strokes);
+        let mut b = geometry::painted_bounds(e, &strokes);
+        // Texture and antialiased seams are screen-space effects; keep their pixels
+        // inside the per-element canvas even when the viewport is zoomed out.
+        let fringe = 2.0 / zoom.max(1e-9);
+        b = [b[0] - fringe, b[1] - fringe, b[2] + fringe, b[3] + fringe];
         let [x, y] = context.to_screen([b[0], b[1]]);
         let local = Local {
             origin: [b[0], b[1]],

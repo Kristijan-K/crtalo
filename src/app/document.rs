@@ -401,9 +401,13 @@ pub(super) const MAX_EXPORT_SIDE: f32 = 8_000.0;
 pub(super) fn export_area(document: &Document) -> Result<Export, String> {
     let b =
         geometry::content_bounds(document, |_| true).ok_or("There is nothing to export yet.")?;
-    let [x, y] = [b[0] - EXPORT_PADDING, b[1] - EXPORT_PADDING].map(f32::floor);
-    let w = (b[2] + EXPORT_PADDING - x).ceil().max(64.0);
-    let h = (b[3] + EXPORT_PADDING - y).ceil().max(64.0);
+    // Screen-space texture and antialiasing need a few pixels even if a huge drawing
+    // has to shrink; 32 world units alone can be much less than one pixel.
+    let side = (b[2] - b[0]).max(b[3] - b[1]);
+    let pad = EXPORT_PADDING.max(side * 4.0 / MAX_EXPORT_SIDE);
+    let [x, y] = [b[0] - pad, b[1] - pad].map(f32::floor);
+    let w = (b[2] + pad - x).ceil().max(64.0);
+    let h = (b[3] + pad - y).ceil().max(64.0);
     // Huge drawings shrink to fit; very large ones also lose the double resolution.
     let shrink = (MAX_EXPORT_SIDE / w.max(h)).min(1.0);
     let size = [(w * shrink).round().max(1.0), (h * shrink).round().max(1.0)];

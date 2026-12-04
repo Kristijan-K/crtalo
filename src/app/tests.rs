@@ -1129,6 +1129,18 @@ fn a_document_becomes_version_two_when_first_edited() {
 }
 
 #[test]
+fn huge_export_has_screen_space_margin() {
+    let mut doc = Document::default();
+    let mut e = Element::new("rect", 0.0, 0.0);
+    (e.x, e.y, e.w, e.h) = (0.0, 0.0, 1_000_000.0, 200.0);
+    doc.elements.push(e);
+    let ink = crate::geometry::content_bounds(&doc, |_| true).unwrap();
+    let area = export_area(&doc).unwrap();
+    let pixels = (ink[0] - area.view[0]) * area.size[0] / area.view[2] * area.scale;
+    assert!(pixels >= 2.0, "only {pixels} pixels of margin");
+}
+
+#[test]
 fn exports_cover_the_content_at_twice_its_size() {
     let mut doc = Document::default();
     assert!(export_area(&doc).is_err());
