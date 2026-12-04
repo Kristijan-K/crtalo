@@ -1961,3 +1961,87 @@ fn ai_panel_opens_as_draw_or_tidy_and_escape_closes_it_without_stopping_a_run() 
     assert!(!rt.state.ai_panel.open);
     assert_eq!(rt.state.active_session.as_deref(), Some("ses_running"));
 }
+
+#[test]
+fn a_run_shows_its_strokes_on_the_canvas_before_it_finishes_and_commits_nothing() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("frozen", 0.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    s.active_session = Some("ses_live".into());
+    let mut stroke = rect_at("ai-1", 100.0, 100.0);
+    stroke.stage = Some(crate::scene::Stage::Contour);
+    s.tx.send(Event::Stage {
+        session_id: "ses_live".into(),
+        stage: crate::scene::Stage::Construct,
+    })
+    .unwrap();
+    s.tx.send(Event::Strokes {
+        session_id: "ses_live".into(),
+        elements: vec![stroke.clone()],
+        removed_ids: vec![],
+        stage: Some(crate::scene::Stage::Contour),
+    })
+    .unwrap();
+    s.tx.send(Event::Look {
+        session_id: "ses_live".into(),
+        world: [100.0, 100.0, 240.0, 160.0],
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+
+    let preview = s
+        .preview
+        .as_ref()
+        .expect("staged strokes show on the canvas");
+    assert!(preview.elements.iter().any(|e| e.id == "ai-1"));
+    assert!(preview.elements.iter().any(|e| e.id == "frozen"));
+    assert_eq!(
+        s.store.document.elements.len(),
+        1,
+        "nothing is committed yet"
+    );
+    assert_eq!(s.ai_panel.run.stage, Some(crate::scene::Stage::Contour));
+    assert_eq!(s.ai_panel.run.looked, Some([100.0, 100.0, 240.0, 160.0]));
+
+    // A later call that changes the same stroke replaces it rather than adding a second one.
+    let mut moved = stroke.clone();
+    moved.x = 300.0;
+    s.tx.send(Event::Strokes {
+        session_id: "ses_live".into(),
+        elements: vec![moved],
+        removed_ids: vec![],
+        stage: None,
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    let preview = s.preview.as_ref().unwrap();
+    assert_eq!(
+        preview.elements.iter().filter(|e| e.id == "ai-1").count(),
+        1
+    );
+    assert_eq!(
+        preview.elements.iter().find(|e| e.id == "ai-1").unwrap().x,
+        300.0
+    );
+
+    // Events from another session are ignored.
+    s.tx.send(Event::Stage {
+        session_id: "ses_other".into(),
+        stage: crate::scene::Stage::Finish,
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    assert_eq!(s.ai_panel.run.stage, Some(crate::scene::Stage::Contour));
+
+    // Failure ends the run's view: nothing staged is left, and nothing was committed.
+    s.tx.send(Event::Failed {
+        session_id: "ses_live".into(),
+        message: "boom".into(),
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    assert!(s.preview.is_none());
+    assert!(s.ai_panel.run.staged.is_empty());
+    assert_eq!(s.store.document.elements.len(), 1);
+}

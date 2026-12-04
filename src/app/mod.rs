@@ -14,7 +14,7 @@ pub mod style;
 mod tests;
 pub mod text;
 
-pub use assist::AiPanel;
+pub use assist::{AiPanel, RunView};
 pub use clipboard::PasteIntent;
 // Command and Align2 are the chrome agent's entry point into this module; re-exported for a
 // bin crate, where unused_imports cannot see a consumer outside this tree.

@@ -2,6 +2,7 @@
 use super::{AppState, Modal, SPINNER_FRAME};
 use crate::ai::{self, Client, Event};
 use crate::persistence::Event as SaveEvent;
+use crate::scene::{Document, Element, Stage};
 use rune::{TextEdit, Tx};
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,20 @@ pub struct AiPanel {
     pub open: bool,
     /// The mode the person picked; None means guess it from the prompt text.
     pub mode: Option<ai::Mode>,
+    /// What the current run has shown so far.
+    pub run: RunView,
+}
+
+/// The live view of one run: its stage, the strokes it has staged, and what it looked at.
+#[derive(Default)]
+pub struct RunView {
+    pub stage: Option<Stage>,
+    /// Elements the run has added or changed, in drawing order. Committed only at Finished.
+    pub staged: Vec<Element>,
+    /// Elements of the frozen document that the run has removed.
+    pub removed: Vec<String>,
+    /// The last world rectangle the AI looked at: x, y, width, height.
+    pub looked: Option<[f32; 4]>,
 }
 
 impl AppState {
@@ -30,6 +45,65 @@ impl AppState {
             self.ai_panel.mode = None;
         }
         self.prompt.focused = self.active_session.is_none();
+    }
+
+    /// Time since the current run started, while one is running.
+    pub fn run_elapsed(&self) -> Option<std::time::Duration> {
+        self.spinner_started.map(|started| started.elapsed())
+    }
+
+    /// The frozen document with this run's strokes applied: what the canvas shows while the AI works.
+    pub fn staged_document(&self) -> Document {
+        let run = &self.ai_panel.run;
+        let mut document = self.store.document.clone();
+        let mut elements: Vec<Element> = document
+            .elements
+            .into_iter()
+            .filter(|e| !run.removed.contains(&e.id))
+            .collect();
+        for staged in &run.staged {
+            match elements.iter_mut().find(|e| e.id == staged.id) {
+                Some(slot) => *slot = staged.clone(),
+                None => elements.push(staged.clone()),
+            }
+        }
+        document.elements = elements;
+        document
+    }
+
+    /// Records one accepted call of the run and shows it on the canvas (not committed).
+    fn stage_strokes(
+        &mut self,
+        elements: Vec<Element>,
+        removed_ids: Vec<String>,
+        stage: Option<Stage>,
+    ) {
+        let run = &mut self.ai_panel.run;
+        if let Some(stage) = stage {
+            run.stage = Some(stage);
+        }
+        for id in removed_ids {
+            let before = run.staged.len();
+            run.staged.retain(|e| e.id != id);
+            if run.staged.len() == before {
+                run.removed.push(id);
+            }
+        }
+        for element in elements {
+            match run.staged.iter_mut().find(|e| e.id == element.id) {
+                Some(slot) => *slot = element,
+                None => run.staged.push(element),
+            }
+        }
+        if self.gesture.is_none() {
+            self.preview = Some(self.staged_document());
+        }
+    }
+
+    /// A finished or failed run no longer has staged strokes; its stage list stays visible.
+    fn end_run_view(&mut self) {
+        self.ai_panel.run.staged.clear();
+        self.ai_panel.run.removed.clear();
     }
 
     pub fn close_ai_panel(&mut self) {
@@ -68,6 +142,7 @@ impl AppState {
         match request {
             Ok(id) => {
                 self.active_session = Some(id);
+                self.ai_panel.run = RunView::default();
                 self.spinner = 0;
                 self.spinner_started = Some(Instant::now());
                 self.prompt.focused = false;
@@ -82,6 +157,7 @@ impl AppState {
     pub fn cancel_ai(&mut self) {
         if let Some(id) = self.active_session.take() {
             self.spinner_started = None;
+            self.end_run_view();
             if let Some(client) = &self.client {
                 client.cancel(&id);
             }
@@ -232,6 +308,24 @@ impl AppState {
                         });
                     }
                 }
+                Event::Strokes {
+                    session_id,
+                    elements,
+                    removed_ids,
+                    stage,
+                } if self.active_session.as_deref() == Some(&session_id) => {
+                    self.stage_strokes(elements, removed_ids, stage);
+                }
+                Event::Stage { session_id, stage }
+                    if self.active_session.as_deref() == Some(&session_id) =>
+                {
+                    self.ai_panel.run.stage = Some(stage);
+                }
+                Event::Look { session_id, world }
+                    if self.active_session.as_deref() == Some(&session_id) =>
+                {
+                    self.ai_panel.run.looked = Some(world);
+                }
                 Event::Assets { session_id, files }
                     if self.active_session.as_deref() == Some(&session_id) =>
                 {
@@ -246,6 +340,7 @@ impl AppState {
                     self.active_session = None;
                     self.spinner_started = None;
                     self.preview = None;
+                    self.end_run_view();
                     if self.gesture.is_some() {
                         self.status = "No changes".into();
                         self.error = Some(
@@ -281,6 +376,7 @@ impl AppState {
                     self.active_session = None;
                     self.spinner_started = None;
                     self.preview = None;
+                    self.end_run_view();
                     self.status = "AI unavailable".into();
                     self.error = Some(message);
                 }
