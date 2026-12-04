@@ -974,9 +974,15 @@ pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         Some(id) => id,
         None => draft.new_id(),
     };
-    (e.x, e.y) = (x, y);
+    e.y = y;
     e.w = geometry::round(lettering.width.max(1.0));
     e.h = geometry::round(lettering.height.max(1.0));
+    // `at` is the top left corner, the top centre for center, or the top right for right.
+    e.x = match align {
+        Align::Left => x,
+        Align::Center => x - e.w / 2.0,
+        Align::Right => x - e.w,
+    };
     e.d = Some(lettered_path(&lettering, align));
     e.closed = false;
     e.author = Some(crate::scene::Author::Ai);
@@ -1275,6 +1281,33 @@ mod tests {
         );
         let added: Vec<_> = d.added().map(|e| e.parent.clone()).collect();
         assert_eq!(added, [Some("card".to_owned()), None]);
+    }
+
+    #[test]
+    fn letter_alignment_is_measured_from_at() {
+        for (align, want) in [("center", 300.0), ("right", 300.0)] {
+            let mut d = draft();
+            run(
+                &mut d,
+                "letter",
+                json!({"text":"Fox den","at":[300,50],"size":30,"align":align}),
+            );
+            let e = &d.document.elements[0];
+            let centre = e.x + e.w / 2.0;
+            let right = e.x + e.w;
+            if align == "center" {
+                assert!((centre - want).abs() < 1.0, "centre at {centre}");
+            } else {
+                assert!((right - want).abs() < 1.0, "right edge at {right}");
+            }
+        }
+        let mut d = draft();
+        run(
+            &mut d,
+            "letter",
+            json!({"text":"Fox","at":[300,50],"size":30}),
+        );
+        assert_eq!(d.document.elements[0].x, 300.0);
     }
 
     #[test]

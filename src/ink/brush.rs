@@ -337,9 +337,21 @@ impl InkStroke {
     }
 
     /// The painted area as one polygon for the nonzero rule, with round caps. Pen-up moves are
-    /// zero-width bridges that paint nothing.
+    /// zero-width bridges that paint nothing here, but the polygon walks through them: prefer
+    /// [`InkStroke::outlines`], which keeps each run of ink apart.
     pub fn outline_polygon(&self) -> Vec<[f32; 2]> {
         outline(&self.samples)
+    }
+
+    /// One polygon per run of ink between pen-up moves, each with round caps. Painting them
+    /// separately means no bridge can draw a line across the gap between two strokes.
+    pub fn outlines(&self) -> Vec<Vec<[f32; 2]>> {
+        self.samples
+            .split(|s| s.width <= 0.0)
+            .filter(|run| !run.is_empty())
+            .map(outline)
+            .filter(|polygon| polygon.len() >= 3)
+            .collect()
     }
 }
 
