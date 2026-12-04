@@ -267,42 +267,59 @@ pub(super) fn hand_shape(
         _ => return super::shapes::boxed(local, e, theme),
     };
     let hand = hand_profile(e.hand.unwrap_or(Hand::Sketch), mine);
-    let lw = super::shapes::line_width(e, local.zoom);
+    // Ink is generated in world units and then scaled by `placed`; do not scale it twice.
+    let lw = (e.style.stroke_width > 0.0).then_some(e.style.stroke_width);
     let fill_color = theme.fill(e);
     let ink_color = theme.color(&e.style.stroke);
     let outline = local.all(&geometry::outline(e, 0.06 / local.zoom));
-    let mut out: Vec<El> =
+    let mut out: Vec<El> = if matches!(e.style.fill_style, FillStyle::Marker | FillStyle::Hatch) {
+        let mut region = e.clone();
+        region.x = 0.0;
+        region.y = 0.0;
+        region.rotation = 0.0;
+        let points = geometry::outline(&region, 0.06);
+        region.x = e.x;
+        region.y = e.y;
+        region.rotation = e.rotation;
+        region.points = points;
+        fill(local, &region, theme, &hand).into_iter().collect()
+    } else {
         super::shapes::region(local, e, std::slice::from_ref(&outline), true, fill_color)
             .into_iter()
-            .collect();
-    let Some(_) = lw else { return out };
+            .collect()
+    };
+    let Some(lw) = lw else { return out };
     if ink_color.a <= 0.0 {
         return out;
     }
     let sides = ink::outline::outline(kind, e.w, e.h, e.style.corner_radius);
-    out.extend(layer(local, ink_color, |color| {
-        sides
-            .iter()
-            .enumerate()
-            .fold(Shape::new(), |shape, (i, side)| {
-                let closed = kind == ink::outline::Shape::Ellipse;
-                let input = StrokeInput {
-                    points: side,
-                    d: None,
-                    closed,
-                    brush: Brush::Ink,
-                    hand: &hand,
-                    // StrokeInput is in world units; `placed` applies zoom afterwards.
-                    size: e.style.stroke_width,
-                    pressure: &[],
-                    time_ms: &[],
-                    seed: &format!("{}-side-{i}", e.id),
-                    natural: false,
-                };
-                let polygon = ink::ink(&input).outline_polygon();
-                paint(shape, &placed(local, e, &polygon), color)
-            })
-    }));
+    let opacity = ink::look(e.brush.unwrap_or(Brush::Ink)).opacity;
+    out.extend(layer(
+        local,
+        ink_color.alpha(ink_color.a * opacity),
+        |color| {
+            sides
+                .iter()
+                .enumerate()
+                .fold(Shape::new(), |shape, (i, side)| {
+                    let closed = kind == ink::outline::Shape::Ellipse;
+                    let input = StrokeInput {
+                        points: side,
+                        d: None,
+                        closed,
+                        brush: e.brush.unwrap_or(Brush::Ink),
+                        hand: &hand,
+                        size: lw, // StrokeInput is in world units; `placed` applies zoom afterwards.
+                        pressure: &[],
+                        time_ms: &[],
+                        seed: &format!("{}-side-{i}", e.id),
+                        natural: false,
+                    };
+                    let polygon = ink::ink(&input).outline_polygon();
+                    paint(shape, &placed(local, e, &polygon), color)
+                })
+        },
+    ));
     out
 }
 

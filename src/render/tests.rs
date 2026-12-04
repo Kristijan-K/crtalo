@@ -2,6 +2,63 @@ use super::*;
 use crate::scene::{Arrowhead, Bindings, Brush, FillStyle, Hand, Route};
 use rune::{Cx, Env, Runtime, TextEdit};
 
+#[test]
+fn replay_cursor_is_painted_above_existing_filled_shapes() {
+    let mut doc = Document::default();
+    let mut shape = Element::new("ellipse", 0.0, 0.0);
+    shape.id = "opaque-shape".into();
+    let mut nib = Element::new("freehand", 20.0, 20.0);
+    nib.id = "opendraw-replay-tool-1".into();
+    nib.closed = true;
+    nib.style.fill = "#000000".into();
+    nib.style.stroke = "transparent".into();
+    nib.source = Some(crate::scene::SourceData {
+        format: "opendraw-replay-cursor".into(),
+        text: String::new(),
+    });
+    doc.elements = vec![shape, nib];
+    assert_eq!(paint_order(&doc), [0, 1]);
+}
+
+#[test]
+fn ordinary_user_ids_do_not_turn_into_replay_cursors() {
+    let mut doc = Document::default();
+    let mut e = Element::new("rect", 100.0, 100.0);
+    e.id = "opendraw-replay-tool-1".into();
+    doc.elements.push(e);
+    let mut canvas = Canvas::new(doc);
+    canvas.only = Some(["different".to_owned()].into());
+    assert!(shown(&canvas.runtime()).is_empty());
+}
+
+#[test]
+fn only_filter_keeps_the_selected_partial_stroke_and_replay_cursor() {
+    let mut doc = Document::default();
+    let mut stroke = Element::new("freehand", 100.0, 100.0);
+    stroke.id = "wanted".into();
+    stroke.points = vec![[0.0, 0.0], [250.0, 120.0]];
+    doc.elements.push(stroke);
+    let frame = (1..40)
+        .map(|t| crate::replay::moment(&doc, t as f32 / 10.0, Some(4.0), true))
+        .find(|f| {
+            f.elements
+                .iter()
+                .any(|e| e.id.starts_with("opendraw-replay-0-"))
+        })
+        .expect("a progressive frame");
+    let mut canvas = Canvas::new(frame);
+    canvas.only = Some(["wanted".to_owned()].into());
+    let shown = shown(&canvas.runtime());
+    assert!(
+        shown.iter().any(|s| s.starts_with("opendraw-replay-0-")),
+        "{shown:?}"
+    );
+    assert!(
+        shown.iter().any(|s| s.starts_with("opendraw-replay-tool-")),
+        "{shown:?}"
+    );
+}
+
 fn theme(paper: Option<&str>, dark: bool) -> Theme {
     Theme::on_paper(paper, dark)
 }

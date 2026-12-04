@@ -44,12 +44,15 @@ pub struct ReplayBar {
     /// The moment at `position`, shown on the canvas.
     pub frame: Document,
     last: Option<Instant>,
+    prepared: replay::ReplayPlan,
+    mine: Option<crate::ink::HandProfile>,
 }
 
 impl ReplayBar {
-    fn new(document: Document, speed: Speed) -> Self {
-        let (duration, stages) = replay::schedule(&document, speed.target()).unwrap_or_default();
-        let frame = replay::moment(&document, 0.0, speed.target(), true);
+    fn new(document: Document, speed: Speed, mine: Option<crate::ink::HandProfile>) -> Self {
+        let prepared = replay::ReplayPlan::new(&document, speed.target(), mine.as_ref());
+        let (duration, stages) = prepared.schedule().unwrap_or_default();
+        let frame = prepared.moment(&document, 0.0, true);
         Self {
             document,
             position: 0.0,
@@ -59,13 +62,15 @@ impl ReplayBar {
             stages,
             frame,
             last: None,
+            prepared,
+            mine,
         }
     }
 
     /// Moves to `seconds` and redraws the frame there.
     pub fn seek(&mut self, seconds: f32) {
         self.position = seconds.clamp(0.0, self.duration);
-        self.frame = replay::moment(&self.document, self.position, self.speed.target(), true);
+        self.frame = self.prepared.moment(&self.document, self.position, true);
     }
 
     /// Advances the replay by `dt` seconds while it plays; stops at the end.
@@ -89,10 +94,11 @@ impl ReplayBar {
         } else {
             0.0
         };
-        let fresh = ReplayBar::new(self.document.clone(), speed);
+        let fresh = ReplayBar::new(self.document.clone(), speed, self.mine);
         self.speed = speed;
         self.duration = fresh.duration;
         self.stages = fresh.stages;
+        self.prepared = fresh.prepared;
         self.seek(fraction * self.duration);
     }
 }
@@ -100,7 +106,7 @@ impl ReplayBar {
 impl AppState {
     /// Opens the replay of `document` (a part of the drawing), playing from the start.
     pub(super) fn open_replay_document(&mut self, document: Document) {
-        let mut bar = ReplayBar::new(document, Speed::One);
+        let mut bar = ReplayBar::new(document, Speed::One, self.mine_hand);
         bar.playing = true;
         bar.last = Some(Instant::now());
         self.replay_bar = Some(bar);
@@ -113,7 +119,7 @@ impl AppState {
         if self.gesture.is_some() || self.active_session.is_some() || self.modal != Modal::None {
             return;
         }
-        let mut bar = ReplayBar::new(self.store.document.clone(), Speed::One);
+        let mut bar = ReplayBar::new(self.store.document.clone(), Speed::One, self.mine_hand);
         bar.playing = true;
         bar.last = Some(Instant::now());
         self.replay_bar = Some(bar);
@@ -273,7 +279,7 @@ mod tests {
 
     #[test]
     fn playing_advances_to_the_end_then_stops() {
-        let mut bar = ReplayBar::new(stroked(), Speed::One);
+        let mut bar = ReplayBar::new(stroked(), Speed::One, None);
         assert!(bar.duration > 0.0);
         bar.playing = true;
         bar.advance(bar.duration / 2.0);
@@ -286,7 +292,7 @@ mod tests {
     #[test]
     fn the_frame_is_the_moment_at_the_position_and_the_last_is_the_drawing() {
         let doc = stroked();
-        let mut bar = ReplayBar::new(doc.clone(), Speed::One);
+        let mut bar = ReplayBar::new(doc.clone(), Speed::One, None);
         bar.seek(bar.duration * 0.5);
         assert_eq!(
             bar.frame,
@@ -298,10 +304,31 @@ mod tests {
 
     #[test]
     fn a_faster_pace_is_shorter_and_keeps_the_place_in_the_drawing() {
-        let mut bar = ReplayBar::new(stroked(), Speed::One);
+        let mut bar = ReplayBar::new(stroked(), Speed::One, None);
         bar.seek(bar.duration / 2.0);
         bar.set_speed(Speed::Two);
         assert!(bar.duration < 8.0);
         assert!((bar.position / bar.duration - 0.5).abs() < 1e-3);
+    }
+
+    #[test]
+    fn calibrated_hand_is_used_for_replay_and_survives_speed_changes() {
+        let mut doc = stroked();
+        doc.elements[0].hand = Some(crate::scene::Hand::Mine);
+        let taught = crate::ink::HandProfile {
+            wobble: 3.2,
+            ..crate::ink::profile(crate::scene::Hand::Sketch)
+        };
+        let mut bar = ReplayBar::new(doc.clone(), Speed::One, Some(taught));
+        bar.seek(3.0);
+        assert_eq!(
+            bar.frame,
+            replay::moment_with(&doc, 3.0, Speed::One.target(), true, Some(&taught))
+        );
+        bar.set_speed(Speed::Two);
+        assert_eq!(
+            bar.frame,
+            replay::moment_with(&doc, bar.position, Speed::Two.target(), true, Some(&taught))
+        );
     }
 }

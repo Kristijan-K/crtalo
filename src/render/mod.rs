@@ -179,6 +179,12 @@ thread_local! {
 /// pen work, and a flat fill must never cover an outline drawn before it, so these are painted
 /// first.
 pub(super) fn is_wash(e: &Element) -> bool {
+    if e.source
+        .as_ref()
+        .is_some_and(|s| s.format == "opendraw-replay")
+    {
+        return e.stage == Some(Stage::Colour);
+    }
     matches!(e.brush, Some(Brush::Marker | Brush::Highlighter))
         || matches!(e.style.fill_style, FillStyle::Hatch | FillStyle::Marker)
         || fill_only(e)
@@ -196,13 +202,25 @@ fn fill_only(e: &Element) -> bool {
 /// keeps document order (and frames still come before the elements inside them), so ink always
 /// lands on top of colour.
 pub(crate) fn paint_order(document: &Document) -> Vec<usize> {
-    let (mut back, front): (Vec<usize>, Vec<usize>) =
-        geometry::draw_order(document).into_iter().partition(|&i| {
-            let e = &document.elements[i];
-            e.kind == "frame" || is_wash(e)
-        });
+    let order = geometry::draw_order(document);
+    // The cursor is an overlay, not a wash. Otherwise an already-finished opaque shape can
+    // cover its nib and make the visible end of the pen appear far from the stroke head.
+    let (drawing, cursor): (Vec<usize>, Vec<usize>) = order
+        .into_iter()
+        .partition(|&i| !replay_cursor(&document.elements[i]));
+    let (mut back, front): (Vec<usize>, Vec<usize>) = drawing.into_iter().partition(|&i| {
+        let e = &document.elements[i];
+        e.kind == "frame" || is_wash(e)
+    });
     back.extend(front);
+    back.extend(cursor);
     back
+}
+
+fn replay_cursor(e: &Element) -> bool {
+    e.source
+        .as_ref()
+        .is_some_and(|s| s.format == "opendraw-replay-cursor")
 }
 
 /// Draw every visible element onto `root`, in painting order.
@@ -212,7 +230,14 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
     let zoom = context.viewport.zoom;
     for i in paint_order(document) {
         let e = &document.elements[i];
-        if e.hidden || context.only.is_some_and(|only| !only.contains(&e.id)) {
+        let cursor = replay_cursor(e);
+        let replay_source = e.source.as_ref().filter(|s| s.format == "opendraw-replay");
+        let filtered = context.only.is_some_and(|only| {
+            !only.contains(&e.id)
+                && !cursor
+                && replay_source.is_none_or(|s| !only.contains(&s.text))
+        });
+        if e.hidden || filtered {
             continue;
         }
         let strokes = if geometry::is_path(e) {
