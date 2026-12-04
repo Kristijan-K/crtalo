@@ -7,7 +7,7 @@ use super::{AppState, Modal};
 use crate::geometry::{self, Point};
 use crate::scene::{Author, Bindings, Brush, Document, Element};
 use rune::{Drag, Phase, TextEdit, WheelEvent};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const MAX_PEN_POINTS: usize = 50_000;
 // Even the largest validated world coordinates must fit in a small editor window.
@@ -141,8 +141,19 @@ impl Pen {
         let mut e = Element::new("freehand", x, y);
         (e.x, e.y, e.w, e.h) = (x, y, high(0) - x, high(1) - y);
         e.points = self.points.iter().map(|p| [p[0] - x, p[1] - y]).collect();
-        if self.pressure.len() == e.points.len() {
-            e.pressure = self.pressure;
+        // Pressure the device reported for these points, when it did; otherwise none.
+        let times: Vec<Instant> = self
+            .time_ms
+            .iter()
+            .map(|ms| self.started + Duration::from_millis(u64::from(*ms)))
+            .collect();
+        let pressure = if self.pressure.len() == e.points.len() {
+            self.pressure
+        } else {
+            crate::tablet::pressure_for(&times)
+        };
+        if pressure.len() == e.points.len() {
+            e.pressure = pressure;
         }
         e.time_ms = self.time_ms;
         e.author = Some(Author::User);
@@ -308,6 +319,10 @@ impl AppState {
     }
 
     pub fn drag(&mut self, drag: &mut Drag, mods: rune::Mods) {
+        if self.modal == Modal::Calibrate {
+            self.calibrate_drag(drag);
+            return;
+        }
         if self.modal != Modal::None {
             return;
         }

@@ -24,6 +24,8 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         match s.modal {
             Modal::Text => s.finish_text(true),
             Modal::Replay => s.close_replay(),
+            Modal::Calibrate => s.close_calibration(),
+            Modal::StampName => s.close_stamp_name(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
             Modal::None if s.presenting() => s.stop_presenting(),
@@ -87,6 +89,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('z') => {
             s.run(Command::Undo, tx);
+            true
+        }
+        Key::Command('k') if ev.mods.alt => {
+            s.run(Command::SaveStamp, tx);
             true
         }
         Key::Command('k') => {

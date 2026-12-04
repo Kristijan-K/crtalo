@@ -1,5 +1,6 @@
 //! The window: canvas, chrome, style panel and dialogs.
 mod ai_panel;
+mod calibrate;
 mod canvas;
 mod chrome;
 mod history;
@@ -13,6 +14,7 @@ mod paste_chooser;
 mod present;
 mod recovery;
 mod replay_bar;
+mod stamps;
 mod style_panel;
 mod toolbar;
 
@@ -133,6 +135,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(canvas::grid(&context, &canvas_palette));
     }
     root = root.child(canvas::document(s, &context, &theme, &canvas_palette));
+    if s.modal == Modal::Calibrate {
+        return calibrate::view(root, s, w, h, &p);
+    }
     if let Some(chooser) = paste_chooser::paste_chooser(s, w, h, &p) {
         root = root.child(chooser);
     }
@@ -172,6 +177,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Some(Popover::FileMenu) => root = root.child(toolbar::file_menu(&p)),
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p)),
         Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(&p)),
+        Some(Popover::Stamps) => root = root.child(stamps::popover(s, &p)),
         Some(Popover::MoreTools) => {
             let (x, _, _) = toolbar::placement(w);
             root = root.child(toolbar::more_flyout(s, &p, x));
@@ -229,6 +235,7 @@ const MENU: &[(&str, Command)] = &[
     ("Flip horizontal", Command::FlipHorizontal),
     ("Flip vertical", Command::FlipVertical),
     ("Paste style", Command::PasteStyle),
+    ("Save as stamp", Command::SaveStamp),
 ];
 
 fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {

@@ -26,6 +26,8 @@ pub struct Headless {
     pub size: Option<[f32; 2]>,
     /// The dark theme for exports and pictures.
     pub dark: bool,
+    /// The person's own hand as JSON, for `Hand::Mine`, instead of the saved one.
+    pub hand: Option<crate::ink::HandProfile>,
     /// Pixels per drawing unit for PNG exports: 1, 2 or 3.
     pub export_scale: Option<f32>,
 }
@@ -158,6 +160,13 @@ impl Headless {
                     out.dark = needed()? == "dark";
                     i += 1;
                 }
+                "--hand-json" => {
+                    let text = needed()?;
+                    let hand = serde_json::from_str(&text)
+                        .map_err(|e| format!("--hand-json is a hand profile as JSON: {e}"))?;
+                    out.hand = Some(hand);
+                    i += 1;
+                }
                 _ => {}
             }
             i += 1;
@@ -287,5 +296,26 @@ mod tests {
             .viewport(&Document::default(), [1.0, 1.0]),
             Viewport::default()
         );
+    }
+}
+
+#[cfg(test)]
+mod hand_flag_tests {
+    use super::*;
+
+    fn args(text: &str) -> Vec<String> {
+        text.split(' ').map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn hand_json_is_the_person_hand_or_an_error() {
+        let parsed = Headless::parse(&args("--hand-json {\"wobble\":2.5}")).expect("parses");
+        assert_eq!(parsed.hand.map(|h| h.wobble), Some(2.5));
+        assert_eq!(
+            Headless::parse(&args("--plain")).expect("parses").hand,
+            None
+        );
+        assert!(Headless::parse(&args("--hand-json {nope")).is_err());
+        assert!(Headless::parse(&args("--hand-json")).is_err());
     }
 }

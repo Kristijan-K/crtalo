@@ -43,6 +43,7 @@ fn import_text(
 const FIELDS: &[Field] = &[
     ("image", &["picture"]),
     ("code", &[]),
+    ("stamp", &[]),
     ("mermaid", &[]),
     ("svg", &[]),
     ("sql", &["ddl"]),
@@ -64,7 +65,7 @@ const FIELDS: &[Field] = &[
 pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
     let mut problems = Problems::default();
     let call = Object::read(arguments, "", FIELDS, &mut problems);
-    let given: Vec<&str> = ["image", "code"]
+    let given: Vec<&str> = ["image", "code", "stamp"]
         .iter()
         .chain(TEXT_FORMATS)
         .copied()
@@ -82,7 +83,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         problems.add(
             "arguments",
             if given.is_empty() {
-                "give one of image, code, mermaid, svg, sql, compose, openapi, excalidraw or table"
+                "give one of image, code, stamp, mermaid, svg, sql, compose, openapi, excalidraw or table"
                     .to_owned()
             } else {
                 format!("give only one of {}", given.join(", "))
@@ -155,6 +156,10 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
             e.label = title;
             vec![e]
         }
+        "stamp" => match super::stamp::elements(draft, host, &text.unwrap_or_default(), size, at) {
+            Ok(elements) => elements,
+            Err(e) => return Err(Problems::one("stamp", e)),
+        },
         "code" => {
             let text = text.unwrap_or_default();
             let columns = text

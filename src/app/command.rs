@@ -151,6 +151,8 @@ pub enum Align2 {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     SelectTool(Tool),
+    /// Save the selection as a stamp, after asking for its name.
+    SaveStamp,
     /// Insert a default-size element of this tool's shape kind at the pointer.
     Insert,
     OpenText,
@@ -258,6 +260,7 @@ impl AppState {
             Command::SelectAll => !busy && !self.store.document.elements.is_empty(),
             Command::CycleSelection { .. } => !busy && !self.store.document.elements.is_empty(),
             Command::Group => !busy && self.selected.len() >= 2 && unlocked(),
+            Command::SaveStamp => !busy && !self.selected.is_empty(),
             Command::Ungroup => {
                 !busy
                     && self.selected.iter().any(|id| {
@@ -306,6 +309,7 @@ impl AppState {
             }
             Command::CycleSelection { backward } => self.cycle_selection(backward),
             Command::Group => self.group_selected(),
+            Command::SaveStamp => self.begin_save_stamp(),
             Command::Ungroup => self.ungroup_selected(),
             Command::Lock => self.set_locked(true),
             Command::Unlock => self.set_locked(false),

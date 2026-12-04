@@ -630,6 +630,7 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
 #[derive(Clone, Copy)]
 enum MoreAction {
     Tool(Tool),
+    Stamps,
     Code,
     Ui,
 }
@@ -643,6 +644,7 @@ const MORE_TOOLS: &[(&str, &str, &str, &str, MoreAction)] = &[
         MoreAction::Tool(Tool::Image),
     ),
     ("tool-code", "code", "Code card", "`", MoreAction::Code),
+    ("tool-stamps", "image", "Stamps", "", MoreAction::Stamps),
     ("tool-ui", "ui", "UI primitive", "U", MoreAction::Ui),
     (
         "tool-laser",
@@ -663,6 +665,7 @@ const MORE_TOOLS: &[(&str, &str, &str, &str, MoreAction)] = &[
 fn run_more(s: &mut AppState, action: MoreAction, tx: &mut rune::Tx) {
     s.popover = None;
     match action {
+        MoreAction::Stamps => s.open_stamps(),
         MoreAction::Tool(tool) => s.run(Command::SelectTool(tool), tx),
         MoreAction::Code => s.insert("code"),
         MoreAction::Ui => {
@@ -679,7 +682,7 @@ fn more_tool_button(p: &Palette, s: &AppState, item: &(&str, &str, &str, &str, M
     let on = match action {
         MoreAction::Tool(tool) => s.tool == tool,
         MoreAction::Ui => s.modal == Modal::Picker,
-        MoreAction::Code => false,
+        MoreAction::Code | MoreAction::Stamps => false,
     };
     tool(p, key, glyph, name, shortcut, on)
         .on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx))
@@ -693,7 +696,7 @@ pub(super) fn more_flyout(s: &AppState, p: &Palette, x: f32) -> El {
         let on = match action {
             MoreAction::Tool(tool) => s.tool == tool,
             MoreAction::Ui => s.modal == Modal::Picker,
-            MoreAction::Code => false,
+            MoreAction::Code | MoreAction::Stamps => false,
         };
         body = body.child(
             row()

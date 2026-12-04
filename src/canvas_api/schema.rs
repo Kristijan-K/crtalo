@@ -231,6 +231,18 @@ fn shapes() -> Tool {
     }
 }
 
+/// The saved stamps a model can place by name.
+fn stamps() -> Tool {
+    Tool {
+        name: "stamps",
+        title: "List stamps",
+        read_only: true,
+        destructive: false,
+        description: r##"List the saved stamps by name and size, to place with place {"stamp":"name"}. Example: {}"##,
+        schema: object(&[], json!({})),
+    }
+}
+
 fn place(profile: Profile) -> Tool {
     let description = if profile == Profile::Headless {
         r##"Put an image (absolute path or base64) or code card on the canvas. Mermaid, svg, sql and table import is not available until the import adapter is connected. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"code":"fn main() {}","lang":"rust","at":[80,80]}"##
@@ -248,6 +260,7 @@ fn place(profile: Profile) -> Tool {
             json!({
                 "image": {"anyOf":[{"type":"string"},{"type":"object","properties":{"path":{"type":"string"},"data":{"type":"string"},"id":{"type":"string"}}}]},
                 "code": {"type":"string"},
+                "stamp": text("Name of a saved stamp (see stamps), placed whole"),
                 "mermaid": {"type":"string"},
                 "svg": {"type":"string"},
                 "sql": {"type":"string"},
@@ -342,6 +355,7 @@ fn headless() -> Vec<Tool> {
         look_tool(),
         revise(),
         place(Profile::Headless),
+        stamps(),
         finish(Profile::Headless),
         Tool {
             name: "export",
@@ -490,6 +504,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             look_tool(),
             revise(),
             place(profile),
+            stamps(),
             layout_align(),
             finish(profile),
         ],

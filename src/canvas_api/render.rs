@@ -64,6 +64,8 @@ pub struct Shot<'a> {
     pub plain: bool,
     pub grid: bool,
     pub only: &'a [String],
+    /// The person's own hand, for `hand: "mine"`; the picture is drawn with it when given.
+    pub mine: Option<&'a crate::ink::HandProfile>,
 }
 
 /// The document as it should be drawn. The frame is also put into the viewport, so the crop is right
@@ -179,6 +181,10 @@ fn arguments(shot: &Shot, scene: &Path) -> Vec<OsString> {
     if !shot.only.is_empty() {
         add("--only");
         add(&shot.only.join(","));
+    }
+    if let Some(hand) = shot.mine {
+        add("--hand-json");
+        add(&serde_json::to_string(hand).unwrap_or_default());
     }
     args
 }
@@ -438,6 +444,8 @@ pub struct LocalHost {
     pub readable: Vec<PathBuf>,
     pub changes: Vec<super::Change>,
     pub looks: Vec<geometry::Rect>,
+    /// The person's own hand, drawn for `hand: "mine"` in pictures for the model.
+    pub mine: Option<crate::ink::HandProfile>,
 }
 
 impl LocalHost {
@@ -449,6 +457,7 @@ impl LocalHost {
             readable: readable.to_vec(),
             changes: Vec::new(),
             looks: Vec::new(),
+            mine: crate::app::hand::saved(),
         }
     }
 }
@@ -467,6 +476,7 @@ impl Host for LocalHost {
                 plain: true,
                 grid: request.grid,
                 only: &request.only,
+                mine: self.mine.as_ref(),
             },
             &self.directory,
         )
@@ -509,6 +519,7 @@ mod tests {
             plain: true,
             grid: true,
             only: &[],
+            mine: None,
         }
     }
 
@@ -609,5 +620,51 @@ mod tests {
         assert!(read_asset(std::slice::from_ref(&dir), "../ok.png").is_err());
         assert!(store_asset(&dir, &png, "svgz/../x").is_err());
         fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod mine_tests {
+    use super::*;
+    use crate::ink::HandProfile;
+    use crate::scene::Document;
+
+    fn picture_args(mine: Option<&HandProfile>) -> Vec<String> {
+        let document = Document::default();
+        let shot = Shot {
+            document: &document,
+            assets: &[],
+            frame: Frame {
+                world: [0.0, 0.0, 100.0, 100.0],
+                px: [100, 100],
+                scale: 1.0,
+            },
+            dark: false,
+            paper: None,
+            plain: true,
+            grid: false,
+            only: &[],
+            mine,
+        };
+        arguments(&shot, Path::new("scene.json"))
+            .into_iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn pictures_for_the_model_carry_the_persons_hand() {
+        let taught = HandProfile {
+            wobble: 3.0,
+            ..HandProfile::default()
+        };
+        let with = picture_args(Some(&taught));
+        let at = with
+            .iter()
+            .position(|a| a == "--hand-json")
+            .expect("flag passed");
+        let parsed: HandProfile = serde_json::from_str(&with[at + 1]).expect("JSON profile");
+        assert_eq!(parsed, taught);
+        assert!(!picture_args(None).iter().any(|a| a == "--hand-json"));
     }
 }

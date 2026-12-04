@@ -17,6 +17,7 @@ mod revise;
 pub mod rpc;
 mod schema;
 mod shapes;
+mod stamp;
 mod state;
 
 pub use args::Problems;
@@ -138,6 +139,7 @@ impl Mode {
                 "revise",
                 "shapes",
                 "place",
+                "stamps",
                 "finish",
             ],
             Mode::Annotate => &[
@@ -157,6 +159,7 @@ impl Mode {
                 "look",
                 "revise",
                 "place",
+                "stamps",
                 "layout_align",
                 "draw",
                 "fill",
@@ -306,6 +309,10 @@ pub trait Host {
     /// Called after a change was accepted into the draft.
     fn strokes_added(&mut self, change: &Change);
     fn looked(&mut self, _world: geometry::Rect) {}
+    /// The folder of saved stamps, for the stamps tool and \`place\` with a stamp.
+    fn stamp_folder(&self) -> Option<std::path::PathBuf> {
+        crate::stamps::dir()
+    }
 }
 
 /// Runs one tool against a draft. The draft changes only when the result is not an error.
@@ -353,6 +360,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "shapes" => shapes::shapes(draft, &arguments, host),
         "layout_align" => shapes::layout_align(draft, &arguments, host, true),
         "place" => place::place(draft, &arguments, host),
+        "stamps" => stamp::list(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),
         "finish" => state::finish(draft, &arguments),
         "canvas_get_state" => state::legacy_get_state(draft, &arguments),
@@ -387,6 +395,8 @@ pub(crate) mod testing {
         pub looks: Vec<geometry::Rect>,
         pub fail_render: bool,
         pub images: Vec<Vec<u8>>,
+        /// Where stamps are read from. None: no stamps.
+        pub stamps: Option<std::path::PathBuf>,
     }
 
     pub fn png(w: u32, h: u32) -> Vec<u8> {
@@ -419,6 +429,9 @@ pub(crate) mod testing {
         }
         fn looked(&mut self, world: geometry::Rect) {
             self.looks.push(world);
+        }
+        fn stamp_folder(&self) -> Option<std::path::PathBuf> {
+            self.stamps.clone()
         }
     }
 
