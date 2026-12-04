@@ -2003,7 +2003,8 @@ fn pasted_or_dropped_files_become_pictures_code_or_a_status_message() {
         rt.state.store.document.elements.last().unwrap().kind,
         "image"
     );
-    rt.state.paste_files(&[source.clone()], [700.0, 300.0]);
+    rt.state
+        .paste_files(std::slice::from_ref(&source), [700.0, 300.0]);
     rt.frame(0.04);
     assert!(
         rt.state
@@ -2015,7 +2016,8 @@ fn pasted_or_dropped_files_become_pictures_code_or_a_status_message() {
         "source becomes a code card"
     );
     let before = rt.state.store.document.elements.len();
-    rt.state.paste_files(&[binary.clone()], [700.0, 300.0]);
+    rt.state
+        .paste_files(std::slice::from_ref(&binary), [700.0, 300.0]);
     rt.frame(0.06);
     assert_eq!(
         rt.state.store.document.elements.len(),
