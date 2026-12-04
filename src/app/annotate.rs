@@ -298,6 +298,7 @@ pub fn start(s: &mut AppState) {
 /// Ctrl+Shift+C: the selection (its marks included), or the whole drawing when nothing is
 /// selected, copied to the clipboard as a PNG.
 pub fn copy_as_png(s: &mut AppState, tx: &mut Tx) {
+    s.settle_text();
     if s.gesture.is_some() || s.modal != Modal::None {
         return;
     }
@@ -570,6 +571,16 @@ impl AppState {
         self.edit = TextEdit::new("");
         self.edit.focused = true;
         self.modal = Modal::Text;
+    }
+}
+
+impl AppState {
+    /// Commits a note that is still being typed, so that what is saved, exported or copied is what
+    /// is on screen. Does nothing when no note is open.
+    pub fn settle_text(&mut self) {
+        if self.modal == Modal::Text {
+            self.finish_text(false);
+        }
     }
 }
 
@@ -982,6 +993,46 @@ mod tests {
             "inline editing has started in the box"
         );
         assert_eq!(rt.state.image_mode(), Mode::Off);
+    }
+
+    #[test]
+    fn a_note_still_being_typed_is_in_the_export_once_settled() {
+        let mut rt = rt_for(picture_state());
+        rt.state.set_image_mode(Mode::Callout);
+        drag(&mut rt, [150.0, 150.0], [400.0, 300.0]);
+        // Typed, but not yet committed by a press outside the box.
+        rt.state.edit.text = "Pays here".into();
+        assert!(
+            rt.state
+                .store
+                .document
+                .elements
+                .iter()
+                .all(|e| e.label.as_deref() != Some("Pays here")),
+            "the note lives in the editor until it is committed"
+        );
+        // Save, export and Copy as PNG all settle the note first.
+        rt.state.settle_text();
+        assert!(rt.state.modal == Modal::None, "the editor is closed");
+        let doc = rt.state.store.document.clone();
+        assert!(
+            doc.elements
+                .iter()
+                .any(|e| e.label.as_deref() == Some("Pays here")),
+            "the note is in the document"
+        );
+        let svg = crate::export::svg(
+            &doc,
+            &crate::export::Options {
+                viewport: &doc.viewport,
+                size: [800.0, 600.0],
+                dark: false,
+                paper: None,
+                only: None,
+                assets: &[],
+            },
+        );
+        assert!(svg.contains("Pays here"), "the note is in the export");
     }
 
     #[test]
