@@ -1,0 +1,84 @@
+{
+  "title": "Imported diagrams",
+  "about": "Three imports on one diagram canvas: a Mermaid flowchart with box set to its width, an SQL schema with one ERD table per CREATE TABLE, and a CSV table. Each import starts at its at point, its top-left corner. Then look at the whole drawing, and export it.",
+  "calls": [
+    {
+      "note": "A diagram canvas, wide enough for the three imports side by side.",
+      "tool": "canvas_open",
+      "arguments": {
+        "title": "Checkout imports",
+        "brief": "A checkout flow, the orders schema and a status table",
+        "mode": "diagram",
+        "size": [
+          1400,
+          900
+        ]
+      }
+    },
+    {
+      "note": "Mermaid flowchart. at is its top-left corner; box is its width, and the height follows the shape.",
+      "tool": "place",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "mermaid": "flowchart LR\n  A[Cart] --> B{Paid?}\n  B -->|yes| C[Ship]\n  B -->|no| D[Remind]",
+        "at": [
+          60,
+          80
+        ],
+        "box": 620
+      }
+    },
+    {
+      "note": "SQL: each CREATE TABLE becomes an ERD table with its keys, and each REFERENCES becomes an arrow.",
+      "tool": "place",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "sql": "CREATE TABLE customers (id BIGINT PRIMARY KEY, email VARCHAR(255) NOT NULL UNIQUE);\nCREATE TABLE orders (id BIGINT PRIMARY KEY, customer_id BIGINT NOT NULL REFERENCES customers(id), total DECIMAL(12,2));",
+        "at": [
+          60,
+          420
+        ]
+      }
+    },
+    {
+      "note": "CSV: an editable table, placed by its top-left corner too.",
+      "tool": "place",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "table": "Status,Meaning\nPaid,Money received\nShipped,Left the warehouse",
+        "at": [
+          820,
+          420
+        ]
+      }
+    },
+    {
+      "note": "Look at the whole drawing. Imported layout is the importer's: move a part with revise if it crosses another.",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "drawing"
+      }
+    },
+    {
+      "note": "Check the warnings, then finish with a summary.",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "summary": "Checkout flow, orders schema and status table"
+      }
+    },
+    {
+      "note": "The png for the person.",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "drawing"
+      }
+    }
+  ]
+}

@@ -63,6 +63,10 @@ pub const FILES: &[File] = &[
         text: include_str!("../../skills/opendraw/examples/fox-sleeping.json"),
     },
     File {
+        path: "examples/import-diagrams.json",
+        text: include_str!("../../skills/opendraw/examples/import-diagrams.json"),
+    },
+    File {
         path: "examples/login-sequence.json",
         text: include_str!("../../skills/opendraw/examples/login-sequence.json"),
     },

@@ -136,6 +136,7 @@ pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
     Some(match name {
         "canvas_open" => result(open(s, args)),
         "list" => result(list(s, args)),
+        "stamps" => result(stamps(args, crate::stamps::dir())),
         "wait" => result(wait(s, args)),
         "open_in_editor" => result(open_editor(s, args)),
         "export" => result(export(s, args)),
@@ -405,6 +406,16 @@ fn list(s: &Service, args: &Value) -> Result<Value, Value> {
         .map(|w| json!({"window":w.window,"title":w.title}))
         .collect();
     Ok(ToolResult::ok(json!({"drawings":drawings,"windows":windows})).to_mcp())
+}
+
+/// The saved stamps belong to this computer, not to one drawing, so they are listed without an id.
+fn stamps(args: &Value, folder: Option<PathBuf>) -> Result<Value, Value> {
+    let mut p = Problems::default();
+    if args.as_object().is_some_and(|map| !map.is_empty()) {
+        p.add("arguments", "this tool takes no arguments");
+    }
+    checked(p)?;
+    Ok(canvas_api::stamp_listing(folder).to_mcp())
 }
 
 fn wait(s: &Service, args: &Value) -> Result<Value, Value> {
@@ -866,6 +877,53 @@ mod tests {
             }
         }
         assert!(pieces > 0, "the marker fill never replayed");
+    }
+
+    #[test]
+    fn stamps_lists_the_library_and_takes_no_drawing_id() {
+        let root = std::env::temp_dir().join(format!(
+            "opendraw-headless-stamps-{}",
+            Uuid::new_v4().simple()
+        ));
+        let library = root.join("library");
+        let source = crate::assets::Assets::at(root.join("source"));
+        let mut e = crate::scene::Element::new("rect", 0.0, 0.0);
+        (e.x, e.y, e.w, e.h) = (0.0, 0.0, 80.0, 40.0);
+        crate::stamps::save(&library, "Crate box", vec![e], &source).unwrap();
+        let text = |answer: Value| {
+            answer
+                .pointer("/content/0/text")
+                .and_then(Value::as_str)
+                .unwrap()
+                .to_owned()
+        };
+        let listed: Value =
+            serde_json::from_str(&text(stamps(&json!({}), Some(library.clone())).unwrap()))
+                .unwrap();
+        assert_eq!(listed["stamps"][0]["name"], "Crate box");
+        // The size is the painted one, so the outline's width is included.
+        let size = listed["stamps"][0]["size"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_f64().unwrap())
+            .collect::<Vec<_>>();
+        assert!(
+            (size[0] - 80.0).abs() <= 4.0 && (size[1] - 40.0).abs() <= 4.0,
+            "{size:?}"
+        );
+        let none: Value = serde_json::from_str(&text(stamps(&json!({}), None).unwrap())).unwrap();
+        assert_eq!(none["stamps"], json!([]));
+        let refused = stamps(
+            &json!({"id": "0123456789abcdef0123456789abcdef"}),
+            Some(library),
+        )
+        .unwrap_err();
+        assert!(
+            refused.to_string().contains("takes no arguments"),
+            "{refused}"
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 
     fn scratch(name: &str) -> PathBuf {

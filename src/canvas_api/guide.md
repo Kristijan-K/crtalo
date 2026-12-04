@@ -34,7 +34,7 @@ Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a perso
 - Vary `size`: 4–6 for the silhouette, 2–3 for inner lines, 1–1.5 for texture.
 - Brushes: `ink` lines, `pencil` construction and shading, `brush` bold outlines, `marker` colour areas, `highlighter` emphasis.
 - Hands: `sketch` (default), `careful`, `loose`, `clean` (exact, for diagrams), `mine` (the person's own hand, if they taught it under Settings).
-- Stamps: `stamps` lists the person's saved drawings by name; `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts one down whole. Use one only when the person asks for it.
+- Stamps: `stamps` lists the person's saved stamps by name; `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts one down whole. Use one only when the person asks for it.
 
 ## Colour
 

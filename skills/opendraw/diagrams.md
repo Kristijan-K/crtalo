@@ -64,8 +64,8 @@ The pattern in `examples/login-wireframe.json`:
 ## Stickies, frames and pasted content
 
 - `sticky` notes and `frame` slides exist. Use them only when the request asks for them.
-- `place` adds one source per call: `mermaid` (for example a flowchart or an ER diagram), `svg`, `sql` (CREATE TABLE statements), `table` (CSV or Markdown), `code`, or `image`. The tool description says Mermaid, SVG, SQL and tables are not yet available; they were placed without error on the headless service when this skill was written, so use them and check the result with `look`.
-- Imported Mermaid can extend past the `at` point (one test placed some shapes at negative x). `look` first, then move the result with `revise` `move`.
+- `place` adds one source per call: `mermaid` (a flowchart, sequence, state, class or ER diagram), `svg`, `sql` (CREATE TABLE statements), `table` (CSV or Markdown), `code`, `image` or `stamp`. An import comes out as editable shapes, arrows and tables. `at` is its top-left corner and `box` its size; check the result with `look`.
+- To keep an import on the page, give `at` and `box`: `at` is where its top-left corner goes, and `box` is the width it is scaled to (for a wide flow, `box` 900 or so).
 
 ## Checks before you finish
 

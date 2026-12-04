@@ -40,3 +40,4 @@ Replace these as you go. They are not literal values.
 | `login-wireframe.json` | UI kinds: navbar, card, inputs, button, text; `layout_align` in a column |
 | `annotate-screenshot.json` | Annotate mode: a picture, a grid look, a circle tied to the picture, a note |
 | `checkout-plan.json` | One `create_drawing` call, then `wait`, `get_drawing` and `canvas_open` on the job |
+| `import-diagrams.json` | Imports: a Mermaid flowchart sized with `box`, an SQL schema and a CSV table, each at its top-left `at`; then `look` and an export |

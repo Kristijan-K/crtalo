@@ -43,7 +43,7 @@ If your client reads MCP resources instead of this folder, the same files are at
 
 ## Do not
 
-- Call `stamps`. It is listed by the server, but the headless service answers `Unknown tool`. Use `place` with an image or code instead.
+- Place a saved stamp unless the person asks for that stamp. `stamps` (with `{}`) lists them.
 - Promise a redaction through these tools. Redaction is an in-app action (see `annotate.md`).
 - Promise a PDF through these tools. The MCP exports are PNG, SVG, MP4 and GIF; PDF is in the app's File menu.
 - Use `live` unless the person has allowed OpenCode chats to draw in an open window.
