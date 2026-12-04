@@ -547,6 +547,7 @@ impl Host for ServiceHost {
         let (extension, output) = match request.format {
             ExportFormat::Png => ("png", None),
             ExportFormat::Svg => ("svg", Some(ExportFormat::Svg)),
+            ExportFormat::Pdf => ("pdf", Some(ExportFormat::Pdf)),
             ExportFormat::Mp4 => ("mp4", Some(ExportFormat::Mp4)),
             ExportFormat::Gif => ("gif", Some(ExportFormat::Gif)),
         };
@@ -558,6 +559,7 @@ impl Host for ServiceHost {
         match output {
             None => render::replace_private(&path, &render::picture(&shot, &self.dir)?)?,
             Some(ExportFormat::Svg) => render::svg(&shot, &path, &self.dir)?,
+            Some(ExportFormat::Pdf) => render::pdf(&shot, &path, &self.dir)?,
             Some(ExportFormat::Mp4) => {
                 render::video(&shot, request.seconds, request.show_tip, &path, &self.dir)?
             }
@@ -608,10 +610,11 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let id = a.text("id", 128, &mut p).unwrap_or_default();
     let format = a.one_of(
         "format",
-        &["png", "svg", "mp4", "gif"],
+        &["png", "svg", "pdf", "mp4", "gif"],
         |v| match v {
             "png" => Some(ExportFormat::Png),
             "svg" => Some(ExportFormat::Svg),
+            "pdf" => Some(ExportFormat::Pdf),
             "mp4" => Some(ExportFormat::Mp4),
             "gif" => Some(ExportFormat::Gif),
             _ => None,
@@ -653,7 +656,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         p.add("id", "required");
     }
     if format.is_none() {
-        p.add("format", "required: png, svg, mp4 or gif");
+        p.add("format", "required: png, svg, pdf, mp4 or gif");
     }
     checked(p)?;
     let _guard = s
@@ -703,7 +706,10 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         dir: dir.clone(),
         crop: crop.clone(),
     };
-    if matches!(request.format, ExportFormat::Png | ExportFormat::Svg) {
+    if matches!(
+        request.format,
+        ExportFormat::Png | ExportFormat::Svg | ExportFormat::Pdf
+    ) {
         let output = host().export(&draft.document, &request).map_err(failure)?;
         if request.format == ExportFormat::Png {
             let file = output["file"].as_str().unwrap_or_default().to_string();

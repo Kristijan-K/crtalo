@@ -737,21 +737,23 @@ async fn get_file(
     match fs::read(path) {
         Ok(bytes) => (
             [
-                (
-                    header::CONTENT_TYPE,
-                    match name.as_str() {
-                        "preview.png" => "image/png",
-                        "replay.mp4" => "video/mp4",
-                        "replay.gif" => "image/gif",
-                        _ => "application/json",
-                    },
-                ),
+                (header::CONTENT_TYPE, content_type(&name)),
                 (header::CACHE_CONTROL, "no-store"),
             ],
             bytes,
         )
             .into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+/// The content type of a file the service serves, from its extension.
+fn content_type(name: &str) -> &'static str {
+    match name.rsplit_once('.').map(|(_, extension)| extension) {
+        Some("png") => "image/png",
+        Some("pdf") => "application/pdf",
+        Some("mp4") => "video/mp4",
+        Some("gif") => "image/gif",
+        _ => "application/json",
     }
 }
 fn text(v: Value) -> Value {
@@ -837,6 +839,16 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn served_files_have_the_content_type_of_their_format() {
+        use super::content_type;
+        assert_eq!(content_type("preview.png"), "image/png");
+        assert_eq!(content_type("export-drawing-001.pdf"), "application/pdf");
+        assert_eq!(content_type("replay.mp4"), "video/mp4");
+        assert_eq!(content_type("replay.gif"), "image/gif");
+        assert_eq!(content_type("drawing.rune-canvas.json"), "application/json");
+    }
+
     #[test]
     fn a_text_label_in_a_hand_drawing_is_hand_lettering_and_a_diagram_keeps_its_text() {
         let drawing: Plan = serde_json::from_value(json!({"elements": [

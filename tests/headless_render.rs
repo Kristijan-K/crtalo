@@ -128,6 +128,40 @@ fn the_picture_path_draws_at_its_own_size_without_a_display() {
 }
 
 #[test]
+fn the_export_child_writes_a_pdf_without_a_display() {
+    // The service's PDF export is this child with --export: the same SVG, written as a PDF.
+    let root = workspace();
+    let pdf = root.join("drawing.pdf");
+    let output = render_child(
+        &root,
+        &[
+            "--canvas-only",
+            "--theme",
+            "light",
+            "--fit",
+            "--size",
+            "1200x800",
+            "--scale",
+            "1",
+            "--export",
+            pdf.to_str().unwrap(),
+        ],
+    );
+    assert_succeeded(&output);
+    let bytes = fs::read(&pdf).unwrap();
+    assert!(
+        bytes.starts_with(b"%PDF-"),
+        "not a PDF: {:?}",
+        &bytes[..8.min(bytes.len())]
+    );
+    assert!(
+        bytes.windows(5).any(|w| w == b"%%EOF"),
+        "the PDF has no end marker"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn the_service_child_renders_a_short_replay_video_without_a_display() {
     // The service's replay for a 1.5 s video: 1 s of replay, 45 frames at 30 fps, with the tip.
     let root = workspace();

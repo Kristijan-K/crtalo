@@ -393,12 +393,12 @@ fn headless() -> Vec<Tool> {
             title: "Export a drawing",
             read_only: false,
             destructive: false,
-            description: r##"Export: content crops include ink; "page" uses the page. mp4/gif replay; call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
+            description: r##"Export png, svg, pdf, mp4 or gif. Content crops include ink; "page" uses the page. mp4/gif replay; call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
             schema: object(
                 &["id", "format"],
                 json!({
                     "id": job(),
-                    "format": choice(&["png", "svg", "mp4", "gif"]),
+                    "format": choice(&["png", "svg", "pdf", "mp4", "gif"]),
                     "crop": text("drawing (default), page, or an id or group"),
                     "scale": {"type":"number","description":"Pixels per unit, png only"},
                     "theme": choice(&["light", "dark"]),

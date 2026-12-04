@@ -296,12 +296,12 @@ Answer: `finished` (true only when no warnings remain), `revision`, `counts`, `w
 
 ### `export`
 
-Writes a file of the drawing. `png` and `svg` finish at once; `mp4` and `gif` run as a job, so call `wait` next.
+Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `gif` run as a job, so call `wait` next.
 
 | Argument | Meaning |
 |---|---|
 | `id` | The drawing. |
-| `format` | `png`, `svg`, `mp4` or `gif`. |
+| `format` | `png`, `svg`, `pdf`, `mp4` or `gif`. |
 | `crop` | `drawing` (default), `page`, `all`, an element id, or a group name. |
 | `scale` | Pixels per world unit, for `png` (0.05 to 8). Default: the longer side is 1600 pixels. |
 | `theme` | `light` or `dark`. |
@@ -309,7 +309,7 @@ Writes a file of the drawing. `png` and `svg` finish at once; `mp4` and `gif` ru
 | `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`. |
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
 
-Answer for `png` and `svg`: `status` `succeeded`, and `export` with `file`, `format`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.
+Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.
 
 ### `wait`
 

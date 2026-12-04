@@ -8,10 +8,9 @@ Use this reference to get a drawing out of OpenDraw: a picture, an SVG, a replay
 |---|---|---|
 | `png` | `export` | At once. `export.path` is the absolute path of the file. |
 | `svg` | `export` | At once, the same shape. |
+| `pdf` | `export` | At once, the same shape: the same drawing as `svg`, as a PDF file. |
 | `mp4` | `export`, then `wait` | `status` `running` at first. `wait` until it is `succeeded`, then read `mp4_path`. |
 | `gif` | `export`, then `wait` | The same, with `gif_path`. |
-
-PDF is not an MCP format. The app's File menu exports PDF.
 
 ## Options
 
@@ -37,7 +36,7 @@ Rendering takes time and can be longer than one `wait`. A 12-second replay of th
 Each drawing has a folder, `jobs/<id>/`, inside the service's data folder. The default data folder is `$XDG_DATA_HOME/opendraw` (usually `~/.local/share/opendraw`); `--data-dir` changes it for the service. The folder holds:
 
 - `drawing.rune-canvas.json`: the document. The person can open it in the app.
-- `export-<crop>-001.png` (or `.svg`, `.mp4`, `.gif`): one file per export, numbered so an earlier export is never overwritten.
+- `export-<crop>-001.png` (or `.svg`, `.pdf`, `.mp4`, `.gif`): one file per export, numbered so an earlier export is never overwritten.
 - `preview.png`: the last picture that `look` made.
 - For a `create_drawing` plan with `video`: `replay.mp4` and `preview.png`.
 
