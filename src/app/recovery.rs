@@ -84,7 +84,7 @@ pub fn orphans(
             Some((entry.path(), modified))
         })
         .collect();
-    found.sort_by(|a, b| b.1.cmp(&a.1));
+    found.sort_by_key(|a| std::cmp::Reverse(a.1));
     found
 }
 
@@ -208,16 +208,18 @@ impl AppState {
 
     /// At the start with no file: the newest copy from a window that is gone, for the banner.
     pub fn find_recovery_offer(&mut self) {
-        if self.snapshot_only || self.file.is_some() {
+        if self.file.is_some() {
             return;
         }
         let dir = recovery_dir();
-        let now = SystemTime::now();
-        purge_trash(
-            &dir.join("trash"),
-            now,
-            Duration::from_secs(TRASH_DAYS * 24 * 60 * 60),
-        );
+        // Deleting old trash is a side effect a picture must not have.
+        if !self.snapshot_only {
+            purge_trash(
+                &dir.join("trash"),
+                SystemTime::now(),
+                Duration::from_secs(TRASH_DAYS * 24 * 60 * 60),
+            );
+        }
         self.recovery.offer = orphans(&dir, std::process::id(), process_running)
             .into_iter()
             .next()

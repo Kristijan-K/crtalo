@@ -58,9 +58,10 @@ mod tests {
     use crate::scene::Document;
 
     fn doc(ids: &[(&str, f32)]) -> Document {
-        let mut d = Document::default();
-        d.elements = ids.iter().map(|(id, x)| rect_at(id, *x, 0.0)).collect();
-        d
+        Document {
+            elements: ids.iter().map(|(id, x)| rect_at(id, *x, 0.0)).collect(),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -94,5 +95,21 @@ mod tests {
         next.elements.push(rect_at("b", 300.0, 0.0));
         s.commit(next);
         assert!(s.changes.is_empty());
+    }
+
+    #[test]
+    fn the_outlines_are_on_screen_only_while_shown() {
+        let on_screen = |shown: bool| {
+            let mut s = crate::app::tests::state();
+            s.store = crate::scene::Store::new(doc(&[("a", 0.0), ("b", 300.0)])).unwrap();
+            s.changes = between(&doc(&[("a", 0.0)]), &doc(&[("a", 0.0), ("b", 300.0)]));
+            s.changes.shown = shown;
+            let rt = crate::app::tests::rt_for(s);
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("ai-changes"))
+        };
+        assert!(on_screen(true));
+        assert!(!on_screen(false));
     }
 }

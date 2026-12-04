@@ -281,7 +281,7 @@ mod tests {
     }
 
     /// A saved drawing in `dir` with one rectangle, the way a person would have it open.
-    fn saved(dir: &PathBuf) -> AppState {
+    fn saved(dir: &std::path::Path) -> AppState {
         let file = dir.join("plan.rune-canvas.json");
         let mut s = state();
         s.file = Some(file);

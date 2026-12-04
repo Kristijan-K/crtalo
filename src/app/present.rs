@@ -290,8 +290,10 @@ mod tests {
     /// A drawing whose frames sit at the given positions, in that drawing order.
     fn deck(frames: &[(&str, f32, f32)]) -> AppState {
         let mut s = state();
-        let mut doc = Document::default();
-        doc.elements = frames.iter().map(|(id, x, y)| frame(id, *x, *y)).collect();
+        let doc = Document {
+            elements: frames.iter().map(|(id, x, y)| frame(id, *x, *y)).collect(),
+            ..Default::default()
+        };
         s.store = Store::new(doc).unwrap();
         s.canvas_size = [1200.0, 800.0];
         s
