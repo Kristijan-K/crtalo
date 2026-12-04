@@ -142,9 +142,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .on_pointer_move_local(|s: &mut AppState, p, tx| {
             // Cursor position affects the next command, but is not rendered.
             s.track_canvas_cursor(p.window_x, p.window_y);
-            tx.live_only();
+            // A waiting connector's line follows the pointer, so its view is redrawn with it.
+            if !s.connector_pending() {
+                tx.live_only();
+            }
         })
         .on_drag(|s: &mut AppState, d, tx| s.drag(d, tx.mods()))
+        .on_key_up(|s: &mut AppState, e, _| s.key_up(e))
+        .on_window_focus(|s: &mut AppState, focused, _| s.window_focus(focused))
         .on_wheel(|s: &mut AppState, e, _| s.wheel(e))
         .on_secondary_press_local(|s: &mut AppState, p, _tx| {
             let world = s.screen_to_world(p.window_x, p.window_y);
@@ -162,6 +167,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             s.paste_files(files, at);
         });
 
+    // Space held shows a hand over the canvas, closed while a pan drag holds it.
+    if let Some(cursor) = s.pan_cursor() {
+        root = root.cursor(cursor);
+    }
     // The canvas follows its paper, which need not match the app's theme.
     let canvas_palette = Palette::new(theme.dark);
     if !(s.canvas_only && s.headless.plain) && !s.presenting() {

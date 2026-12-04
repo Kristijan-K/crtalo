@@ -6,7 +6,7 @@ use super::selection::{self, HANDLES, Handle};
 use super::{AppState, Modal};
 use crate::geometry::{self, Point};
 use crate::scene::{Author, Bindings, Brush, Document, Element};
-use rune::{Drag, Phase, TextEdit, WheelEvent};
+use rune::{Cursor, Drag, Phase, TextEdit, WheelEvent};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -19,6 +19,8 @@ const FIT_MARGIN: f32 = 100.0;
 const HANDLE_REACH: f32 = 10.0;
 /// World-unit reach used to snap a moved selection to a neighbour's edge or centre.
 const SNAP_REACH: f32 = 6.0;
+/// How far (world units, counted along each axis) a connector press may travel and still count as a click.
+const CONNECTOR_DRAG: f32 = 5.0;
 /// How long a pause at the end of a pen stroke asks for hold-to-snap recognition.
 const HOLD_MS: u32 = 420;
 /// How long a laser point stays visible before it has fully faded.
@@ -90,6 +92,25 @@ pub(super) enum Gesture {
         start: Point,
         current: Point,
     },
+}
+
+/// A connector whose first click has been made. Its second click ends it; Esc or a tool change cancels it.
+#[derive(Clone)]
+pub(super) struct PendingConnector {
+    kind: &'static str,
+    start: Point,
+    start_id: Option<String>,
+}
+
+/// A connector being placed, for its preview: a waiting click's line to the pointer, and the
+/// shapes it would bind to at either end.
+pub struct ConnectorDraft {
+    /// Whether this is a waiting click's connector, drawn to the pointer, rather than a drag's.
+    pub pending: bool,
+    pub start: Point,
+    pub end: Point,
+    pub start_id: Option<String>,
+    pub end_id: Option<String>,
 }
 
 /// A pen stroke as it happened.
@@ -364,6 +385,16 @@ impl AppState {
     }
 
     fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point) {
+        // Space held: a drag pans the view whatever the tool. An AI run pauses, as for any gesture.
+        if self.space_held {
+            if let (Some(id), Some(client)) = (&self.active_session, &self.client) {
+                client.pause(id);
+            }
+            self.gesture = Some(Gesture::Pan {
+                last: [drag.x, drag.y],
+            });
+            return;
+        }
         if self.image_tool_down(point) {
             return;
         }
@@ -879,52 +910,19 @@ impl AppState {
                 start,
                 current,
                 start_id,
-            }) if !drag.cancelled()
-                && (current[0] - start[0]).abs() + (current[1] - start[1]).abs() > 5.0 =>
-            {
-                let end_id = self
-                    .store
-                    .document
-                    .bindable_near(
-                        current[0],
-                        current[1],
-                        12.0 / self.store.document.viewport.zoom,
-                    )
-                    .filter(|id| Some(id) != start_id.as_ref());
-                let mut e = Element::new(kind, start[0], start[1]);
-                e.x = start[0].min(current[0]);
-                e.y = start[1].min(current[1]);
-                e.w = (start[0] - current[0]).abs();
-                e.h = (start[1] - current[1]).abs();
-                e.points = vec![
-                    [start[0] - e.x, start[1] - e.y],
-                    [current[0] - e.x, current[1] - e.y],
-                ];
-                e.bindings = Some(Bindings {
-                    start_anchor: start_id
-                        .as_deref()
-                        .and_then(|id| table_row_at(&self.store.document, id, start)),
-                    end_anchor: end_id
-                        .as_deref()
-                        .and_then(|id| table_row_at(&self.store.document, id, current)),
-                    start_id,
-                    end_id,
-                });
-                e.author = Some(Author::User);
-                e.style.stroke_width = self.defaults.width;
-                e.style.opacity = self.defaults.opacity;
-                e.style.dash = self.defaults.dash;
-                e.style.route = self.defaults.route;
-                e.style.arrow_start = self.defaults.arrow_start;
-                e.style.arrow_end = self.defaults.arrow_end;
-                let id = e.id.clone();
-                let mut next = self.store.document.clone();
-                next.elements.push(e);
-                annotate::adopt(&mut next, std::slice::from_ref(&id));
-                self.commit(next);
-                self.selected = vec![id];
-                self.tool = Tool::Select;
+            }) if !drag.cancelled() && travel(start, current) > CONNECTOR_DRAG => {
+                // A drag places its own connector, so a connector a click started is dropped.
+                self.pending_connector = None;
+                let end_id = self.connector_target(current, start_id.as_ref());
+                let element = self.connector_element(kind, (start, start_id), (current, end_id));
+                self.commit_connector(element);
             }
+            Some(Gesture::Connector {
+                kind,
+                start,
+                start_id,
+                ..
+            }) if !drag.cancelled() => self.click_connector(kind, start, start_id),
             _ => {}
         }
     }
@@ -1242,6 +1240,152 @@ impl AppState {
             client.resume(id);
         }
     }
+
+    /// Whether a connector's first click is waiting for its second.
+    pub fn connector_pending(&self) -> bool {
+        self.pending_connector.is_some()
+    }
+
+    /// Ends a connector that a click started and is still waiting for its second click. Returns
+    /// whether there was one.
+    pub(super) fn cancel_connector(&mut self) -> bool {
+        self.pending_connector.take().is_some()
+    }
+
+    /// The pointer shape while Space is held: an open hand, closed while a pan drag holds it.
+    pub fn pan_cursor(&self) -> Option<Cursor> {
+        if !self.space_held {
+            return None;
+        }
+        let panning = matches!(self.gesture, Some(Gesture::Pan { .. }));
+        Some(if panning {
+            Cursor::Grabbing
+        } else {
+            Cursor::Grab
+        })
+    }
+
+    /// The connector a drag or a waiting click is placing, as its preview shows it.
+    pub fn connector_draft(&self) -> Option<ConnectorDraft> {
+        if !self.tool.is_connector() {
+            return None;
+        }
+        match &self.gesture {
+            Some(Gesture::Connector {
+                start,
+                current,
+                start_id,
+                ..
+            }) => Some(ConnectorDraft {
+                pending: false,
+                start: *start,
+                end: *current,
+                start_id: start_id.clone(),
+                end_id: self.connector_target(*current, start_id.as_ref()),
+            }),
+            Some(_) => None,
+            None => {
+                let pending = self.pending_connector.as_ref()?;
+                let pointer = self.cursor?;
+                let end = self.screen_to_world(pointer[0], pointer[1]);
+                Some(ConnectorDraft {
+                    pending: true,
+                    start: pending.start,
+                    end,
+                    start_id: pending.start_id.clone(),
+                    end_id: self.connector_target(end, pending.start_id.as_ref()),
+                })
+            }
+        }
+    }
+
+    /// The shape a connector end at `point` binds to, unless it is `other`, the shape the
+    /// connector's start is on.
+    fn connector_target(&self, point: Point, other: Option<&String>) -> Option<String> {
+        self.store
+            .document
+            .bindable_near(point[0], point[1], 12.0 / self.store.document.viewport.zoom)
+            .filter(|id| Some(id) != other)
+    }
+
+    /// A connector between two points, bound to the shapes under its ends and styled as the
+    /// defaults say.
+    fn connector_element(
+        &self,
+        kind: &'static str,
+        from: (Point, Option<String>),
+        to: (Point, Option<String>),
+    ) -> Element {
+        let ((start, start_id), (end, end_id)) = (from, to);
+        let mut e = Element::new(kind, start[0], start[1]);
+        e.x = start[0].min(end[0]);
+        e.y = start[1].min(end[1]);
+        e.w = (start[0] - end[0]).abs();
+        e.h = (start[1] - end[1]).abs();
+        e.points = vec![
+            [start[0] - e.x, start[1] - e.y],
+            [end[0] - e.x, end[1] - e.y],
+        ];
+        e.bindings = Some(Bindings {
+            start_anchor: start_id
+                .as_deref()
+                .and_then(|id| table_row_at(&self.store.document, id, start)),
+            end_anchor: end_id
+                .as_deref()
+                .and_then(|id| table_row_at(&self.store.document, id, end)),
+            start_id,
+            end_id,
+        });
+        e.author = Some(Author::User);
+        e.style.stroke_width = self.defaults.width;
+        e.style.opacity = self.defaults.opacity;
+        e.style.dash = self.defaults.dash;
+        e.style.route = self.defaults.route;
+        e.style.arrow_start = self.defaults.arrow_start;
+        e.style.arrow_end = self.defaults.arrow_end;
+        e
+    }
+
+    /// Adds a connector as one undo step, selects it and returns to the select tool: what a drag
+    /// with a connector tool has always done.
+    fn commit_connector(&mut self, element: Element) {
+        let id = element.id.clone();
+        let mut next = self.store.document.clone();
+        next.elements.push(element);
+        annotate::adopt(&mut next, std::slice::from_ref(&id));
+        self.commit(next);
+        self.selected = vec![id];
+        self.tool = Tool::Select;
+    }
+
+    /// A click with a connector tool. The first click starts a connector and commits nothing; the
+    /// second ends it, as one undo step. Two clicks on one point make no connector.
+    fn click_connector(&mut self, kind: &'static str, point: Point, start_id: Option<String>) {
+        let Some(pending) = self.pending_connector.take() else {
+            self.pending_connector = Some(PendingConnector {
+                kind,
+                start: point,
+                start_id,
+            });
+            return;
+        };
+        if travel(pending.start, point) <= CONNECTOR_DRAG {
+            return;
+        }
+        // The start shape may have been deleted or undone since its click.
+        let start_id = pending
+            .start_id
+            .filter(|id| self.store.document.elements.iter().any(|e| &e.id == id));
+        let end_id = self.connector_target(point, start_id.as_ref());
+        let element =
+            self.connector_element(pending.kind, (pending.start, start_id), (point, end_id));
+        self.commit_connector(element);
+    }
+}
+
+/// How far apart two points are, counted along each axis, in world units.
+fn travel(a: Point, b: Point) -> f32 {
+    (a[0] - b[0]).abs() + (a[1] - b[1]).abs()
 }
 
 fn table_row_at(document: &Document, id: &str, point: Point) -> Option<crate::scene::Anchor> {

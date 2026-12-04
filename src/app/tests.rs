@@ -75,6 +75,8 @@ pub(crate) fn state() -> AppState {
         spinner_started: None,
         waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
         gesture: None,
+        space_held: false,
+        pending_connector: None,
         snap_guides: Vec::new(),
         laser_trail: Vec::new(),
         pending_action: None,
@@ -3489,4 +3491,322 @@ fn dragging_a_markdown_card_moves_the_card() {
         moved.x
     );
     assert!(rt.state.md_scroll.is_empty(), "a drag is not a scroll");
+}
+
+fn space() -> KeyEvent {
+    key(Key::Text(" ".into()))
+}
+
+#[test]
+fn space_held_drag_pans_the_view_and_releasing_space_returns_to_the_tool() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.tool = Tool::Rect;
+    let revision = s.store.revision;
+    let mut rt = rt_for(s);
+    rt.key(space());
+    rt.frame(0.016);
+    rt.pointer_down(400.0, 400.0);
+    rt.pointer_move(460.0, 440.0);
+    rt.pointer_up(460.0, 440.0);
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document.viewport.pan_x, 60.0);
+    assert_eq!(rt.state.store.document.viewport.pan_y, 40.0);
+    assert_eq!(
+        rt.state.store.revision, revision,
+        "panning is not an undoable edit"
+    );
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        1,
+        "a rectangle drag with Space held pans instead of drawing"
+    );
+    assert!(rt.key_up(space()));
+    rt.frame(0.016);
+    assert!(!rt.state.space_held);
+    assert!(rt.state.tool == Tool::Rect, "the tool is what it was");
+    rt.pointer_down(400.0, 400.0);
+    rt.pointer_move(460.0, 440.0);
+    rt.pointer_up(460.0, 440.0);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.store.document.viewport.pan_x, 60.0,
+        "a drag after release does not pan"
+    );
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        2,
+        "the rectangle tool draws again"
+    );
+}
+
+#[test]
+fn losing_window_focus_ends_a_held_space() {
+    let mut s = state();
+    assert!(crate::app::on_key(
+        &mut s,
+        &space(),
+        &mut rune::Tx::default()
+    ));
+    assert!(s.pan_cursor().is_some());
+    s.window_focus(false);
+    assert!(
+        s.pan_cursor().is_none(),
+        "a Space released elsewhere does not stay held"
+    );
+}
+
+#[test]
+fn holding_space_without_dragging_does_nothing() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    let revision = s.store.revision;
+    let mut rt = rt_for(s);
+    rt.key(space());
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert!(rt.state.space_held);
+    assert_eq!(rt.state.store.document.viewport.pan_x, 0.0);
+    assert_eq!(rt.state.store.revision, revision);
+    assert!(rt.key_up(space()));
+    rt.frame(0.016);
+    assert!(!rt.state.space_held);
+}
+
+#[test]
+fn space_does_not_pan_while_a_text_field_or_the_inline_editor_has_focus() {
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.key(KeyEvent {
+        key: Key::Command('k'),
+        mods: Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(rt.state.ai_panel.open);
+    rt.key(space());
+    rt.frame(0.016);
+    assert!(
+        !rt.state.space_held,
+        "Space typed into the prompt does not start a pan"
+    );
+    rt.pointer_down(400.0, 400.0);
+    rt.pointer_move(460.0, 440.0);
+    rt.pointer_up(460.0, 440.0);
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document.viewport.pan_x, 0.0);
+
+    let mut s = state();
+    s.modal = Modal::Text;
+    s.edit = TextEdit::new("");
+    s.edit.focused = true;
+    let mut rt = rt_for(s);
+    rt.key(space());
+    rt.frame(0.016);
+    assert!(!rt.state.space_held);
+    rt.pointer_down(400.0, 400.0);
+    rt.pointer_move(460.0, 440.0);
+    rt.pointer_up(460.0, 440.0);
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document.viewport.pan_x, 0.0);
+}
+
+#[test]
+fn space_keeps_its_replay_meaning_while_the_replay_is_open() {
+    let mut s = state();
+    s.modal = Modal::Replay;
+    let mut rt = rt_for(s);
+    rt.key(space());
+    rt.frame(0.016);
+    assert!(
+        !rt.state.space_held,
+        "Space plays or pauses the replay, it does not pan"
+    );
+    rt.pointer_down(400.0, 400.0);
+    rt.pointer_move(460.0, 440.0);
+    rt.pointer_up(460.0, 440.0);
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document.viewport.pan_x, 0.0);
+}
+
+#[test]
+fn click_click_with_the_arrow_tool_binds_a_connector_in_one_undo_step() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 700.0, 300.0));
+    s.tool = Tool::Arrow;
+    let before = s.store.document.clone();
+    let mut rt = rt_for(s);
+    // The first click, inside a, starts the connector and commits nothing.
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_up(380.0, 350.0);
+    rt.frame(0.02);
+    assert!(rt.state.connector_pending());
+    assert_eq!(rt.state.store.document, before);
+    // The waiting connector follows the pointer and highlights the shape it would bind to.
+    rt.pointer_move(780.0, 350.0);
+    rt.frame(0.02);
+    let draft = rt
+        .state
+        .connector_draft()
+        .expect("a waiting connector has a draft");
+    assert!(draft.pending);
+    assert_eq!(draft.start_id.as_deref(), Some("a"));
+    assert_eq!(draft.end_id.as_deref(), Some("b"));
+    assert_eq!(
+        rt.state.store.document, before,
+        "the preview is not the document"
+    );
+    // The second click, inside b, ends it.
+    rt.pointer_down(780.0, 350.0);
+    rt.pointer_up(780.0, 350.0);
+    rt.frame(0.02);
+    assert!(!rt.state.connector_pending());
+    let arrows: Vec<&Element> = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .filter(|e| e.kind == "arrow")
+        .collect();
+    assert_eq!(arrows.len(), 1);
+    let bindings = arrows[0].bindings.as_ref().unwrap();
+    assert_eq!(bindings.start_id.as_deref(), Some("a"));
+    assert_eq!(bindings.end_id.as_deref(), Some("b"));
+    assert!(
+        rt.state.tool == Tool::Select,
+        "the tool returns to select, as after a drag"
+    );
+    assert_eq!(rt.state.selected, vec![arrows[0].id.clone()]);
+    // One undo removes the connector and nothing else.
+    rt.state.undo(false);
+    assert_eq!(rt.state.store.document, before);
+}
+
+#[test]
+fn click_click_on_one_point_creates_nothing() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.tool = Tool::Line;
+    let before = s.store.document.clone();
+    let mut rt = rt_for(s);
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_up(380.0, 350.0);
+    rt.frame(0.02);
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_up(380.0, 350.0);
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document, before);
+    assert!(!rt.state.connector_pending());
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .all(|e| e.kind != "line")
+    );
+}
+
+#[test]
+fn esc_cancels_a_waiting_connector_with_no_change() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 700.0, 300.0));
+    s.tool = Tool::Arrow;
+    let before = s.store.document.clone();
+    let mut rt = rt_for(s);
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_up(380.0, 350.0);
+    rt.frame(0.02);
+    rt.pointer_move(780.0, 350.0);
+    rt.frame(0.02);
+    rt.key(key(Key::Escape));
+    rt.frame(0.02);
+    assert!(!rt.state.connector_pending());
+    assert!(rt.state.connector_draft().is_none());
+    assert_eq!(rt.state.store.document, before);
+    // The next click starts a new connector rather than finishing the cancelled one.
+    rt.pointer_down(780.0, 350.0);
+    rt.pointer_up(780.0, 350.0);
+    rt.frame(0.02);
+    assert!(rt.state.connector_pending());
+    assert_eq!(rt.state.store.document, before);
+}
+
+#[test]
+fn switching_tools_cancels_a_waiting_connector() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 700.0, 300.0));
+    s.tool = Tool::Arrow;
+    let before = s.store.document.clone();
+    let mut rt = rt_for(s);
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_up(380.0, 350.0);
+    rt.frame(0.02);
+    rt.state.set_tool(Tool::Rect);
+    rt.state.set_tool(Tool::Arrow);
+    rt.frame(0.02);
+    assert!(!rt.state.connector_pending());
+    rt.pointer_down(780.0, 350.0);
+    rt.pointer_up(780.0, 350.0);
+    rt.frame(0.02);
+    assert!(
+        rt.state.store.document == before,
+        "no connector was made from the cancelled start"
+    );
+}
+
+#[test]
+fn a_drag_with_a_connector_tool_still_binds_and_drops_a_waiting_click() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 700.0, 300.0));
+    s.tool = Tool::Arrow;
+    let mut rt = rt_for(s);
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_up(380.0, 350.0);
+    rt.frame(0.02);
+    assert!(rt.state.connector_pending());
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_move(600.0, 350.0);
+    rt.pointer_move(780.0, 350.0);
+    rt.pointer_up(780.0, 350.0);
+    rt.frame(0.02);
+    assert!(!rt.state.connector_pending());
+    let arrow = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.kind == "arrow")
+        .unwrap();
+    let bindings = arrow.bindings.as_ref().unwrap();
+    assert_eq!(bindings.start_id.as_deref(), Some("a"));
+    assert_eq!(bindings.end_id.as_deref(), Some("b"));
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "arrow")
+            .count(),
+        1,
+        "one drag, one connector"
+    );
 }
