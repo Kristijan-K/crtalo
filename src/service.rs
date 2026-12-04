@@ -847,7 +847,10 @@ mod tests {
         ]})).unwrap();
         let doc = super::document(&plan).unwrap();
         assert_eq!(doc.elements[0].hand, None);
-        assert_eq!(doc.elements[0].style.fill_style, crate::scene::FillStyle::Solid);
+        assert_eq!(
+            doc.elements[0].style.fill_style,
+            crate::scene::FillStyle::Solid
+        );
     }
 
     #[test]

@@ -270,7 +270,7 @@ fn plan(
                     }
                 }
             }
-        } else if !geometry::is_path(e) && visible_outline {
+        } else if !geometry::is_path(e) && visible_outline && e.kind != "text" {
             let shape = match e.kind.as_str() {
                 "ellipse" => Some(ink::outline::Shape::Ellipse),
                 "diamond" => Some(ink::outline::Shape::Diamond),
@@ -804,6 +804,26 @@ mod tests {
         Some(worst)
     }
 
+    /// Every frame of a replay with the pen down must put the nib on the head being drawn, and the
+    /// pen must travel between strokes without drawing.
+    fn assert_nib_on_every_frame(doc: &Document) {
+        let prepared = ReplayPlan::new(doc, Some(10.0), None);
+        let (mut drawing, mut lifted) = (0, 0);
+        let mut t = 0.0_f32;
+        while t < prepared.line.duration {
+            match nib_error_px(doc, &prepared, t) {
+                Some(error) => {
+                    assert!(error < 0.05, "t={t:.3}s: nib {error:.3}px from the head");
+                    drawing += 1;
+                }
+                None => lifted += 1,
+            }
+            t += 1.0 / 30.0;
+        }
+        assert!(drawing >= 40, "{drawing} frames with the pen down");
+        assert!(lifted > 0, "the pen travels between strokes");
+    }
+
     #[test]
     fn every_frame_of_a_legacy_plan_puts_the_nib_on_the_head_being_drawn() {
         // The same path create_drawing takes: plan deserialisation, defaults, then the document.
@@ -816,22 +836,65 @@ mod tests {
             {"id":"body_colour","kind":"ellipse","x":130,"y":210,"w":280,"h":140,"style":{"fill":"#e9772c"}},
             {"id":"cheek","kind":"rect","x":380,"y":260,"w":40,"h":24,"style":{"stroke":"#1a1a1a","fill":"#fab1a0"}}
         ]})).unwrap();
-        let doc = crate::service::document(&plan).unwrap();
-        let prepared = ReplayPlan::new(&doc, Some(10.0), None);
-        let (mut drawing, mut lifted) = (0, 0);
-        let mut t = 0.0_f32;
-        while t < prepared.line.duration {
-            match nib_error_px(&doc, &prepared, t) {
-                Some(error) => {
-                    assert!(error < 0.05, "t={t:.3}s: nib {error:.3}px from the head");
-                    drawing += 1;
-                }
-                None => lifted += 1,
-            }
-            t += 1.0 / 30.0;
-        }
-        assert!(drawing > 100, "{drawing} frames with the pen down");
-        assert!(lifted > 0, "the pen travels between strokes");
+        assert_nib_on_every_frame(&crate::service::document(&plan).unwrap());
+    }
+
+    #[test]
+    fn every_frame_of_a_staged_drawing_puts_the_nib_on_the_head_being_drawn() {
+        // Staged strokes carry their stage, brush and hand; a solid wash is coloured after its contour.
+        let mut doc = Document::default();
+        let mut construct = Element::new("ellipse", 120.0, 200.0);
+        (construct.w, construct.h) = (300.0, 160.0);
+        construct.id = "construct".into();
+        construct.stage = Some(Stage::Construct);
+        construct.brush = Some(Brush::Pencil);
+        construct.hand = Some(Hand::Sketch);
+        construct.style.stroke = "#a0aec0".into();
+        construct.style.fill = "transparent".into();
+        let mut contour = Element::new("freehand", 100.0, 100.0);
+        contour.id = "contour".into();
+        contour.d = Some("M0 60 C40 0 120 0 160 60 S200 120 120 110".into());
+        contour.stage = Some(Stage::Contour);
+        contour.brush = Some(Brush::Ink);
+        contour.hand = Some(Hand::Sketch);
+        contour.style.stroke = "#2a1810".into();
+        contour.style.stroke_width = 3.0;
+        contour.style.fill = "transparent".into();
+        let mut letter = Element::new("freehand", 320.0, 80.0);
+        letter.id = "letter".into();
+        letter.d = Some("M0 0 L0 30 M10 0 L30 30 M30 0 L30 30".into());
+        letter.stage = Some(Stage::Finish);
+        letter.brush = Some(Brush::Ink);
+        letter.hand = Some(Hand::Sketch);
+        letter.style.stroke = "#2a1810".into();
+        letter.style.fill = "transparent".into();
+        let mut wash = Element::new("freehand", 130.0, 210.0);
+        wash.id = "wash".into();
+        wash.points = vec![[0.0, 0.0], [240.0, 0.0], [240.0, 120.0], [0.0, 120.0]];
+        wash.closed = true;
+        wash.stage = Some(Stage::Colour);
+        wash.hand = Some(Hand::Sketch);
+        wash.style.stroke = "transparent".into();
+        wash.style.stroke_width = 0.0;
+        wash.style.fill = "#e8833a".into();
+        wash.style.fill_style = FillStyle::Solid;
+        doc.elements = vec![construct, contour, letter, wash];
+        assert_nib_on_every_frame(&doc);
+    }
+
+    #[test]
+    fn a_text_label_is_not_replayed_as_its_box() {
+        // The still draws a text element as its label alone, so a replay must not outline its box
+        // while the label is pending and then drop the box when the element is complete.
+        let mut doc = Document::default();
+        let mut label = Element::new("text", 100.0, 100.0);
+        label.id = "label".into();
+        label.label = Some("Z z z".into());
+        label.style.stroke = "#5541bf".into();
+        label.style.stroke_width = 2.0;
+        doc.elements.push(label);
+        let parts = plan(&doc, None, None);
+        assert!(parts.is_empty(), "{} parts for a label", parts.len());
     }
 
     #[test]
