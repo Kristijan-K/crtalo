@@ -1433,6 +1433,38 @@ mod tests {
     }
 
     #[test]
+    fn duplicating_a_host_with_its_pins_keeps_them_on_the_copy() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements
+            .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
+        s.store.document = doc;
+        s.finish_pin([420.0, 420.0], [420.0, 420.0]);
+        s.finish_pin([480.0, 450.0], [480.0, 450.0]);
+        let originals: Vec<String> = s
+            .store
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.clone())
+            .collect();
+        s.selected = originals.clone();
+        s.duplicate_selected();
+        let doc = &s.store.document;
+        let copy = doc
+            .elements
+            .iter()
+            .find(|e| e.kind == "rect" && !originals.contains(&e.id))
+            .unwrap();
+        assert_eq!(pin_labels(doc, Some(copy.id.as_str())), ["1", "2"]);
+        assert_eq!(
+            pin_labels(doc, Some("box")),
+            ["1", "2"],
+            "the original keeps its pins"
+        );
+    }
+
+    #[test]
     fn a_redacted_picture_exports_without_the_pixels_under_the_redaction() {
         let dir =
             std::env::temp_dir().join(format!("opendraw-redact-{}", uuid::Uuid::new_v4().simple()));

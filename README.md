@@ -213,6 +213,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `T` | Text (opens a text box; double-click an element to edit its label) |
 | `S` | Sticky note at the pointer |
 | `F` | Frame at the pointer |
+| `N` | Pin (numbered marker): click to drop one on the element under the pointer, or on the canvas |
 | ```` | Code card at the pointer (the backtick key) |
 | `I` | Image tool |
 | `U`, then `B` / `I` / `K` / `N` | UI button, input, card or navbar |
