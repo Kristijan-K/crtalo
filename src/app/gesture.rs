@@ -473,7 +473,11 @@ impl AppState {
                     .filter(|e| ids.contains(&e.id))
                     .cloned()
                     .collect();
-                let new_ids = self.insert_elements(originals, [0.0, 0.0]);
+                // Inserted live, uncommitted: the Move gesture below commits once at release,
+                // so an Alt-drag duplicate is one undo step, not an insert plus a move.
+                let duplicates = Self::remap_elements(&originals, [0.0, 0.0]);
+                let new_ids: Vec<String> = duplicates.iter().map(|e| e.id.clone()).collect();
+                self.store.document.elements.extend(duplicates);
                 self.selected = new_ids.clone();
                 self.gesture = Some(Gesture::Move {
                     before,

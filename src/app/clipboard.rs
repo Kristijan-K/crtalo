@@ -144,16 +144,14 @@ impl AppState {
         tx.request_paste();
     }
 
-    /// Fresh ids, groups, parents and connectors, shifted by \`shift\`; drops any reference to
-    /// something outside what is being inserted. Used by paste and duplicate alike.
-    pub(super) fn insert_elements(
-        &mut self,
-        mut elements: Vec<Element>,
-        shift: [f32; 2],
-    ) -> Vec<String> {
+    /// Fresh ids, groups, parents and connectors, shifted by shift; drops any reference to
+    /// something outside what is being inserted. Pure: the caller decides whether and when to
+    /// commit, so an Alt-drag duplicate can insert at the press and only commit at the release.
+    pub(super) fn remap_elements(elements: &[Element], shift: [f32; 2]) -> Vec<Element> {
         if elements.is_empty() || elements.len() > MAX_CLIPBOARD_ELEMENTS {
             return Vec::new();
         }
+        let mut elements = elements.to_vec();
         let mut ids = HashMap::new();
         for e in &mut elements {
             let fresh = format!("el_{}", Uuid::new_v4().simple());
@@ -179,6 +177,15 @@ impl AppState {
                 bindings.end_id = bindings.end_id.take().and_then(|id| ids.get(&id).cloned());
             }
             e.author = Some(Author::User);
+        }
+        elements
+    }
+
+    /// Remaps and inserts in one commit, for paste and the duplicate command.
+    pub(super) fn insert_elements(&mut self, elements: Vec<Element>, shift: [f32; 2]) -> Vec<String> {
+        let elements = Self::remap_elements(&elements, shift);
+        if elements.is_empty() {
+            return Vec::new();
         }
         let new_ids: Vec<String> = elements.iter().map(|e| e.id.clone()).collect();
         let mut next = self.store.document.clone();

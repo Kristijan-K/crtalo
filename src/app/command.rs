@@ -246,8 +246,9 @@ impl AppState {
                             .any(|e| &e.id == id && e.group.is_some())
                     })
             }
-            Command::Align(_) | Command::FlipHorizontal | Command::FlipVertical => {
-                !busy && self.selected.len() >= 2 && unlocked()
+            Command::Align(_) => !busy && self.selected.len() >= 2 && unlocked(),
+            Command::FlipHorizontal | Command::FlipVertical => {
+                !busy && !self.selected.is_empty() && unlocked()
             }
             Command::DistributeHorizontal | Command::DistributeVertical => {
                 !busy && self.selected.len() >= 3 && unlocked()
