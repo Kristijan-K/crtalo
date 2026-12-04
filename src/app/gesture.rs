@@ -303,6 +303,9 @@ impl AppState {
         if self.modal != Modal::None {
             return;
         }
+        if self.present_drag(drag) {
+            return;
+        }
         self.cursor = Some([drag.x, drag.y]);
         let point = self.screen_to_world(drag.x, drag.y);
         match drag.phase {
@@ -927,9 +930,14 @@ impl AppState {
         }
     }
 
+    /// Shows or hides the outlines of what the last AI run changed.
+    pub fn toggle_changes(&mut self) {
+        self.changes.shown = !self.changes.shown;
+    }
+
     pub fn wheel(&mut self, e: WheelEvent) -> bool {
-        // Never serialize the uncommitted geometry of a drag.
-        if self.gesture.is_some() || self.modal != Modal::None {
+        // Never serialize the uncommitted geometry of a drag; a presentation has its own camera.
+        if self.gesture.is_some() || self.modal != Modal::None || self.presenting() {
             return true;
         }
         if e.mods.cmd || e.mods.ctrl {

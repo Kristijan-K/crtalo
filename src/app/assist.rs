@@ -1,4 +1,5 @@
 //! AI runs, their events, and the connection settings.
+use super::changes;
 use super::{AppState, Modal, SPINNER_FRAME, Tool};
 use crate::ai::Scope;
 use crate::ai::{self, Client, Event};
@@ -604,6 +605,7 @@ impl AppState {
                         );
                         continue;
                     }
+                    let before = self.store.document.clone();
                     match patch {
                         Some(patch) => match self
                             .client
@@ -613,6 +615,7 @@ impl AppState {
                                 client.scope(&session_id).commit(&mut self.store, &patch)
                             }) {
                             Ok(true) => {
+                                self.changes = changes::between(&before, &self.store.document);
                                 self.selected.clear();
                                 self.queue_save();
                             }
