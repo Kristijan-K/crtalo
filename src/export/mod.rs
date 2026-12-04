@@ -338,7 +338,7 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
             polygon(out, f, color);
         }
     }
-    connector_label(out, e, theme, &path);
+    connector_label(out, e, theme, path);
 }
 
 /// A connector's label on its middle, on a paper patch that cuts the line behind it.

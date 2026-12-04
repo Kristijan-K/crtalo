@@ -31,6 +31,7 @@ mod hardening;
 mod held_out;
 #[cfg(test)]
 mod probe;
+#[cfg(test)]
 mod round5;
 #[cfg(test)]
 mod tests;

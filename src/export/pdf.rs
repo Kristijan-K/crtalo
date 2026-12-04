@@ -97,6 +97,9 @@ fn rgb(text: &str) -> Option<(f32, f32, f32)> {
     Some((part(0)?, part(2)?, part(4)?))
 }
 
+/// One run of a text: its words and its own colour, if it has one.
+type Piece = (String, Option<(f32, f32, f32)>);
+
 #[derive(Clone, Copy, PartialEq)]
 enum Family {
     Sans,
@@ -420,7 +423,7 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
             }
             Node::Open("text", list) => {
                 // The text's pieces: its own text, and the text of each tspan, in order.
-                let mut pieces: Vec<(String, Option<(f32, f32, f32)>)> = Vec::new();
+                let mut pieces: Vec<Piece> = Vec::new();
                 let mut j = i + 1;
                 while j < nodes.len() {
                     match &nodes[j] {

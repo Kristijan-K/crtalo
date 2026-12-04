@@ -138,9 +138,11 @@ pub(super) fn table(out: &mut String, e: &Element, theme: &Theme) {
     if header_rows > 0 && header.a > 0.0 {
         rect(out, e.x, e.y, e.w, layout.rows[1] - e.y, radius, header);
     }
-    let lw = (e.style.stroke_width > 0.0)
-        .then_some(e.style.stroke_width.min(3.0))
-        .unwrap_or(0.0);
+    let lw = if e.style.stroke_width > 0.0 {
+        e.style.stroke_width.min(3.0)
+    } else {
+        0.0
+    };
     let title_spans = header_rows > 0 && spans_all(&table.rows[0], &layout);
     let rules_top = if title_spans { layout.rows[1] } else { e.y };
     if lw > 0.0 && line.a > 0.0 {

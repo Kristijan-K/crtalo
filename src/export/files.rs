@@ -145,7 +145,7 @@ pub fn write(
                 headless.paper.as_deref(),
                 headless.dark,
                 headless.only.as_ref(),
-                &assets,
+                assets,
             );
             let text = serde_json::to_string_pretty(&scene).map_err(|e| e.to_string())?;
             std::fs::write(out, text).map_err(|e| format!("Cannot write {}: {e}", out.display()))
