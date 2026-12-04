@@ -1961,6 +1961,74 @@ fn an_edit_after_a_paste_closes_the_chooser() {
     assert!(rt.state.paste_choice.is_none());
 }
 
+#[test]
+fn a_pasted_picture_is_stored_and_placed_within_the_view_at_its_ratio() {
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    let image = rune::ClipboardImage::from_png(png(4000)).unwrap();
+    rt.paste_content(rune::ClipboardContent::new(String::new()).with_image(image));
+    rt.frame(0.02);
+    let e = &rt.state.store.document.elements[0];
+    let data = e.image.as_ref().expect("an image element");
+    assert_eq!(e.kind, "image");
+    assert!(
+        rt.state.assets.load(&data.asset).is_ok(),
+        "the picture is stored beside the drawing"
+    );
+    assert!(
+        e.w <= 1200.0 * 0.7 + 0.5 && e.h <= 800.0 * 0.7 + 0.5,
+        "at most 70% of the view"
+    );
+    assert!((e.w / e.h - 1.0).abs() < 0.001, "the ratio is kept");
+    assert_eq!(rt.state.selected, vec![e.id.clone()]);
+}
+
+#[test]
+fn pasted_or_dropped_files_become_pictures_code_or_a_status_message() {
+    let dir = test_directory("paste-files");
+    std::fs::create_dir_all(&dir).unwrap();
+    let picture = dir.join("shot.png");
+    std::fs::write(&picture, png(32)).unwrap();
+    let source = dir.join("main.rs");
+    std::fs::write(&source, "fn main() {\n    println!(\"hi\");\n}\n").unwrap();
+    let binary = dir.join("tool.exe");
+    std::fs::write(&binary, b"MZ\0\0").unwrap();
+    let mut rt = rt_for(state());
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    rt.paste_content(rune::ClipboardContent::new(String::new()).with_files([picture.clone()]));
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.store.document.elements.last().unwrap().kind,
+        "image"
+    );
+    rt.state.paste_files(&[source.clone()], [700.0, 300.0]);
+    rt.frame(0.04);
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.kind == "code"),
+        "source becomes a code card"
+    );
+    let before = rt.state.store.document.elements.len();
+    rt.state.paste_files(&[binary.clone()], [700.0, 300.0]);
+    rt.frame(0.06);
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        before,
+        "other files add nothing"
+    );
+    assert!(
+        rt.state.status.contains("tool.exe"),
+        "and the status says why"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn diagonal_freehand(id: &str, x: f32, y: f32) -> Element {
     let mut e = Element::new("freehand", x + 100.0, y);
     e.id = id.into();
