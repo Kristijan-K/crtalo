@@ -635,7 +635,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let target = match crop.as_str() {
         "page" | "canvas" => draft.canvas,
         "drawing" | "all" => {
-            look::padded(geometry::content_bounds(&draft.document).unwrap_or(draft.canvas))
+            look::padded(look::ink_bounds(&draft.document).unwrap_or(draft.canvas))
         }
         _ => {
             let mut problems = Problems::default();
