@@ -100,7 +100,7 @@ impl Theme {
     }
 
     /// The fill of an area element. `auto` is a plain surface.
-    fn fill(&self, e: &Element) -> Color {
+    pub fn fill(&self, e: &Element) -> Color {
         match e.style.fill.as_str() {
             "auto" => self.panel,
             fill => self.color(fill),
@@ -127,7 +127,7 @@ impl Theme {
     }
 
     /// The colour of an element's own text.
-    fn label(&self, e: &Element) -> Color {
+    pub fn label(&self, e: &Element) -> Color {
         if let Some(color) = &e.style.text_color {
             return self.color(color);
         }
