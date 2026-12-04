@@ -10,7 +10,7 @@ pub(crate) mod text;
 
 use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
-use crate::scene::{Brush, Document, Element, FillStyle, Hand, Stage, Style, Viewport};
+use crate::scene::{Brush, Document, Element, FillStyle, Hand, Meta, Stage, Style, Viewport};
 use rune::{Color, El, el};
 use std::collections::HashSet;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -275,7 +275,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         let mut version = DefaultHasher::new();
         fingerprint(e, &mut version);
         (theme, zoom.to_bits()).hash(&mut version);
-        if e.kind == "freehand" {
+        if e.kind == "freehand" || e.kind == "timeline" {
             document.version.hash(&mut version);
         }
         if e.hand == Some(Hand::Mine) {
@@ -415,6 +415,7 @@ fn parts(
         "sticky" => vec![turn(cards::sticky(local, e, theme), e)],
         "frame" => vec![turn(cards::frame(local, e, theme), e)],
         "lane" => vec![turn(cards::lane(local, e, theme), e)],
+        "timeline" => timeline_parts(local, e, theme, version, mine),
         "database" => {
             let (body, rim) = crate::architecture::database_paths(e);
             let paths = |part: &Element| {
@@ -465,6 +466,41 @@ fn parts(
             out
         }
     }
+}
+
+/// A timeline's parts: each ordinary element it expands to, drawn just as that element would be.
+/// Timelines ignore rotation, so their children are placed in world coordinates.
+fn timeline_parts(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+) -> Vec<El> {
+    let children = crate::timeline::expand(e, e.timeline.as_ref().and_then(|t| t.until));
+    let document = Document {
+        version,
+        meta: Meta {
+            title: String::new(),
+            grid_size: 16.0,
+            paper: None,
+            palette: Vec::new(),
+        },
+        viewport: Viewport::default(),
+        elements: children.clone(),
+    };
+    let index = Index::new(&document);
+    children
+        .iter()
+        .flat_map(|child| {
+            let strokes = if geometry::is_path(child) {
+                geometry::paths(&index, child)
+            } else {
+                Vec::new()
+            };
+            element(local, child, theme, &strokes, None, version, mine)
+        })
+        .collect()
 }
 
 /// Turn an upright box the size of the element around its middle.
@@ -530,6 +566,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         code,
         table,
         lane,
+        timeline,
         source: _,
     } = e;
     let Style {
@@ -606,6 +643,11 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         (&table.rows, table.header).hash(state);
     }
     lane.as_ref().map(|l| l.orientation).hash(state);
+    // The replay moves `until` every frame, so it must reach the drawing.
+    if let Some(timeline) = timeline {
+        timeline.text.hash(state);
+        timeline.until.map(f32::to_bits).hash(state);
+    }
 }
 
 #[cfg(test)]

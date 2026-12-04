@@ -784,6 +784,12 @@ fn element_svg(
             label_text(out, e, theme);
         }
         "code" => cards::code(out, e, theme),
+        // Each line, box and label the timeline expands to is drawn as that element would be.
+        "timeline" => {
+            for child in crate::timeline::expand(e, None) {
+                element_svg(out, index, &child, theme, assets, mine);
+            }
+        }
         "frame" => {
             let mut r = e.clone();
             r.kind = "rect".into();
@@ -1262,5 +1268,50 @@ mod tests {
         );
         assert!(text.contains("fill='#fbf8f1'"));
         assert!(text.matches("<text ").count() >= 2, "{text}");
+    }
+}
+
+#[cfg(test)]
+mod timeline_export_tests {
+    use super::*;
+    use crate::scene::{Document, Element, Meta, TimelineData, Viewport};
+
+    #[test]
+    fn a_timeline_exports_its_lane_titles_and_event_labels() {
+        let mut e = Element::new("timeline", 380.0, 260.0);
+        e.timeline = Some(TimelineData {
+            text: crate::timeline::EXAMPLE.into(),
+            until: None,
+        });
+        let document = Document {
+            version: crate::scene::VERSION,
+            meta: Meta {
+                title: "Lives".into(),
+                grid_size: 16.0,
+                paper: None,
+                palette: Vec::new(),
+            },
+            viewport: Viewport::default(),
+            elements: vec![e],
+        };
+        let viewport = Viewport::default();
+        let svg = svg(
+            &document,
+            &Options {
+                viewport: &viewport,
+                size: [800.0, 560.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        for word in ["Home", "School", "Work", "Born", "Retires", "Promotion"] {
+            assert!(svg.contains(word), "{word} missing from {svg}");
+        }
+        let scene = crate::export::excalidraw::scene(&document, Some("#ffffff"), false, None, &[])
+            .to_string();
+        assert!(scene.contains("Retires") && scene.contains("Promotion"));
     }
 }

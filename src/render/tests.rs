@@ -515,3 +515,39 @@ fn elevated_cards_and_modals_cast_the_exports_shadow_in_both_themes() {
         }
     }
 }
+
+#[test]
+fn a_timeline_draws_its_lanes_tracks_and_events_and_its_errors() {
+    let mut good = Element::new("timeline", 100.0, 100.0);
+    good.id = "life".into();
+    let mut bad = Element::new("timeline", 900.0, 100.0);
+    bad.id = "broken".into();
+    if let Some(timeline) = bad.timeline.as_mut() {
+        timeline.text = "lane a A\nnonsense".into();
+    }
+    let mut doc = Document::default();
+    doc.elements = vec![good, bad];
+    let drawn = shown(&Canvas::new(doc).runtime());
+    assert!(drawn.contains(&"life".to_string()), "{drawn:?}");
+    assert!(drawn.contains(&"broken".to_string()), "{drawn:?}");
+}
+
+#[test]
+fn the_replay_cut_reaches_the_timeline_fingerprint() {
+    let hash = |e: &Element| {
+        let mut h = DefaultHasher::new();
+        fingerprint(e, &mut h);
+        h.finish()
+    };
+    let mut e = Element::new("timeline", 0.0, 0.0);
+    let whole = hash(&e);
+    if let Some(timeline) = e.timeline.as_mut() {
+        timeline.until = Some(1995.0);
+    }
+    let early = hash(&e);
+    if let Some(timeline) = e.timeline.as_mut() {
+        timeline.until = Some(2000.0);
+    }
+    assert_ne!(whole, early);
+    assert_ne!(early, hash(&e));
+}

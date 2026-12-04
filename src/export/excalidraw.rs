@@ -213,13 +213,28 @@ pub fn scene(
         }
     }
     let geo = geometry::Index::new(document);
-    let mut elements = Vec::new();
-    let mut files = serde_json::Map::new();
-    for (index, &i) in order.iter().enumerate() {
+    // A timeline is written as the ordinary elements it expands to. Those have no document index,
+    // so they are never arrows; they are kept or dropped with their timeline.
+    let mut items: Vec<(usize, Element)> = Vec::new();
+    for &i in &order {
         let e = &document.elements[i];
         if !keep(e) {
             continue;
         }
+        if e.kind == "timeline" {
+            items.extend(
+                crate::timeline::expand(e, None)
+                    .into_iter()
+                    .map(|child| (usize::MAX, child)),
+            );
+        } else {
+            items.push((i, e.clone()));
+        }
+    }
+    let mut elements = Vec::new();
+    let mut files = serde_json::Map::new();
+    for (index, (i, e)) in items.iter().enumerate() {
+        let i = *i;
         let id = arrow_ids
             .get(&i)
             .cloned()
