@@ -500,6 +500,7 @@ mod tests {
                 paper: None,
                 only: None,
                 assets: &[],
+                mine: None,
             },
         )
     }

@@ -66,6 +66,10 @@ struct Job {
     id: String,
     #[serde(default)]
     owner_pid: u32,
+    /// The owner's start time (`/proc/<pid>/stat` field 22). A PID alone is reused by other
+    /// processes; zero for records written before it was kept.
+    #[serde(default)]
+    owner_start: u64,
     status: String,
     stage: String,
     error: Option<String>,
@@ -273,6 +277,46 @@ fn read_job(s: &Service, id: &str) -> Result<Job, String> {
     let data = fs::read(file).map_err(|_| "Unknown job")?;
     serde_json::from_slice(&data).map_err(|_| "Invalid job record".into())
 }
+/// The start time of a process, in clock ticks since boot, from `/proc/<pid>/stat`.
+#[cfg(target_os = "linux")]
+fn process_start(pid: u32) -> Option<u64> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    parse_start_time(&stat)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn process_start(_pid: u32) -> Option<u64> {
+    None
+}
+
+/// Field 22 of a `stat` line. The command name (field 2) is in parentheses and may hold spaces
+/// and parentheses itself, so the fields are counted from the last one.
+fn parse_start_time(stat: &str) -> Option<u64> {
+    let after_name = &stat[stat.rfind(')')? + 1..];
+    // The first field after the name is field 3 (state), so field 22 is the 20th.
+    after_name.split_whitespace().nth(19)?.parse().ok()
+}
+
+/// Whether the process that owns a job is still the one that started it. Records without a start
+/// time, and platforms without `/proc`, fall back to the PID alone.
+fn owner_running(pid: u32, start: u64) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        match process_start(pid) {
+            Some(now) => start == 0 || now == start,
+            None => false,
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = start;
+        true
+    }
+}
+
 fn recover_interrupted(s: &Service) {
     let Ok(entries) = fs::read_dir(s.root.as_ref()) else {
         return;
@@ -285,12 +329,7 @@ fn recover_interrupted(s: &Service) {
         if let Ok(mut job) = read_job(s, &id)
             && matches!(job.status.as_str(), "queued" | "running")
         {
-            #[cfg(target_os = "linux")]
-            if job.owner_pid != 0 && FsPath::new(&format!("/proc/{}", job.owner_pid)).exists() {
-                continue;
-            }
-            #[cfg(not(target_os = "linux"))]
-            if job.owner_pid != 0 {
+            if owner_running(job.owner_pid, job.owner_start) {
                 continue;
             }
             job.status = "failed".into();
@@ -311,6 +350,7 @@ fn submit(s: &Service, req: JobRequest) -> Result<Job, String> {
     let job = Job {
         id: id.clone(),
         owner_pid: std::process::id(),
+        owner_start: process_start(std::process::id()).unwrap_or(0),
         status: "queued".into(),
         stage: "queued".into(),
         error: None,
@@ -655,6 +695,30 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_start_time_is_field_twenty_two_even_when_the_name_has_brackets() {
+        let plain = "42 (opendraw) S 1 42 42 0 -1 4194304 1 2 3 4 5 6 7 8 9 10 11 12 778899 5";
+        assert_eq!(parse_start_time(plain), Some(778899));
+        let tricky = "42 (a) b) S 1 42 42 0 -1 4194304 1 2 3 4 5 6 7 8 9 10 11 12 778899 5";
+        assert_eq!(parse_start_time(tricky), Some(778899));
+        assert_eq!(parse_start_time("42 (short) S 1"), None);
+        assert_eq!(parse_start_time("no name here"), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_reused_pid_with_another_start_time_is_not_the_owner() {
+        let pid = std::process::id();
+        let start = process_start(pid).expect("this process has a start time");
+        assert!(owner_running(pid, start));
+        assert!(
+            owner_running(pid, 0),
+            "records without a start time use the PID"
+        );
+        assert!(!owner_running(pid, start.wrapping_add(1)));
+        assert!(!owner_running(0, start));
+    }
+
     use super::*;
     #[test]
     fn validates_plan_and_rejects_bad_geometry_and_prompts() {

@@ -81,7 +81,7 @@ fn capture_card(s: &AppState, w: f32, p: &Palette) -> El {
         .gap(11.0)
         .child(small(p, format!("TEACH OPENDRAW YOUR HAND · {} OF 6", step + 1)))
         .child(title(p, format!("Draw {prompt}")))
-        .child(small(
+        .child(note(
             p,
             "Use the pen inside this window. Each stroke is recorded with its timing; draw it the way you normally would.",
         ))
@@ -110,7 +110,7 @@ fn preview_card(s: &AppState, w: f32, p: &Palette) -> El {
         .gap(11.0)
         .child(small(p, "YOUR HAND"))
         .child(title(p, "Sketch on the left, your hand on the right"))
-        .child(small(
+        .child(note(
             p,
             "Saved, your hand draws with Mine. It is kept as hand.json in your OpenDraw config folder.",
         ));
@@ -136,6 +136,11 @@ fn preview_card(s: &AppState, w: f32, p: &Palette) -> El {
                     .on_press(|s: &mut AppState| s.save_calibration()),
             ),
     )
+}
+
+/// An instruction line that wraps inside its card instead of running past it.
+fn note(p: &Palette, s: &str) -> El {
+    text(s.to_owned()).wrap().font(type_::LABEL).color(p.muted)
 }
 
 /// The strokes recorded so far, as they were drawn, in window points.
