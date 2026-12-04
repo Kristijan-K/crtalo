@@ -413,6 +413,44 @@ fn crosses(a: Point, b: Point, c: Point, d: Point) -> bool {
     side(a, b, c) * side(a, b, d) < 0.0 && side(c, d, a) * side(c, d, b) < 0.0
 }
 
+/// Where the first crossing of two sets of lines is, looking at no more than budget segment pairs.
+pub fn first_crossing(a: &[Vec<Point>], b: &[Vec<Point>], budget: &mut usize) -> Option<Point> {
+    for x in a {
+        let Some(xb) = bounds(x) else { continue };
+        for y in b {
+            let Some(yb) = bounds(y) else { continue };
+            if overlap_area(grow(xb, 0.5), grow(yb, 0.5)) <= 0.0 {
+                continue;
+            }
+            for p in x.windows(2) {
+                for q in y.windows(2) {
+                    if *budget == 0 {
+                        return None;
+                    }
+                    *budget -= 1;
+                    if crosses(p[0], p[1], q[0], q[1]) {
+                        return Some(intersection(p[0], p[1], q[0], q[1]));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Where segment ab meets the line through cd, for segments already known to cross.
+fn intersection(a: Point, b: Point, c: Point, d: Point) -> Point {
+    let r = [b[0] - a[0], b[1] - a[1]];
+    let s = [d[0] - c[0], d[1] - c[1]];
+    let denom = r[0] * s[1] - r[1] * s[0];
+    let t = if denom.abs() < 1e-9 {
+        0.5
+    } else {
+        ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / denom
+    };
+    [a[0] + t * r[0], a[1] + t * r[1]]
+}
+
 /// How often two sets of lines cross, looking at no more than budget segment pairs.
 pub fn crossings(a: &[Vec<Point>], b: &[Vec<Point>], budget: &mut usize) -> usize {
     let mut count = 0;

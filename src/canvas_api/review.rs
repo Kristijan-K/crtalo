@@ -186,16 +186,25 @@ fn hidden_lines(draft: &Draft) -> Option<Value> {
             }
             let count = geometry::crossings(&a.1, &b.1, &mut budget);
             if count >= 2 {
-                found.push(format!(
-                    "{} and {}",
-                    draft.group_name(a.0),
-                    draft.group_name(b.0)
+                let mut spare = budget;
+                let at = geometry::first_crossing(&a.1, &b.1, &mut spare);
+                found.push((
+                    format!("{} and {}", draft.group_name(a.0), draft.group_name(b.0)),
+                    at,
                 ));
             }
         }
     }
     (!found.is_empty()).then(|| {
-        json!({"code":"overlapping_outlines","groups":found.iter().take(4).collect::<Vec<_>>(),"say":"Outlines of different things cross, so both show through. Draw far to near, stop the far lines where the near thing covers them, or fill the near thing solid."})
+        let spots: Vec<String> = found
+            .iter()
+            .take(4)
+            .map(|(label, at)| match at {
+                Some(p) => format!("{label} near ({}, {})", p[0].round(), p[1].round()),
+                None => label.clone(),
+            })
+            .collect();
+        json!({"code":"overlapping_outlines","groups":found.iter().take(4).map(|(label, _)| label).collect::<Vec<_>>(),"at":found.iter().take(4).filter_map(|(_, at)| at.map(|p| [p[0].round(), p[1].round()])).collect::<Vec<_>>(),"say":format!("Outlines of different things cross, so both show through: {}. Draw far to near, stop the far lines where the near thing covers them, or fill the near thing solid.", spots.join("; "))})
     })
 }
 
@@ -371,6 +380,14 @@ mod tests {
             codes(&value).contains(&"overlapping_outlines".to_owned()),
             "{value}"
         );
+        // The warning says where the outlines cross, in world units.
+        let say = value["warnings"]
+            .as_array()
+            .and_then(|w| w.iter().find(|w| w["code"] == "overlapping_outlines"))
+            .and_then(|w| w["say"].as_str())
+            .unwrap_or_default()
+            .to_owned();
+        assert!(say.contains("near ("), "{say}");
         let value = run(&mut d, "fill", json!({"region":["body"],"color":"#f0a050"}));
         assert!(!codes(&value).contains(&"overlapping_outlines".to_owned()));
         assert!(
