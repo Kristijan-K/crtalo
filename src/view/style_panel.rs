@@ -250,8 +250,7 @@ fn slider(
 /// values, or just cleared) shows the placeholder instead.
 fn hex_invalid(edit: &rune::TextEdit) -> bool {
     let text = edit.text.trim();
-    !text.is_empty()
-        && !crate::scene::valid_color(&format!("#{}", text.to_lowercase()))
+    !text.is_empty() && !crate::scene::valid_color(&format!("#{}", text.to_lowercase()))
 }
 
 /// A labelled hex field for one colour section.
@@ -332,7 +331,12 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
             paper: true,
             ..Default::default()
         }),
-        Tool::Rect | Tool::Ellipse | Tool::Diamond | Tool::Sticky | Tool::Frame | Tool::Code
+        Tool::Rect
+        | Tool::Ellipse
+        | Tool::Diamond
+        | Tool::Sticky
+        | Tool::Frame
+        | Tool::Code
         | Tool::Ui => Some(shape()),
         Tool::Line | Tool::Arrow => Some(Wanted {
             dash: true,
@@ -360,7 +364,11 @@ fn more_toggle(p: &Palette, open: bool) -> El {
         .py(4.0)
         .radius(6.0)
         .role("button")
-        .label(if open { "Show fewer options" } else { "More options" })
+        .label(if open {
+            "Show fewer options"
+        } else {
+            "More options"
+        })
         .focusable(true)
         .child(
             text(if open { "Less ▴" } else { "More ▾" })
@@ -385,7 +393,11 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
 
     let mut body = col().key("style-body").gap(10.0).w_full();
 
-    let stroke_label = if want.text_only { "TEXT COLOUR" } else { "STROKE" };
+    let stroke_label = if want.text_only {
+        "TEXT COLOUR"
+    } else {
+        "STROKE"
+    };
     let add_to_palette = row()
         .key("add-palette")
         .w(24.0)
@@ -399,7 +411,8 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         .help("Add stroke colour to the document palette")
         .child(text("+").font(type_::LABEL).color(p.ink))
         .on_press(|s: &mut AppState| {
-            if let Mixed::Value(c) = s.style_value(|st| st.stroke.clone(), s.defaults.stroke.clone())
+            if let Mixed::Value(c) =
+                s.style_value(|st| st.stroke.clone(), s.defaults.stroke.clone())
             {
                 s.add_document_color(&c);
             }
@@ -502,10 +515,10 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
             icon_choice_row(
                 "brush-choice",
                 &[
-                    (Brush::Pencil, "pen", "Pencil"),
-                    (Brush::Ink, "pen", "Ink"),
-                    (Brush::Brush, "pen", "Brush"),
-                    (Brush::Marker, "highlighter", "Marker"),
+                    (Brush::Pencil, "brush-pencil", "Pencil"),
+                    (Brush::Ink, "brush-ink", "Ink"),
+                    (Brush::Brush, "brush-brush", "Brush"),
+                    (Brush::Marker, "brush-marker", "Marker"),
                 ],
                 s.brush_value(),
                 p,
@@ -518,10 +531,15 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         body = body.child(section(
             p,
             "HAND",
-            choice_row(
+            icon_choice_row(
                 "hand-choice",
-                Hand::ALL,
-                Hand::name,
+                &[
+                    (Hand::Clean, "hand-clean", "Clean"),
+                    (Hand::Careful, "hand-careful", "Careful"),
+                    (Hand::Sketch, "hand-sketch", "Sketch"),
+                    (Hand::Loose, "hand-loose", "Loose"),
+                    (Hand::Mine, "hand-mine", "Mine"),
+                ],
                 s.hand_value(),
                 p,
                 |s: &mut AppState, h: Hand| s.set_hand(h),

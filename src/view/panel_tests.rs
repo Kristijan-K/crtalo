@@ -86,12 +86,19 @@ fn the_panel_never_runs_past_the_bottom_of_a_short_window() {
     );
     rt.frame(0.0);
     let [_, y, _, h] = rect_of(&rt, "style-panel");
-    assert!(y + h <= 600.0 - 60.0, "panel bottom {} overlaps the controls", y + h);
+    assert!(
+        y + h <= 600.0 - 60.0,
+        "panel bottom {} overlaps the controls",
+        y + h
+    );
 }
 
 #[test]
 fn the_hex_field_shows_the_current_stroke() {
     let rt = tool_rt(Tool::Pen);
-    assert_eq!(rt.state.stroke_hex.borrow().text, rt.state.defaults.stroke.trim_start_matches('#'));
+    assert_eq!(
+        rt.state.stroke_hex.borrow().text,
+        rt.state.defaults.stroke.trim_start_matches('#')
+    );
     assert!(has(&rt, "stroke-hex-input"));
 }

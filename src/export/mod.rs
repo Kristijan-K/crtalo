@@ -38,7 +38,13 @@ fn world(e: &Element, p: Point) -> Point {
 fn path_d(points: &[Point]) -> String {
     let mut d = String::new();
     for (i, p) in points.iter().enumerate() {
-        let _ = write!(d, "{}{:.2} {:.2} ", if i == 0 { "M" } else { "L" }, p[0], p[1]);
+        let _ = write!(
+            d,
+            "{}{:.2} {:.2} ",
+            if i == 0 { "M" } else { "L" },
+            p[0],
+            p[1]
+        );
     }
     d
 }
@@ -70,7 +76,9 @@ fn stroke_path(out: &mut String, points: &[Point], closed: bool, color: rune::Co
     let _ = writeln!(
         out,
         "<path d='{d}' fill='none' stroke='{}' stroke-opacity='{:.3}' stroke-width='{:.2}' stroke-linecap='round' stroke-linejoin='round'/>",
-        css(color), color.a, width
+        css(color),
+        color.a,
+        width
     );
 }
 
@@ -267,7 +275,10 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
         geometry::head(heads[1], path, width),
     ];
     // Leave room for the head rather than painting over it.
-    let (start, end) = (ends[0].trim.min(total * 0.45), ends[1].trim.min(total * 0.45));
+    let (start, end) = (
+        ends[0].trim.min(total * 0.45),
+        ends[1].trim.min(total * 0.45),
+    );
     let body = if start > 0.0 || end > 0.0 {
         slice(path, start, total - end)
     } else {
@@ -327,11 +338,17 @@ fn image_element(out: &mut String, e: &Element, assets: &[PathBuf]) {
     if cropped.write_to(&mut png, image::ImageFormat::Png).is_err() {
         return;
     }
-    let href = format!("data:image/png;base64,{}", STANDARD.encode(png.into_inner()));
+    let href = format!(
+        "data:image/png;base64,{}",
+        STANDARD.encode(png.into_inner())
+    );
     let [x, y] = [e.x, e.y];
     let transform = if e.rotation != 0.0 {
         let c = geometry::centre(e);
-        format!(" transform='rotate({:.2} {:.2} {:.2})'", e.rotation, c[0], c[1])
+        format!(
+            " transform='rotate({:.2} {:.2} {:.2})'",
+            e.rotation, c[0], c[1]
+        )
     } else {
         String::new()
     };
@@ -397,7 +414,10 @@ pub fn svg(document: &Document, options: &Options) -> String {
     let v = options.viewport;
     let (wx, wy) = (-v.pan_x / v.zoom, -v.pan_y / v.zoom);
     let (ww, wh) = (options.size[0] / v.zoom, options.size[1] / v.zoom);
-    let theme = Theme::on_paper(options.paper.or(document.meta.paper.as_deref()), options.dark);
+    let theme = Theme::on_paper(
+        options.paper.or(document.meta.paper.as_deref()),
+        options.dark,
+    );
     let mut out = String::new();
     let _ = writeln!(
         out,

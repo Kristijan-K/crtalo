@@ -33,6 +33,49 @@ fn circle_points(cx: f32, cy: f32, r: f32) -> Vec<[f32; 2]> {
         .collect()
 }
 
+/// A stroke outline with a width that varies along it: `half(t)` is the half width at
+/// `t` in 0..=1 along `points`, which must hold at least two points.
+fn ribbon(points: &[[f32; 2]], half: impl Fn(f32) -> f32) -> Vec<[f32; 2]> {
+    let n = points.len();
+    let mut left = Vec::with_capacity(n);
+    let mut right = Vec::with_capacity(n);
+    for (i, p) in points.iter().enumerate() {
+        let a = points[i.saturating_sub(1)];
+        let b = points[(i + 1).min(n - 1)];
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let len = (dx * dx + dy * dy).sqrt().max(1e-3);
+        let (nx, ny) = (-dy / len, dx / len);
+        let h = half(i as f32 / (n - 1) as f32);
+        left.push([p[0] + nx * h, p[1] + ny * h]);
+        right.push([p[0] - nx * h, p[1] - ny * h]);
+    }
+    right.reverse();
+    left.extend(right);
+    left
+}
+
+/// Points along a wave across the icon, with a fixed hand-made wobble so every sample reads as
+/// drawn by hand.
+const WOBBLE: [f32; 17] = [
+    0.0, 0.5, -0.4, 0.6, -0.2, 0.4, -0.6, 0.2, 0.5, -0.4, 0.3, -0.5, 0.4, -0.2, 0.6, -0.3, 0.0,
+];
+
+fn wave(amp: f32, cycles: f32, phase: f32, wobble: f32) -> Vec<[f32; 2]> {
+    (0..17)
+        .map(|i| {
+            let t = i as f32 / 16.0;
+            let x = 2.5 + 19.0 * t;
+            let y = 12.0 + amp * (std::f32::consts::TAU * cycles * t + phase).sin();
+            [x, y + WOBBLE[i] * wobble]
+        })
+        .collect()
+}
+
+/// The yellow of the highlighter band, whatever the icon colour.
+fn highlight_yellow() -> Color {
+    rune::color::hex("#f2c94c").unwrap_or(Color::BLACK)
+}
+
 /// Draws `name` on a 24 x 24 grid with Rune shapes (no glyph stand-ins), in `color`.
 pub(super) fn icon(name: &str, color: Color) -> El {
     let s = match name {
@@ -66,6 +109,82 @@ pub(super) fn icon(name: &str, color: Color) -> El {
                 LineCap::Round,
                 color,
             ),
+        // Brushes: each one draws its own stroke, so the four read apart at a glance.
+        "brush-pencil" => shape()
+            .stroke(vec![[4.5, 18.5], [19.5, 5.5]], 1.0, color)
+            .fill(circle_points(7.5, 15.5, 0.7), color)
+            .fill(circle_points(11.0, 12.0, 0.7), color)
+            .fill(circle_points(14.5, 9.0, 0.7), color)
+            .fill(circle_points(17.0, 7.0, 0.7), color),
+        "brush-ink" => shape().fill(
+            ribbon(
+                &(0..=12)
+                    .map(|i| {
+                        let t = i as f32 / 12.0;
+                        [
+                            4.0 + 16.0 * t,
+                            17.0 - 10.0 * t - 2.0 * (t * std::f32::consts::PI).sin(),
+                        ]
+                    })
+                    .collect::<Vec<_>>(),
+                |t| 0.25 + 1.4 * (t * std::f32::consts::PI).sin(),
+            ),
+            color,
+        ),
+        "brush-brush" => shape().fill(
+            ribbon(
+                &(0..=12)
+                    .map(|i| {
+                        let t = i as f32 / 12.0;
+                        [
+                            4.0 + 16.0 * t,
+                            14.0 - 5.0 * t + 2.0 * (t * std::f32::consts::TAU).sin(),
+                        ]
+                    })
+                    .collect::<Vec<_>>(),
+                |t| 0.4 + 2.4 * (1.0 - t).powf(1.5),
+            ),
+            color,
+        ),
+        "brush-marker" => shape().stroke_with(
+            vec![[4.5, 15.5], [19.5, 8.5]],
+            false,
+            6.0,
+            LineCap::Butt,
+            color.alpha(0.35),
+        ),
+        "brush-highlighter" => shape().stroke_with(
+            vec![[4.5, 15.5], [19.5, 8.5]],
+            false,
+            6.0,
+            LineCap::Butt,
+            highlight_yellow().alpha(0.75),
+        ),
+        // Hand samples: the same wave drawn four ways, and a tapered one for the person's own hand.
+        "hand-clean" => {
+            shape().stroke_with(wave(3.0, 1.0, 0.0, 0.0), false, 1.6, LineCap::Round, color)
+        }
+        "hand-careful" => {
+            shape().stroke_with(wave(3.0, 1.5, 0.0, 0.0), false, 1.2, LineCap::Round, color)
+        }
+        "hand-sketch" => shape()
+            .stroke_with(wave(3.0, 1.0, 0.0, 0.9), false, 1.0, LineCap::Round, color)
+            .stroke_with(
+                wave(2.6, 1.0, 0.25, -0.7),
+                false,
+                1.0,
+                LineCap::Round,
+                color,
+            ),
+        "hand-loose" => {
+            shape().stroke_with(wave(4.0, 0.8, 0.3, 1.6), false, 1.9, LineCap::Round, color)
+        }
+        "hand-mine" => shape().fill(
+            ribbon(&wave(3.4, 1.2, 0.1, 0.5), |t| {
+                0.3 + 1.0 * (t * std::f32::consts::PI).sin()
+            }),
+            color,
+        ),
         "pen" => shape()
             .stroke(vec![[6.0, 19.0], [15.5, 9.5]], 2.1, color)
             .fill(
@@ -231,11 +350,18 @@ pub(super) fn icon(name: &str, color: Color) -> El {
                 LineCap::Round,
                 color,
             )
-            .stroke(vec![[5.0, 13.0], [13.0, 5.0]], 1.2, color)
-            .stroke(vec![[5.0, 19.0], [19.0, 5.0]], 1.2, color)
-            .stroke(vec![[11.0, 19.0], [19.0, 11.0]], 1.2, color)
-            .stroke(vec![[5.0, 7.0], [7.0, 5.0]], 1.2, color)
-            .stroke(vec![[17.0, 19.0], [19.0, 17.0]], 1.2, color),
+            .stroke(
+                vec![
+                    [5.5, 15.5],
+                    [8.5, 9.5],
+                    [11.5, 15.5],
+                    [14.5, 9.5],
+                    [17.5, 15.5],
+                    [19.0, 11.0],
+                ],
+                1.3,
+                color,
+            ),
         "lock" => shape()
             .stroke_with(
                 vec![[7.0, 11.0], [17.0, 11.0], [17.0, 19.0], [7.0, 19.0]],
@@ -484,13 +610,13 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
 }
 
 const BRUSHES: &[(crate::scene::Brush, &str, &str)] = &[
-    (crate::scene::Brush::Pencil, "pen", "Pencil"),
-    (crate::scene::Brush::Ink, "pen", "Ink"),
-    (crate::scene::Brush::Brush, "pen", "Brush"),
-    (crate::scene::Brush::Marker, "highlighter", "Marker"),
+    (crate::scene::Brush::Pencil, "brush-pencil", "Pencil"),
+    (crate::scene::Brush::Ink, "brush-ink", "Ink"),
+    (crate::scene::Brush::Brush, "brush-brush", "Brush"),
+    (crate::scene::Brush::Marker, "brush-marker", "Marker"),
     (
         crate::scene::Brush::Highlighter,
-        "highlighter",
+        "brush-highlighter",
         "Highlighter",
     ),
 ];
