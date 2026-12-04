@@ -1,8 +1,9 @@
 //! The stamps tool for models: list the saved stamps, and place one by name (see `place`).
 use super::{Draft, Host, Outcome, ToolResult, geometry};
-use crate::assets::{Assets, referenced};
+use crate::assets::referenced;
 use crate::scene::{Author, Element};
 use crate::stamps::{self, Stamp};
+use kurbo::Affine;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use uuid::Uuid;
@@ -56,39 +57,62 @@ pub(super) fn elements(
     host: &mut dyn Host,
     name: &str,
     size: Option<[f32; 2]>,
+    width_only: bool,
     at: Option<[f32; 2]>,
 ) -> Result<Vec<Element>, String> {
     let stamp = find(host, name)?;
-    let folder = host.stamp_folder().ok_or("No folder for stamps")?;
-    let source = Assets::at(stamps::assets_folder(&folder, &stamp.slug));
-    let mut images = HashMap::new();
-    for asset in referenced(&stamp.document) {
-        let bytes = source.load(asset)?;
-        let extension = asset.rsplit('.').next().unwrap_or("png");
-        images.insert(asset.to_owned(), host.place_image(&bytes, extension)?);
-    }
-
-    let mut elements = stamp.document.elements.clone();
     let [w, h] = stamp.size;
-    let scale = match size {
-        Some([a, b]) if (a - b).abs() < 0.01 && w > 0.0 => a / w,
+    let mut scale = match size {
+        Some([a, _]) if width_only && w > 0.0 => a / w,
         Some([a, b]) if w > 0.0 && h > 0.0 => (a / w).min(b / h),
         _ => 1.0,
     };
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("The requested stamp size is not usable".into());
+    }
+
+    // Painted bounds include fixed-size details such as arrowheads, so those bounds need not
+    // scale linearly. Re-measure after scaling and shrink until a two-dimensional box fits.
+    let mut scaled_document = stamp.document.clone();
+    let mut attempts = 0;
+    let bounds = loop {
+        scaled_document
+            .elements
+            .clone_from(&stamp.document.elements);
+        for element in &mut scaled_document.elements {
+            scale_element(element, scale)?;
+        }
+        let b = crate::geometry::content_bounds(&scaled_document, |_| true)
+            .ok_or("The stamp is empty")?;
+        if let Some([max_w, max_h]) = size.filter(|_| !width_only) {
+            let actual_w = b[2] - b[0];
+            let actual_h = b[3] - b[1];
+            if actual_w > max_w + 0.001 || actual_h > max_h + 0.001 {
+                let factor = (max_w / actual_w).min(max_h / actual_h).min(1.0);
+                let next = scale * factor * 0.9999;
+                attempts += 1;
+                if attempts >= 24 || next < 0.000_001 || (scale - next).abs() < 0.000_001 {
+                    return Err("The box is too small to fit this stamp".into());
+                }
+                scale = next;
+                continue;
+            }
+        }
+        break b;
+    };
+    let mut elements = scaled_document.elements;
+    let mut images = HashMap::new();
+    for asset in referenced(&stamp.document) {
+        let bytes = stamp.assets.load(asset)?;
+        let extension = asset.rsplit('.').next().unwrap_or("png");
+        images.insert(asset.to_owned(), host.place_image(&bytes, extension)?);
+    }
     let ids: HashMap<String, String> = elements
         .iter()
         .map(|e| (e.id.clone(), draft.new_id()))
         .collect();
     let mut groups: HashMap<String, String> = HashMap::new();
     for e in &mut elements {
-        e.x *= scale;
-        e.y *= scale;
-        e.w *= scale;
-        e.h *= scale;
-        for p in &mut e.points {
-            p[0] *= scale;
-            p[1] *= scale;
-        }
         e.id = ids[&e.id].clone();
         e.parent = e.parent.as_ref().and_then(|p| ids.get(p).cloned());
         if let Some(bindings) = &mut e.bindings {
@@ -112,18 +136,7 @@ pub(super) fn elements(
         e.author = Some(Author::Ai);
     }
 
-    // The bounds of what is drawn, moved so its top-left is where asked.
-    let painted: Vec<[f32; 4]> = elements
-        .iter()
-        .map(|e| [e.x, e.y, e.x + e.w, e.y + e.h])
-        .collect();
-    let Some(bounds) = geometry::union_all(
-        painted
-            .iter()
-            .map(|b| [b[0], b[1], b[2] - b[0], b[3] - b[1]]),
-    ) else {
-        return Err("The stamp is empty".into());
-    };
+    // The painted bounds include rotations, strokes and resolved bound connectors.
     let top_left = match at {
         Some(at) => at,
         None => {
@@ -131,7 +144,10 @@ pub(super) fn elements(
                 draft.canvas[0] + draft.canvas[2] / 2.0,
                 draft.canvas[1] + draft.canvas[3] / 2.0,
             ];
-            [centre[0] - bounds[2] / 2.0, centre[1] - bounds[3] / 2.0]
+            [
+                centre[0] - (bounds[2] - bounds[0]) / 2.0,
+                centre[1] - (bounds[3] - bounds[1]) / 2.0,
+            ]
         }
     };
     let shift = [top_left[0] - bounds[0], top_left[1] - bounds[1]];
@@ -142,11 +158,50 @@ pub(super) fn elements(
     Ok(elements)
 }
 
+fn scale_element(e: &mut Element, scale: f32) -> Result<(), String> {
+    if (scale - 1.0).abs() > f32::EPSILON {
+        // Paths are local to the element; preserve curves and distinct subpaths.
+        if let Some(path) = &e.d {
+            e.d = Some(
+                geometry::transform_path(path, Affine::scale(f64::from(scale)))
+                    .ok_or("A path in this stamp cannot be scaled")?,
+            );
+        }
+        let font = e.style.font_size.or_else(|| match e.kind.as_str() {
+            "line" | "arrow" if e.label.is_some() => Some(13.0),
+            "table" => Some(13.0),
+            "code" => crate::geometry::code_layout(e).map(|layout| layout.font_size),
+            _ if e.label.is_some() => Some(crate::geometry::font_size(e)),
+            _ => None,
+        });
+        if crate::geometry::is_connector(e) {
+            let size = e
+                .style
+                .arrow_size
+                .unwrap_or_else(|| 10.0_f32.max(e.style.stroke_width * 3.2));
+            e.style.arrow_size = Some((size * scale).min(1_000_000.0));
+        }
+        e.style.font_size = font.map(|font| (font * scale).clamp(1.0, 2_000.0));
+        e.style.stroke_width = (e.style.stroke_width * scale).min(100.0);
+        e.style.corner_radius *= scale;
+    }
+    e.x *= scale;
+    e.y *= scale;
+    e.w *= scale;
+    e.h *= scale;
+    for p in &mut e.points {
+        p[0] *= scale;
+        p[1] *= scale;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testing::{Recorder, fails, png};
     use super::super::{Draft, Mode, Profile, call};
     use super::*;
+    use crate::assets::Assets;
     use crate::scene::{Document, ImageData};
 
     fn folder(name: &str) -> std::path::PathBuf {
@@ -289,5 +344,257 @@ mod tests {
             image.asset
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn placing_a_mixed_stamp_scales_paths_points_widths_and_text_to_fit() {
+        use crate::scene::{Bindings, Brush};
+        use kurbo::{BezPath, PathEl};
+
+        let dir = folder("mixed");
+        let source = Assets::at(dir.join("source"));
+        let added = source.add_bytes(&png(4, 4)).unwrap();
+        let mut picture = Element::new("image", 0.0, 0.0);
+        (picture.x, picture.y, picture.w, picture.h) = (100.0, 150.0, 100.0, 70.0);
+        picture.image = Some(ImageData {
+            asset: added.name,
+            natural: added.natural,
+            ..Default::default()
+        });
+        picture.group = Some("group".into());
+
+        let mut points = Element::new("freehand", 0.0, 0.0);
+        (points.x, points.y, points.w, points.h) = (110.0, 160.0, 40.0, 20.0);
+        points.points = vec![[0.0, 0.0], [20.0, 20.0], [40.0, 10.0]];
+        points.pressure = vec![0.4, 0.8, 0.6];
+        points.time_ms = vec![0, 50, 100];
+        points.brush = Some(Brush::Ink);
+        points.style.stroke_width = 4.0;
+        points.parent = Some(picture.id.clone());
+        points.group = picture.group.clone();
+
+        let mut path = Element::new("freehand", 0.0, 0.0);
+        (path.x, path.y, path.w, path.h) = (115.0, 165.0, 60.0, 30.0);
+        path.d = Some("M0 0 C10 30 30 30 40 0 M45 5 Q50 20 60 10 Z".into());
+        path.style.stroke_width = 3.0;
+
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (115.0, 205.0, 60.0, 10.0);
+        arrow.points = vec![[0.0, 0.0], [60.0, 10.0]];
+        arrow.style.stroke_width = 2.0;
+        let mut bound = Element::new("arrow", 0.0, 0.0);
+        (bound.x, bound.y, bound.w, bound.h) = (160.0, 190.0, 80.0, 30.0);
+        bound.points = vec![[0.0, 0.0], [80.0, 30.0]];
+        bound.bindings = Some(Bindings {
+            start_id: Some(picture.id.clone()),
+            ..Default::default()
+        });
+        bound.style.arrow_size = Some(18.0);
+
+        let mut text = Element::new("text", 0.0, 0.0);
+        (text.x, text.y, text.w, text.h) = (120.0, 225.0, 100.0, 30.0);
+        text.label = Some("Hello".into());
+        text.style.font_size = Some(16.0);
+        let mut default_text = text.clone();
+        default_text.id = Uuid::new_v4().to_string();
+        default_text.y += 35.0;
+        default_text.style.font_size = None;
+
+        crate::stamps::save(
+            &dir,
+            "Mixed",
+            vec![picture, points, path, arrow, bound, text, default_text],
+            &source,
+        )
+        .unwrap();
+        let original = crate::stamps::load(&dir, "mixed").unwrap();
+        for requested_scale in [0.4_f32, 2.0] {
+            let mut d = Draft::new(Document::default(), 0, Profile::Editor, Mode::Draw);
+            let mut host = host_for(&dir);
+            // A wide, non-square target limits on height, preserving the stamp's aspect ratio.
+            let target = [
+                original.size[0] * requested_scale * 3.0,
+                original.size[1] * requested_scale,
+            ];
+            let reply = call(
+                &mut d,
+                "place",
+                &json!({"stamp":"Mixed", "box":target, "at":[40,50]}),
+                &mut host,
+            );
+            assert!(!reply.error, "{}", reply.value);
+            let placed = &d.document.elements;
+            assert_eq!(placed.len(), original.document.elements.len());
+            assert_eq!(host.images.len(), 1);
+            let actual_scale = placed[0].w / original.document.elements[0].w;
+            assert!(
+                actual_scale <= requested_scale + 0.001 && actual_scale > requested_scale * 0.7
+            );
+            let bounds = crate::geometry::content_bounds(&d.document, |_| true).unwrap();
+            assert!((bounds[0] - 40.0).abs() < 0.02 && (bounds[1] - 50.0).abs() < 0.02);
+            assert!(
+                bounds[2] - bounds[0] <= target[0] + 0.02
+                    && bounds[3] - bounds[1] <= target[1] + 0.02
+            );
+            let near = |a: f32, b: f32| assert!((a - b).abs() < 0.025, "{a} != {b}");
+            for (e, src) in placed.iter().zip(&original.document.elements) {
+                near(e.w, src.w * actual_scale);
+                near(e.h, src.h * actual_scale);
+                near(e.style.stroke_width, src.style.stroke_width * actual_scale);
+                for (p, original) in e.points.iter().zip(&src.points) {
+                    near(p[0], original[0] * actual_scale);
+                    near(p[1], original[1] * actual_scale);
+                }
+                assert_ne!(e.id, src.id);
+            }
+            near(
+                placed[1].x - placed[0].x,
+                (original.document.elements[1].x - original.document.elements[0].x) * actual_scale,
+            );
+            assert_eq!(placed[1].pressure, original.document.elements[1].pressure);
+            assert_eq!(placed[1].time_ms, original.document.elements[1].time_ms);
+            assert_eq!(placed[1].parent.as_deref(), Some(placed[0].id.as_str()));
+            assert_eq!(placed[1].group, placed[0].group);
+            assert_ne!(placed[1].group, original.document.elements[1].group);
+            assert_eq!(
+                placed[4].bindings.as_ref().unwrap().start_id.as_deref(),
+                Some(placed[0].id.as_str())
+            );
+            let round_trip: Document =
+                serde_json::from_slice(&serde_json::to_vec(&d.document).unwrap()).unwrap();
+            assert_eq!(
+                round_trip.elements[3].style.arrow_size,
+                placed[3].style.arrow_size
+            );
+            round_trip.validate().unwrap();
+            let mut invalid = round_trip.clone();
+            invalid.elements[3].style.arrow_size = Some(-1.0);
+            assert!(invalid.validate().is_err());
+            let arrow_style = serde_json::to_value(&placed[3].style).unwrap();
+            near(
+                arrow_style["arrow_size"]
+                    .as_f64()
+                    .expect("arrowhead scales too") as f32,
+                10.0 * actual_scale,
+            );
+            near(placed[4].style.arrow_size.unwrap(), 18.0 * actual_scale);
+            let before = crate::geometry::element_head(
+                &original.document.elements[3],
+                crate::scene::Arrowhead::Arrow,
+                &[[0.0, 0.0], [100.0, 0.0]],
+            );
+            let after = crate::geometry::element_head(
+                &placed[3],
+                crate::scene::Arrowhead::Arrow,
+                &[[0.0, 0.0], [100.0 * actual_scale, 0.0]],
+            );
+            near(
+                after.strokes[0][2][0] - after.strokes[0][0][0],
+                (before.strokes[0][2][0] - before.strokes[0][0][0]) * actual_scale,
+            );
+            near(
+                after.strokes[0][2][1] - after.strokes[0][0][1],
+                (before.strokes[0][2][1] - before.strokes[0][0][1]) * actual_scale,
+            );
+            near(placed[5].style.font_size.unwrap(), 16.0 * actual_scale);
+            near(placed[6].style.font_size.unwrap(), 14.0 * actual_scale);
+            let path =
+                BezPath::from_svg(placed[2].d.as_deref().expect("editable path retained")).unwrap();
+            let source_path =
+                BezPath::from_svg(original.document.elements[2].d.as_deref().unwrap()).unwrap();
+            assert_eq!(path.elements().len(), source_path.elements().len());
+            for (el, source) in path.elements().iter().zip(source_path.elements()) {
+                let point = |p: &kurbo::Point, q: &kurbo::Point| {
+                    near(p.x as f32, q.x as f32 * actual_scale);
+                    near(p.y as f32, q.y as f32 * actual_scale);
+                };
+                match (el, source) {
+                    (PathEl::MoveTo(p), PathEl::MoveTo(q))
+                    | (PathEl::LineTo(p), PathEl::LineTo(q)) => point(p, q),
+                    (PathEl::QuadTo(a, b), PathEl::QuadTo(c, d)) => {
+                        point(a, c);
+                        point(b, d);
+                    }
+                    (PathEl::CurveTo(a, b, c), PathEl::CurveTo(d, e, f)) => {
+                        point(a, d);
+                        point(b, e);
+                        point(c, f);
+                    }
+                    (PathEl::ClosePath, PathEl::ClosePath) => {}
+                    _ => panic!("path commands changed"),
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_square_box_fits_a_tall_stamp_and_at_is_its_painted_corner() {
+        let dir = folder("square");
+        let source = Assets::at(dir.join("source"));
+        let mut tall = Element::new("rect", 0.0, 0.0);
+        (tall.x, tall.y, tall.w, tall.h) = (100.0, 100.0, 30.0, 90.0);
+        crate::stamps::save(&dir, "Tall", vec![tall], &source).unwrap();
+        let mut d = Draft::new(Document::default(), 0, Profile::Editor, Mode::Draw);
+        let reply = call(
+            &mut d,
+            "place",
+            &json!({"stamp":"Tall", "box":[80,80], "at":[40,50]}),
+            &mut host_for(&dir),
+        );
+        assert!(!reply.error, "{}", reply.value);
+        let bounds = crate::geometry::content_bounds(&d.document, |_| true).unwrap();
+        assert!(
+            (bounds[0] - 40.0).abs() < 0.01 && (bounds[1] - 50.0).abs() < 0.01,
+            "painted top-left: {bounds:?}"
+        );
+        assert!(
+            bounds[2] - bounds[0] <= 80.1 && bounds[3] - bounds[1] <= 80.1,
+            "fits square: {bounds:?}"
+        );
+        // A single width remains a width, even though its parsed pair is [80,80].
+        let mut wide = Draft::new(Document::default(), 0, Profile::Editor, Mode::Draw);
+        let reply = call(
+            &mut wide,
+            "place",
+            &json!({"stamp":"Tall", "box":80}),
+            &mut host_for(&dir),
+        );
+        assert!(!reply.error, "{}", reply.value);
+        let bounds = crate::geometry::content_bounds(&wide.document, |_| true).unwrap();
+        assert!(
+            bounds[3] - bounds[1] > 80.0,
+            "scalar means width, not a square: {bounds:?}"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_impossibly_small_box_fails_without_placing_the_stamp_or_its_image() {
+        let dir = folder("too-small");
+        let source = Assets::at(dir.join("source"));
+        let added = source.add_bytes(&png(4, 4)).unwrap();
+        let mut picture = Element::new("image", 0.0, 0.0);
+        picture.image = Some(ImageData {
+            asset: added.name,
+            natural: added.natural,
+            ..Default::default()
+        });
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        arrow.label = Some("A connector label".into());
+        crate::stamps::save(&dir, "Large label", vec![picture, arrow], &source).unwrap();
+        let mut draft = Draft::new(Document::default(), 0, Profile::Editor, Mode::Draw);
+        let mut host = host_for(&dir);
+        let result = call(
+            &mut draft,
+            "place",
+            &json!({"stamp":"Large label", "box":[4,4]}),
+            &mut host,
+        );
+        assert!(result.error && result.value.to_string().contains("too small"));
+        assert!(draft.document.elements.is_empty());
+        assert!(host.images.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

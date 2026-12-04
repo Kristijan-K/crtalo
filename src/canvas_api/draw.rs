@@ -1208,6 +1208,52 @@ mod tests {
     }
 
     #[test]
+    fn marker_fill_from_a_group_of_strokes_keeps_its_boundary() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"box","stage":"contour","strokes":[
+                {"id":"left","points":[[100,300],[100,100]]},
+                {"id":"right","points":[[300,300],[300,100]]},
+                {"id":"top","points":[[100,100],[300,100]]},
+                {"id":"bottom","points":[[300,300],[100,300]]}
+            ]}),
+        );
+        run(
+            &mut d,
+            "fill",
+            json!({"region":"box","color":"#ef7f27","style":"marker"}),
+        );
+        let fill = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.style.fill_style == FillStyle::Marker)
+            .unwrap();
+        assert_eq!(fill.group.as_deref(), Some("box"));
+        assert!(fill.closed);
+        let rings = crate::ink::fill::region(&fill.points, fill.d.as_deref());
+        let outside_mark = vec![
+            [-50.0, -50.0],
+            [fill.w + 50.0, -50.0],
+            [fill.w + 50.0, fill.h + 50.0],
+            [-50.0, fill.h + 50.0],
+        ];
+        let clipped = crate::render::fill::intersection(&rings, &outside_mark);
+        assert!(
+            clipped
+                .polygons
+                .iter()
+                .any(|p| crate::geometry::inside([fill.w / 2.0, fill.h / 2.0], p))
+        );
+        assert!(clipped.polygons.iter().flatten().all(|p| p[0] >= -0.02
+            && p[1] >= -0.02
+            && p[0] <= fill.w + 0.02
+            && p[1] <= fill.h + 0.02));
+    }
+
+    #[test]
     fn a_group_of_open_strokes_fills_only_where_they_meet() {
         // A square drawn as four strokes, out of order and some reversed: it closes exactly.
         let mut d = draft();

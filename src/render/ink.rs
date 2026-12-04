@@ -123,18 +123,18 @@ fn textured(
 
 /// The fill of a closed freehand region, drawn as a hand would colour it in: a flat wash for
 /// solid, or zig-zag and parallel passes of ink for hatch and marker.
-fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Option<El> {
+fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El> {
     let style = e.style.fill_style;
     if style == FillStyle::None {
-        return None;
+        return Vec::new();
     }
     let color = theme.color(&e.style.fill);
     if color.a <= 0.0 {
-        return None;
+        return Vec::new();
     }
     let loops = ink::fill::region(&e.points, e.d.as_deref());
     if loops.is_empty() {
-        return None;
+        return Vec::new();
     }
     if style == FillStyle::Solid {
         // Already simple polygons under the nonzero rule: nothing more to split.
@@ -143,12 +143,14 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Option
             polygons.into_iter().fold(Shape::new(), |shape, polygon| {
                 shape.fill(placed(local, e, &polygon), color)
             })
-        });
+        })
+        .into_iter()
+        .collect();
     }
     let marker = style == FillStyle::Marker;
     let base = e.style.stroke_width.max(1.0);
     let size = if marker {
-        ink::fill::marker_size(&loops[0]).max(base)
+        ink::fill::marker_width(&loops[0], base)
     } else {
         base.max(2.0)
     };
@@ -161,9 +163,20 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Option
     options.holes = loops[1..].to_vec();
     let strokes = ink::hatch(&loops[0], &options, &e.id);
     let brush = if marker { Brush::Marker } else { Brush::Ink };
-    // A marker lays down about half its colour; passes share one layer so they do not double up.
-    let alpha = color.a * if marker { 0.55 } else { 0.9 };
-    layer(local, color.alpha(alpha), |color| {
+    let region: Vec<Vec<Point>> = loops.iter().map(|ring| placed(local, e, ring)).collect();
+    let fill_hand = ink::fill::fill_hand(hand);
+    // A light first wash reaches narrow corners and the outline, even where a broad marker nib
+    // cannot fit. The passes remain visible above it, without turning their edges into white gaps.
+    // Choose the second layer so their combined opacity remains the original 0.55.
+    let (wash, marker_alpha) = ink::fill::marker_opacities(color.a);
+    let mut out = Vec::new();
+    if marker {
+        out.extend(layer(local, color.alpha(wash), |color| {
+            super::shapes::wash_area(Shape::new(), &region, color)
+        }));
+    }
+    let alpha = if marker { marker_alpha } else { color.a * 0.9 };
+    out.extend(layer(local, color.alpha(alpha), |color| {
         strokes
             .iter()
             .enumerate()
@@ -173,7 +186,7 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Option
                     d: None,
                     closed: false,
                     brush,
-                    hand,
+                    hand: if marker { &fill_hand } else { hand },
                     size,
                     pressure: &[],
                     time_ms: &[],
@@ -184,10 +197,17 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Option
                     .outlines()
                     .iter()
                     .fold(shape, |shape, polygon| {
-                        paint(shape, &placed(local, e, polygon), color)
+                        let polygon = placed(local, e, polygon);
+                        if marker {
+                            // Clip the actual painted outline, after fitting, caps and hand motion.
+                            super::shapes::clipped(shape, &region, &polygon, color)
+                        } else {
+                            paint(shape, &polygon, color)
+                        }
                     })
             })
-    })
+    }));
+    out
 }
 
 /// A freehand element with a brush, a hand, a `d` path or recorded timing: drawn by `src/ink`.
@@ -289,7 +309,7 @@ pub(super) fn hand_shape(
                         closed,
                         brush: e.brush.unwrap_or(Brush::Ink),
                         hand: &hand,
-                        size: lw,
+                        size: lw, // StrokeInput is in world units; `placed` applies zoom afterwards.
                         pressure: &[],
                         time_ms: &[],
                         seed: &format!("{}-side-{i}", e.id),

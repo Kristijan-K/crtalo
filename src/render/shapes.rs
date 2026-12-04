@@ -58,30 +58,74 @@ pub(super) fn region(
         }),
         style => {
             let marker = style == FillStyle::Marker;
-            let (gap, width, alpha) = if marker {
-                (9.0, 10.0, 0.55)
-            } else {
-                (7.0, 1.6, 1.0)
-            };
+            let (gap, width) = if marker { (9.0, 10.0) } else { (7.0, 1.6) };
+            let (wash, marker_alpha) = crate::ink::fill::marker_opacities(color.a);
             let angle = e.style.fill_angle.unwrap_or(-45.0);
-            layer(local, color.alpha(color.a * alpha), |color| {
-                let mut shape = Shape::new();
-                for [a, b] in fill::hatch(regions, gap * zoom, angle) {
-                    // Round ends stay inside the outline.
-                    let (reach, half) = ((b[0] - a[0]).hypot(b[1] - a[1]), width * zoom / 2.0);
-                    if reach <= half * 2.0 {
-                        continue;
+            let marks = layer(
+                local,
+                color.alpha(if marker { marker_alpha } else { color.a }),
+                |color| {
+                    let mut shape = Shape::new();
+                    for [a, b] in fill::hatch(regions, gap * zoom, angle) {
+                        if marker {
+                            // Shortening a centreline by half the width along the line is not enough
+                            // at a sloping or curved edge. Intersect the actual round-capped mark.
+                            let mark = fill::capsule(a, b, width * zoom * 0.5);
+                            shape = clipped(shape, regions, &mark, color);
+                            continue;
+                        }
+                        // Round ends stay inside the outline.
+                        let (reach, half) = ((b[0] - a[0]).hypot(b[1] - a[1]), width * zoom / 2.0);
+                        if reach <= half * 2.0 {
+                            continue;
+                        }
+                        let k = half / reach;
+                        let mix = |p: Point, q: Point| {
+                            [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k]
+                        };
+                        let (a, b) = (mix(a, b), mix(b, a));
+                        shape = shape.line(a, b, width * zoom, LineCap::Round, color);
                     }
-                    let k = half / reach;
-                    let mix =
-                        |p: Point, q: Point| [p[0] + (q[0] - p[0]) * k, p[1] + (q[1] - p[1]) * k];
-                    let (a, b) = (mix(a, b), mix(b, a));
-                    shape = shape.line(a, b, width * zoom, LineCap::Round, color);
-                }
-                shape
+                    shape
+                },
+            );
+            if !marker {
+                return marks;
+            }
+            let under = regions.first().and_then(|_| {
+                layer(local, color.alpha(wash), |color| {
+                    wash_area(Shape::new(), regions, color)
+                })
+            });
+            let children: Vec<El> = under.into_iter().chain(marks).collect();
+            (!children.is_empty()).then(|| {
+                el().size(local.size[0], local.size[1])
+                    .absolute(0.0, 0.0)
+                    .children(children)
             })
         }
     }
+}
+
+/// Paint a clipped mark and repair the antialiased seams between its decomposed polygons. Seam
+/// repairs are themselves clipped: drawing ordinary wide lines would leak at the boundary again.
+pub(super) fn clipped(
+    mut shape: Shape,
+    region: &[Vec<Point>],
+    mark: &[Point],
+    color: Color,
+) -> Shape {
+    for polygon in fill::clipped_polygons(region, mark, 0.8) {
+        shape = shape.fill(polygon, color);
+    }
+    shape
+}
+
+pub(super) fn wash_area(mut shape: Shape, region: &[Vec<Point>], color: Color) -> Shape {
+    for polygon in fill::area_polygons(region, 0.8) {
+        shape = shape.fill(polygon, color);
+    }
+    shape
 }
 
 /// Cut a polyline into dashes.
@@ -256,8 +300,8 @@ pub fn connector(local: &Local, e: &Element, theme: &Theme, path: &[Point]) -> V
     let mut back = path.to_vec();
     back.reverse();
     let heads = [
-        geometry::head(kinds[0], &back, e.style.stroke_width),
-        geometry::head(kinds[1], path, e.style.stroke_width),
+        geometry::element_head(e, kinds[0], &back),
+        geometry::element_head(e, kinds[1], path),
     ];
     let mut out = Vec::new();
     if let Some(lw) = line_width(e, local.zoom) {

@@ -134,7 +134,20 @@ pub fn marker_size(region: &[[f32; 2]]) -> f32 {
             }
         }
     }
-    (best * 0.5).clamp(2.5, 16.0) as f32
+    (best * 0.5).clamp(0.1, 16.0) as f32
+}
+
+/// A broad marker fits large regions, but must be narrowed for slivers and small shapes.
+pub fn marker_width(region: &[[f32; 2]], requested: f32) -> f32 {
+    let suited = marker_size(region);
+    suited.max(requested.max(1.0).min(suited * 2.0))
+}
+
+/// A light base wash fills tiny edge gaps; passes over it still end at the original 0.55 alpha.
+pub fn marker_opacities(alpha: f32) -> (f32, f32) {
+    let alpha = alpha.clamp(0.0, 1.0);
+    let wash = alpha * 0.28;
+    (wash, (alpha * 0.55 - wash) / (1.0 - wash))
 }
 
 fn single(p: P) -> [f32; 2] {

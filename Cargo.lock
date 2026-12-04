@@ -2451,6 +2451,7 @@ dependencies = [
  "directories",
  "image",
  "kurbo",
+ "libc",
  "reqwest",
  "roxmltree 0.20.0",
  "rune",
@@ -2464,6 +2465,7 @@ dependencies = [
  "uuid",
  "wait-timeout",
  "wgpu",
+ "windows-sys 0.61.2",
  "x11rb",
 ]
 

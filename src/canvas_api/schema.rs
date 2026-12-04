@@ -127,7 +127,7 @@ fn letter() -> Tool {
         title: "Write text",
         read_only: false,
         destructive: false,
-        description: r##"Editable text. at anchors align: top left (left, the default), top centre (center) or top right (right). size is the letter height. Only when words were asked for. Example: {"text":"Fig. 1","at":[90,720],"size":28}"##,
+        description: r##"Editable text. at anchors align: top left (default), top centre (center), top right (right). size is letter height; the box includes accents, descenders and nib. Only when requested. Example: {"text":"Fig. 1","at":[90,720],"size":28}"##,
         schema: object(
             &["text", "at"],
             json!({
@@ -151,7 +151,7 @@ fn look_tool() -> Tool {
         title: "Look at the drawing",
         read_only: true,
         destructive: false,
-        description: r##"See the drawing. Do this after the contour and before finishing, then fix what is wrong. crop is [x,y,w,h], "drawing", "page", "all", an id or a group. Example: {"crop":"head","grid":true}"##,
+        description: r##"See the drawing after the contour and before finishing. crop: [x,y,w,h], "drawing", "page", "all", id or group. Content crops include ink. Example: {"crop":"head","grid":true}"##,
         schema: object(
             &[],
             json!({
@@ -362,7 +362,7 @@ fn headless() -> Vec<Tool> {
             title: "Export a drawing",
             read_only: false,
             destructive: false,
-            description: r##"Write a file. png crops to the drawing unless crop is "page"; it returns its url and path. mp4 and gif replay the drawing and finish in the background, so call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
+            description: r##"Export: content crops include ink; "page" uses the page. mp4/gif replay; call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
             schema: object(
                 &["id", "format"],
                 json!({
@@ -373,7 +373,7 @@ fn headless() -> Vec<Tool> {
                     "theme": choice(&["light", "dark"]),
                     "paper": text("#rrggbb or none"),
                     "seconds": {"type":"number","minimum":2,"maximum":60},
-                    "show_tip": {"type":"boolean"},
+                    "show_tip": {"type":"boolean","description":"May widen the video crop for the pen"},
                 }),
             ),
         },

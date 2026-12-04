@@ -43,9 +43,11 @@ pub fn frame(target: Rect, scale: Option<f32>, max: u32) -> Frame {
     h = h.max(w / 3.0);
     let fit = max / w.max(h);
     let mut s = scale.unwrap_or_else(|| fit.min(4.0)).min(fit);
-    s = s.clamp(*SCALE.start(), *SCALE.end());
+    // The editor's minimum zoom is not a limit on headless --view. Enforcing it here
+    // silently clips drawings wider than 4096 / 0.05 world units.
+    s = s.min(*SCALE.end());
     // Keep at least a thumbnail.
-    s = s.max((160.0 / w.max(h)).min(*SCALE.end()));
+    s = s.max((160.0 / w.max(h)).min(fit).min(*SCALE.end()));
     let px = [w, h].map(|n| ((n * s).ceil().clamp(16.0, 4_096.0)) as u32);
     let (w, h) = (px[0] as f32 / s, px[1] as f32 / s);
     Frame {
@@ -57,26 +59,24 @@ pub fn frame(target: Rect, scale: Option<f32>, max: u32) -> Frame {
 
 /// A little air around content, so lines at the edge are not cut.
 pub fn padded(r: Rect) -> Rect {
-    geometry::grow(r, (r[2].max(r[3]) * 0.05).clamp(12.0, 80.0))
+    let side = r[2].max(r[3]);
+    // At very small zooms texture and antialiasing still occupy pixels. The old
+    // 80-world-unit cap became a fraction of a pixel on very large drawings.
+    geometry::grow(r, (side * 0.05).clamp(12.0, 80.0).max(side * 0.003))
 }
 
-/// An element's box as its ink reaches the page: the stroke or marker width adds half on each side.
-pub fn ink_box(document: &crate::scene::Document, e: &crate::scene::Element) -> geometry::Rect {
-    geometry::grow(
-        geometry::element_bounds(document, e),
-        e.style.stroke_width.max(0.0) / 2.0,
-    )
+/// Painted bounds of a selection; builds the connector index only once.
+pub fn ink_selection(
+    document: &crate::scene::Document,
+    keep: impl Fn(&crate::scene::Element) -> bool,
+) -> Option<geometry::Rect> {
+    crate::geometry::content_bounds(document, keep)
+        .map(|[x, y, right, bottom]| [x, y, right - x, bottom - y])
 }
 
 /// Everything visible on the page, as its ink reaches it.
 pub fn ink_bounds(document: &crate::scene::Document) -> Option<geometry::Rect> {
-    geometry::union_all(
-        document
-            .elements
-            .iter()
-            .filter(|e| !e.hidden)
-            .map(|e| ink_box(document, e)),
-    )
+    ink_selection(document, |_| true)
 }
 
 /// The pictures that go with a request from the editor.
@@ -407,18 +407,10 @@ pub(super) fn look(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
 
 /// The part of the world to show.
 fn target(draft: &Draft, call: &Object, ids: &[String], problems: &mut Problems) -> Rect {
-    let of = |ids: &[String]| {
-        geometry::union_all(
-            draft
-                .document
-                .elements
-                .iter()
-                .filter(|e| ids.contains(&e.id))
-                .map(|e| geometry::element_bounds(&draft.document, e)),
-        )
-    };
+    let of = |ids: &[String]| ink_selection(&draft.document, |e| ids.contains(&e.id));
     let all = ink_bounds(&draft.document);
-    let drawn = geometry::union_all(draft.added().map(|e| ink_box(&draft.document, e)));
+    let added: std::collections::HashSet<&str> = draft.added().map(|e| e.id.as_str()).collect();
+    let drawn = ink_selection(&draft.document, |e| added.contains(e.id.as_str()));
     match call.get("crop") {
         None if !ids.is_empty() => padded(of(ids).unwrap_or(draft.canvas)),
         None => default_target(draft, drawn),
@@ -470,6 +462,63 @@ mod tests {
     use crate::scene::{Document, Element};
 
     #[test]
+    fn crop_includes_rotated_boxes_and_frame_titles() {
+        let mut document = Document::default();
+        let mut e = Element::new("rect", 100.0, 100.0);
+        (e.x, e.y, e.w, e.h, e.rotation) = (100.0, 100.0, 400.0, 40.0, 90.0);
+        document.elements.push(e);
+        let mut frame = Element::new("frame", 600.0, 100.0);
+        (frame.x, frame.y) = (600.0, 100.0);
+        frame.label = Some("A frame title".into());
+        document.elements.push(frame);
+        let b = ink_bounds(&document).unwrap();
+        assert!(
+            geometry::inside([280.0, -80.0, 40.0, 400.0], b, 0.01),
+            "{b:?}"
+        );
+        let frame_only = ink_selection(&document, |e| e.kind == "frame").unwrap();
+        assert!(frame_only[1] <= 78.0, "frame title missing: {frame_only:?}");
+    }
+
+    #[test]
+    fn crop_includes_paths_not_just_nominal_element_boxes() {
+        let mut document = Document::default();
+        let mut e = Element::new("freehand", 100.0, 100.0);
+        (e.x, e.y, e.w, e.h) = (100.0, 100.0, 10.0, 10.0);
+        e.d = Some("M0 0 C0 -100 600 -100 600 0".into());
+        e.brush = Some(crate::scene::Brush::Brush);
+        e.style.stroke_width = 40.0;
+        document.elements.push(e);
+        let b = ink_bounds(&document).unwrap();
+        assert!(b[0] + b[2] >= 700.0 && b[1] <= 25.0, "{b:?}");
+    }
+
+    #[test]
+    fn crop_includes_connector_labels_on_short_lines() {
+        let mut document = Document::default();
+        let mut e = Element::new("arrow", 100.0, 100.0);
+        (e.x, e.y) = (100.0, 100.0);
+        e.w = 1.0;
+        e.h = 30.0;
+        e.label = Some("a long connector label".into());
+        e.style.font_size = Some(30.0);
+        document.elements.push(e);
+        let b = ink_bounds(&document).unwrap();
+        assert!(b[2] > 100.0, "label outside crop: {b:?}");
+    }
+
+    #[test]
+    fn large_drawing_crops_leave_room_for_screen_space_texture() {
+        let ink = [0.0, 0.0, 1_000_000.0, 100.0];
+        let f = frame(padded(ink), None, 1000);
+        let pixels_of_margin = (ink[0] - f.world[0]) * f.scale;
+        assert!(
+            pixels_of_margin >= 2.0,
+            "{f:?}: only {pixels_of_margin} pixels of margin"
+        );
+    }
+
+    #[test]
     fn frames_never_cut_their_target_and_map_exactly() {
         for (target, scale, max) in [
             ([0.0, 0.0, 1200.0, 800.0], None, 1000),
@@ -479,12 +528,9 @@ mod tests {
             ([10.0, 10.0, 50.0, 400.0], Some(0.05), 1000),
         ] {
             let f = frame(target, scale, max);
-            assert!(
-                geometry::inside(target, f.world, 0.5) || target[2] > 20_000.0,
-                "{target:?} {f:?}"
-            );
+            assert!(geometry::inside(target, f.world, 0.5), "{target:?} {f:?}");
             assert!(f.px.iter().all(|n| (16..=4_096).contains(n)), "{f:?}");
-            assert!(SCALE.contains(&f.scale), "{f:?}");
+            assert!(f.scale > 0.0 && f.scale <= *SCALE.end(), "{f:?}");
             for i in 0..2 {
                 assert!(
                     (f.world[2 + i] * f.scale - f.px[i] as f32).abs() < 0.6,

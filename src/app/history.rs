@@ -10,8 +10,8 @@ use crate::scene::Document;
 use rune::TextEdit;
 use std::path::{Path, PathBuf};
 
-/// The most versions kept beside a drawing; the oldest automatic ones go first.
-pub const MAX_VERSIONS: usize = 200;
+/// Bound the number of version documents and UI rows loaded for any one page.
+pub const PAGE_SIZE: usize = 6;
 const SUFFIX: &str = ".rune-canvas.json";
 const STAMP: &str = "%Y-%m-%dT%H-%M-%S";
 const RESTORE_NAME: &str = "Before restore";
@@ -19,9 +19,11 @@ const RESTORE_NAME: &str = "Before restore";
 #[derive(Clone, Debug, PartialEq)]
 pub struct Version {
     pub path: PathBuf,
-    pub name: String,
+    /// Loaded only while this version's page is open.
+    pub name: Option<String>,
     pub when: chrono::NaiveDateTime,
     pub automatic: bool,
+    sequence: u32,
 }
 
 #[derive(Default)]
@@ -30,10 +32,41 @@ pub struct VersionState {
     pub open: bool,
     /// The versions beside the drawing, oldest first.
     pub list: Vec<Version>,
+    /// The current page, zero being the newest page.
+    pub page: usize,
     /// The version being previewed, read-only, with its file.
     pub preview: Option<(PathBuf, Document)>,
-    /// The version whose name is being edited, with the edit.
-    pub renaming: Option<(PathBuf, TextEdit)>,
+    /// The version whose name is being edited.
+    pub renaming: Option<PathBuf>,
+    /// Lives beyond dismissal: Rune can blur the old input on its following frame.
+    pub rename_edit: TextEdit,
+}
+
+impl VersionState {
+    pub fn pages(&self) -> usize {
+        self.list.len().div_ceil(PAGE_SIZE).max(1)
+    }
+
+    pub fn visible(&self) -> impl Iterator<Item = &Version> {
+        self.list
+            .iter()
+            .rev()
+            .skip(self.page * PAGE_SIZE)
+            .take(PAGE_SIZE)
+    }
+
+    /// Names live inside the documents. Open only this page, not the whole history.
+    fn load_page(&mut self) {
+        let skip = self.page * PAGE_SIZE;
+        for version in self.list.iter_mut().rev().skip(skip).take(PAGE_SIZE) {
+            if version.name.is_none() {
+                version.name = Some(match load_version(&version.path) {
+                    Ok(document) => document.meta.title,
+                    _ => "Unavailable version".into(),
+                });
+            }
+        }
+    }
 }
 
 /// `<stem>.history` beside the drawing file.
@@ -53,19 +86,20 @@ pub fn history_folder(file: &Path) -> PathBuf {
 }
 
 /// The time and whether it is automatic, from a version's file name.
-fn parse_name(file_name: &str) -> Option<(chrono::NaiveDateTime, bool)> {
+fn parse_name(file_name: &str) -> Option<(chrono::NaiveDateTime, u32, bool)> {
     let stem = file_name.strip_suffix(SUFFIX)?;
     let (stem, automatic) = match stem.strip_suffix("-auto") {
         Some(rest) => (rest, true),
         None => (stem, false),
     };
     let (time, index) = stem.rsplit_once('-')?;
-    index.parse::<u32>().ok()?;
+    let index = index.parse::<u32>().ok()?;
     let when = chrono::NaiveDateTime::parse_from_str(time, STAMP).ok()?;
-    Some((when, automatic))
+    Some((when, index, automatic))
 }
 
-/// The versions in `folder`, oldest first. Unreadable files are skipped.
+/// The versions in `folder`, oldest first. Building the index never reads document bodies;
+/// a missing or damaged document stays visible and reports an error when used.
 pub fn list(folder: &Path) -> Vec<Version> {
     let Ok(entries) = std::fs::read_dir(folder) else {
         return Vec::new();
@@ -74,18 +108,26 @@ pub fn list(folder: &Path) -> Vec<Version> {
         .flatten()
         .filter_map(|entry| {
             let file_name = entry.file_name().to_string_lossy().into_owned();
-            let (when, automatic) = parse_name(&file_name)?;
+            let (when, sequence, automatic) = parse_name(&file_name)?;
             let path = entry.path();
-            let (document, _) = persistence::load(&path).ok()?;
+            if !entry.file_type().ok()?.is_file() {
+                return None;
+            }
             Some(Version {
                 path,
-                name: document.meta.title,
+                name: None,
                 when,
                 automatic,
+                sequence,
             })
         })
         .collect();
-    versions.sort_by(|a, b| a.when.cmp(&b.when).then_with(|| a.path.cmp(&b.path)));
+    versions.sort_by(|a, b| {
+        a.when
+            .cmp(&b.when)
+            .then_with(|| a.sequence.cmp(&b.sequence))
+            .then_with(|| a.path.cmp(&b.path))
+    });
     versions
 }
 
@@ -113,18 +155,15 @@ fn write(
     }
 }
 
-/// Removes the oldest automatic versions first, then the oldest of any kind, beyond the limit.
-pub fn prune(folder: &Path) {
-    let mut versions = list(folder);
-    while versions.len() > MAX_VERSIONS {
-        let at = versions.iter().position(|v| v.automatic).unwrap_or(0);
-        let gone = versions.remove(at);
-        let _ = std::fs::remove_file(gone.path);
-    }
+/// Unlike opening a new drawing, a version must already exist.
+fn load_version(path: &Path) -> Result<Document, String> {
+    let (document, bytes) = persistence::load(path)?;
+    bytes.ok_or_else(|| format!("Version no longer exists: {}", path.display()))?;
+    Ok(document)
 }
 
 fn rename_file(path: &Path, name: &str) -> Result<(), String> {
-    let (mut document, _) = persistence::load(path)?;
+    let mut document = load_version(path)?;
     document.meta.title = name.to_owned();
     persistence::write_private(path, &document)
 }
@@ -144,6 +183,45 @@ impl AppState {
             .version_folder()
             .map(|folder| list(&folder))
             .unwrap_or_default();
+        self.versions.page = self.versions.page.min(self.versions.pages() - 1);
+        self.versions.load_page();
+    }
+
+    pub fn history_older(&mut self) {
+        if self.versions.page + 1 < self.versions.pages() {
+            self.history_page(self.versions.page + 1);
+        }
+    }
+
+    pub fn history_newer(&mut self) {
+        if self.versions.page > 0 {
+            self.history_page(self.versions.page - 1);
+        }
+    }
+
+    pub fn history_first(&mut self) {
+        self.history_page(0);
+    }
+
+    pub fn history_last(&mut self) {
+        self.history_page(self.versions.pages() - 1);
+    }
+
+    fn history_page(&mut self, page: usize) {
+        let skip = self.versions.page * PAGE_SIZE;
+        for version in self
+            .versions
+            .list
+            .iter_mut()
+            .rev()
+            .skip(skip)
+            .take(PAGE_SIZE)
+        {
+            version.name = None;
+        }
+        self.versions.page = page;
+        self.versions.renaming = None;
+        self.versions.load_page();
     }
 
     /// Writes `document` as a version and returns its name. Automatic versions are named by
@@ -158,7 +236,6 @@ impl AppState {
             format!("Version {}, {}", named + 1, now.format("%H:%M"))
         };
         write(&folder, document, &name, automatic, now)?;
-        prune(&folder);
         if self.versions.open {
             self.refresh_versions();
         }
@@ -183,6 +260,7 @@ impl AppState {
         }
         self.popover = None;
         self.versions.open = true;
+        self.versions.page = 0;
         self.refresh_versions();
     }
 
@@ -194,8 +272,8 @@ impl AppState {
 
     /// Shows a version read-only on the canvas until the preview is closed.
     pub fn preview_version(&mut self, path: PathBuf) {
-        match persistence::load(&path) {
-            Ok((document, _)) => {
+        match load_version(&path) {
+            Ok(document) => {
                 self.selected.clear();
                 self.status = "Previewing a version · Esc to return".into();
                 self.versions.preview = Some((path, document));
@@ -216,7 +294,7 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        let (version, _) = match persistence::load(path) {
+        let version = match load_version(path) {
             Ok(loaded) => loaded,
             Err(e) => {
                 self.error = Some(e);
@@ -246,14 +324,15 @@ impl AppState {
     }
 
     pub fn begin_rename_version(&mut self, path: PathBuf, current: &str) {
-        self.versions.renaming = Some((path, TextEdit::new(current)));
+        self.versions.rename_edit = TextEdit::new(current);
+        self.versions.renaming = Some(path);
     }
 
     pub fn finish_rename_version(&mut self) {
-        let Some((path, edit)) = self.versions.renaming.take() else {
+        let Some(path) = self.versions.renaming.take() else {
             return;
         };
-        let name = edit.text.trim().to_owned();
+        let name = self.versions.rename_edit.text.trim().to_owned();
         if name.is_empty() {
             return;
         }
@@ -292,6 +371,222 @@ mod tests {
     }
 
     #[test]
+    fn older_than_forty_versions_are_reachable_in_the_panel() {
+        use crate::app::tests::rt_for;
+
+        let dir = temp("paged-panel");
+        let mut s = saved(&dir);
+        let folder = super::history_folder(s.file.as_ref().unwrap());
+        std::fs::create_dir_all(&folder).unwrap();
+        let base = chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        let mut oldest = PathBuf::new();
+        for n in 0..55 {
+            let when = base + chrono::Duration::minutes(n);
+            let path = folder.join(format!("{}-1.rune-canvas.json", when.format(super::STAMP)));
+            let mut document = s.store.document.clone();
+            document.meta.title = format!("Version {n}");
+            std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+            if n == 0 {
+                oldest = path;
+            }
+        }
+        let mut changed = s.store.document.clone();
+        changed.elements.push(rect_at("later", 300.0, 0.0));
+        s.commit(changed);
+        s.open_history();
+        let mut rt = rt_for(s);
+        fn click(rt: &mut rune::Runtime<AppState>, key: &str) {
+            let [x, y, w, h] = rt
+                .elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap_or_else(|| panic!("{key} must be accessible"))
+                .rect;
+            rt.pointer_down(x + w / 2.0, y + h / 2.0);
+            rt.pointer_up(x + w / 2.0, y + h / 2.0);
+            rt.frame(0.02);
+        }
+        let row_key = format!("history-row-{}", oldest.display());
+        for _ in 0..55 {
+            if rt
+                .elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(&row_key))
+            {
+                break;
+            }
+            click(&mut rt, "history-older");
+        }
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(&row_key))
+        );
+        click(&mut rt, "history-first");
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(&row_key))
+        );
+        click(&mut rt, "history-last");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some(&row_key))
+        );
+        click(&mut rt, &format!("history-preview-{}", oldest.display()));
+        assert_eq!(rt.state.drawn_document().elements.len(), 1);
+        assert_eq!(rt.state.store.document.elements.len(), 2);
+        click(&mut rt, "history-back");
+        click(
+            &mut rt,
+            &format!("history-rename-button-{}", oldest.display()),
+        );
+        click(&mut rt, &format!("history-rename-{}", oldest.display()));
+        rt.state.versions.rename_edit.replace_text("Old plan");
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Enter,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(0.02);
+        assert_eq!(
+            crate::persistence::load(&oldest).unwrap().0.meta.title,
+            "Old plan"
+        );
+        click(&mut rt, &format!("history-restore-{}", oldest.display()));
+        assert_eq!(rt.state.store.document.elements.len(), 1);
+        assert!(rt.state.store.undo());
+        assert_eq!(rt.state.store.document.elements.len(), 2);
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 56);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn thousands_of_versions_remain_listed_and_saving_does_not_delete_them() {
+        use std::fs::{File, OpenOptions};
+
+        let dir = temp("large-list");
+        let mut s = saved(&dir);
+        let folder = super::history_folder(s.file.as_ref().unwrap());
+        std::fs::create_dir_all(&folder).unwrap();
+        let bytes = serde_json::to_vec(&s.store.document).unwrap();
+        let base = chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        for n in 0..2_000 {
+            let when = base + chrono::Duration::seconds(n);
+            let path = folder.join(format!("{}-1.rune-canvas.json", when.format(super::STAMP)));
+            std::fs::write(&path, &bytes).unwrap();
+            if n == 0 {
+                // This off-page file is deliberately larger than the document limit. Listing
+                // must use filenames rather than opening and validating all document bodies.
+                let file: File = OpenOptions::new().write(true).open(path).unwrap();
+                file.set_len(20 * 1024 * 1024 + 1).unwrap();
+            }
+        }
+        s.open_history();
+        assert_eq!(s.versions.list.len(), 2_000);
+        assert_eq!(
+            s.versions.list.iter().filter(|v| v.name.is_some()).count(),
+            super::PAGE_SIZE
+        );
+        assert!(s.versions.list[0].name.is_none());
+        s.history_last();
+        assert_eq!(
+            s.versions.visible().last().unwrap().path,
+            s.versions.list[0].path
+        );
+        assert_eq!(
+            s.versions.list[0].name.as_deref(),
+            Some("Unavailable version")
+        );
+        assert!(
+            s.versions.list.iter().filter(|v| v.name.is_some()).count() <= super::PAGE_SIZE * 2
+        );
+        s.save_version_now();
+        assert!(s.error.is_none());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2_001);
+        assert_eq!(s.versions.list.len(), 2_001);
+        let old_version = s.versions.list[1].path.clone();
+        s.restore_version(&old_version);
+        assert!(s.error.is_none());
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2_002);
+        assert_eq!(s.versions.list.len(), 2_002);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_short_window_can_scroll_each_page_and_change_page_while_renaming() {
+        let dir = temp("short-panel");
+        let mut s = saved(&dir);
+        let folder = super::history_folder(s.file.as_ref().unwrap());
+        std::fs::create_dir_all(&folder).unwrap();
+        let bytes = serde_json::to_vec(&s.store.document).unwrap();
+        let base = chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        for n in 0..12 {
+            let when = base + chrono::Duration::minutes(n);
+            let path = folder.join(format!("{}-1.rune-canvas.json", when.format(super::STAMP)));
+            std::fs::write(path, &bytes).unwrap();
+        }
+        s.open_history();
+        let latest = s.versions.list.last().unwrap().path.clone();
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::view::view,
+            (900.0, 600.0),
+            rune::Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        fn rect(rt: &rune::Runtime<AppState>, key: &str) -> [f32; 4] {
+            rt.elements()
+                .into_iter()
+                .find(|e| e.key.as_deref() == Some(key))
+                .unwrap()
+                .rect
+        }
+        fn click(rt: &mut rune::Runtime<AppState>, key: &str) {
+            let [x, y, w, h] = rect(rt, key);
+            rt.pointer_down(x + w / 2.0, y + h / 2.0);
+            rt.pointer_up(x + w / 2.0, y + h / 2.0);
+            rt.frame(0.02);
+        }
+        let [_, y, _, h] = rect(&rt, "history-panel");
+        assert!(y + h <= 550.0, "panel must stay above the bottom controls");
+        click(
+            &mut rt,
+            &format!("history-rename-button-{}", latest.display()),
+        );
+        assert!(rt.state.versions.renaming.is_some());
+        click(&mut rt, "history-older");
+        assert!(rt.state.versions.renaming.is_none());
+        let first = rt.state.versions.visible().next().unwrap().path.clone();
+        let key = format!("history-row-{}", first.display());
+        let before_y = rect(&rt, &key)[1];
+        let viewport = rt.state.store.document.viewport.clone();
+        let [x, y, w, h] = rect(&rt, "history-scroll");
+        rt.wheel(x + w / 2.0, y + h / 2.0, -500.0);
+        for _ in 0..80 {
+            rt.frame(0.016);
+        }
+        assert!(rect(&rt, &key)[1] < before_y - 10.0, "the list must scroll");
+        assert_eq!(
+            rt.state.store.document.viewport, viewport,
+            "scrolling the list must not pan the drawing"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_history_folder_sits_beside_the_drawing() {
         let folder = super::history_folder(&PathBuf::from("/x/plan.rune-canvas.json"));
         assert_eq!(folder, PathBuf::from("/x/plan.history"));
@@ -307,12 +602,60 @@ mod tests {
         next.elements.push(rect_at("second", 300.0, 0.0));
         s.commit(next);
         s.save_version_now();
-        let versions = super::list(&super::history_folder(s.file.as_ref().unwrap()));
+        s.open_history();
+        let versions = &s.versions.list;
         assert_eq!(versions.len(), 2);
         assert!(versions[0].when <= versions[1].when);
-        assert!(versions[0].name.starts_with("Version 1, "));
-        assert!(versions[1].name.starts_with("Version 2, "));
+        assert!(
+            versions[0]
+                .name
+                .as_deref()
+                .unwrap()
+                .starts_with("Version 1, ")
+        );
+        assert!(
+            versions[1]
+                .name
+                .as_deref()
+                .unwrap()
+                .starts_with("Version 2, ")
+        );
         assert!(!versions[0].automatic);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn versions_saved_in_the_same_second_are_sorted_by_numeric_sequence() {
+        let dir = temp("same-second");
+        let mut s = saved(&dir);
+        let folder = super::history_folder(s.file.as_ref().unwrap());
+        std::fs::create_dir_all(&folder).unwrap();
+        let bytes = serde_json::to_vec(&s.store.document).unwrap();
+        for n in 1..=60 {
+            std::fs::write(
+                folder.join(format!("2026-01-01T10-00-00-{n}.rune-canvas.json")),
+                &bytes,
+            )
+            .unwrap();
+        }
+        s.open_history();
+        assert!(
+            s.versions
+                .visible()
+                .next()
+                .unwrap()
+                .path
+                .ends_with("2026-01-01T10-00-00-60.rune-canvas.json")
+        );
+        s.history_last();
+        assert!(
+            s.versions
+                .visible()
+                .last()
+                .unwrap()
+                .path
+                .ends_with("2026-01-01T10-00-00-1.rune-canvas.json")
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -347,11 +690,11 @@ mod tests {
         assert_eq!(s.store.document.elements[0].id, "first");
         assert!(s.error.is_none());
         // The current content was kept as an automatic version named "Before restore".
-        let versions = super::list(&super::history_folder(s.file.as_ref().unwrap()));
+        let versions = &s.versions.list;
         assert!(
             versions
                 .iter()
-                .any(|v| v.automatic && v.name == "Before restore")
+                .any(|v| v.automatic && v.name.as_deref() == Some("Before restore"))
         );
         // One undo step returns to the content just before the restore.
         assert!(s.store.undo());
@@ -385,6 +728,22 @@ mod tests {
     }
 
     #[test]
+    fn a_version_deleted_after_listing_cannot_be_restored_as_a_blank_drawing() {
+        let dir = temp("deleted-version");
+        let mut s = saved(&dir);
+        s.save_version_now();
+        s.open_history();
+        let path = s.versions.list[0].path.clone();
+        std::fs::remove_file(&path).unwrap();
+        let before = s.store.document.clone();
+        s.restore_version(&path);
+        assert_eq!(s.store.document, before);
+        assert!(s.error.is_some());
+        assert!(super::list(&super::history_folder(s.file.as_ref().unwrap())).is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn renaming_changes_the_name_without_touching_the_content() {
         let dir = temp("rename");
         let mut s = saved(&dir);
@@ -393,34 +752,11 @@ mod tests {
             .path
             .clone();
         s.begin_rename_version(path.clone(), "Version 1");
-        s.versions.renaming.as_mut().unwrap().1.text = "  Before the hand-off  ".into();
+        s.versions.rename_edit.text = "  Before the hand-off  ".into();
         s.finish_rename_version();
-        let versions = super::list(&super::history_folder(s.file.as_ref().unwrap()));
-        assert_eq!(versions[0].name, "Before the hand-off");
+        let versions = &s.versions.list;
+        assert_eq!(versions[0].name.as_deref(), Some("Before the hand-off"));
         assert_eq!(versions[0].path, path);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn at_most_the_limit_is_kept_and_automatic_ones_go_first() {
-        let dir = temp("prune");
-        let folder = super::history_folder(&dir.join("plan.rune-canvas.json"));
-        std::fs::create_dir_all(&folder).unwrap();
-        let doc = Document::default();
-        let when = chrono::NaiveDate::from_ymd_opt(2026, 12, 4)
-            .unwrap()
-            .and_hms_opt(10, 0, 0)
-            .unwrap();
-        // One automatic version, then the limit's worth of named ones, all older than now.
-        super::write(&folder, &doc, "auto", true, when).unwrap();
-        for n in 0..super::MAX_VERSIONS {
-            let at = when + chrono::Duration::minutes(n as i64 + 1);
-            super::write(&folder, &doc, &format!("v{n}"), false, at).unwrap();
-        }
-        super::prune(&folder);
-        let kept = super::list(&folder);
-        assert_eq!(kept.len(), super::MAX_VERSIONS);
-        assert!(kept.iter().all(|v| !v.automatic));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

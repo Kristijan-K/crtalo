@@ -17,6 +17,11 @@ const STUB: f32 = 20.0;
 pub const TITLE_BAR: f32 = 36.0;
 pub const FRAME_TITLE: f32 = 22.0;
 
+/// The soft shadow of code cards and elevated UI boxes, in points: a downward offset, a CSS blur
+/// (twice the Gaussian's σ) and the opacity of black. The canvas and the vector exports both draw
+/// it from here, so every picture of a drawing agrees.
+pub const CARD_SHADOW: (f32, f32, f32) = (2.0, 10.0, 0.12);
+
 /// Element lookup by ID for one pass over a document.
 pub struct Index<'a> {
     elements: HashMap<&'a str, &'a Element>,
@@ -653,11 +658,22 @@ pub fn heads(e: &Element) -> [Arrowhead; 2] {
 
 /// The head at the end of `path`.
 pub fn head(kind: Arrowhead, path: &[Point], width: f32) -> Head {
+    head_sized(kind, path, 10.0_f32.max(width * 3.2))
+}
+
+/// A connector's head, including any explicit size from scaling a whole drawing.
+pub fn element_head(e: &Element, kind: Arrowhead, path: &[Point]) -> Head {
+    match e.style.arrow_size {
+        Some(size) => head_sized(kind, path, size),
+        None => head(kind, path, e.style.stroke_width),
+    }
+}
+
+fn head_sized(kind: Arrowhead, path: &[Point], size: f32) -> Head {
     let length = path_length(path);
     if path.len() < 2 || length <= 0.0 {
         return Head::default();
     }
-    let size = 10.0_f32.max(width * 3.2);
     let tip = path[path.len() - 1];
     // The way the last stretch runs, so a tiny final segment does not twist the head.
     let back = along(path, (length - size.min(length)).max(0.0));
@@ -914,14 +930,146 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
     let mut b = bounds_with(e, strokes);
     let width = e.style.stroke_width;
     let grow = match e.kind.as_str() {
-        "arrow" | "line" => width + 10.0_f32.max(width * 3.2),
+        "arrow" | "line" => {
+            width
+                + e.style
+                    .arrow_size
+                    .unwrap_or_else(|| 10.0_f32.max(width * 3.2))
+        }
         "freehand" => width / 2.0 + 1.0,
-        "sticky" | "code" | "table" => 14.0,
+        // How far their shadows reach (see `CARD_SHADOW` and the sticky's).
+        "sticky" | "code" | "table" | "ui_card" | "ui_modal" => 14.0,
         "diamond" => width,
         "text" => e.style.font_size.unwrap_or(14.0),
         _ => 1.0,
     };
     b = [b[0] - grow, b[1] - grow, b[2] + grow, b[3] + grow];
+    if is_connector(e)
+        && let Some(path) = strokes.first()
+    {
+        let mut reversed = path.clone();
+        reversed.reverse();
+        for (kind, path) in heads(e).into_iter().zip([&reversed, path]) {
+            // The head as drawn, including any explicit `arrow_size` from scaling a drawing.
+            let h = element_head(e, kind, path);
+            if let Some(head) = bounds_of(h.strokes.iter().chain(&h.fills).flatten()) {
+                let r = width.max(0.0) / 2.0;
+                b = union(b, [head[0] - r, head[1] - r, head[2] + r, head[3] + r]);
+            }
+        }
+    }
+    // The ink engine fits curves, varies the nib width, and adds hand movement. None of
+    // those are bounded by the nominal element box or by half the requested stroke width.
+    // Use the very same generated outline as the renderer, including rotation.
+    if e.kind == "freehand"
+        && e.style.stroke_width > 0.0
+        && (e.brush.is_some() || e.hand.is_some() || e.d.is_some() || !e.time_ms.is_empty())
+    {
+        use crate::ink::{self, StrokeInput};
+        use crate::scene::{Brush, Hand};
+        let hand = ink::profile(e.hand.unwrap_or(Hand::Clean));
+        let ink = ink::ink(&StrokeInput {
+            points: &e.points,
+            d: e.d.as_deref(),
+            closed: e.closed,
+            brush: e.brush.unwrap_or(Brush::Ink),
+            hand: &hand,
+            size: e.style.stroke_width,
+            pressure: &e.pressure,
+            time_ms: &e.time_ms,
+            seed: &e.id,
+            natural: !e.time_ms.is_empty(),
+        });
+        let outline: Vec<Point> = ink
+            .outlines()
+            .into_iter()
+            .flatten()
+            .map(|p| turned(e, [e.x + p[0], e.y + p[1]]))
+            .collect();
+        if let Some(ink) = bounds_of(&outline) {
+            b = union(b, ink);
+        }
+    }
+    // Hand-drawn outlines and hand-coloured hatch/marker fills can also overrun their
+    // underlying geometry. Mine may be any valid calibrated profile, not just Sketch.
+    if e.hand.is_some_and(|h| h != crate::scene::Hand::Clean) {
+        let h = e.hand.unwrap_or(crate::scene::Hand::Clean);
+        let (wobble, tremor, overshoot) = if h == crate::scene::Hand::Mine {
+            (12.0, 3.0, 60.0)
+        } else {
+            let profile = crate::ink::profile(h).sane();
+            (
+                profile.wobble as f32,
+                profile.tremor as f32,
+                profile.overshoot as f32,
+            )
+        };
+        let reach = wobble * 8.0 + tremor * 4.0 + overshoot + 2.0;
+        let is_hand_shape = matches!(
+            e.kind.as_str(),
+            "rect"
+                | "ellipse"
+                | "diamond"
+                | "ui_button"
+                | "ui_input"
+                | "ui_card"
+                | "ui_modal"
+                | "ui_navbar"
+        );
+        // The default profile's exact freehand outline is already included; a calibrated
+        // hand can be different, so conservatively allow every valid profile for Mine.
+        if is_hand_shape || (e.kind == "freehand" && h == crate::scene::Hand::Mine) {
+            let margin = reach + e.style.stroke_width.max(0.0) * 0.725;
+            let base = bounds_with(e, strokes);
+            b = union(
+                b,
+                [
+                    base[0] - margin,
+                    base[1] - margin,
+                    base[2] + margin,
+                    base[3] + margin,
+                ],
+            );
+        }
+    }
+    if e.kind == "freehand"
+        && e.closed
+        && matches!(
+            e.style.fill_style,
+            crate::scene::FillStyle::Hatch | crate::scene::FillStyle::Marker
+        )
+    {
+        let loops = crate::ink::region(&e.points, e.d.as_deref());
+        if let Some(first) = loops.first() {
+            let size = if e.style.fill_style == crate::scene::FillStyle::Marker {
+                crate::ink::marker_size(first).max(e.style.stroke_width.max(1.0))
+            } else {
+                e.style.stroke_width.max(2.0)
+            };
+            let h = e.hand.unwrap_or(crate::scene::Hand::Clean);
+            let hand = crate::ink::profile(h).sane();
+            let (wobble, tremor, overshoot) = if h == crate::scene::Hand::Mine {
+                (12.0, 3.0, 60.0)
+            } else {
+                (
+                    hand.wobble as f32,
+                    hand.tremor as f32,
+                    hand.overshoot as f32,
+                )
+            };
+            let margin = size * 0.725 + wobble * 8.0 + tremor * 4.0 + overshoot + 2.0;
+            let base = bounds_with(e, strokes);
+            b = union(
+                b,
+                [
+                    base[0] - margin,
+                    base[1] - margin,
+                    base[2] + margin,
+                    base[3] + margin,
+                ],
+            );
+        }
+    }
     if e.kind == "frame" && e.label.as_deref().is_some_and(|s| !s.trim().is_empty()) {
         // The title is above the frame before the whole card is rotated.
         let title = [
@@ -1025,7 +1173,7 @@ pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
         return heads(e)
             .into_iter()
             .zip([&reversed, path])
-            .map(|(kind, path)| head(kind, path, e.style.stroke_width))
+            .map(|(kind, path)| element_head(e, kind, path))
             .any(|head| {
                 let on = |line: &Vec<Point>| {
                     line.windows(2)

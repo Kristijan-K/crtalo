@@ -45,9 +45,10 @@ pub(super) fn text_block(out: &mut String, b: &Block) {
         let y = b.top + (i as f32 + 0.5) * line;
         let _ = writeln!(
             out,
-            "<text x='{x:.2}' y='{y:.2}' font-family='{}' font-size='{:.2}' fill='{}' text-anchor='{anchor}' dominant-baseline='middle'>{}</text>",
+            "<text x='{x:.2}' y='{y:.2}' font-family='{}' font-size='{:.2}' font-weight='{:.0}' fill='{}' text-anchor='{anchor}' dominant-baseline='middle' xml:space='preserve'>{}</text>",
             family(b.look.font),
             b.look.size,
+            b.look.weight,
             css(b.color),
             esc(t)
         );
@@ -58,9 +59,10 @@ pub(super) fn text_block(out: &mut String, b: &Block) {
 fn run(out: &mut String, text: &str, x: f32, y: f32, look: Type, color: Color) {
     let _ = writeln!(
         out,
-        "<text x='{x:.2}' y='{y:.2}' font-family='{}' font-size='{:.2}' fill='{}' text-anchor='start' dominant-baseline='middle' xml:space='preserve'>{}</text>",
+        "<text x='{x:.2}' y='{y:.2}' font-family='{}' font-size='{:.2}' font-weight='{:.0}' fill='{}' text-anchor='start' dominant-baseline='middle' xml:space='preserve'>{}</text>",
         family(look.font),
         look.size,
+        look.weight,
         css(color),
         esc(text)
     );
@@ -84,8 +86,24 @@ pub(super) fn open_turned(out: &mut String, e: &Element) -> bool {
 fn rect(out: &mut String, x: f32, y: f32, w: f32, h: f32, radius: f32, fill: Color) {
     let _ = writeln!(
         out,
-        "<rect x='{x:.2}' y='{y:.2}' width='{w:.2}' height='{h:.2}' rx='{radius:.2}' fill='{}'/>",
-        css(fill)
+        "<rect x='{x:.2}' y='{y:.2}' width='{w:.2}' height='{h:.2}' rx='{radius:.2}' fill='{}' fill-opacity='{:.3}'/>",
+        css(fill),
+        fill.a
+    );
+}
+
+/// A true rounded rectangle, so the PDF exporter can use circular cubic corners for the border.
+fn border(out: &mut String, e: &Element, color: Color, width: f32) {
+    let radius = e.style.corner_radius.min(e.w / 2.0).min(e.h / 2.0).max(0.0);
+    let _ = writeln!(
+        out,
+        "<rect x='{:.2}' y='{:.2}' width='{:.2}' height='{:.2}' rx='{radius:.2}' fill='none' stroke='{}' stroke-opacity='{:.3}' stroke-width='{width:.2}' stroke-linecap='round' stroke-linejoin='round'/>",
+        e.x,
+        e.y,
+        e.w,
+        e.h,
+        css(color),
+        color.a
     );
 }
 
@@ -214,33 +232,11 @@ pub(super) fn table(out: &mut String, e: &Element, theme: &Theme) {
         }
     }
     if lw > 0.0 {
-        let outline = rounded_outline(e.x, e.y, e.w, e.h, radius);
-        stroke_path(out, &outline, true, line, lw);
+        border(out, e, line, lw);
     }
     if turned {
         out.push_str("</g>\n");
     }
-}
-
-/// A rectangle's outline as points, corners rounded by `radius`.
-fn rounded_outline(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Vec<geometry::Point> {
-    let r = radius.clamp(0.0, (w.min(h)) / 2.0);
-    if r <= 0.0 {
-        return vec![[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
-    }
-    let mut pts = Vec::new();
-    for (cx, cy, a0) in [
-        (x + w - r, y + r, -90.0_f32),
-        (x + w - r, y + h - r, 0.0),
-        (x + r, y + h - r, 90.0),
-        (x + r, y + r, 180.0),
-    ] {
-        for k in 0..=6 {
-            let a = (a0 + 90.0 * k as f32 / 6.0).to_radians();
-            pts.push([cx + r * a.cos(), cy + r * a.sin()]);
-        }
-    }
-    pts
 }
 
 /// A row holding one cell, in a table with more than one column: that cell spans the table.
@@ -253,6 +249,7 @@ pub(super) fn code(out: &mut String, e: &Element, theme: &Theme) {
     let (Some(code), Some(layout)) = (e.code.as_ref(), geometry::code_layout(e)) else {
         return;
     };
+    super::shadow::element(out, e);
     let turned = open_turned(out, e);
     let app_dark = match code.theme.as_deref() {
         Some(name) => name == "dark",
@@ -350,13 +347,7 @@ pub(super) fn code(out: &mut String, e: &Element, theme: &Theme) {
         code_lines(out, e, &layout, &look, text_color);
     }
     if lw > 0.0 {
-        stroke_path(
-            out,
-            &rounded_outline(e.x, e.y, e.w, e.h, radius),
-            true,
-            border,
-            lw,
-        );
+        self::border(out, e, border, lw);
     }
     if turned {
         out.push_str("</g>\n");
@@ -531,6 +522,23 @@ mod tests {
                 "missing cell {cell}"
             );
         }
+    }
+
+    #[test]
+    fn code_and_table_borders_keep_circular_corners_in_both_formats() {
+        let svg = showcase_svg();
+        for (x, y) in [("610.00", "400.00"), ("300.00", "380.00")] {
+            assert!(
+                svg.lines()
+                    .any(|line| line.starts_with(&format!("<rect x='{x}' y='{y}'"))
+                        && line.contains("fill='none'")
+                        && line.contains("stroke=")),
+                "missing rounded border at {x},{y}"
+            );
+        }
+        let pdf = crate::export::pdf::from_svg(&svg).unwrap();
+        let pdf = String::from_utf8_lossy(&pdf);
+        assert!(pdf.contains("966.418 400.000 970.000 403.582 970.000 408.000 c"));
     }
 
     #[test]

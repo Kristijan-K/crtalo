@@ -245,7 +245,11 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         } else {
             Vec::new()
         };
-        let b = geometry::painted_bounds(e, &strokes);
+        let mut b = geometry::painted_bounds(e, &strokes);
+        // Texture and antialiased seams are screen-space effects; keep their pixels
+        // inside the per-element canvas even when the viewport is zoomed out.
+        let fringe = 2.0 / zoom.max(1e-9);
+        b = [b[0] - fringe, b[1] - fringe, b[2] + fringe, b[3] + fringe];
         let [x, y] = context.to_screen([b[0], b[1]]);
         let local = Local {
             origin: [b[0], b[1]],
@@ -312,8 +316,25 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
     root
 }
 
-/// The parts of one element, in painting order.
+/// The parts of one element, in painting order: an elevated box's shadow comes first.
 fn element(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    strokes: &[Vec<Point>],
+    picture: Option<&Picture>,
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+) -> Vec<El> {
+    let shadow = cards::elevation(local, e).map(|shadow| turn(shadow, e));
+    shadow
+        .into_iter()
+        .chain(parts(local, e, theme, strokes, picture, version, mine))
+        .collect()
+}
+
+/// The drawing of one element, without the shadow an elevated box casts beneath it.
+fn parts(
     local: &Local,
     e: &Element,
     theme: &Theme,
@@ -467,6 +488,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         route,
         arrow_start,
         arrow_end,
+        arrow_size,
         font,
         font_size,
         align,
@@ -487,7 +509,15 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         arrow_end,
     )
         .hash(state);
-    (font, align, text_color, bits(fill_angle), bits(font_size)).hash(state);
+    (
+        font,
+        align,
+        text_color,
+        bits(fill_angle),
+        bits(font_size),
+        bits(arrow_size),
+    )
+        .hash(state);
     points(std::slice::from_ref(own), state);
     for p in pressure {
         p.to_bits().hash(state);

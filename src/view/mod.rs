@@ -124,8 +124,13 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             s.open_context_menu(world, [p.window_x, p.window_y]);
         })
         .on_paste_content(|s: &mut AppState, content, tx| s.handle_paste_content(content, tx))
-        .on_drop_files(|s: &mut AppState, files, _tx| {
-            let at = s.cursor_world();
+        .on_drop_files(|s: &mut AppState, files, tx| {
+            // Files dropped from another app never move the pointer, so the drop's own point is
+            // where they go. Only a drop without a position falls back to the last pointer.
+            let at = match tx.drop_point() {
+                Some(p) => s.screen_to_world(p.window_x, p.window_y),
+                None => s.cursor_world(),
+            };
             s.paste_files(files, at);
         });
 
@@ -138,24 +143,28 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if s.modal == Modal::Calibrate {
         return calibrate::view(root, s, w, h, &p);
     }
-    if let Some(chooser) = paste_chooser::paste_chooser(s, w, h, &p) {
-        root = root.child(chooser);
-    }
+    let chooser = paste_chooser::paste_chooser(s, w, h, &p, cx, &viewport);
 
     if s.canvas_only && s.headless.grid_overlay {
         root = root.child(overlay::grid(&viewport, [w, h]));
     }
     if s.canvas_only {
+        if let Some(chooser) = chooser {
+            root = root.child(chooser);
+        }
         return root;
     }
     // A presentation is the slide alone: no chrome, panels or status.
     if s.presenting() {
+        if let Some(chooser) = chooser {
+            root = root.child(chooser);
+        }
         return present::overlay(root, s, w, h, &p);
     }
     root = chrome::chrome(root, s, w, h, &p);
     root = style_panel::panel_view(root, s, h, &p);
     root = layers::panel_view(root, s, h, &p);
-    root = history::panel_view(root, s, w, &p);
+    root = history::panel_view(root, s, w, h, &p);
     root = ai_panel::panel_view(root, s, w, h, &p);
     root = recovery::banner(root, s, w, &p);
     root = chrome::status(root, s, &p);
@@ -164,6 +173,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         && let Some(tools) = image_tools::bar(s, w, &p)
     {
         root = root.child(tools);
+    }
+    // A cramped view may leave no content-clear position outside the chrome. Keep the chooser
+    // usable in that case, while placement normally slides it away from the editor's panels.
+    if let Some(chooser) = chooser {
+        root = root.child(chooser);
     }
     if s.popover.is_some() {
         root = root.child(

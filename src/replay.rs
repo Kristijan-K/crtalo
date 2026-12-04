@@ -262,7 +262,7 @@ fn plan(
                 let mut back = path.clone();
                 back.reverse();
                 for (kind, line) in geometry::heads(e).into_iter().zip([&back, &path]) {
-                    let head = geometry::head(kind, line, width);
+                    let head = geometry::element_head(e, kind, line);
                     for stroke in head.strokes.iter().chain(&head.fills) {
                         if stroke.len() >= 2 {
                             add(quick(stroke), brush, &e.style.stroke, width, false);
@@ -345,6 +345,52 @@ fn plan(
         }
     }
     parts
+}
+
+/// Bounds of all intermediate ink, optionally including the travelling tool and shadow.
+/// The hand can overshoot the final scene. The cursor also follows curved pen-up trips,
+/// starts 46x58 units off the first stroke and has a 134-unit body and an offset shadow.
+pub fn painted_bounds(
+    document: &Document,
+    mine: Option<&HandProfile>,
+    keep: impl Fn(&Element) -> bool,
+    show_tip: bool,
+) -> Option<[f32; 4]> {
+    let mut result: Option<[f32; 4]> = None;
+    for part in plan(document, mine, None) {
+        if !keep(&document.elements[part.source]) {
+            continue;
+        }
+        let mut b = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for sample in part.stroke.samples.iter().filter(|s| s.width > 0.0) {
+            b = [
+                b[0].min(sample.x),
+                b[1].min(sample.y),
+                b[2].max(sample.x),
+                b[3].max(sample.y),
+            ];
+        }
+        if b[0] > b[2] {
+            continue;
+        }
+        let radius = part.width.max(0.0) / 2.0 + 1.0;
+        b = [b[0] - radius, b[1] - radius, b[2] + radius, b[3] + radius];
+        result = Some(result.map_or(b, |old| geometry::union(old, b)));
+    }
+    result.map(|b| {
+        if !show_tip {
+            return b;
+        }
+        // The largest bend is 15% of the distance along the other axis; 214 covers
+        // the cursor, its shadow, the first approach, the final lift and small sway.
+        let margin = 214.0 + 0.15 * (b[2] - b[0]).max(b[3] - b[1]);
+        [b[0] - margin, b[1] - margin, b[2] + margin, b[3] + margin]
+    })
 }
 
 /// A stroke already computed by the ink engine. Preserve its variable-width painted outline;
@@ -710,6 +756,112 @@ pub fn moment_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_tool_is_anchored_at_its_pose_not_the_default_element_centre() {
+        let pose = Pose {
+            finished: 0,
+            current: None,
+            x: 20.0,
+            y: 30.0,
+            lift: 0.0,
+            angle: 0.0,
+            brush: Brush::Ink,
+            colour: 0,
+            stage: Stage::Contour,
+        };
+        let parts = cursor(&pose, "#000000");
+        let doc = Document {
+            elements: parts,
+            ..Document::default()
+        };
+        let index = Index::new(&doc);
+        let min_x = doc
+            .elements
+            .iter()
+            .flat_map(|e| geometry::paths(&index, e))
+            .flatten()
+            .map(|p| p[0])
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            (min_x - pose.x).abs() < 0.01,
+            "tip x {min_x}, pose {}",
+            pose.x
+        );
+    }
+
+    #[test]
+    fn a_replaying_marker_fill_does_not_draw_outside_its_region() {
+        let mut doc = Document::default();
+        let mut e = Element::new("freehand", 0.0, 0.0);
+        (e.x, e.y, e.w, e.h) = (100.0, 100.0, 120.0, 120.0);
+        e.id = "filled-region".into();
+        e.points = vec![
+            [0.0, 0.0],
+            [120.0, 0.0],
+            [120.0, 120.0],
+            [0.0, 120.0],
+            [0.0, 0.0],
+        ];
+        e.closed = true;
+        e.hand = Some(Hand::Clean);
+        e.brush = Some(Brush::Marker);
+        e.style.stroke = "transparent".into();
+        e.style.stroke_width = 12.0;
+        e.style.fill = "#ef7f27".into();
+        e.style.fill_style = FillStyle::Marker;
+        doc.elements.push(e);
+        let mut partials = 0;
+        for i in 1..30 {
+            let frame = moment(&doc, i as f32 * 0.1, Some(3.0), false);
+            for e in frame
+                .elements
+                .iter()
+                .filter(|e| e.id.starts_with("opendraw-replay-"))
+            {
+                partials += 1;
+                let radius = if e.style.stroke == "transparent" {
+                    0.0
+                } else {
+                    e.style.stroke_width / 2.0
+                };
+                for p in &e.points {
+                    let q = [e.x + p[0], e.y + p[1]];
+                    assert!(
+                        q[0] - radius >= 99.95
+                            && q[0] + radius <= 220.05
+                            && q[1] - radius >= 99.95
+                            && q[1] + radius <= 220.05,
+                        "partial marker leaked at {q:?} with radius {radius}"
+                    );
+                }
+            }
+        }
+        assert!(
+            partials > 0,
+            "examined at least one intermediate marker frame"
+        );
+    }
+
+    #[test]
+    fn replay_uses_the_connectors_scaled_arrowhead() {
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (10.0, 10.0, 100.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        arrow.style.arrow_size = Some(20.0);
+        let expected = geometry::element_head(
+            &arrow,
+            crate::scene::Arrowhead::Arrow,
+            &[[10.0, 10.0], [110.0, 10.0]],
+        );
+        let mut doc = Document::default();
+        doc.elements.push(arrow);
+        let parts = plan(&doc, None, None);
+        assert_eq!(parts.len(), 2);
+        for (sample, point) in parts[1].stroke.samples.iter().zip(&expected.strokes[0]) {
+            assert!((sample.x - point[0]).abs() < 0.001 && (sample.y - point[1]).abs() < 0.001);
+        }
+    }
 
     #[test]
     fn only_replays_selected_sources() {

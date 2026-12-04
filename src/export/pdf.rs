@@ -1,6 +1,7 @@
 //! A PDF from the SVG the exporter writes: one page, vector paths filled and stroked, and text in
 //! the standard Helvetica, Times and Courier fonts. The SVG is ours, so the reader only needs the
 //! subset `export` writes. Streams are not compressed, so the file is larger than it could be.
+use super::font_metrics;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -116,78 +117,136 @@ impl Family {
             _ => Self::Sans,
         }
     }
-    fn font(self) -> &'static str {
-        match self {
-            Self::Sans => "F1",
-            Self::Serif => "F2",
-            Self::Mono => "F3",
-        }
-    }
-    fn base(self) -> &'static str {
-        match self {
-            Self::Sans => "Helvetica",
-            Self::Serif => "Times-Roman",
-            Self::Mono => "Courier",
-        }
-    }
 }
 
-/// Helvetica widths for the printable ASCII range, in thousandths of an em.
-const HELVETICA: [u16; 95] = [
-    278, 278, 355, 556, 556, 889, 667, 191, 333, 333, 389, 584, 278, 333, 278, 278, 556, 556, 556,
-    556, 556, 556, 556, 556, 556, 556, 278, 278, 584, 584, 584, 556, 1015, 667, 667, 722, 722, 667,
-    611, 778, 722, 278, 500, 667, 556, 833, 722, 778, 667, 778, 722, 667, 611, 722, 667, 944, 667,
-    667, 611, 278, 278, 278, 469, 556, 333, 556, 556, 500, 556, 556, 278, 556, 556, 222, 222, 500,
-    222, 833, 556, 556, 556, 556, 333, 500, 278, 556, 500, 722, 500, 500, 500, 334, 260, 334, 584,
+/// The four standard-14 faces per family, in resource order. Helvetica's obliques use the same
+/// advances as their upright counterparts; every Courier face has a 600-unit advance.
+const BASE_FONTS: [&str; 12] = [
+    "Helvetica",
+    "Helvetica-Bold",
+    "Helvetica-Oblique",
+    "Helvetica-BoldOblique",
+    "Times-Roman",
+    "Times-Bold",
+    "Times-Italic",
+    "Times-BoldItalic",
+    "Courier",
+    "Courier-Bold",
+    "Courier-Oblique",
+    "Courier-BoldOblique",
 ];
 
-/// Measured width of `text` in the family, in user units. Times is estimated from Helvetica.
-fn measure(family: Family, text: &str, size: f32) -> f32 {
-    text.chars()
-        .map(|c| match family {
-            Family::Mono => 600.0,
-            _ => {
-                let code = c as u32;
-                let base = if (32..=126).contains(&code) {
-                    f32::from(HELVETICA[(code - 32) as usize])
-                } else {
-                    556.0
-                };
-                if family == Family::Serif {
-                    base * 0.9
-                } else {
-                    base
-                }
-            }
-        })
-        .sum::<f32>()
-        * size
-        / 1000.0
+#[derive(Clone, Copy)]
+struct Face {
+    family: Family,
+    bold: bool,
+    italic: bool,
 }
 
-/// A PDF string literal in WinAnsi. Characters outside Latin-1 become `?`.
+impl Face {
+    #[cfg(test)]
+    fn normal(family: Family) -> Self {
+        Self {
+            family,
+            bold: false,
+            italic: false,
+        }
+    }
+
+    fn of(list: &Attrs) -> Self {
+        let weight = get(list, "font-weight").unwrap_or("normal");
+        Self {
+            family: Family::of(get(list, "font-family")),
+            bold: weight == "bold"
+                || weight == "bolder"
+                || weight.parse::<f32>().is_ok_and(|w| w > 500.0),
+            italic: matches!(get(list, "font-style"), Some("italic" | "oblique")),
+        }
+    }
+
+    fn index(self) -> usize {
+        let family = match self.family {
+            Family::Sans => 0,
+            Family::Serif => 4,
+            Family::Mono => 8,
+        };
+        family + usize::from(self.bold) + 2 * usize::from(self.italic)
+    }
+
+    fn widths(self) -> Option<&'static [u16; 224]> {
+        match (self.family, self.bold, self.italic) {
+            (Family::Sans, false, _) => Some(&font_metrics::HELVETICA),
+            (Family::Sans, true, _) => Some(&font_metrics::HELVETICA_BOLD),
+            (Family::Serif, false, false) => Some(&font_metrics::TIMES_ROMAN),
+            (Family::Serif, true, false) => Some(&font_metrics::TIMES_BOLD),
+            (Family::Serif, false, true) => Some(&font_metrics::TIMES_ITALIC),
+            (Family::Serif, true, true) => Some(&font_metrics::TIMES_BOLDITALIC),
+            (Family::Mono, _, _) => None,
+        }
+    }
+}
+
+/// Convert once for both the PDF string and its advance. Unsupported characters are '?'.
+fn winansi(c: char) -> u8 {
+    match c {
+        ' '..='~' | '\u{a0}'..='\u{ff}' => c as u8,
+        '€' => 0x80,
+        '‚' => 0x82,
+        'ƒ' => 0x83,
+        '„' => 0x84,
+        '…' => 0x85,
+        '†' => 0x86,
+        '‡' => 0x87,
+        'ˆ' => 0x88,
+        '‰' => 0x89,
+        'Š' => 0x8a,
+        '‹' => 0x8b,
+        'Œ' => 0x8c,
+        'Ž' => 0x8e,
+        '‘' => 0x91,
+        '’' => 0x92,
+        '“' => 0x93,
+        '”' => 0x94,
+        '•' => 0x95,
+        '–' => 0x96,
+        '—' => 0x97,
+        '˜' => 0x98,
+        '™' => 0x99,
+        'š' => 0x9a,
+        '›' => 0x9b,
+        'œ' => 0x9c,
+        'ž' => 0x9e,
+        'Ÿ' => 0x9f,
+        _ => b'?',
+    }
+}
+
+/// Measured width of the exact WinAnsi bytes written, in user units.
+fn measure(face: Face, text: &str, size: f32) -> f32 {
+    let widths = face.widths();
+    let units: u32 = text
+        .chars()
+        .map(|c| {
+            let byte = winansi(c);
+            u32::from(widths.map_or(600, |table| table[usize::from(byte - 32)]))
+        })
+        .sum();
+    units as f32 * size / 1000.0
+}
+
+/// A PDF string literal in WinAnsi; unsupported characters become `?`.
 fn pdf_string(text: &str) -> String {
     let mut out = String::from("(");
     for c in text.chars() {
-        match c {
-            '(' | ')' | '\\' => {
+        match winansi(c) {
+            b'(' | b')' | b'\\' => {
                 out.push('\\');
                 out.push(c);
             }
-            ' '..='~' => out.push(c),
-            '\u{a0}'..='\u{ff}' => {
-                let _ = write!(out, "\\{:03o}", c as u32);
+            byte @ b' '..=b'~' => out.push(char::from(byte)),
+            byte => {
+                let _ = write!(out, "\\{byte:03o}");
             }
-            // The WinAnsi code points for common punctuation above Latin-1.
-            '\u{2026}' => out.push_str("\\205"),
-            '\u{2013}' => out.push_str("\\226"),
-            '\u{2014}' => out.push_str("\\227"),
-            '\u{2022}' => out.push_str("\\225"),
-            '\u{2018}' => out.push_str("\\221"),
-            '\u{2019}' => out.push_str("\\222"),
-            '\u{201c}' => out.push_str("\\223"),
-            '\u{201d}' => out.push_str("\\224"),
-            _ => out.push('?'),
         }
     }
     out.push(')');
@@ -206,6 +265,41 @@ fn rotation(text: &str) -> Option<[f32; 6]> {
     Some([c, s, -s, c, cx - c * cx + s * cy, cy - s * cx - c * cy])
 }
 
+/// A circular rounded rectangle. The cubic quarter-circle approximation uses the same clamped
+/// radius as the renderer, and degenerates to a sharp rect when the radius is negligible.
+fn rect_ops(x: f32, y: f32, w: f32, h: f32, radius: f32) -> String {
+    let r = radius.min(w / 2.0).min(h / 2.0).max(0.0);
+    if r < 0.01 {
+        return format!("{x:.3} {y:.3} {w:.3} {h:.3} re\n");
+    }
+    const KAPPA: f32 = 0.552_284_7;
+    let k = r * KAPPA;
+    let (right, bottom) = (x + w, y + h);
+    format!(
+        "{:.3} {y:.3} m\n{:.3} {y:.3} l\n{:.3} {y:.3} {right:.3} {:.3} {right:.3} {:.3} c\n\
+         {right:.3} {:.3} l\n{right:.3} {:.3} {:.3} {bottom:.3} {:.3} {bottom:.3} c\n\
+         {:.3} {bottom:.3} l\n{:.3} {bottom:.3} {x:.3} {:.3} {x:.3} {:.3} c\n\
+         {x:.3} {:.3} l\n{x:.3} {:.3} {:.3} {y:.3} {:.3} {y:.3} c\nh\n",
+        x + r,
+        right - r,
+        right - r + k,
+        y + r - k,
+        y + r,
+        bottom - r,
+        bottom - r + k,
+        right - r + k,
+        right - r,
+        x + r,
+        x + r - k,
+        bottom - r + k,
+        bottom - r,
+        y + r,
+        y + r - k,
+        x + r - k,
+        x + r,
+    )
+}
+
 /// The path commands of an SVG `d` the exporter writes: `M x y`, `L x y` and `Z`, where a
 /// command letter is attached to its first number (`M10.00`).
 fn path_ops(d: &str) -> String {
@@ -213,6 +307,9 @@ fn path_ops(d: &str) -> String {
     let mut numbers = Vec::new();
     let mut first = true;
     for token in d.split_whitespace() {
+        if token.starts_with('M') {
+            first = true;
+        }
         let mut text = token
             .strip_prefix(|c: char| c == 'M' || c == 'L')
             .unwrap_or(token);
@@ -265,11 +362,21 @@ struct Page {
     content: String,
     alphas: BTreeMap<u32, String>,
     images: Images,
+    forms: Vec<String>,
+    view: [f32; 4],
+}
+
+/// A group with opacity must composite its contents first, then apply opacity once. This also
+/// prevents a card's own shadow showing through its face when the element is translucent.
+struct Group {
+    alpha: f32,
+    saved: Option<(String, f32)>,
 }
 
 impl Page {
     fn alpha(&mut self, a: f32) -> String {
-        let key = (a.clamp(0.0, 1.0) * 1000.0).round() as u32;
+        // Shadow layers are individually faint; millesimal quantization loses their soft edges.
+        let key = (a.clamp(0.0, 1.0) * 100_000.0).round() as u32;
         let next = self.alphas.len();
         self.alphas
             .entry(key)
@@ -302,7 +409,7 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
         .split_whitespace()
         .filter_map(|v| v.parse().ok())
         .collect();
-    let [wx, wy, ww, _] = view[..] else {
+    let [wx, wy, ww, wh] = view[..] else {
         return Err("The picture has a bad viewBox".into());
     };
     let scale = width / ww.max(1e-6);
@@ -315,14 +422,18 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
         ),
         alphas: BTreeMap::new(),
         images: Images { list: Vec::new() },
+        forms: Vec::new(),
+        view: [wx, wy, wx + ww, wy + wh],
     };
-    let mut stack: Vec<f32> = Vec::new();
+    let mut stack: Vec<Group> = Vec::new();
     let mut i = 0;
     while i < nodes.len() {
-        let alpha = stack.last().copied().unwrap_or(1.0);
+        let alpha = stack.last().map_or(1.0, |group| group.alpha);
         match &nodes[i] {
             Node::Open("g", list) => {
-                let opacity = number(list, "opacity").unwrap_or(1.0);
+                let opacity = number(list, "opacity").unwrap_or(1.0).clamp(0.0, 1.0);
+                let saved =
+                    (opacity < 1.0).then(|| (std::mem::take(&mut page.content), alpha * opacity));
                 page.content.push_str("q\n");
                 if let Some(m) = get(list, "transform").and_then(rotation) {
                     let _ = writeln!(
@@ -331,22 +442,68 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                         m[0], m[1], m[2], m[3], m[4], m[5]
                     );
                 }
-                stack.push(alpha * opacity);
+                stack.push(Group {
+                    alpha: if saved.is_some() { 1.0 } else { alpha },
+                    saved,
+                });
             }
             Node::Close("g") => {
-                stack.pop();
                 page.content.push_str("Q\n");
+                if let Some(Group {
+                    saved: Some((previous, opacity)),
+                    ..
+                }) = stack.pop()
+                {
+                    let form = std::mem::replace(&mut page.content, previous);
+                    let index = page.forms.len();
+                    page.forms.push(form);
+                    let state = page.alpha(opacity);
+                    let _ = writeln!(page.content, "q /{state} gs /Fm{index} Do Q");
+                }
             }
             Node::Open("rect", list) => {
-                if let (Some(x), Some(y), Some(w), Some(h), Some(fill)) = (
+                if let (Some(x), Some(y), Some(w), Some(h)) = (
                     number(list, "x"),
                     number(list, "y"),
                     number(list, "width"),
                     number(list, "height"),
-                    get(list, "fill").and_then(rgb),
                 ) {
-                    page.paint(fill, alpha, "rg");
-                    let _ = writeln!(page.content, "{x} {y} {w} {h} re f");
+                    let body = rect_ops(x, y, w, h, number(list, "rx").unwrap_or(0.0));
+                    page.content.push_str("q\n");
+                    if let Some(m) = get(list, "transform").and_then(rotation) {
+                        let _ = writeln!(
+                            page.content,
+                            "{} {} {} {} {} {} cm",
+                            m[0], m[1], m[2], m[3], m[4], m[5]
+                        );
+                    }
+                    if let Some(fill) = get(list, "fill").and_then(rgb) {
+                        page.paint(
+                            fill,
+                            alpha * number(list, "fill-opacity").unwrap_or(1.0),
+                            "rg",
+                        );
+                        page.content.push_str(&body);
+                        page.content.push_str("f\n");
+                    }
+                    if let Some(stroke) = get(list, "stroke").and_then(rgb) {
+                        page.paint(
+                            stroke,
+                            alpha * number(list, "stroke-opacity").unwrap_or(1.0),
+                            "RG",
+                        );
+                        let width = number(list, "stroke-width").unwrap_or(1.0);
+                        let _ = writeln!(page.content, "{width} w 1 J 1 j");
+                        match get(list, "stroke-dasharray") {
+                            Some(dash) => {
+                                let _ = writeln!(page.content, "[{dash}] 0 d");
+                            }
+                            None => page.content.push_str("[] 0 d\n"),
+                        }
+                        page.content.push_str(&body);
+                        page.content.push_str("S\n");
+                    }
+                    page.content.push_str("Q\n");
                 }
             }
             Node::Open("path", list) => {
@@ -441,12 +598,12 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                     j += 1;
                 }
                 let size = number(list, "font-size").unwrap_or(13.0);
-                let family = Family::of(get(list, "font-family"));
+                let face = Face::of(list);
                 let colour = get(list, "fill").and_then(rgb).unwrap_or((0.0, 0.0, 0.0));
                 let x = number(list, "x").unwrap_or(0.0);
                 let y = number(list, "y").unwrap_or(0.0);
                 let text: String = pieces.iter().map(|(t, _)| t.as_str()).collect();
-                let width = measure(family, &text, size);
+                let width = measure(face, &text, size);
                 let left = match get(list, "text-anchor") {
                     Some("middle") => x - width / 2.0,
                     Some("end") => x - width,
@@ -467,12 +624,12 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
                     page.paint((r, g, b), alpha, "rg");
                     let _ = writeln!(
                         page.content,
-                        "BT /{} {size} Tf 1 0 0 -1 {at:.3} {:.3} Tm {} Tj ET",
-                        family.font(),
+                        "BT /F{} {size} Tf 1 0 0 -1 {at:.3} {:.3} Tm {} Tj ET",
+                        face.index() + 1,
                         y + size * 0.35,
                         pdf_string(piece)
                     );
-                    at += measure(family, piece, size);
+                    at += measure(face, piece, size);
                 }
                 page.content.push_str("Q\n");
                 i = j;
@@ -492,16 +649,16 @@ fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
 }
 
 fn assemble(page: Page, width: f32, height: f32) -> Vec<u8> {
-    // Object numbers: 1 catalog, 2 pages, 3 page, 4 content, 5 resources, 6-8 fonts, then the
-    // alpha states, then each image and its alpha mask.
+    // Object numbers: 1 catalog, 2 pages, 3 page, 4 content, 5 resources, 6-17 fonts, then the
+    // alpha states, each image and its alpha mask, then isolated transparency forms.
     let mut objects: Vec<Vec<u8>> = Vec::new();
     let mut resources_gs = String::new();
     let mut gs_objects = Vec::new();
-    let base = 9usize;
+    let base = 6 + BASE_FONTS.len();
     for (i, (key, name)) in page.alphas.iter().enumerate() {
-        let a = *key as f32 / 1000.0;
+        let a = *key as f32 / 100_000.0;
         resources_gs.push_str(&format!("/{name} {} 0 R ", base + i));
-        gs_objects.push(format!("<< /Type /ExtGState /ca {a:.3} /CA {a:.3} >>").into_bytes());
+        gs_objects.push(format!("<< /Type /ExtGState /ca {a:.5} /CA {a:.5} >>").into_bytes());
     }
     let mut images_resources = String::new();
     let mut image_objects = Vec::new();
@@ -519,8 +676,23 @@ fn assemble(page: Page, width: f32, height: f32) -> Vec<u8> {
         ));
         next += 2;
     }
+    let mut form_objects = Vec::new();
+    let [x0, y0, x1, y1] = page.view;
+    for (index, form) in page.forms.iter().enumerate() {
+        images_resources.push_str(&format!("/Fm{index} {next} 0 R "));
+        form_objects.push(stream(
+            &format!("/Type /XObject /Subtype /Form /BBox [{x0} {y0} {x1} {y1}] /Group << /S /Transparency /I true /K false >> /Resources 5 0 R"),
+            form.as_bytes(),
+        ));
+        next += 1;
+    }
+    let font_resources: String = BASE_FONTS
+        .iter()
+        .enumerate()
+        .map(|(i, _)| format!("/F{} {} 0 R ", i + 1, i + 6))
+        .collect();
     let resources = format!(
-        "<< /Font << /F1 6 0 R /F2 7 0 R /F3 8 0 R >> /ExtGState << {resources_gs}>> /XObject << {images_resources}>> >>"
+        "<< /Font << {font_resources}>> /ExtGState << {resources_gs}>> /XObject << {images_resources}>> >>"
     );
     objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
     objects.push(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec());
@@ -529,17 +701,18 @@ fn assemble(page: Page, width: f32, height: f32) -> Vec<u8> {
     );
     objects.push(stream("", page.content.as_bytes()));
     objects.push(resources.into_bytes());
-    for family in [Family::Sans, Family::Serif, Family::Mono] {
+    for font in BASE_FONTS {
         objects.push(
             format!(
                 "<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding /WinAnsiEncoding >>",
-                family.base()
+                font
             )
             .into_bytes(),
         );
     }
     objects.extend(gs_objects);
     objects.extend(image_objects);
+    objects.extend(form_objects);
 
     let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::with_capacity(objects.len());
@@ -572,9 +745,92 @@ mod tests {
 
     #[test]
     fn helvetica_table_covers_printable_ascii() {
-        assert_eq!(HELVETICA.len(), 95);
-        assert_eq!(measure(Family::Sans, "a", 1000.0), 556.0);
-        assert_eq!(measure(Family::Mono, "abc", 10.0), 18.0);
+        assert_eq!(font_metrics::HELVETICA.len(), 224);
+        assert_eq!(measure(Face::normal(Family::Sans), "a", 1000.0), 556.0);
+        assert_eq!(measure(Face::normal(Family::Mono), "abc", 10.0), 18.0);
+    }
+
+    #[test]
+    fn standard_font_widths_match_winansi_and_the_rendered_fallback() {
+        // Adobe core-font AFM widths, including Latin-1, WinAnsi punctuation, and the '?' used
+        // for unsupported Unicode. Alignment must measure exactly what pdf_string will emit.
+        assert_eq!(
+            measure(Face::normal(Family::Serif), "Wi.é—中", 1000.0),
+            3360.0
+        );
+        assert_eq!(measure(Face::normal(Family::Sans), "é—中", 1000.0), 2112.0);
+        assert_eq!(measure(Face::normal(Family::Mono), "é—中", 1000.0), 1800.0);
+        for (family, bold, italic, expected) in [
+            (Family::Serif, false, false, 1222.0),
+            (Family::Serif, true, false, 1278.0),
+            (Family::Serif, false, true, 1111.0),
+            (Family::Serif, true, true, 1167.0),
+            (Family::Sans, false, false, 1166.0),
+            (Family::Sans, true, true, 1222.0),
+            (Family::Mono, true, true, 1200.0),
+        ] {
+            assert_eq!(
+                measure(
+                    Face {
+                        family,
+                        bold,
+                        italic
+                    },
+                    "Wi",
+                    1000.0
+                ),
+                expected
+            );
+        }
+        assert_eq!(pdf_string("€Œé—中"), "(\\200\\214\\351\\227?)");
+    }
+
+    #[test]
+    fn pdf_uses_bold_italic_times_metrics_for_alignment_and_spans() {
+        let svg = "<svg width='200' height='100' viewBox='0 0 200 100'><text x='100' y='50' font-family='serif' font-size='10' font-weight='bold' font-style='italic' text-anchor='middle'>W<tspan fill='#ff0000'>i</tspan></text></svg>";
+        let pdf = from_svg(svg).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        // Times-BoldItalic: W=889, i=278, so left=94.165 and the second run starts at 103.055.
+        assert!(text.contains("/BaseFont /Times-BoldItalic"), "{text}");
+        assert!(text.contains("94.165 53.500 Tm (W)"), "{text}");
+        assert!(text.contains("103.055 53.500 Tm (i)"), "{text}");
+        // CSS weights above 500 select the heavier face when only regular and bold exist.
+        assert!(Face::of(&attrs("font-family='serif' font-weight='550'")).bold);
+        assert!(!Face::of(&attrs("font-family='serif' font-weight='500'")).bold);
+    }
+
+    #[test]
+    fn pdf_rounded_rects_have_circular_cubics_with_clamped_radius() {
+        let svg = "<svg width='100' height='100' viewBox='0 0 100 100'><rect x='10' y='20' width='40' height='20' rx='50' fill='#ff0000'/></svg>";
+        let pdf = from_svg(svg).unwrap();
+        let text = String::from_utf8_lossy(&pdf);
+        assert!(text.contains("20.000 20.000 m"), "{text}");
+        assert!(
+            text.contains("45.523 20.000 50.000 24.477 50.000 30.000 c"),
+            "{text}"
+        );
+        assert_eq!(text.matches(" c\n").count(), 4, "{text}");
+        assert_eq!(
+            rect_ops(10.0, 20.0, 40.0, 20.0, 0.0),
+            "10.000 20.000 40.000 20.000 re\n"
+        );
+        assert_eq!(
+            rect_ops(10.0, 20.0, 40.0, 20.0, 50.0),
+            rect_ops(10.0, 20.0, 40.0, 20.0, 10.0)
+        );
+    }
+
+    #[test]
+    fn translucent_groups_composite_shadows_before_applying_element_opacity() {
+        // The translucent element contains a shadow and an opaque face. Multiplying the opacity
+        // of both independently makes the shadow show through the face (unlike SVG and PNG).
+        let svg = "<svg width='100' height='100' viewBox='0 0 100 100'><g opacity='0.5'><rect x='10' y='10' width='50' height='50' rx='8' fill='#000000' fill-opacity='0.1'/><rect x='10' y='10' width='50' height='50' rx='8' fill='#ffffff'/></g></svg>";
+        let pdf = from_svg(svg).unwrap();
+        let pdf = String::from_utf8_lossy(&pdf);
+        assert!(pdf.contains("/S /Transparency"), "{pdf}");
+        assert!(pdf.contains("/I true"), "{pdf}");
+        assert!(pdf.contains("/Fm0 Do"), "{pdf}");
+        assert!(pdf.contains("/ca 0.50000"), "{pdf}");
     }
 
     #[test]
@@ -608,6 +864,10 @@ mod tests {
         assert_eq!(
             path_ops("M1.00 2.00 L3.00 4.00 "),
             "1.000 2.000 m 3.000 4.000 l "
+        );
+        assert_eq!(
+            path_ops("M1.00 2.00 L3.00 4.00 Z M5.00 6.00 L7.00 8.00 Z"),
+            "1.000 2.000 m 3.000 4.000 l h 5.000 6.000 m 7.000 8.000 l h "
         );
     }
 

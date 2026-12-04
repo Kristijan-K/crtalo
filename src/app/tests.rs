@@ -1129,6 +1129,18 @@ fn a_document_becomes_version_two_when_first_edited() {
 }
 
 #[test]
+fn huge_export_has_screen_space_margin() {
+    let mut doc = Document::default();
+    let mut e = Element::new("rect", 0.0, 0.0);
+    (e.x, e.y, e.w, e.h) = (0.0, 0.0, 1_000_000.0, 200.0);
+    doc.elements.push(e);
+    let ink = crate::geometry::content_bounds(&doc, |_| true).unwrap();
+    let area = export_area(&doc).unwrap();
+    let pixels = (ink[0] - area.view[0]) * area.size[0] / area.view[2] * area.scale;
+    assert!(pixels >= 2.0, "only {pixels} pixels of margin");
+}
+
+#[test]
 fn exports_cover_the_content_at_twice_its_size() {
     let mut doc = Document::default();
     assert!(export_area(&doc).is_err());
@@ -2217,6 +2229,48 @@ fn dropping_several_files_is_one_undo_step_and_nothing_overlaps() {
     }
     assert!(rt.state.store.undo());
     assert!(rt.state.store.document.elements.is_empty());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_dropped_file_lands_where_it_was_dropped_not_where_the_pointer_last_was() {
+    let dir = test_directory("drop-point");
+    std::fs::create_dir_all(&dir).unwrap();
+    let picture = dir.join("shot.png");
+    std::fs::write(&picture, png(32)).unwrap();
+    let mut rt = rt_for(state());
+    // Panned and zoomed, so a window point and its world point differ.
+    rt.update(|s, _| {
+        s.store.document.viewport = Viewport {
+            pan_x: 100.0,
+            pan_y: 50.0,
+            zoom: 2.0,
+        }
+    });
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    // Files from another app never send the pointer anywhere: the drag enters and drops at
+    // its own point, while the last pointer event stays at (400, 300).
+    rt.drag_files(vec![picture.clone()], Some((800.0, 500.0)));
+    rt.drop_files(vec![picture.clone()], Some((800.0, 500.0)));
+    rt.frame(1.0 / 60.0);
+    let placed = rt.state.store.document.elements.last().unwrap();
+    assert_eq!(placed.kind, "image");
+    // Centred on the world point of the drop, (350, 225), not of the pointer, (150, 125).
+    let centre = [placed.x + placed.w / 2.0, placed.y + placed.h / 2.0];
+    assert!(
+        (centre[0] - 350.0).abs() < 0.5 && (centre[1] - 225.0).abs() < 0.5,
+        "dropped at {centre:?}, expected the drop's world point [350, 225]"
+    );
+    // A drop the platform gives no position for goes where the pointer last was: (150, 125).
+    rt.drop_files(vec![picture.clone()], None);
+    rt.frame(1.0 / 60.0);
+    let placed = rt.state.store.document.elements.last().unwrap();
+    let centre = [placed.x + placed.w / 2.0, placed.y + placed.h / 2.0];
+    assert!(
+        (centre[0] - 150.0).abs() < 0.5 && (centre[1] - 125.0).abs() < 0.5,
+        "without a position, dropped at {centre:?}, expected the pointer's world point [150, 125]"
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -19,6 +19,23 @@ fn card(local: &Local, e: &Element) -> El {
         .radius(e.style.corner_radius * local.zoom)
 }
 
+/// The soft shadow of an elevated UI box, beneath everything the box draws: the card shadow the
+/// vector exports draw, cast by the whole box as if it were clear. An opaque fill covers its
+/// middle, and a clear one shows it, as in the exports. It turns and fades with the box.
+pub fn elevation(local: &Local, e: &Element) -> Option<El> {
+    if !matches!(e.kind.as_str(), "ui_card" | "ui_modal") {
+        return None;
+    }
+    let (dy, blur, alpha) = geometry::CARD_SHADOW;
+    let z = local.zoom;
+    let shadow = card(local, e).key(format!("shadow-{}", e.id)).shadow(
+        dy * z,
+        blur * z,
+        Color::BLACK.alpha(alpha),
+    );
+    Some(shadow)
+}
+
 pub fn sticky(local: &Local, e: &Element, theme: &Theme) -> El {
     let z = local.zoom;
     let mut note = card(local, e)
@@ -322,10 +339,11 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
             inner = inner.children(code_lines(local, e, &layout, &look, text_color));
         }
     }
+    let (dy, blur, alpha) = geometry::CARD_SHADOW;
     let mut out =
         card(local, e)
             .fill(card_fill)
-            .shadow(2.0 * z, 10.0 * z, Color::BLACK.alpha(0.12));
+            .shadow(dy * z, blur * z, Color::BLACK.alpha(alpha));
     out = out.child(inner);
     Some(
         out.child(

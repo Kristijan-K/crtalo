@@ -556,6 +556,24 @@ impl Host for ServiceHost {
     }
 }
 
+fn replay_target(
+    document: &Document,
+    target: geometry::Rect,
+    show_tip: bool,
+    ids: Option<&[String]>,
+) -> geometry::Rect {
+    let hand = crate::app::hand::saved();
+    let bounds = crate::replay::painted_bounds(
+        document,
+        hand.as_ref(),
+        |e| ids.is_none_or(|ids| ids.contains(&e.id)),
+        show_tip,
+    );
+    bounds.map_or(target, |[x, y, right, bottom]| {
+        geometry::union(target, look::padded([x, y, right - x, bottom - y]))
+    })
+}
+
 fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let mut p = Problems::default();
     let a = Object::read(
@@ -632,6 +650,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err(failure("The drawing is busy; wait first"));
     }
+    let mut selected = None;
     let target = match crop.as_str() {
         "page" | "canvas" => draft.canvas,
         "drawing" | "all" => {
@@ -641,18 +660,21 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             let mut problems = Problems::default();
             let ids = draft.resolve(std::slice::from_ref(&crop), "crop", &mut problems);
             checked(problems)?;
-            look::padded(
-                geometry::union_all(
-                    draft
-                        .document
-                        .elements
-                        .iter()
-                        .filter(|e| ids.contains(&e.id))
-                        .map(|e| geometry::element_bounds(&draft.document, e)),
-                )
-                .unwrap_or(draft.canvas),
-            )
+            let target = look::padded(
+                look::ink_selection(&draft.document, |e| ids.contains(&e.id))
+                    .unwrap_or(draft.canvas),
+            );
+            selected = Some(ids);
+            target
         }
+    };
+    let target = if matches!(format, Some(ExportFormat::Mp4 | ExportFormat::Gif))
+        && crop != "page"
+        && crop != "canvas"
+    {
+        replay_target(&draft.document, target, show_tip, selected.as_deref())
+    } else {
+        target
     };
     let request = ExportRequest {
         format: format.unwrap(),
@@ -740,6 +762,108 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replay_drawing_crop_keeps_the_tool_and_its_shadow() {
+        let mut d = Document::default();
+        let mut e = crate::scene::Element::new("freehand", 0.0, 0.0);
+        (e.x, e.y, e.w, e.h) = (100.0, 100.0, 100.0, 0.0);
+        e.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        d.elements.push(e);
+        let target = look::padded(look::ink_bounds(&d).unwrap());
+        let shown = look::frame(replay_target(&d, target, true, None), None, 1600).world;
+        for time in [0.05, 0.2, 0.4, 0.6, 0.8] {
+            let moment = crate::replay::moment(&d, time, Some(1.0), true);
+            let [x, y, right, bottom] = crate::geometry::content_bounds(&moment, |_| true).unwrap();
+            let ink = [x, y, right - x, bottom - y];
+            assert!(
+                geometry::inside(ink, shown, 1.0),
+                "at {time}: {ink:?} outside {shown:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn replay_crop_covers_intermediate_ink_and_travel_between_distant_strokes() {
+        use crate::scene::{Brush, Hand};
+        let mut d = Document::default();
+        for (i, x) in [0.0, 3_000.0].into_iter().enumerate() {
+            let mut e = crate::scene::Element::new("freehand", 0.0, 0.0);
+            e.id = format!("stroke-{i}");
+            (e.x, e.y, e.w, e.h) = (x, i as f32 * 2_000.0, 200.0, 0.0);
+            e.points = vec![[0.0, 0.0], [200.0, 0.0]];
+            e.hand = Some(Hand::Loose);
+            e.brush = Some(Brush::Brush);
+            e.style.stroke_width = 60.0;
+            d.elements.push(e);
+        }
+        for show_tip in [false, true] {
+            let target = look::padded(look::ink_bounds(&d).unwrap());
+            let shown = look::frame(replay_target(&d, target, show_tip, None), None, 1600).world;
+            for step in 0..100 {
+                let time = step as f32 * 0.12;
+                let moment = crate::replay::moment(&d, time, Some(12.0), show_tip);
+                if let Some([x, y, right, bottom]) =
+                    crate::geometry::content_bounds(&moment, |_| true)
+                {
+                    let ink = [x, y, right - x, bottom - y];
+                    assert!(
+                        geometry::inside(ink, shown, 1.0),
+                        "tip {show_tip}, time {time}: {ink:?} outside {shown:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn replay_crop_covers_the_clipped_marker_fill_pieces() {
+        // A fill-tool region replays as marker pieces clipped to its outline, not as its boundary.
+        use crate::scene::{Brush, FillStyle, Hand};
+        let mut d = Document::default();
+        let mut e = crate::scene::Element::new("freehand", 0.0, 0.0);
+        e.id = "region".into();
+        (e.x, e.y, e.w, e.h) = (100.0, 100.0, 300.0, 200.0);
+        e.points = vec![
+            [0.0, 0.0],
+            [300.0, 0.0],
+            [300.0, 200.0],
+            [0.0, 200.0],
+            [0.0, 0.0],
+        ];
+        e.closed = true;
+        e.hand = Some(Hand::Sketch);
+        e.brush = Some(Brush::Marker);
+        e.style.stroke = "transparent".into();
+        e.style.stroke_width = 12.0;
+        e.style.fill = "#ef7f27".into();
+        e.style.fill_style = FillStyle::Marker;
+        d.elements.push(e);
+        let target = look::padded(look::ink_bounds(&d).unwrap());
+        let mut pieces = 0;
+        for show_tip in [false, true] {
+            let shown = look::frame(replay_target(&d, target, show_tip, None), None, 1600).world;
+            for step in 0..60 {
+                let time = step as f32 * 0.1;
+                let moment = crate::replay::moment(&d, time, Some(6.0), show_tip);
+                pieces += moment
+                    .elements
+                    .iter()
+                    .filter(|e| e.id.starts_with("opendraw-replay-"))
+                    .count();
+                if let Some([x, y, right, bottom]) =
+                    crate::geometry::content_bounds(&moment, |_| true)
+                {
+                    let ink = [x, y, right - x, bottom - y];
+                    assert!(
+                        geometry::inside(ink, shown, 1.0),
+                        "tip {show_tip}, time {time}: {ink:?} outside {shown:?}"
+                    );
+                }
+            }
+        }
+        assert!(pieces > 0, "the marker fill never replayed");
+    }
 
     fn scratch(name: &str) -> PathBuf {
         // Hidden folders are refused, so the scratch folder must not be under one even when
