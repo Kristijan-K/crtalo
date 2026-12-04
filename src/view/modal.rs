@@ -27,7 +27,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     body =
         match s.modal {
             // Modal::Text is drawn inline over the canvas (view::inline_text), not as a dialog.
-            Modal::Text => body,
+            Modal::Text | Modal::Replay => body,
             Modal::Picker => {
                 body.child(small(p, "UI PRIMITIVES"))
                     .child(title(p, "Add a component"))

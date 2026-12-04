@@ -17,6 +17,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if matches!(ev.key, Key::Escape) {
         match s.modal {
             Modal::Text => s.finish_text(true),
+            Modal::Replay => s.close_replay(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.active_session.is_some() => s.cancel_ai(),
@@ -26,6 +27,13 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 s.prompt.focused = false;
                 tx.blur();
             }
+        }
+        return true;
+    }
+    // The replay is read-only: only its own keys reach the app while it is open.
+    if s.modal == Modal::Replay {
+        if matches!(&ev.key, Key::Text(c) if c == " ") {
+            s.toggle_replay();
         }
         return true;
     }

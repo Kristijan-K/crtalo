@@ -8,6 +8,7 @@ mod gesture;
 pub mod headless;
 mod keys;
 pub mod palette;
+mod replay_bar;
 mod selection;
 pub mod style;
 #[cfg(test)]
@@ -16,6 +17,7 @@ pub mod text;
 
 pub use assist::{AiPanel, RunView};
 pub use clipboard::PasteIntent;
+pub use replay_bar::{ReplayBar, Speed};
 // Command and Align2 are the chrome agent's entry point into this module; re-exported for a
 // bin crate, where unused_imports cannot see a consumer outside this tree.
 #[allow(unused_imports)]
@@ -59,6 +61,8 @@ pub enum Modal {
     Settings,
     Help,
     ConfirmDiscard,
+    /// The replay bar is open; the canvas shows the replay and editing is off.
+    Replay,
 }
 
 enum DocumentAction {
@@ -114,6 +118,8 @@ pub struct AppState {
     pub live: Option<crate::canvas_api::live::LiveBridge>,
     /// The chat drawing in this window now, if any; its session is also `active_session`.
     pub live_draft: Option<String>,
+    /// The replay being shown, while Modal::Replay is open.
+    pub replay_bar: Option<ReplayBar>,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -242,6 +248,7 @@ impl AppState {
             ai_panel: AiPanel::default(),
             live: None,
             live_draft: None,
+            replay_bar: None,
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status: status.into(),
@@ -302,6 +309,9 @@ impl AppState {
 
     /// What the canvas shows: the document, or a provisional AI change to it.
     pub fn drawn_document(&self) -> &Document {
+        if let Some(bar) = &self.replay_bar {
+            return &bar.frame;
+        }
         self.preview.as_ref().unwrap_or(&self.store.document)
     }
 

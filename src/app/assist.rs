@@ -504,6 +504,9 @@ impl AppState {
             changed = true;
             self.handle_live(event);
         }
+        if self.tick_replay() {
+            changed = true;
+        }
         while let Ok(event) = self.rx.try_recv() {
             changed = true;
             match event {
