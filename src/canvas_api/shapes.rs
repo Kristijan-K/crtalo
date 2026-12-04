@@ -449,13 +449,20 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     Ok(receipt(draft, &ids, warnings))
 }
 
-/// Stores the visible route of bound connectors, so their bounds and a later detachment are right.
+/// Store the resolved endpoints without turning automatic routes into fixed waypoints.
 fn settle_arrows(document: &mut Document, ids: &[String]) {
     let resolved: Vec<(String, Vec<[f32; 2]>)> = document
         .elements
         .iter()
         .filter(|e| ids.contains(&e.id) && e.kind == "arrow")
-        .map(|e| (e.id.clone(), arrow_points(document, e)))
+        .map(|e| {
+            let path = arrow_points(document, e);
+            let mut points: Vec<_> = e.points.iter().map(|&[x, y]| [e.x + x, e.y + y]).collect();
+            let last = points.len() - 1;
+            points[0] = path[0];
+            points[last] = path[path.len() - 1];
+            (e.id.clone(), points)
+        })
         .collect();
     for (id, points) in resolved {
         if let Some(e) = document.elements.iter_mut().find(|e| e.id == id) {
@@ -675,6 +682,46 @@ mod tests {
                 "missing {path}: {expected}: {error}"
             );
         }
+    }
+
+    #[test]
+    fn field_elbows_reroute_after_a_reorder_and_manual_waypoints_are_kept() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[
+                {"id":"customer","kind":"erd_table","at":[40,60],"box":[200,100],"label":"Customer",
+                 "fields":[{"id":"pk","name":"id"}]},
+                {"id":"order","kind":"erd_table","at":[400,60],"box":[200,100],"label":"Order",
+                 "fields":[{"id":"pk","name":"id"},{"id":"fk","name":"customer_id"}]}
+            ],"arrows":[
+                {"id":"rel","from":{"id":"customer","field":"pk"},"to":{"id":"order","field":"fk"},"route":"elbow"},
+                {"id":"manual","from":"customer","to":"order","route":"elbow","via":[[280,260],[360,260]]}
+            ]}),
+        );
+        let rel = d.element("rel").unwrap();
+        assert_eq!(rel.points.len(), 2);
+        let before = crate::geometry::connector_vertices(&d.document, rel);
+        let manual = d.element("manual").unwrap();
+        let via = &crate::geometry::connector_vertices(&d.document, manual)[1..3];
+        assert_eq!(via, &[[280.0, 260.0], [360.0, 260.0]]);
+        run(
+            &mut d,
+            "diagram",
+            json!({"tables":[{"id":"order","title":"Order","fields":[
+                {"id":"fk","name":"customer_id"},{"id":"pk","name":"id"}
+            ]}]}),
+        );
+        let rel = d.element("rel").unwrap();
+        let after = crate::geometry::connector_vertices(&d.document, rel);
+        assert!(after.last().unwrap()[1] < before.last().unwrap()[1]);
+        assert!(
+            after
+                .windows(2)
+                .all(|p| p[0][0] == p[1][0] || p[0][1] == p[1][1]),
+            "automatic elbow should remain orthogonal after its endpoint moves: {after:?}"
+        );
     }
 
     #[test]
