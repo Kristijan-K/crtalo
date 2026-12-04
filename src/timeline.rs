@@ -1,0 +1,1442 @@
+//! The timeline element: lanes, tracks and events over time, written as plain text.
+//!
+//! The source is parsed once and laid out as ordinary elements in world coordinates, so render,
+//! export and replay share their drawing code with every other kind. Timelines ignore rotation.
+use crate::geometry::Point;
+use crate::scene::{Align, Dash, Element, Style};
+use std::collections::HashMap;
+
+pub const MAX_LANES: usize = 30;
+pub const MAX_TRACKS: usize = 100;
+pub const MAX_EVENTS: usize = 1_000;
+pub const MAX_CHARS: usize = 100_000;
+const MAX_LABEL: usize = 120;
+const PALETTE: [&str; 8] = [
+    "#e03131", "#1971c2", "#2f9e44", "#f08c00", "#7048e8", "#0c8599", "#c2255c", "#5c940d",
+];
+const BANDS: [&str; 2] = ["#f1f3f5", "#f8f9fa"];
+const AXIS: &str = "#8e9bb3";
+const NOW: &str = "#e03131";
+
+/// The text a new timeline starts with, so an inserted timeline shows what the source looks like.
+pub const EXAMPLE: &str = "timeline
+lane home Home
+lane school School
+lane work Work
+track ana #e03131 Ana
+track ivo #1971c2 Ivo
+1990 start ana home Born
+1996 move ana school School
+2008 move ana work First job
+2012 split ana ivo work Ivo joins
+2019 move ivo home Leaves
+2024 end ivo Retires
+2025 event ana Promotion
+";
+
+/// Left of the plot, where tick labels sit.
+const GUTTER: f32 = 64.0;
+/// Above the plot, where lane titles sit.
+const HEADER: f32 = 36.0;
+const FOOTER: f32 = 24.0;
+const MARGIN: f32 = 16.0;
+/// The axis line, in the gutter.
+const AXIS_X: f32 = GUTTER - 4.0;
+/// How far a move, split or merge curve runs in the time direction.
+const SHIFT: f32 = 24.0;
+/// How far a track still alive at the end runs past the last time.
+const TAIL: f32 = 8.0;
+/// Spacing of the sampled track lines.
+const STEP: f32 = 4.0;
+const DOT: f32 = 6.0;
+/// Half the length of an end bar.
+const BAR: f32 = 7.0;
+const LABEL_WIDTH: f32 = 180.0;
+const LABEL_HEIGHT: f32 = 18.0;
+const LABEL_GAP: f32 = 10.0;
+/// The least distance between two tick labels, in local units.
+const TICK_GAP: f32 = 16.0;
+
+/// Which way later times lie on the page.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Direction {
+    /// Earliest at the bottom.
+    #[default]
+    Up,
+    Down,
+}
+
+impl Direction {
+    /// -1 when later times are higher on the page, +1 when they are lower.
+    fn sign(self) -> f32 {
+        match self {
+            Direction::Up => -1.0,
+            Direction::Down => 1.0,
+        }
+    }
+}
+
+/// A column of the timeline, such as a place or a team.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lane {
+    pub id: String,
+    pub label: String,
+}
+
+/// An entity that lives across time, drawn as a coloured line inside a lane.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Track {
+    pub id: String,
+    pub colour: String,
+    pub label: String,
+}
+
+/// What happens to a track at one time. Indices refer to the timeline's tracks and lanes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Action {
+    Start {
+        track: usize,
+        lane: usize,
+    },
+    Event {
+        track: usize,
+    },
+    Move {
+        track: usize,
+        lane: usize,
+    },
+    /// A new track branches off the track. Without a lane it stays in the parent's current lane.
+    Split {
+        track: usize,
+        new: usize,
+        lane: Option<usize>,
+    },
+    /// The track joins the other one and ends.
+    Merge {
+        track: usize,
+        into: usize,
+    },
+    End {
+        track: usize,
+    },
+}
+
+/// One line of the source, once its names are resolved.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Event {
+    pub t: f32,
+    pub action: Action,
+    pub label: String,
+}
+
+/// A parsed timeline. Events are sorted by time; equal times keep their source order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Timeline {
+    pub lanes: Vec<Lane>,
+    pub tracks: Vec<Track>,
+    pub events: Vec<Event>,
+    pub direction: Direction,
+    pub t_min: f32,
+    pub t_max: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verb {
+    Start,
+    Event,
+    Move,
+    Split,
+    Merge,
+    End,
+}
+
+impl Verb {
+    fn parse(word: &str) -> Option<Verb> {
+        Some(match word {
+            "start" => Verb::Start,
+            "event" => Verb::Event,
+            "move" => Verb::Move,
+            "split" => Verb::Split,
+            "merge" => Verb::Merge,
+            "end" => Verb::End,
+            _ => return None,
+        })
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Verb::Start => "start",
+            Verb::Event => "event",
+            Verb::Move => "move",
+            Verb::Split => "split",
+            Verb::Merge => "merge",
+            Verb::End => "end",
+        }
+    }
+}
+
+/// An event line as read, before its names are looked up.
+struct Step {
+    t: f32,
+    line: usize,
+    verb: Verb,
+    args: String,
+}
+
+/// The state of a track while the events are checked in time order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    Waiting,
+    Alive,
+    Ended,
+}
+
+/// What the source has declared, collected line by line.
+#[derive(Default)]
+struct Draft {
+    direction: Direction,
+    lanes: Vec<Lane>,
+    lane_ids: HashMap<String, usize>,
+    tracks: Vec<Track>,
+    track_ids: HashMap<String, usize>,
+    steps: Vec<Step>,
+    /// Whether a line other than blanks and comments has been read.
+    content: bool,
+}
+
+/// Splits off the first whitespace-separated word. The rest is trimmed at both ends.
+fn split_word(text: &str) -> (&str, &str) {
+    let text = text.trim();
+    match text.find(char::is_whitespace) {
+        Some(i) => (&text[..i], text[i..].trim()),
+        None => (text, ""),
+    }
+}
+
+/// Takes the next word of the rest of a line, or says what was missing.
+fn take<'a>(rest: &mut &'a str, line: usize, verb: &str, what: &str) -> Result<&'a str, String> {
+    let (word, after) = split_word(*rest);
+    if word.is_empty() {
+        return Err(format!("line {line}: {verb} needs a {what}"));
+    }
+    *rest = after;
+    Ok(word)
+}
+
+fn check_id(line: usize, what: &str, id: &str) -> Result<(), String> {
+    let ok = (1..=40).contains(&id.len())
+        && id
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-');
+    if ok {
+        Ok(())
+    } else {
+        Err(format!(
+            "line {line}: {what} needs an id of 1 to 40 letters, digits, '_' or '-'"
+        ))
+    }
+}
+
+/// The label given, or the default when none is.
+fn label_or(line: usize, label: &str, default: &str) -> Result<String, String> {
+    if label.chars().count() > MAX_LABEL {
+        Err(format!(
+            "line {line}: label is longer than {MAX_LABEL} characters"
+        ))
+    } else if label.is_empty() {
+        Ok(default.to_owned())
+    } else {
+        Ok(label.to_owned())
+    }
+}
+
+fn is_colour(word: &str) -> bool {
+    word.strip_prefix('#')
+        .is_some_and(|hex| hex.len() == 6 && hex.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+impl Draft {
+    /// Reads one line of the source.
+    fn line(&mut self, number: usize, raw: &str) -> Result<(), String> {
+        let text = raw.trim();
+        if text.is_empty() || text.starts_with("//") {
+            return Ok(());
+        }
+        let (word, rest) = split_word(text);
+        let first = !self.content;
+        self.content = true;
+        if first && rest.is_empty() && word.eq_ignore_ascii_case("timeline") {
+            return Ok(());
+        }
+        match word {
+            "direction" => self.direction(number, rest),
+            "lane" => self.lane(number, rest),
+            "track" => self.track(number, rest),
+            _ => self.step(number, word, rest),
+        }
+    }
+
+    fn direction(&mut self, line: usize, rest: &str) -> Result<(), String> {
+        self.direction = match rest {
+            "up" => Direction::Up,
+            "down" => Direction::Down,
+            _ => return Err(format!("line {line}: direction must be up or down")),
+        };
+        Ok(())
+    }
+
+    fn lane(&mut self, line: usize, rest: &str) -> Result<(), String> {
+        let (id, label) = split_word(rest);
+        check_id(line, "lane", id)?;
+        if self.lane_ids.contains_key(id) {
+            return Err(format!("line {line}: lane {id} is already declared"));
+        }
+        if self.lanes.len() >= MAX_LANES {
+            return Err(format!("line {line}: more than {MAX_LANES} lanes"));
+        }
+        let label = label_or(line, label, id)?;
+        self.lane_ids.insert(id.to_owned(), self.lanes.len());
+        self.lanes.push(Lane {
+            id: id.to_owned(),
+            label,
+        });
+        Ok(())
+    }
+
+    fn track(&mut self, line: usize, rest: &str) -> Result<(), String> {
+        let (id, mut tail) = split_word(rest);
+        check_id(line, "track", id)?;
+        if self.track_ids.contains_key(id) {
+            return Err(format!("line {line}: track {id} is already declared"));
+        }
+        if self.tracks.len() >= MAX_TRACKS {
+            return Err(format!("line {line}: more than {MAX_TRACKS} tracks"));
+        }
+        let mut colour = PALETTE[self.tracks.len() % PALETTE.len()].to_owned();
+        let (word, after) = split_word(tail);
+        if word.starts_with('#') {
+            if !is_colour(word) {
+                return Err(format!("line {line}: colour must look like #rrggbb"));
+            }
+            colour = word.to_owned();
+            tail = after;
+        }
+        let label = label_or(line, tail, id)?;
+        self.track_ids.insert(id.to_owned(), self.tracks.len());
+        self.tracks.push(Track {
+            id: id.to_owned(),
+            colour,
+            label,
+        });
+        Ok(())
+    }
+
+    fn step(&mut self, line: usize, word: &str, rest: &str) -> Result<(), String> {
+        let t: f64 = word
+            .parse()
+            .map_err(|_| format!("line {line}: unknown keyword '{word}'"))?;
+        let t = t as f32;
+        if !t.is_finite() {
+            return Err(format!("line {line}: time must be a finite number"));
+        }
+        let (verb, args) = split_word(rest);
+        if verb.is_empty() {
+            return Err(format!("line {line}: missing action after the time"));
+        }
+        let Some(verb) = Verb::parse(verb) else {
+            return Err(format!("line {line}: unknown keyword '{verb}'"));
+        };
+        if self.steps.len() >= MAX_EVENTS {
+            return Err(format!("line {line}: more than {MAX_EVENTS} events"));
+        }
+        self.steps.push(Step {
+            t,
+            line,
+            verb,
+            args: args.to_owned(),
+        });
+        Ok(())
+    }
+
+    fn track_ref(&self, line: usize, id: &str) -> Result<usize, String> {
+        self.track_ids
+            .get(id)
+            .copied()
+            .ok_or_else(|| format!("line {line}: track {id} is not declared"))
+    }
+
+    fn lane_ref(&self, line: usize, id: &str) -> Result<usize, String> {
+        self.lane_ids
+            .get(id)
+            .copied()
+            .ok_or_else(|| format!("line {line}: lane {id} is not declared"))
+    }
+
+    /// Looks up the names of one event line.
+    fn resolve(&self, step: &Step) -> Result<Event, String> {
+        let (line, verb) = (step.line, step.verb.name());
+        let mut rest = step.args.as_str();
+        let action = match step.verb {
+            Verb::Start => {
+                let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
+                let lane = self.lane_ref(line, take(&mut rest, line, verb, "lane")?)?;
+                Action::Start { track, lane }
+            }
+            Verb::Event => {
+                let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
+                Action::Event { track }
+            }
+            Verb::Move => {
+                let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
+                let lane = self.lane_ref(line, take(&mut rest, line, verb, "lane")?)?;
+                Action::Move { track, lane }
+            }
+            Verb::Split => {
+                let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
+                let new = self.track_ref(line, take(&mut rest, line, verb, "new track")?)?;
+                let (word, after) = split_word(rest);
+                let lane = self.lane_ids.get(word).copied();
+                if lane.is_some() {
+                    rest = after;
+                }
+                Action::Split { track, new, lane }
+            }
+            Verb::Merge => {
+                let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
+                let into = self.track_ref(line, take(&mut rest, line, verb, "track to join")?)?;
+                Action::Merge { track, into }
+            }
+            Verb::End => {
+                let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
+                Action::End { track }
+            }
+        };
+        Ok(Event {
+            t: step.t,
+            action,
+            label: label_or(line, rest, "")?,
+        })
+    }
+
+    fn finish(self) -> Result<Timeline, String> {
+        let mut events = Vec::with_capacity(self.steps.len());
+        for step in &self.steps {
+            events.push((step.line, self.resolve(step)?));
+        }
+        // A stable sort: events at the same time keep the order they were written in.
+        events.sort_by(|a, b| a.1.t.total_cmp(&b.1.t));
+        check_order(&events, &self.tracks)?;
+        let events: Vec<Event> = events.into_iter().map(|(_, e)| e).collect();
+        let (t_min, t_max) = events
+            .iter()
+            .fold(None, |range: Option<(f32, f32)>, e| {
+                Some(match range {
+                    Some((lo, hi)) => (lo.min(e.t), hi.max(e.t)),
+                    None => (e.t, e.t),
+                })
+            })
+            .unwrap_or((0.0, 0.0));
+        Ok(Timeline {
+            lanes: self.lanes,
+            tracks: self.tracks,
+            events,
+            direction: self.direction,
+            t_min,
+            t_max,
+        })
+    }
+}
+
+/// Checks each event against the state its track is in, in time order.
+fn check_order(events: &[(usize, Event)], tracks: &[Track]) -> Result<(), String> {
+    let mut state = vec![State::Waiting; tracks.len()];
+    let alive = |state: &[State], line: usize, track: usize| match state[track] {
+        State::Alive => Ok(()),
+        State::Waiting => Err(format!(
+            "line {line}: track {} has not started",
+            tracks[track].id
+        )),
+        State::Ended => Err(format!("line {line}: track {} has ended", tracks[track].id)),
+    };
+    for (line, event) in events {
+        let line = *line;
+        match event.action {
+            Action::Start { track, .. } => {
+                if state[track] != State::Waiting {
+                    return Err(format!(
+                        "line {line}: track {} has already started",
+                        tracks[track].id
+                    ));
+                }
+                state[track] = State::Alive;
+            }
+            Action::Event { track } | Action::Move { track, .. } => alive(&state, line, track)?,
+            Action::Split { track, new, .. } => {
+                alive(&state, line, track)?;
+                if state[new] != State::Waiting {
+                    return Err(format!(
+                        "line {line}: track {} has already started",
+                        tracks[new].id
+                    ));
+                }
+                state[new] = State::Alive;
+            }
+            Action::Merge { track, into } => {
+                alive(&state, line, track)?;
+                if track == into {
+                    return Err(format!(
+                        "line {line}: track {} cannot merge into itself",
+                        tracks[track].id
+                    ));
+                }
+                alive(&state, line, into)?;
+                state[track] = State::Ended;
+            }
+            Action::End { track } => {
+                alive(&state, line, track)?;
+                state[track] = State::Ended;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Parses timeline source. Errors name the 1-based line they come from.
+pub fn parse(text: &str) -> Result<Timeline, String> {
+    if text.chars().count() > MAX_CHARS {
+        return Err(format!("timeline is longer than {MAX_CHARS} characters"));
+    }
+    let mut draft = Draft::default();
+    for (index, line) in text.lines().enumerate() {
+        draft.line(index + 1, line)?;
+    }
+    draft.finish()
+}
+
+/// Where times sit on the page, in local units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scale {
+    top: f32,
+    bottom: f32,
+    t_min: f32,
+    span: f32,
+    sign: f32,
+}
+
+impl Scale {
+    fn new(tl: &Timeline, top: f32, bottom: f32) -> Self {
+        let span = tl.t_max - tl.t_min;
+        Scale {
+            top,
+            bottom,
+            t_min: tl.t_min,
+            span: if span > 0.0 { span } else { 1.0 },
+            sign: tl.direction.sign(),
+        }
+    }
+
+    /// The height of a time. Earliest is at the bottom when the direction is up.
+    pub fn y(&self, t: f32) -> f32 {
+        let f = (t - self.t_min) / self.span;
+        if self.sign < 0.0 {
+            self.bottom - f * (self.bottom - self.top)
+        } else {
+            self.top + f * (self.bottom - self.top)
+        }
+    }
+
+    /// The direction later times move in on the page: -1 for up, +1 for down.
+    pub fn sign(&self) -> f32 {
+        self.sign
+    }
+}
+
+/// A lane's background and its title, which sits centred in the header.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Band {
+    pub rect: [f32; 4],
+    pub title: String,
+    pub fill: &'static str,
+}
+
+/// A time label on the axis.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tick {
+    pub t: f32,
+    pub y: f32,
+    pub text: String,
+}
+
+/// One track's whole line, in the order it was drawn.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Run {
+    pub track: usize,
+    pub colour: String,
+    pub points: Vec<Point>,
+}
+
+/// A dot on a track, or an end bar.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mark {
+    pub t: f32,
+    pub at: Point,
+    pub colour: String,
+    pub bar: bool,
+}
+
+/// An event's label, inside its box. Right aligned when it sits left of its dot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Label {
+    pub t: f32,
+    pub rect: [f32; 4],
+    pub align_right: bool,
+    pub text: String,
+}
+
+/// Everything a timeline draws, in local coordinates with the element's top left at the origin.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Layout {
+    /// Left, top, right and bottom of the plot.
+    pub plot: [f32; 4],
+    pub scale: Scale,
+    pub bands: Vec<Band>,
+    pub axis: [Point; 2],
+    /// The clock's line: from the earliest time to the latest.
+    pub span: [Point; 2],
+    pub ticks: Vec<Tick>,
+    pub runs: Vec<Run>,
+    pub marks: Vec<Mark>,
+    pub labels: Vec<Label>,
+}
+
+/// Which slot each track has in each lane, and how many slots each lane has.
+struct Slots {
+    of: HashMap<(usize, usize), usize>,
+    counts: Vec<usize>,
+}
+
+impl Slots {
+    /// Gives the track a slot in the lane, unless it already has one.
+    fn enter(&mut self, track: usize, lane: usize) {
+        if self.of.contains_key(&(track, lane)) {
+            return;
+        }
+        if let Some(count) = self.counts.get_mut(lane) {
+            self.of.insert((track, lane), *count);
+            *count += 1;
+        }
+    }
+
+    fn slot(&self, track: usize, lane: usize) -> usize {
+        self.of.get(&(track, lane)).copied().unwrap_or(0)
+    }
+
+    fn count(&self, lane: usize) -> usize {
+        self.counts.get(lane).copied().unwrap_or(0)
+    }
+}
+
+/// The lane each event happens in, and the slots of every track. Slots are fixed by the events
+/// alone, so a track's line never moves while it stays in one lane.
+fn settle(tl: &Timeline) -> (Vec<usize>, Slots) {
+    let mut now = vec![0usize; tl.tracks.len()];
+    let mut slots = Slots {
+        of: HashMap::new(),
+        counts: vec![0; tl.lanes.len().max(1)],
+    };
+    let mut lanes = Vec::with_capacity(tl.events.len());
+    for event in &tl.events {
+        let lane = match event.action {
+            Action::Start { track, lane } | Action::Move { track, lane } => {
+                slots.enter(track, lane);
+                now[track] = lane;
+                lane
+            }
+            Action::Split { track, new, lane } => {
+                let lane = lane.unwrap_or(now[track]);
+                slots.enter(new, lane);
+                now[new] = lane;
+                lane
+            }
+            Action::Event { track } | Action::Merge { track, .. } | Action::End { track } => {
+                now[track]
+            }
+        };
+        lanes.push(lane);
+    }
+    (lanes, slots)
+}
+
+/// Appends straight points from the end of the path, every STEP units, to the given point.
+fn line_to(path: &mut Vec<Point>, to: Point) {
+    let Some(from) = path.last().copied() else {
+        path.push(to);
+        return;
+    };
+    let length = (to[0] - from[0]).hypot(to[1] - from[1]);
+    if length <= f32::EPSILON {
+        return;
+    }
+    let n = (length / STEP).ceil().clamp(1.0, 2_000.0) as usize;
+    for k in 1..=n {
+        let f = k as f32 / n as f32;
+        path.push([
+            from[0] + (to[0] - from[0]) * f,
+            from[1] + (to[1] - from[1]) * f,
+        ]);
+    }
+}
+
+/// Appends an S-curve from the end of the path to the given point. Both ends are vertical, so the
+/// line leaves its track along the time direction and arrives in its new place the same way.
+fn curve_to(path: &mut Vec<Point>, to: Point) {
+    let Some(from) = path.last().copied() else {
+        path.push(to);
+        return;
+    };
+    let mid = (from[1] + to[1]) / 2.0;
+    let length = (to[1] - from[1]).abs() + (to[0] - from[0]).abs();
+    let n = (length / STEP).ceil().clamp(2.0, 2_000.0) as usize;
+    let (c1, c2) = ([from[0], mid], [to[0], mid]);
+    for k in 1..=n {
+        let u = k as f32 / n as f32;
+        let v = 1.0 - u;
+        let at = |i: usize| {
+            v * v * v * from[i]
+                + 3.0 * v * v * u * c1[i]
+                + 3.0 * v * u * u * c2[i]
+                + u * u * u * to[i]
+        };
+        path.push([at(0), at(1)]);
+    }
+}
+
+/// The label box beside an anchor, kept inside the element. Returns the box and whether the
+/// label sits left of its anchor, which puts its text right aligned against the dot.
+fn label_box(w: f32, [x, y]: Point) -> ([f32; 4], bool) {
+    let width = LABEL_WIDTH.min(w.max(1.0));
+    let right_side = x <= w * 2.0 / 3.0;
+    let start = if right_side {
+        x + LABEL_GAP
+    } else {
+        x - LABEL_GAP - width
+    };
+    let start = start.clamp(0.0, (w - width).max(0.0));
+    (
+        [
+            start,
+            y - LABEL_HEIGHT / 2.0,
+            start + width,
+            y + LABEL_HEIGHT / 2.0,
+        ],
+        !right_side,
+    )
+}
+
+/// Marks and labels, collected as the events are walked.
+struct Notes {
+    w: f32,
+    marks: Vec<Mark>,
+    labels: Vec<Label>,
+}
+
+impl Notes {
+    fn note(&mut self, t: f32, at: Point, colour: &str, bar: bool, text: &str) {
+        self.marks.push(Mark {
+            t,
+            at,
+            colour: colour.to_owned(),
+            bar,
+        });
+        if !text.is_empty() {
+            let (rect, align_right) = label_box(self.w, at);
+            self.labels.push(Label {
+                t,
+                rect,
+                align_right,
+                text: text.to_owned(),
+            });
+        }
+    }
+}
+
+/// Lays the timeline out for a box of the given size. Pure: the same input gives the same layout.
+pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
+    let left = GUTTER;
+    let right = (w - MARGIN).max(left + 1.0);
+    let top = HEADER;
+    let bottom = (h - FOOTER).max(top + 1.0);
+    let scale = Scale::new(tl, top, bottom);
+    let lane_w = (right - left) / tl.lanes.len().max(1) as f32;
+    let (lane_of, slots) = settle(tl);
+    let lane_left = |lane: usize| left + lane as f32 * lane_w;
+    let x_of = |track: usize, lane: usize| {
+        let n = slots.count(lane) as f32;
+        lane_left(lane) + lane_w * (slots.slot(track, lane) as f32 + 1.0) / (n + 1.0)
+    };
+    let shift = scale.sign() * SHIFT;
+    let mut notes = Notes {
+        w,
+        marks: Vec::new(),
+        labels: Vec::new(),
+    };
+    // Each track's x while it is alive, and its line.
+    let mut alive: Vec<Option<f32>> = vec![None; tl.tracks.len()];
+    let mut paths: Vec<Vec<Point>> = vec![Vec::new(); tl.tracks.len()];
+    let colour = |track: usize| tl.tracks[track].colour.as_str();
+    for (i, event) in tl.events.iter().enumerate() {
+        let y = scale.y(event.t);
+        let lane = lane_of.get(i).copied().unwrap_or(0);
+        let label = event.label.as_str();
+        match event.action {
+            Action::Start { track, .. } => {
+                let at = [x_of(track, lane), y];
+                alive[track] = Some(at[0]);
+                paths[track] = vec![at];
+                notes.note(event.t, at, colour(track), false, label);
+            }
+            Action::Event { track } => {
+                if let Some(x) = alive[track] {
+                    notes.note(event.t, [x, y], colour(track), false, label);
+                }
+            }
+            Action::Move { track, .. } => {
+                let Some(x) = alive[track] else { continue };
+                line_to(&mut paths[track], [x, y]);
+                let to = x_of(track, lane);
+                curve_to(&mut paths[track], [to, y + shift]);
+                alive[track] = Some(to);
+                notes.note(event.t, [x, y], colour(track), false, label);
+            }
+            Action::Split { track, new, .. } => {
+                let Some(x) = alive[track] else { continue };
+                let at = [x, y];
+                line_to(&mut paths[track], at);
+                notes.note(event.t, at, colour(track), false, label);
+                let to = x_of(new, lane);
+                paths[new] = vec![at];
+                curve_to(&mut paths[new], [to, y + shift]);
+                alive[new] = Some(to);
+            }
+            Action::Merge { track, into } => {
+                let Some(x) = alive[track] else { continue };
+                line_to(&mut paths[track], [x, y]);
+                notes.note(event.t, [x, y], colour(track), false, label);
+                let to = alive[into].unwrap_or(x);
+                curve_to(&mut paths[track], [to, y + shift]);
+                alive[track] = None;
+            }
+            Action::End { track } => {
+                let Some(x) = alive[track] else { continue };
+                line_to(&mut paths[track], [x, y]);
+                notes.note(event.t, [x, y], colour(track), true, label);
+                alive[track] = None;
+            }
+        }
+    }
+    // A track still alive runs on to the last time, a little past it.
+    let tail = scale.y(tl.t_max) + scale.sign() * TAIL;
+    for (track, x) in alive.iter().enumerate() {
+        let Some(x) = *x else { continue };
+        let Some(last) = paths[track].last().copied() else {
+            continue;
+        };
+        if (tail - last[1]) * scale.sign() > 0.0 {
+            line_to(&mut paths[track], [x, tail]);
+        }
+    }
+    let runs = paths
+        .into_iter()
+        .enumerate()
+        .filter(|(_, points)| points.len() >= 2)
+        .map(|(track, points)| Run {
+            track,
+            colour: tl.tracks[track].colour.clone(),
+            points,
+        })
+        .collect();
+    let bands = tl
+        .lanes
+        .iter()
+        .enumerate()
+        .map(|(i, lane)| Band {
+            rect: [lane_left(i), 0.0, lane_left(i) + lane_w, h],
+            title: lane.label.clone(),
+            fill: BANDS[i % BANDS.len()],
+        })
+        .collect();
+    let mut times: Vec<f32> = tl.events.iter().map(|e| e.t).collect();
+    times.sort_by(f32::total_cmp);
+    times.dedup();
+    let mut ticks: Vec<Tick> = Vec::new();
+    for t in times {
+        let y = scale.y(t);
+        if ticks
+            .last()
+            .is_some_and(|prev| (y - prev.y).abs() < TICK_GAP)
+        {
+            continue;
+        }
+        ticks.push(Tick {
+            t,
+            y,
+            text: format_time(t),
+        });
+    }
+    Layout {
+        plot: [left, top, right, bottom],
+        scale,
+        bands,
+        axis: [[AXIS_X, top], [AXIS_X, bottom]],
+        span: [[AXIS_X, scale.y(tl.t_min)], [AXIS_X, scale.y(tl.t_max)]],
+        ticks,
+        runs,
+        marks: notes.marks,
+        labels: notes.labels,
+    }
+}
+
+/// A time as a reader would write it: whole numbers without decimals, otherwise two places at most.
+pub fn format_time(t: f32) -> String {
+    let text = format!("{t:.2}");
+    text.trim_end_matches('0').trim_end_matches('.').to_owned()
+}
+
+/// The part of a track's line that lies on the past side of the now line at the cut.
+fn cut_path(points: &[Point], cut: f32, sign: f32) -> Vec<Point> {
+    let past = |p: &Point| (p[1] - cut) * sign <= 0.0;
+    let mut out = Vec::new();
+    for (i, &p) in points.iter().enumerate() {
+        if i > 0 {
+            let q = points[i - 1];
+            if past(&q) != past(&p) {
+                let f = (cut - q[1]) / (p[1] - q[1]);
+                out.push([q[0] + (p[0] - q[0]) * f, cut]);
+            }
+        }
+        if past(&p) {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Builds the ordinary elements that draw one timeline, in world coordinates.
+struct Parts<'a> {
+    owner: &'a Element,
+    out: Vec<Element>,
+}
+
+impl Parts<'_> {
+    /// Adds one element at the given local box.
+    fn child(
+        &mut self,
+        kind: &str,
+        [l, t, r, b]: [f32; 4],
+        label: Option<String>,
+        mut style: Style,
+        points: Vec<Point>,
+    ) {
+        style.opacity = self.owner.style.opacity;
+        let id = format!("{}::tl{}", self.owner.id, self.out.len());
+        self.out.push(Element {
+            id,
+            kind: kind.into(),
+            x: self.owner.x + l,
+            y: self.owner.y + t,
+            w: r - l,
+            h: b - t,
+            label,
+            style,
+            points,
+            ..Element::default()
+        });
+    }
+
+    /// A box with an optional label.
+    fn boxed(&mut self, kind: &str, rect: [f32; 4], label: Option<String>, style: Style) {
+        self.child(kind, rect, label, style, Vec::new());
+    }
+
+    /// A line through local points, as a freehand or a line element.
+    fn path(&mut self, kind: &str, points: &[Point], style: Style) {
+        let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
+        for p in points {
+            for k in 0..2 {
+                lo[k] = lo[k].min(p[k]);
+                hi[k] = hi[k].max(p[k]);
+            }
+        }
+        let relative = points
+            .iter()
+            .map(|p| [p[0] - lo[0], p[1] - lo[1]])
+            .collect();
+        self.child(kind, [lo[0], lo[1], hi[0], hi[1]], None, style, relative);
+    }
+}
+
+fn fill_style(fill: &str) -> Style {
+    Style {
+        stroke: "transparent".into(),
+        fill: fill.into(),
+        stroke_width: 0.0,
+        corner_radius: 0.0,
+        ..Style::default()
+    }
+}
+
+fn line_style(colour: &str, width: f32) -> Style {
+    Style {
+        stroke: colour.into(),
+        fill: "transparent".into(),
+        stroke_width: width,
+        corner_radius: 0.0,
+        ..Style::default()
+    }
+}
+
+fn dot_style(colour: &str) -> Style {
+    Style {
+        stroke: colour.into(),
+        fill: colour.into(),
+        stroke_width: 1.0,
+        corner_radius: 0.0,
+        ..Style::default()
+    }
+}
+
+fn text_style(size: f32, align: Align, colour: Option<&str>) -> Style {
+    Style {
+        stroke: "transparent".into(),
+        fill: "transparent".into(),
+        stroke_width: 0.0,
+        font_size: Some(size),
+        align: Some(align),
+        text_color: colour.map(str::to_owned),
+        ..Style::default()
+    }
+}
+
+/// The drawing for one laid out timeline. With a cut time, the parts after it are left out and
+/// the tracks stop at a now line.
+fn draw(parts: &mut Parts, lay: &Layout, until: Option<f32>) {
+    let keep = |t: f32| until.is_none_or(|cut| t <= cut);
+    let [left, top, right, _] = lay.plot;
+    for band in &lay.bands {
+        let [l, _, r, _] = band.rect;
+        parts.boxed("rect", band.rect, None, fill_style(band.fill));
+        parts.boxed(
+            "text",
+            [l, 0.0, r, top],
+            Some(band.title.clone()),
+            text_style(14.0, Align::Center, None),
+        );
+    }
+    parts.path("line", &lay.axis, line_style(AXIS, 1.0));
+    for tick in lay.ticks.iter().filter(|tick| keep(tick.t)) {
+        parts.boxed(
+            "text",
+            [0.0, tick.y - 8.0, AXIS_X - 4.0, tick.y + 8.0],
+            Some(tick.text.clone()),
+            text_style(12.0, Align::Right, None),
+        );
+    }
+    for run in &lay.runs {
+        let points = match until {
+            None => run.points.clone(),
+            Some(cut) => cut_path(&run.points, lay.scale.y(cut), lay.scale.sign()),
+        };
+        if points.len() >= 2 {
+            parts.path("freehand", &points, line_style(&run.colour, 3.0));
+        }
+    }
+    for mark in lay.marks.iter().filter(|mark| keep(mark.t)) {
+        let [x, y] = mark.at;
+        if mark.bar {
+            let bar = [[x - BAR, y], [x + BAR, y]];
+            parts.path("line", &bar, line_style(&mark.colour, 3.0));
+        } else {
+            let rect = [x - DOT, y - DOT, x + DOT, y + DOT];
+            parts.boxed("ellipse", rect, None, dot_style(&mark.colour));
+        }
+    }
+    for label in lay.labels.iter().filter(|label| keep(label.t)) {
+        let align = if label.align_right {
+            Align::Right
+        } else {
+            Align::Left
+        };
+        let style = text_style(12.0, align, None);
+        parts.boxed("text", label.rect, Some(label.text.clone()), style);
+    }
+    if let Some(cut) = until {
+        let y = lay.scale.y(cut);
+        let mut style = line_style(NOW, 1.5);
+        style.dash = Dash::Dashed;
+        parts.path("line", &[[left, y], [right, y]], style);
+        let rect = [right - 160.0, y - 16.0, right - 4.0, y - 2.0];
+        let text = format_time(cut);
+        parts.boxed(
+            "text",
+            rect,
+            Some(text),
+            text_style(12.0, Align::Right, Some(NOW)),
+        );
+    }
+}
+
+/// Shows why the source did not parse, in a red box the size of the element.
+fn error_parts(parts: &mut Parts, w: f32, h: f32, message: &str) {
+    parts.boxed("rect", [0.0, 0.0, w, h], None, line_style(NOW, 1.0));
+    let text = format!("Timeline error: {message}");
+    let rect = [12.0, 12.0, (w - 12.0).max(24.0), (h - 12.0).max(24.0)];
+    parts.boxed(
+        "text",
+        rect,
+        Some(text),
+        text_style(14.0, Align::Left, Some(NOW)),
+    );
+}
+
+/// The ordinary elements that draw a timeline element, in world coordinates.
+///
+/// With a cut time, the timeline is shown as it stands at that time. Its layout is still the full
+/// one, so nothing moves while it replays, and the tracks stop at a now line.
+pub fn expand(e: &Element, until: Option<f32>) -> Vec<Element> {
+    let text = e.timeline.as_ref().map_or("", |t| t.text.as_str());
+    let mut parts = Parts {
+        owner: e,
+        out: Vec::new(),
+    };
+    match parse(text) {
+        Ok(tl) => draw(&mut parts, &layout(&tl, e.w, e.h), until),
+        Err(message) => error_parts(&mut parts, e.w, e.h, &message),
+    }
+    parts.out
+}
+
+/// Where a timeline's clock runs, in world coordinates, and the times it covers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Clock {
+    pub from: Point,
+    pub to: Point,
+    pub t_min: f32,
+    pub t_max: f32,
+    /// How many distinct times have events.
+    pub times: usize,
+}
+
+/// The clock of a timeline element, or None when its source does not parse.
+pub fn clock(e: &Element) -> Option<Clock> {
+    let tl = parse(&e.timeline.as_ref()?.text).ok()?;
+    let [a, b] = layout(&tl, e.w, e.h).span;
+    let mut times: Vec<f32> = tl.events.iter().map(|ev| ev.t).collect();
+    times.sort_by(f32::total_cmp);
+    times.dedup();
+    Some(Clock {
+        from: [e.x + a[0], e.y + a[1]],
+        to: [e.x + b[0], e.y + b[1]],
+        t_min: tl.t_min,
+        t_max: tl.t_max,
+        times: times.len(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::TimelineData;
+
+    fn source(text: &str) -> Element {
+        let mut e = Element::new("timeline", 380.0, 260.0);
+        e.timeline = Some(TimelineData {
+            text: text.into(),
+            until: None,
+        });
+        e
+    }
+
+    fn labels(children: &[Element]) -> Vec<&str> {
+        children
+            .iter()
+            .filter(|c| c.kind == "text")
+            .filter_map(|c| c.label.as_deref())
+            .collect()
+    }
+
+    #[test]
+    fn the_example_parses_into_sorted_events() {
+        let tl = parse(EXAMPLE).expect("the example parses");
+        assert_eq!(tl.lanes.len(), 3);
+        assert_eq!(tl.tracks.len(), 2);
+        assert_eq!(tl.tracks[0].colour, "#e03131");
+        assert_eq!(tl.tracks[1].colour, "#1971c2");
+        assert_eq!(tl.events.len(), 7);
+        assert!(tl.events.windows(2).all(|w| w[0].t <= w[1].t));
+        assert_eq!((tl.t_min, tl.t_max), (1990.0, 2025.0));
+        assert_eq!(tl.direction, Direction::Up);
+        assert_eq!(tl.events[3].label, "Ivo joins");
+    }
+
+    #[test]
+    fn tracks_without_a_colour_take_the_palette_in_turn() {
+        let tl = parse("lane a A\ntrack x X\ntrack y Y").expect("parses");
+        assert_eq!(tl.tracks[0].colour, PALETTE[0]);
+        assert_eq!(tl.tracks[1].colour, PALETTE[1]);
+    }
+
+    #[test]
+    fn every_error_names_its_line() {
+        let cases = [
+            (
+                "lane a A\ntrack x X\n1990 start y a",
+                "line 3: track y is not declared",
+            ),
+            (
+                "lane a A\ntrack x X\n1990 start x zz",
+                "line 3: lane zz is not declared",
+            ),
+            (
+                "lane a A\ntrack x X\n1990 event x",
+                "line 3: track x has not started",
+            ),
+            (
+                "lane a A\ntrack x X\n1990 start x a\n1991 start x a",
+                "line 4: track x has already started",
+            ),
+            (
+                "lane a A\ntrack x X\n1990 start x a\n1991 end x\n1992 event x",
+                "line 5: track x has ended",
+            ),
+            (
+                "lane a A\ntrack x X\n1990 start x a\n1995 merge x x",
+                "line 4: track x cannot merge into itself",
+            ),
+            (
+                "lane a A\ntrack x X\ntrack y Y\n1990 start x a\n1991 merge x y",
+                "line 5: track y has not started",
+            ),
+            (
+                "lane a A\ntrack x X\n1990 start x a\n1995 split x x a",
+                "line 4: track x has already started",
+            ),
+            (
+                "lane a A\ntrack x X\n1990 jump x",
+                "line 3: unknown keyword 'jump'",
+            ),
+            (
+                "lane a A\ntrack x X\nsoon start x a",
+                "line 3: unknown keyword 'soon'",
+            ),
+            ("lane a A\nfoo", "line 2: unknown keyword 'foo'"),
+            (
+                "lane a A\ntrack x X\n1990",
+                "line 3: missing action after the time",
+            ),
+            (
+                "lane a A\ntrack x X\n1990 start x",
+                "line 3: start needs a lane",
+            ),
+            ("direction sideways", "line 1: direction must be up or down"),
+            ("lane a A\nlane a B", "line 2: lane a is already declared"),
+            ("track a #zzz A", "line 1: colour must look like #rrggbb"),
+        ];
+        for (text, message) in cases {
+            assert_eq!(parse(text).expect_err(text), message, "{text}");
+        }
+    }
+
+    #[test]
+    fn limits_are_enforced_with_the_line_that_breaks_them() {
+        let mut lanes = String::new();
+        for i in 0..31 {
+            lanes.push_str(&format!("lane l{i} L{i}\n"));
+        }
+        assert_eq!(
+            parse(&lanes).expect_err("lanes"),
+            "line 31: more than 30 lanes"
+        );
+
+        let mut events = String::from("lane a A\ntrack x X\n1 start x a\n");
+        for i in 0..1000 {
+            events.push_str(&format!("{} event x\n", i + 2));
+        }
+        assert_eq!(
+            parse(&events).expect_err("events"),
+            "line 1003: more than 1000 events"
+        );
+    }
+
+    #[test]
+    fn comments_blank_lines_and_unsorted_events_are_read() {
+        let text = "// a note\n\ntimeline\nlane a A\n\ntrack x X\n2000 event x later\n// between\n1990 start x a first\n";
+        let tl = parse(text).expect("parses");
+        assert_eq!(tl.events[0].label, "first");
+        assert_eq!(tl.events[0].t, 1990.0);
+        assert_eq!(tl.events[1].label, "later");
+    }
+
+    #[test]
+    fn split_takes_a_lane_token_only_when_it_names_a_lane() {
+        let text = "lane a A\nlane b B\ntrack x X\ntrack y Y\ntrack z Z\n1990 start x a\n1995 split x y b Breaks off\n1996 split x z Ivo joins\n";
+        let tl = parse(text).expect("parses");
+        assert_eq!(
+            tl.events[1].action,
+            Action::Split {
+                track: 0,
+                new: 1,
+                lane: Some(1)
+            }
+        );
+        assert_eq!(tl.events[1].label, "Breaks off");
+        assert_eq!(
+            tl.events[2].action,
+            Action::Split {
+                track: 0,
+                new: 2,
+                lane: None
+            }
+        );
+        assert_eq!(tl.events[2].label, "Ivo joins");
+    }
+
+    #[test]
+    fn a_track_keeps_its_x_while_it_stays_in_one_lane() {
+        let tl =
+            parse("lane a A\ntrack x X\n1990 start x a\n2000 event x\n2010 event x\n2020 end x")
+                .expect("parses");
+        let lay = layout(&tl, 760.0, 520.0);
+        let x = lay.marks[0].at[0];
+        assert_eq!(lay.marks.len(), 4);
+        assert!(lay.marks.iter().all(|m| (m.at[0] - x).abs() < 1e-3));
+        assert!(lay.runs[0].points.iter().all(|p| (p[0] - x).abs() < 1e-3));
+    }
+
+    #[test]
+    fn up_puts_the_earliest_time_lowest_and_down_reverses_it() {
+        let text = "lane a A\ntrack x X\n1990 start x a\n2000 event x";
+        let up = layout(&parse(text).expect("parses"), 760.0, 520.0);
+        assert!(up.scale.y(1990.0) > up.scale.y(2000.0));
+        let down_text = format!("direction down\n{text}");
+        let down = layout(&parse(&down_text).expect("parses"), 760.0, 520.0);
+        assert!(down.scale.y(1990.0) < down.scale.y(2000.0));
+    }
+
+    #[test]
+    fn a_single_time_still_has_a_place_on_the_page() {
+        let tl = parse("lane a A\ntrack x X\n1990 start x a").expect("parses");
+        let lay = layout(&tl, 760.0, 520.0);
+        assert!(lay.scale.y(1990.0).is_finite());
+        assert!(lay.marks[0].at[1] >= 0.0 && lay.marks[0].at[1] <= 520.0);
+    }
+
+    #[test]
+    fn everything_drawn_lies_inside_the_box() {
+        let e = source(EXAMPLE);
+        for child in expand(&e, None) {
+            let (left, top) = (child.x - e.x, child.y - e.y);
+            assert!(
+                left >= -0.5
+                    && top >= -0.5
+                    && left + child.w <= e.w + 0.5
+                    && top + child.h <= e.h + 0.5,
+                "{} lies outside the box at {:?}",
+                child.id,
+                (left, top, child.w, child.h)
+            );
+        }
+    }
+
+    #[test]
+    fn the_example_expands_to_its_dots_bars_and_labels() {
+        let e = source(EXAMPLE);
+        let children = expand(&e, None);
+        let dots = children.iter().filter(|c| c.kind == "ellipse").count();
+        let bars = children
+            .iter()
+            .filter(|c| c.kind == "line" && (c.w - 14.0).abs() < 0.01)
+            .count();
+        assert_eq!(dots, 6);
+        assert_eq!(bars, 1);
+        let texts = labels(&children);
+        for word in [
+            "Home",
+            "School",
+            "Work",
+            "Born",
+            "School",
+            "First job",
+            "Ivo joins",
+            "Leaves",
+            "Retires",
+            "Promotion",
+        ] {
+            assert!(texts.contains(&word), "missing {word}");
+        }
+        let mut ids: Vec<&str> = children.iter().map(|c| c.id.as_str()).collect();
+        assert!(
+            ids.iter()
+                .all(|id| id.starts_with(&format!("{}::tl", e.id)))
+        );
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), children.len());
+    }
+
+    #[test]
+    fn a_replay_cut_hides_the_future_and_stops_the_lines_at_the_now_line() {
+        let e = source(EXAMPLE);
+        let cut = 2010.0;
+        let lay = layout(&parse(EXAMPLE).expect("parses"), e.w, e.h);
+        let now = e.y + lay.scale.y(cut);
+        let children = expand(&e, Some(cut));
+        let texts = labels(&children);
+        assert!(texts.contains(&"Born"));
+        assert!(!texts.contains(&"Leaves"));
+        assert!(!texts.contains(&"Retires"));
+        assert!(!texts.contains(&"Promotion"));
+        let lines: Vec<&Element> = children.iter().filter(|c| c.kind == "freehand").collect();
+        assert!(!lines.is_empty());
+        for line in lines {
+            for p in &line.points {
+                let y = line.y + p[1];
+                assert!(
+                    (y - now) * lay.scale.sign() <= 0.01,
+                    "{y} is beyond the now line {now}"
+                );
+            }
+        }
+        assert!(
+            children
+                .iter()
+                .any(|c| c.kind == "line" && c.style.dash == Dash::Dashed)
+        );
+    }
+
+    #[test]
+    fn a_bad_source_draws_its_error_inside_the_box() {
+        let children = expand(&source("lane a A\nfoo"), None);
+        assert!(
+            children.iter().any(
+                |c| c.label.as_deref() == Some("Timeline error: line 2: unknown keyword 'foo'")
+            )
+        );
+    }
+
+    #[test]
+    fn times_read_as_whole_numbers_or_two_places() {
+        assert_eq!(format_time(1990.0), "1990");
+        assert_eq!(format_time(2.25), "2.25");
+        assert_eq!(format_time(2.1), "2.1");
+        assert_eq!(format_time(0.0), "0");
+    }
+
+    #[test]
+    fn the_clock_runs_the_axis_from_the_earliest_to_the_latest_time() {
+        let e = source(EXAMPLE);
+        let clock = clock(&e).expect("the example has a clock");
+        assert_eq!((clock.t_min, clock.t_max, clock.times), (1990.0, 2025.0, 7));
+        assert!(clock.from[1] > clock.to[1]);
+        assert_eq!(clock.from[0], e.x + AXIS_X);
+    }
+}
