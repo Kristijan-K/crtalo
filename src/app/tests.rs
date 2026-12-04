@@ -3090,3 +3090,40 @@ fn a_video_segment_is_blank_before_its_first_frame_and_the_replay_from_it() {
         plan.moment(&document, 1.0 - 1e-5, false)
     );
 }
+
+#[test]
+fn a_timeline_opens_for_editing_and_keeps_its_editor_open_on_error() {
+    let mut s = state();
+    s.insert_timeline();
+    let id = s.selected[0].clone();
+    assert!(s.modal == Modal::Text);
+    assert_eq!(s.edit_id.as_deref(), Some(id.as_str()));
+    s.edit = TextEdit::new("lane a A\ntrack x X\n1990 start x zz");
+    s.finish_text(false);
+    assert!(s.modal == Modal::Text);
+    assert!(
+        s.error
+            .as_deref()
+            .unwrap_or("")
+            .contains("line 3: lane zz is not declared")
+    );
+    s.edit = TextEdit::new("lane a A\ntrack x X\n1990 start x a Born");
+    s.finish_text(false);
+    assert!(s.modal == Modal::None);
+    assert!(s.error.is_none());
+    let text = |s: &AppState| {
+        s.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .and_then(|e| e.timeline.as_ref())
+            .map(|t| t.text.clone())
+    };
+    assert_eq!(
+        text(&s).as_deref(),
+        Some("lane a A\ntrack x X\n1990 start x a Born")
+    );
+    assert!(s.store.undo());
+    assert_eq!(text(&s).as_deref(), Some(crate::timeline::EXAMPLE));
+}

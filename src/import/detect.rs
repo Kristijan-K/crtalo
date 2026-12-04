@@ -269,6 +269,13 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
     {
         add(Format::Table, "HTML table", 0.99);
     }
+    // A timeline's source opens with its own word on the first line.
+    if s.lines()
+        .find(|l| !l.trim().is_empty())
+        .is_some_and(|l| l.trim().eq_ignore_ascii_case("timeline"))
+    {
+        add(Format::Timeline, "Timeline", 0.99);
+    }
     if lower.starts_with("<svg") || lower.starts_with("<?xml") && lower.contains("<svg") {
         add(Format::Svg, "SVG", 0.99);
     }

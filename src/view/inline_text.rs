@@ -28,12 +28,15 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
     let width = (target.w.max(120.0) * zoom).max(60.0);
     let font = target.style.font.unwrap_or(Font::Sans);
     let erd = crate::architecture::editor_text(target).is_some();
+    let timeline = target.kind == "timeline";
+    // Source text is set like an ERD table's: small, left aligned, one line per statement.
+    let source = erd || timeline;
     let size = target
         .style
         .font_size
-        .unwrap_or(if erd { 14.0 } else { 20.0 })
+        .unwrap_or(if source { 14.0 } else { 20.0 })
         * zoom;
-    let align = if erd {
+    let align = if source {
         Align::Left
     } else {
         target.style.align.unwrap_or_default()
@@ -56,7 +59,9 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
         rune::tok::TextStyle::new(size, 500.0).family(font_family(font)),
     )
     .key("inline-text-input")
-    .label(if erd {
+    .label(if timeline {
+        "Timeline: lanes, then tracks, then events"
+    } else if erd {
         "ERD: keep #number on existing rows; + starts a new row"
     } else {
         "Text"
@@ -84,7 +89,12 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
         }
     });
 
-    if erd {
+    if source {
+        let hint = if timeline {
+            "One statement per line: start, move, split, merge, end or event. Ctrl+Enter saves."
+        } else {
+            "Keep #number to rename or reorder. New row: + name | type | PK/FK. Ctrl+Enter saves."
+        };
         root.child(scrim).child(
             col()
                 .key("inline-text")
@@ -93,9 +103,11 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
                 .padding(8.0)
                 .gap(6.0)
                 .child(
-                    text("Keep #number to rename or reorder. New row: + name | type | PK/FK. Ctrl+Enter saves.")
+                    text(hint)
                         .font(rune::tok::type_::LABEL)
-                        .color(p.muted).w(width).wrap(),
+                        .color(p.muted)
+                        .w(width)
+                        .wrap(),
                 )
                 .child(field),
         )

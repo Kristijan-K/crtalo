@@ -817,6 +817,12 @@ pub(super) fn diagram_menu(p: &Palette) -> El {
                 s.popover = None;
                 s.insert_erd();
             }),
+        )
+        .child(
+            item("insert-timeline", "Timeline").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.insert_timeline();
+            }),
         );
     panel(p)
         .key("diagram-menu")
