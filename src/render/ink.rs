@@ -273,3 +273,22 @@ pub(super) fn hand_shape(
     }));
     out
 }
+
+#[cfg(test)]
+mod hand_tests {
+    use super::*;
+
+    #[test]
+    fn mine_is_the_taught_hand_and_the_others_are_not_changed() {
+        let taught = HandProfile {
+            wobble: 4.0,
+            ..ink::profile(Hand::Loose)
+        };
+        assert_eq!(hand_profile(Hand::Mine, Some(&taught)), taught);
+        assert_eq!(hand_profile(Hand::Mine, None), ink::profile(Hand::Mine));
+        assert_eq!(
+            hand_profile(Hand::Loose, Some(&taught)),
+            ink::profile(Hand::Loose)
+        );
+    }
+}

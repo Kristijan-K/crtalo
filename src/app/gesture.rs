@@ -300,6 +300,10 @@ impl AppState {
     }
 
     pub fn drag(&mut self, drag: &mut Drag, mods: rune::Mods) {
+        if self.modal == Modal::Calibrate {
+            self.calibrate_drag(drag);
+            return;
+        }
         if self.modal != Modal::None {
             return;
         }

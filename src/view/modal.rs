@@ -14,7 +14,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let width = 560.0_f32.min(w - 32.0);
     let left = (w - width) / 2.0;
     let height = if s.modal == Modal::Settings {
-        480.0
+        530.0
     } else {
         300.0
     };
@@ -27,7 +27,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     body =
         match s.modal {
             // Modal::Text is drawn inline over the canvas (view::inline_text), not as a dialog.
-            Modal::Text | Modal::Replay => body,
+            Modal::Text | Modal::Replay | Modal::Calibrate => body,
             Modal::Picker => {
                 body.child(small(p, "UI PRIMITIVES"))
                     .child(title(p, "Add a component"))
@@ -121,6 +121,11 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         .fill(p.wash),
                 )
                 .child(small(p, &s.model_message))
+                .child(
+                    button(p, "Teach OpenDraw your hand…", false)
+                        .key("settings-calibrate")
+                        .on_press(|s: &mut AppState| s.start_calibration()),
+                )
                 .child(
                     row()
                         .gap(4.0)

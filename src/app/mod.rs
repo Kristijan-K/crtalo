@@ -5,6 +5,7 @@ mod command;
 mod document;
 mod edit;
 mod gesture;
+pub mod hand;
 pub mod headless;
 mod keys;
 pub mod palette;
@@ -61,6 +62,8 @@ pub enum Modal {
     Text,
     Picker,
     Settings,
+    /// The "My hand" calibration view: the canvas is replaced by six prompts.
+    Calibrate,
     Help,
     ConfirmDiscard,
     /// The replay bar is open; the canvas shows the replay and editing is off.
@@ -121,6 +124,12 @@ pub struct AppState {
     pub model_index: usize,
     pub model_message: String,
     pub settings: Settings,
+    /// The person's own hand, taught in Settings; drawn for `Hand::Mine`.
+    pub mine_hand: Option<crate::ink::HandProfile>,
+    /// Where the taught hand is saved; `None` uses `hand::default_path`.
+    pub hand_path: Option<PathBuf>,
+    /// The calibration view's strokes, while Modal::Calibrate is open.
+    pub calibration: hand::Calibration,
     pub ai_panel: AiPanel,
     /// The window's switch for chats drawing here, when on.
     pub live: Option<crate::canvas_api::live::LiveBridge>,
@@ -249,6 +258,9 @@ impl AppState {
             paste_intent: PasteIntent::default(),
             copied: Vec::new(),
             paste_choice: None,
+            mine_hand: hand::default_path().as_deref().and_then(hand::load),
+            hand_path: None,
+            calibration: hand::Calibration::default(),
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
             models: Vec::new(),
@@ -333,6 +345,7 @@ impl AppState {
         dark: bool,
     ) -> RenderContext<'a> {
         let mut context = RenderContext::new(viewport, size, dark, &self.assets);
+        context.mine = self.mine_hand.as_ref();
         if self.canvas_only {
             context.paper = self.headless.paper.as_deref();
             context.only = self.headless.only.as_ref();
