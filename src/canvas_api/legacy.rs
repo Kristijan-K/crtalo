@@ -27,6 +27,7 @@ const ELEMENT: &[Field] = &[
     ("closed", &[]),
     ("d", &[]),
     ("pressure", &[]),
+    ("tilt", &[]),
     ("time_ms", &[]),
     ("image", &[]),
     ("code", &[]),

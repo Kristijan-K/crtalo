@@ -70,9 +70,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     linux_backend::prefer_tablet_backend();
     if tablet::enabled() && !tablet::start() {
-        eprintln!(
-            "OpenDraw: no pen pressure (it needs an X server and a tablet with a pressure axis)"
-        );
+        eprintln!("OpenDraw: no pen pressure, tilt or eraser (it needs an X server and a tablet)");
     }
     rune::set_app_id("opendraw");
     // A transparent picture needs a transparent surface. Bad flags are reported by the app state.

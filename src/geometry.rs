@@ -1223,6 +1223,7 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
             hand: &hand,
             size: e.style.stroke_width,
             pressure: &e.pressure,
+            tilt: &e.tilt,
             time_ms: &e.time_ms,
             seed: &e.id,
             natural: !e.time_ms.is_empty(),

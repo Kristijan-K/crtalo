@@ -56,6 +56,8 @@ pub struct StrokeInput<'a> {
     pub size: f32,
     /// Recorded pressure per point, or empty.
     pub pressure: &'a [f32],
+    /// Recorded pen tilt per point, each axis from -1 to 1, or empty.
+    pub tilt: &'a [[f32; 2]],
     /// Recorded milliseconds per point, or empty.
     pub time_ms: &'a [u32],
     pub seed: &'a str,
@@ -192,10 +194,16 @@ fn trace(input: &StrokeInput, fitted: &Fitted, rng: &mut Rng, allowance: usize) 
     } else {
         None
     };
+    let tilt = if input.d.is_none() {
+        motion::recorded_tilt(&line, input.points.len(), input.tilt)
+    } else {
+        None
+    };
     let widths = brush::widths(
         &line,
         &moves,
         pressure.as_deref(),
+        tilt.as_deref(),
         &hand,
         input.brush,
         size,

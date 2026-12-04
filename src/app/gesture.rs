@@ -165,6 +165,11 @@ impl Pen {
         if pressure.len() == e.points.len() {
             e.pressure = pressure;
         }
+        // Tilt the device reported for these points, when it did; otherwise none.
+        let tilt = crate::tablet::tilt_for(&times);
+        if tilt.len() == e.points.len() {
+            e.tilt = tilt;
+        }
         e.time_ms = self.time_ms;
         e.author = Some(Author::User);
         e.style.stroke_width = defaults.width;
@@ -348,6 +353,16 @@ impl AppState {
         }
     }
 
+    /// Starts an erase at a point. Shift keeps the erase partial, splitting strokes, not removing them.
+    fn begin_erase(&mut self, mods: rune::Mods, point: Point) {
+        self.gesture = Some(Gesture::Erase {
+            before: self.store.document.clone(),
+            partial: mods.shift,
+            path: vec![point],
+            removed: std::collections::HashSet::new(),
+        });
+    }
+
     fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point) {
         if self.image_tool_down(point) {
             return;
@@ -357,6 +372,12 @@ impl AppState {
         // does not touch the AI's own work merely pause it (see pause_or_cancel_ai).
         if self.active_session.is_some() {
             self.pause_or_cancel_ai(point);
+        }
+        // The eraser end of a pen erases whatever tool is selected. The tool is not changed, so it is
+        // the selected tool again once the eraser end lifts. Without a pen's eraser this is never true.
+        if crate::tablet::eraser_down() {
+            self.begin_erase(mods, point);
+            return;
         }
         if self.tool == Tool::Laser {
             self.laser_trail.push((point, Instant::now()));
@@ -388,12 +409,7 @@ impl AppState {
             return;
         }
         if self.tool == Tool::Eraser {
-            self.gesture = Some(Gesture::Erase {
-                before: self.store.document.clone(),
-                partial: mods.shift,
-                path: vec![point],
-                removed: std::collections::HashSet::new(),
-            });
+            self.begin_erase(mods, point);
             return;
         }
         if self.tool.is_pen() {
@@ -1270,6 +1286,7 @@ fn run_to_element(original: &Element, world: &[Point]) -> Element {
     e.points = world.iter().map(|p| [p[0] - x0, p[1] - y0]).collect();
     e.pressure = Vec::new();
     e.time_ms = Vec::new();
+    e.tilt = Vec::new();
     e.d = None;
     e
 }

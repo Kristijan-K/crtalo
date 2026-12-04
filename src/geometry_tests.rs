@@ -676,6 +676,7 @@ fn painted_bounds_hold_the_actual_brush_and_hand_ink() {
                 hand: &profile,
                 size: e.style.stroke_width,
                 pressure: &[],
+                tilt: &[],
                 time_ms: &[],
                 seed: &e.id,
                 natural: false,

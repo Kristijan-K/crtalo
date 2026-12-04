@@ -2603,6 +2603,37 @@ fn the_eraser_removes_a_whole_stroke_it_touches_in_one_step() {
 }
 
 #[test]
+fn the_eraser_end_of_a_pen_erases_whatever_tool_is_selected_and_the_tool_stays() {
+    let mut s = state();
+    s.store
+        .document
+        .elements
+        .push(diagonal_freehand("a", 300.0, 400.0));
+    s.tool = Tool::Pen;
+    let mut rt = rt_for(s);
+    crate::tablet::set_eraser_for_test(Some(true));
+    rt.pointer_down(360.0, 400.0);
+    rt.pointer_move(380.0, 400.0);
+    rt.pointer_up(380.0, 400.0);
+    rt.frame(0.02);
+    assert!(
+        ids(&rt.state).is_empty(),
+        "the eraser end removed the stroke"
+    );
+    assert_eq!(rt.state.tool, Tool::Pen, "the selected tool is unchanged");
+    crate::tablet::set_eraser_for_test(None);
+    rt.pointer_down(360.0, 600.0);
+    rt.pointer_move(380.0, 600.0);
+    rt.pointer_up(380.0, 600.0);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.store.document.elements.len(),
+        1,
+        "with the eraser end up, the pen draws again"
+    );
+}
+
+#[test]
 fn shift_held_the_eraser_splits_a_stroke_instead_of_removing_it() {
     let mut s = state();
     s.store

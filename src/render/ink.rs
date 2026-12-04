@@ -91,6 +91,7 @@ fn ink_stroke(
             1.0
         },
         pressure: &e.pressure,
+        tilt: &e.tilt,
         time_ms: &e.time_ms,
         seed,
         natural,
@@ -154,6 +155,7 @@ fn marker_passes(
                 hand: &fill_hand,
                 size,
                 pressure: &[],
+                tilt: &[],
                 time_ms: &[],
                 seed: &format!("{}-fill-{i}", e.id),
                 natural: false,
@@ -253,6 +255,7 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El
                 hand,
                 size,
                 pressure: &[],
+                tilt: &[],
                 time_ms: &[],
                 seed: &format!("{}-fill-{i}", e.id),
                 natural: false,
@@ -376,6 +379,7 @@ pub(super) fn hand_shape(
                         hand: &hand,
                         size: lw, // StrokeInput is in world units; `placed` applies zoom afterwards.
                         pressure: &[],
+                        tilt: &[],
                         time_ms: &[],
                         seed: &format!("{}-side-{i}", e.id),
                         natural: false,

@@ -166,12 +166,23 @@ pub(super) fn recorded_dot_width(brush: Brush, size: f64, pressure: f32) -> f64 
         .clamp(least, most)
 }
 
+/// How much a leaning pen widens a stroke, at a lean from 0 to 1. Only the round nibs of the pencil and
+/// the brush spread as they tilt; every other nib keeps its width.
+fn lean_widen(brush: Brush, lean: f64) -> f64 {
+    match brush {
+        Brush::Pencil => 1.0 + 0.35 * lean,
+        Brush::Brush => 1.0 + 0.25 * lean,
+        _ => 1.0,
+    }
+}
+
 /// Line width at each sample.
 #[allow(clippy::too_many_arguments)] // One call site; a struct would only rename these.
 pub fn widths(
     line: &Fitted,
     moves: &Moves,
     pressure: Option<&[f64]>,
+    tilt: Option<&[f64]>,
     hand: &Sane,
     brush: Brush,
     size: f64,
@@ -216,8 +227,10 @@ pub fn widths(
     }
     (0..n)
         .map(|i| {
+            // Without a recorded tilt the nib keeps its width exactly.
+            let widen = tilt.map_or(1.0, |t| lean_widen(brush, t[i]));
             if clean {
-                return size;
+                return size * widen;
             }
             let ramp = |d: f64, reach: f64| {
                 let x = (d / reach).clamp(0.0, 1.0);
@@ -259,7 +272,7 @@ pub fn widths(
                 force
             };
             let full = (force * uneven * ends).max(0.0).powf(answer.gamma);
-            size * full.clamp(least, most)
+            size * full.clamp(least, most) * widen
         })
         .collect()
 }

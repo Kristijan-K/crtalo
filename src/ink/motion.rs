@@ -172,6 +172,33 @@ pub fn recorded_time(line: &Fitted, points: usize, time_ms: &[u32]) -> Option<Mo
     Some(Moves { t, v })
 }
 
+/// How far the pen leans at each sample of the line, from 0 (upright or no tilt) to 1 (flat), from the
+/// recorded tilt. `None` if no valid tilt was recorded, so an absent tilt never widens a stroke.
+pub fn recorded_tilt(line: &Fitted, points: usize, tilt: &[[f32; 2]]) -> Option<Vec<f64>> {
+    if tilt.len() != points || points < 2 {
+        return None;
+    }
+    let lean = |i: usize| {
+        let [x, y] = tilt[i.min(points - 1)].map(f64::from);
+        let lean = x.hypot(y);
+        if lean.is_finite() {
+            lean.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    Some(
+        line.u
+            .iter()
+            .map(|&u| {
+                let i = (u.max(0.0) as usize).min(points - 2);
+                let f = (u - i as f64).clamp(0.0, 1.0);
+                lean(i) + (lean(i + 1) - lean(i)) * f
+            })
+            .collect(),
+    )
+}
+
 /// Pressure as recorded and lightly smoothed, or `None` if no valid pressure was recorded.
 pub fn recorded_pressure(line: &Fitted, points: usize, pressure: &[f32]) -> Option<Vec<f64>> {
     if pressure.len() != points || points < 2 {

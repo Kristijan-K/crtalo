@@ -175,7 +175,7 @@ pub fn resize_element(e: &mut Element, new_w: f32, new_h: f32) {
         {
             e.d = None;
             e.points = stroke.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
-            (e.pressure, e.time_ms) = (Vec::new(), Vec::new());
+            (e.pressure, e.time_ms, e.tilt) = (Vec::new(), Vec::new(), Vec::new());
         } else {
             e.points = e.points.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
         }
@@ -210,7 +210,7 @@ pub fn place_scaled(e: &mut Element, original: &Element, x: f32, y: f32, w: f32,
         {
             e.d = None;
             e.points = stroke.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
-            (e.pressure, e.time_ms) = (Vec::new(), Vec::new());
+            (e.pressure, e.time_ms, e.tilt) = (Vec::new(), Vec::new(), Vec::new());
         } else {
             e.points = original
                 .points

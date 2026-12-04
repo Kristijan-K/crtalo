@@ -307,6 +307,7 @@ pub(super) fn set_line(e: &mut Element, line: &Line) {
         }
     }
     e.time_ms.clear();
+    e.tilt.clear();
 }
 
 fn is_closed_path(line: &Line) -> bool {

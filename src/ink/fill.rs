@@ -1282,6 +1282,7 @@ mod tests {
                             hand: &hand,
                             size,
                             pressure: &[],
+                            tilt: &[],
                             time_ms: &[],
                             seed: &seed,
                             natural: false,

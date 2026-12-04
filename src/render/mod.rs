@@ -552,6 +552,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         d,
         pressure,
         time_ms,
+        tilt,
         image,
         code,
         table,
@@ -606,6 +607,9 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     points(std::slice::from_ref(own), state);
     for p in pressure {
         p.to_bits().hash(state);
+    }
+    for lean in tilt.iter().flatten() {
+        lean.to_bits().hash(state);
     }
     if let Some(image) = image {
         (&image.asset, &image.alt).hash(state);
