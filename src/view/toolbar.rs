@@ -1,7 +1,7 @@
 //! The icon toolbar, the file menu beneath the title, and the brush flyout.
 use super::{Palette, panel, small};
 use crate::app::style::Mixed;
-use crate::app::{AppState, Command, Modal, Popover, Tool};
+use crate::app::{AppState, Command, ExportFormat, Modal, Popover, Tool};
 use rune::tok::type_;
 use rune::{Color, El, LineCap, Path, Shape, canvas, col, el, row, text};
 
@@ -811,7 +811,19 @@ pub(super) fn file_menu(p: &Palette) -> El {
         .child(
             item("menu-export-png", "Export PNG…").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
-                s.export_png(tx);
+                s.export_as(tx, ExportFormat::Png);
+            }),
+        )
+        .child(
+            item("menu-export-svg", "Export SVG…").on_press_tx(|s: &mut AppState, tx| {
+                s.popover = None;
+                s.export_as(tx, ExportFormat::Svg);
+            }),
+        )
+        .child(
+            item("menu-export-pdf", "Export PDF…").on_press_tx(|s: &mut AppState, tx| {
+                s.popover = None;
+                s.export_as(tx, ExportFormat::Pdf);
             }),
         );
     panel(p)

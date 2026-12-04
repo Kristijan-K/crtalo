@@ -78,6 +78,8 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        // The chooser refers to the paste's state; moving through history ends it.
+        self.paste_choice = None;
         let changed = if redo {
             self.store.redo()
         } else {

@@ -17,18 +17,27 @@ const TEXT_FORMATS: &[&str] = &[
     "table",
 ];
 
-/// The one place that calls crate::import. It answers with an error until that module has its API;
-/// connect it as import::import(format, text, &Options { at, hand, dark }).
+/// The one place that calls crate::import: the format names models use, mapped to the importer's.
 fn import_text(
     format: &str,
-    _text: &str,
-    _at: [f32; 2],
-    _hand: Hand,
-    _dark: bool,
+    text: &str,
+    at: [f32; 2],
+    hand: Hand,
+    dark: bool,
 ) -> Result<(Vec<Element>, Vec<String>), String> {
-    Err(format!(
-        "Placing {format} is not available in this build yet. Draw it with shapes or strokes instead."
-    ))
+    use crate::import::{Format, Options};
+    let kind = match format {
+        "mermaid" => Format::Mermaid,
+        "svg" => Format::Svg,
+        "sql" => Format::Sql,
+        "compose" => Format::Compose,
+        "openapi" => Format::OpenApi,
+        "excalidraw" => Format::Excalidraw,
+        "table" => Format::Table,
+        other => return Err(format!("Placing {other} is not supported.")),
+    };
+    let imported = crate::import::import(kind, text, &Options { at, hand, dark })?;
+    Ok((imported.elements, imported.warnings))
 }
 
 const FIELDS: &[Field] = &[
@@ -250,6 +259,37 @@ mod tests {
     }
 
     #[test]
+    fn a_mermaid_flowchart_places_labelled_nodes_and_bound_arrows() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "place",
+            json!({"mermaid":"flowchart LR\n  A[Start] --> B{Ready?}\n  B -->|yes| C[Go]","at":[100,100]}),
+        );
+        let labels: Vec<&str> = d
+            .document
+            .elements
+            .iter()
+            .filter_map(|e| e.label.as_deref())
+            .collect();
+        for word in ["Start", "Ready?", "Go"] {
+            assert!(labels.contains(&word), "{labels:?}");
+        }
+        let arrows: Vec<_> = d
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "arrow")
+            .collect();
+        assert!(arrows.len() >= 2, "{} arrows", arrows.len());
+        for arrow in arrows {
+            let b = arrow.bindings.as_ref().expect("bound arrow");
+            assert!(b.start_id.is_some() && b.end_id.is_some());
+            assert!(d.element(b.start_id.as_deref().unwrap()).is_some());
+        }
+    }
+
+    #[test]
     fn bad_content_is_explained() {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
         assert!(fails(&mut d, "place", json!({})).contains("give one of"));
@@ -264,7 +304,7 @@ mod tests {
             )
             .contains("Not a PNG")
         );
-        assert!(fails(&mut d, "place", json!({"mermaid":"graph TD; a-->b"})).contains("mermaid"));
+        assert!(fails(&mut d, "place", json!({"excalidraw":"{not json"})).contains("excalidraw"));
         assert!(
             fails(&mut d, "place", json!({"code":"x","highlight":[0]})).contains("line number")
         );

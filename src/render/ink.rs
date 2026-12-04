@@ -161,7 +161,8 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Option
     options.holes = loops[1..].to_vec();
     let strokes = ink::hatch(&loops[0], &options, &e.id);
     let brush = if marker { Brush::Marker } else { Brush::Ink };
-    let alpha = color.a * if marker { 0.75 } else { 0.9 };
+    // A marker lays down about half its colour; passes share one layer so they do not double up.
+    let alpha = color.a * if marker { 0.55 } else { 0.9 };
     layer(local, color.alpha(alpha), |color| {
         strokes
             .iter()
