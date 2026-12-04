@@ -3,8 +3,10 @@
 mod cards;
 pub mod excalidraw;
 pub mod files;
+mod font_metrics;
 pub mod mermaid;
 pub mod pdf;
+mod shadow;
 
 use crate::geometry::{self, Index, Point};
 use crate::ink::{self, StrokeInput};
@@ -100,6 +102,24 @@ fn polygon_layer(out: &mut String, pieces: &[Vec<Point>], fill: rune::Color) {
             fill.a
         );
     }
+}
+
+/// A marker fill on a box or outline, drawn as the renderer lays it down: a light wash over the
+/// whole area, then round-capped marks clipped to the exact boundary. `outline` is in world units.
+fn marker_area(out: &mut String, outline: &[Point], fill: rune::Color, angle: f32) {
+    let region = vec![outline.to_vec()];
+    let (wash, marker_alpha) = ink::fill::marker_opacities(fill.a);
+    polygon_layer(
+        out,
+        &crate::render::fill::area_polygons(&region, 0.8),
+        fill.alpha(wash),
+    );
+    let mut marks = Vec::new();
+    for [a, b] in crate::render::fill::hatch(&region, 9.0, angle) {
+        let mark = crate::render::fill::capsule(a, b, 5.0);
+        marks.extend(crate::render::fill::clipped_polygons(&region, &mark, 0.8));
+    }
+    polygon_layer(out, &marks, fill.alpha(marker_alpha));
 }
 
 fn stroke_path(out: &mut String, points: &[Point], closed: bool, color: rune::Color, width: f32) {
@@ -295,8 +315,51 @@ fn outline_element(out: &mut String, e: &Element, theme: &Theme, mine: Option<&i
     };
     let Some(kind) = kind else { return };
     let fill = theme.fill(e);
+    if kind == ink::outline::Shape::Rect && e.hand.is_none_or(|h| h == Hand::Clean) {
+        // Keep true rounded rectangles in the vector formats instead of flattening the corners
+        // into line segments. Rotation is applied to the complete box, including its stroke.
+        let radius = e.style.corner_radius.min(e.w / 2.0).min(e.h / 2.0).max(0.0);
+        let stroke = theme.color(&e.style.stroke);
+        let marker = e.style.fill_style == FillStyle::Marker;
+        if marker {
+            // The marks go under the native border, which keeps the box's own rounded corners.
+            let angle = e.style.fill_angle.unwrap_or(-45.0);
+            marker_area(out, &geometry::outline(e, 0.1), fill, angle);
+        }
+        let fill_text = if fill.a > 0.0 && !marker {
+            css(fill)
+        } else {
+            "none".into()
+        };
+        let stroke_text = if stroke.a > 0.0 && e.style.stroke_width > 0.0 {
+            css(stroke)
+        } else {
+            "none".into()
+        };
+        let dashes = dash_array(e.style.dash, e.style.stroke_width)
+            .map_or(String::new(), |d| format!(" stroke-dasharray='{d}'"));
+        let transform = if e.rotation != 0.0 {
+            let c = geometry::centre(e);
+            format!(
+                " transform='rotate({:.2} {:.2} {:.2})'",
+                e.rotation, c[0], c[1]
+            )
+        } else {
+            String::new()
+        };
+        let _ = writeln!(
+            out,
+            "<rect x='{:.2}' y='{:.2}' width='{:.2}' height='{:.2}' rx='{radius:.2}' fill='{fill_text}' fill-opacity='{:.3}' stroke='{stroke_text}' stroke-opacity='{:.3}' stroke-width='{:.2}' stroke-linecap='round' stroke-linejoin='round'{dashes}{transform}/>",
+            e.x, e.y, e.w, e.h, fill.a, stroke.a, e.style.stroke_width
+        );
+        return;
+    }
     let outline: Vec<Point> = geometry::outline(e, 0.1);
-    polygon(out, &outline, fill);
+    if e.style.fill_style == FillStyle::Marker {
+        marker_area(out, &outline, fill, e.style.fill_angle.unwrap_or(-45.0));
+    } else {
+        polygon(out, &outline, fill);
+    }
     if e.hand.is_some_and(|h| h != Hand::Clean) {
         let Some(width) = (e.style.stroke_width > 0.0).then_some(e.style.stroke_width) else {
             return;
@@ -368,8 +431,8 @@ fn connector(out: &mut String, index: &Index, e: &Element, theme: &Theme) {
     back.reverse();
     let heads = geometry::heads(e);
     let ends = [
-        geometry::head(heads[0], &back, width),
-        geometry::head(heads[1], path, width),
+        geometry::element_head(e, heads[0], &back),
+        geometry::element_head(e, heads[1], path),
     ];
     // Leave room for the head rather than painting over it.
     let (start, end) = (
@@ -569,7 +632,8 @@ fn label_text(out: &mut String, e: &Element, theme: &Theme) {
         let y = e.y + placed.at[1] + (i as f32 + 0.5) * line;
         let _ = writeln!(
             out,
-            "<text x='{x:.2}' y='{y:.2}' font-family='{family}' font-size='{size:.2}' fill='{}' text-anchor='{anchor}' dominant-baseline='middle'>{}</text>",
+            "<text x='{x:.2}' y='{y:.2}' font-family='{family}' font-size='{size:.2}' font-weight='{:.0}' fill='{}' text-anchor='{anchor}' dominant-baseline='middle' xml:space='preserve'>{}</text>",
+            placed.look.weight,
             css(color),
             esc(text)
         );
@@ -595,7 +659,15 @@ fn element_svg(
         "line" | "arrow" => connector(out, index, e, theme),
         "ellipse" | "diamond" | "rect" | "ui_button" | "ui_input" | "ui_card" | "ui_modal"
         | "ui_navbar" => {
+            shadow::element(out, e);
             outline_element(out, e, theme, mine);
+            label_text(out, e, theme);
+        }
+        "sticky" => {
+            shadow::element(out, e);
+            let mut r = e.clone();
+            r.kind = "rect".into();
+            outline_element(out, &r, theme, mine);
             label_text(out, e, theme);
         }
         "text" => label_text(out, e, theme),
@@ -661,6 +733,93 @@ pub fn svg(document: &Document, options: &Options) -> String {
 mod tests {
     use super::*;
     use crate::scene::{Dash, Element};
+
+    #[test]
+    fn marker_shapes_keep_clipped_texture_with_rounded_borders_and_shadows() {
+        for (kind, hand, rotation) in [
+            ("rect", None, 0.0),
+            ("ui_card", Some(Hand::Clean), 17.0),
+            ("ellipse", None, 0.0),
+            ("diamond", Some(Hand::Sketch), 22.0),
+        ] {
+            let mut e = Element::new(kind, 0.0, 0.0);
+            (e.x, e.y, e.w, e.h) = (100.0, 100.0, 180.0, 120.0);
+            e.id = format!("marker-{kind}");
+            e.label = None;
+            e.hand = hand;
+            e.rotation = rotation;
+            e.style.stroke = "#241812".into();
+            e.style.stroke_width = 3.0;
+            e.style.fill = "#ef7f27".into();
+            e.style.fill_style = FillStyle::Marker;
+            e.style.corner_radius = 24.0;
+            let outline = geometry::outline(&e, 0.1);
+            let mut doc = Document::default();
+            doc.elements.push(e);
+            let viewport = Viewport::default();
+            let output = svg(
+                &doc,
+                &Options {
+                    viewport: &viewport,
+                    size: [400.0, 400.0],
+                    dark: false,
+                    paper: Some("#ffffff"),
+                    only: None,
+                    assets: &[],
+                    mine: None,
+                },
+            );
+            let xml = roxmltree::Document::parse(&output).unwrap();
+            let paths: Vec<_> = xml
+                .descendants()
+                .filter(|n| n.has_tag_name("path") && n.attribute("fill") == Some("#ef7f27"))
+                .collect();
+            assert_eq!(
+                paths.len(),
+                2,
+                "{kind} should have a wash and a marker layer"
+            );
+            for path in paths {
+                let mut words = path.attribute("d").unwrap().split_whitespace();
+                while let Some(word) = words.next() {
+                    if word == "Z" {
+                        continue;
+                    }
+                    let p = [
+                        word[1..].parse::<f32>().unwrap(),
+                        words.next().unwrap().parse().unwrap(),
+                    ];
+                    let distance = (0..outline.len())
+                        .map(|i| {
+                            let a = outline[i];
+                            let b = outline[(i + 1) % outline.len()];
+                            crate::ink::profile::segment_distance(
+                                [f64::from(p[0]), f64::from(p[1])],
+                                [f64::from(a[0]), f64::from(a[1])],
+                                [f64::from(b[0]), f64::from(b[1])],
+                            )
+                        })
+                        .fold(f64::INFINITY, f64::min);
+                    assert!(
+                        geometry::inside(p, &outline) || distance < 0.04,
+                        "{kind} marker escaped at {p:?}, distance {distance}"
+                    );
+                }
+            }
+            if matches!(kind, "rect" | "ui_card") {
+                assert!(
+                    output.contains("rx='24.00' fill='none'"),
+                    "rounded native border missing: {output}"
+                );
+            }
+            if kind == "ui_card" {
+                assert!(output.contains("data-shadow='ui_card'"));
+                assert!(output.contains("transform='rotate(17.00"));
+            }
+            let pdf = pdf::from_svg(&output).unwrap();
+            assert!(pdf.starts_with(b"%PDF-1.4"));
+        }
+    }
 
     #[test]
     fn marker_svg_polygons_stay_in_the_region_and_out_of_holes() {
@@ -735,6 +894,39 @@ mod tests {
     }
 
     #[test]
+    fn connector_export_keeps_a_scaled_arrowhead() {
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (10.0, 10.0, 100.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        arrow.style.arrow_size = Some(20.0);
+        let head = geometry::element_head(
+            &arrow,
+            crate::scene::Arrowhead::Arrow,
+            &[[10.0, 10.0], [110.0, 10.0]],
+        );
+        let expected = path_d(&head.strokes[0]);
+        let mut doc = Document::default();
+        doc.elements.push(arrow);
+        let viewport = Viewport::default();
+        let result = svg(
+            &doc,
+            &Options {
+                viewport: &viewport,
+                size: [200.0, 100.0],
+                dark: false,
+                paper: None,
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        assert!(
+            result.contains(&format!("d='{expected}'")),
+            "export lost the scaled arrowhead: {result}"
+        );
+    }
+
+    #[test]
     fn a_taught_hand_is_exported_for_mine_and_sketch_is_the_fallback() {
         let mut stroke = Element::new("freehand", 0.0, 0.0);
         stroke.points = (0..40)
@@ -793,6 +985,142 @@ mod tests {
         assert_eq!(dash_array(Dash::Solid, 2.0), None);
         assert!(dash_array(Dash::Dashed, 2.0).is_some_and(|d| d.contains(' ')));
         assert!(dash_array(Dash::Dotted, 2.0).is_some_and(|d| d.starts_with("0.01 ")));
+    }
+
+    #[test]
+    fn cards_modals_stickies_and_code_export_soft_shadows_in_both_formats() {
+        let mut d = Document::default();
+        for (i, kind) in ["ui_card", "ui_modal", "sticky", "code", "rect"]
+            .into_iter()
+            .enumerate()
+        {
+            let mut e = Element::new(kind, 10.0 + i as f32 * 80.0, 40.0);
+            e.w = 60.0;
+            e.h = 50.0;
+            if kind == "code" {
+                e.code = Some(crate::scene::CodeData {
+                    text: "let x = 1;".into(),
+                    ..Default::default()
+                });
+            }
+            d.elements.push(e);
+        }
+        let viewport = Viewport::default();
+        let svg = svg(
+            &d,
+            &Options {
+                viewport: &viewport,
+                size: [450.0, 150.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        for kind in ["ui_card", "ui_modal", "sticky", "code"] {
+            assert!(
+                svg.contains(&format!("data-shadow='{kind}'")),
+                "missing {kind} shadow: {svg}"
+            );
+        }
+        assert!(!svg.contains("data-shadow='rect'"));
+        let pdf = pdf::from_svg(&svg).unwrap();
+        let pdf = String::from_utf8_lossy(&pdf);
+        assert!(
+            pdf.matches(" c\n").count() >= 300,
+            "soft rounded layers are absent: {pdf}"
+        );
+        assert!(
+            pdf.contains("/ca 0.0"),
+            "shadow transparency is absent: {pdf}"
+        );
+    }
+
+    #[test]
+    fn shadow_rotation_opacity_and_visibility_follow_the_element() {
+        let mut d = Document::default();
+        let mut card = Element::new("ui_modal", 150.0, 100.0);
+        card.rotation = 30.0;
+        card.style.opacity = 0.4;
+        d.elements.push(card.clone());
+        let viewport = Viewport::default();
+        let options = Options {
+            viewport: &viewport,
+            size: [400.0, 300.0],
+            dark: false,
+            paper: Some("#ffffff"),
+            only: None,
+            assets: &[],
+            mine: None,
+        };
+        let output = svg(&d, &options);
+        assert!(output.contains("<g opacity='0.400'>"));
+        assert!(output.contains("<g data-shadow='ui_modal' transform='rotate(30.00"));
+        let pdf = String::from_utf8_lossy(&pdf::from_svg(&output).unwrap()).into_owned();
+        assert!(pdf.contains("0.8660254 0.5 -0.5 0.8660254"), "{pdf}");
+        d.elements[0].hidden = true;
+        assert!(!svg(&d, &options).contains("data-shadow="));
+    }
+
+    #[test]
+    fn clean_rounded_boxes_remain_rounded_rects_in_vector_output() {
+        let mut d = Document::default();
+        let mut e = Element::new("rect", 10.0, 20.0);
+        e.x = 10.0;
+        e.y = 20.0;
+        e.w = 40.0;
+        e.h = 20.0;
+        e.style.corner_radius = 50.0;
+        d.elements.push(e);
+        let viewport = Viewport::default();
+        let svg = svg(
+            &d,
+            &Options {
+                viewport: &viewport,
+                size: [100.0, 100.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        assert!(svg.contains("rx='10.00'"), "{svg}");
+        let pdf = pdf::from_svg(&svg).unwrap();
+        let pdf = String::from_utf8_lossy(&pdf);
+        assert!(
+            pdf.contains("45.523 20.000 50.000 24.477 50.000 30.000 c"),
+            "{pdf}"
+        );
+    }
+
+    #[test]
+    fn svg_labels_preserve_spaces_that_are_used_for_text_alignment() {
+        let mut d = Document::default();
+        let mut e = Element::new("text", 100.0, 60.0);
+        e.w = 300.0;
+        e.h = 50.0;
+        e.label = Some("one   two".into());
+        d.elements.push(e);
+        let viewport = Viewport::default();
+        let output = svg(
+            &d,
+            &Options {
+                viewport: &viewport,
+                size: [400.0, 200.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        let label = output
+            .lines()
+            .find(|line| line.contains("one   two</text>"))
+            .unwrap();
+        assert!(label.contains("xml:space='preserve'"), "{label}");
     }
 
     #[test]
