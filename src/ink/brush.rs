@@ -59,7 +59,7 @@ pub const INK: BrushLook = BrushLook {
     pool: 0.0,
 };
 pub const PENCIL: BrushLook = BrushLook {
-    opacity: 0.7,
+    opacity: 0.55,
     grain: 0.55,
     blend: Blend::Over,
     nib: Nib::Round,

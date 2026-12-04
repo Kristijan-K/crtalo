@@ -458,102 +458,6 @@ fn plain(part: &Part, stroke: &ink::InkStroke, index: usize) -> Option<Element> 
     Some(e)
 }
 
-/// The tool in hand, drawn as a pencil, a pen or a marker from the brush it is using.
-#[derive(Clone, Copy, PartialEq)]
-enum Tool {
-    Pencil,
-    Pen,
-    Marker,
-}
-
-/// The parts of a tool as polygons, with its body along +x from the tip at the origin.
-fn tool_parts(tool: Tool, ink: &str) -> Vec<(Vec<Point>, String)> {
-    match tool {
-        Tool::Pencil => {
-            let (len, half) = (120.0, 8.0);
-            vec![
-                (
-                    vec![
-                        [16.0, -half],
-                        [len, -half],
-                        [len + 3.0, 0.0],
-                        [len, half],
-                        [16.0, half],
-                    ],
-                    "#f2c230".into(),
-                ),
-                (
-                    vec![[0.0, 0.0], [16.0, -half], [16.0, half]],
-                    "#e9c9a0".into(),
-                ),
-                (vec![[0.0, 0.0], [5.0, -2.5], [5.0, 2.5]], "#3a3a44".into()),
-                (
-                    vec![
-                        [len - 18.0, -half - 0.5],
-                        [len - 12.0, -half - 0.5],
-                        [len - 12.0, half + 0.5],
-                        [len - 18.0, half + 0.5],
-                    ],
-                    "#c9ccd3".into(),
-                ),
-            ]
-        }
-        Tool::Pen => {
-            let (len, half) = (130.0, 6.0);
-            vec![
-                (
-                    vec![
-                        [10.0, -half],
-                        [len, -half],
-                        [len + 2.0, 0.0],
-                        [len, half],
-                        [10.0, half],
-                    ],
-                    ink.to_owned(),
-                ),
-                (
-                    vec![[0.0, 0.0], [10.0, -half], [10.0, half]],
-                    ink.to_owned(),
-                ),
-                (
-                    vec![
-                        [len - 22.0, -half - 0.5],
-                        [len - 16.0, -half - 0.5],
-                        [len - 16.0, half + 0.5],
-                        [len - 22.0, half + 0.5],
-                    ],
-                    "#c9ccd3".into(),
-                ),
-            ]
-        }
-        Tool::Marker => {
-            let (len, half) = (130.0, 11.0);
-            vec![
-                (
-                    vec![
-                        [12.0, -half],
-                        [len, -half],
-                        [len + 4.0, 0.0],
-                        [len, half],
-                        [12.0, half],
-                    ],
-                    ink.to_owned(),
-                ),
-                (vec![[0.0, 0.0], [12.0, -6.0], [12.0, 6.0]], ink.to_owned()),
-                (
-                    vec![
-                        [len - 24.0, -half - 0.5],
-                        [len - 16.0, -half - 0.5],
-                        [len - 16.0, half + 0.5],
-                        [len - 24.0, half + 0.5],
-                    ],
-                    "#202026".into(),
-                ),
-            ]
-        }
-    }
-}
-
 /// A closed, filled polygon as an element, in document coordinates.
 fn solid(id: String, points: &[Point], fill: &str, opacity: f32) -> Element {
     let (mut lo, mut hi) = ([f32::MAX; 2], [f32::MIN; 2]);
@@ -586,15 +490,11 @@ fn solid(id: String, points: &[Point], fill: &str, opacity: f32) -> Element {
     e
 }
 
-/// The pen in hand, turned to the pose's angle, with a shadow on the paper. The shadow spreads
-/// and fades as the tool lifts, so a pen-up moment reads as off the page.
+/// The pencil in hand, turned to the pose's angle, with a soft shadow on the paper. Its point is
+/// the origin, so it sits on the drawn point. The shadow spreads and fades as the pencil lifts, so a
+/// pen-up moment reads as off the page.
 fn cursor(pose: &Pose, ink: &str) -> Vec<Element> {
     let lift = pose.lift.clamp(0.0, 1.0);
-    let tool = match pose.brush {
-        Brush::Marker | Brush::Highlighter => Tool::Marker,
-        Brush::Ink => Tool::Pen,
-        Brush::Pencil | Brush::Brush => Tool::Pencil,
-    };
     let ink = if ink.starts_with('#') { ink } else { "#282839" };
     let (c, s) = (pose.angle.cos(), pose.angle.sin());
     let turn = |p: Point, [dx, dy]: Point| {
@@ -603,18 +503,20 @@ fn cursor(pose: &Pose, ink: &str) -> Vec<Element> {
             pose.y + dy + p[0] * s + p[1] * c,
         ]
     };
-    let shadow_offset = [2.0 + lift * 7.0, 3.0 + lift * 10.0];
-    let shadow_opacity = (0.26 - lift * 0.18).max(0.04);
-    let mut out = Vec::new();
-    for (i, (points, fill)) in tool_parts(tool, ink).into_iter().enumerate() {
+    let shadow_offset = [6.0 + lift * 10.0, 5.0 + lift * 14.0];
+    let shadow_opacity = (0.10 - lift * 0.04).max(0.04);
+    let shadow: Vec<Point> = [[4.0, -5.0], [154.0, -5.0], [154.0, 7.0], [4.0, 7.0]]
+        .iter()
+        .map(|&p| turn(p, shadow_offset))
+        .collect();
+    let mut out = vec![solid(
+        "opendraw-replay-shadow".into(),
+        &shadow,
+        "#000000",
+        shadow_opacity,
+    )];
+    for (i, (points, fill)) in pencil_parts(ink).into_iter().enumerate() {
         let placed: Vec<Point> = points.iter().map(|&p| turn(p, [0.0, 0.0])).collect();
-        let shadowed: Vec<Point> = points.iter().map(|&p| turn(p, shadow_offset)).collect();
-        out.push(solid(
-            format!("opendraw-replay-shadow-{i}"),
-            &shadowed,
-            "#000000",
-            shadow_opacity,
-        ));
         out.push(solid(
             format!("opendraw-replay-tool-{i}"),
             &placed,
@@ -623,6 +525,40 @@ fn cursor(pose: &Pose, ink: &str) -> Vec<Element> {
         ));
     }
     out
+}
+
+/// The pencil as polygons, its point at the origin and its body along +x: a wood cone, a graphite
+/// point in the ink's colour, a navy barrel in three shades, a grey ferrule and a pink eraser.
+fn pencil_parts(ink: &str) -> Vec<(Vec<Point>, String)> {
+    let band = |top: f32, height: f32, fill: &str| {
+        (
+            vec![
+                [20.0, top],
+                [148.0, top],
+                [148.0, top + height],
+                [20.0, top + height],
+            ],
+            fill.to_owned(),
+        )
+    };
+    vec![
+        (
+            vec![[0.0, 0.0], [20.0, -6.5], [20.0, 6.5]],
+            "#edcc9e".into(),
+        ),
+        (vec![[0.0, 0.0], [7.0, -2.3], [7.0, 2.3]], ink.to_owned()),
+        band(-6.5, 4.2, "#36415e"),
+        band(-2.3, 4.6, "#3b4766"),
+        band(2.3, 4.2, "#303a54"),
+        (
+            vec![[148.0, -6.5], [157.0, -6.5], [157.0, 6.5], [148.0, 6.5]],
+            "#bfbfc7".into(),
+        ),
+        (
+            vec![[157.0, -6.0], [170.0, -6.0], [170.0, 6.0], [157.0, 6.0]],
+            "#db7378".into(),
+        ),
+    ]
 }
 
 /// Cached, deterministic drawing instructions. Generating marker passes is expensive; do it once
@@ -764,12 +700,11 @@ mod tests {
         let current = pose.current?;
         let head = prepared.parts[current.stroke].stroke.at(current.time)?;
         let frame = prepared.moment(doc, seconds, true);
-        let nib_id = if pose.brush == Brush::Pencil {
-            "opendraw-replay-tool-2"
-        } else {
-            "opendraw-replay-tool-1"
-        };
-        let nib = frame.elements.iter().find(|e| e.id == nib_id)?;
+        // The wood cone is the pencil's first part, and its first point is the point.
+        let nib = frame
+            .elements
+            .iter()
+            .find(|e| e.id == "opendraw-replay-tool-0")?;
         let nib = [nib.x + nib.points[0][0], nib.y + nib.points[0][1]];
         let head = [head.x, head.y];
         let mut worst = 0.0_f32;
