@@ -3362,3 +3362,23 @@ fn pasted_markdown_becomes_a_note_first_and_the_chooser_offers_it() {
         text
     );
 }
+
+#[test]
+fn dragging_a_markdown_card_moves_the_card() {
+    let mut s = state();
+    s.store.document.elements.push(long_card("md"));
+    let mut rt = rt_for(s);
+    let before = rt.state.store.document.elements[0].x;
+    rt.pointer_down(300.0, 160.0);
+    rt.pointer_move(360.0, 200.0);
+    rt.pointer_move(400.0, 240.0);
+    rt.pointer_up(400.0, 240.0);
+    rt.frame(0.02);
+    let moved = &rt.state.store.document.elements[0];
+    assert!(
+        moved.x - before > 50.0,
+        "the card follows the pointer: {before} -> {}",
+        moved.x
+    );
+    assert!(rt.state.md_scroll.is_empty(), "a drag is not a scroll");
+}
