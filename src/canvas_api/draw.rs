@@ -124,7 +124,7 @@ impl Look {
         if let Some(v) = &self.fill {
             e.style.fill = v.clone();
             if e.style.fill_style == FillStyle::None {
-                e.style.fill_style = FillStyle::Solid;
+                e.style.fill_style = default_fill(e.hand);
             }
         }
         if let Some(v) = self.fill_style {
@@ -148,6 +148,15 @@ impl Look {
         if let Some(v) = self.closed {
             e.closed = v;
         }
+    }
+}
+
+/// The look a colour takes when the call does not name one: a felt marker in a hand drawing, and
+/// a flat colour in a clean diagram or for an element with no hand at all.
+pub(super) fn default_fill(hand: Option<Hand>) -> FillStyle {
+    match hand {
+        Some(Hand::Clean) | None => FillStyle::Solid,
+        Some(_) => FillStyle::Marker,
     }
 }
 
@@ -499,7 +508,7 @@ fn stroke(id: String, line: &Line, look: &Look, draft: &Draft) -> Element {
     e.style.opacity = default_opacity(brush);
     look.apply(&mut e, draft);
     if look.fill.is_some() && look.fill_style.is_none() {
-        e.style.fill_style = FillStyle::Solid;
+        e.style.fill_style = default_fill(e.hand);
     }
     if look.closed.is_none() {
         let all = geometry::lines(&draft.document, &e);
@@ -710,13 +719,13 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
                 "transparent draws nothing; give a colour such as #cc3300",
             );
         }
+        let hand = object.hand(&mut problems);
         let style = object
             .fill_style("style", &mut problems)
-            .unwrap_or(FillStyle::Solid);
+            .unwrap_or_else(|| default_fill(Some(hand.unwrap_or(draft.mode.hand()))));
         let angle = object.number("angle", -360.0..=360.0, &mut problems);
         let opacity = object.number("opacity", 0.0..=1.0, &mut problems);
         let size = object.number("size", 0.1..=100.0, &mut problems);
-        let hand = object.hand(&mut problems);
         let id = object.id("id", &mut problems);
         if let Some(id) = &id {
             check_id(draft, id, object.path("id"), &mut fresh, &mut problems);
@@ -840,11 +849,9 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
             e.style.fill = color.clone();
             e.style.fill_style = style;
             e.style.fill_angle = angle;
-            e.style.opacity = opacity.unwrap_or(if style == FillStyle::Marker {
-                0.85
-            } else {
-                1.0
-            });
+            // A marker pass is already half transparent (its brush opacity), so a marker area is
+            // laid in full strength by default, as the prototype lays its passes.
+            e.style.opacity = opacity.unwrap_or(1.0);
             e.parent = anchor(draft, &e);
             ids.push(e.id.clone());
             if !draft.insert(&mut next, vec![e], before.as_deref()) {
@@ -1086,6 +1093,67 @@ mod tests {
     use super::super::{Mode, Profile};
     use super::*;
     use crate::scene::{Author, Document};
+
+    #[test]
+    fn colour_in_a_hand_drawing_is_a_marker_unless_a_flat_colour_is_asked_for() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"box","stage":"contour","strokes":[
+                {"id":"left","points":[[100,300],[100,100]]},
+                {"id":"right","points":[[300,300],[300,100]]},
+                {"id":"top","points":[[100,100],[300,100]]},
+                {"id":"bottom","points":[[300,300],[100,300]]}
+            ]}),
+        );
+        run(&mut d, "fill", json!({"region":"box","color":"#ef7f27"}));
+        run(
+            &mut d,
+            "fill",
+            json!({"region":"box","color":"#00aa00","style":"solid"}),
+        );
+        let fills: Vec<(String, FillStyle)> = d
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.closed && e.style.fill_style != FillStyle::None)
+            .map(|e| (e.style.fill.clone(), e.style.fill_style))
+            .collect();
+        assert!(
+            fills.contains(&("#ef7f27".into(), FillStyle::Marker)),
+            "{fills:?}"
+        );
+        assert!(
+            fills.contains(&("#00aa00".into(), FillStyle::Solid)),
+            "{fills:?}"
+        );
+    }
+
+    #[test]
+    fn a_closed_hand_stroke_with_a_colour_is_a_marker_by_default() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"stage":"colour","strokes":[{"id":"blob","closed":true,"fill":"#ef7f27",
+                "points":[[100,100],[300,100],[300,300],[100,300]]}]}),
+        );
+        let blob = d.document.elements.iter().find(|e| e.id == "blob").unwrap();
+        assert_eq!(blob.style.fill_style, FillStyle::Marker);
+    }
+
+    #[test]
+    fn a_clean_diagram_keeps_a_flat_colour_by_default() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[{"id":"box","kind":"rect","at":[100,100],"box":[200,80],"fill":"#ef7f27"}]}),
+        );
+        let boxed = d.document.elements.iter().find(|e| e.id == "box").unwrap();
+        assert_eq!(boxed.style.fill_style, FillStyle::Solid);
+    }
 
     fn draft() -> Draft {
         Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw)

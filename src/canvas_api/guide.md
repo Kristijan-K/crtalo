@@ -4,14 +4,17 @@ Coordinates are world units: x grows right, y grows down. The page is usually 12
 
 ## The order of work
 
+In short: sketch, ink, colour, then shade and highlights.
+
 1. **Plan** the pose and the big masses: where they sit, which way they face, which part is nearer. The drawing should span 60–90% of the page width or height.
-2. **construct** (optional): a few light pencil ovals and axes, `size` 1, `opacity` 0.3. Delete them later.
+2. **construct** (optional): a few light grey pencil ovals and axes (`#8d8f98`, `brush` `pencil`, `size` 2–2.6). They stay faintly visible under the ink, as real construction lines do.
 3. **contour**: the silhouette first, big masses before small ones, far things before near things. Do not draw lines that a nearer part hides.
 4. **look**, then fix proportions with `revise` while it is cheap.
 5. **detail**: eyes, ears, folds, texture that follows the form.
-6. **colour**: colour regions under their lines (see Colour below).
-7. **shade**: one light source; hatch or marker the far side of each mass, plus a cast shadow.
-8. **look** again, fix the two or three worst things, `finish`.
+6. **colour**: marker passes over each region, under its lines (see Colour below).
+7. **shade**: one light source; a darker marker pass on the far side of each mass, and a loose pencil scribble for the cast shadow.
+8. **highlights** (optional, stage `finish`): a few short white strokes (`#ffffff`, `brush` `brush`, `size` 2–3) on the lit side.
+9. **look** again, fix the two or three worst things, `finish`.
 
 Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a person 30–60. More strokes do not make it better; fur is clumps at the turns of the form, not a fringe everywhere.
 
@@ -35,11 +38,12 @@ Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a perso
 
 Two ways to colour, and they do different things:
 
-- **Stroke-level fill**: a closed stroke with `"closed":true`, `"fill":"#rrggbb"` and `"fill_style"`. Use it when the shape is one closed outline you are drawing now.
+- **Stroke-level fill**: a closed stroke with `"closed":true` and `"fill":"#rrggbb"`. Use it when the shape is one closed outline you are drawing now.
 - **The `fill` tool**: colours a region already drawn: a group, stroke ids, or an SVG path. Use it for shapes made of several strokes, or to colour a finished outline after the fact.
 
 Choose the look with `fill_style`:
-- `marker` (recommended) or `hatch` for a hand-drawn look.
+- `marker`, the default in a hand drawing: passes of felt marker, streaky and deeper where they overlap.
+- `hatch` for pen hatching.
 - `solid` only when a flat colour is asked for.
 - `none` for no fill.
 
