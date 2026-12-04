@@ -1,0 +1,93 @@
+# Hand drawing
+
+Use this reference when the person asks for a drawing rather than a diagram: an animal, a person, an object, a scene, a doodle. The picture is built in stages, and `look` checks each stage before the next one starts.
+
+Copy from `examples/fox-sleeping.json` (an animal, 16 calls, with two looks, marker colour, shade, a png and a replay mp4) or `examples/teapot-still-life.json` (an object, filled by group name).
+
+## Stages
+
+| Stage | Call | What goes in it |
+|---|---|---|
+| plan | none | Where the big masses sit, which way the subject faces, which part is nearer. The drawing should span 60–90% of the page width or height. |
+| construct | `draw`, `stage` `construct`, `brush` `pencil`, `color` `#8d8f98`, `size` 2–2.6 | Light ovals and axes. They stay faintly visible under the ink. One group called `construction`. |
+| contour | `draw`, `stage` `contour` | The silhouette: long curved strokes that meet end to start, big masses before small, far things before near. Leave out every line a nearer part hides. |
+| look | `look` | Check proportions and placement. Fix them with `revise` now, while it is cheap. |
+| detail | `draw`, `stage` `detail` | Eyes, ears, joints, folds, texture that follows the form. Inner lines are thinner than the outline. |
+| colour | `fill`, `stage` `colour` | Marker passes over each closed region, under the lines. |
+| shade | `fill`, `stage` `shade`; then `draw` with `brush` `pencil` | One light source. A darker marker pass on the far side of each mass, and a loose pencil scribble for the cast shadow. |
+| finish | `draw`, `stage` `finish` | Optional highlights: short white strokes (`color` `#ffffff`, `brush` `brush`, `size` 2–3) on the lit side. Small marks the request asks for, such as sleep marks, go here too. |
+| check | `look`, then `finish` | Fix the worst two or three things, then finish. |
+
+The stage names are the schema's: `construct`, `contour`, `detail`, `colour` (British spelling), `shade`, `finish`.
+
+## How many strokes
+
+- A simple animal takes 15–60 strokes; a detailed one can take up to about 90.
+- An object takes 10–40 strokes. A person takes 30–60.
+- More strokes do not make a better drawing. Fur is clumps at the turns of the form, not a fringe along every edge.
+- One `draw` call takes at most 200 strokes. Split a long drawing over several calls, one group per object.
+
+## Strokes
+
+- One stroke is one pull of the pen. An outline is several strokes that meet end to start, not one endless loop.
+- A stroke has `d` (an SVG path in world units) or `points` (a list of `[x,y]`), never both. A `d` string is limited to 20,000 bytes, and a stroke to 4,000 points.
+- Use `d` with `C` and `Q` curves for anything organic. With `points`, put a point every 15–30 units where the line bends.
+- Draw a curled silhouette (a sleeping cat, a tail, a fish) as one or two long strokes first. Inner lines come after, one stroke each.
+- Straight lines only where the thing is straight. Evenly spaced parallel lines look like a machine.
+- Set `size` per stroke: 4–6 for the silhouette, 2–3 for inner lines, 1–1.5 for texture. A call-level `size` applies to every stroke that does not set its own.
+- `group` can be set on the call or on each stroke. Put each object in its own group; `fill`, `look`, `revise` and `export` take group names wherever they take ids.
+- A closed stroke (`"closed": true`) can carry its own fill: set `fill` (a colour) and `fill_style` on that stroke in `draw`. Use this for one outline you are drawing now.
+
+## Brushes and hands
+
+| Field | Values | Use |
+|---|---|---|
+| `brush` | `ink`, `pencil`, `brush`, `marker`, `highlighter` | `ink` for lines, `pencil` for construction and shading, `brush` for bold outlines, `marker` for colour areas, `highlighter` for emphasis |
+| `hand` | `sketch`, `careful`, `loose`, `clean`, `mine` | Draw mode uses `sketch` by default; diagram and tidy modes use `clean`. `careful` is steadier, `loose` suits construction and scribbles. `mine` only when the person has calibrated their own hand (Settings, My hand). |
+
+`hand` is set on a `draw` or `place` call, and on each shape in `shapes`. It is not set per stroke.
+
+## Colour
+
+- Each stroke can set its own `color` (outline colour) and `opacity`.
+- `fill` colours a region that is already drawn. Its `region` is one group name, a list of stroke or element ids, or an SVG path string.
+- A list of ids must make a closed region. If two strokes are more than 40 units apart at their ends, nothing is filled and an `open_region` warning names the strokes and the gap. Extend one stroke, or pass a closed path.
+- An SVG path region takes the group whose strokes it lies inside or matches. With no such group, the fill is given a new group, and the answer names it.
+- `style` (or `fill_style` on a stroke): `marker` is the look of felt-marker passes, streaky where they overlap, and the default for a hand drawing. `hatch` is pen hatching. `solid` only when a flat colour is asked for. `none` is no fill.
+- Use every colour the request names. If a colour is named and nothing has it, a `missing_colour` warning is raised.
+- Fills lie under the ink, so the outlines you drew earlier stay visible.
+
+Example, from the teapot: `{"stage": "colour", "fills": [{"region": ["body"], "color": "#2c6e8f", "style": "marker"}]}` fills the closed stroke group named `body`.
+
+## look and revise
+
+- `look` returns a picture and a `note` that maps pixels to world coordinates: `world = origin + pixel / scale`. The `shows` field gives `world` as `[x, y, w, h]` and `scale`.
+- `crop` zooms: `"page"` (the whole canvas), `"drawing"` (the ink), an element id, a group name, or `[x, y, w, h]`. `grid: true` draws a labelled coordinate grid for finding exact positions.
+- `revise` changes what is there: `move` (`by` or `to`), `scale` (`by` a factor; scales about the centre of the ids unless `about` is given), `rotate` (`degrees`), `style`, `replace` (a new `d` or `points` for the same id), `delete`, `front`, `back`.
+- Fix a drawn part by revising it, not by drawing over it. Overlaid strokes stack up and make the warnings worse.
+
+## Proportions
+
+- Block the subject in two or three big masses before any outline: a body oval, a head circle, a tail shape. Compare them with each other, not with a memorised ratio.
+- Put each limb, ear and part in its own group so it can be moved or scaled alone.
+- A curled or sleeping animal reads from its silhouette. Get the outline right before adding eyes and fur.
+- For an object, start from a simple solid (a cylinder, a box, an ellipse) and carve it. Draw where it meets the surface before anything else.
+
+## Warnings in a hand drawing
+
+| Code | Meaning | Fix |
+|---|---|---|
+| `no_look` | The drawing changed since the last look | Call `look` before more detail |
+| `small` | The drawing spans under 55% of the page (coverage below 0.55) | Scale it about its centre with `revise` (the warning gives a factor), aiming for 60–90% |
+| `straight_lines` | Long dead-straight runs | Add curves with `d`, or points every 15–30 units |
+| `few_points` | A long curve has too few points and will look angular | Use `d` with `C` or `Q` |
+| `open_region` | A fill could not close (a gap over 40 units), or a gap was joined with a straight line | Extend a stroke, or pass a closed path or SVG path |
+| `overlapping_outlines` | Outlines of different things cross, so both show | Draw far to near and stop the far line where the near thing covers it, or fill the near thing. A part that joins another (a spout, a handle) crosses by design; accept that one with a reason |
+| `over_lines` | A colour lies over an outline already on the canvas | Lower `opacity` below 0.6, or use the `highlighter` brush |
+| `marker_clip_budget` | The marker outline is too intricate to clip | Give the region fewer points or fewer tight turns |
+| `missing_glyphs` | The hand has no letterform for a character; it is drawn as a box | Use plain letters |
+| `unasked_label` | Words were drawn that the request did not ask for | Remove them, or put the words in `brief` when opening the canvas |
+| `default_colour` | No colour was given, but the request names one | Set `color` |
+| `missing_colour` | The request names a colour nothing has | Colour the part it belongs to |
+
+The full list, with the other codes (`off_canvas`, `shapes_overlap`, `on_top`, `import`, `box_ignored`), is in `tools.md`. `finish` repeats each warning that is still true.

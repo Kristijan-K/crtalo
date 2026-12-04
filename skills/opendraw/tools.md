@@ -1,0 +1,363 @@
+# Tools
+
+These are the tools of the `opendraw-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
+
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `look`, `revise`, `place`, `stamps`, `layout_align`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`.
+
+
+## Rules for every call
+
+- `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
+- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `revise`, `place`, `layout_align`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
+- A problem in a call is reported all at once, each with a `path` (for example `strokes[0].hand`) and a `problem`. Nothing changes. Send one corrected call.
+- Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
+- Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
+
+## Limits
+
+| Limit | Value |
+|---|---|
+| Strokes per `draw` call | 200 |
+| `d` string per stroke | 20,000 bytes |
+| Points per stroke | 4,000 |
+| `export` `scale` | 0.05 to 8 |
+| `export` and `wait` `seconds` | 2 to 60 for export (default 8), 0 to 60 for wait (default 20) |
+| `list` `limit` | 1 to 200 (default 50) |
+| `canvas_open` `size` | 50 to 20,000 on each side (default `[1200, 800]`) |
+| `layout_align` `gap` | 0 to 1,000 (default 24) |
+| `place` `box` | 4 to 20,000 |
+| `create_drawing` plan | 1 to 500 elements |
+| `create_drawing` `video` `duration_seconds` | 2 to 60 |
+| Jobs running at once | 4; a fifth export is refused until one finishes |
+
+## Errors and what to do
+
+| Message (part of) | Cause | Do |
+|---|---|---|
+| `revision is required for edits` | An edit call had no `revision` | Add the `revision` from the newest answer |
+| `The drawing is at revision N, not M` | The drawing changed since that revision | Call `look` and repeat the call with the new `revision` |
+| `N problems; nothing was changed` | One or more arguments are wrong | Fix every `path` listed, then send the call again |
+| `has 201 items; send at most 200 per call` | Too many strokes in one `draw` | Split the strokes over several calls |
+| `must be at most 20000 bytes`, `has 4500 points` | A stroke is too large | Split it into several strokes |
+| `no element or group named "x"` | An id, group or `region` does not exist | Read the names with `get_state` |
+| `Field x is used by relationship y` | A field is in use by an arrow | Delete the arrow first, then edit the field |
+| `The drawing is busy`, `The drawing is still being prepared` | A `create_drawing` job or an export is running | Call `wait` with the job id, then retry |
+| `Unknown drawing` | The `id` is wrong or the drawing was removed | Call `list` to find it |
+| `That image path is not allowed` | A hidden folder, or a folder of OpenDraw itself | Send the picture as base64 with `{"data": …}` |
+| `No window currently allows drawing from chats` | `live` is `true` but no window allows it | Omit `live`, or ask the person to allow chats in Settings |
+| `Several windows allow drawing; specify window` | More than one window allows it | Pass `window` with an id from `list` |
+| `Too many active jobs; retry later` | Four jobs are running | `wait` for one, then retry |
+| `Unknown tool` (for `stamps`) | The headless service does not route `stamps` | Do not call `stamps`. Use `place` with `image` or `code` |
+
+## Warnings
+
+| Code | Meaning | Fix |
+|---|---|---|
+| `no_look` | The drawing changed since the last `look` | `look` |
+| `small` | The drawing spans under 55% of the page | `revise` `scale` about the centre, to 60–90% |
+| `open_region` | A fill cannot close (a gap over 40 units), or a gap was joined with a straight line | Extend a stroke, or pass a closed path |
+| `overlapping_outlines` | Outlines of different things cross | Draw far to near, stop the far line, or fill the near thing; an attached part can be accepted |
+| `over_lines` | A colour lies over an outline already on the canvas | Lower `opacity` below 0.6, or use the `highlighter` brush |
+| `straight_lines` | Long dead-straight runs | Add curves or points every 15–30 units |
+| `few_points` | A long curve has too few points | Use `d` with `C` or `Q` |
+| `marker_clip_budget` | A marker outline is too intricate to clip | Give the region fewer points |
+| `missing_glyphs` | A character has no letterform in the hand | Use plain letters |
+| `unasked_label` | Words drawn that the request did not ask for | Remove them, or name them in `brief` |
+| `default_colour` | No colour set, but the request names one | Set `color` |
+| `missing_colour` | The request names a colour nothing has | Colour the part it belongs to |
+| `off_canvas` | An element is partly outside the page | Move or scale it, or open a larger page |
+| `shapes_overlap` | Shapes partly cover each other | Move them apart with `revise` or `layout_align` |
+| `on_top` | Marks could not go behind existing elements, so they are on top | Send them to the back with `revise` `back` if they should sit below |
+| `box_ignored` | `x`, `y`, `w` or `h` were given to strokes, which ignore them | Use `d` or `points` in world coordinates |
+| `import` | A `place` import note (the `say` text says what) | Read it and check the result with `look` |
+
+## Tools
+
+Every tool below is in the `opendraw-headless` server. `stamps` is listed but not routed on that server (see its section).
+
+
+### `canvas_open`
+
+Opens a new drawing, or continues one. The answer gives the `id` and `revision` to use from now on (`0` for a new drawing).
+
+| Argument | Meaning |
+|---|---|
+| `id` | Continue this drawing: a saved drawing's id, or the job id of a `create_drawing` plan. Do not combine with `live`. |
+| `title` | Name in `list` and in the document (default "Untitled drawing"). |
+| `brief` | The person's request. Colours and words are checked against it. |
+| `size` | `[width, height]` of the page, 50 to 20,000 (default `[1200, 800]`). |
+| `paper` | Paper colour, `#rrggbb`. |
+| `theme` | `light` or `dark`. |
+| `mode` | `draw` (pen strokes, default), `annotate`, `diagram`, or `tidy`. |
+| `live` | `true` draws in an open window that allows chats to draw. Use only when the person has allowed it. |
+| `window` | Which window, an id from `list`, when several allow drawing. |
+
+Answer: `id`, `revision`, `title`, `canvas` (`[x, y, w, h]`), `document_path`.
+
+### `get_state`
+
+Reads the drawing without changing it.
+
+| Argument | Meaning |
+|---|---|
+| `id` | The drawing. |
+| `detail` | `summary` (default) or `full`. |
+| `ids` | Element ids or group names to describe. With `full`, they come back as full elements with their world lines. |
+| `region` | `[x, y, w, h]`: the elements in that rectangle. |
+| `pictures` | `true` includes the attached pictures. |
+
+Answer: `canvas` (`content` bounds, `elements`, `groups`, `kinds`, `total`), `mode`, `revision`, `selected`, `view`. With `full`, `full_elements` lists each element with its kind, label, box and style. An ERD table shows as kind `table` with `table.rows` and `table.row_ids`.
+
+### `draw`
+
+Adds pen strokes in order. Each stroke is an SVG path or a list of points in world coordinates. Closed strokes can carry a fill.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required, as for every edit. |
+| `strokes` | The strokes, 1 to 200 per call. Each one is listed below. |
+| `stage` | `construct`, `contour`, `detail`, `colour`, `shade` or `finish` (the stage of every stroke in the call). |
+| `group` | Group name for every stroke in the call (a stroke can set its own). |
+| `brush` | `ink`, `pencil`, `brush`, `marker` or `highlighter`. |
+| `color` | Outline colour, `#rrggbb`. |
+| `size` | Line width, 1 to 6 for ink. |
+| `hand` | `clean`, `careful`, `sketch`, `loose` or `mine`. |
+| `behind` | Stack the new strokes behind this element or group. |
+| `on` | This element or group owns the new marks: they move with it. |
+
+Each stroke (in `strokes`) takes one of `d` or `points`, and optionally `closed`, `fill`, `fill_style` (`solid`, `none`, `hatch`, `marker`), `id`, `brush`, `color`, `size`, `opacity` and `group`. `d` is an SVG path such as `M100 200 C120 150 180 150 200 200`. `points` is `[[x, y], …]`. A stroke has `d` or `points`, never both.
+
+Answer: `revision`, `elements` (each id with its `[x, y, w, h]`), `counts` (per stage), `total`, `bounds`, `coverage`, `groups`, and `warnings`.
+
+### `fill`
+
+Colours a region that is already drawn.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `region` | A group name, a list of stroke or element ids (which must meet within 40 units), or an SVG path string. |
+| `color` | Colour, `#rrggbb`. |
+| `style` | `marker` (default look), `hatch` or `solid`. |
+| `angle` | Hatch direction in degrees. |
+| `opacity` | Opacity of the colour. |
+| `stage` | The stage of the fill, for example `colour` or `shade`. |
+| `fills` | Several fills in one call, each with its own `region`, `color`, `style`, `angle` and `opacity`. |
+
+Use either the top-level `region` and `color`, or `fills`. A path region takes the group whose strokes it lies inside or matches; with none, the answer names the new group.
+
+Answer: as for `draw`. Warnings include `open_region` when a region does not close.
+
+### `letter`
+
+Writes editable text. Use it for words the request asks for, or a short note in annotate mode.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `text` | The words. |
+| `at` | The anchor point. With `align` `left` it is the top-left; with `center` the top centre; with `right` the top right. |
+| `size` | Letter height. |
+| `color` | Colour, `#rrggbb`. |
+| `font` | `sans`, `hand`, `mono` or `serif`. |
+| `width` | Wrap the text at this width. |
+| `align` | `left`, `center` or `right`. |
+| `group` | Group name. |
+| `on` | This element owns the text: it moves with it. |
+| `element_id` | An id for the new text, so later calls can refer to it. |
+
+Answer: as for `draw`.
+
+### `shapes`
+
+Adds boxes, lanes, databases, ERD tables and UI pieces, and the arrows between them.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `shapes` | The shapes, in order. Each one is listed below. |
+| `arrows` | The arrows, in order, after the shapes they use. Each one is listed below. |
+| `on` | An existing element or group that the whole call belongs to. |
+
+Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`), `at` (top-left), `box` (`[w, h]`), `label`, `parent` (a lane id; the shape moves with it), `orientation` (lanes: `horizontal` or `vertical`), `fields` (ERD: `{id, name, type, key}` items, with `key` `PK`, `FK`, `PK/FK` or blank), `color`, `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `hand`, `group`.
+
+Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; or `{"id", "field"}` for an ERD field), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `color`, `dash` (`solid`, `dashed` or `dotted`). Arrowheads: `arrow`, `none`, `triangle`, `dot`, `bar`, `diamond`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`.
+
+Answer: as for `draw`.
+
+### `diagram`
+
+Edits ERD fields and lane membership together, so relationships stay attached.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `tables` | Each `{id, title, fields}`: the table's new title and its whole field list. Fields keep their `id` to keep relationships. |
+| `parents` | Each `{id, lane}`: moves a shape into a lane. `lane` `null` detaches it. |
+
+Answer: as for `draw`. Refused with a path when a removed field is in a relationship, or when an id does not exist.
+
+### `look`
+
+Returns a picture of the drawing (or part of it), so you can see what is there.
+
+| Argument | Meaning |
+|---|---|
+| `id` | The drawing. |
+| `crop` | `drawing` (default: the ink), `page`, `all`, an element id or group name, or `[x, y, w, h]`. |
+| `scale` | Pixels per world unit. |
+| `grid` | `true` draws a labelled coordinate grid. |
+| `ids` | Draw only these elements. |
+| `beside` | A picture to show beside it: an image id, base64, or an absolute path. |
+| `theme` | `light` or `dark`. |
+
+Answer: a `note` (how pixels map to world coordinates), `revision`, `shows` (`pixels`, `scale`, `world` as `[x, y, w, h]`), and the picture. If no picture was made, the answer says so, and suggests a smaller crop.
+
+### `revise`
+
+Changes what is already there, without drawing it again. Every change is in one call.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `move` | Each `{ids, by}` or `{ids, to}`: move by `[dx, dy]` or to `[x, y]`. Moving a lane moves its children. |
+| `scale` | Each `{ids, by, about}`: scale by a factor, about the centre of `ids` unless `about` is given. |
+| `rotate` | Each `{ids, degrees, about}`. |
+| `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `head`, `tail` (connector ends), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |
+| `replace` | Each `{id, d, points, closed, color, size, label}`: a new path or points for the same id. |
+| `delete` | Element ids or group names to delete. |
+| `front` | Ids or groups to bring to the front. |
+| `back` | Ids or groups to send to the back. |
+
+Answer: as for `draw`.
+
+### `place`
+
+Puts a picture, code, a diagram or a table on the canvas. Each call takes one source.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `image` | An absolute path string, `{"path": …}`, or `{"data": "<base64>"}`. |
+| `code` | Source text for a code card. |
+| `lang` | The language of `code`, for colours. |
+| `highlight` | Line numbers of `code` to highlight. |
+| `title` | The title of a code card. |
+| `stamp` | A saved stamp, by name. Use it only when the person asks for that stamp. |
+| `mermaid` | Mermaid source, such as a flowchart or an ER diagram. |
+| `svg` | SVG markup. |
+| `sql` | CREATE TABLE statements. |
+| `table` | CSV or Markdown. |
+| `at` | The top-left point. |
+| `box` | The width, or `[w, h]`. |
+| `hand` | The hand the element is drawn with (see `hand-drawing.md`). |
+| `element_id` | An id for the new element. |
+
+Answer: as for `draw`, plus `placed` (the kind of source). An import may add an `import` warning.
+
+### `stamps`
+
+Listed by `tools/list` for the editor, and for the headless service too. On the headless service it currently answers `Unknown tool` (checked when this skill was written), so do not call it. Use `place` with `image` or `code` instead.
+
+| Argument | Meaning |
+|---|---|
+| `id` | The drawing. |
+
+### `layout_align`
+
+Lines elements up: on the grid, or in a row or column with equal gaps.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `ids` | The elements (or groups) to align. |
+| `mode` | `grid`, `row` or `column`. |
+| `gap` | The space between the elements, 0 to 1,000 (default 24). |
+
+Answer: as for `draw`.
+
+### `finish`
+
+Checks the drawing and reports what still needs attention. It does not stop you from calling more tools afterwards: a finished drawing can still be looked at, exported or changed.
+
+| Argument | Meaning |
+|---|---|
+| `id` | The drawing. |
+| `revision` | Optional. A stale value is refused. |
+| `summary` | A short description of the drawing. |
+
+Answer: `finished` (true only when no warnings remain), `revision`, `counts`, `warnings` (the ones still true), and `say`. Fix or accept the warnings, then finish again.
+
+### `export`
+
+Writes a file of the drawing. `png` and `svg` finish at once; `mp4` and `gif` run as a job, so call `wait` next.
+
+| Argument | Meaning |
+|---|---|
+| `id` | The drawing. |
+| `format` | `png`, `svg`, `mp4` or `gif`. |
+| `crop` | `drawing` (default), `page`, `all`, an element id, or a group name. |
+| `scale` | Pixels per world unit, for `png` (0.05 to 8). Default: the longer side is 1600 pixels. |
+| `theme` | `light` or `dark`. |
+| `paper` | A colour, or `none` for a transparent background. |
+| `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`. |
+| `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
+
+Answer for `png` and `svg`: `status` `succeeded`, and `export` with `file`, `format`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.
+
+### `wait`
+
+Waits for a job (an export, or a `create_drawing` plan) and returns it.
+
+| Argument | Meaning |
+|---|---|
+| `id` | The drawing or job id. |
+| `seconds` | How long to wait, up to 60 (default 20). Returns earlier when the job is no longer running; a long render can still be `running` when it returns, so call `wait` again. |
+| `preview` | `true` (default) includes the preview picture when there is one. |
+
+Answer: the job: `id`, `status`, `stage`, `error`, `document_path`, `png_path`, `mp4_path`, `gif_path`.
+
+### `list`
+
+Lists saved drawings, newest first, and the live windows that allow chats to draw.
+
+| Argument | Meaning |
+|---|---|
+| `query` | Only drawings whose title contains this text (case-insensitive). |
+| `limit` | How many to return, 1 to 200 (default 50). |
+
+Answer: `drawings` (each with `id`, `title`, `revision`, `status`) and `windows` (each with `window` and `title`).
+
+### `open_in_editor`
+
+Opens a drawing in the OpenDraw app. It needs a desktop session. Use it only when the person asks to see or edit the drawing.
+
+| Argument | Meaning |
+|---|---|
+| `id` | The drawing. |
+
+Answer: `opened`, `pid`, `path`.
+
+### `create_drawing`
+
+Builds a whole simple diagram or hand drawing from one plan, in one call. The drawing is made as a job; the answer is the job, with its `id`. The job id is also the drawing id, so `canvas_open` with that id continues the drawing once it is ready.
+
+| Argument | Meaning |
+|---|---|
+| `plan` | `{title, elements}`. `elements` is a list of 1 to 500 items, each with `id`, `kind`, `x`, `y`, `w`, `h`, and optionally `label`, `points`, `d`, `style` (`stroke`, `fill`, `stroke_width`, `corner_radius`) and `bindings` (`start_id`, `end_id`). |
+| `video` | `{duration_seconds, show_tip}`: makes a replay video when given. `duration_seconds` is 2 to 60. |
+
+Element kinds: `rect`, `ellipse`, `diamond`, `arrow`, `line`, `text`, `freehand`, `sticky`, `frame`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`. `points` are local to `x` and `y`; an arrow or line needs at least two. Arrows, labelled boxes, frames, sticky notes and UI kinds make a clean diagram; plain shapes and freehand strokes are a hand drawing. There is no fill unless `style.fill` is set.
+
+Answer: the job (`id`, `status` `queued`, `stage`), and `warnings` when a freehand stroke has no style. Call `wait` with the id until the job succeeds, then `get_drawing`.
+
+### `get_drawing`
+
+Reads a job. Use it after `create_drawing` or an export.
+
+| Argument | Meaning |
+|---|---|
+| `job_id` | The job id. |
+| `include_preview` | `true` adds the preview picture when it is at most 2 MB. |
+
+Answer: the job, as for `wait`, and the picture when asked for.

@@ -1,5 +1,5 @@
 //! JSON-RPC for the MCP endpoints.
-use super::{Profile, guide, instructions, prompt, prompts, tools};
+use super::{Profile, guide, instructions, prompt, prompts, skill, tools};
 use serde_json::{Value, json};
 
 const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
@@ -49,10 +49,14 @@ pub fn respond(
             params.get("arguments").unwrap_or(&empty),
         )
         .map_err(|e| (-32602, e)),
-        "resources/list" if server.profile == Profile::Headless => Ok(json!({"resources":[{
-            "uri":GUIDE,"name":"drawing-guide","title":"How to draw with OpenDraw","mimeType":"text/markdown",
-            "description":"Craft rules and tool use for hand drawing, annotation and diagrams."
-        }]})),
+        "resources/list" if server.profile == Profile::Headless => {
+            let mut list = vec![json!({
+                "uri":GUIDE,"name":"drawing-guide","title":"How to draw with OpenDraw","mimeType":"text/markdown",
+                "description":"Craft rules and tool use for hand drawing, annotation and diagrams."
+            })];
+            list.extend(skill::resources());
+            Ok(json!({"resources":list}))
+        }
         "resources/templates/list" if server.profile == Profile::Headless => {
             Ok(json!({"resourceTemplates":[]}))
         }
@@ -60,6 +64,10 @@ pub fn respond(
             let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
             if uri == GUIDE {
                 Ok(json!({"contents":[{"uri":GUIDE,"mimeType":"text/markdown","text":guide()}]}))
+            } else if let Some(file) = uri.strip_prefix(skill::PREFIX).and_then(skill::file) {
+                Ok(
+                    json!({"contents":[{"uri":uri,"mimeType":skill::mime(file.path),"text":file.text}]}),
+                )
             } else {
                 Err((-32002, "Resource not found".to_owned()))
             }
@@ -113,6 +121,50 @@ mod tests {
         );
         assert_eq!(reply["result"]["protocolVersion"], VERSIONS[1]);
         assert!(reply["result"]["capabilities"].get("prompts").is_none());
+    }
+
+    #[test]
+    fn skill_files_are_listed_and_read_as_resources() {
+        let listed = ask(Profile::Headless, "resources/list", json!({}));
+        let uris: Vec<&str> = listed["result"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|entry| entry["uri"].as_str())
+            .collect();
+        assert!(
+            uris.contains(&GUIDE) && uris.contains(&"opendraw://skill/SKILL.md"),
+            "{uris:?}"
+        );
+        let read = ask(
+            Profile::Headless,
+            "resources/read",
+            json!({"uri":"opendraw://skill/tools.md"}),
+        );
+        assert_eq!(read["result"]["contents"][0]["mimeType"], "text/markdown");
+        assert!(
+            read["result"]["contents"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("### `draw`")
+        );
+        let example = ask(
+            Profile::Headless,
+            "resources/read",
+            json!({"uri":"opendraw://skill/examples/fox-sleeping.json"}),
+        );
+        assert_eq!(
+            example["result"]["contents"][0]["mimeType"],
+            "application/json"
+        );
+        assert_eq!(
+            ask(
+                Profile::Headless,
+                "resources/read",
+                json!({"uri":"opendraw://skill/../Cargo.toml"})
+            )["error"]["code"],
+            -32002
+        );
     }
 
     #[test]

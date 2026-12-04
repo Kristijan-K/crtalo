@@ -1,0 +1,40 @@
+# Annotating pictures and screenshots
+
+Use this reference when the person wants marks over something that already exists: a screenshot, a photo, a picture, code, or part of another drawing. Annotate mode never changes what it points at. Only the marks are new. Copy from `examples/annotate-screenshot.json`.
+
+## Steps
+
+1. `canvas_open` with `mode` `annotate`. Put any words the marks will carry into `brief`, so they are not flagged as unrequested.
+2. `place` the picture with an `element_id` you will use later:
+   - `image` is an absolute path string, or `{"data": "<base64>"}` for a picture you do not have a path for.
+   - `at` is the top-left point, and `box` is the width. The height follows the picture's aspect ratio (a 400 by 240 picture placed with `box` 600 is 600 by 360).
+   - A path inside a hidden folder (such as `~/.cache`) or inside OpenDraw's own folders is refused with "That image path is not allowed". Send base64 instead.
+3. `look` with `ids` set to the picture's `element_id` and `grid` on. Read exact positions from the grid, or convert a pixel with the `note` (see below).
+4. Mark the spot with `draw`: `stage` `finish`, a contrasting `color` such as `#e03131`, `size` 3–5, and `on` set to the picture's element id. A circle is one closed stroke, for example `{"d": "M205 300 C205 220 300 205 365 205 C430 205 525 220 525 300 C525 380 430 395 365 395 C300 395 205 380 205 300 Z", "closed": true, "size": 4}`. `on` ties the marks to the picture: when the picture moves, they move with it.
+5. Write the note beside the picture, not over it. Use a `shapes` box with a short label such as `1  Dark block`, and an arrow whose `from` is the note and whose `to` is a point on the mark, for example `[525, 300]`. A `letter` call also works for a short note: give `at`, `size` and `color`.
+6. `look` with `crop` `"page"` and check that every mark lands where it should. Correct with `revise` (`move`, `scale`, `replace`).
+7. `finish`, then `export` a `png` with `crop` `"page"`.
+
+## Converting pixels to canvas positions
+
+The `note` returned with each `look` says where a picture pixel is on the canvas: pixel `(px, py)` is world `(x0 + px / scale, y0 + py / scale)`, where `x0`, `y0` and `scale` are in the `shows` field (`world` is `[x0, y0, w, h]`). For a picture placed at `at` and drawn at `box` width, a picture pixel `(px, py)` is at `at + (px, py) * box_width / picture_width`.
+
+## Rules
+
+- Never change, move or delete what you annotate. Only the marks are yours to add.
+- One contrasting colour for the marks, size 3–5. Number the steps in reading order.
+- Words only when the request asks for them. Keep each note to a few words.
+- Keep marks off what they explain: circle the spot, put the note outside the picture, point an arrow at the circle.
+- `look` after the marks, not only at the end: a mark drawn on the wrong pixel is cheap to fix now.
+
+## Crops and steps
+
+- To zoom into a detail, call `look` with `crop` set to `[x, y, w, h]` in world units, or to an element id.
+- For numbered steps, put a `letter` (or a short `shapes` box) with the number beside each mark, and an arrow or circle on the spot.
+- A callout is a note box with an arrow to the spot, as in the example.
+
+## Redaction and hiding content
+
+The MCP tools have no redact. In the app, the image toolbar's **Redact** adds solid blocks, and export destroys the pixels under them.
+
+A box drawn over a picture hides the picture on the canvas and in a PNG export, but the picture's pixels stay in the drawing's image file. If the person needs pixels removed, say so, and tell them to use **Redact** in the app. Do not report content as redacted when only a box covers it.

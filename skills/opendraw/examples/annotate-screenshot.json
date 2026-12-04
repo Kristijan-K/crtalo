@@ -1,0 +1,14 @@
+{
+  "title": "Annotated screenshot",
+  "about": "Annotate mode: the picture stays as it is. Place it, look with a grid to find the exact spot, circle it with a closed stroke tied to the picture (on), add a numbered note with a bound arrow, look to check, then finish and export. $image is the absolute path the person gave.",
+  "calls": [
+    {"note":"Annotate mode. The brief asks for numbered notes, so words are allowed.","tool":"canvas_open","arguments":{"title":"Annotated screenshot","mode":"annotate","brief":"annotate the screenshot: circle the dark block and add one numbered note with a short label","size":[1200,800],"paper":"#fbf8f1"}},
+    {"note":"Place the picture at a known position and width. The element id names it for the marks.","tool":"place","arguments":{"id":"$drawing","revision":"$revision","image":"$image","at":[80,120],"box":600,"element_id":"shot"}},
+    {"note":"Look at the picture with a grid to read its exact coordinates before drawing on it.","tool":"look","arguments":{"id":"$drawing","ids":["shot"],"grid":true,"theme":"light"}},
+    {"note":"Circle the spot: a closed ink stroke in one contrasting colour, belonging to the picture (on).","tool":"draw","arguments":{"id":"$drawing","revision":"$revision","stage":"finish","color":"#e03131","brush":"brush","hand":"careful","on":"shot","strokes":[{"d":"M205 300 C205 220 300 205 365 205 C430 205 525 220 525 300 C525 380 430 395 365 395 C300 395 205 380 205 300 Z","size":4,"closed":true}]}},
+    {"note":"Put the note beside the picture, not over it, and point an arrow at the edge of the circle.","tool":"shapes","arguments":{"id":"$drawing","revision":"$revision","shapes":[{"id":"note1","kind":"rect","at":[740,240],"box":[260,60],"label":"1  Dark block","color":"#e03131","fill":"#fff5f5"}],"arrows":[{"id":"pointer1","from":"note1","to":[525,300],"color":"#e03131","head":"arrow"}]}},
+    {"note":"Check that every mark lands where it should and that nothing covers the picture's content it explains.","tool":"look","arguments":{"id":"$drawing","crop":"page","theme":"light"}},
+    {"note":"Finish, then export the page.","tool":"finish","arguments":{"id":"$drawing","revision":"$revision","summary":"Annotated the dark block with a numbered note"}},
+    {"note":"Picture of the page.","tool":"export","arguments":{"id":"$drawing","format":"png","crop":"page","theme":"light"}}
+  ]
+}
