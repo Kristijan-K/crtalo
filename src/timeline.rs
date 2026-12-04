@@ -1326,7 +1326,8 @@ fn draw(parts: &mut Parts, lay: &Layout, until: Option<f32>) {
         let mut style = line_style(NOW, 1.5);
         style.dash = Dash::Dashed;
         parts.path("line", &[[left, y], [right, y]], style);
-        let rect = [right - 160.0, y - 16.0, right - 4.0, y - 2.0];
+        // As tall as a line of its text, centred on y - 9, or the renderer draws nothing.
+        let rect = [right - 160.0, y - 17.0, right - 4.0, y - 1.0];
         let text = format_time(cut);
         let ink = ink_box(
             rect,
@@ -1490,7 +1491,8 @@ fn draw_threads(parts: &mut Parts, tl: &Timeline, lay: &Layout, until: Option<f3
     for tick in lay.ticks.iter().filter(|tick| keep(tick.t)) {
         let y = tick.y + shift;
         if inside(y) {
-            let rect = [0.0, y - 7.0, AXIS_X - 4.0, y + 7.0];
+            // As tall as a line of its text, or the renderer draws nothing.
+            let rect = [0.0, y - 8.0, AXIS_X - 4.0, y + 8.0];
             let style = text_style(11.0, Align::Right, Some(THREAD_TEXT));
             parts.boxed("text", rect, Some(tick.text.clone()), style);
         }
@@ -2409,5 +2411,37 @@ track grandpa #e6e9f2 Grandpa
                 .all(|c| c.kind != "ellipse" || (c.w - 6.0 * 2.0).abs() < 1e-3)
         );
         assert_eq!(children.iter().filter(|c| c.kind == "ellipse").count(), 6);
+    }
+}
+
+#[cfg(test)]
+mod text_box_tests {
+    use super::*;
+    use crate::scene::TimelineData;
+
+    /// Text is drawn only in a box at least one line tall (see \`render::text::place\`), so every text
+    /// child of a timeline must be, or it silently disappears.
+    #[test]
+    fn every_text_child_is_tall_enough_to_draw_a_line() {
+        let threads = "timeline\nstyle threads\ntrack a A\ntrack b B\n0 start a\n30 start b\n62 end a\n80 event b Retires\n";
+        for (text, w, h) in [(EXAMPLE, 760.0, 520.0), (threads, 540.0, 960.0)] {
+            for until in [None, Some(40.0)] {
+                let mut e = Element::new("timeline", 0.0, 0.0);
+                (e.x, e.y, e.w, e.h) = (0.0, 0.0, w, h);
+                e.timeline = Some(TimelineData {
+                    text: text.into(),
+                    until,
+                });
+                for child in expand(&e, until).iter().filter(|c| c.kind == "text") {
+                    let size = child.style.font_size.unwrap_or(14.0);
+                    assert!(
+                        child.h >= size * 1.3 - 1e-3,
+                        "{:?} at size {size} is {} tall",
+                        child.label,
+                        child.h
+                    );
+                }
+            }
+        }
     }
 }
