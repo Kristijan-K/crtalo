@@ -185,3 +185,42 @@ fn the_bottom_left_bar_stays_clear_of_the_style_panel() {
     );
     assert!(rect_of(&rt, "zoom-level")[1] > 0.0);
 }
+
+#[test]
+fn clicking_a_layer_row_selects_that_element_and_its_toggles_work() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 500.0, 300.0));
+    s.layers_panel = true;
+    let mut rt = rt_sized(s, 1200.0, 800.0);
+    assert!(has(&rt, "layer-row-a") && has(&rt, "layer-row-b"));
+    // The name, not the row's centre: the centre of a row is its "bring forward" arrow.
+    click(&mut rt, "layer-name-a");
+    assert_eq!(rt.state.selected, vec!["a".to_string()]);
+    click(&mut rt, "layer-lock-b");
+    let locked = |id: &str| {
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .locked
+    };
+    assert!(
+        locked("b") && !locked("a"),
+        "the lock toggle locks its own row"
+    );
+    click(&mut rt, "layer-hide-b");
+    let hidden = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "b")
+        .unwrap()
+        .hidden;
+    assert!(hidden, "the hide toggle hides its own row");
+}
