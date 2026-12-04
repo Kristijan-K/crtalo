@@ -18,6 +18,12 @@ pub fn guess(text: &str) -> Option<&'static str> {
     if starts("diff --git ") || (starts("--- ") && has("\n+++ ")) || starts("@@ -") {
         return Some("diff");
     }
+    if looks_like_dockerfile(s) {
+        return Some("dockerfile");
+    }
+    if looks_like_traceback(s) {
+        return Some("text");
+    }
     if starts("#!/") {
         return if has("python") {
             Some("python")
@@ -134,7 +140,7 @@ pub fn guess(text: &str) -> Option<&'static str> {
     if has("console.log(")
         || has("=>")
         || (has("function ") && has("{"))
-        || (starts("const ") || starts("let ")) && has(";")
+        || (starts("const ") || starts("let ")) && has(" = ") && has(";")
         || has("require(")
         || has("export default ")
     {
@@ -172,22 +178,164 @@ pub fn guess(text: &str) -> Option<&'static str> {
     {
         return Some("css");
     }
-    if s.lines()
-        .take(20)
-        .filter(|line| {
-            let line = line.trim();
-            line.split_once(':').is_some_and(|(k, v)| {
-                !k.is_empty()
-                    && !k.contains(char::is_whitespace)
-                    && (v.is_empty() || v.starts_with(' '))
-            })
-        })
-        .count()
-        >= 2
-    {
+    if looks_like_yaml(s) {
         return Some("yaml");
     }
     None
+}
+
+/// Lines that announce themselves as an RFC 822 style email header, which read as flat
+/// "key: value" pairs but are never YAML.
+const EMAIL_HEADERS: &[&str] = &[
+    "from:",
+    "to:",
+    "cc:",
+    "bcc:",
+    "subject:",
+    "date:",
+    "reply-to:",
+];
+
+/// A manifest key common enough across real YAML (package.json-ish, Compose, OpenAPI, CI
+/// configs) that a couple of them in flat "key: value" lines is itself decent evidence, even
+/// without nesting, a list or a quoted value.
+const YAML_KNOWN_KEYS: &[&str] = &[
+    "name",
+    "version",
+    "services",
+    "image",
+    "ports",
+    "environment",
+    "volumes",
+    "networks",
+    "depends_on",
+    "scripts",
+    "type",
+    "openapi",
+    "swagger",
+    "paths",
+    "info",
+    "title",
+    "description",
+    "author",
+    "license",
+    "main",
+    "build",
+    "command",
+    "entrypoint",
+    "stages",
+    "jobs",
+    "on",
+    "env",
+    "with",
+    "uses",
+    "run",
+];
+
+/// A flat "key: value" note (a meeting's attendee list, an invoice in someone's own words) is
+/// not YAML just because it has a couple of colons; real YAML has structure (nesting, a list, a
+/// flow collection or a quoted/typed value) or uses config-manifest-shaped keys.
+fn looks_like_yaml(s: &str) -> bool {
+    // Only an email's own two most distinctive headers decide that the block is an email, so
+    // an ordinary "date:" or "to:" line elsewhere is not penalised for sharing a header's name.
+    let is_email = s.lines().take(6).any(|l| {
+        let t = l.trim_start().to_ascii_lowercase();
+        t.starts_with("from:") || t.starts_with("subject:")
+    });
+    let mut pairs = 0;
+    let mut structured = false;
+    let mut known_hits = 0;
+    let mut base_indent: Option<usize> = None;
+    for line in s.lines().take(20) {
+        let trimmed = line.trim_start().to_ascii_lowercase();
+        if is_email && EMAIL_HEADERS.iter().any(|h| trimmed.starts_with(h)) {
+            continue;
+        }
+        let t = line.trim();
+        if t.starts_with("- ") || t == "-" {
+            structured = true;
+        }
+        let Some((k, v)) = t.split_once(':') else {
+            continue;
+        };
+        if k.is_empty() || k.contains(char::is_whitespace) || !(v.is_empty() || v.starts_with(' '))
+        {
+            continue;
+        }
+        pairs += 1;
+        let indent = line.len() - line.trim_start().len();
+        match base_indent {
+            Some(base) if indent > base => structured = true,
+            Some(_) => {}
+            None => base_indent = Some(indent),
+        }
+        let value = v.trim();
+        if value.starts_with(['"', '\'', '[', '{']) {
+            structured = true;
+        }
+        if YAML_KNOWN_KEYS.contains(&k.to_ascii_lowercase().as_str()) {
+            known_hits += 1;
+        }
+    }
+    pairs >= 2 && (structured || known_hits >= 2)
+}
+
+const DOCKER_INSTRUCTIONS: &[&str] = &[
+    "FROM",
+    "RUN",
+    "CMD",
+    "COPY",
+    "ADD",
+    "WORKDIR",
+    "ENV",
+    "EXPOSE",
+    "ENTRYPOINT",
+    "ARG",
+    "LABEL",
+    "USER",
+    "VOLUME",
+    "HEALTHCHECK",
+    "ONBUILD",
+    "STOPSIGNAL",
+    "SHELL",
+    "MAINTAINER",
+];
+
+/// A Dockerfile: it starts with `FROM` and has at least one more instruction keyword at the
+/// start of a line (case matters; these are reserved words, not ordinary capitalised words).
+fn looks_like_dockerfile(s: &str) -> bool {
+    let mut lines = s.lines().filter(|l| !l.trim().is_empty());
+    if !lines
+        .next()
+        .is_some_and(|l| l.trim_start().starts_with("FROM "))
+    {
+        return false;
+    }
+    lines
+        .filter(|l| {
+            let t = l.trim_start();
+            DOCKER_INSTRUCTIONS
+                .iter()
+                .any(|k| t.starts_with(&format!("{k} ")) || t == *k)
+        })
+        .count()
+        >= 1
+}
+
+/// A Python traceback, or a Java/JS-style stack trace: recognisable boilerplate, not prose.
+fn looks_like_traceback(s: &str) -> bool {
+    s.contains("Traceback (most recent call last):")
+        || s.lines()
+            .filter(|l| l.trim_start().starts_with("File \"") && l.contains(", line "))
+            .count()
+            >= 1
+        || s.lines()
+            .filter(|l| {
+                let t = l.trim_start();
+                t.starts_with("at ") && t.contains('(') && t.contains(')')
+            })
+            .count()
+            >= 2
 }
 
 pub fn alias(label: &str) -> Option<&'static str> {
@@ -214,6 +362,7 @@ pub fn alias(label: &str) -> Option<&'static str> {
         "kt" | "kotlin" => "kotlin",
         "diff" | "patch" => "diff",
         "hcl" | "terraform" | "tf" => "hcl",
+        "dockerfile" | "docker" => "dockerfile",
         _ => return None,
     })
 }
@@ -274,7 +423,8 @@ mod tests {
             ("json", "{\"ok\":true}"),
             ("yaml", "name: example\nversion: 1"),
             ("yaml", "services:\n  web: nginx"),
-            ("yaml", "foo: bar\nbaz: qux"),
+            ("yaml", "tags:\n  - web\n  - api\nname: app"),
+            ("yaml", "title: \"My Post\"\ndate: 2024-01-01"),
             ("toml", "[package]\nname = \"example\""),
             ("toml", "[build]\njobs = 4"),
             ("toml", "[dependencies]\nserde = \"1\""),
@@ -302,6 +452,14 @@ mod tests {
                 "soql",
                 "SELECT Id, (SELECT Id FROM Contacts) FROM Account WHERE CreatedDate = LAST_N_DAYS:30",
             ),
+            (
+                "dockerfile",
+                "FROM rust:1.98\nWORKDIR /app\nCOPY . .\nRUN cargo build --release\nCMD [\"./app\"]",
+            ),
+            (
+                "text",
+                "Traceback (most recent call last):\n  File \"app.py\", line 10, in <module>\n    main()\nValueError: bad input",
+            ),
         ];
         for (want, input) in cases {
             assert_eq!(guess(input), Some(want), "{input}");
@@ -311,5 +469,14 @@ mod tests {
             guess("The service is ready and the user can proceed."),
             None
         );
+        for text in [
+            "From: Marko\nTo: Ana\nSubject: Re: invoice\nDate: 3 Dec 2026\n\nHi, the total is 1,200.50, not 1,250.",
+            "name: not sure yet\ndate: tomorrow\nplace: somewhere nice",
+            "Cijena: 25,00 EUR\nKoličina: 3\nUkupno: 75,00 EUR",
+            "Meeting notes\nAttendees: Ana, Marko, Petra\nDecisions: move launch to January, keep scope\nActions: Ana -> contract, Marko -> budget",
+            "let me know if you want to select a date; from my side any day works. where should we meet?",
+        ] {
+            assert_eq!(guess(text), None, "{text}");
+        }
     }
 }
