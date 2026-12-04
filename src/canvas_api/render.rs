@@ -77,28 +77,6 @@ fn staged(shot: &Shot) -> Document {
     if let Some(paper) = shot.paper.filter(|p| *p != "none") {
         document.meta.paper = Some(paper.to_owned());
     }
-    // Older renderers only know polylines. Keep d intact for the new renderer, but add
-    // a temporary flattened path to this private render copy so previews do not show a diagonal.
-    for element in &mut document.elements {
-        if element.points.is_empty()
-            && let Some(path) = element
-                .d
-                .as_deref()
-                .and_then(|d| geometry::parse_path(d).ok())
-        {
-            let mut points = geometry::flatten(&path);
-            while points.len() > 50_000 {
-                let last = points.last().copied();
-                points = points.into_iter().step_by(2).collect();
-                if let Some(last) = last
-                    && points.last() != Some(&last)
-                {
-                    points.push(last);
-                }
-            }
-            element.points = points;
-        }
-    }
     if !shot.only.is_empty() {
         let routes: Vec<(String, Vec<[f32; 2]>)> = document
             .elements
@@ -479,7 +457,7 @@ impl Host for LocalHost {
     fn look(&mut self, request: &LookRequest) -> Result<Vec<u8>, String> {
         let mut assets = request.assets.to_vec();
         assets.push(self.assets.clone());
-        let png = picture(
+        picture(
             &Shot {
                 document: request.document,
                 assets: &assets,
@@ -491,13 +469,7 @@ impl Host for LocalHost {
                 only: &request.only,
             },
             &self.directory,
-        )?;
-        // Remove this adapter once the renderer natively implements --grid-overlay.
-        if request.grid {
-            super::grid::overlay(&png, request.frame, request.dark)
-        } else {
-            Ok(png)
-        }
+        )
     }
     fn read_image(&mut self, source: &ImageSource) -> Result<Vec<u8>, String> {
         match source {
@@ -554,15 +526,15 @@ mod tests {
     }
 
     #[test]
-    fn path_preview_falls_back_to_polyline_without_changing_the_document() {
+    fn path_preview_keeps_d_intact_without_changing_the_document() {
         let mut document = Document::default();
         let mut element = Element::new("freehand", 100.0, 100.0);
         element.d = Some("M0 50 Q50 -50 100 50".into());
         document.elements.push(element);
         let frame = look::frame([0.0, 0.0, 400.0, 300.0], None, 1000);
         let staged = staged(&shot(&document, frame));
-        assert!(staged.elements[0].points.len() > 2);
         assert_eq!(staged.elements[0].d, document.elements[0].d);
+        assert!(staged.elements[0].points.is_empty());
         assert!(document.elements[0].points.is_empty());
     }
 

@@ -7,7 +7,6 @@ pub mod control;
 mod draft;
 mod draw;
 pub mod geometry;
-mod grid;
 pub mod legacy;
 pub mod live;
 pub mod look;

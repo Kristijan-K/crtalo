@@ -145,7 +145,9 @@ def main():
             filled, _ = tool("fill", {"id":drawing,"revision":4,"region":"M200 220 L360 220 L300 350 Z","color":"#f08c00"})
             assert filled["revision"] == 5
             lettered, _ = tool("letter", {"id":drawing,"revision":5,"element_id":"caption","text":"A","at":[50,100],"size":24})
-            assert lettered["revision"] == 6 and "lettering_fallback" in str(lettered)
+            assert lettered["revision"] == 6
+            lettered_element = json.loads(pathlib.Path(opened["document_path"]).read_text())["elements"][-1]
+            assert lettered_element["kind"] == "freehand" and lettered_element["source"]["text"] == "A"
             shaped, _ = tool("shapes", {"id":drawing,"revision":6,"shapes":[{"id":"box_a","kind":"rect","at":[700,100],"box":[120,80]}]})
             assert shaped["revision"] == 7
             tool("open_in_editor", {"id":"../../outside"}, True)

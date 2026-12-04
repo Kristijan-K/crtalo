@@ -42,20 +42,41 @@ fn outline_points(e: &Element) -> Vec<Point> {
     }
 }
 
+/// Whether a freehand element says enough about how it was drawn to earn the ink engine's
+/// wobble and taper. Anything else replays as the exact line it will end as: the same test
+/// `render::ink` uses, kept independent so replay does not depend on the renderer.
+fn wants_ink(e: &Element) -> bool {
+    e.brush.is_some() || e.hand.is_some() || e.d.is_some() || !e.time_ms.is_empty()
+}
+
+/// The exact polyline, timed at a constant speed and width: what an element not drawn with ink
+/// looks like finished, so the replay never shows a different line than the still does.
+fn exact_stroke(points: &[Point], width: f32, speed: f32) -> ink::InkStroke {
+    let mut samples = Vec::with_capacity(points.len());
+    let mut t = 0.0f32;
+    let mut last: Option<Point> = None;
+    for &p in points {
+        if let Some(l) = last {
+            t += (p[0] - l[0]).hypot(p[1] - l[1]) / speed.max(1.0);
+        }
+        samples.push(ink::Sample {
+            x: p[0],
+            y: p[1],
+            width,
+            t,
+        });
+        last = Some(p);
+    }
+    ink::InkStroke {
+        duration: samples.last().map_or(0.0, |s| s.t),
+        samples,
+        corners: Vec::new(),
+    }
+}
+
 /// A small, quick stroke: an arrowhead, or anything not meant to take real drawing time.
-fn quick(points: &[Point], seed: &str) -> ink::InkStroke {
-    ink::ink(&StrokeInput {
-        points,
-        d: None,
-        closed: false,
-        brush: Brush::Ink,
-        hand: &ink::profile(Hand::Clean),
-        size: 1.5,
-        pressure: &[],
-        time_ms: &[],
-        seed,
-        natural: false,
-    })
+fn quick(points: &[Point]) -> ink::InkStroke {
+    exact_stroke(points, 1.5, 2_000.0)
 }
 
 /// Index of a stroke's colour in `colours`, adding it if new. Only used to time "reaching for
@@ -89,31 +110,37 @@ fn plan(document: &Document, mine: Option<&HandProfile>) -> Vec<Part> {
             e.style.fill.clone()
         };
         if geometry::is_path(e) {
+            let brush = e.brush.unwrap_or(Brush::Ink);
+            let hand_drawn = wants_ink(e);
             let hand = match e.hand.unwrap_or(Hand::Clean) {
                 Hand::Mine => mine.copied().unwrap_or_else(|| ink::profile(Hand::Mine)),
                 other => ink::profile(other),
             };
-            let brush = e.brush.unwrap_or(Brush::Ink);
             let natural = !e.time_ms.is_empty();
             let strokes = geometry::paths(&index, e);
             if e.kind == "freehand" {
                 let several = strokes.len() > 1;
                 for stroke in &strokes {
-                    let input = StrokeInput {
-                        points: stroke,
-                        d: None,
-                        closed: e.closed && !several,
-                        brush,
-                        hand: &hand,
-                        size: width,
-                        pressure: if several { &[] } else { &e.pressure },
-                        time_ms: if several { &[] } else { &e.time_ms },
-                        seed: &e.id,
-                        natural: natural && !several,
+                    let drawn = if hand_drawn {
+                        let input = StrokeInput {
+                            points: stroke,
+                            d: None,
+                            closed: e.closed && !several,
+                            brush,
+                            hand: &hand,
+                            size: width,
+                            pressure: if several { &[] } else { &e.pressure },
+                            time_ms: if several { &[] } else { &e.time_ms },
+                            seed: &e.id,
+                            natural: natural && !several,
+                        };
+                        ink::ink(&input)
+                    } else {
+                        exact_stroke(stroke, width, hand.speed)
                     };
                     parts.push(Part {
                         source: i,
-                        stroke: ink::ink(&input),
+                        stroke: drawn,
                         brush,
                         colour: colour.clone(),
                         width,
@@ -126,43 +153,44 @@ fn plan(document: &Document, mine: Option<&HandProfile>) -> Vec<Part> {
                 continue;
             };
             let total = geometry::path_length(&path);
-            let input = StrokeInput {
-                points: &path,
-                d: None,
-                closed: false,
-                brush,
-                hand: &hand,
-                size: width,
-                pressure: &[],
-                time_ms: &[],
-                seed: &e.id,
-                natural: false,
+            let drawn = if hand_drawn {
+                let input = StrokeInput {
+                    points: &path,
+                    d: None,
+                    closed: false,
+                    brush,
+                    hand: &hand,
+                    size: width,
+                    pressure: &[],
+                    time_ms: &[],
+                    seed: &e.id,
+                    natural: false,
+                };
+                ink::ink(&input)
+            } else {
+                exact_stroke(&path, width, hand.speed)
             };
             parts.push(Part {
                 source: i,
-                stroke: ink::ink(&input),
+                stroke: drawn,
                 brush,
                 colour: colour.clone(),
                 width,
             });
             let mut back = path.clone();
             back.reverse();
-            for (k, (kind, line)) in geometry::heads(e)
-                .into_iter()
-                .zip([&back, &path])
-                .enumerate()
-            {
+            for (kind, line) in geometry::heads(e).into_iter().zip([&back, &path]) {
                 let head = geometry::head(kind, line, width);
                 if total <= 0.0 {
                     continue;
                 }
-                for (j, stroke) in head.strokes.iter().chain(&head.fills).enumerate() {
+                for stroke in head.strokes.iter().chain(&head.fills) {
                     if stroke.len() < 2 {
                         continue;
                     }
                     parts.push(Part {
                         source: i,
-                        stroke: quick(stroke, &format!("{}-head-{k}-{j}", e.id)),
+                        stroke: quick(stroke),
                         brush,
                         colour: colour.clone(),
                         width,
@@ -174,7 +202,7 @@ fn plan(document: &Document, mine: Option<&HandProfile>) -> Vec<Part> {
         let points = outline_points(e);
         parts.push(Part {
             source: i,
-            stroke: quick(&points, &e.id),
+            stroke: quick(&points),
             brush: Brush::Ink,
             colour,
             width,
