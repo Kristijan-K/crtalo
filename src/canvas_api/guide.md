@@ -78,7 +78,7 @@ Write only what was asked for. Do not name the parts of a picture nobody asked t
 
 ## Annotating
 
-Leave the picture alone. Circle or arrow the exact spot, keep marks off what they explain, write short notes beside it, and use one contrasting colour. Marks attach to what is under them and move with it.
+Leave the picture alone. Circle or arrow the exact spot, keep marks off what they explain, write short notes beside it, and use one contrasting colour. Marks attach to what is under them and move with it. Numbered pins come from `pins`: numbers continue per host, and a note is text beside its pin.
 
 ## Diagrams
 

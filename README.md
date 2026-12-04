@@ -65,12 +65,14 @@ Select a picture to show the image toolbar:
 - **Crop**: drag a rectangle, then Enter applies it or Escape cancels.
 - **Redact**: each drag adds a solid block. Export destroys the pixels under it.
 - **Trace**: dims the picture to 35% and locks it, so you can draw over it. Trace again to restore it.
-- **Steps**: click to drop numbered markers. Renumber puts them in drawing order.
+- **Steps**: click to drop numbered pins on the picture. Renumber puts them in drawing order.
 - **Callout**: drag from a point to where the note goes, then type the note.
 - **Spotlight**: dims everything outside a rectangle you drag.
 - **Lock**, **Reset** (removes the crop, redactions and spotlight) and **Renumber**.
 
 Marks drawn over a picture belong to it. They move, scale and delete with it. Ctrl+Shift+C copies the selection, or the whole drawing, as a PNG.
+
+Pins are numbered markers on anything: a picture, code card, table, shape, lane or the blank canvas. Press **N** (the Pin tool) and click; each pin takes the next number for the element it is on, so a pin on a box counts separately from a pin on the canvas. A pin belongs to what it is on and moves and deletes with it. Escape returns to the pointer. **Renumber pins** in the right-click menu puts the pins back in order on the elements of the selected pins, or on every element when none is selected. A pin placed with the MCP `pins` tool can carry a note.
 
 To mark up a screenshot straight from the command line, use `opendraw annotate`. On Omarchy you can bind a region capture to it:
 

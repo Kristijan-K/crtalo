@@ -234,6 +234,22 @@ Changes what is already there, without drawing it again. Every change is in one 
 
 Answer: as for `draw`.
 
+### `pins`
+
+Drops numbered pins on anything: a picture, code card, table, shape, lane or the blank canvas. A pin belongs to what it is on and moves and deletes with it. Numbers continue per host.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `pins` | One to 50 pins, each `{"at":[x,y], "on":"id", "note":"text", "color":"#rrggbb"}`. `at` is required. |
+| `at` | The pin's centre. Without `on`, the pin belongs to the topmost element under `at` that can hold a pin, or to the canvas. |
+| `on` | An element id to pin to instead. Lines, arrows, strokes, text and other pins cannot hold a pin. |
+| `note` | Text beside the pin, up to 500 characters. It is a text element in the pin's colour, on the same host and in the same group. |
+| `color` | The pin's colour, `#rrggbb`. Default `#e03131`. |
+| `renumber` | Host ids, or `"canvas"`, to renumber after placing. |
+
+Answer: as for `draw`, plus `pins`: one `{"id", "number", "host"}` per pin, with `host` null on the canvas.
+
 ### `place`
 
 Puts a picture, code, a saved stamp or an import on the canvas. Each call takes one source.
