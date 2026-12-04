@@ -857,7 +857,6 @@ impl AppState {
                         .and_then(|id| table_row_at(&self.store.document, id, current)),
                     start_id,
                     end_id,
-                    ..Bindings::default()
                 });
                 e.author = Some(Author::User);
                 e.style.stroke_width = self.defaults.width;

@@ -357,7 +357,7 @@ pub fn carry_moved_lanes(
 
 /// Two ordinary paths generated from the database element's live bounds, so resizing remains editable.
 pub fn database_paths(e: &Element) -> (Element, Element) {
-    let cap = (e.h / 5.0).min(18.0).max(1.0);
+    let cap = (e.h / 5.0).clamp(1.0, 18.0);
     let (w, h) = (e.w, e.h);
     let mut body = e.clone();
     body.kind = "freehand".into();
