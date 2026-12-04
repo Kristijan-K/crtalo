@@ -474,6 +474,34 @@ fn open_editor(s: &Service, args: &Value) -> Result<Value, Value> {
 struct ServiceHost {
     local: render::LocalHost,
     dir: PathBuf,
+    /// The crop the export was asked for; it names the file.
+    crop: String,
+}
+
+/// A new file in the drawing's folder for one export, named by crop and format with a counter,
+/// so an earlier export is never overwritten.
+fn export_file(dir: &Path, crop: &str, extension: &str) -> PathBuf {
+    let mut label: String = crop
+        .chars()
+        .filter_map(|c| match c {
+            'a'..='z' | '0'..='9' => Some(c),
+            'A'..='Z' => Some(c.to_ascii_lowercase()),
+            '-' | '_' | ' ' => Some('-'),
+            _ => None,
+        })
+        .take(32)
+        .collect();
+    if label.is_empty() {
+        label = "drawing".into();
+    }
+    let mut n = 1;
+    loop {
+        let path = dir.join(format!("export-{label}-{n:03}.{extension}"));
+        if !path.exists() {
+            return path;
+        }
+        n += 1;
+    }
 }
 impl Host for ServiceHost {
     fn look(&mut self, r: &LookRequest) -> Result<Vec<u8>, String> {
@@ -502,13 +530,17 @@ impl Host for ServiceHost {
             only: &[],
             mine: mine.as_ref(),
         };
-        let (name, output) = match request.format {
-            ExportFormat::Png => ("preview.png", None),
-            ExportFormat::Svg => ("export.svg", Some(ExportFormat::Svg)),
-            ExportFormat::Mp4 => ("replay.mp4", Some(ExportFormat::Mp4)),
-            ExportFormat::Gif => ("replay.gif", Some(ExportFormat::Gif)),
+        let (extension, output) = match request.format {
+            ExportFormat::Png => ("png", None),
+            ExportFormat::Svg => ("svg", Some(ExportFormat::Svg)),
+            ExportFormat::Mp4 => ("mp4", Some(ExportFormat::Mp4)),
+            ExportFormat::Gif => ("gif", Some(ExportFormat::Gif)),
         };
-        let path = self.dir.join(name);
+        let path = export_file(&self.dir, &self.crop, extension);
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
         match output {
             None => render::replace_private(&path, &render::picture(&shot, &self.dir)?)?,
             Some(ExportFormat::Svg) => render::svg(&shot, &path, &self.dir)?,
@@ -520,7 +552,7 @@ impl Host for ServiceHost {
             }
             Some(ExportFormat::Png) => unreachable!(),
         }
-        Ok(json!({"path":path,"format":name,"frame":request.frame.describe()}))
+        Ok(json!({"path":path,"file":name,"format":extension,"frame":request.frame.describe()}))
     }
 }
 
@@ -603,7 +635,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let target = match crop.as_str() {
         "page" | "canvas" => draft.canvas,
         "drawing" | "all" => {
-            look::padded(geometry::content_bounds(&draft.document).unwrap_or(draft.canvas))
+            look::padded(look::ink_bounds(&draft.document).unwrap_or(draft.canvas))
         }
         _ => {
             let mut problems = Problems::default();
@@ -633,12 +665,14 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let host = || ServiceHost {
         local: render::LocalHost::new(dir.clone(), asset_dir(&dir), &draft.assets),
         dir: dir.clone(),
+        crop: crop.clone(),
     };
     if matches!(request.format, ExportFormat::Png | ExportFormat::Svg) {
         let output = host().export(&draft.document, &request).map_err(failure)?;
         if request.format == ExportFormat::Png {
-            job.png = Some(format!("/v1/jobs/{id}/files/preview.png"));
-            job.png_path = Some(dir.join("preview.png").to_string_lossy().into_owned());
+            let file = output["file"].as_str().unwrap_or_default().to_string();
+            job.png = Some(format!("/v1/jobs/{id}/files/{file}"));
+            job.png_path = output["path"].as_str().map(str::to_string);
             write_job(s, &job).map_err(failure)?;
         }
         return Ok(ToolResult::ok(
@@ -664,6 +698,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         let mut host = ServiceHost {
             local: render::LocalHost::new(dir.clone(), asset_dir(&dir), &draft.assets),
             dir: dir.clone(),
+            crop,
         };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             host.export(&draft.document, &request)
@@ -673,15 +708,17 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             && let Ok(mut job) = read_job(&state, &id2)
         {
             match outcome {
-                Ok(_) => {
+                Ok(output) => {
                     job.status = "succeeded".into();
                     job.stage = "complete".into();
+                    let file = output["file"].as_str().unwrap_or_default().to_string();
+                    let path = output["path"].as_str().map(str::to_string);
                     if request.format == ExportFormat::Mp4 {
-                        job.mp4 = Some(format!("/v1/jobs/{id2}/files/replay.mp4"));
-                        job.mp4_path = Some(dir.join("replay.mp4").to_string_lossy().into_owned());
+                        job.mp4 = Some(format!("/v1/jobs/{id2}/files/{file}"));
+                        job.mp4_path = path;
                     } else if request.format == ExportFormat::Gif {
-                        job.gif = Some(format!("/v1/jobs/{id2}/files/replay.gif"));
-                        job.gif_path = Some(dir.join("replay.gif").to_string_lossy().into_owned());
+                        job.gif = Some(format!("/v1/jobs/{id2}/files/{file}"));
+                        job.gif_path = path;
                     }
                 }
                 Err(e) => {
@@ -698,4 +735,61 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         json!({"id":id,"status":"running","stage":"exporting","say":"Call wait for the export."}),
     )
     .to_mcp())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        // Hidden folders are refused, so the scratch folder must not be under one even when
+        // TMPDIR points into ~/.cache.
+        let base = std::env::temp_dir();
+        let base = if base.components().any(|c| matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().starts_with('.'))) {
+            PathBuf::from("/tmp")
+        } else {
+            base
+        };
+        let root = base.join(format!("opendraw-export-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&root).unwrap();
+        root
+    }
+
+    #[test]
+    fn each_export_gets_its_own_file() {
+        let dir = scratch("own-file");
+        let first = export_file(&dir, "drawing", "png");
+        fs::write(&first, b"one").unwrap();
+        let page = export_file(&dir, "page", "png");
+        fs::write(&page, b"two").unwrap();
+        let second = export_file(&dir, "drawing", "png");
+        assert_ne!(first, second);
+        assert_ne!(first, page);
+        assert!(first.extension().is_some_and(|e| e == "png"));
+        assert!(
+            first
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .contains("drawing")
+        );
+        assert!(page.file_name().unwrap().to_string_lossy().contains("page"));
+        assert_eq!(first.parent(), Some(dir.as_path()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn export_names_cannot_escape_the_folder() {
+        let dir = scratch("names");
+        let path = export_file(&dir, "../../x y", "svg");
+        assert_eq!(path.parent(), Some(dir.as_path()));
+        assert!(
+            path.file_name()
+                .unwrap()
+                .to_string_lossy()
+                .ends_with(".svg")
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
 }

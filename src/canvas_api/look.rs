@@ -60,6 +60,25 @@ pub fn padded(r: Rect) -> Rect {
     geometry::grow(r, (r[2].max(r[3]) * 0.05).clamp(12.0, 80.0))
 }
 
+/// An element's box as its ink reaches the page: the stroke or marker width adds half on each side.
+pub fn ink_box(document: &crate::scene::Document, e: &crate::scene::Element) -> geometry::Rect {
+    geometry::grow(
+        geometry::element_bounds(document, e),
+        e.style.stroke_width.max(0.0) / 2.0,
+    )
+}
+
+/// Everything visible on the page, as its ink reaches it.
+pub fn ink_bounds(document: &crate::scene::Document) -> Option<geometry::Rect> {
+    geometry::union_all(
+        document
+            .elements
+            .iter()
+            .filter(|e| !e.hidden)
+            .map(|e| ink_box(document, e)),
+    )
+}
+
 /// The pictures that go with a request from the editor.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Snapshot {
@@ -398,12 +417,8 @@ fn target(draft: &Draft, call: &Object, ids: &[String], problems: &mut Problems)
                 .map(|e| geometry::element_bounds(&draft.document, e)),
         )
     };
-    let all = geometry::content_bounds(&draft.document);
-    let drawn = geometry::union_all(
-        draft
-            .added()
-            .map(|e| geometry::element_bounds(&draft.document, e)),
-    );
+    let all = ink_bounds(&draft.document);
+    let drawn = geometry::union_all(draft.added().map(|e| ink_box(&draft.document, e)));
     match call.get("crop") {
         None if !ids.is_empty() => padded(of(ids).unwrap_or(draft.canvas)),
         None => default_target(draft, drawn),
@@ -520,6 +535,48 @@ mod tests {
         let s = snapshot(view, [1200.0, 800.0], Some(far), [1100.0, 1100.0], None);
         assert!(s.main.world[2] < 1_000.0);
         assert!(geometry::inside(far, s.overview.unwrap().world, 1.0));
+    }
+
+    #[test]
+    fn the_drawing_crop_holds_thick_ink_at_its_edge() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"dot","strokes":[{"points":[[100,100],[160,100]],"size":40}]}),
+        );
+        // The ink reaches 20 units beyond the stroke's centre line on each side.
+        let ink = [80.0, 80.0, 100.0, 40.0];
+        let mut host = Recorder::default();
+        call(&mut d, "look", &json!({"crop":"drawing"}), &mut host);
+        let shown = *host.looks.last().unwrap();
+        assert!(
+            geometry::inside(ink, shown, 0.0),
+            "shows {shown:?}, ink is {ink:?}"
+        );
+    }
+
+    #[test]
+    fn the_drawing_crop_holds_every_stroke_with_a_margin() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"body","strokes":[
+                {"points":[[0,0],[300,120],[700,300]]},
+                {"points":[[200,500],[420,520]]},
+            ]}),
+        );
+        let bounds = geometry::content_bounds(&d.document).unwrap();
+        for crop in ["drawing", "all"] {
+            let mut host = Recorder::default();
+            call(&mut d, "look", &json!({"crop":crop}), &mut host);
+            let shown = *host.looks.last().unwrap();
+            assert!(
+                geometry::inside(bounds, shown, 0.0),
+                "{crop}: shows {shown:?}, drawing is {bounds:?}"
+            );
+        }
     }
 
     #[test]
