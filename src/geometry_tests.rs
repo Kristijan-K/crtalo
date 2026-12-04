@@ -587,6 +587,7 @@ fn the_showcase_is_valid_and_hit_where_it_is_drawn() {
     // Keep the historical showcase stable while also exercising the new diagram kinds.
     d.elements.push(Element::new("lane", 1500.0, 200.0));
     d.elements.push(Element::new("database", 1800.0, 400.0));
+    d.elements.push(Element::new("timeline", 2200.0, 200.0));
     d.validate().unwrap();
     let index = Index::new(&d);
     for e in d.elements.iter().filter(|e| !e.hidden && is_path(e)) {
