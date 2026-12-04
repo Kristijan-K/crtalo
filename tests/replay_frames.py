@@ -3,6 +3,7 @@
 Needs the headless GPU renderer and ffmpeg. Uses isolated XDG directories and tests the actual
 pixels with and without the cursor; the unit tests additionally check exact world-space nib poses.
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -95,6 +96,72 @@ def main():
                     break
                 assert checked, f"{item['id']} {name}: no pen-down frame found"
                 print("PASS", item["id"], name, flush=True)
+
+        redacted_picture(binary, env, root)
+
+
+MARKER = (18, 200, 40)
+PICTURE_SIZE = (480, 320)
+
+
+def is_marker(r, g, b):
+    return abs(r - MARKER[0]) < 40 and abs(g - MARKER[1]) < 40 and abs(b - MARKER[2]) < 40
+
+
+def video_frames(path, width, height):
+    raw = subprocess.check_output(["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo",
+                                   "-pix_fmt", "rgb24", "-"])
+    size = width * height * 3
+    assert raw and len(raw) % size == 0, f"{path}: not {width}x{height} frames"
+    return [raw[i:i + size] for i in range(0, len(raw), size)]
+
+
+def redacted_picture(binary, env, root):
+    """A replay video of a marker-green picture redacted on its left half: no frame may show the
+    marker colour in the redacted half, and the final frame must show the picture's right half."""
+    folder = root / "picture.assets"
+    folder.mkdir()
+    # An asset is named by its content's SHA-256, as the app names the files it stores.
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x12c828:s=200x100",
+                    "-frames:v", "1", str(folder / "picture.png")], check=True, timeout=60)
+    name = "sha256-" + hashlib.sha256((folder / "picture.png").read_bytes()).hexdigest() + ".png"
+    (folder / "picture.png").rename(folder / name)
+    document = {"version": 2, "meta": {"title": "redaction"},
+                "viewport": {"pan_x": 0, "pan_y": 0, "zoom": 1},
+                "elements": [{"id": "picture", "kind": "image", "x": 100, "y": 100, "w": 400,
+                              "h": 200, "style": {"stroke": "transparent", "fill": "transparent"},
+                              "image": {"asset": name, "natural": [200, 100],
+                                        "redact": [[0.0, 0.0, 0.5, 1.0]]}}]}
+    scene = root / "picture.json"
+    scene.write_text(json.dumps(document))
+    video = root / "redacted.mp4"
+    subprocess.run([str(binary), "--headless-document", str(scene), "--canvas-only", "--plain",
+                    "--theme", "light", "--paper", "#ffffff", "--fit", "--size", "480x320",
+                    "--scale", "1", "--replay", "--replay-duration", "2", "--fps", "10",
+                    "--frames", "20", "--video", str(video)], env=env, stdout=subprocess.DEVNULL,
+                   stderr=subprocess.PIPE, check=True, timeout=120)
+    width, height = PICTURE_SIZE
+    frames = video_frames(video, width, height)
+    middle = None
+    for index, raw in enumerate(frames):
+        black, green = [], []
+        for y in range(height):
+            for x in range(width):
+                i = 3 * (y * width + x)
+                r, g, b = raw[i], raw[i + 1], raw[i + 2]
+                if r < 40 and g < 40 and b < 40:
+                    black.append(x)
+                elif is_marker(r, g, b):
+                    green.append(x)
+        if not black and not green:
+            continue
+        left, right = min(black + green), max(black + green)
+        middle = (left + right) / 2
+        leaked = [x for x in green if x < middle - 4]
+        assert not leaked, f"frame {index}: the marker shows in the redacted half at x={leaked[0]}"
+    assert middle is not None, "no frame shows the picture"
+    assert any(x > middle + 4 for x in green), "the last frame does not show the unredacted half"
+    print("PASS redacted picture in the replay video", flush=True)
 
 
 if __name__ == "__main__":

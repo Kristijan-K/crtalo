@@ -5,6 +5,7 @@
 //! take a `--snap` or a `--video` fails here, not later in the MCP tools.
 //! Debug builds always take Rune's agent flags, so a release-only break shows only in a release run:
 //! `cargo test --release --locked --test headless_render` is the build `bin/install` ships.
+use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -406,6 +407,91 @@ fn a_document_that_cannot_be_split_is_the_same_video_in_one_run() {
     assert!(
         fs::read(&single).unwrap() == fs::read(&asked).unwrap(),
         "the videos differ"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A document with one 400 by 200 picture, solid marker green and redacted on its left half, with
+/// the picture beside it in `redacted.assets`.
+fn redacted_picture_document(root: &Path) -> PathBuf {
+    // An asset is named by its content's SHA-256, as the app names the files it stores.
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(200, 100, image::Rgba([18, 200, 40, 255]))
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    let bytes = png.into_inner();
+    let digest: String = Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let asset = format!("sha256-{digest}.png");
+    let folder = root.join("redacted.assets");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(folder.join(&asset), &bytes).unwrap();
+    let document = serde_json::json!({
+        "version": 2,
+        "meta": {"title": "redaction"},
+        "viewport": {"pan_x": 0, "pan_y": 0, "zoom": 1},
+        "elements": [{
+            "id": "picture",
+            "kind": "image",
+            "x": 100,
+            "y": 100,
+            "w": 400,
+            "h": 200,
+            "style": {"stroke": "transparent", "fill": "transparent"},
+            "image": {"asset": asset, "natural": [200, 100], "redact": [[0.0, 0.0, 0.5, 1.0]]}
+        }]
+    });
+    let path = root.join("redacted.json");
+    fs::write(&path, document.to_string()).unwrap();
+    path
+}
+
+#[test]
+fn a_redacted_picture_is_drawn_black_in_the_png_export() {
+    let root = workspace();
+    let document = redacted_picture_document(&root);
+    let png = root.join("redacted.png");
+    let output = render_document(
+        &root,
+        &document,
+        &[
+            "--canvas-only",
+            "--theme",
+            "light",
+            "--fit",
+            "--size",
+            "600x400",
+            "--scale",
+            "1",
+            "--snap",
+            png.to_str().unwrap(),
+            "--frames",
+            "1",
+        ],
+    );
+    assert_succeeded(&output);
+    let picture = image::open(&png).unwrap().to_rgba8();
+    assert_eq!(picture.dimensions(), (600, 400));
+    // The picture is the only thing drawn, so its redacted half is the black share of its pixels.
+    let (mut black, mut green) = (0usize, 0usize);
+    for pixel in picture.pixels() {
+        let [r, g, b, _] = pixel.0;
+        if r < 40 && g < 40 && b < 40 {
+            black += 1;
+        } else if r.abs_diff(18) < 40 && g.abs_diff(200) < 40 && b.abs_diff(40) < 40 {
+            green += 1;
+        }
+    }
+    assert!(
+        green > 0,
+        "the picture is not drawn: no green pixels in {png:?}"
+    );
+    let share = black as f64 / (black + green) as f64;
+    assert!(
+        (0.45..=0.55).contains(&share),
+        "the redaction is {share:.3} of the picture's pixels, not its left half ({black} black, {green} green)"
     );
     let _ = fs::remove_dir_all(&root);
 }
