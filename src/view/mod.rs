@@ -6,10 +6,11 @@ mod history;
 mod inline_text;
 mod layers;
 mod modal;
-mod present;
 #[cfg(test)]
 mod panel_tests;
 mod paste_chooser;
+mod present;
+mod recovery;
 mod replay_bar;
 mod style_panel;
 mod toolbar;
@@ -149,6 +150,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = layers::panel_view(root, s, h, &p);
     root = history::panel_view(root, s, w, &p);
     root = ai_panel::panel_view(root, s, w, h, &p);
+    root = recovery::banner(root, s, w, &p);
     root = chrome::status(root, s, &p);
     if s.popover.is_some() {
         root = root.child(

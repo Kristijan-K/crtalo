@@ -44,6 +44,7 @@ pub(crate) fn state() -> AppState {
         slideshow: None,
         versions: Default::default(),
         changes: Default::default(),
+        recovery: Default::default(),
         cursor: None,
         canvas_size: [1200.0, 800.0],
         status: String::new(),

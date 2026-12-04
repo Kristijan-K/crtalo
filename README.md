@@ -27,7 +27,11 @@ Images belong in a folder beside the drawing: `name.rune-canvas.json` uses `name
 
 Version 1 drawings still open; they upgrade to version 2 on the first edit. Explicit colours are preserved in both themes, while `auto` ink follows the paper. New pen strokes record their points and elapsed milliseconds; pressure is not invented when the input device does not supply it.
 
-An untitled drawing is never written to disk automatically. **Save it before closing**: the current Rune close hook cannot prompt or prevent the window from closing, so an unsaved drawing is lost on close. Older recovery documents are not deleted or opened automatically; use Open to access one if needed.
+An untitled drawing is never written to disk as a document. While it has changes, OpenDraw copies it to a private recovery folder, `~/.local/share/opendraw/recovery/`, every 30 seconds and on close. On the next start with no file, a banner offers to recover the newest copy left by a window that is no longer running (the check uses `/proc`, so it works on Linux). **Recover** loads it as an untitled drawing; **Discard** moves it to `recovery/trash/`, which is deleted after seven days. Saving the drawing removes its copy. Older `recovered-*` copies from failed close-time saves are not opened automatically; use Open to access one if needed.
+
+**Named versions.** Ctrl+Alt+S saves a named version of a saved drawing, "Version 3, 10:42" by default, into `<name>.history/` beside it. File > History lists the versions, newest first. **Preview** shows one read-only until you close it; **Restore** makes its content the drawing in one undo step, after first saving the current content as an automatic "Before restore" version (file names end in `-auto`). Rename changes a version's name. At most 200 versions are kept; the oldest automatic ones go first.
+
+**Presenting.** F5 or File > Present shows each frame as a slide, in drawing order (reorder frames in the Layers panel), fitted to the window. Arrow keys, space or a click go to the next slide, Left or Backspace to the previous; R replays the current slide; Q still gives the laser pointer; Esc leaves and the drawing's own view is unchanged. A drawing without frames presents as one slide.
 
 ## Draw
 

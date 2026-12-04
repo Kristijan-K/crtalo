@@ -7,11 +7,12 @@ mod document;
 mod edit;
 mod gesture;
 pub mod headless;
+pub mod history;
 mod keys;
 pub mod palette;
 pub mod paste;
-pub mod history;
 mod present;
+mod recovery;
 mod replay_bar;
 mod selection;
 pub mod style;
@@ -137,6 +138,8 @@ pub struct AppState {
     pub versions: history::VersionState,
     /// What the last AI run changed, until the next edit. See changes.rs.
     pub changes: changes::ChangeSet,
+    /// Recovery copies of an untitled drawing, and the banner offering one. See recovery.rs.
+    pub recovery: recovery::RecoveryState,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -272,6 +275,7 @@ impl AppState {
             slideshow: None,
             versions: Default::default(),
             changes: Default::default(),
+            recovery: Default::default(),
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status: status.into(),
@@ -391,11 +395,14 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         s.store.document = crate::replay::moment(document, seconds, *target, *tip);
         return true;
     }
-    let presenting = s.presentation_busy(Instant::now());
+    let now = Instant::now();
+    let presenting = s.presentation_busy(now);
+    s.tick_recovery(now);
     s.poll(tx) || expired || presenting
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());
+    s.find_recovery_offer();
     if let Ok(mut slot) = s.waker.lock() {
         *slot = Some(waker);
     }
