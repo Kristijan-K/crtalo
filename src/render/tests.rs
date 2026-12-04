@@ -1,5 +1,5 @@
 use super::*;
-use crate::scene::{Arrowhead, Bindings, Route};
+use crate::scene::{Arrowhead, Bindings, Brush, FillStyle, Route};
 use rune::{Cx, Env, Runtime, TextEdit};
 
 fn theme(paper: Option<&str>, dark: bool) -> Theme {
@@ -293,5 +293,32 @@ fn unrelated_changes_reuse_every_drawing() {
         DRAWN.load(Ordering::SeqCst),
         settled + 1,
         "one change redraws one element"
+    );
+}
+
+#[test]
+fn washes_are_painted_before_ink_and_keep_document_order() {
+    let mut d = Document::default();
+    let mut push = |id: &str, kind: &str, brush: Option<Brush>, fill: FillStyle| {
+        let mut e = Element::new(kind, 0.0, 0.0);
+        e.id = id.into();
+        e.brush = brush;
+        e.style.fill_style = fill;
+        d.elements.push(e);
+    };
+    push("ink-1", "freehand", Some(Brush::Ink), FillStyle::Solid);
+    push("marker-1", "freehand", Some(Brush::Marker), FillStyle::Solid);
+    push("ink-2", "freehand", None, FillStyle::Solid);
+    push("hatch", "freehand", Some(Brush::Ink), FillStyle::Hatch);
+    push("highlight", "freehand", Some(Brush::Highlighter), FillStyle::Solid);
+    push("fill", "freehand", None, FillStyle::Marker);
+    push("frame", "frame", None, FillStyle::Solid);
+    let ids: Vec<&str> = paint_order(&d)
+        .into_iter()
+        .map(|i| d.elements[i].id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        ["marker-1", "hatch", "highlight", "fill", "frame", "ink-1", "ink-2"]
     );
 }
