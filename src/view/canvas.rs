@@ -51,6 +51,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     if s.preview.is_none() {
         drawing = selection(drawing, s, doc, p);
     }
+    drawing = changes(drawing, s, p, w, h);
     drawing = gesture_preview(drawing, s, context, theme, w, h);
     drawing = marquee(drawing, s, p, w, h);
     drawing = image_drag(drawing, s, p);
@@ -202,6 +203,68 @@ fn laser(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     }
     root = root.child(canvas(shape).key("laser").size(w, h).absolute(0.0, 0.0));
     root
+}
+
+/// Outlines what the last AI run changed until the next edit: green for added elements, amber
+/// for changed ones, and faint dashed ghosts where removed elements were.
+fn changes(root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+    let set = &s.changes;
+    if !set.shown || set.is_empty() {
+        return root;
+    }
+    let doc = &s.store.document;
+    let index = Index::new(doc);
+    let green = rune::color::hex("#2f9e44").unwrap();
+    let amber = rune::color::hex("#e67700").unwrap();
+    let mut shape = Shape::new();
+    for element in &doc.elements {
+        let colour = if set.added.contains(&element.id) {
+            green
+        } else if set.changed.contains(&element.id) {
+            amber
+        } else {
+            continue;
+        };
+        let rect = geometry::bounds(&index, element);
+        shape = outline(shape, s, rect, colour, false);
+    }
+    for ghost in &set.ghosts {
+        shape = outline(shape, s, *ghost, p.muted.alpha(0.6), true);
+    }
+    root.child(
+        canvas(shape)
+            .key("ai-changes")
+            .size(w, h)
+            .absolute(0.0, 0.0),
+    )
+}
+
+/// A rectangle's outline on screen, padded a little. Dashed outlines are for removed elements.
+fn outline(mut shape: Shape, s: &AppState, rect: [f32; 4], colour: Color, dashed: bool) -> Shape {
+    const PAD: f32 = 5.0;
+    let a = s.world_to_screen(rect[0], rect[1]);
+    let b = s.world_to_screen(rect[2], rect[3]);
+    let (l, t, r, bottom) = (a[0] - PAD, a[1] - PAD, b[0] + PAD, b[1] + PAD);
+    let corners = [[l, t], [r, t], [r, bottom], [l, bottom], [l, t]];
+    for pair in corners.windows(2) {
+        let (from, to) = (pair[0], pair[1]);
+        if !dashed {
+            shape = shape.line(from, to, 2.5, LineCap::Round, colour);
+            continue;
+        }
+        let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+        let length = dx.hypot(dy).max(1.0);
+        let (ux, uy) = (dx / length, dy / length);
+        let mut at = 0.0;
+        while at < length {
+            let end = (at + 8.0).min(length);
+            let p0 = [from[0] + ux * at, from[1] + uy * at];
+            let p1 = [from[0] + ux * end, from[1] + uy * end];
+            shape = shape.line(p0, p1, 1.5, LineCap::Butt, colour);
+            at += 14.0;
+        }
+    }
+    shape
 }
 
 fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette) -> El {

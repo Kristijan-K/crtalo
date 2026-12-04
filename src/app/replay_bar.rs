@@ -98,6 +98,16 @@ impl ReplayBar {
 }
 
 impl AppState {
+    /// Opens the replay of `document` (a part of the drawing), playing from the start.
+    pub(super) fn open_replay_document(&mut self, document: Document) {
+        let mut bar = ReplayBar::new(document, Speed::One);
+        bar.playing = true;
+        bar.last = Some(Instant::now());
+        self.replay_bar = Some(bar);
+        self.modal = Modal::Replay;
+        self.status = "Replaying the slide".into();
+    }
+
     /// Opens the replay of the current drawing, playing from the start.
     pub fn open_replay(&mut self) {
         if self.gesture.is_some() || self.active_session.is_some() || self.modal != Modal::None {

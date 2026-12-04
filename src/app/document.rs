@@ -72,6 +72,8 @@ impl AppState {
     }
 
     pub(super) fn perform_document_action(&mut self, action: DocumentAction) -> Result<(), String> {
+        // Whatever was untitled is being replaced; its recovery copy goes with it.
+        self.forget_recovery();
         let (document, opened) = match action {
             DocumentAction::New => (Document::default(), None),
             DocumentAction::Open {
@@ -102,6 +104,8 @@ impl AppState {
         self.tool = Tool::Select;
         self.cursor = None;
         self.preview = None;
+        self.versions.preview = None;
+        self.versions.renaming = None;
         self.saving = false;
         self.error = None;
         self.status = if self.file.is_some() {
@@ -200,6 +204,7 @@ impl AppState {
         // The images were copied beside the new file before it was written.
         self.assets = Assets::for_document(&path).with_waker_of(&self.assets);
         self.file = Some(path.clone());
+        self.forget_recovery();
         self.saving = false;
         self.error = None;
         self.status = format!("Saved: {}", path.display());
@@ -589,6 +594,10 @@ pub fn close(s: &mut AppState, _: &mut Tx) {
                 eprintln!("OpenDraw: {e}; could not write a recovery copy: {recovery}")
             }
         }
+    }
+    // An untitled drawing with changes is kept for the next start; the banner offers it back.
+    if let Err(e) = s.write_recovery_to(&app_data().join("recovery")) {
+        eprintln!("OpenDraw: could not keep the unsaved drawing for recovery: {e}");
     }
     s.cancel_ai();
     // Removes the private image folder of a drawing that was never saved.

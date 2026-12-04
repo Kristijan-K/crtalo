@@ -147,6 +147,25 @@ pub fn create_new(path: &Path, document: &Document) -> Result<Option<Vec<u8>>, S
     result
 }
 
+/// Writes a document atomically with private permissions, for named versions and recovery
+/// copies. Its images are the caller's to keep beside it.
+pub fn write_private(path: &Path, document: &Document) -> Result<(), String> {
+    atomic_write(path, &document_bytes(document)?)
+}
+
+/// Creates a directory only this user can enter (for versions and recovery copies).
+pub fn create_private_dir(directory: &Path) -> Result<(), String> {
+    fs::create_dir_all(directory)
+        .map_err(|e| format!("Cannot create {}: {e}", directory.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("Document has no parent directory")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
