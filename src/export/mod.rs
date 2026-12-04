@@ -3,6 +3,7 @@
 mod cards;
 pub mod excalidraw;
 pub mod files;
+pub mod mermaid;
 pub mod pdf;
 
 use crate::geometry::{self, Index, Point};

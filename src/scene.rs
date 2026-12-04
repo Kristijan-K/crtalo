@@ -242,6 +242,18 @@ pub struct ImageData {
     pub redact: Vec<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub alt: Option<String>,
+    /// The text this picture was drawn from, when it was drawn from text (a Mermaid diagram, say),
+    /// so the source can be kept with the picture.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<PictureSource>,
+}
+
+/// The text a picture was drawn from, and what kind of text it is.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct PictureSource {
+    /// `mermaid` for now.
+    pub format: String,
+    pub text: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]

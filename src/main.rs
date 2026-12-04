@@ -27,6 +27,10 @@ fn main() {
         return;
     }
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if export::mermaid::requested(&args) {
+        export::mermaid::run_picture();
+        return;
+    }
     if let Some(result) = export::files::run(&args) {
         if let Err(e) = result {
             eprintln!("OpenDraw export: {e}");

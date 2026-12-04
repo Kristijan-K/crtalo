@@ -3,6 +3,7 @@
 //! of the same text.
 use super::command::Tool;
 use super::{AppState, Modal};
+use crate::export;
 use crate::import::{self, Format, Imported, Options};
 use crate::scene::{Author, Element, Hand, ImageData};
 use rune::{ClipboardContent, Tx};
@@ -51,6 +52,9 @@ impl PasteChoice {
         if let Some(shapes) = self.shapes {
             rows.push(("Shapes", shapes));
         }
+        if self.offers_picture() {
+            rows.push(("Picture", Format::Picture));
+        }
         rows.push(("Code", Format::Code));
         rows.push(("Text", Format::Text));
         rows
@@ -59,6 +63,7 @@ impl PasteChoice {
     /// The row that a format belongs to, so Prose and Url show as Text.
     pub fn row_of(format: Format) -> &'static str {
         match format {
+            Format::Picture => "Picture",
             Format::Code => "Code",
             Format::Text | Format::Prose | Format::Url => "Text",
             _ => "Shapes",
@@ -67,6 +72,13 @@ impl PasteChoice {
 
     pub fn expired(&self) -> bool {
         self.shown.elapsed() >= CHOOSER_LIFETIME
+    }
+
+    /// A Mermaid diagram that cannot become shapes can still be drawn as a picture.
+    pub fn offers_picture(&self) -> bool {
+        self.shapes.is_none()
+            && import::mermaid_kind(&self.text).is_some()
+            && rune_kit::mermaid::supported(&self.text)
     }
 }
 
@@ -288,6 +300,9 @@ impl AppState {
         if choice.chosen == format {
             return;
         }
+        if format == Format::Picture {
+            return self.choose_picture(choice);
+        }
         let options = self.import_options(choice.at);
         let imported = match self.reading(format, &choice.text, &options) {
             Ok(imported) => imported,
@@ -308,6 +323,47 @@ impl AppState {
             ids,
             ..choice
         });
+    }
+
+    /// The chooser's Picture row: the Mermaid text drawn to PNG, kept with its source, in place of
+    /// the paste's own step, as a reading is.
+    fn choose_picture(&mut self, choice: PasteChoice) {
+        let dark = self.dark.get();
+        let drawn = export::mermaid::render_png(&choice.text, dark)
+            .and_then(|png| self.picture_for_source(&png, &choice.text, choice.at));
+        let element = match drawn {
+            Ok(element) => element,
+            Err(e) => {
+                self.error = Some(e);
+                return;
+            }
+        };
+        self.store.undo();
+        self.selected.clear();
+        let ids = self.add_elements(vec![element], Vec::new());
+        if ids.is_empty() {
+            return;
+        }
+        self.paste_choice = Some(PasteChoice {
+            revision: self.store.revision,
+            chosen: Format::Picture,
+            ids,
+            ..choice
+        });
+    }
+
+    /// An image element for a picture drawn from `text`, centred on `at`.
+    fn picture_for_source(&self, png: &[u8], text: &str, at: [f32; 2]) -> Result<Element, String> {
+        let mut e = self.picture_element(png, 1.0)?;
+        if let Some(data) = e.image.as_mut() {
+            data.source = Some(crate::scene::PictureSource {
+                format: "mermaid".into(),
+                text: text.to_owned(),
+            });
+        }
+        e.x = at[0] - e.w / 2.0;
+        e.y = at[1] - e.h / 2.0;
+        Ok(e)
     }
 
     /// Dropped or pasted files. Pictures and code files are laid out together in one step; the

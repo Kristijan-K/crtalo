@@ -497,6 +497,7 @@ mod tests {
 }
 
 /// The fields every Excalidraw element has.
+#[cfg(test)]
 const COMMON_FIELDS: &[&str] = &[
     "id",
     "type",
@@ -526,6 +527,7 @@ const COMMON_FIELDS: &[&str] = &[
 ];
 
 /// The fields Excalidraw's own loader reads for each element type, beyond `COMMON_FIELDS`.
+#[cfg(test)]
 fn required_fields(kind: &str) -> &'static [&'static str] {
     match kind {
         "text" => &[
