@@ -15,6 +15,7 @@ pub mod palette;
 pub mod paste;
 mod present;
 mod recovery;
+pub mod region;
 mod replay_bar;
 mod selection;
 pub mod style;
@@ -93,6 +94,9 @@ enum DocumentAction {
 pub struct AppState {
     pub store: Store,
     pub selected: Vec<String>,
+    /// A part of the canvas the person marked with the Region tool, `[left, top, right, bottom]`
+    /// in world units. Tidy and AI work only inside it. Never saved. See region.rs.
+    pub region: Option<[f32; 4]>,
     pub tool: Tool,
     /// Style, brush and hand applied to a new element when nothing is selected.
     pub defaults: Defaults,
@@ -283,6 +287,7 @@ impl AppState {
         let mut state = Self {
             store: Store::new(document).expect("loaded documents have already been validated"),
             selected: Vec::new(),
+            region: None,
             tool: Tool::Select,
             defaults: Defaults::default(),
             modal: Modal::None,

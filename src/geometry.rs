@@ -1487,13 +1487,24 @@ fn contains(e: &Element, p: Point, margin: f32) -> bool {
 
 /// The topmost visible element under a point.
 pub fn hit(document: &Document, x: f32, y: f32) -> Option<String> {
+    hit_where(document, x, y, |_| true)
+}
+
+/// The topmost visible element under a point that `allowed` accepts. Elements it refuses are
+/// passed over, so the element beneath them can be found.
+pub fn hit_where(
+    document: &Document,
+    x: f32,
+    y: f32,
+    allowed: impl Fn(&Element) -> bool,
+) -> Option<String> {
     let index = Index::new(document);
     let slack = 8.0 / document.viewport.zoom;
     draw_order(document)
         .into_iter()
         .rev()
         .map(|i| &document.elements[i])
-        .find(|e| !e.hidden && touches(&index, e, [x, y], slack))
+        .find(|e| !e.hidden && allowed(e) && touches(&index, e, [x, y], slack))
         .map(|e| e.id.clone())
 }
 

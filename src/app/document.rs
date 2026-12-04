@@ -101,6 +101,7 @@ impl AppState {
         }
         .with_waker_of(&self.assets);
         self.selected.clear();
+        self.region = None;
         self.tool = Tool::Select;
         self.cursor = None;
         self.preview = None;

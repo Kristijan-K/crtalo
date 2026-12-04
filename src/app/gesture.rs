@@ -35,6 +35,11 @@ pub(super) enum Gesture {
         current: [f32; 2],
         additive: bool,
     },
+    /// Marking a region for Tidy or AI with the Region tool.
+    Region {
+        start: [f32; 2],
+        current: [f32; 2],
+    },
     Resize {
         before: Document,
         ids: Vec<String>,
@@ -73,6 +78,10 @@ pub(super) enum Gesture {
     },
     Pan {
         last: [f32; 2],
+    },
+    /// A press with the Pin tool. A release close to it places a pin there.
+    Pin {
+        start: Point,
     },
     /// A drag with the image tool over the selected picture.
     Image {
@@ -371,6 +380,13 @@ impl AppState {
             });
             return;
         }
+        if self.tool == Tool::Region {
+            self.gesture = Some(Gesture::Region {
+                start: point,
+                current: point,
+            });
+            return;
+        }
         if self.tool == Tool::Eraser {
             self.gesture = Some(Gesture::Erase {
                 before: self.store.document.clone(),
@@ -403,6 +419,10 @@ impl AppState {
                     12.0 / self.store.document.viewport.zoom,
                 ),
             });
+            return;
+        }
+        if self.tool == Tool::Pin {
+            self.gesture = Some(Gesture::Pin { start: point });
             return;
         }
         if let Some(kind) = self.tool.shape_kind() {
@@ -511,6 +531,7 @@ impl AppState {
                 let duplicates = Self::remap_elements(&originals, [0.0, 0.0]);
                 let new_ids: Vec<String> = duplicates.iter().map(|e| e.id.clone()).collect();
                 self.store.document.elements.extend(duplicates);
+                annotate::continue_pins(&mut self.store.document, &new_ids);
                 self.selected = new_ids.clone();
                 self.gesture = Some(Gesture::Move {
                     before,
@@ -575,7 +596,9 @@ impl AppState {
                 }
             }
             Some(Gesture::Marquee { current, .. }) => *current = point,
+            Some(Gesture::Region { current, .. }) => *current = point,
             Some(Gesture::Image { current, .. }) => *current = point,
+            Some(Gesture::Pin { .. }) => {}
             Some(Gesture::Resize {
                 before,
                 ids,
@@ -776,11 +799,16 @@ impl AppState {
                 self.finish_marquee(start, current, additive);
             }
             Some(Gesture::Marquee { .. }) => {}
+            Some(Gesture::Region { start, .. }) if !drag.cancelled() => {
+                self.finish_region(start, point);
+            }
+            Some(Gesture::Region { .. }) => {}
             Some(Gesture::Image {
                 mode, image, start, ..
             }) if !drag.cancelled() => {
                 self.finish_image_gesture(mode, image, start, point);
             }
+            Some(Gesture::Pin { start }) if !drag.cancelled() => self.finish_pin(start, point),
             Some(Gesture::Stroke(mut pen)) if !drag.cancelled() => {
                 // A release can be the first event at its final position.
                 pen.move_to(point);
@@ -1137,6 +1165,19 @@ impl AppState {
         match &self.gesture {
             Some(Gesture::Stroke(pen)) if pen.highlighter => Some(Brush::Highlighter),
             Some(Gesture::Stroke(_)) => Some(self.defaults.brush),
+            _ => None,
+        }
+    }
+
+    /// The region being dragged out right now, in world units.
+    pub fn region_draft(&self) -> Option<[f32; 4]> {
+        match &self.gesture {
+            Some(Gesture::Region { start, current }) => Some([
+                start[0].min(current[0]),
+                start[1].min(current[1]),
+                start[0].max(current[0]),
+                start[1].max(current[1]),
+            ]),
             _ => None,
         }
     }

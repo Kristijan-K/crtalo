@@ -68,12 +68,14 @@ Select a picture to show the image toolbar:
 - **Crop**: drag a rectangle, then Enter applies it or Escape cancels.
 - **Redact**: each drag adds a solid block. Export destroys the pixels under it.
 - **Trace**: dims the picture to 35% and locks it, so you can draw over it. Trace again to restore it.
-- **Steps**: click to drop numbered markers. Renumber puts them in drawing order.
+- **Steps**: click to drop numbered pins on the picture. Renumber puts them in drawing order.
 - **Callout**: drag from a point to where the note goes, then type the note.
 - **Spotlight**: dims everything outside a rectangle you drag.
 - **Lock**, **Reset** (removes the crop, redactions and spotlight) and **Renumber**.
 
 Marks drawn over a picture belong to it. They move, scale and delete with it. Ctrl+Shift+C copies the selection, or the whole drawing, as a PNG.
+
+Pins are numbered markers on anything: a picture, code card, table, shape, lane or the blank canvas. Press **N** (the Pin tool) and click. Pins on a picture count on their own, 1, 2, 3 for that picture. All other pins, on the canvas, a box, a code card or any other element, count 1, 2, 3 across the drawing, so a walkthrough reads in one sequence. A pin belongs to what it is on and moves and deletes with it. Escape returns to the pointer. **Renumber pins** in the right-click menu puts a series back in order: the series of the selected pins, or every series when none is selected. A pin placed with the MCP `pins` tool can carry a note.
 
 To mark up a screenshot straight from the command line, use `opendraw annotate`. On Omarchy you can bind a region capture to it:
 
@@ -140,6 +142,20 @@ The model draws as it works. You see live strokes, and you can pause, take the p
 
 Settings holds the OpenCode server and the model. The gear button lists tool-capable models. See [Privacy and security](#privacy-and-security) for what leaves your machine.
 
+### Regions: Tidy or ask AI about only part of the drawing
+
+![A region marked around the top cluster, with the Tidy and Ask AI bar under it](demo/region/02-region-marked.png)
+
+Press `Z` (or pick **Region** in the toolbar, the last tool) and drag a rectangle over part of the canvas. Everything outside it is dimmed, and what is mostly inside it (at least half of each element) is selected. A bar under the region offers:
+
+- **Tidy**: snaps sizes and corners to the grid, levels boxes that are nearly in a row or column, gives rows and columns of three or more equal gaps, and straightens loose lines and arrows. It needs no model and is deterministic. It changes nothing outside the region, skips locked and rotated elements, and is one undo step.
+- **Ask AI**: opens the AI panel scoped to the region ("Region · 5 objects · AI stays inside it"). The run is shown the marked part and may only add or change things that stay inside it; an edit that reaches outside is refused, and so is deleting anything that was not in the region. Tidy with nothing in the region changes nothing.
+- **×** clears the region. So do `Esc` and a click on empty canvas with the Region tool. A region is never saved.
+
+Selecting a few elements works the same way: Tidy and the AI panel act on the selection when there is no region. The tests cover the scope rules (`canvas_api::draft`), the tidy algorithm (`app::region`) and the toolbar flow (`view::panel_tests`). [A 24-second recording](demo/region/region-scope.mp4) shows the whole flow on the real window; it types a request but does not run the AI.
+
+**A real AI run.** In [demo/region/real-ai](demo/region/real-ai) the real window (not an offscreen render) is driven by [window.script.json](demo/region/real-ai/window.script.json) with Rune's `--window-script`: two pen strokes (a fish and a house), the Region tool around the fish, Ask AI in Draw mode, and the prompt "Color this fish and make it look nicer…". The model (`openai/gpt-6-luna#max`) took about 4½ minutes and replaced the fish stroke with 57 elements (outline, fins, orange and teal colour, scales, an eye, shading). The saved drawing shows all 57 inside the region and the house untouched. This run calls a real model and costs credits, so it is a manual check and not part of `cargo test`: `opendraw --file X.rune-canvas.json --window-script SCRIPT.json` on a scratch copy.
+
 ### AI from OpenCode chats (MCP and HTTP)
 
 OpenDraw also runs a separate local service. It draws independent drawings while the editor is open or closed, and it never changes the open window's document. Its MCP tool takes a structured plan written by the chat's own model, so it makes no extra model call. The HTTP API also accepts a prompt, which uses the OpenDraw OpenCode settings.
@@ -194,6 +210,8 @@ curl -sS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7332/v1/jobs/JOB_ID
 # Use the returned document, png, or mp4 URL with the same Authorization header.
 ```
 
+`video` takes `chrome: true` (off by default) to replay inside the whole app window, with its toolbar and panels, instead of the canvas alone.
+
 A plan uses a 1200×800 canvas and an ordered list of editable elements. Each element needs `id`, `kind`, `x`, `y`, `w` and `h`. Paths (`freehand`, `line`, `arrow`) need at least two `points` relative to `x,y`. Coordinates outside the canvas are not fitted automatically. The MCP tool's schema lists every allowed kind and field.
 
 A `prompt` job makes a separate OpenCode request and can use model credits. It needs a tool-capable configured model. The MCP interface accepts plans only.
@@ -220,11 +238,13 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `T` | Text (opens a text box; double-click an element to edit its label) |
 | `S` | Sticky note at the pointer |
 | `F` | Frame at the pointer |
+| `N` | Pin (numbered marker): click to drop one on the element under the pointer, or on the canvas |
 | ```` | Code card at the pointer (the backtick key) |
 | `I` | Image tool |
 | `U`, then `B` / `I` / `K` / `N` | UI button, input, card or navbar |
 | `Y` | Eyedropper |
 | `Q` | Laser pointer |
+| `Z` | Region: drag to mark part of the canvas, then Tidy it or Ask AI |
 | `Esc` | Clear the tool and selection; closes the open panel or dialog first |
 | `?` | Show all shortcuts |
 | **Selection and editing** | |
@@ -385,6 +405,15 @@ The test suite covers rendering and shared geometry, assets and save ordering, h
 The pictures in this README were rendered headless at 1440×900, and the tour at 1280×800, with the flags described above. The tour was recorded from a Rune script.
 
 ## Recordings
+
+**Recording the window, with its toolbars and panels.** The window is off by default everywhere and an option where it matters:
+
+- **Live app:** File > Replay drawing, then the **UI** button on the replay bar, then **MP4**. Off, the MP4 is the drawing alone, fitted; on, it replays inside the whole window.
+- **Headless service (MCP and HTTP):** `export` takes `chrome: true` for `png`, `mp4` and `gif`, and `create_drawing`'s `video` takes `chrome: true`. `export` also takes `ui_script`: clicks, drags and key presses played on the real toolbar, with a ripple where the pointer presses and keycaps for keys, so a video shows how an option is chosen. Events can name drawing elements by id, so no pixel coordinates are needed. See `skills/opendraw/export-and-replay.md`.
+- **From a script:** `bin/record-demo DOCUMENT SCRIPT.json OUT.mp4` records any Rune input script on a copy of the document, without a display, a model or your settings. `demo/region/region-tidy.script.json` is the script of the region demo.
+
+- [Region demo (MP4, 24 s)](demo/region/region-scope.mp4), recorded with `bin/record-demo`, and its stills in [demo/region](demo/region): the Region tool, the marked region, Tidy inside it only, one undo, a second region, and the AI panel scoped to it.
+- [The same through the headless MCP (MP4, 10 s)](demo/region/headless-ui-demo.mp4), from `export` with `chrome` and the `ui_script` in [headless-ui-script.json](demo/region/headless-ui-script.json).
 
 - [Tour (MP4, 53 s)](demo/opendraw-tour.mp4): draws, colour changes, a pasted Mermaid chart, a pasted screenshot with a callout and a redaction, the AI panel with a typed (not run) request, the fox drawing's replay, and one presented slide.
 - Earlier, from the development app on an isolated X11 desktop: [live generation and editing (80 s)](demo/opendraw-live.mp4) and [live AI cleanup (85 s)](demo/opendraw-editing-live.mp4). The diagrams there came from OpenCode Go / DeepSeek. The first shows the safety-updated build with an idle interval trimmed; the cleanup recording was made before those fixes. The [fixture prototype](demo/opendraw-design-preview.mp4) is separate and is labelled as such.

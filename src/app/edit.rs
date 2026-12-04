@@ -208,7 +208,8 @@ impl AppState {
             return;
         }
         let mut next = self.store.document.clone();
-        let ids = super::annotate::with_marks(&self.store.document, &self.selected);
+        let marks = super::annotate::with_marks(&self.store.document, &self.selected);
+        let ids = super::annotate::with_pins(&self.store.document, &marks);
         let deleted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
         next.elements.retain(|e| !ids.contains(&e.id));
         for e in &mut next.elements {

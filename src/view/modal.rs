@@ -258,6 +258,10 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     p,
                     "Ctrl+N  New          Ctrl+O  Open          Ctrl+S  Save",
                 ))
+                .child(small(
+                    p,
+                    "Z  Region: mark part of the canvas, then Tidy it or Ask AI",
+                ))
                 .child(small(p, "Ctrl+Shift+S  Save as"))
                 .child(button(p, "Close", true).on_press(|s: &mut AppState| s.modal = Modal::None)),
             Modal::ConfirmDiscard => {

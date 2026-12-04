@@ -1,0 +1,109 @@
+[
+ {
+  "t": 0,
+  "type": "mark",
+  "name": "start"
+ },
+ {
+  "t": 1.6,
+  "type": "click",
+  "key": "tool-region"
+ },
+ {
+  "t": 2.4,
+  "type": "mark",
+  "name": "tool-picked"
+ },
+ {
+  "t": 2.6,
+  "type": "drag",
+  "x": 285,
+  "y": 165,
+  "dx": 690,
+  "dy": 175,
+  "dur": 1.4
+ },
+ {
+  "t": 4.6,
+  "type": "mark",
+  "name": "region-marked"
+ },
+ {
+  "t": 6,
+  "type": "click",
+  "key": "region-tidy"
+ },
+ {
+  "t": 7.4,
+  "type": "mark",
+  "name": "tidied"
+ },
+ {
+  "t": 9,
+  "type": "key",
+  "name": "z",
+  "cmd": true
+ },
+ {
+  "t": 10.4,
+  "type": "mark",
+  "name": "undone"
+ },
+ {
+  "t": 11.6,
+  "type": "key",
+  "name": "z",
+  "cmd": true,
+  "shift": true
+ },
+ {
+  "t": 12.6,
+  "type": "mark",
+  "name": "redone"
+ },
+ {
+  "t": 13.4,
+  "type": "key",
+  "name": "Escape"
+ },
+ {
+  "t": 14.2,
+  "type": "click",
+  "key": "tool-region"
+ },
+ {
+  "t": 15,
+  "type": "drag",
+  "x": 285,
+  "y": 420,
+  "dx": 690,
+  "dy": 175,
+  "dur": 1.4
+ },
+ {
+  "t": 17,
+  "type": "mark",
+  "name": "second-region"
+ },
+ {
+  "t": 18.2,
+  "type": "click",
+  "key": "region-ai"
+ },
+ {
+  "t": 19.6,
+  "type": "type",
+  "text": "Turn these into a database pipeline",
+  "every": 0.06
+ },
+ {
+  "t": 22.6,
+  "type": "mark",
+  "name": "ai-scoped"
+ },
+ {
+  "t": 24,
+  "type": "mark",
+  "name": "end"
+ }
+]

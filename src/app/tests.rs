@@ -10,6 +10,7 @@ pub(crate) fn state() -> AppState {
     AppState {
         store: Store::new(Document::default()).unwrap(),
         selected: Vec::new(),
+        region: None,
         tool: Tool::Select,
         defaults: Defaults::default(),
         modal: Modal::None,

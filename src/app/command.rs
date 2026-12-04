@@ -20,11 +20,14 @@ pub enum Tool {
     Text,
     Sticky,
     Frame,
+    Pin,
     Image,
     Code,
     Ui,
     Laser,
     Eyedropper,
+    /// Drag a rectangle to mark part of the canvas for Tidy or AI. See region.rs.
+    Region,
 }
 
 impl Tool {
@@ -153,6 +156,8 @@ pub enum Command {
     SelectTool(Tool),
     /// Save the selection as a stamp, after asking for its name.
     SaveStamp,
+    /// Number the pins in the series of the selected pins, or in every series when no pin is selected.
+    RenumberPins,
     /// Insert a default-size element of this tool's shape kind at the pointer.
     Insert,
     OpenText,
@@ -219,6 +224,11 @@ impl AppState {
         match command {
             Command::SelectTool(_) | Command::Deselect => !busy,
             Command::Insert | Command::OpenText => !busy,
+            Command::RenumberPins => {
+                !busy
+                    && !super::annotate::series_to_renumber(&self.store.document, &self.selected)
+                        .is_empty()
+            }
             Command::Undo => !busy && self.store.can_undo(),
             Command::Redo => !busy && self.store.can_redo(),
             Command::Delete | Command::Lock | Command::BringToFront | Command::SendToBack => {
@@ -310,6 +320,7 @@ impl AppState {
             Command::CycleSelection { backward } => self.cycle_selection(backward),
             Command::Group => self.group_selected(),
             Command::SaveStamp => self.begin_save_stamp(),
+            Command::RenumberPins => self.renumber_pins_selected(),
             Command::Ungroup => self.ungroup_selected(),
             Command::Lock => self.set_locked(true),
             Command::Unlock => self.set_locked(false),

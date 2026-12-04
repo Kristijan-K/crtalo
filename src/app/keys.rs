@@ -31,6 +31,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::None if s.presenting() => s.stop_presenting(),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.active_session.is_some() => s.cancel_ai(),
+            Modal::None if s.region.is_some() => s.clear_region(),
             Modal::None => s.run(Command::Deselect, tx),
             _ => {
                 s.modal = Modal::None;
@@ -298,6 +299,14 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Text(c) if c == "i" => {
             s.run(Command::SelectTool(Tool::Image), tx);
+            true
+        }
+        Key::Text(c) if c == "n" => {
+            s.run(Command::SelectTool(Tool::Pin), tx);
+            true
+        }
+        Key::Text(c) if c == "z" && !ev.mods.cmd && !ev.mods.ctrl => {
+            s.run(Command::SelectTool(Tool::Region), tx);
             true
         }
         Key::Text(c) if c == "y" => {
