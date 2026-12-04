@@ -151,7 +151,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .on_paste_content(|s: &mut AppState, content, tx| s.handle_paste_content(content, tx))
         .on_drop_files(|s: &mut AppState, files, tx| {
             // Files dropped from another app never move the pointer, so the drop's own point is
-            // where they go. Only a drop without a position falls back to the last pointer.
+            // where they go, unless a panel covers it: then they go to the nearest free canvas point.
+            // Only a drop without a position falls back to the last pointer.
             let at = match tx.drop_point() {
                 Some(p) => s.drop_world([p.window_x, p.window_y]),
                 None => s.cursor_world(),

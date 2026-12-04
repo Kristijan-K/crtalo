@@ -105,12 +105,10 @@ fn polygon_layer(out: &mut String, pieces: &[Vec<Point>], fill: rune::Color) {
     }
 }
 
-/// Stickies and frames are flat cards on screen, whatever their fill style, so a hatch does not
-/// apply to them.
+/// Stickies and frames are flat cards on screen, whatever their fill style: the renderer paints
+/// their fill as a plain surface, so the export does the same.
 fn flat_card(card: &mut Element) {
-    if card.style.fill_style == FillStyle::Hatch {
-        card.style.fill_style = FillStyle::Solid;
-    }
+    card.style.fill_style = FillStyle::Solid;
 }
 
 /// A marker fill on a box or outline, drawn as the renderer lays it down: a light wash over the

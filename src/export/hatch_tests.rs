@@ -180,16 +180,21 @@ fn hand_drawn_hatch_is_the_hands_passes_inside_the_shape() {
 }
 
 #[test]
-fn stickies_and_frames_stay_flat_cards_under_a_hatch_fill() {
+fn stickies_and_frames_stay_flat_cards_whatever_their_fill_style() {
     for kind in ["sticky", "frame"] {
-        let mut e = hatched(kind, None);
-        e.style.fill = HATCH.into();
-        let text = export(e);
-        assert!(pieces(&text).is_empty(), "{kind} is hatched in the export");
-        assert!(
-            text.contains(&format!("fill='{HATCH}'")),
-            "{kind} lost its flat fill"
-        );
+        for style in [FillStyle::Hatch, FillStyle::Marker, FillStyle::None] {
+            let mut e = hatched(kind, None);
+            e.style.fill_style = style;
+            let text = export(e);
+            assert!(
+                pieces(&text).is_empty(),
+                "{kind} {style:?} is hatched in the export"
+            );
+            assert!(
+                text.contains(&format!("fill='{HATCH}'")),
+                "{kind} {style:?} lost its flat fill"
+            );
+        }
     }
 }
 
