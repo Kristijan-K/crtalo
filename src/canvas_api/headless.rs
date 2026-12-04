@@ -591,7 +591,9 @@ impl ServiceHost {
             ExportFormat::Png => ("png", "png"),
             ExportFormat::Mp4 => ("mp4", "mp4"),
             ExportFormat::Gif => ("gif", "gif"),
-            ExportFormat::Svg => return Err("chrome is for png, mp4 and gif".into()),
+            ExportFormat::Svg | ExportFormat::Pdf => {
+                return Err("chrome is for png, mp4 and gif".into());
+            }
         };
         let path = export_file(&self.dir, &self.crop, name_ext);
         let name = path
