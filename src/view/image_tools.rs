@@ -7,6 +7,8 @@ use rune::{El, col, row};
 
 /// Room the bar takes above the picture's top-left corner, in screen points.
 const CLEARANCE: f32 = 52.0;
+/// The top of the window the title bar and tools take up; the bar stays clear of it.
+const ABOVE_CHROME: f32 = 120.0;
 /// Estimated width of the whole bar, used only to keep it on screen.
 const WIDTH: f32 = 800.0;
 
@@ -22,7 +24,13 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
         .is_some_and(|data| data.trace.is_some());
     let locked = picture.locked;
     let x = anchor[0].min(w - WIDTH - 8.0).max(8.0);
-    let y = (anchor[1] - CLEARANCE).max(8.0);
+    // Above the picture when there is room under the title bar, else just below it.
+    let bottom = s.world_to_screen(picture.x, picture.y + picture.h)[1];
+    let y = if anchor[1] - CLEARANCE >= ABOVE_CHROME {
+        anchor[1] - CLEARANCE
+    } else {
+        bottom + 10.0
+    };
     let tools: [(&str, bool, Press); 9] = [
         ("Crop", mode == Mode::Crop, |s| s.set_image_mode(Mode::Crop)),
         ("Redact", mode == Mode::Redact, |s| {

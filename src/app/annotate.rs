@@ -1,8 +1,17 @@
 //! Marks on pictures: a mark drawn over a picture belongs to it, moves, scales and deletes with
 //! it, and the image toolbar's tools (crop, redact, trace, steps, callouts, spotlight).
+use super::command::Tool;
 use super::{AppState, Modal};
-use crate::scene::{Author, Bindings, Document, Element, Trace};
-use rune::TextEdit;
+use crate::scene::{Author, Bindings, Document, Element, ImageData, Trace};
+use rune::{ClipboardContent, ClipboardImage, TextEdit, Tx};
+use std::collections::HashSet;
+use std::io::Read;
+use std::sync::OnceLock;
+
+/// Largest picture `opendraw annotate` reads, from a file or from stdin.
+pub const MAX_INPUT_BYTES: u64 = 32 * 1024 * 1024;
+/// The picture `opendraw annotate` was given, read before the window opens.
+pub static PENDING: OnceLock<Vec<u8>> = OnceLock::new();
 
 /// The image tool in use: what the next drag or click over the selected picture does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -211,6 +220,107 @@ pub fn renumber(document: &mut Document, image: &str) {
             n += 1;
             e.label = Some(n.to_string());
         }
+    }
+}
+
+/// Read the picture for `opendraw annotate FILE` (or `-` for stdin), at most 32 MB.
+pub fn read_input(source: Option<&str>) -> Result<Vec<u8>, String> {
+    let source = source.ok_or(
+        "Usage: opendraw annotate FILE.png, or opendraw annotate - to read a picture from stdin",
+    )?;
+    let mut bytes = Vec::new();
+    if source == "-" {
+        std::io::stdin()
+            .take(MAX_INPUT_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| format!("Cannot read stdin: {e}"))?;
+    } else {
+        let meta = std::fs::metadata(source).map_err(|e| format!("Cannot read {source}: {e}"))?;
+        if meta.len() > MAX_INPUT_BYTES {
+            return Err("The picture is larger than 32 MB".into());
+        }
+        bytes = std::fs::read(source).map_err(|e| format!("Cannot read {source}: {e}"))?;
+    }
+    if bytes.len() as u64 > MAX_INPUT_BYTES {
+        return Err("The picture is larger than 32 MB".into());
+    }
+    Ok(bytes)
+}
+
+/// Open the picture given on the command line in the new drawing: at 100%, or fitted when it is
+/// larger than the window, selected, with the image toolbar showing.
+pub fn start(s: &mut AppState) {
+    let Some(bytes) = PENDING.get() else {
+        return;
+    };
+    let added = match s.assets.add_bytes(bytes) {
+        Ok(added) => added,
+        Err(e) => {
+            s.error = Some(format!("Cannot open that picture: {e}"));
+            return;
+        }
+    };
+    let [natural_w, natural_h] = added.natural;
+    let [view_w, view_h] = s.canvas_size;
+    let fit = (view_w * 0.9 / natural_w)
+        .min(view_h * 0.9 / natural_h)
+        .min(1.0);
+    let mut e = Element::new("image", 0.0, 0.0);
+    (e.x, e.y) = (0.0, 0.0);
+    e.w = natural_w * fit;
+    e.h = natural_h * fit;
+    e.image = Some(ImageData {
+        asset: added.name,
+        natural: added.natural,
+        ..ImageData::default()
+    });
+    e.style.fill = "transparent".into();
+    e.author = Some(Author::Import);
+    let id = e.id.clone();
+    let mut next = s.store.document.clone();
+    next.elements.push(e);
+    if next.validate().is_err() {
+        s.error = Some("That picture cannot be placed".into());
+        return;
+    }
+    s.commit(next);
+    // 100% (or fitted), centred in the window.
+    let centre = [natural_w * fit / 2.0, natural_h * fit / 2.0];
+    let viewport = &mut s.store.document.viewport;
+    viewport.zoom = 1.0;
+    viewport.pan_x = view_w / 2.0 - centre[0];
+    viewport.pan_y = view_h / 2.0 - centre[1];
+    s.selected = vec![id];
+    s.tool = Tool::Select;
+    s.status = "Annotate: pick a tool above the picture · Ctrl+Shift+C copies it as PNG".into();
+}
+
+/// Ctrl+Shift+C: the selection (its marks included), or the whole drawing when nothing is
+/// selected, copied to the clipboard as a PNG.
+pub fn copy_as_png(s: &mut AppState, tx: &mut Tx) {
+    if s.gesture.is_some() || s.modal != Modal::None {
+        return;
+    }
+    let only: Option<HashSet<String>> = (!s.selected.is_empty()).then(|| {
+        with_marks(&s.store.document, &s.selected)
+            .into_iter()
+            .collect()
+    });
+    let result = super::document::render_png(
+        &s.store.document,
+        s.assets.folder(),
+        s.dark.get(),
+        only.as_ref(),
+    );
+    match result {
+        Ok(bytes) => match ClipboardImage::from_png(bytes) {
+            Some(image) => {
+                tx.copy_rich(ClipboardContent::default().with_image(image));
+                s.status = "Copied as PNG".into();
+            }
+            None => s.error = Some("The picture could not be copied".into()),
+        },
+        Err(e) => s.error = Some(e),
     }
 }
 
@@ -872,5 +982,66 @@ mod tests {
             "inline editing has started in the box"
         );
         assert_eq!(rt.state.image_mode(), Mode::Off);
+    }
+
+    #[test]
+    fn a_redacted_picture_exports_without_the_pixels_under_the_redaction() {
+        let dir =
+            std::env::temp_dir().join(format!("opendraw-redact-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = format!("sha256-{}.png", "a".repeat(64));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            100,
+            100,
+            image::Rgba([200, 30, 30, 255]),
+        ))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+        std::fs::write(dir.join(&name), bytes.into_inner()).unwrap();
+
+        let mut e = Element::new("image", 0.0, 0.0);
+        (e.x, e.y, e.w, e.h) = (0.0, 0.0, 100.0, 100.0);
+        e.image = Some(ImageData {
+            asset: name,
+            natural: [100.0, 100.0],
+            redact: vec![[0.0, 0.0, 0.5, 1.0]],
+            ..ImageData::default()
+        });
+        let mut doc = Document::default();
+        doc.elements.push(e);
+        let viewport = crate::scene::Viewport::default();
+        let text = crate::export::svg(
+            &doc,
+            &crate::export::Options {
+                viewport: &viewport,
+                size: [100.0, 100.0],
+                dark: false,
+                paper: None,
+                only: None,
+                assets: std::slice::from_ref(&dir),
+            },
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let encoded = text
+            .split("data:image/png;base64,")
+            .nth(1)
+            .and_then(|rest| rest.split('\'').next())
+            .expect("the picture is embedded");
+        let exported = image::load_from_memory(
+            &base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).unwrap(),
+        )
+        .unwrap()
+        .to_rgba8();
+        assert_eq!(
+            exported.get_pixel(10, 50).0,
+            [0, 0, 0, 255],
+            "the redacted half is gone"
+        );
+        assert_eq!(
+            exported.get_pixel(90, 50).0,
+            [200, 30, 30, 255],
+            "the rest is kept"
+        );
     }
 }

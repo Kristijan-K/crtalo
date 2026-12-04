@@ -229,7 +229,7 @@ impl AppState {
             None => (None, None),
         };
         let (tx, rx) = mpsc::channel();
-        Self {
+        let mut state = Self {
             store: Store::new(document).expect("loaded documents have already been validated"),
             selected: Vec::new(),
             tool: Tool::Select,
@@ -289,7 +289,9 @@ impl AppState {
             persistence,
             tx,
             rx,
-        }
+        };
+        annotate::start(&mut state);
+        state
     }
 
     pub fn screen_to_world(&self, x: f32, y: f32) -> [f32; 2] {
