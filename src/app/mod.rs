@@ -1,5 +1,6 @@
 //! The editor's state. Behaviour lives in the sibling modules.
 mod assist;
+pub mod clipboard;
 pub mod command;
 mod document;
 mod edit;
@@ -7,12 +8,13 @@ mod gesture;
 pub mod headless;
 mod keys;
 pub mod palette;
+pub mod selection;
 pub mod style;
 #[cfg(test)]
 mod tests;
 pub mod text;
 
-pub use command::Defaults;
+pub use command::{Defaults, Tool};
 pub use document::close;
 pub use keys::on_key;
 
@@ -47,13 +49,6 @@ const SPINNER_FRAME: Duration = Duration::from_millis(350);
 const UNSAVED_STATUS: &str = "Unsaved · Ctrl+S to save";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Select,
-    Pen,
-    Arrow,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Modal {
     None,
     Prompt,
@@ -76,7 +71,7 @@ enum DocumentAction {
 pub struct AppState {
     pub store: Store,
     pub selected: Vec<String>,
-    pub mode: Mode,
+    pub tool: Tool,
     pub modal: Modal,
     pub prompt: TextEdit,
     pub edit: TextEdit,
@@ -106,6 +101,7 @@ pub struct AppState {
     pub layers_cursor: Option<String>,
     /// Whether the layers/object list panel is open.
     pub layers_panel: bool,
+    pub(super) paste_intent: clipboard::PasteIntent,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     pub models: Vec<ai::Model>,
@@ -206,7 +202,7 @@ impl AppState {
         Self {
             store: Store::new(document).expect("loaded documents have already been validated"),
             selected: Vec::new(),
-            mode: Mode::Select,
+            tool: Tool::Select,
             modal: Modal::None,
             prompt: TextEdit::new(""),
             edit: TextEdit::new(""),
@@ -223,6 +219,7 @@ impl AppState {
             renaming: None,
             layers_cursor: None,
             layers_panel: false,
+            paste_intent: clipboard::PasteIntent::default(),
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
             models: Vec::new(),

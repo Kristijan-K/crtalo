@@ -1,6 +1,6 @@
 //! Pointer gestures and viewport changes.
 use super::headless::fitted;
-use super::{AppState, Modal, Mode};
+use super::{AppState, Modal, Tool};
 use crate::geometry::{self, Point};
 use crate::scene::{Author, Bindings, Brush, Document, Element};
 use rune::{Drag, Phase, TextEdit, WheelEvent};
@@ -120,8 +120,8 @@ impl AppState {
                 if self.active_session.is_some() {
                     self.cancel_ai();
                 }
-                match self.mode {
-                    Mode::Select => {
+                match self.tool {
+                    Tool::Select => {
                         let resize = self.selected.iter().find_map(|id| {
                             self.store
                                 .document
@@ -178,8 +178,8 @@ impl AppState {
                             self.selected.clear();
                         }
                     }
-                    Mode::Pen => self.gesture = Some(Gesture::Stroke(Pen::start(point))),
-                    Mode::Arrow => {
+                    Tool::Pen => self.gesture = Some(Gesture::Stroke(Pen::start(point))),
+                    Tool::Arrow => {
                         self.gesture = Some(Gesture::Arrow {
                             start: point,
                             current: point,
@@ -190,6 +190,8 @@ impl AppState {
                             ),
                         })
                     }
+                    // The editor agent is adding drag gestures for the rest of the tools.
+                    _ => {}
                 }
             }
             Phase::Move => match &mut self.gesture {
@@ -307,7 +309,7 @@ impl AppState {
                         next.elements.push(e);
                         self.commit(next);
                         self.selected = vec![id];
-                        self.mode = Mode::Select;
+                        self.tool = Tool::Select;
                     }
                     _ => {}
                 }

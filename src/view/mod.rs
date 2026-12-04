@@ -1,10 +1,11 @@
-//! The window: canvas, chrome, inspector and dialogs.
+//! The window: canvas, chrome, style panel and dialogs.
 mod canvas;
 mod chrome;
-mod inspector;
 mod modal;
+mod style_panel;
+mod toolbar;
 
-use crate::app::{AppState, Modal};
+use crate::app::{AppState, Modal, Popover};
 use crate::render::{Theme, overlay};
 use rune::tok::{self, type_};
 use rune::{Color, Cx, El, col, el, text};
@@ -119,8 +120,23 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         return root;
     }
     root = chrome::chrome(root, s, w, h, &p);
-    root = inspector::inspector(root, s, &p);
+    root = style_panel::panel_view(root, s, h, &p);
     root = chrome::status(root, s, &p);
+    if s.popover.is_some() {
+        root = root.child(
+            el()
+                .key("popover-scrim")
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .on_press(|s: &mut AppState| s.popover = None),
+        );
+    }
+    match s.popover {
+        Some(Popover::FileMenu) => root = root.child(toolbar::file_menu(&p)),
+        Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p)),
+        Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(&p)),
+        _ => {}
+    }
     if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }

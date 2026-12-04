@@ -239,7 +239,7 @@ fn hex_field(key: &'static str, edit: &rune::TextEdit, p: &Palette, valid: bool)
 
 /// The style panel. Returns the panel element (its own `.absolute`); the caller also mounts any
 /// open popover (palette-set menu) via `popover`.
-pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
+pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
     let kinds = selected_kinds(s);
     let stroke_valid =
         crate::scene::valid_color(&format!("#{}", s.stroke_hex.borrow().text.trim().to_lowercase()));
@@ -255,7 +255,7 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         swatch_row(
             "stroke-swatches",
             palette_colors,
-            s.style_value(|st| st.stroke.clone()),
+            s.style_value(|st| st.stroke.clone(), s.defaults.stroke.clone()),
             p,
             |s: &mut AppState, c: &str| s.set_stroke(c),
         ),
@@ -268,7 +268,7 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
             swatch_row(
                 "fill-swatches",
                 palette_colors,
-                s.style_value(|st| st.fill.clone()),
+                s.style_value(|st| st.fill.clone(), s.defaults.fill.clone()),
                 p,
                 |s: &mut AppState, c: &str| s.set_fill(c),
             ),
@@ -297,12 +297,23 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                     .help("Add stroke colour to the document palette")
                     .child(text("+").font(type_::LABEL).color(p.ink))
                     .on_press(|s: &mut AppState| {
-                        if let Mixed::Value(c) = s.style_value(|st| st.stroke.clone()) {
+                        if let Mixed::Value(c) = s.style_value(|st| st.stroke.clone(), s.defaults.stroke.clone()) {
                             s.add_document_color(&c);
                         }
                     }),
             ),
     );
+    if applies(&kinds, AREA_KINDS) || applies(&kinds, TEXT_KINDS) || kinds.is_empty() {
+        body = body.child(
+            row()
+                .key("fill-hex-row")
+                .gap(10.0)
+                .items_center()
+                .child(hex_field("fill-hex", &s.fill_hex.borrow(), p, fill_valid).on_submit(
+                    |s: &mut AppState, _| s.apply_fill_hex(),
+                ).on_edit(|s: &mut AppState| s.fill_hex.get_mut())),
+        );
+    }
 
     if !s.recent_colors.is_empty() {
         let mut recent = row().key("recent-colors").gap(5.0).flex_wrap();
@@ -367,7 +378,7 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
 
     let show_area = applies(&kinds, AREA_KINDS);
     if show_area {
-        let fill_style = s.style_value(|st| st.fill_style);
+        let fill_style = s.style_value(|st| st.fill_style, s.defaults.fill_style);
         body = body.child(section(
             p,
             "FILL STYLE",
@@ -385,7 +396,7 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
             ),
         ));
         if matches!(fill_style, Mixed::Value(FillStyle::Hatch | FillStyle::Marker)) {
-            let angle = match s.style_value(|st| st.fill_angle.map(|a| a.to_bits())) {
+            let angle = match s.style_value(|st| st.fill_angle.map(|a| a.to_bits()), None) {
                 Mixed::Value(Some(bits)) => f32::from_bits(bits),
                 _ => 0.0,
             };
@@ -394,7 +405,7 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 "HATCH ANGLE",
                 slider("fill-angle-slider", angle / 180.0, p, |s, phase, frac| {
                     let degrees = frac * 180.0;
-                    s.style_slider(phase, |st| st.fill_angle = Some(degrees));
+                    s.style_slider(phase, move |st| st.fill_angle = Some(degrees), |_| {});
                 }),
             ));
         }
@@ -404,14 +415,14 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         body = body.child(section(
             p,
             "DASH",
-            choice_row("dash-choice", Dash::ALL, Dash::name, s.style_value(|st| st.dash), p, |s, d| {
+            choice_row("dash-choice", Dash::ALL, Dash::name, s.style_value(|st| st.dash, s.defaults.dash), p, |s, d| {
                 s.set_dash(d)
             }),
         ));
         body = body.child(section(
             p,
             "ROUTE",
-            choice_row("route-choice", Route::ALL, Route::name, s.style_value(|st| st.route), p, |s, r| {
+            choice_row("route-choice", Route::ALL, Route::name, s.style_value(|st| st.route, s.defaults.route), p, |s, r| {
                 s.set_route(r)
             }),
         ));
@@ -430,7 +441,7 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 "arrow-start-choice",
                 heads,
                 head_name,
-                s.style_value(|st| st.arrow_start),
+                s.style_value(|st| st.arrow_start, s.defaults.arrow_start),
                 p,
                 |s, h| s.set_arrow_start(h),
             ),
@@ -442,7 +453,7 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 "arrow-end-choice",
                 heads,
                 head_name,
-                s.style_value(|st| st.arrow_end),
+                s.style_value(|st| st.arrow_end, s.defaults.arrow_end),
                 p,
                 |s, h| s.set_arrow_end(h),
             ),
@@ -450,7 +461,7 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
     }
 
     if applies(&kinds, RADIUS_KINDS) {
-        let radius = match s.style_value(|st| st.corner_radius.to_bits()) {
+        let radius = match s.style_value(|st| st.corner_radius.to_bits(), 12.0_f32.to_bits()) {
             Mixed::Value(bits) => f32::from_bits(bits),
             Mixed::Mixed => 0.0,
         };
@@ -459,7 +470,7 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
             "CORNER RADIUS",
             slider("radius-slider", radius / 48.0, p, |s, phase, frac| {
                 let radius = frac * 48.0;
-                s.style_slider(phase, |st| st.corner_radius = radius);
+                s.style_slider(phase, move |st| st.corner_radius = radius, |_| {});
             }),
         ));
     }
@@ -472,12 +483,12 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 "font-choice",
                 Font::ALL,
                 Font::name,
-                s.style_value(|st| st.font.unwrap_or_default()),
+                s.style_value(|st| st.font.unwrap_or_default(), s.defaults.font),
                 p,
                 |s, f| s.set_font(f),
             ),
         ));
-        let size = match s.style_value(|st| st.font_size.map(|v| v.to_bits())) {
+        let size = match s.style_value(|st| st.font_size.map(|v| v.to_bits()), Some(s.defaults.font_size.to_bits())) {
             Mixed::Value(Some(bits)) => f32::from_bits(bits),
             _ => 20.0,
         };
@@ -486,7 +497,7 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
             "SIZE",
             slider("font-size-slider", (size - 8.0) / 112.0, p, |s, phase, frac| {
                 let size = 8.0 + frac * 112.0;
-                s.style_slider(phase, |st| st.font_size = Some(size));
+                s.style_slider(phase, move |st| st.font_size = Some(size), move |d| d.font_size = size);
             }),
         ));
         body = body.child(section(
@@ -496,28 +507,20 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 "align-choice",
                 Align::ALL,
                 Align::name,
-                s.style_value(|st| st.align.unwrap_or_default()),
+                s.style_value(|st| st.align.unwrap_or_default(), s.defaults.align),
                 p,
                 |s, a| s.set_align(a),
             ),
         ));
-        body = body.child(
-            row()
-                .key("text-color-row")
-                .gap(10.0)
-                .items_center()
-                .child(small(p, "TEXT COLOUR"))
-                .child(hex_field("fill-hex", &s.fill_hex.borrow(), p, fill_valid).on_submit(
-                    |s: &mut AppState, _| s.apply_fill_hex(),
-                ).on_edit(|s: &mut AppState| s.fill_hex.get_mut())),
-        );
+        // Text colour is its stroke (see render::Theme::label); the STROKE section above
+        // already edits it, so no separate control is shown here.
     }
 
-    let opacity = match s.style_value(|st| st.opacity.to_bits()) {
+    let opacity = match s.style_value(|st| st.opacity.to_bits(), s.defaults.opacity.to_bits()) {
         Mixed::Value(bits) => f32::from_bits(bits),
         Mixed::Mixed => 1.0,
     };
-    let width = match s.style_value(|st| st.stroke_width.to_bits()) {
+    let width = match s.style_value(|st| st.stroke_width.to_bits(), s.defaults.width.to_bits()) {
         Mixed::Value(bits) => f32::from_bits(bits),
         Mixed::Mixed => 2.0,
     };
@@ -526,14 +529,14 @@ pub(super) fn panel(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         "WIDTH",
         slider("width-slider", width / 40.0, p, |s, phase, frac| {
             let width = (frac * 40.0).max(0.5);
-            s.style_slider(phase, |st| st.stroke_width = width);
+            s.style_slider(phase, move |st| st.stroke_width = width, move |d| d.width = width);
         }),
     ));
     body = body.child(section(
         p,
         "OPACITY",
         slider("opacity-slider", opacity, p, |s, phase, frac| {
-            s.style_slider(phase, |st| st.opacity = frac);
+            s.style_slider(phase, move |st| st.opacity = frac, move |d| d.opacity = frac);
         }),
     ));
 

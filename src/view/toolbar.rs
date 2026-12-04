@@ -1,7 +1,7 @@
 //! The icon toolbar, the file menu beneath the title, and the brush flyout.
 use super::{Palette, button, panel, small};
 use crate::app::style::Mixed;
-use crate::app::{AppState, Modal, Mode, Popover};
+use crate::app::{AppState, Modal, Popover, Tool};
 use rune::tok::type_;
 use rune::{Color, El, LineCap, Path, Shape, canvas, col, el, row, text};
 
@@ -280,10 +280,10 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
         .gap(0.0)
         .items_center()
         .child(
-            tool(p, "tool-pen", "pen", "Pen", "P", s.mode == Mode::Pen, true).on_press(
+            tool(p, "tool-pen", "pen", "Pen", "P", s.tool == Tool::Pen, true).on_press(
                 |s: &mut AppState| {
                     if s.modal == Modal::None {
-                        s.mode = Mode::Pen;
+                        s.tool = Tool::Pen;
                     }
                 },
             ),
@@ -313,10 +313,10 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
         .padding(5.0)
         .items_center()
         .child(
-            tool(p, "tool-select", "select", "Select", "V", s.mode == Mode::Select, true)
+            tool(p, "tool-select", "select", "Select", "V", s.tool == Tool::Select, true)
                 .on_press(|s: &mut AppState| {
                     if s.modal == Modal::None {
-                        s.mode = Mode::Select;
+                        s.tool = Tool::Select;
                     }
                 }),
         )
@@ -351,10 +351,10 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                 .on_press(|s: &mut AppState| s.insert("line")),
         )
         .child(
-            tool(p, "tool-arrow", "arrow", "Arrow", "A", s.mode == Mode::Arrow, true).on_press(
+            tool(p, "tool-arrow", "arrow", "Arrow", "A", s.tool == Tool::Arrow, true).on_press(
                 |s: &mut AppState| {
                     if s.modal == Modal::None {
-                        s.mode = Mode::Arrow;
+                        s.tool = Tool::Arrow;
                     }
                 },
             ),

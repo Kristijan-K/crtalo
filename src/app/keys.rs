@@ -1,5 +1,5 @@
 //! Keyboard shortcuts.
-use super::{AppState, Modal, Mode};
+use super::{AppState, Modal, Tool};
 use rune::{Key, KeyEvent, Tx};
 
 pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -21,7 +21,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::None if s.active_session.is_some() => s.cancel_ai(),
             Modal::None => {
                 s.selected.clear();
-                s.mode = Mode::Select;
+                s.tool = Tool::Select;
             }
             _ => {
                 s.modal = Modal::None;
@@ -117,15 +117,15 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Text(c) if c == "p" || c == "d" => {
-            s.mode = Mode::Pen;
+            s.tool = Tool::Pen;
             true
         }
         Key::Text(c) if c == "a" => {
-            s.mode = Mode::Arrow;
+            s.tool = Tool::Arrow;
             true
         }
         Key::Text(c) if c == "v" => {
-            s.mode = Mode::Select;
+            s.tool = Tool::Select;
             true
         }
         Key::Text(c) if c == "t" => {

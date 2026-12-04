@@ -1,5 +1,6 @@
-//! Editing the selection's style, or the active tool's defaults when nothing is selected.
+//! Editing the selection's style, or the active tool's Defaults when nothing is selected.
 //! One commit per change; a slider's drag coalesces into a single commit on release.
+use super::command::Defaults;
 use super::AppState;
 use crate::scene::{Align, Arrowhead, Brush, Dash, Font, Hand, Route, Style};
 use rune::{Phase, TextEdit};
@@ -34,14 +35,13 @@ impl AppState {
             .map(|e| &e.style)
     }
 
-    /// A style field across the selection, or the active tool's default when nothing is
-    /// selected.
-    pub fn style_value<T: PartialEq>(&self, get: impl Fn(&Style) -> T) -> Mixed<T> {
-        let fallback = get(&self.defaults.style);
+    /// A style field across the selection, or `default` (read from the active tool's Defaults
+    /// by the caller) when nothing is selected.
+    pub fn style_value<T: PartialEq>(&self, get: impl Fn(&Style) -> T, default: T) -> Mixed<T> {
         if self.selected.is_empty() {
-            return Mixed::Value(fallback);
+            return Mixed::Value(default);
         }
-        mixed(self.selected_styles().map(&get), fallback)
+        mixed(self.selected_styles().map(&get), default)
     }
 
     pub fn brush_value(&self) -> Mixed<Brush> {
@@ -74,32 +74,34 @@ impl AppState {
         )
     }
 
-    fn apply_style(&mut self, apply: impl Fn(&mut Style)) {
+    /// Applies a change to every selected element's style, or to the active tool's Defaults
+    /// when nothing is selected (so the next element drawn picks it up).
+    fn apply(&mut self, on_style: impl Fn(&mut Style), on_defaults: impl FnOnce(&mut Defaults)) {
         if self.selected.is_empty() {
-            apply(&mut self.defaults.style);
+            on_defaults(&mut self.defaults);
             return;
         }
         let mut next = self.store.document.clone();
         for e in &mut next.elements {
             if self.selected.contains(&e.id) {
-                apply(&mut e.style);
+                on_style(&mut e.style);
             }
         }
         self.commit(next);
     }
 
     pub fn set_stroke(&mut self, color: &str) {
-        let color = color.to_owned();
-        self.apply_style(|s| s.stroke = color.clone());
+        let (c1, c2) = (color.to_owned(), color.to_owned());
+        self.apply(move |s| s.stroke = c1.clone(), move |d| d.stroke = c2);
         self.sync_hex();
-        self.push_recent_color(&color);
+        self.push_recent_color(color);
     }
 
     pub fn set_fill(&mut self, color: &str) {
-        let color = color.to_owned();
-        self.apply_style(|s| s.fill = color.clone());
+        let (c1, c2) = (color.to_owned(), color.to_owned());
+        self.apply(move |s| s.fill = c1.clone(), move |d| d.fill = c2);
         self.sync_hex();
-        self.push_recent_color(&color);
+        self.push_recent_color(color);
     }
 
     pub fn apply_stroke_hex(&mut self) {
@@ -120,11 +122,11 @@ impl AppState {
 
     /// Keeps the hex fields showing the current stroke/fill, unless the user is mid-edit.
     pub(super) fn sync_hex(&mut self) {
-        let stroke = match self.style_value(|s| s.stroke.clone()) {
+        let stroke = match self.style_value(|s| s.stroke.clone(), self.defaults.stroke.clone()) {
             Mixed::Value(c) => c,
             Mixed::Mixed => String::new(),
         };
-        let fill = match self.style_value(|s| s.fill.clone()) {
+        let fill = match self.style_value(|s| s.fill.clone(), self.defaults.fill.clone()) {
             Mixed::Value(c) => c,
             Mixed::Mixed => String::new(),
         };
@@ -165,37 +167,37 @@ impl AppState {
     }
 
     pub fn set_fill_style(&mut self, style: crate::scene::FillStyle) {
-        self.apply_style(|s| s.fill_style = style);
+        self.apply(move |s| s.fill_style = style, move |d| d.fill_style = style);
     }
 
     pub fn set_dash(&mut self, dash: Dash) {
-        self.apply_style(|s| s.dash = dash);
+        self.apply(move |s| s.dash = dash, move |d| d.dash = dash);
     }
 
     pub fn set_route(&mut self, route: Route) {
-        self.apply_style(|s| s.route = route);
+        self.apply(move |s| s.route = route, move |d| d.route = route);
     }
 
     pub fn set_arrow_start(&mut self, head: Option<Arrowhead>) {
-        self.apply_style(|s| s.arrow_start = head);
+        self.apply(move |s| s.arrow_start = head, move |d| d.arrow_start = head);
     }
 
     pub fn set_arrow_end(&mut self, head: Option<Arrowhead>) {
-        self.apply_style(|s| s.arrow_end = head);
+        self.apply(move |s| s.arrow_end = head, move |d| d.arrow_end = head);
     }
 
     pub fn set_font(&mut self, font: Font) {
-        self.apply_style(|s| s.font = Some(font));
+        self.apply(move |s| s.font = Some(font), move |d| d.font = font);
     }
 
     pub fn set_align(&mut self, align: Align) {
-        self.apply_style(|s| s.align = Some(align));
+        self.apply(move |s| s.align = Some(align), move |d| d.align = align);
     }
 
     pub fn set_text_color(&mut self, color: &str) {
-        let color = color.to_owned();
-        self.apply_style(|s| s.text_color = Some(color.clone()));
-        self.push_recent_color(&color);
+        let owned = color.to_owned();
+        self.apply(move |s| s.text_color = Some(owned.clone()), |_| {});
+        self.push_recent_color(color);
     }
 
     pub fn set_paper(&mut self, color: Option<&str>) {
@@ -210,9 +212,14 @@ impl AppState {
     /// A style slider's drag: `Phase::Down`/`Move` preview live, in the document when there is
     /// a selection (so it draws immediately) or straight into the defaults; `Phase::Up` commits
     /// once, as a resize or move gesture does.
-    pub fn style_slider(&mut self, phase: Phase, mut set: impl FnMut(&mut Style)) {
+    pub fn style_slider(
+        &mut self,
+        phase: Phase,
+        mut on_style: impl FnMut(&mut Style),
+        on_defaults: impl FnOnce(&mut Defaults),
+    ) {
         if self.selected.is_empty() {
-            set(&mut self.defaults.style);
+            on_defaults(&mut self.defaults);
             return;
         }
         if phase == Phase::Down && self.style_drag.is_none() {
@@ -220,7 +227,7 @@ impl AppState {
         }
         for e in &mut self.store.document.elements {
             if self.selected.contains(&e.id) {
-                set(&mut e.style);
+                on_style(&mut e.style);
             }
         }
         if phase == Phase::Up

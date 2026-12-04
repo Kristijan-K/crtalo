@@ -1,200 +1,355 @@
-//! A minimal stand-in for the editor's command model (`Tool`, `Command`, `Defaults`,
-//! `AppState::run`, `AppState::can`), until `feat/next-editor` publishes
-//! `src/app/command.rs`. This file is expected to be replaced by a merge from that branch;
-//! keep the names so call sites do not need to change.
+//! Tools, commands and per-document drawing defaults: the one place every keystroke, toolbar
+//! press and shortcut goes through, so the chrome agent's UI only needs to call `AppState::run`
+//! and `AppState::can`.
 use super::{AppState, Modal};
-use crate::scene::{Brush, Document, Hand, Style};
+use crate::scene::{Align, Arrowhead, Brush, Dash, Element, FillStyle, Font, Hand, Route, Style};
 
-/// Per-tool defaults, applied to a new element when nothing is selected.
+/// The active tool: what a canvas gesture does. Replaces the old three-way `Mode`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    Select,
+    Hand,
+    Pen,
+    Highlighter,
+    Eraser,
+    Rect,
+    Ellipse,
+    Diamond,
+    Line,
+    Arrow,
+    Text,
+    Sticky,
+    Frame,
+    Image,
+    Code,
+    Ui,
+    Laser,
+    Eyedropper,
+}
+
+impl Tool {
+    /// The element kind a drag or click with this tool inserts, for the tools that insert a
+    /// plain box element. Pen-like and connector tools build their element from the gesture
+    /// itself instead.
+    pub fn shape_kind(self) -> Option<&'static str> {
+        match self {
+            Tool::Rect => Some("rect"),
+            Tool::Ellipse => Some("ellipse"),
+            Tool::Diamond => Some("diamond"),
+            Tool::Sticky => Some("sticky"),
+            Tool::Frame => Some("frame"),
+            Tool::Code => Some("code"),
+            _ => None,
+        }
+    }
+
+    pub fn is_pen(self) -> bool {
+        matches!(self, Tool::Pen | Tool::Highlighter)
+    }
+
+    pub fn is_connector(self) -> bool {
+        matches!(self, Tool::Line | Tool::Arrow)
+    }
+
+    /// Whether this tool draws by dragging a box (click still inserts the default size).
+    pub fn is_box_shape(self) -> bool {
+        self.shape_kind().is_some()
+    }
+}
+
+/// The style and stroke settings a new element is drawn with. The chrome agent's style panel
+/// changes these; everything that creates an element reads them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Defaults {
-    pub style: Style,
+    pub stroke: String,
+    pub fill: String,
     pub brush: Brush,
     pub hand: Hand,
+    pub width: f32,
+    pub opacity: f32,
+    pub fill_style: FillStyle,
+    pub font: Font,
+    pub font_size: f32,
+    pub align: Align,
+    pub dash: Dash,
+    pub route: Route,
+    pub arrow_start: Option<Arrowhead>,
+    pub arrow_end: Option<Arrowhead>,
 }
 
 impl Default for Defaults {
     fn default() -> Self {
+        let s = Style::default();
         Self {
-            style: Style::default(),
+            stroke: s.stroke,
+            fill: s.fill,
             brush: Brush::Ink,
-            hand: Hand::Sketch,
+            hand: Hand::Clean,
+            width: s.stroke_width,
+            opacity: s.opacity,
+            fill_style: s.fill_style,
+            font: Font::default(),
+            font_size: 14.0,
+            align: Align::default(),
+            dash: s.dash,
+            route: s.route,
+            arrow_start: s.arrow_start,
+            arrow_end: s.arrow_end,
         }
     }
 }
 
-/// Structural commands that do not need a gesture, a gesture gesture or the clipboard: they act
-/// on the current selection (or are always available) and commit at most once.
+impl Defaults {
+    /// A new element at `x, y` (its centre, as `Element::new` takes it), keeping each kind's
+    /// own structural look (a sticky note's colour, auto ink on lines, text and frames, a
+    /// table's rule) but drawn with the current stroke, fill, width and other chosen style
+    /// wherever that kind draws with one.
+    pub fn element(&self, kind: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new(kind, x, y);
+        if matches!(kind, "rect" | "ellipse" | "diamond") {
+            e.style.stroke = self.stroke.clone();
+            e.style.fill = self.fill.clone();
+        }
+        e.style.stroke_width = self.width;
+        e.style.opacity = self.opacity;
+        if matches!(kind, "rect" | "ellipse" | "diamond" | "freehand") {
+            e.style.fill_style = self.fill_style;
+        }
+        if matches!(kind, "line" | "arrow") {
+            e.style.dash = self.dash;
+            e.style.route = self.route;
+            e.style.arrow_start = self.arrow_start;
+            e.style.arrow_end = self.arrow_end;
+        }
+        if kind == "text" {
+            e.style.font = Some(self.font);
+            e.style.font_size = Some(self.font_size);
+            e.style.align = Some(self.align);
+        }
+        if kind == "freehand" {
+            e.brush = Some(self.brush);
+            e.hand = (self.hand != Hand::Clean).then_some(self.hand);
+        }
+        e
+    }
+}
+
+/// Which edge or pair of edges an alignment command moves selected elements to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Align2 {
+    Left,
+    CenterH,
+    Right,
+    Top,
+    CenterV,
+    Bottom,
+}
+
+/// Every user action that changes the document, the selection or the tool. Keyboard shortcuts
+/// and the chrome agent's toolbar, style panel and layers list both call `AppState::run` with
+/// one of these instead of reaching into `AppState` directly.
+#[derive(Clone, Debug, PartialEq)]
 pub enum Command {
+    SelectTool(Tool),
+    /// Insert a default-size element of this tool's shape kind at the pointer.
+    Insert,
+    OpenText,
     Undo,
     Redo,
     Delete,
-    BringToFront,
-    BringForward,
-    SendBackward,
-    SendToBack,
+    SelectAll,
+    Deselect,
+    CycleSelection { backward: bool },
+    Group,
+    Ungroup,
     Lock,
     Unlock,
     Hide,
     Show,
+    BringToFront,
+    SendToBack,
+    BringForward,
+    SendBackward,
+    Align(Align2),
+    DistributeHorizontal,
+    DistributeVertical,
+    MatchWidth,
+    MatchHeight,
+    MatchSize,
+    FlipHorizontal,
+    FlipVertical,
+    Nudge { dx: f32, dy: f32 },
+    Copy,
+    Cut,
+    Paste,
+    PasteInPlace,
+    Duplicate,
+    CopyStyle,
+    PasteStyle,
+    Fit { selection: bool },
+    ZoomTo(f32),
+    ZoomBy(f32),
 }
 
 impl AppState {
-    /// Whether `command` would do anything right now; drives both button/menu disabling and
-    /// which context-menu rows to show.
-    pub fn can(&self, command: Command) -> bool {
-        if self.gesture.is_some() || self.modal != Modal::None {
-            return false;
-        }
-        let selected = || {
-            self.store
-                .document
-                .elements
-                .iter()
-                .filter(|e| self.selected.contains(&e.id))
+    /// Whether `command` would currently do anything. The chrome agent uses this to grey out
+    /// toolbar and menu entries; `run` is still safe to call when this is false, and does
+    /// nothing.
+    pub fn can(&self, command: &Command) -> bool {
+        let busy = self.modal != Modal::None || self.gesture_active();
+        let unlocked = || {
+            self.selected.iter().any(|id| {
+                self.store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| &e.id == id)
+                    .is_some_and(|e| !e.locked)
+            })
         };
         match command {
-            Command::Undo => self.store.can_undo(),
-            Command::Redo => self.store.can_redo(),
-            Command::Delete => !self.selected.is_empty(),
-            Command::BringToFront | Command::SendToBack => !self.selected.is_empty()
-                && self.store.document.elements.len() > self.selected.len(),
-            Command::BringForward => self.can_reorder(1),
-            Command::SendBackward => self.can_reorder(-1),
-            Command::Lock => selected().any(|e| !e.locked),
-            Command::Unlock => selected().any(|e| e.locked),
-            Command::Hide => selected().any(|e| !e.hidden),
-            Command::Show => selected().any(|e| e.hidden),
+            Command::SelectTool(_) | Command::Deselect => !busy,
+            Command::Insert | Command::OpenText => !busy,
+            Command::Undo => !busy && self.store.can_undo(),
+            Command::Redo => !busy && self.store.can_redo(),
+            Command::Delete | Command::Lock | Command::BringToFront | Command::SendToBack => {
+                !busy && !self.selected.is_empty()
+            }
+            Command::Unlock => {
+                !busy
+                    && self.selected.iter().any(|id| {
+                        self.store
+                            .document
+                            .elements
+                            .iter()
+                            .any(|e| &e.id == id && e.locked)
+                    })
+            }
+            Command::Hide => {
+                !busy
+                    && self.selected.iter().any(|id| {
+                        self.store
+                            .document
+                            .elements
+                            .iter()
+                            .any(|e| &e.id == id && !e.hidden)
+                    })
+            }
+            Command::Show => {
+                !busy
+                    && self.selected.iter().any(|id| {
+                        self.store
+                            .document
+                            .elements
+                            .iter()
+                            .any(|e| &e.id == id && e.hidden)
+                    })
+            }
+            Command::BringForward | Command::SendBackward | Command::CopyStyle => {
+                !busy && !self.selected.is_empty() && unlocked()
+            }
+            Command::SelectAll => !busy && !self.store.document.elements.is_empty(),
+            Command::CycleSelection { .. } => !busy && !self.store.document.elements.is_empty(),
+            Command::Group => !busy && self.selected.len() >= 2 && unlocked(),
+            Command::Ungroup => {
+                !busy
+                    && self.selected.iter().any(|id| {
+                        self.store
+                            .document
+                            .elements
+                            .iter()
+                            .any(|e| &e.id == id && e.group.is_some())
+                    })
+            }
+            Command::Align(_) | Command::FlipHorizontal | Command::FlipVertical => {
+                !busy && self.selected.len() >= 2 && unlocked()
+            }
+            Command::DistributeHorizontal | Command::DistributeVertical => {
+                !busy && self.selected.len() >= 3 && unlocked()
+            }
+            Command::MatchWidth | Command::MatchHeight | Command::MatchSize => {
+                !busy && self.selected.len() >= 2 && unlocked()
+            }
+            Command::Nudge { .. } => !busy && !self.selected.is_empty() && unlocked(),
+            Command::Copy | Command::Cut | Command::Duplicate => {
+                !busy && !self.selected.is_empty()
+            }
+            Command::Paste | Command::PasteInPlace => !busy,
+            Command::PasteStyle => !busy && !self.selected.is_empty(),
+            Command::Fit { .. } | Command::ZoomTo(_) | Command::ZoomBy(_) => !busy,
         }
     }
 
-    /// Runs `command`, committing at most once.
-    pub fn run(&mut self, command: Command) {
-        if !self.can(command) {
+    /// Carry out `command` if `can` allows it. `tx` is only needed by commands that read the
+    /// clipboard or wake the window.
+    pub fn run(&mut self, command: Command, tx: &mut rune::Tx) {
+        if !self.can(&command) {
             return;
         }
         match command {
+            Command::SelectTool(tool) => self.set_tool(tool),
+            Command::Insert => self.insert_with_tool(),
+            Command::OpenText => self.open_text(),
             Command::Undo => self.undo(false),
             Command::Redo => self.undo(true),
             Command::Delete => self.delete_selected(),
-            Command::BringToFront => self.reorder_selected(ReorderTo::Front),
-            Command::SendToBack => self.reorder_selected(ReorderTo::Back),
-            Command::BringForward => self.reorder_selected(ReorderTo::By(1)),
-            Command::SendBackward => self.reorder_selected(ReorderTo::By(-1)),
-            Command::Lock => self.set_selected_flag(|e| e.locked = true),
-            Command::Unlock => self.set_selected_flag(|e| e.locked = false),
-            Command::Hide => self.set_selected_flag(|e| e.hidden = true),
-            Command::Show => self.set_selected_flag(|e| e.hidden = false),
-        }
-    }
-}
-
-pub(super) enum ReorderTo {
-    Front,
-    Back,
-    By(i32),
-}
-
-impl AppState {
-    fn can_reorder(&self, delta: i32) -> bool {
-        if self.selected.is_empty() {
-            return false;
-        }
-        let ids = &self.selected;
-        let elements = &self.store.document.elements;
-        if delta > 0 {
-            elements
-                .iter()
-                .enumerate()
-                .rev()
-                .any(|(i, e)| ids.contains(&e.id) && i + 1 < elements.len())
-        } else {
-            elements
-                .iter()
-                .enumerate()
-                .any(|(i, e)| ids.contains(&e.id) && i > 0)
-        }
-    }
-
-    fn set_selected_flag(&mut self, mut apply: impl FnMut(&mut crate::scene::Element)) {
-        let mut next = self.store.document.clone();
-        for e in &mut next.elements {
-            if self.selected.contains(&e.id) {
-                apply(e);
+            Command::SelectAll => self.select_all(),
+            Command::Deselect => {
+                self.selected.clear();
+                self.tool = Tool::Select;
             }
+            Command::CycleSelection { backward } => self.cycle_selection(backward),
+            Command::Group => self.group_selected(),
+            Command::Ungroup => self.ungroup_selected(),
+            Command::Lock => self.set_locked(true),
+            Command::Unlock => self.set_locked(false),
+            Command::Hide => self.set_hidden(true),
+            Command::Show => self.set_hidden(false),
+            Command::BringToFront => self.reorder_selected(super::selection::Order::ToFront),
+            Command::SendToBack => self.reorder_selected(super::selection::Order::ToBack),
+            Command::BringForward => self.reorder_selected(super::selection::Order::Forward),
+            Command::SendBackward => self.reorder_selected(super::selection::Order::Backward),
+            Command::Align(align) => self.align_selected(align),
+            Command::DistributeHorizontal => self.distribute_selected(true),
+            Command::DistributeVertical => self.distribute_selected(false),
+            Command::MatchWidth => self.match_size_selected(true, false),
+            Command::MatchHeight => self.match_size_selected(false, true),
+            Command::MatchSize => self.match_size_selected(true, true),
+            Command::FlipHorizontal => self.flip_selected(true),
+            Command::FlipVertical => self.flip_selected(false),
+            Command::Nudge { dx, dy } => self.nudge_selected(dx, dy),
+            Command::Copy => self.copy(tx),
+            Command::Cut => self.cut(tx),
+            Command::Paste => self.request_paste(tx, false),
+            Command::PasteInPlace => self.request_paste(tx, true),
+            Command::Duplicate => self.duplicate_selected(),
+            Command::CopyStyle => self.copy_style(tx),
+            Command::PasteStyle => self.paste_style(),
+            Command::Fit { selection } => self.fit(selection),
+            Command::ZoomTo(z) => self.zoom_to(z),
+            Command::ZoomBy(f) => self.zoom_by(f),
         }
-        self.commit(next);
     }
 
-    pub(super) fn reorder_selected(&mut self, to: ReorderTo) {
-        if self.selected.is_empty() {
+    pub(super) fn gesture_active(&self) -> bool {
+        self.gesture.is_some()
+    }
+
+    pub fn set_tool(&mut self, tool: Tool) {
+        if self.modal != Modal::None {
             return;
         }
-        let mut next = self.store.document.clone();
-        reorder(&mut next, &self.selected, to);
-        self.commit(next);
+        self.tool = tool;
+        if tool != Tool::Select {
+            self.selected.clear();
+        }
     }
 
-    /// Locks or hides a single element by id, regardless of the current selection: the layer
-    /// list's row toggles act on their own row, not on whatever else is selected.
-    pub fn toggle_lock(&mut self, id: &str) {
-        let mut next = self.store.document.clone();
-        if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
-            e.locked = !e.locked;
-        }
-        self.commit(next);
-    }
-
-    pub fn toggle_hide(&mut self, id: &str) {
-        let mut next = self.store.document.clone();
-        if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
-            e.hidden = !e.hidden;
-        }
-        self.commit(next);
-    }
-}
-
-/// Moves the selected elements within painting order, keeping their relative order.
-pub(super) fn reorder(document: &mut Document, ids: &[String], to: ReorderTo) {
-    let elements = &mut document.elements;
-    let picked: Vec<_> = elements
-        .iter()
-        .filter(|e| ids.contains(&e.id))
-        .cloned()
-        .collect();
-    if picked.is_empty() {
-        return;
-    }
-    match to {
-        ReorderTo::Front => {
-            elements.retain(|e| !ids.contains(&e.id));
-            elements.extend(picked);
-        }
-        ReorderTo::Back => {
-            elements.retain(|e| !ids.contains(&e.id));
-            for (i, e) in picked.into_iter().enumerate() {
-                elements.insert(i, e);
-            }
-        }
-        ReorderTo::By(delta) => {
-            let positions: Vec<usize> = elements
-                .iter()
-                .enumerate()
-                .filter(|(_, e)| ids.contains(&e.id))
-                .map(|(i, _)| i)
-                .collect();
-            let order = if delta > 0 {
-                positions.iter().rev().copied().collect::<Vec<_>>()
-            } else {
-                positions.clone()
-            };
-            for i in order {
-                let j = if delta > 0 { i + 1 } else { i.wrapping_sub(1) };
-                if j < elements.len() && !ids.contains(&elements[j].id) {
-                    elements.swap(i, j);
-                }
-            }
+    /// `R`/`O` and the toolbar's shape buttons: insert the default size at the pointer, as a
+    /// click with the tool active also does.
+    fn insert_with_tool(&mut self) {
+        if let Some(kind) = self.tool.shape_kind() {
+            self.insert(kind);
         }
     }
 }
