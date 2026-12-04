@@ -7,13 +7,16 @@ use rune::{Color, Drag, El, Tx, el, row};
 
 const BAR_W: f32 = 560.0;
 const PAD: f32 = 12.0;
+/// Where the style panel's right edge is: its left margin plus its width.
+const STYLE_EDGE: f32 = 256.0;
 
 pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let Some(bar) = &s.replay_bar else {
         return root;
     };
-    let width = BAR_W.min(w - 32.0);
-    let x = (w - width) / 2.0;
+    // Centred under the canvas, but never over the style panel on the left.
+    let width = BAR_W.min(w - STYLE_EDGE - 36.0);
+    let x = ((w - width) / 2.0).max(STYLE_EDGE).min(w - width - 20.0);
     let track_w = width - 2.0 * PAD;
     let track_x = x + PAD;
     let fraction = if bar.duration > 0.0 {
