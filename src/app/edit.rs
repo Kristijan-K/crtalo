@@ -1,5 +1,5 @@
 //! Inserting, deleting, styling and text edits, each one undoable commit.
-use super::{AppState, Modal, Mode};
+use super::{AppState, Modal, Tool};
 use crate::scene::{Author, Element};
 use rune::TextEdit;
 
@@ -9,14 +9,14 @@ impl AppState {
             return;
         }
         let [x, y] = self.cursor_world();
-        let mut element = Element::new(kind, x, y);
+        let mut element = self.defaults.element(kind, x, y);
         element.author = Some(Author::User);
         let id = element.id.clone();
         let mut next = self.store.document.clone();
         next.elements.push(element);
         self.commit(next);
         self.selected = vec![id];
-        self.mode = Mode::Select;
+        self.tool = Tool::Select;
     }
 
     pub fn open_text(&mut self) {

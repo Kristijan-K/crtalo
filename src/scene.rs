@@ -662,6 +662,14 @@ impl Store {
         self.undo.iter().chain(&self.redo)
     }
 
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     pub fn commit(&mut self, mut next: Document) -> Result<bool, String> {
         // Validate the supplied version and data before any migration can normalize them.
         next.validate()?;

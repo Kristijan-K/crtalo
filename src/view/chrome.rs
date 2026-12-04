@@ -1,6 +1,6 @@
 //! Toolbar, file, navigation and status panels.
 use super::{Palette, button, panel, small};
-use crate::app::{AppState, Modal, Mode};
+use crate::app::{AppState, Modal, Tool};
 use rune::tok::type_;
 use rune::{El, row, text};
 
@@ -11,11 +11,11 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         .gap(1.0)
         .padding(5.0)
         .child(
-            button(p, "↖  Select", s.mode == Mode::Select)
+            button(p, "↖  Select", s.tool == Tool::Select)
                 .key("tool-select")
                 .on_press(|s: &mut AppState| {
                     if s.modal == Modal::None {
-                        s.mode = Mode::Select
+                        s.tool = Tool::Select
                     }
                 }),
         )
@@ -30,20 +30,20 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 .on_press(|s: &mut AppState| s.insert("ellipse")),
         )
         .child(
-            button(p, "↗  Arrow", s.mode == Mode::Arrow)
+            button(p, "↗  Arrow", s.tool == Tool::Arrow)
                 .key("tool-arrow")
                 .on_press(|s: &mut AppState| {
                     if s.modal == Modal::None {
-                        s.mode = Mode::Arrow
+                        s.tool = Tool::Arrow
                     }
                 }),
         )
         .child(
-            button(p, "Pen", s.mode == Mode::Pen)
+            button(p, "Pen", s.tool == Tool::Pen)
                 .key("tool-pen")
                 .on_press(|s: &mut AppState| {
                     if s.modal == Modal::None {
-                        s.mode = Mode::Pen
+                        s.tool = Tool::Pen
                     }
                 }),
         )

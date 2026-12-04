@@ -104,7 +104,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             tx.live_only();
         })
         .on_drag(|s: &mut AppState, d, tx| s.drag(d, tx.mods()))
-        .on_wheel(|s: &mut AppState, e, _| s.wheel(e));
+        .on_wheel(|s: &mut AppState, e, _| s.wheel(e))
+        .on_paste_content(|s: &mut AppState, content, tx| s.handle_paste_content(content, tx));
 
     // The canvas follows its paper, which need not match the app's theme.
     let canvas_palette = Palette::new(theme.dark);

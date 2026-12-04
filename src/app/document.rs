@@ -1,5 +1,5 @@
 //! Opening, saving, exporting and closing documents.
-use super::{AppState, DocumentAction, Modal, Mode, UNSAVED_STATUS};
+use super::{AppState, DocumentAction, Modal, Tool, UNSAVED_STATUS};
 use crate::ai::{self, Event};
 use crate::assets::{self, Assets};
 use crate::geometry;
@@ -98,7 +98,7 @@ impl AppState {
         }
         .with_waker_of(&self.assets);
         self.selected.clear();
-        self.mode = Mode::Select;
+        self.tool = Tool::Select;
         self.cursor = None;
         self.preview = None;
         self.saving = false;

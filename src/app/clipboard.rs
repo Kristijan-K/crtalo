@@ -15,7 +15,7 @@ const MAGIC: &str = "opendraw-clipboard";
 /// Which of Ctrl+V, Ctrl+Shift+V or Ctrl+Alt+V requested the clipboard read in flight, since
 /// the OS answers them all through the same hook.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum PasteIntent {
+pub enum PasteIntent {
     #[default]
     Normal,
     InPlace,
@@ -96,10 +96,6 @@ impl AppState {
             },
             tx,
         );
-    }
-
-    pub(super) fn paste_style(&mut self) {
-        self.apply_style_to_selection(None);
     }
 
     fn apply_style_to_selection(&mut self, style: Option<Style>) {
@@ -209,7 +205,7 @@ impl AppState {
     /// The root paste hook: every form, so our own JSON, a screenshot or plain text can each be
     /// recognised. \`Tx::request_paste\` for Ctrl+Shift+V and Ctrl+Alt+V set \`paste_intent\` first;
     /// a plain Ctrl+V reaches here directly from Rune without going through \`on_key\` at all.
-    pub(super) fn handle_paste_content(&mut self, content: &ClipboardContent, _tx: &mut Tx) {
+    pub fn handle_paste_content(&mut self, content: &ClipboardContent, _tx: &mut Tx) {
         let intent = std::mem::replace(&mut self.paste_intent, PasteIntent::Normal);
         if self.gesture.is_some() || self.modal != Modal::None {
             return;

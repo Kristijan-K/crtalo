@@ -51,10 +51,6 @@ impl Tool {
         matches!(self, Tool::Line | Tool::Arrow)
     }
 
-    /// Whether this tool draws by dragging a box (click still inserts the default size).
-    pub fn is_box_shape(self) -> bool {
-        self.shape_kind().is_some()
-    }
 }
 
 /// The style and stroke settings a new element is drawn with. The chrome agent's style panel
@@ -134,7 +130,9 @@ impl Defaults {
     }
 }
 
-/// Which edge or pair of edges an alignment command moves selected elements to.
+/// Which edge or pair of edges an alignment command moves selected elements to. Most of these
+/// are constructed only by the chrome agent's align buttons.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Align2 {
     Left,
@@ -148,6 +146,8 @@ pub enum Align2 {
 /// Every user action that changes the document, the selection or the tool. Keyboard shortcuts
 /// and the chrome agent's toolbar, style panel and layers list both call `AppState::run` with
 /// one of these instead of reaching into `AppState` directly.
+#[allow(dead_code)] // Most of these are constructed by the chrome agent's toolbar, style
+// panel and layers list, which this tree does not build.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     SelectTool(Tool),
@@ -299,8 +299,8 @@ impl AppState {
             Command::Paste => self.request_paste(tx, false),
             Command::PasteInPlace => self.request_paste(tx, true),
             Command::Duplicate => self.duplicate_selected(),
-            Command::CopyStyle => self.copy_style(),
-            Command::PasteStyle => self.paste_style(),
+            Command::CopyStyle => self.copy_style(tx),
+            Command::PasteStyle => self.request_paste_style(tx),
             Command::Fit { selection } => self.fit(selection),
             Command::ZoomTo(z) => self.zoom_to(z),
             Command::ZoomBy(f) => self.zoom_by(f),

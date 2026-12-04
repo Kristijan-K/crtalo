@@ -1,10 +1,11 @@
-//! The canvas layer: grid, document, gesture preview and selection.
+//! The canvas layer: grid, document, gesture preview, selection and its handles.
 use super::Palette;
-use crate::app::AppState;
+use crate::app::{AppState, Handle, HandleSet};
 use crate::geometry::{self, Index};
+use crate::ink::{self, StrokeInput};
 use crate::render::{self, RenderContext, Theme};
-use crate::scene::Document;
-use rune::{Color, El, Shape, canvas, el};
+use crate::scene::{Document, Hand};
+use rune::{Color, El, LineCap, Shape, canvas, el};
 
 pub(super) fn grid(context: &RenderContext, p: &Palette) -> El {
     let v = context.viewport;
@@ -50,20 +51,136 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     if s.preview.is_none() {
         drawing = selection(drawing, s, doc, p);
     }
+    drawing = gesture_preview(drawing, s, context, theme, w, h);
+    drawing = marquee(drawing, s, p, w, h);
+    drawing = snap_guides(drawing, s, p, w, h);
+    drawing = laser(drawing, s, p, w, h);
+    drawing
+}
+
+/// What is being drawn right now: a hand-drawn stroke (through the same ink engine a finished
+/// stroke replays with, so the preview is what stays) or the straight line of a connector
+/// being dragged out.
+fn gesture_preview(mut root: El, s: &AppState, context: &RenderContext, theme: &Theme, w: f32, h: f32) -> El {
+    if let Some((points, time_ms)) = s.gesture_pen() {
+        if points.len() < 2 {
+            return root;
+        }
+        let hand = ink::profile(Hand::Clean);
+        let brush = s.gesture_brush().unwrap_or(s.defaults.brush);
+        let stroke = ink::ink(&StrokeInput {
+            points,
+            d: None,
+            closed: false,
+            brush,
+            hand: &hand,
+            size: s.defaults.width,
+            pressure: &[],
+            time_ms,
+            seed: "gesture-preview",
+            natural: true,
+        });
+        let zoom = context.viewport.zoom;
+        let color = theme.color(&s.defaults.stroke);
+        let mut shape = Shape::new();
+        for pair in stroke.samples.windows(2) {
+            if pair[0].width <= 0.0 || pair[1].width <= 0.0 {
+                continue;
+            }
+            let a = s.world_to_screen(pair[0].x, pair[0].y);
+            let b = s.world_to_screen(pair[1].x, pair[1].y);
+            let width = ((pair[0].width + pair[1].width) / 2.0 * zoom).max(0.7);
+            shape = shape.line(a, b, width, LineCap::Round, color);
+        }
+        return root.child(
+            canvas(shape)
+                .key("gesture-preview")
+                .size(w, h)
+                .absolute(0.0, 0.0),
+        );
+    }
     if let Some(points) = s.gesture_points() {
         let points: Vec<[f32; 2]> = points
             .iter()
             .map(|p| s.world_to_screen(p[0], p[1]))
             .collect();
         let width = (2.0 * context.viewport.zoom).max(0.7);
-        drawing = drawing.child(
+        root = root.child(
             canvas(Shape::new().stroke(points, width, theme.ink))
                 .key("gesture-preview")
                 .size(w, h)
                 .absolute(0.0, 0.0),
         );
     }
-    drawing
+    root
+}
+
+fn marquee(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+    let Some([left, top, right, bottom]) = s.marquee_world() else {
+        return root;
+    };
+    let [x, y] = s.world_to_screen(left, top);
+    let [x2, y2] = s.world_to_screen(right, bottom);
+    root = root.child(
+        canvas(Shape::new().fill(
+            vec![[x, y], [x2, y], [x2, y2], [x, y2]],
+            p.accent.alpha(0.08),
+        ))
+        .key("marquee")
+        .size(w, h)
+        .absolute(0.0, 0.0),
+    );
+    root.child(
+        el()
+            .key("marquee-outline")
+            .absolute(x, y)
+            .size((x2 - x).max(0.0), (y2 - y).max(0.0))
+            .border(1.0, p.accent),
+    )
+}
+
+fn snap_guides(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+    if s.snap_guides.is_empty() {
+        return root;
+    }
+    let mut shape = Shape::new();
+    for g in &s.snap_guides {
+        let a = s.world_to_screen(g[0], g[1]);
+        let b = s.world_to_screen(g[2], g[3]);
+        shape = shape.line(a, b, 1.0, LineCap::Butt, p.accent);
+    }
+    root = root.child(
+        canvas(shape)
+            .key("snap-guides")
+            .size(w, h)
+            .absolute(0.0, 0.0),
+    );
+    root
+}
+
+fn laser(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+    if s.laser_trail.len() < 2 {
+        return root;
+    }
+    const LIFETIME_SECS: f32 = 0.65;
+    let now = std::time::Instant::now();
+    let mut shape = Shape::new();
+    for pair in s.laser_trail.windows(2) {
+        let age = now.saturating_duration_since(pair[1].1).as_secs_f32() / LIFETIME_SECS;
+        if age >= 1.0 {
+            continue;
+        }
+        let a = s.world_to_screen(pair[0].0[0], pair[0].0[1]);
+        let b = s.world_to_screen(pair[1].0[0], pair[1].0[1]);
+        shape = shape.line(a, b, 4.0, LineCap::Round, p.accent.alpha(1.0 - age));
+    }
+    root = root.child(
+        canvas(shape)
+            .key("laser")
+            .size(w, h)
+            .absolute(0.0, 0.0),
+    );
+    root
 }
 
 fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette) -> El {
@@ -96,17 +213,73 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette) -> El {
             outline = outline.rotate(element.rotation.to_radians());
         }
         root = root.child(outline);
-        if geometry::has_corner_handle(element) {
-            let [x, y] = s.world_to_screen(element.x + element.w, element.y + element.h);
+    }
+    if let [ref id] = s.selected[..]
+        && let Some(e) = doc.elements.iter().find(|e| &e.id == id)
+        && geometry::is_connector(e)
+    {
+        let path = geometry::arrow_points(doc, e);
+        for (key, point) in [("start", path.first()), ("end", path.last())] {
+            let Some(point) = point else { continue };
+            let [x, y] = s.world_to_screen(point[0], point[1]);
             root = root.child(
-                el().key(format!("selection-handle-{}", element.id))
+                el()
+                    .key(format!("connector-handle-{key}-{}", e.id))
+                    .absolute(x - 5.0, y - 5.0)
+                    .size(10.0, 10.0)
+                    .radius(5.0)
+                    .fill(Color::WHITE)
+                    .border(1.5, p.accent),
+            );
+        }
+        return root;
+    }
+    if let Some(set) = crate::app::handles_for(doc, &s.selected) {
+        root = handles(root, s, p, &set);
+    }
+    root
+}
+
+fn handles(mut root: El, s: &AppState, p: &Palette, set: &HandleSet) -> El {
+    for handle in crate::app::HANDLES {
+        let world = set.point(handle);
+        let [x, y] = s.world_to_screen(world[0], world[1]);
+        let key = format!("selection-handle-{}", handle_key(handle));
+        root = if handle == Handle::Rotate {
+            root.child(
+                el()
+                    .key(key)
+                    .absolute(x - 5.0, y - 5.0)
+                    .size(10.0, 10.0)
+                    .radius(5.0)
+                    .fill(Color::WHITE)
+                    .border(1.5, p.accent),
+            )
+        } else {
+            root.child(
+                el()
+                    .key(key)
                     .absolute(x - 4.0, y - 4.0)
                     .size(8.0, 8.0)
                     .radius(2.0)
                     .fill(Color::WHITE)
                     .border(1.5, p.accent),
-            );
-        }
+            )
+        };
     }
     root
+}
+
+fn handle_key(handle: Handle) -> &'static str {
+    match handle {
+        Handle::N => "n",
+        Handle::S => "s",
+        Handle::E => "e",
+        Handle::W => "w",
+        Handle::Ne => "ne",
+        Handle::Nw => "nw",
+        Handle::Se => "se",
+        Handle::Sw => "sw",
+        Handle::Rotate => "rotate",
+    }
 }

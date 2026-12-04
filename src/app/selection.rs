@@ -51,20 +51,6 @@ impl Handle {
             _ => (true, true),
         }
     }
-    /// The opposite handle: where a resize anchors unless it is from the centre.
-    pub fn opposite(self) -> Self {
-        match self {
-            Handle::N => Handle::S,
-            Handle::S => Handle::N,
-            Handle::E => Handle::W,
-            Handle::W => Handle::E,
-            Handle::Ne => Handle::Sw,
-            Handle::Nw => Handle::Se,
-            Handle::Se => Handle::Nw,
-            Handle::Sw => Handle::Ne,
-            Handle::Rotate => Handle::Rotate,
-        }
-    }
 }
 
 /// Where a selection's handles are: an axis-aligned box, rotated around its centre.
@@ -193,6 +179,41 @@ pub fn resize_element(e: &mut Element, new_w: f32, new_h: f32) {
             (e.pressure, e.time_ms) = (Vec::new(), Vec::new());
         } else {
             e.points = e.points.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
+        }
+    }
+}
+
+/// Places an element at a new box, rescaling its points (or path, flattened to points) from
+/// `original` rather than from its own (possibly already-modified) current state. Used by a
+/// resize drag, which recomputes every frame from the gesture's starting snapshot.
+pub fn place_scaled(e: &mut Element, original: &Element, x: f32, y: f32, w: f32, h: f32) {
+    e.x = x;
+    e.y = y;
+    e.w = w.max(1.0);
+    e.h = h.max(1.0);
+    if matches!(e.kind.as_str(), "freehand" | "line" | "arrow") {
+        let sx = if original.w.abs() > f32::EPSILON {
+            e.w / original.w
+        } else {
+            1.0
+        };
+        let sy = if original.h.abs() > f32::EPSILON {
+            e.h / original.h
+        } else {
+            1.0
+        };
+        if let Some(stroke) = original
+            .d
+            .as_deref()
+            .map(geometry::svg_path)
+            .filter(|strokes| strokes.len() == 1)
+            .and_then(|mut strokes| strokes.pop())
+        {
+            e.d = None;
+            e.points = stroke.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
+            (e.pressure, e.time_ms) = (Vec::new(), Vec::new());
+        } else {
+            e.points = original.points.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
         }
     }
 }
