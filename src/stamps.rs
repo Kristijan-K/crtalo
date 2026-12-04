@@ -75,6 +75,11 @@ fn file_of(dir: &Path, slug: &str) -> PathBuf {
     dir.join(format!("{slug}{SUFFIX}"))
 }
 
+/// The folder of a stamp's images.
+pub fn assets_folder(dir: &Path, slug: &str) -> PathBuf {
+    assets_of(dir, slug)
+}
+
 fn assets_of(dir: &Path, slug: &str) -> PathBuf {
     dir.join(format!("{slug}.assets"))
 }

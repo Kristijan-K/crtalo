@@ -22,6 +22,7 @@ Coordinates are world units: x grows right, y grows down. The page is usually 12
 - Straight lines only where the thing is straight. Symmetric, evenly spaced and parallel reads as a machine.
 - Brushes: `ink` lines, `pencil` construction and shading, `brush` bold outlines, `marker` colour areas, `highlighter` emphasis.
 - Hands: `sketch` (default), `careful`, `loose`, `clean` (exact, for diagrams), `mine` (the person's own: if they taught OpenDraw their hand under Settings, it draws in that hand; otherwise it is the sketch hand).
+- Stamps: the person may have saved drawings. `stamps` lists them by name and size; `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts one down whole (box is optional and fits it in). Use a stamp when the person asks for something they keep drawing; it is not a substitute for drawing what was asked.
 
 ## Words
 
