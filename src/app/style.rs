@@ -2,7 +2,7 @@
 //! One commit per change; a slider's drag coalesces into a single commit on release.
 use super::AppState;
 use super::command::Defaults;
-use crate::scene::{Align, Arrowhead, Brush, Dash, Font, Hand, Route, Style};
+use crate::scene::{Align, Arrowhead, Author, Brush, Dash, Font, Hand, Route, Style};
 use rune::{Phase, TextEdit};
 
 /// A value read across the selection: the same on every element, or mixed (shown as "mixed",
@@ -85,6 +85,8 @@ impl AppState {
         for e in &mut next.elements {
             if self.selected.contains(&e.id) {
                 on_style(&mut e.style);
+                // A style the person set is theirs, so it is kept as they left it on reload.
+                e.author.get_or_insert(Author::User);
             }
         }
         self.commit(next);

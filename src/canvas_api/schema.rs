@@ -102,7 +102,7 @@ fn draw() -> Tool {
 
 fn fill() -> Tool {
     let area = json!({
-        "region": {"description":"Stroke ids or a group whose outline to fill, or an SVG path","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},
+        "region": {"description":"Stroke ids, a group, or an SVG path","anyOf":[{"type":"string"},{"type":"array","items":{"type":"string"}}]},
         "color": text("#rrggbb"),
         "style": choice(&["solid", "hatch", "marker"]),
         "angle": {"type":"number","description":"Hatch direction in degrees"},
@@ -116,7 +116,7 @@ fn fill() -> Tool {
         title: "Colour a region",
         read_only: false,
         destructive: false,
-        description: r##"Colour a drawn region: a group, stroke ids (open strokes must meet within 40 units) or an SVG path. Example: {"region":["head"],"color":"#e8833a"} or {"stage":"shade","fills":[{"region":"M610 300 Q650 380 700 390 L640 400 Z","color":"#a8521d","style":"hatch","angle":60}]}"##,
+        description: r##"Colour a drawn region: a group, stroke ids (open strokes must meet within 40 units) or an SVG path. A path takes the group whose strokes it lies inside or matches, else a new group named in the result. Example: {"region":["head"],"color":"#e8833a"} or {"stage":"shade","fills":[{"region":"M610 300 Q650 380 700 390 L640 400 Z","color":"#a8521d","style":"hatch","angle":60}]}"##,
         schema: object(&[], whole),
     }
 }

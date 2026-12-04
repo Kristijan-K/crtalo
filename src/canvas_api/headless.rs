@@ -90,7 +90,10 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf), String> {
         if data.len() > 64_000_000 {
             return Err("Drawing record is too large".into());
         }
-        serde_json::from_slice::<Stored>(&data).map_err(|_| "Invalid drawing record")?
+        let mut stored =
+            serde_json::from_slice::<Stored>(&data).map_err(|_| "Invalid drawing record")?;
+        crate::scene::retire_default_fills(&mut stored.document);
+        stored
     } else {
         if job.document.is_none() {
             return Err("The drawing is not ready yet".into());

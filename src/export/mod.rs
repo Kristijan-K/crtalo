@@ -6,6 +6,7 @@ pub mod files;
 mod font_metrics;
 pub mod mermaid;
 pub mod pdf;
+mod pdf_font;
 mod shadow;
 
 use crate::geometry::{self, Index, Point};
@@ -110,6 +111,12 @@ fn wash_pieces(region: &[Vec<Point>]) -> Vec<Vec<Point>> {
     crate::render::fill::area(region, 0.8).unwrap_or_else(|_| ink::fill::solid_loops(region))
 }
 
+/// Stickies and frames are flat cards on screen, whatever their fill style: the renderer paints
+/// their fill as a plain surface, so the export does the same.
+fn flat_card(card: &mut Element) {
+    card.style.fill_style = FillStyle::Solid;
+}
+
 /// A marker fill on a box or outline, drawn as the renderer lays it down: a light wash over the
 /// whole area, then round-capped marks clipped to the exact boundary. `outline` is in world units.
 fn marker_area(out: &mut String, outline: &[Point], fill: rune::Color, angle: f32) {
@@ -129,6 +136,98 @@ fn marker_area(out: &mut String, outline: &[Point], fill: rune::Color, angle: f3
         }
     }
     polygon_layer(out, &marks, fill.alpha(marker_alpha));
+}
+
+/// The hatch the renderer draws in a fill: lines this far apart and this wide, in world units.
+const HATCH_GAP: f32 = 7.0;
+const HATCH_WIDTH: f32 = 1.6;
+
+/// Paints `paint` as one layer at `alpha`. Its pieces are opaque inside a group, so where they
+/// overlap the colour is not deepened, as the renderer composites a layer.
+fn layer(out: &mut String, alpha: f32, paint: impl FnOnce(&mut String)) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let _ = writeln!(out, "<g opacity='{alpha:.3}'>");
+    paint(out);
+    out.push_str("</g>\n");
+}
+
+/// A clean hatch across `region` (world points): straight, round-capped lines at `angle`, each
+/// clipped to the region so none crosses its outline. These are the lines the renderer draws.
+fn clean_hatch(out: &mut String, region: &[Vec<Point>], color: rune::Color, angle: f32) {
+    if color.a <= 0.0 {
+        return;
+    }
+    let mut pieces = Vec::new();
+    for [a, b] in crate::render::fill::hatch(region, HATCH_GAP, angle) {
+        // A line no longer than its own width is not drawn on screen either.
+        if (b[0] - a[0]).hypot(b[1] - a[1]) <= HATCH_WIDTH {
+            continue;
+        }
+        let mark = crate::render::fill::capsule(a, b, HATCH_WIDTH / 2.0);
+        match crate::render::fill::clipped(region, &mark, 0.8) {
+            Ok(found) => pieces.extend(found),
+            // Too intricate to clip: the line as the screen draws it, round-capped and unclipped.
+            Err(_) => pieces.push(mark),
+        }
+    }
+    layer(out, color.a, |out| {
+        for piece in pieces.iter().filter(|piece| piece.len() >= 3) {
+            polygon(out, piece, color.alpha(1.0));
+        }
+    });
+}
+
+/// A hand-drawn hatch: the passes a hand makes across a closed shape, drawn as `freehand` draws
+/// them and kept inside the shape's outline. `hand` is the profile of the shape's own outline.
+fn hand_hatch(out: &mut String, e: &Element, color: rune::Color, hand: &ink::HandProfile) {
+    if color.a <= 0.0 {
+        return;
+    }
+    // The renderer lays the passes out in the element's own space and then places them.
+    let mut own = e.clone();
+    (own.x, own.y, own.rotation) = (0.0, 0.0, 0.0);
+    let loops = ink::fill::region(&geometry::outline(&own, 0.06), None);
+    let Some(outer) = loops.first() else {
+        return;
+    };
+    let size = e.style.stroke_width.max(2.0);
+    let mut options = ink::Hatch::pen(size);
+    options.angle = e.style.fill_angle.unwrap_or(options.angle);
+    let passes = ink::hatch(outer, &options, &e.id);
+    // The hand's passes overshoot a little at their ends. They are clipped to the outline, as
+    // the clean hatch is, so no line leaves the shape in the vector formats.
+    let region = vec![geometry::outline(e, 0.1)];
+    layer(out, color.a * 0.9, |out| {
+        for (i, pass) in passes.iter().enumerate() {
+            let seed = format!("{}-fill-{i}", e.id);
+            let parts = ink_polygon(
+                e,
+                pass,
+                None,
+                false,
+                crate::scene::Brush::Ink,
+                hand,
+                size,
+                &seed,
+                false,
+                &[],
+                &[],
+            );
+            for part in &parts {
+                match crate::render::fill::clipped(&region, part, 0.8) {
+                    Ok(pieces) => {
+                        for piece in pieces {
+                            polygon(out, &piece, color.alpha(1.0));
+                        }
+                    }
+                    // Too intricate to clip: the pass as the screen paints it, unclipped.
+                    Err(_) => polygon(out, part, color.alpha(1.0)),
+                }
+            }
+        }
+    });
 }
 
 fn stroke_path(out: &mut String, points: &[Point], closed: bool, color: rune::Color, width: f32) {
@@ -337,13 +436,16 @@ fn outline_element(out: &mut String, e: &Element, theme: &Theme, mine: Option<&i
         // into line segments. Rotation is applied to the complete box, including its stroke.
         let radius = e.style.corner_radius.min(e.w / 2.0).min(e.h / 2.0).max(0.0);
         let stroke = theme.color(&e.style.stroke);
-        let marker = e.style.fill_style == FillStyle::Marker;
-        if marker {
+        let fill_style = e.style.fill_style;
+        let angle = e.style.fill_angle.unwrap_or(-45.0);
+        if fill_style == FillStyle::Marker {
             // The marks go under the native border, which keeps the box's own rounded corners.
-            let angle = e.style.fill_angle.unwrap_or(-45.0);
             marker_area(out, &geometry::outline(e, 0.1), fill, angle);
+        } else if fill_style == FillStyle::Hatch {
+            // The lines go under the border too.
+            clean_hatch(out, &[geometry::outline(e, 0.1)], fill, angle);
         }
-        let fill_text = if fill.a > 0.0 && !marker {
+        let fill_text = if fill.a > 0.0 && fill_style == FillStyle::Solid {
             css(fill)
         } else {
             "none".into()
@@ -372,10 +474,16 @@ fn outline_element(out: &mut String, e: &Element, theme: &Theme, mine: Option<&i
         return;
     }
     let outline: Vec<Point> = geometry::outline(e, 0.1);
-    if e.style.fill_style == FillStyle::Marker {
-        marker_area(out, &outline, fill, e.style.fill_angle.unwrap_or(-45.0));
-    } else {
-        polygon(out, &outline, fill);
+    let angle = e.style.fill_angle.unwrap_or(-45.0);
+    match e.style.fill_style {
+        FillStyle::Marker => marker_area(out, &outline, fill, angle),
+        FillStyle::Hatch if e.hand.is_some_and(|h| h != Hand::Clean) => {
+            let hand = hand_profile(e.hand.unwrap_or(Hand::Sketch), mine);
+            hand_hatch(out, e, fill, &hand);
+        }
+        FillStyle::Hatch => clean_hatch(out, std::slice::from_ref(&outline), fill, angle),
+        FillStyle::Solid => polygon(out, &outline, fill),
+        FillStyle::None => {}
     }
     if e.hand.is_some_and(|h| h != Hand::Clean) {
         let Some(width) = (e.style.stroke_width > 0.0).then_some(e.style.stroke_width) else {
@@ -684,6 +792,7 @@ fn element_svg(
             shadow::element(out, e);
             let mut r = e.clone();
             r.kind = "rect".into();
+            flat_card(&mut r);
             outline_element(out, &r, theme, mine);
             label_text(out, e, theme);
         }
@@ -694,6 +803,7 @@ fn element_svg(
         "frame" => {
             let mut r = e.clone();
             r.kind = "rect".into();
+            flat_card(&mut r);
             outline_element(out, &r, theme, mine);
             cards::frame_title(out, e, theme);
         }
@@ -745,6 +855,9 @@ pub fn svg(document: &Document, options: &Options) -> String {
     out.push_str("</svg>\n");
     out
 }
+
+#[cfg(test)]
+mod hatch_tests;
 
 #[cfg(test)]
 mod tests {

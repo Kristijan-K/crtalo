@@ -3,9 +3,11 @@ use super::args::{self, Field, Object, Problems, at};
 use super::geometry::{self, Point};
 use super::{Draft, Host, Mode, Outcome, Profile, ToolResult, review};
 use crate::ink;
-use crate::scene::{Align, Brush, Dash, Element, FillStyle, Font, Hand, SourceData, Stage};
+use crate::scene::{
+    Align, Brush, Dash, Document, Element, FillStyle, Font, Hand, SourceData, Stage,
+};
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 
 const MAX_STROKES: usize = 200;
 
@@ -752,6 +754,8 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
         let mut parts: Vec<Line> = Vec::new();
         let mut before: Option<String> = None;
         let mut inherited = None;
+        // A region drawn as a path or as points takes the group of the strokes it lies inside.
+        let drawn = matches!(region, Region::Path(_) | Region::Outline(_));
         match region {
             Region::Path(p) => parts.push(Line::Path(p)),
             Region::Outline(p) => parts.push(Line::Points(p, Vec::new())),
@@ -834,10 +838,14 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
             }
             e.author = Some(crate::scene::Author::Ai);
             e.stage = Some(item_stage);
-            e.group = item_group
-                .as_ref()
-                .map(|g| draft.group(g))
-                .or_else(|| inherited.clone());
+            e.group = match &item_group {
+                Some(name) => Some(draft.group(name)),
+                None if drawn => Some(
+                    outline_group(&next, &geometry::lines(&next, &e))
+                        .unwrap_or_else(|| fresh_group(draft, &next)),
+                ),
+                None => inherited.clone(),
+            };
             e.closed = true;
             e.hand = Some(hand.unwrap_or(draft.mode.hand()));
             e.brush = (style == FillStyle::Marker).then_some(Brush::Marker);
@@ -868,6 +876,45 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     warnings.extend(review::general(draft));
     warnings.extend(review::marker_budget(draft, &ids));
     Ok(receipt(draft, &ids, warnings))
+}
+
+/// The group of the strokes that a region drawn as a path lies inside or matches: of the groups
+/// whose outlines cover at least half of the region, the one that overlaps it most. None when no
+/// group covers half of it.
+fn outline_group(document: &Document, region: &[Vec<Point>]) -> Option<String> {
+    let mut outlines: BTreeMap<&str, Vec<Vec<Point>>> = BTreeMap::new();
+    for e in document.elements.iter().filter(|e| !e.hidden) {
+        if let Some(group) = &e.group {
+            outlines
+                .entry(group)
+                .or_default()
+                .extend(geometry::lines(document, e));
+        }
+    }
+    let mut best: Option<(f32, &str)> = None;
+    for (group, loops) in &outlines {
+        let (coverage, overlap) = geometry::overlap(region, loops)?;
+        if coverage >= 0.5 && best.is_none_or(|(share, _)| overlap > share) {
+            best = Some((overlap, group));
+        }
+    }
+    best.map(|(_, group)| group.to_owned())
+}
+
+/// A group name that no element of the document uses as a group or as an ID, stored the way this
+/// draft stores groups. A name that is also an ID would select that element instead of the group.
+fn fresh_group(draft: &Draft, document: &Document) -> String {
+    (1..)
+        .map(|n| format!("region-{n}"))
+        .find(|name| {
+            let stored = draft.group(name);
+            !document
+                .elements
+                .iter()
+                .any(|e| e.id == *name || e.group.as_deref() == Some(stored.as_str()))
+        })
+        .map(|name| draft.group(&name))
+        .expect("the names counted up from 1 are unbounded")
 }
 
 fn join_region(object: &Object) -> String {
@@ -1128,6 +1175,153 @@ mod tests {
         );
         let boxed = d.document.elements.iter().find(|e| e.id == "box").unwrap();
         assert_eq!(boxed.style.fill_style, FillStyle::Solid);
+    }
+
+    /// The element a colour was painted with. Strokes are transparent, so this is the fill.
+    fn painted(d: &Draft, colour: &str) -> Element {
+        d.document
+            .elements
+            .iter()
+            .find(|e| e.style.fill == colour)
+            .cloned()
+            .unwrap_or_else(|| panic!("nothing painted {colour}"))
+    }
+
+    #[test]
+    fn a_path_fill_inside_a_group_takes_that_group_and_moves_with_it() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"fox","stage":"contour","strokes":[
+                {"points":[[100,100],[400,100],[400,300],[100,300],[100,100]]}
+            ]}),
+        );
+        let value = run(
+            &mut d,
+            "fill",
+            json!({"d":"M150 150 L350 150 L350 250 L150 250 Z","color":"#e8833a"}),
+        );
+        let fill = painted(&d, "#e8833a");
+        assert_eq!(fill.group.as_deref(), Some("fox"), "{value}");
+        let before = (fill.x, fill.y);
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":["fox"],"by":[50,20]}]}),
+        );
+        let moved = painted(&d, "#e8833a");
+        assert_eq!((moved.x, moved.y), (before.0 + 50.0, before.1 + 20.0));
+    }
+
+    #[test]
+    fn a_point_region_inside_a_group_takes_that_group_too() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"fox","strokes":[
+                {"points":[[100,100],[400,100],[400,300],[100,300],[100,100]]}
+            ]}),
+        );
+        run(
+            &mut d,
+            "fill",
+            json!({"points":[[150,150],[350,150],[350,250],[150,250]],"color":"#e8833a"}),
+        );
+        assert_eq!(painted(&d, "#e8833a").group.as_deref(), Some("fox"));
+    }
+
+    #[test]
+    fn a_path_fill_takes_the_tightest_group_that_covers_it() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[
+                {"group":"body","points":[[100,100],[400,100],[400,300],[100,300],[100,100]]},
+                {"group":"eye","points":[[200,150],[240,150],[240,190],[200,190],[200,150]]}
+            ]}),
+        );
+        run(
+            &mut d,
+            "fill",
+            json!({"d":"M210 160 L230 160 L230 180 L210 180 Z","color":"#e8833a"}),
+        );
+        assert_eq!(painted(&d, "#e8833a").group.as_deref(), Some("eye"));
+    }
+
+    #[test]
+    fn a_path_fill_outside_every_group_gets_a_named_group_that_moves_it() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"fox","strokes":[
+                {"points":[[100,100],[400,100],[400,300],[100,300],[100,100]]}
+            ]}),
+        );
+        let value = run(
+            &mut d,
+            "fill",
+            json!({"d":"M600 600 L700 600 L700 700 L600 700 Z","color":"#e8833a"}),
+        );
+        let fill = painted(&d, "#e8833a");
+        let name = fill.group.clone().expect("a path fill always has a group");
+        assert_ne!(name, "fox");
+        assert_eq!(
+            value["groups"][fill.id.as_str()],
+            json!(name),
+            "the result names the group: {value}"
+        );
+        let before = (fill.x, fill.y);
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":[name.clone()],"by":[10,0]}]}),
+        );
+        let moved = painted(&d, "#e8833a");
+        assert_eq!((moved.x, moved.y), (before.0 + 10.0, before.1));
+    }
+
+    #[test]
+    fn a_generated_group_never_shares_a_name_with_an_element() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"id":"region-1","points":[[100,100],[140,100],[140,140],[100,140],[100,100]]}]}),
+        );
+        run(
+            &mut d,
+            "fill",
+            json!({"d":"M600 600 L700 600 L700 700 L600 700 Z","color":"#e8833a"}),
+        );
+        // "region-1" names an element, and a name that names an element would not move the fill.
+        assert_eq!(painted(&d, "#e8833a").group.as_deref(), Some("region-2"));
+    }
+
+    #[test]
+    fn a_path_fill_must_mostly_lie_inside_a_group_to_join_it() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"fox","strokes":[
+                {"points":[[100,100],[400,100],[400,300],[100,300],[100,100]]}
+            ]}),
+        );
+        // A quarter of this region lies inside the fox, so it is not the fox's colour.
+        run(
+            &mut d,
+            "fill",
+            json!({"d":"M350 150 L550 150 L550 250 L350 250 Z","color":"#e8833a"}),
+        );
+        let group = painted(&d, "#e8833a").group;
+        assert!(
+            group.is_some() && group.as_deref() != Some("fox"),
+            "{group:?}"
+        );
     }
 
     fn draft() -> Draft {

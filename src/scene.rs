@@ -790,6 +790,39 @@ pub fn upgrade_on_edit(previous: &Document, next: &mut Document) {
     next.version = VERSION;
 }
 
+/// The lavender that version 2 headless plans stored on every element they did not colour. It is
+/// the editor's surface colour (`Style::default`), not a choice anyone made.
+const RETIRED_DEFAULT_FILL: &str = "#eeebff";
+
+/// Drops the retired plan default from a document as it loads, so an old drawing renders as its
+/// plan meant: unfilled. Anything made or styled since then carries a trace of that: the editor gives
+/// every element it makes an `el_` ID, and the tools, the editor's own styling and imports record an
+/// author. Old plans recorded neither, so an element with the default and neither came from a plan.
+/// The next save keeps the change.
+pub fn retire_default_fills(document: &mut Document) {
+    for element in &mut document.elements {
+        if element.author.is_none()
+            && !is_editor_id(&element.id)
+            && element
+                .style
+                .fill
+                .eq_ignore_ascii_case(RETIRED_DEFAULT_FILL)
+        {
+            element.style.fill = "transparent".into();
+        }
+    }
+}
+
+/// The IDs the editor gives the elements it makes: `el_` and a simple UUID.
+fn is_editor_id(id: &str) -> bool {
+    id.strip_prefix("el_").is_some_and(|hex| {
+        hex.len() == 32
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    })
+}
+
 /// Validate a patch atomically. The untrusted model never edits the live document directly.
 pub fn apply_patch(
     document: &Document,
@@ -1064,5 +1097,48 @@ mod tests {
         doc.elements.push(line.clone());
         assert_eq!(doc.hit(100.0, 100.0), Some(line.id));
         assert_eq!(doc.hit(190.0, 10.0), None);
+    }
+
+    /// An ellipse with an ID, an author and a fill, as an old plan, the editor or a tool wrote it.
+    fn drawn(id: &str, author: Option<Author>, fill: &str) -> Element {
+        let mut e = Element::new("ellipse", 0.0, 0.0);
+        e.id = id.into();
+        e.author = author;
+        e.style.fill = fill.into();
+        e
+    }
+
+    #[test]
+    fn only_the_old_plan_default_fill_is_retired() {
+        let editor_id = format!("el_{}", "0".repeat(32));
+        let mut doc = Document {
+            elements: vec![
+                drawn("s_body", None, "#eeebff"),
+                drawn("el_title_ab", None, "#EEEBFF"),
+                drawn("f_body", None, "#e67e22"),
+                drawn(&editor_id, None, "#eeebff"),
+                drawn("s3", Some(Author::Ai), "#eeebff"),
+                drawn("pasted", Some(Author::Import), "#eeebff"),
+                Element::new("rect", 0.0, 0.0),
+            ],
+            ..Document::default()
+        };
+        retire_default_fills(&mut doc);
+        let fills: Vec<&str> = doc.elements.iter().map(|e| e.style.fill.as_str()).collect();
+        assert_eq!(
+            fills,
+            [
+                "transparent",
+                "transparent",
+                "#e67e22",
+                "#eeebff",
+                "#eeebff",
+                "#eeebff",
+                "#eeebff"
+            ]
+        );
+        let once = doc.clone();
+        retire_default_fills(&mut doc);
+        assert_eq!(doc, once, "retiring is idempotent");
     }
 }
