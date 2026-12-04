@@ -2,6 +2,34 @@
 
 This design includes the original editor acceptance plan and the current OpenCode integration decisions. See the [README](README.md) for the implemented interfaces and current limitations.
 
+## Status
+
+Checked against the code on branch `feat/next-docs`, based on `main` at `b06fa7a`. The plan is [docs/next/design.md](docs/next/design.md); the build contract is [docs/next/contract.md](docs/next/contract.md). The sections below are the original record and are not rewritten.
+
+**Built.** Most of the next-round plan is in the app and covered by the README:
+
+- Ink engine (plan §2): brushes, the clean, careful, sketch, loose and taught "Mine" hands, fill styles, and replay with pen timing and pauses.
+- AI and MCP (plan §3): Draw, Annotate, Diagram and Tidy modes; live strokes; pause, take the pen, stop and follow-up; the per-window live switch (off by default); the headless MCP and HTTP service.
+- Editor (plan §4): style panel and palettes, selection with handles and rotation, snapping, groups, layers, clipboard, stamps, and history.
+- Paste anything (plan §5): paste with a chooser for Mermaid, SQL, docker-compose, OpenAPI, Excalidraw, SVG, images, tables and code cards. Image annotation: crop, redact, trace, steps, callout and spotlight. `opendraw annotate -`.
+- Document version 2 (plan §7): version 1 opens and upgrades on the first edit. Images sit beside the document in `name.assets/`.
+- Presentation, named versions, recovery, and MP4 replay export (plan §6).
+
+**Changed from the plan.**
+
+- Pressure is not read from the Rune drag. It is an opt-in XInput2 path (`OPENDRAW_PRESSURE=1`, through XWayland), and it has not been tested on hardware.
+- Redaction destroys pixels on export, as planned. Trace locks the picture at 35% opacity.
+- Live drawing from OpenCode chats is an opt-in switch per window, as decision 2 recommended.
+
+**Left or not verified.**
+
+- No "single file" export that embeds images (plan §7). Only the Excalidraw export embeds them.
+- No magnifier annotation (plan §5) and no voice-over or narration (plan §6). I did not find code for either.
+- Click-click connectors and space-drag panning (the README lists these as future work).
+- Pressure and tilt on real hardware. Tilt and eraser-end are not available.
+- Mermaid types other than flowcharts and ER diagrams, and the "Diagram this" route for other formats. These were not checked in this pass.
+- The acceptance matrix in plan §9: golden images for every brush, hand and theme, and the fixed prompt set on three models. The README says this is not finished.
+
 ## 1. Canvas and interaction
 
 Take the floating tool group, open canvas, restrained paper texture, and contextual styling cues from [Excalidraw](https://github.com/excalidraw/excalidraw). Take bound connectors that move with their shapes and first-class editable primitives from [tldraw](https://github.com/tldraw/tldraw). OpenDraw's chrome stays crisp and compact; the document can mix hand-drawn diagrams with clean UI mockups. Use a near-white paper background with low-contrast dots, a muted violet selection color, and a system-aware light/dark palette. Dots are hidden at low zoom. An inspector near the top-left shows fill, stroke, weight, and sketch/clean for the selection. A blank canvas shows a small “Press R to draw a box · Ctrl+K to ask AI” hint that disappears after the first edit.
