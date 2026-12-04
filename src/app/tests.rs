@@ -2220,6 +2220,48 @@ fn dropping_several_files_is_one_undo_step_and_nothing_overlaps() {
     std::fs::remove_dir_all(dir).unwrap();
 }
 
+#[test]
+fn a_dropped_file_lands_where_it_was_dropped_not_where_the_pointer_last_was() {
+    let dir = test_directory("drop-point");
+    std::fs::create_dir_all(&dir).unwrap();
+    let picture = dir.join("shot.png");
+    std::fs::write(&picture, png(32)).unwrap();
+    let mut rt = rt_for(state());
+    // Panned and zoomed, so a window point and its world point differ.
+    rt.update(|s, _| {
+        s.store.document.viewport = Viewport {
+            pan_x: 100.0,
+            pan_y: 50.0,
+            zoom: 2.0,
+        }
+    });
+    rt.pointer_move(400.0, 300.0);
+    rt.frame(0.0);
+    // Files from another app never send the pointer anywhere: the drag enters and drops at
+    // its own point, while the last pointer event stays at (400, 300).
+    rt.drag_files(vec![picture.clone()], Some((800.0, 500.0)));
+    rt.drop_files(vec![picture.clone()], Some((800.0, 500.0)));
+    rt.frame(1.0 / 60.0);
+    let placed = rt.state.store.document.elements.last().unwrap();
+    assert_eq!(placed.kind, "image");
+    // Centred on the world point of the drop, (350, 225), not of the pointer, (150, 125).
+    let centre = [placed.x + placed.w / 2.0, placed.y + placed.h / 2.0];
+    assert!(
+        (centre[0] - 350.0).abs() < 0.5 && (centre[1] - 225.0).abs() < 0.5,
+        "dropped at {centre:?}, expected the drop's world point [350, 225]"
+    );
+    // A drop the platform gives no position for goes where the pointer last was: (150, 125).
+    rt.drop_files(vec![picture.clone()], None);
+    rt.frame(1.0 / 60.0);
+    let placed = rt.state.store.document.elements.last().unwrap();
+    let centre = [placed.x + placed.w / 2.0, placed.y + placed.h / 2.0];
+    assert!(
+        (centre[0] - 150.0).abs() < 0.5 && (centre[1] - 125.0).abs() < 0.5,
+        "without a position, dropped at {centre:?}, expected the pointer's world point [150, 125]"
+    );
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 fn diagonal_freehand(id: &str, x: f32, y: f32) -> Element {
     let mut e = Element::new("freehand", x + 100.0, y);
     e.id = id.into();
