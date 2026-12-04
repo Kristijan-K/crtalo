@@ -427,16 +427,17 @@ pub fn allowed_image_path(path: &Path, own: &Path, private: &[PathBuf]) -> Resul
     if !path.is_absolute() {
         return Err("The image path must be absolute".into());
     }
-    if hidden(path) {
+    // The drawing's own folder is always allowed, even when it lives under a hidden folder
+    // such as ~/.local/share; everything else under a hidden folder is refused, and that is
+    // decided before the path is resolved, so a refusal says nothing about what exists there.
+    let own = fs::canonicalize(own).unwrap_or_else(|_| own.to_path_buf());
+    if hidden(path) && !path.starts_with(&own) {
         return Err(REFUSED.into());
     }
     let resolved =
         fs::canonicalize(path).map_err(|_| "No image file is at that path".to_string())?;
-    if hidden(&resolved) {
-        return Err(REFUSED.into());
-    }
-    let own = fs::canonicalize(own).unwrap_or_else(|_| own.to_path_buf());
-    if !resolved.starts_with(&own) && private.iter().any(|folder| resolved.starts_with(folder)) {
+    let in_own = resolved.starts_with(&own);
+    if !in_own && (hidden(&resolved) || private.iter().any(|folder| resolved.starts_with(folder))) {
         return Err(REFUSED.into());
     }
     let metadata =
@@ -587,8 +588,15 @@ mod tests {
     use crate::scene::{Bindings, Element};
 
     fn scratch(name: &str) -> PathBuf {
-        let root =
-            std::env::temp_dir().join(format!("opendraw-paths-{}-{name}", std::process::id()));
+        // Hidden folders are refused, so the scratch folder must not be under one even when
+        // TMPDIR points into ~/.cache.
+        let base = std::env::temp_dir();
+        let base = if hidden(&base) {
+            PathBuf::from("/tmp")
+        } else {
+            base
+        };
+        let root = base.join(format!("opendraw-paths-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -652,6 +660,17 @@ mod tests {
             "{refused}"
         );
         assert!(check(&private.join("other-job/a.png")).is_err());
+        // The drawing's own folder is allowed even under a hidden parent (~/.local/share).
+        let hidden_own = root.join(".local/share/opendraw/jobs/mine");
+        png_at(&hidden_own.join("own.png"));
+        assert!(
+            allowed_image_path(&hidden_own.join("own.png"), &hidden_own, &folders).is_ok(),
+            "own folder under a hidden parent"
+        );
+        assert!(
+            allowed_image_path(&root.join(".local/share/other.png"), &hidden_own, &folders)
+                .is_err()
+        );
         // A link that leads into a hidden folder is refused after it is followed.
         std::os::unix::fs::symlink(root.join(".hidden/secret.png"), root.join("pics/link.png"))
             .unwrap();
