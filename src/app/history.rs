@@ -138,6 +138,7 @@ fn write(
     name: &str,
     automatic: bool,
     when: chrono::NaiveDateTime,
+    images: &[PathBuf],
 ) -> Result<PathBuf, String> {
     persistence::create_private_dir(folder)?;
     let stamp = when.format(STAMP);
@@ -148,7 +149,7 @@ fn write(
         if !path.exists() {
             let mut copy = document.clone();
             copy.meta.title = name.to_owned();
-            persistence::write_private(&path, &copy)?;
+            persistence::write_private(&path, &persistence::embedded(&copy, images)?)?;
             return Ok(path);
         }
         index += 1;
@@ -165,7 +166,7 @@ fn load_version(path: &Path) -> Result<Document, String> {
 fn rename_file(path: &Path, name: &str) -> Result<(), String> {
     let mut document = load_version(path)?;
     document.meta.title = name.to_owned();
-    persistence::write_private(path, &document)
+    persistence::write_private(path, &persistence::embedded(&document, &[])?)
 }
 
 impl AppState {
@@ -235,7 +236,14 @@ impl AppState {
             let named = list(&folder).iter().filter(|v| !v.automatic).count();
             format!("Version {}, {}", named + 1, now.format("%H:%M"))
         };
-        write(&folder, document, &name, automatic, now)?;
+        write(
+            &folder,
+            document,
+            &name,
+            automatic,
+            now,
+            &self.assets.folders(),
+        )?;
         if self.versions.open {
             self.refresh_versions();
         }
@@ -302,7 +310,7 @@ impl AppState {
                 return;
             }
         };
-        let missing = assets::missing(&version, self.assets.folder());
+        let missing = assets::missing_in(&version, &self.assets.folders());
         if !missing.is_empty() {
             self.error = Some("An image in this version is missing; restore paused".into());
             return;
@@ -316,6 +324,7 @@ impl AppState {
         let mut next = version;
         next.meta = current.meta.clone();
         next.viewport = current.viewport.clone();
+        next.embed_assets = current.embed_assets;
         self.versions.preview = None;
         self.commit(next);
         self.refresh_versions();

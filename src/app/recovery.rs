@@ -226,14 +226,18 @@ impl AppState {
             )),
         };
         let previous = self.recovery.path.replace(path.clone());
-        let written = self
-            .assets
-            .copy_to(
-                &assets::folder_for(&path),
-                &self.store.document,
-                self.store.history(),
-            )
-            .and_then(|()| persistence::write_private(&path, &self.store.document));
+        let written = persistence::embedded(&self.store.document, &self.assets.folders()).and_then(
+            |document| {
+                if !document.embed_assets {
+                    self.assets.copy_to(
+                        &assets::folder_for(&path),
+                        &self.store.document,
+                        self.store.history(),
+                    )?;
+                }
+                persistence::write_private(&path, &document)
+            },
+        );
         if let Err(e) = written {
             // The window keeps pointing at the copy it had, which is still on disk.
             self.recovery.path = previous;
@@ -324,9 +328,11 @@ impl AppState {
                 return;
             }
         };
-        if let Err(e) =
-            Assets::for_document(&offer.path).copy_to(self.assets.folder(), &document, [])
-        {
+        if let Err(e) = Assets::for_document(&offer.path, document.embed_assets).copy_to(
+            self.assets.folder(),
+            &document,
+            [],
+        ) {
             self.error = Some(e);
             return;
         }
@@ -581,7 +587,7 @@ mod tests {
         let path = dir.join("drawing.rune-canvas.json");
         let mut s = super::super::tests::state();
         s.insert("rect");
-        s.save_named(path.clone()).unwrap();
+        s.save_named(path.clone(), false).unwrap();
         s.insert("ellipse");
         let latest = s.store.document.clone();
         crate::app::document::keep_unsaved_work(&mut s, &[dir.join("unused")]).unwrap();
@@ -598,7 +604,7 @@ mod tests {
         let path = dir.join("drawing.rune-canvas.json");
         let mut s = super::super::tests::state();
         s.insert("rect");
-        s.save_named(path.clone()).unwrap();
+        s.save_named(path.clone(), false).unwrap();
         let mut outside = s.store.document.clone();
         outside.meta.title = "Outside".into();
         std::fs::write(&path, serde_json::to_vec(&outside).unwrap()).unwrap();

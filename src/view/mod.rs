@@ -226,7 +226,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         );
     }
     match s.popover {
-        Some(Popover::FileMenu) => root = root.child(toolbar::file_menu(&p)),
+        Some(Popover::FileMenu) => {
+            root = root.child(toolbar::file_menu(&p, s.store.document.embed_assets))
+        }
         Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p)),
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p)),
         Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(&p)),

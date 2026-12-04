@@ -5,6 +5,7 @@ mod changes;
 mod clipboard;
 mod command;
 mod document;
+pub(crate) use document::app_data;
 mod edit;
 mod gesture;
 pub mod hand;
@@ -265,7 +266,7 @@ impl AppState {
         });
         let mut assets = match (&headless.assets, &file) {
             (Some(folder), _) => Assets::at(folder.clone()),
-            (None, Some(path)) => Assets::for_document(path),
+            (None, Some(path)) => Assets::for_document(path, document.embed_assets),
             (None, None) => Assets::untitled(),
         };
         if snapshot_only {
@@ -493,6 +494,8 @@ pub fn replay_frame(
             meta: document.meta.clone(),
             viewport: document.viewport.clone(),
             elements: Vec::new(),
+            embed_assets: false,
+            embedded_assets: Default::default(),
         };
     }
     plan.moment(document, seconds, tip)
