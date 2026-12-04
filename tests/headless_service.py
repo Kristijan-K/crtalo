@@ -151,8 +151,9 @@ def main():
             shaped, _ = tool("shapes", {"id":drawing,"revision":6,"shapes":[{"id":"box_a","kind":"rect","at":[700,100],"box":[120,80]}]})
             assert shaped["revision"] == 7
             tool("open_in_editor", {"id":"../../outside"}, True)
-            svg, _ = tool("export", {"id":drawing,"format":"svg"}, True)
-            assert "not available" in str(svg).lower()
+            svg, _ = tool("export", {"id":drawing,"format":"svg"})
+            assert svg["export"]["format"] == "svg", svg
+            assert b"<svg" in pathlib.Path(svg["export"]["path"]).read_bytes()[:1000]
             live, _ = tool("canvas_open", {"live":True}, True)
             assert "window" in str(live).lower()
             tool("finish", {"id":drawing})
@@ -221,15 +222,23 @@ def main():
             ]))["streams"][0]
             assert probe["codec_name"] == "h264" and probe["nb_frames"] == "90", probe
 
-            def red_pixels(seconds):
+            def red_pixels(seconds, video):
                 pixels = subprocess.check_output([
-                    "ffmpeg", "-v", "error", "-ss", str(seconds), "-i", str(mp4),
+                    "ffmpeg", "-v", "error", "-ss", str(seconds), "-i", video,
                     "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-",
                 ])
                 return sum(1 for i in range(0, len(pixels), 3)
                            if pixels[i] > 180 and pixels[i + 1] < 110 and pixels[i + 2] < 110)
 
-            counts = [red_pixels(t) for t in (0.2, 2.0, 2.7)]
+            # The pen's graphite point is drawn in the ink's own colour, so this video has no pen:
+            # red pixels then count only the red ink, which must grow as the stroke is written.
+            quiet = rpc("tools/call", {"name": "create_drawing", "arguments": {
+                "plan": plan, "video": {"duration_seconds": 3, "show_tip": False},
+            }})
+            assert not quiet.get("isError"), quiet
+            quiet_status = wait_for_job(json.loads(quiet["content"][0]["text"])["id"])
+            assert quiet_status["status"] == "succeeded", quiet_status
+            counts = [red_pixels(t, quiet_status["mp4_path"]) for t in (0.2, 2.0, 2.7)]
             assert counts[0] < counts[1] < counts[2], counts
             http_job = json.loads(request("/v1/jobs", {"plan": plan})[1])
             http_status = wait_for_job(http_job["id"])
