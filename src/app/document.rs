@@ -5,7 +5,7 @@ use crate::assets::{self, Assets};
 use crate::geometry;
 use crate::persistence::{self, Persistence};
 use crate::scene::{Document, Store};
-use rune::{FileDialogOptions, Tx};
+use rune::{CloseResponse, FileDialogOptions, Tx};
 use std::path::{Path, PathBuf};
 
 pub(super) type OpenedDocument = (PathBuf, Vec<u8>);
@@ -577,34 +577,99 @@ pub(super) fn render_png(
     result
 }
 
-pub fn close(s: &mut AppState, _: &mut Tx) {
+/// Rune asks before the window closes. The drawing and its recovery copies are kept first. If
+/// neither can be written, the window stays open and says why; a second close request closes it
+/// anyway, and the reason is still written to stderr.
+pub fn close_request(s: &mut AppState, _: &mut Tx) -> CloseResponse {
+    decide_close(s, &super::recovery::close_recovery_dirs())
+}
+
+pub(super) fn decide_close(s: &mut AppState, dirs: &[PathBuf]) -> CloseResponse {
+    match keep_unsaved_work(s, dirs) {
+        Ok(()) => {
+            s.recovery.refused_close = false;
+            s.recovery.kept_for_close = true;
+            CloseResponse::Close
+        }
+        Err(e) if s.recovery.refused_close => {
+            eprintln!("OpenDraw: closing without keeping the unsaved drawing: {e}");
+            s.recovery.refused_close = false;
+            s.recovery.kept_for_close = true;
+            CloseResponse::Close
+        }
+        Err(e) => {
+            s.recovery.refused_close = true;
+            s.error = Some(format!(
+                "Could not keep your unsaved work: {e}. The window stays open; close it again to close without keeping it."
+            ));
+            CloseResponse::Defer
+        }
+    }
+}
+
+/// Keeps what closing would lose, in the first folder of `dirs` that takes each copy: the text
+/// being typed, the drawing's pending autosave (or a copy of the drawing when the autosave cannot
+/// be flushed), and an untitled drawing's changes. Each step runs even when an earlier one fails,
+/// so a forced close still saves everything it can. Safe to repeat.
+pub(super) fn keep_unsaved_work(s: &mut AppState, dirs: &[PathBuf]) -> Result<(), String> {
+    let mut failures = Vec::new();
     s.cancel_gesture();
     if s.modal == Modal::Text {
         s.finish_text(false);
         if s.modal == Modal::Text && s.persistence.is_some() {
-            match persistence::save_text_recovery(&app_data().join("recovery"), &s.edit.text) {
+            let text = s.edit.text.clone();
+            match first_accepting(dirs, |dir| persistence::save_text_recovery(dir, &text)) {
                 Ok(path) => eprintln!("OpenDraw: unsaved text recovered to {}", path.display()),
-                Err(e) => eprintln!("OpenDraw: could not recover unsaved text: {e}"),
+                Err(e) => failures.push(format!("could not recover the unsaved text: {e}")),
             }
         }
     }
-    // An untitled drawing is never written until the user explicitly saves it.
-    let result = s.persistence.as_ref().map_or(Ok(()), Persistence::flush);
-    if let Err(e) = result {
-        match persistence::save_recovery(
-            &app_data().join("recovery"),
-            &s.store.document,
-            Some(&s.assets),
-        ) {
+    // A drawing with a file is saved by its autosave, which closing flushes. An untitled drawing is
+    // never written until the user saves it.
+    let flushed = s.persistence.as_ref().map_or(Ok(()), Persistence::flush);
+    if let Err(e) = flushed {
+        match first_accepting(dirs, |dir| {
+            persistence::save_recovery(dir, &s.store.document, Some(&s.assets))
+        }) {
             Ok(path) => eprintln!("OpenDraw: {e}; recovered the drawing to {}", path.display()),
             Err(recovery) => {
-                eprintln!("OpenDraw: {e}; could not write a recovery copy: {recovery}")
+                failures.push(format!("{e}; could not write a recovery copy: {recovery}"))
             }
         }
     }
     // An untitled drawing with changes is kept for the next start; the banner offers it back.
-    if let Err(e) = s.write_recovery_to(&app_data().join("recovery")) {
-        eprintln!("OpenDraw: could not keep the unsaved drawing for recovery: {e}");
+    if let Err(e) = first_accepting(dirs, |dir| s.write_recovery_to(dir)) {
+        failures.push(format!("could not keep the unsaved drawing: {e}"));
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("; "))
+    }
+}
+
+/// Runs `write` on each folder in turn until one takes the copy. The error names every refusal.
+fn first_accepting<T>(
+    dirs: &[PathBuf],
+    mut write: impl FnMut(&Path) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut refusals = Vec::new();
+    for dir in dirs {
+        match write(dir.as_path()) {
+            Ok(value) => return Ok(value),
+            Err(e) => refusals.push(format!("{}: {e}", dir.display())),
+        }
+    }
+    Err(refusals.join("; "))
+}
+
+/// Closing by a route that does not ask first (quitting, or a close the app asks for itself).
+/// Work the close request already kept is not copied again.
+pub fn close(s: &mut AppState, _: &mut Tx) {
+    if !std::mem::take(&mut s.recovery.kept_for_close)
+        && let Err(e) = keep_unsaved_work(s, &super::recovery::close_recovery_dirs())
+    {
+        eprintln!("OpenDraw: {e}");
     }
     s.cancel_ai();
     // Removes the private image folder of a drawing that was never saved.
