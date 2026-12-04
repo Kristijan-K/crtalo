@@ -138,24 +138,28 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if s.modal == Modal::Calibrate {
         return calibrate::view(root, s, w, h, &p);
     }
-    if let Some(chooser) = paste_chooser::paste_chooser(s, w, h, &p) {
-        root = root.child(chooser);
-    }
+    let chooser = paste_chooser::paste_chooser(s, w, h, &p, cx, &viewport);
 
     if s.canvas_only && s.headless.grid_overlay {
         root = root.child(overlay::grid(&viewport, [w, h]));
     }
     if s.canvas_only {
+        if let Some(chooser) = chooser {
+            root = root.child(chooser);
+        }
         return root;
     }
     // A presentation is the slide alone: no chrome, panels or status.
     if s.presenting() {
+        if let Some(chooser) = chooser {
+            root = root.child(chooser);
+        }
         return present::overlay(root, s, w, h, &p);
     }
     root = chrome::chrome(root, s, w, h, &p);
     root = style_panel::panel_view(root, s, h, &p);
     root = layers::panel_view(root, s, h, &p);
-    root = history::panel_view(root, s, w, &p);
+    root = history::panel_view(root, s, w, h, &p);
     root = ai_panel::panel_view(root, s, w, h, &p);
     root = recovery::banner(root, s, w, &p);
     root = chrome::status(root, s, &p);
@@ -164,6 +168,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         && let Some(tools) = image_tools::bar(s, w, &p)
     {
         root = root.child(tools);
+    }
+    // A cramped view may leave no content-clear position outside the chrome. Keep the chooser
+    // usable in that case, while placement normally slides it away from the editor's panels.
+    if let Some(chooser) = chooser {
+        root = root.child(chooser);
     }
     if s.popover.is_some() {
         root = root.child(

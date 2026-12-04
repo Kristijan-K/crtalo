@@ -17,7 +17,7 @@ pub(super) fn popover(s: &AppState, p: &Palette) -> El {
         ));
     }
     for stamp in &s.stamps {
-        body = body.child(stamp_row(s, stamp, p));
+        body = body.child(stamp_row(stamp, p));
     }
     panel(p)
         .key("stamps")
@@ -31,7 +31,7 @@ pub(super) fn popover(s: &AppState, p: &Palette) -> El {
         .child(body)
 }
 
-fn stamp_row(s: &AppState, stamp: &crate::stamps::Stamp, p: &Palette) -> El {
+fn stamp_row(stamp: &crate::stamps::Stamp, p: &Palette) -> El {
     let slug = stamp.slug.clone();
     let rename = slug.clone();
     let delete = slug.clone();
@@ -48,7 +48,7 @@ fn stamp_row(s: &AppState, stamp: &crate::stamps::Stamp, p: &Palette) -> El {
         .label(stamp.name.clone())
         .focusable(true)
         .on_press(move |s: &mut AppState| s.insert_stamp(&place))
-        .child(preview(s, stamp, p))
+        .child(preview(stamp, p))
         .child(
             col()
                 .grow(1.0)
@@ -71,7 +71,7 @@ fn stamp_row(s: &AppState, stamp: &crate::stamps::Stamp, p: &Palette) -> El {
 }
 
 /// The stamp scaled to fit the preview box, drawn with the document renderer.
-fn preview(s: &AppState, stamp: &crate::stamps::Stamp, p: &Palette) -> El {
+fn preview(stamp: &crate::stamps::Stamp, p: &Palette) -> El {
     let mut document = stamp.document.clone();
     let mut viewport = Viewport::default();
     if let Some(b) = geometry::content_bounds(&document, |_| true) {
@@ -85,7 +85,7 @@ fn preview(s: &AppState, stamp: &crate::stamps::Stamp, p: &Palette) -> El {
         viewport.pan_y = 4.0 - b[1] * zoom;
     }
     document.viewport = viewport.clone();
-    let context = RenderContext::new(&viewport, PREVIEW, p.dark, &s.assets);
+    let context = RenderContext::new(&viewport, PREVIEW, p.dark, &stamp.assets);
     let layer = render::document(
         el().key(format!("stamp-preview-{}", stamp.slug))
             .absolute(0.0, 0.0)

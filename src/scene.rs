@@ -341,6 +341,9 @@ pub struct Style {
     /// Absent draws the normal head at the end of an arrow.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub arrow_end: Option<Arrowhead>,
+    /// Optional world-unit arrowhead size, used when a whole drawing is scaled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrow_size: Option<f32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub font: Option<Font>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -377,6 +380,7 @@ impl Default for Style {
             route: Route::Straight,
             arrow_start: None,
             arrow_end: None,
+            arrow_size: None,
             font: None,
             font_size: None,
             align: None,
@@ -529,6 +533,10 @@ impl Document {
                 || element.h < 0.0
                 || element.style.stroke_width < 0.0
                 || element.style.stroke_width > 100.0
+                || element
+                    .style
+                    .arrow_size
+                    .is_some_and(|size| !(0.0..=1_000_000.0).contains(&size))
                 || element.points.len() > MAX_POINTS
                 || element
                     .points

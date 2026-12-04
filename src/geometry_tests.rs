@@ -565,3 +565,40 @@ fn painted_bounds_hold_the_actual_brush_and_hand_ink() {
         }
     }
 }
+
+#[test]
+fn a_scaled_connector_is_bounded_by_its_scaled_head() {
+    use crate::scene::Arrowhead;
+    // `arrow_size` replaces the default head size, so a small head must not inflate the bounds
+    // to the size of a default head, while the head as drawn must still be covered.
+    let mut e = shape("scaled", "arrow", 100.0, 100.0, 200.0, 0.0);
+    e.points = vec![[0.0, 0.0], [200.0, 0.0]];
+    e.style.stroke_width = 30.0;
+    e.style.arrow_end = Some(Arrowhead::Triangle);
+    e.style.arrow_size = Some(4.0);
+    let d = document([e.clone()]);
+    let strokes = paths(&Index::new(&d), &e);
+    let b = painted_bounds(&e, &strokes);
+    let nominal = bounds_of(strokes.iter().flatten()).unwrap();
+    let reach = e.style.stroke_width + 4.0;
+    let allowed = [
+        nominal[0] - reach,
+        nominal[1] - reach,
+        nominal[2] + reach,
+        nominal[3] + reach,
+    ];
+    assert!(
+        b[0] >= allowed[0] - 0.01
+            && b[1] >= allowed[1] - 0.01
+            && b[2] <= allowed[2] + 0.01
+            && b[3] <= allowed[3] + 0.01,
+        "{b:?} is larger than the scaled head allows: {allowed:?}"
+    );
+    let head = element_head(&e, Arrowhead::Triangle, &strokes[0]);
+    for p in head.strokes.iter().chain(&head.fills).flatten() {
+        assert!(
+            p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3],
+            "{p:?} outside {b:?}"
+        );
+    }
+}

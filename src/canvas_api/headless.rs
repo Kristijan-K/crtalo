@@ -816,6 +816,55 @@ mod tests {
         }
     }
 
+    #[test]
+    fn replay_crop_covers_the_clipped_marker_fill_pieces() {
+        // A fill-tool region replays as marker pieces clipped to its outline, not as its boundary.
+        use crate::scene::{Brush, FillStyle, Hand};
+        let mut d = Document::default();
+        let mut e = crate::scene::Element::new("freehand", 0.0, 0.0);
+        e.id = "region".into();
+        (e.x, e.y, e.w, e.h) = (100.0, 100.0, 300.0, 200.0);
+        e.points = vec![
+            [0.0, 0.0],
+            [300.0, 0.0],
+            [300.0, 200.0],
+            [0.0, 200.0],
+            [0.0, 0.0],
+        ];
+        e.closed = true;
+        e.hand = Some(Hand::Sketch);
+        e.brush = Some(Brush::Marker);
+        e.style.stroke = "transparent".into();
+        e.style.stroke_width = 12.0;
+        e.style.fill = "#ef7f27".into();
+        e.style.fill_style = FillStyle::Marker;
+        d.elements.push(e);
+        let target = look::padded(look::ink_bounds(&d).unwrap());
+        let mut pieces = 0;
+        for show_tip in [false, true] {
+            let shown = look::frame(replay_target(&d, target, show_tip, None), None, 1600).world;
+            for step in 0..60 {
+                let time = step as f32 * 0.1;
+                let moment = crate::replay::moment(&d, time, Some(6.0), show_tip);
+                pieces += moment
+                    .elements
+                    .iter()
+                    .filter(|e| e.id.starts_with("opendraw-replay-"))
+                    .count();
+                if let Some([x, y, right, bottom]) =
+                    crate::geometry::content_bounds(&moment, |_| true)
+                {
+                    let ink = [x, y, right - x, bottom - y];
+                    assert!(
+                        geometry::inside(ink, shown, 1.0),
+                        "tip {show_tip}, time {time}: {ink:?} outside {shown:?}"
+                    );
+                }
+            }
+        }
+        assert!(pieces > 0, "the marker fill never replayed");
+    }
+
     fn scratch(name: &str) -> PathBuf {
         // Hidden folders are refused, so the scratch folder must not be under one even when
         // TMPDIR points into ~/.cache.

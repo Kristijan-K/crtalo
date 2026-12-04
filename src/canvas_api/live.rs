@@ -579,12 +579,7 @@ pub fn directory() -> PathBuf {
 }
 
 fn alive(pid: u32) -> bool {
-    #[cfg(target_os = "linux")]
-    return Path::new(&format!("/proc/{pid}")).exists();
-    #[cfg(not(target_os = "linux"))]
-    {
-        pid != 0
-    }
+    crate::process::running(pid)
 }
 
 /// Windows that currently allow drawing. Files of windows that are gone are removed.

@@ -55,6 +55,15 @@ fn folders_are_named_after_the_document() {
 }
 
 #[test]
+fn an_open_asset_folder_can_be_used_without_procfs_on_other_platforms() {
+    let folder = Folder::new();
+    let handle = open_folder(&folder.0).expect("opening an asset directory must work");
+    let anchored = anchored_folder(&folder.0, &handle);
+    fs::write(anchored.join("example"), b"asset").unwrap();
+    assert_eq!(fs::read(folder.0.join("example")).unwrap(), b"asset");
+}
+
+#[test]
 fn images_are_stored_once_under_their_hash() {
     let dir = Folder::new();
     let assets = Assets::at(dir.0.join("a.assets"));
@@ -76,6 +85,48 @@ fn images_are_stored_once_under_their_hash() {
         fs::read_dir(assets.folder()).unwrap().count(),
         3,
         "no temporary files are left"
+    );
+}
+
+#[test]
+fn shared_preview_cache_keeps_asset_folders_distinct() {
+    let dir = Folder::new();
+    let window = Assets::at(dir.0.join("document.assets")).blocking();
+    let first = window.for_folder(dir.0.join("first.assets"));
+    let second = window.for_folder(dir.0.join("second.assets"));
+    let added = first.add_bytes(&png()).unwrap();
+    assert!(matches!(first.picture(&added.name), Picture::Ready(_)));
+    assert!(
+        matches!(second.picture(&added.name), Picture::Broken(_)),
+        "a missing stamp image must not use another folder's cached pixels"
+    );
+    assert!(matches!(first.picture(&added.name), Picture::Ready(_)));
+    assert!(Arc::ptr_eq(&window.decoded, &first.decoded));
+    assert!(Arc::ptr_eq(&first.pending, &second.pending));
+    assert!(Arc::ptr_eq(&first.waker, &second.waker));
+    assert_eq!(window.decoded.lock().unwrap().slots.len(), 2);
+}
+
+#[test]
+fn a_preview_image_wakes_the_window_after_asynchronous_loading() {
+    let dir = Folder::new();
+    let window = Assets::at(dir.0.join("document.assets"));
+    let (tx, rx) = std::sync::mpsc::channel();
+    window.set_waker(Arc::new(move || {
+        let _ = tx.send(());
+    }));
+    let stamp = window.for_folder(dir.0.join("stamp.assets"));
+    let added = stamp.add_bytes(&png()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut picture = stamp.picture(&added.name);
+    while matches!(picture, Picture::Loading) {
+        rx.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+            .expect("preview did not wake the window");
+        picture = stamp.picture(&added.name);
+    }
+    assert!(
+        matches!(picture, Picture::Ready(_)),
+        "the loaded preview should contain pixels"
     );
 }
 
