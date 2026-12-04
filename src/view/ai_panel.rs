@@ -24,18 +24,20 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         n => format!("Selection · {n} objects"),
     };
 
-    // Two rows keep all four tabs inside the panel at its narrowest size.
-    let mut tabs = col().key("ai-modes").gap(4.0).w_full();
-    for pair in ai::Mode::ALL.chunks(2) {
-        let mut line = row().gap(4.0);
-        for candidate in pair.iter().copied() {
-            line = line.child(
-                button(p, mode_label(candidate), candidate == mode)
-                    .key(format!("ai-mode-{}", candidate.name()))
-                    .on_press(move |s: &mut AppState| s.ai_panel.mode = Some(candidate)),
-            );
-        }
-        tabs = tabs.child(line);
+    // One segmented row: each mode takes an equal share of the panel's width.
+    let mut tabs = row()
+        .key("ai-modes")
+        .gap(2.0)
+        .w_full()
+        .padding(3.0)
+        .radius(8.0)
+        .fill(p.wash);
+    for candidate in ai::Mode::ALL {
+        tabs = tabs.child(
+            segment(p, mode_label(candidate), candidate == mode)
+                .key(format!("ai-mode-{}", candidate.name()))
+                .on_press(move |s: &mut AppState| s.ai_panel.mode = Some(candidate)),
+        );
     }
 
     let header = row()
@@ -300,6 +302,28 @@ fn close_on_escape(s: &mut AppState, ev: &rune::KeyEvent, _tx: &mut rune::Tx) ->
     } else {
         false
     }
+}
+
+/// One mode of the segmented control: the chosen one is raised on the panel's colour.
+fn segment(p: &Palette, label: &str, active: bool) -> El {
+    col()
+        .grow(1.0)
+        .center()
+        .py(5.0)
+        .radius(6.0)
+        .fill(if active {
+            p.panel
+        } else {
+            rune::Color::TRANSPARENT
+        })
+        .role("button")
+        .label(label)
+        .focusable(true)
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if active { p.ink } else { p.muted }),
+        )
 }
 
 fn mode_label(mode: ai::Mode) -> &'static str {
