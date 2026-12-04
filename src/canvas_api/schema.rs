@@ -273,9 +273,9 @@ fn stamps() -> Tool {
 
 fn place(profile: Profile) -> Tool {
     let description = if profile == Profile::Headless {
-        r##"Put an image (absolute path or base64) or code card on the canvas. Mermaid, svg, sql and table import is not available yet. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"code":"fn main() {}","lang":"rust","at":[80,80]}"##
+        r##"Put an image (absolute path or base64), code card, saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table. They are editable. at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     } else {
-        r##"Put an image (base64) or code card on the canvas. Mermaid, svg, sql and table import is not available yet. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]}"##
+        r##"Put an image (base64), code card, saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table. They are editable. at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     };
     Tool {
         name: "place",
@@ -549,6 +549,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
         "export",
         "wait",
         "list",
+        "stamps",
         "open_in_editor",
         "create_drawing",
         "get_drawing",
@@ -767,6 +768,24 @@ mod tests {
         for tool in tools(Profile::Headless) {
             assert_eq!(tool["inputSchema"]["type"], "object");
             assert!(tool["annotations"]["openWorldHint"] == false);
+        }
+    }
+
+    #[test]
+    fn place_names_the_imports_it_takes_and_where_at_is() {
+        for profile in [Profile::Headless, Profile::Editor] {
+            let place = tools(profile)
+                .into_iter()
+                .find(|t| t["name"] == "place")
+                .unwrap();
+            let text = place["description"].as_str().unwrap();
+            assert!(!text.contains("not available"), "{profile:?}: {text}");
+            for word in ["Mermaid", "SQL", "SVG", "CSV", "stamp", "top-left"] {
+                assert!(
+                    text.contains(word),
+                    "{profile:?}: place does not say {word}"
+                );
+            }
         }
     }
 

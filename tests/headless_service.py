@@ -61,6 +61,11 @@ def main():
                  "--data-dir", str(root / "jobs")],
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
             )
+        # The stamp library the service reads: its XDG data folder, which is private to this run.
+        library = root / "xdg_data_home" / "opendraw" / "stamps"
+        library.mkdir(parents=True)
+        (library / "crate-box.rune-canvas.json").write_text(json.dumps({"version": 2, "meta": {"title": "Crate box"}, "elements": [
+            {"id": "box", "kind": "rect", "x": 0, "y": 0, "w": 120, "h": 80, "label": "Crate", "style": {"stroke": "#333333", "fill": "#fff4e6"}}]}))
         process = start_service()
 
         def request(path, data=None, authenticated=True, origin=None):
@@ -103,7 +108,8 @@ def main():
                 except urllib.error.HTTPError as error:
                     assert error.code == 401
             tools = rpc("tools/list")["tools"]
-            assert {"canvas_open", "get_state", "draw", "fill", "letter", "look", "revise", "place", "shapes", "diagram", "finish", "wait", "export", "list", "open_in_editor", "create_drawing", "get_drawing"} <= {tool["name"] for tool in tools}
+            assert {"canvas_open", "get_state", "draw", "fill", "letter", "look", "revise", "place", "stamps", "shapes", "diagram", "finish", "wait", "export", "list", "open_in_editor", "create_drawing", "get_drawing"} <= {tool["name"] for tool in tools}
+            assert "id" not in next(tool for tool in tools if tool["name"] == "stamps")["inputSchema"].get("required", [])
             assert all("annotations" in tool for tool in tools)
             assert len(rpc("prompts/list")["prompts"]) == 3
             assert "far" in rpc("resources/read", {"uri":"opendraw://guide/drawing"})["contents"][0]["text"]
@@ -233,6 +239,19 @@ def main():
             assert lettered_element["kind"] == "freehand" and lettered_element["source"]["text"] == "A"
             shaped, _ = tool("shapes", {"id":drawing,"revision":6,"shapes":[{"id":"box_a","kind":"rect","at":[700,100],"box":[120,80]}]})
             assert shaped["revision"] == 7
+            # Stamps belong to the computer: listed without a drawing, placed by name into one.
+            listed, _ = tool("stamps", {})
+            assert [row["name"] for row in listed["stamps"]] == ["Crate box"], listed
+            tool("stamps", {"id": drawing}, True)
+            stamped, _ = tool("canvas_open", {"title": "Stamps and imports", "size": [1200, 800]})
+            sid = stamped["id"]
+            placed_stamp, _ = tool("place", {"id": sid, "revision": 0, "stamp": "crate BOX", "box": 160, "at": [100, 100]})
+            assert placed_stamp["placed"] == "stamp" and placed_stamp["revision"] == 1, placed_stamp
+            tool("place", {"id": sid, "revision": 1, "stamp": "Owl"}, True)
+            # An import starts at at and takes box as its width; its bounds are the element boxes.
+            imported, _ = tool("place", {"id": sid, "revision": 1, "mermaid": "flowchart LR\n  A[Start] --> B[Done]\n", "at": [400, 300], "box": 300})
+            assert imported["revision"] == 2 and imported["placed"] == "mermaid", imported
+            assert imported["bounds"][0] == 400 and imported["bounds"][1] == 300 and abs(imported["bounds"][2] - 300) < 0.5, imported["bounds"]
             tool("open_in_editor", {"id":"../../outside"}, True)
             svg, _ = tool("export", {"id":drawing,"format":"svg"})
             assert svg["export"]["format"] == "svg", svg

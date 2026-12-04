@@ -1,6 +1,6 @@
 # Architecture, databases and ERD diagrams
 
-Use this reference for swimlanes, the database cylinder, ERD tables with fields and cardinalities, the `diagram` tool for editing them, `layout_align` for siblings, tidying, and importing Mermaid or SQL. Copy from `examples/cloud-architecture.json` (lanes and databases) and `examples/orders-erd.json` (four tables, cardinalities, and a field edit).
+Use this reference for swimlanes, the database cylinder, ERD tables with fields and cardinalities, the `diagram` tool for editing them, `layout_align` for siblings, tidying, and importing Mermaid, SQL, SVG or tables. Copy from `examples/cloud-architecture.json` (lanes and databases), `examples/orders-erd.json` (four tables, cardinalities, and a field edit) and `examples/import-diagrams.json` (imports).
 
 ## Swimlanes
 
@@ -48,9 +48,12 @@ A complete table:
 - When a straight relationship would run along a table's edge, use `route` `elbow` (the `contains` relationship in the example).
 - Use a page of 1280 by 800 or larger for four or more tables: `size` in `canvas_open`.
 
-## Mermaid and SQL import
+## Mermaid, SQL, SVG and table import
 
-- `place` with `mermaid` takes Mermaid source (a flowchart, or an ER diagram such as `CUSTOMER ||--o{ ORDER : places`). It places editable shapes and bound arrows. `sql` takes CREATE TABLE statements and places tables. `table` takes CSV or Markdown.
+- `place` with `mermaid` takes Mermaid source. Flowcharts, sequence, state and class diagrams become editable shapes and bound arrows, and a subgraph becomes a labelled box. An ER diagram (such as `CUSTOMER ||--o{ ORDER : places`) becomes tables with their fields, and its relationships become bound arrows with the cardinalities. Other Mermaid kinds are refused.
+- `sql` takes CREATE TABLE statements and places one ERD table per statement, with its keys (PK, FK, UQ). Each REFERENCES or FOREIGN KEY becomes a bound arrow. A source with no CREATE TABLE is refused.
+- `svg` places rectangles, ellipses, lines and paths as editable elements, and text as text. `table` takes CSV or Markdown and places an editable table.
+- Give `at` for the top-left corner and `box` for the width. See `examples/import-diagrams.json`.
 - The layout of an import is the importer's, not yours. Check it with `look`, then move things with `revise` or `layout_align`.
 - Imported tables may not have stable field ids (the README lists this as a limitation). Read full state, then use `diagram` to give the fields ids before you rely on editing them.
 

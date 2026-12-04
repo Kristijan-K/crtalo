@@ -27,6 +27,7 @@ mod state;
 pub use args::Problems;
 pub use draft::{Change, Draft, Edit, Scope};
 pub use schema::{guide, instructions, prompt, prompts, system, tools};
+pub use stamp::stamp_listing;
 
 use crate::scene::{Document, Hand};
 use base64::{Engine as _, engine::general_purpose::STANDARD};

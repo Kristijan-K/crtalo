@@ -1,16 +1,30 @@
-//! The stamps tool for models: list the saved stamps, and place one by name (see `place`).
+//! The stamps tool for models: list the saved stamps, and place one by name (see `place`). An
+//! import shares `fit` and `position`, so a diagram is sized and placed the way a stamp is.
 use super::{Draft, Host, Outcome, ToolResult, geometry};
 use crate::assets::referenced;
-use crate::scene::{Author, Element};
+use crate::scene::{Author, Document, Element};
 use crate::stamps::{self, Stamp};
 use kurbo::Affine;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use uuid::Uuid;
 
 /// Every saved stamp's name and size.
 pub(super) fn list(_draft: &mut Draft, _arguments: &Value, host: &mut dyn Host) -> Outcome {
-    let stamps: Vec<Value> = saved(host)
+    Ok(ToolResult::ok(listing(host.stamp_folder())))
+}
+
+/// The stamps tool's answer for the stamps in `folder`. A server with no drawing lists its library
+/// with this, since stamps belong to the computer and not to one drawing.
+pub fn stamp_listing(folder: Option<PathBuf>) -> ToolResult {
+    ToolResult::ok(listing(folder))
+}
+
+fn listing(folder: Option<PathBuf>) -> Value {
+    let stamps: Vec<Value> = folder
+        .map(|folder| stamps::list(&folder))
+        .unwrap_or_default()
         .iter()
         .map(|s| {
             json!({
@@ -19,7 +33,7 @@ pub(super) fn list(_draft: &mut Draft, _arguments: &Value, host: &mut dyn Host) 
             })
         })
         .collect();
-    Ok(ToolResult::ok(json!({"stamps": stamps})))
+    json!({"stamps": stamps})
 }
 
 fn saved(host: &dyn Host) -> Vec<Stamp> {
@@ -49,9 +63,8 @@ fn find(host: &dyn Host, name: &str) -> Result<Stamp, String> {
     ))
 }
 
-/// The elements of a stamp, ready to insert: images copied into this drawing, fresh ids, scaled
-/// to `size` when given (one number for the width, or a box to fit in), and placed with their
-/// top-left at `at`, or centred on the canvas.
+/// The elements of a stamp, ready to insert: images copied into this drawing and fresh ids. Size
+/// and position are `fit` and `position`, as for an import.
 pub(super) fn elements(
     draft: &mut Draft,
     host: &mut dyn Host,
@@ -61,46 +74,7 @@ pub(super) fn elements(
     at: Option<[f32; 2]>,
 ) -> Result<Vec<Element>, String> {
     let stamp = find(host, name)?;
-    let [w, h] = stamp.size;
-    let mut scale = match size {
-        Some([a, _]) if width_only && w > 0.0 => a / w,
-        Some([a, b]) if w > 0.0 && h > 0.0 => (a / w).min(b / h),
-        _ => 1.0,
-    };
-    if !scale.is_finite() || scale <= 0.0 {
-        return Err("The requested stamp size is not usable".into());
-    }
-
-    // Painted bounds include fixed-size details such as arrowheads, so those bounds need not
-    // scale linearly. Re-measure after scaling and shrink until a two-dimensional box fits.
-    let mut scaled_document = stamp.document.clone();
-    let mut attempts = 0;
-    let bounds = loop {
-        scaled_document
-            .elements
-            .clone_from(&stamp.document.elements);
-        for element in &mut scaled_document.elements {
-            scale_element(element, scale)?;
-        }
-        let b = crate::geometry::content_bounds(&scaled_document, |_| true)
-            .ok_or("The stamp is empty")?;
-        if let Some([max_w, max_h]) = size.filter(|_| !width_only) {
-            let actual_w = b[2] - b[0];
-            let actual_h = b[3] - b[1];
-            if actual_w > max_w + 0.001 || actual_h > max_h + 0.001 {
-                let factor = (max_w / actual_w).min(max_h / actual_h).min(1.0);
-                let next = scale * factor * 0.9999;
-                attempts += 1;
-                if attempts >= 24 || next < 0.000_001 || (scale - next).abs() < 0.000_001 {
-                    return Err("The box is too small to fit this stamp".into());
-                }
-                scale = next;
-                continue;
-            }
-        }
-        break b;
-    };
-    let mut elements = scaled_document.elements;
+    let (mut elements, bounds) = fit(&stamp.document, size, width_only, painted)?;
     let mut images = HashMap::new();
     for asset in referenced(&stamp.document) {
         let bytes = stamp.assets.load(asset)?;
@@ -135,27 +109,110 @@ pub(super) fn elements(
         }
         e.author = Some(Author::Ai);
     }
+    let centre = [
+        draft.canvas[0] + draft.canvas[2] / 2.0,
+        draft.canvas[1] + draft.canvas[3] / 2.0,
+    ];
+    position(&mut elements, bounds, at, centre);
+    Ok(elements)
+}
 
-    // The painted bounds include rotations, strokes and resolved bound connectors.
-    let top_left = match at {
-        Some(at) => at,
-        None => {
-            let centre = [
-                draft.canvas[0] + draft.canvas[2] / 2.0,
-                draft.canvas[1] + draft.canvas[3] / 2.0,
-            ];
+/// The painted bounds of a document, as `[left, top, right, bottom]`: what a stamp is sized and
+/// placed by, so that outlines, arrowheads and labels stay inside.
+fn painted(document: &Document) -> Option<[f32; 4]> {
+    crate::geometry::content_bounds(document, |_| true)
+}
+
+/// The union of the elements' own boxes, as `[left, top, right, bottom]`: what an import is sized
+/// and placed by, the same box that a placement reports as its `bounds`.
+pub(super) fn boxes(document: &Document) -> Option<[f32; 4]> {
+    document
+        .elements
+        .iter()
+        .map(|e| [e.x, e.y, e.x + e.w, e.y + e.h])
+        .reduce(|a, b| {
             [
-                centre[0] - (bounds[2] - bounds[0]) / 2.0,
-                centre[1] - (bounds[3] - bounds[1]) / 2.0,
+                a[0].min(b[0]),
+                a[1].min(b[1]),
+                a[2].max(b[2]),
+                a[3].max(b[3]),
             ]
+        })
+}
+
+/// The elements of `document` scaled to `size`: one number is the width, `[w, h]` is a box they
+/// must fit in, and none keeps their size. Returns them with their bounds under `measure`. Scaling
+/// keeps the origin. A measure may not scale exactly (arrowheads keep their size), so the scale is
+/// measured again: a width is reached by correcting it, and a box shrinks until it fits.
+pub(super) fn fit(
+    document: &Document,
+    size: Option<[f32; 2]>,
+    width_only: bool,
+    measure: fn(&Document) -> Option<[f32; 4]>,
+) -> Result<(Vec<Element>, [f32; 4]), String> {
+    let natural = measure(document).ok_or("There is nothing to place")?;
+    let [w, h] = [natural[2] - natural[0], natural[3] - natural[1]];
+    let mut scale = match size {
+        Some([a, _]) if width_only && w > 0.0 => a / w,
+        Some([a, b]) if w > 0.0 && h > 0.0 => (a / w).min(b / h),
+        _ => 1.0,
+    };
+    if !scale.is_finite() || scale <= 0.0 {
+        return Err("The requested size is not usable".into());
+    }
+    let mut scaled = document.clone();
+    let mut attempts = 0;
+    let bounds = loop {
+        scaled.elements.clone_from(&document.elements);
+        for element in &mut scaled.elements {
+            scale_element(element, scale)?;
+        }
+        let b = measure(&scaled).ok_or("There is nothing to place")?;
+        let [actual_w, actual_h] = [b[2] - b[0], b[3] - b[1]];
+        attempts += 1;
+        match size {
+            // A width is measured again, since a measure need not scale exactly.
+            Some([wanted, _])
+                if width_only
+                    && attempts < 8
+                    && actual_w > 0.0
+                    && (wanted / actual_w - 1.0).abs() > 0.002 =>
+            {
+                scale *= wanted / actual_w;
+            }
+            Some([max_w, max_h])
+                if !width_only && (actual_w > max_w + 0.001 || actual_h > max_h + 0.001) =>
+            {
+                let factor = (max_w / actual_w).min(max_h / actual_h).min(1.0);
+                let next = scale * factor * 0.9999;
+                if attempts >= 24 || next < 0.000_001 || (scale - next).abs() < 0.000_001 {
+                    return Err("The box is too small for this content".into());
+                }
+                scale = next;
+            }
+            _ => break b,
         }
     };
+    Ok((scaled.elements, bounds))
+}
+
+/// Moves elements so that the box `bounds` starts at `at`, or is centred on `centre` when there is
+/// no `at`.
+pub(super) fn position(
+    elements: &mut [Element],
+    bounds: [f32; 4],
+    at: Option<[f32; 2]>,
+    centre: [f32; 2],
+) {
+    let top_left = at.unwrap_or([
+        centre[0] - (bounds[2] - bounds[0]) / 2.0,
+        centre[1] - (bounds[3] - bounds[1]) / 2.0,
+    ]);
     let shift = [top_left[0] - bounds[0], top_left[1] - bounds[1]];
-    for e in &mut elements {
+    for e in elements {
         e.x += shift[0];
         e.y += shift[1];
     }
-    Ok(elements)
 }
 
 fn scale_element(e: &mut Element, scale: f32) -> Result<(), String> {

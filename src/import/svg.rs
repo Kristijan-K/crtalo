@@ -108,6 +108,19 @@ fn warn(warnings: &mut Vec<String>, message: &str) {
         warnings.push(message.into());
     }
 }
+
+/// The text-anchor that applies to a text element: the nearest attribute or style that sets it.
+fn anchor<'a>(n: Node<'a, '_>) -> Option<&'a str> {
+    n.ancestors().filter(Node::is_element).find_map(|a| {
+        a.attribute("text-anchor").or_else(|| {
+            a.attribute("style")?.split(';').find_map(|part| {
+                let (key, value) = part.split_once(':')?;
+                (key.trim() == "text-anchor").then(|| value.trim())
+            })
+        })
+    })
+}
+
 fn path_data(n: Node<'_, '_>) -> Option<String> {
     let a = |key| number(n.attribute(key), 0.0);
     Some(match n.tag_name().name() {
@@ -351,14 +364,20 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
             }
             let size = paint.font;
             let [w, h] = text::block(&content, size, 1_000.0);
+            // text-anchor puts the start, middle or end of the text at x.
+            let (left, align) = match anchor(n) {
+                Some("middle") => (p.x as f32 - (w + 4.0) / 2.0, Align::Center),
+                Some("end") => (p.x as f32 - (w + 4.0), Align::Right),
+                _ => (p.x as f32, Align::Left),
+            };
             let e = canvas.text_in(
-                [p.x as f32, p.y as f32 - size, w + 4.0, h + 4.0],
+                [left, p.y as f32 - size, w + 4.0, h + 4.0],
                 &content,
                 size,
                 &paint.fill,
             );
             e.style.opacity = paint.opacity;
-            e.style.align = Some(Align::Left);
+            e.style.align = Some(align);
             continue;
         }
         let Some(d) = path_data(n) else {
@@ -459,6 +478,26 @@ mod tests {
         let c = import(r#"<svg viewBox="0 0 100 100" width="200" height="100" preserveAspectRatio="xMaxYMin meet"><rect x="0" y="0" width="10" height="10"/></svg>"#, Hand::Clean).unwrap();
         assert_eq!(c.elements[0].x, 100.0);
     }
+
+    #[test]
+    fn text_anchor_sets_where_the_text_sits() {
+        let c = import(r#"<svg viewBox="0 0 200 100" width="200" height="100"><text x="100" y="50" text-anchor="middle" font-size="16">Hi</text><text x="180" y="80" style="text-anchor:end" font-size="16">Yo</text><g text-anchor="middle"><text x="50" y="90" font-size="16">Go</text></g><text x="10" y="20" font-size="16">Left</text></svg>"#, Hand::Clean).unwrap();
+        let (mid, end, grouped, start) = (
+            &c.elements[0],
+            &c.elements[1],
+            &c.elements[2],
+            &c.elements[3],
+        );
+        assert_eq!(mid.style.align, Some(Align::Center));
+        assert!((mid.x + mid.w / 2.0 - 100.0).abs() < 0.01, "{}", mid.x);
+        assert_eq!(end.style.align, Some(Align::Right));
+        assert!((end.x + end.w - 180.0).abs() < 0.01, "{}", end.x + end.w);
+        assert_eq!(grouped.style.align, Some(Align::Center));
+        assert!((grouped.x + grouped.w / 2.0 - 50.0).abs() < 0.01);
+        assert_eq!(start.style.align, Some(Align::Left));
+        assert!((start.x - 10.0).abs() < 0.01);
+    }
+
     #[test]
     fn transforms_style_paths_and_blocks_external_content() {
         let svg = r##"<svg viewBox="0 0 100 100" width="200" height="200"><g transform="translate(10 5)" fill="#ff0000"><path d="M0 0 L10 0 L10 10 Z"/></g></svg>"##;

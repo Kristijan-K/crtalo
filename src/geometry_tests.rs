@@ -207,6 +207,45 @@ fn anchors_resolve_on_shapes_code_lines_and_table_rows() {
 }
 
 #[test]
+fn a_table_drawn_smaller_keeps_its_rows_and_columns_in_proportion() {
+    // Padding and the narrowest column scale with the text, so a table at 60% of its size wraps
+    // every cell as it does at full size: its rows and columns keep their proportions.
+    let rows = || {
+        vec![
+            vec!["id".into(), "BIGINT".into(), "PK".into()],
+            vec!["customer_id".into(), "BIGINT".into(), "FK".into()],
+            vec!["status".into(), "VARCHAR(32)".into(), String::new()],
+            vec!["total".into(), "DECIMAL(12,2)".into(), String::new()],
+        ]
+    };
+    let layout = |w: f32, h: f32, font: f32| {
+        let mut e = shape("t", "table", 0.0, 0.0, w, h);
+        e.table = Some(TableData {
+            rows: rows(),
+            header: true,
+            row_ids: Vec::new(),
+        });
+        e.style.font_size = Some(font);
+        table_layout(&e).unwrap()
+    };
+    let share = |edges: &[f32]| {
+        let (first, last) = (edges[0], edges[edges.len() - 1]);
+        edges
+            .iter()
+            .map(|e| (e - first) / (last - first))
+            .collect::<Vec<_>>()
+    };
+    let full = layout(300.0, 150.0, 13.0);
+    let small = layout(180.0, 90.0, 7.8);
+    for (a, b) in share(&full.rows).iter().zip(share(&small.rows)) {
+        assert!((a - b).abs() < 0.01, "rows {a} != {b}");
+    }
+    for (a, b) in share(&full.columns).iter().zip(share(&small.columns)) {
+        assert!((a - b).abs() < 0.01, "columns {a} != {b}");
+    }
+}
+
+#[test]
 fn every_head_ends_at_the_tip_and_survives_tiny_lines() {
     let path = [[0.0, 0.0], [100.0, 0.0]];
     for kind in Arrowhead::ALL {

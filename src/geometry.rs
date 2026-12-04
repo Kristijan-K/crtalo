@@ -898,6 +898,10 @@ pub fn table_layout(e: &Element) -> Option<TableLayout> {
     let columns = table.rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
     let rows = table.rows.len().max(1);
     let font_size = e.style.font_size.unwrap_or(13.0);
+    // Padding and the narrowest column grow with the text, so a table drawn smaller (an import
+    // scaled by `box`) wraps its cells as it does at full size.
+    let scale = font_size.max(1.0) / 13.0;
+    let pad = 22.0 * scale;
     // Text widths are estimated, so the layout needs no fonts: first room for the longest word of
     // each column, then a share of what is left by how much more each could use.
     let mut least = vec![0.0_f32; columns];
@@ -908,13 +912,13 @@ pub fn table_layout(e: &Element) -> Option<TableLayout> {
         };
         let word = widest(&mut text.split_whitespace()).min(font_size * 10.0);
         let line = widest(&mut text.lines()).min(font_size * 28.0);
-        least[i] = least[i].max(word + 22.0);
-        ideal[i] = ideal[i].max(line.max(word) + 22.0);
+        least[i] = least[i].max(word + pad);
+        ideal[i] = ideal[i].max(line.max(word) + pad);
     }
     let total = |sizes: &[f32]| sizes.iter().sum::<f32>();
     let (floor, wish) = (total(&least), total(&ideal));
     let padded: Vec<f32> = if floor >= e.w || wish <= floor {
-        least.iter().map(|w| w.max(8.0)).collect()
+        least.iter().map(|w| w.max(8.0 * scale)).collect()
     } else if wish >= e.w {
         let k = (e.w - floor) / (wish - floor);
         least
@@ -923,7 +927,7 @@ pub fn table_layout(e: &Element) -> Option<TableLayout> {
             .map(|(l, i)| l + (i - l) * k)
             .collect()
     } else {
-        ideal.iter().map(|w| w.max(24.0)).collect()
+        ideal.iter().map(|w| w.max(24.0 * scale)).collect()
     };
     let edges = |sizes: &[f32], start: f32, size: f32| {
         let total: f32 = sizes.iter().sum::<f32>().max(0.001);
@@ -942,7 +946,7 @@ pub fn table_layout(e: &Element) -> Option<TableLayout> {
                 row.iter()
                     .enumerate()
                     .map(|(i, cell)| {
-                        let room = ((xs[i + 1] - xs[i] - 22.0) / font_size).max(1.0);
+                        let room = ((xs[i + 1] - xs[i] - pad) / font_size).max(1.0);
                         cell.split('\n')
                             .map(|l| ((estimated_ems(l) * 1.08 / room).ceil() as usize).max(1))
                             .sum::<usize>()

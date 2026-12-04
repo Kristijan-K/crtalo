@@ -1,8 +1,9 @@
-//! Putting existing content on the canvas. Text formats go through crate::import.
+//! Putting existing content on the canvas. Text formats go through crate::import. `at` is the top-left
+//! corner for every kind, and `box` sizes every kind (see stamp::fit).
 use super::args::{Field, Object, Problems};
 use super::draw::{check_id, receipt};
 use super::{Draft, Host, Outcome, ToolResult, geometry, look, review};
-use crate::scene::{Author, CodeData, Element, Hand, ImageData};
+use crate::scene::{Author, CodeData, Document, Element, Hand, ImageData};
 use serde_json::{Value, json};
 use std::collections::HashSet;
 
@@ -202,7 +203,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         format => match import_text(
             format,
             &text.unwrap_or_default(),
-            at.unwrap_or(centre),
+            [0.0, 0.0],
             hand,
             draft.dark,
         ) {
@@ -213,6 +214,15 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
                         .take(10)
                         .map(|say| json!({"code":"import","say":say})),
                 );
+                // An import is sized and placed as a stamp is: box scales it, at is its corner.
+                let document = Document {
+                    elements,
+                    ..Document::default()
+                };
+                let (mut elements, bounds) =
+                    super::stamp::fit(&document, size, width_only, super::stamp::boxes)
+                        .map_err(|e| Problems::one(format, e))?;
+                super::stamp::position(&mut elements, bounds, at, centre);
                 elements
             }
             Err(e) => return Err(Problems::one(format, e)),
@@ -309,6 +319,70 @@ mod tests {
             assert!(b.start_id.is_some() && b.end_id.is_some());
             assert!(d.element(b.start_id.as_deref().unwrap()).is_some());
         }
+    }
+
+    #[test]
+    fn an_import_starts_at_at_and_box_sizes_it_like_a_stamp() {
+        const FLOW: &str = "flowchart LR\n  A[Start] --> B{Ready?}\n  B -->|yes| C[Go]";
+        // The element boxes are what the answer reports as bounds.
+        let boxed = |d: &Draft| {
+            d.document
+                .elements
+                .iter()
+                .fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |b, e| {
+                    [
+                        b[0].min(e.x),
+                        b[1].min(e.y),
+                        b[2].max(e.x + e.w),
+                        b[3].max(e.y + e.h),
+                    ]
+                })
+        };
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(&mut d, "place", json!({"mermaid": FLOW, "at": [100, 120]}));
+        let b = boxed(&d);
+        assert!(
+            (b[0] - 100.0).abs() < 0.01 && (b[1] - 120.0).abs() < 0.01,
+            "top-left {b:?}"
+        );
+
+        // A number is the width: the import keeps its shape and fits that width.
+        let mut wide = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut wide,
+            "place",
+            json!({"mermaid": FLOW, "box": 300, "at": [10, 10]}),
+        );
+        let w = boxed(&wide);
+        assert!((w[2] - w[0] - 300.0).abs() < 0.01, "width {}", w[2] - w[0]);
+
+        // A box limits both sides, and this flow is wider than it is tall, so the width reaches 200.
+        let mut boxed_in = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut boxed_in,
+            "place",
+            json!({"mermaid": FLOW, "box": [200, 60], "at": [10, 10]}),
+        );
+        let x = boxed(&boxed_in);
+        assert!(x[2] - x[0] <= 200.01 && x[3] - x[1] <= 60.01, "{x:?}");
+        assert!((x[2] - x[0] - 200.0).abs() < 0.01, "{x:?}");
+
+        // Without at, an import is centred on the canvas.
+        let mut centred = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut centred,
+            "place",
+            json!({"sql": "CREATE TABLE a (id INT PRIMARY KEY);\nCREATE TABLE b (a_id INT REFERENCES a(id));"}),
+        );
+        let c = boxed(&centred);
+        let [cx, cy] = [
+            centred.canvas[0] + centred.canvas[2] / 2.0,
+            centred.canvas[1] + centred.canvas[3] / 2.0,
+        ];
+        assert!(
+            ((c[0] + c[2]) / 2.0 - cx).abs() < 0.01 && ((c[1] + c[3]) / 2.0 - cy).abs() < 0.01,
+            "{c:?}"
+        );
     }
 
     #[test]

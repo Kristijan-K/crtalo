@@ -7,7 +7,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 
 ## Rules for every call
 
-- `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
+- `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list`, `stamps` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
 - `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `revise`, `place`, `layout_align`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A problem in a call is reported all at once, each with a `path` (for example `strokes[0].hand`) and a `problem`. Nothing changes. Send one corrected call.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
@@ -47,7 +47,10 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `No window currently allows drawing from chats` | `live` is `true` but no window allows it | Omit `live`, or ask the person to allow chats in Settings |
 | `Several windows allow drawing; specify window` | More than one window allows it | Pass `window` with an id from `list` |
 | `Too many active jobs; retry later` | Four jobs are running | `wait` for one, then retry |
-| `Unknown tool` (for `stamps`) | The headless service does not route `stamps` | Do not call `stamps`. Use `place` with `image` or `code` |
+| `this tool takes no arguments` (`stamps`) | `stamps` lists the saved stamps and needs no `id` | Call `stamps` with `{}` |
+| `No stamp called x. The saved stamps are: …` | The name given to `place` `stamp` is not a saved stamp | Use a name from `stamps` |
+| `A Mermaid pie chart cannot become shapes` | A Mermaid kind other than flowchart, sequence, state, class or ER | Draw it with shapes, or send it as `code` |
+| `No CREATE TABLE definitions found` | The `sql` source has no CREATE TABLE statement | Send the CREATE TABLE statements |
 
 ## Warnings
 
@@ -73,7 +76,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 
 ## Tools
 
-Every tool below is in the `opendraw-headless` server. `stamps` is listed but not routed on that server (see its section).
+Every tool below is in the `opendraw-headless` server.
 
 
 ### `canvas_open`
@@ -233,7 +236,7 @@ Answer: as for `draw`.
 
 ### `place`
 
-Puts a picture, code, a diagram or a table on the canvas. Each call takes one source.
+Puts a picture, code, a saved stamp or an import on the canvas. Each call takes one source.
 
 | Argument | Meaning |
 |---|---|
@@ -243,25 +246,28 @@ Puts a picture, code, a diagram or a table on the canvas. Each call takes one so
 | `lang` | The language of `code`, for colours. |
 | `highlight` | Line numbers of `code` to highlight. |
 | `title` | The title of a code card. |
-| `stamp` | A saved stamp, by name. Use it only when the person asks for that stamp. |
-| `mermaid` | Mermaid source, such as a flowchart or an ER diagram. |
-| `svg` | SVG markup. |
-| `sql` | CREATE TABLE statements. |
-| `table` | CSV or Markdown. |
-| `at` | The top-left point. |
-| `box` | The width, or `[w, h]`. |
+| `stamp` | A saved stamp, by name (see `stamps`). Use it only when the person asks for that stamp. |
+| `mermaid` | Mermaid source. A flowchart, sequence, state, class or ER diagram becomes editable shapes, tables and bound arrows. Other kinds (a pie chart, a Gantt chart) are refused. |
+| `svg` | SVG markup. Rectangles, ellipses, lines and paths become editable elements, and text stays text. Scripts and external references are refused; images and gradients are skipped with a warning. |
+| `sql` | CREATE TABLE statements: one ERD table per statement, with its keys, and a bound arrow for each reference. |
+| `table` | CSV or Markdown: an editable table. |
+| `at` | The top-left corner, for every source. Without `at`, the content is centred on the page. |
+| `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. |
 | `hand` | The hand the element is drawn with (see `hand-drawing.md`). |
-| `element_id` | An id for the new element. |
+| `element_id` | An id for the new element, for an image or a code card. |
 
-Answer: as for `draw`, plus `placed` (the kind of source). An import may add an `import` warning.
+Answer: as for `draw`, plus `placed` (the kind of source) and `bounds` (`[x, y, w, h]` of the new content). An import may add an `import` warning.
 
 ### `stamps`
 
-Listed by `tools/list` for the editor, and for the headless service too. On the headless service it currently answers `Unknown tool` (checked when this skill was written), so do not call it. Use `place` with `image` or `code` instead.
+Lists the saved stamps on this computer, by name and size. Stamps belong to the computer, not to one drawing, so the call takes no arguments: send `{}`. Place one with `place` and `stamp`.
 
 | Argument | Meaning |
 |---|---|
-| `id` | The drawing. |
+| (none) | Send `{}`. An `id` is refused. |
+
+Answer: `stamps`, sorted by name; each has `name` and `size` (`[w, h]`). An empty list means there are no saved stamps.
+
 
 ### `layout_align`
 
