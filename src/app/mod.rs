@@ -1,15 +1,25 @@
 //! The editor's state. Behaviour lives in the sibling modules.
 mod assist;
+mod clipboard;
+mod command;
 mod document;
 mod edit;
 mod gesture;
 pub mod headless;
 mod keys;
+mod selection;
 #[cfg(test)]
 mod tests;
 
+pub use clipboard::PasteIntent;
+// Command and Align2 are the chrome agent's entry point into this module; re-exported for a
+// bin crate, where unused_imports cannot see a consumer outside this tree.
+#[allow(unused_imports)]
+pub use command::{Align2, Command, Defaults, Tool};
 pub use document::close;
 pub use keys::on_key;
+#[allow(unused_imports)]
+pub use selection::{HANDLES, Handle, HandleSet, Order, handles_for};
 
 use crate::ai::{self, Client, Event, Settings};
 use crate::assets::Assets;
@@ -27,13 +37,6 @@ use std::time::{Duration, Instant};
 
 const SPINNER_FRAME: Duration = Duration::from_millis(350);
 const UNSAVED_STATUS: &str = "Unsaved · Ctrl+S to save";
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    Select,
-    Pen,
-    Arrow,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Modal {
@@ -58,7 +61,8 @@ enum DocumentAction {
 pub struct AppState {
     pub store: Store,
     pub selected: Vec<String>,
-    pub mode: Mode,
+    pub tool: Tool,
+    pub defaults: Defaults,
     pub modal: Modal,
     pub prompt: TextEdit,
     pub edit: TextEdit,
@@ -92,6 +96,11 @@ pub struct AppState {
     spinner_started: Option<Instant>,
     waker: ai::SharedWake,
     gesture: Option<Gesture>,
+    /// World-space neighbour-snap guide lines to draw while a selection is being dragged.
+    pub snap_guides: Vec<[f32; 4]>,
+    /// A fading laser trail: world point and when it was drawn. Never saved.
+    pub laser_trail: Vec<([f32; 2], Instant)>,
+    pub(super) paste_intent: PasteIntent,
     pending_action: Option<DocumentAction>,
     persistence: Option<Persistence>,
     tx: Sender<Event>,
@@ -164,7 +173,8 @@ impl AppState {
         Self {
             store: Store::new(document).expect("loaded documents have already been validated"),
             selected: Vec::new(),
-            mode: Mode::Select,
+            tool: Tool::Select,
+            defaults: Defaults::default(),
             modal: Modal::None,
             prompt: TextEdit::new(""),
             edit: TextEdit::new(""),
@@ -197,6 +207,9 @@ impl AppState {
             spinner_started: None,
             waker,
             gesture: None,
+            snap_guides: Vec::new(),
+            laser_trail: Vec::new(),
+            paste_intent: PasteIntent::default(),
             pending_action: None,
             persistence,
             tx,

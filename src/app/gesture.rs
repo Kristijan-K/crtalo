@@ -1,6 +1,8 @@
-//! Pointer gestures and viewport changes.
+//! Pointer gestures and viewport changes: selection, drawing, resizing, erasing and panning.
+use super::command::Tool;
 use super::headless::fitted;
-use super::{AppState, Modal, Mode};
+use super::selection::{self, HANDLES, Handle};
+use super::{AppState, Modal};
 use crate::geometry::{self, Point};
 use crate::scene::{Author, Bindings, Brush, Document, Element};
 use rune::{Drag, Phase, TextEdit, WheelEvent};
@@ -11,6 +13,14 @@ const MAX_PEN_POINTS: usize = 50_000;
 const ZOOM: std::ops::RangeInclusive<f32> = 0.00001..=4.0;
 /// Room left around content that is fitted to the window, clear of the toolbars.
 const FIT_MARGIN: f32 = 100.0;
+/// Screen-point reach of a resize, rotate or connector-endpoint handle.
+const HANDLE_REACH: f32 = 10.0;
+/// World-unit reach used to snap a moved selection to a neighbour's edge or centre.
+const SNAP_REACH: f32 = 6.0;
+/// How long a pause at the end of a pen stroke asks for hold-to-snap recognition.
+const HOLD_MS: u32 = 420;
+/// How long a laser point stays visible before it has fully faded.
+pub(super) const LASER_LIFETIME: std::time::Duration = std::time::Duration::from_millis(650);
 
 pub(super) enum Gesture {
     Move {
@@ -18,16 +28,49 @@ pub(super) enum Gesture {
         ids: Vec<String>,
         origin: [f32; 2],
     },
+    Marquee {
+        start: [f32; 2],
+        current: [f32; 2],
+        additive: bool,
+    },
     Resize {
         before: Document,
+        ids: Vec<String>,
+        handle: Handle,
+        bounds0: [f32; 4],
+        rotation0: f32,
+    },
+    Rotate {
+        before: Document,
+        ids: Vec<String>,
+        pivot: [f32; 2],
+        start_angle: f32,
+    },
+    ConnectorPoint {
+        before: Document,
         id: String,
-        origin: [f32; 2],
+        end: bool,
     },
     Stroke(Pen),
-    Arrow {
+    Connector {
+        kind: &'static str,
         start: [f32; 2],
         current: [f32; 2],
         start_id: Option<String>,
+    },
+    ShapeDrag {
+        before: Document,
+        id: String,
+        start: [f32; 2],
+    },
+    Erase {
+        before: Document,
+        partial: bool,
+        path: Vec<Point>,
+        removed: std::collections::HashSet<String>,
+    },
+    Pan {
+        last: [f32; 2],
     },
 }
 
@@ -38,15 +81,17 @@ pub(super) struct Pen {
     time_ms: Vec<u32>,
     /// Pressure per point, from 0 to 1, when the device reports it. Rune's pointer events do not.
     pressure: Vec<f32>,
+    highlighter: bool,
 }
 
 impl Pen {
-    fn start(at: Point) -> Self {
+    fn start(at: Point, highlighter: bool) -> Self {
         Self {
             started: Instant::now(),
             points: vec![at],
             time_ms: vec![0],
             pressure: Vec::new(),
+            highlighter,
         }
     }
 
@@ -62,8 +107,16 @@ impl Pen {
         }
     }
 
+    /// Whether the pointer stayed still long enough before release to ask for hold-to-snap.
+    fn held_at_end(&self) -> bool {
+        let elapsed = u32::try_from(self.started.elapsed().as_millis()).unwrap_or(u32::MAX);
+        self.time_ms
+            .last()
+            .is_some_and(|last| elapsed.saturating_sub(*last) >= HOLD_MS)
+    }
+
     /// The finished stroke, exactly as recorded.
-    fn element(self) -> Element {
+    fn element(self, defaults: &super::command::Defaults) -> Element {
         let low = |k: usize| {
             self.points
                 .iter()
@@ -85,9 +138,81 @@ impl Pen {
         }
         e.time_ms = self.time_ms;
         e.author = Some(Author::User);
-        e.brush = Some(Brush::Ink);
+        e.style.stroke_width = defaults.width;
+        e.style.opacity = defaults.opacity;
+        if self.highlighter {
+            e.brush = Some(Brush::Highlighter);
+            e.style.opacity = defaults.opacity.min(0.55);
+        } else {
+            e.brush = Some(defaults.brush);
+        }
+        e.hand = (defaults.hand != crate::scene::Hand::Clean).then_some(defaults.hand);
         e
     }
+}
+
+/// A rough geometric read of a hand-drawn closed or open stroke, for hold-to-snap.
+fn recognize_shape(points: &[Point]) -> Option<&'static str> {
+    if points.len() < 6 {
+        return None;
+    }
+    let (mut left, mut top, mut right, mut bottom) = (
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    );
+    for p in points {
+        left = left.min(p[0]);
+        top = top.min(p[1]);
+        right = right.max(p[0]);
+        bottom = bottom.max(p[1]);
+    }
+    let (w, h) = (right - left, bottom - top);
+    let diag = w.hypot(h).max(1.0);
+    let first = points[0];
+    let last = points[points.len() - 1];
+    let closed = (first[0] - last[0]).hypot(first[1] - last[1]) < 0.18 * diag;
+    if !closed {
+        let len = geometry::path_length(points);
+        if len < 1.0 {
+            return None;
+        }
+        let (dx, dy) = (last[0] - first[0], last[1] - first[1]);
+        let line_len = dx.hypot(dy).max(0.001);
+        let max_dev = points
+            .iter()
+            .map(|p| ((p[0] - first[0]) * dy - (p[1] - first[1]) * dx).abs() / line_len)
+            .fold(0.0, f32::max);
+        return (max_dev / len < 0.07).then_some("line");
+    }
+    let centre = [(left + right) / 2.0, (top + bottom) / 2.0];
+    let radii: Vec<f32> = points
+        .iter()
+        .map(|p| (p[0] - centre[0]).hypot(p[1] - centre[1]))
+        .collect();
+    let mean = radii.iter().sum::<f32>() / radii.len() as f32;
+    if mean < 1.0 {
+        return None;
+    }
+    let variance = radii.iter().map(|r| (r - mean).powi(2)).sum::<f32>() / radii.len() as f32;
+    if variance.sqrt() / mean < 0.22 {
+        return Some("ellipse");
+    }
+    let hull_area = shoelace(points).abs();
+    let box_area = (w * h).max(1.0);
+    (hull_area / box_area > 0.72).then_some("rect")
+}
+
+fn shoelace(points: &[Point]) -> f32 {
+    let n = points.len();
+    (0..n)
+        .map(|i| {
+            let (a, b) = (points[i], points[(i + 1) % n]);
+            a[0] * b[1] - b[0] * a[1]
+        })
+        .sum::<f32>()
+        / 2.0
 }
 
 impl AppState {
@@ -106,6 +231,73 @@ impl AppState {
         if !over_toolbar {
             self.cursor = Some([x, y]);
         }
+        self.prune_laser();
+        if self.tool == Tool::Laser && self.gesture.is_some() {
+            let world = self.screen_to_world(x, y);
+            self.laser_trail.push((world, Instant::now()));
+        }
+    }
+
+    pub(super) fn prune_laser(&mut self) {
+        let now = Instant::now();
+        self.laser_trail
+            .retain(|(_, at)| now.saturating_duration_since(*at) < LASER_LIFETIME);
+    }
+
+    /// The element locked elements and a group-aware click resolve to: the whole group when the
+    /// hit element belongs to one and the current selection is not already just that element.
+    fn resolve_click(&self, id: String) -> Vec<String> {
+        let Some(e) = self.store.document.elements.iter().find(|e| e.id == id) else {
+            return vec![id];
+        };
+        match &e.group {
+            Some(group) if self.selected != [id.clone()] => {
+                selection::group_members(&self.store.document, group)
+            }
+            _ => vec![id],
+        }
+    }
+
+    fn unlocked_hit(&self, x: f32, y: f32) -> Option<String> {
+        self.store.document.hit(x, y).filter(|id| {
+            self.store
+                .document
+                .elements
+                .iter()
+                .find(|e| &e.id == id)
+                .is_none_or(|e| !e.locked)
+        })
+    }
+
+    /// The handle under a screen point, in world units, for the current selection.
+    fn handle_at(&self, point: Point) -> Option<Handle> {
+        let set = selection::handles_for(&self.store.document, &self.selected)?;
+        let reach = HANDLE_REACH / self.store.document.viewport.zoom;
+        HANDLES.into_iter().find(|h| {
+            let p = set.point(*h);
+            (p[0] - point[0]).hypot(p[1] - point[1]) <= reach
+        })
+    }
+
+    /// When exactly one line or arrow is selected: which endpoint, if any, is under point.
+    fn connector_endpoint_at(&self, point: Point) -> Option<bool> {
+        let [ref id] = self.selected[..] else {
+            return None;
+        };
+        let e = self.store.document.elements.iter().find(|e| &e.id == id)?;
+        if !geometry::is_connector(e) || e.locked {
+            return None;
+        }
+        let path = geometry::arrow_points(&self.store.document, e);
+        let reach = HANDLE_REACH / self.store.document.viewport.zoom;
+        let near = |p: Point| (p[0] - point[0]).hypot(p[1] - point[1]) <= reach;
+        if near(*path.first()?) {
+            Some(false)
+        } else if near(*path.last()?) {
+            Some(true)
+        } else {
+            None
+        }
     }
 
     pub fn drag(&mut self, drag: &mut Drag, mods: rune::Mods) {
@@ -115,204 +307,624 @@ impl AppState {
         self.cursor = Some([drag.x, drag.y]);
         let point = self.screen_to_world(drag.x, drag.y);
         match drag.phase {
-            Phase::Down => {
-                // A gesture mutates the working copy before it is committed. Invalidate
-                // any in-flight result before that temporary state becomes visible.
-                if self.active_session.is_some() {
-                    self.cancel_ai();
-                }
-                match self.mode {
-                    Mode::Select => {
-                        let resize = self.selected.iter().find_map(|id| {
-                            self.store
-                                .document
-                                .elements
-                                .iter()
-                                .find(|e| &e.id == id)
-                                .filter(|e| {
-                                    geometry::has_corner_handle(e)
-                                        && (point[0] - e.x - e.w).abs()
-                                            <= 10.0 / self.store.document.viewport.zoom
-                                        && (point[1] - e.y - e.h).abs()
-                                            <= 10.0 / self.store.document.viewport.zoom
-                                })
-                                .map(|e| e.id.clone())
-                        });
-                        if let Some(id) = resize {
-                            self.gesture = Some(Gesture::Resize {
-                                before: self.store.document.clone(),
-                                id,
-                                origin: point,
-                            });
-                        } else if let Some(id) = self.store.document.hit(point[0], point[1]) {
-                            if mods.shift {
-                                if self.selected.contains(&id) {
-                                    self.selected.retain(|selected| selected != &id);
-                                    return;
-                                }
-                                self.selected.push(id.clone());
-                            } else if !self.selected.contains(&id) {
-                                self.selected = vec![id.clone()];
-                            }
-                            if drag.clicks >= 2 {
-                                let value = self
-                                    .store
-                                    .document
-                                    .elements
-                                    .iter()
-                                    .find(|e| e.id == id)
-                                    .and_then(|e| e.label.clone())
-                                    .unwrap_or_default();
-                                self.edit_id = Some(id);
-                                self.draft_text = None;
-                                self.edit = TextEdit::new(value);
-                                self.edit.focused = true;
-                                self.modal = Modal::Text;
-                            } else {
-                                self.gesture = Some(Gesture::Move {
-                                    before: self.store.document.clone(),
-                                    ids: self.selected.clone(),
-                                    origin: point,
-                                });
-                            }
-                        } else {
-                            self.selected.clear();
+            Phase::Down => self.drag_down(drag, mods, point),
+            Phase::Move => self.drag_move(mods, point),
+            Phase::Up => self.drag_up(drag, point),
+        }
+    }
+
+    fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point) {
+        // A gesture mutates the working copy before it is committed. Invalidate any in-flight
+        // AI preview before that temporary state becomes visible, but let a pen stroke that
+        // does not touch the AI's own work merely pause it (see pause_or_cancel_ai).
+        if self.active_session.is_some() {
+            self.pause_or_cancel_ai(point);
+        }
+        if self.tool == Tool::Laser {
+            self.laser_trail.push((point, Instant::now()));
+            self.gesture = Some(Gesture::Pan {
+                last: [drag.x, drag.y],
+            });
+            return;
+        }
+        if self.tool == Tool::Eyedropper {
+            if let Some(id) = self.store.document.hit(point[0], point[1])
+                && let Some(e) = self.store.document.elements.iter().find(|e| e.id == id)
+            {
+                self.defaults.stroke = e.style.stroke.clone();
+            }
+            self.tool = Tool::Select;
+            return;
+        }
+        if self.tool == Tool::Hand {
+            self.gesture = Some(Gesture::Pan {
+                last: [drag.x, drag.y],
+            });
+            return;
+        }
+        if self.tool == Tool::Eraser {
+            self.gesture = Some(Gesture::Erase {
+                before: self.store.document.clone(),
+                partial: mods.shift,
+                path: vec![point],
+                removed: std::collections::HashSet::new(),
+            });
+            return;
+        }
+        if self.tool.is_pen() {
+            self.gesture = Some(Gesture::Stroke(Pen::start(
+                point,
+                self.tool == Tool::Highlighter,
+            )));
+            return;
+        }
+        if self.tool.is_connector() {
+            let kind = if self.tool == Tool::Line {
+                "line"
+            } else {
+                "arrow"
+            };
+            self.gesture = Some(Gesture::Connector {
+                kind,
+                start: point,
+                current: point,
+                start_id: self.store.document.bindable_near(
+                    point[0],
+                    point[1],
+                    12.0 / self.store.document.viewport.zoom,
+                ),
+            });
+            return;
+        }
+        if let Some(kind) = self.tool.shape_kind() {
+            let before = self.store.document.clone();
+            let element = self.defaults.element(kind, point[0], point[1]);
+            let id = element.id.clone();
+            self.store.document.elements.push(element);
+            self.gesture = Some(Gesture::ShapeDrag {
+                before,
+                id,
+                start: point,
+            });
+            return;
+        }
+        // Select tool: handles first, then an existing element, then a marquee.
+        if let Some(handle) = self.handle_at(point) {
+            let Some(set) = selection::handles_for(&self.store.document, &self.selected) else {
+                return;
+            };
+            if handle == Handle::Rotate {
+                self.gesture = Some(Gesture::Rotate {
+                    before: self.store.document.clone(),
+                    ids: self.selected.clone(),
+                    pivot: set.centre(),
+                    start_angle: angle(set.centre(), point),
+                });
+            } else {
+                self.gesture = Some(Gesture::Resize {
+                    before: self.store.document.clone(),
+                    ids: self.selected.clone(),
+                    handle,
+                    bounds0: set.bounds,
+                    rotation0: set.rotation,
+                });
+            }
+            return;
+        }
+        if let Some(end) = self.connector_endpoint_at(point) {
+            self.gesture = Some(Gesture::ConnectorPoint {
+                before: self.store.document.clone(),
+                id: self.selected[0].clone(),
+                end,
+            });
+            return;
+        }
+        if let Some(id) = self.unlocked_hit(point[0], point[1]) {
+            if mods.shift {
+                let group = self.resolve_click(id.clone());
+                if group.iter().all(|m| self.selected.contains(m)) {
+                    self.selected.retain(|s| !group.contains(s));
+                } else {
+                    for m in group {
+                        if !self.selected.contains(&m) {
+                            self.selected.push(m);
                         }
                     }
-                    Mode::Pen => self.gesture = Some(Gesture::Stroke(Pen::start(point))),
-                    Mode::Arrow => {
-                        self.gesture = Some(Gesture::Arrow {
-                            start: point,
-                            current: point,
-                            start_id: self.store.document.bindable_near(
-                                point[0],
-                                point[1],
-                                12.0 / self.store.document.viewport.zoom,
-                            ),
-                        })
+                }
+                return;
+            }
+            if drag.clicks >= 2 {
+                let entered = self.selected == [id.clone()];
+                let has_group = self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id)
+                    .is_some_and(|e| e.group.is_some());
+                if has_group && !entered {
+                    self.selected = vec![id];
+                    return;
+                }
+                let value = self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id)
+                    .and_then(|e| e.label.clone())
+                    .unwrap_or_default();
+                self.edit_id = Some(id);
+                self.draft_text = None;
+                self.edit = TextEdit::new(value);
+                self.edit.focused = true;
+                self.modal = Modal::Text;
+                return;
+            }
+            if !self.selected.contains(&id) {
+                self.selected = self.resolve_click(id);
+            }
+            let ids = selection::with_descendants(&self.store.document, &self.selected);
+            if mods.alt {
+                let before = self.store.document.clone();
+                let originals: Vec<Element> = before
+                    .elements
+                    .iter()
+                    .filter(|e| ids.contains(&e.id))
+                    .cloned()
+                    .collect();
+                // Inserted live, uncommitted: the Move gesture below commits once at release,
+                // so an Alt-drag duplicate is one undo step, not an insert plus a move.
+                let duplicates = Self::remap_elements(&originals, [0.0, 0.0]);
+                let new_ids: Vec<String> = duplicates.iter().map(|e| e.id.clone()).collect();
+                self.store.document.elements.extend(duplicates);
+                self.selected = new_ids.clone();
+                self.gesture = Some(Gesture::Move {
+                    before,
+                    ids: new_ids,
+                    origin: point,
+                });
+            } else {
+                self.gesture = Some(Gesture::Move {
+                    before: self.store.document.clone(),
+                    ids,
+                    origin: point,
+                });
+            }
+            return;
+        }
+        self.gesture = Some(Gesture::Marquee {
+            start: point,
+            current: point,
+            additive: mods.shift,
+        });
+        if !mods.shift {
+            self.selected.clear();
+        }
+    }
+
+    fn drag_move(&mut self, mods: rune::Mods, point: Point) {
+        self.snap_guides.clear();
+        match &mut self.gesture {
+            Some(Gesture::Move {
+                before,
+                ids,
+                origin,
+                ..
+            }) => {
+                let grid = self.store.document.meta.grid_size;
+                let zoom = self.store.document.viewport.zoom;
+                let (mut dx, mut dy) = (point[0] - origin[0], point[1] - origin[1]);
+                if mods.ctrl {
+                    if let Some(id) = ids.first()
+                        && let Some(old) = before.elements.iter().find(|e| &e.id == id)
+                    {
+                        dx = ((old.x + dx) / grid).round() * grid - old.x;
+                        dy = ((old.y + dy) / grid).round() * grid - old.y;
+                    }
+                } else {
+                    let (sx, sy, guides) = snap_delta(before, ids, dx, dy, SNAP_REACH / zoom);
+                    dx = sx;
+                    dy = sy;
+                    self.snap_guides = guides;
+                }
+                for e in self
+                    .store
+                    .document
+                    .elements
+                    .iter_mut()
+                    .filter(|e| ids.contains(&e.id))
+                {
+                    if let Some(old) = before.elements.iter().find(|old| old.id == e.id) {
+                        e.x = old.x + dx;
+                        e.y = old.y + dy;
                     }
                 }
             }
-            Phase::Move => match &mut self.gesture {
-                Some(Gesture::Move {
-                    before,
-                    ids,
-                    origin,
-                }) => {
-                    for e in self
+            Some(Gesture::Marquee { current, .. }) => *current = point,
+            Some(Gesture::Resize {
+                before,
+                ids,
+                handle,
+                bounds0,
+                rotation0,
+            }) => resize_selection(
+                &mut self.store.document,
+                before,
+                ids,
+                *handle,
+                *bounds0,
+                *rotation0,
+                point,
+                mods,
+            ),
+            Some(Gesture::Rotate {
+                before,
+                ids,
+                pivot,
+                start_angle,
+            }) => {
+                let delta = angle(*pivot, point) - *start_angle;
+                let step = if mods.shift {
+                    15.0_f32.to_radians()
+                } else {
+                    0.0
+                };
+                let delta = if step > 0.0 {
+                    (delta / step).round() * step
+                } else {
+                    delta
+                };
+                for id in ids.iter() {
+                    let Some(e0) = before.elements.iter().find(|e| &e.id == id) else {
+                        continue;
+                    };
+                    let centre = geometry::centre(e0);
+                    let moved = geometry::rotate(centre, *pivot, delta.to_degrees());
+                    let (w0, h0, rot0) = (e0.w, e0.h, e0.rotation);
+                    if let Some(e) = self
                         .store
                         .document
                         .elements
                         .iter_mut()
-                        .filter(|e| ids.contains(&e.id))
+                        .find(|e| &e.id == id)
                     {
-                        if let Some(old) = before.elements.iter().find(|old| old.id == e.id) {
-                            e.x = old.x + point[0] - origin[0];
-                            e.y = old.y + point[1] - origin[1];
-                        }
+                        e.x = moved[0] - w0 / 2.0;
+                        e.y = moved[1] - h0 / 2.0;
+                        e.rotation = (rot0 + delta.to_degrees()).rem_euclid(360.0);
                     }
-                }
-                Some(Gesture::Resize { before, id, origin }) => {
-                    if let (Some(e), Some(old)) = (
-                        self.store
-                            .document
-                            .elements
-                            .iter_mut()
-                            .find(|e| &e.id == id),
-                        before.elements.iter().find(|e| &e.id == id),
-                    ) {
-                        e.w = (old.w + point[0] - origin[0]).max(12.0);
-                        e.h = (old.h + point[1] - origin[1]).max(12.0);
-                        if matches!(e.kind.as_str(), "freehand" | "line" | "arrow") {
-                            let sx = if old.w.abs() > f32::EPSILON {
-                                e.w / old.w
-                            } else {
-                                1.0
-                            };
-                            let sy = if old.h.abs() > f32::EPSILON {
-                                e.h / old.h
-                            } else {
-                                1.0
-                            };
-                            e.points = old.points.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
-                            // Path data cannot be stretched in place, so it becomes points.
-                            if let Some(stroke) = old
-                                .d
-                                .as_deref()
-                                .map(geometry::svg_path)
-                                .filter(|strokes| strokes.len() == 1)
-                                .and_then(|mut strokes| strokes.pop())
-                            {
-                                e.d = None;
-                                e.points = stroke.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
-                                (e.pressure, e.time_ms) = (Vec::new(), Vec::new());
-                            }
-                        }
-                    }
-                }
-                Some(Gesture::Stroke(pen)) => pen.move_to(point),
-                Some(Gesture::Arrow { current, .. }) => *current = point,
-                None => {}
-            },
-            Phase::Up => {
-                let gesture = self.gesture.take();
-                match gesture {
-                    Some(Gesture::Move { before, .. } | Gesture::Resize { before, .. }) => {
-                        let after = std::mem::replace(&mut self.store.document, before);
-                        if !drag.cancelled() {
-                            self.commit(after);
-                        }
-                    }
-                    Some(Gesture::Stroke(mut pen)) if !drag.cancelled() => {
-                        // A release can be the first event at its final position.
-                        pen.move_to(point);
-                        if pen.points.len() > 1 {
-                            let mut next = self.store.document.clone();
-                            next.elements.push(pen.element());
-                            self.commit(next);
-                        }
-                    }
-                    Some(Gesture::Arrow {
-                        start,
-                        current,
-                        start_id,
-                    }) if !drag.cancelled()
-                        && (current[0] - start[0]).abs() + (current[1] - start[1]).abs() > 5.0 =>
-                    {
-                        let end_id = self
-                            .store
-                            .document
-                            .bindable_near(
-                                current[0],
-                                current[1],
-                                12.0 / self.store.document.viewport.zoom,
-                            )
-                            .filter(|id| Some(id) != start_id.as_ref());
-                        let mut e = Element::new("arrow", start[0], start[1]);
-                        e.x = start[0].min(current[0]);
-                        e.y = start[1].min(current[1]);
-                        e.w = (start[0] - current[0]).abs();
-                        e.h = (start[1] - current[1]).abs();
-                        e.points = vec![
-                            [start[0] - e.x, start[1] - e.y],
-                            [current[0] - e.x, current[1] - e.y],
-                        ];
-                        e.bindings = Some(Bindings {
-                            start_id,
-                            end_id,
-                            ..Bindings::default()
-                        });
-                        e.author = Some(Author::User);
-                        let id = e.id.clone();
-                        let mut next = self.store.document.clone();
-                        next.elements.push(e);
-                        self.commit(next);
-                        self.selected = vec![id];
-                        self.mode = Mode::Select;
-                    }
-                    _ => {}
                 }
             }
+            Some(Gesture::ConnectorPoint { id, end, .. }) => {
+                let zoom = self.store.document.viewport.zoom;
+                let bind_id = self
+                    .store
+                    .document
+                    .bindable_near(point[0], point[1], 12.0 / zoom)
+                    .filter(|other| other != id);
+                if let Some(e) = self
+                    .store
+                    .document
+                    .elements
+                    .iter_mut()
+                    .find(|e| &e.id == id)
+                {
+                    let local = geometry::rotate(point, geometry::centre(e), -e.rotation);
+                    let at = if *end {
+                        e.points.len().saturating_sub(1)
+                    } else {
+                        0
+                    };
+                    if let Some(p) = e.points.get_mut(at) {
+                        *p = [local[0] - e.x, local[1] - e.y];
+                    }
+                    let bindings = e.bindings.get_or_insert_with(Bindings::default);
+                    if *end {
+                        bindings.end_id = bind_id;
+                    } else {
+                        bindings.start_id = bind_id;
+                    }
+                }
+            }
+            Some(Gesture::Stroke(pen)) => pen.move_to(point),
+            Some(Gesture::Connector { current, .. }) => *current = point,
+            Some(Gesture::ShapeDrag { id, start, .. }) => {
+                let moved = (point[0] - start[0]).abs() + (point[1] - start[1]).abs();
+                let zoom = self.store.document.viewport.zoom;
+                if moved > 3.0 / zoom
+                    && let Some(e) = self
+                        .store
+                        .document
+                        .elements
+                        .iter_mut()
+                        .find(|e| &e.id == id)
+                {
+                    let (x0, y0) = (start[0].min(point[0]), start[1].min(point[1]));
+                    let (w, h) = ((start[0] - point[0]).abs(), (start[1] - point[1]).abs());
+                    e.x = x0;
+                    e.y = y0;
+                    e.w = w.max(12.0);
+                    e.h = h.max(12.0);
+                }
+            }
+            Some(Gesture::Erase {
+                partial,
+                path,
+                removed,
+                ..
+            }) => {
+                path.push(point);
+                if !*partial {
+                    let zoom = self.store.document.viewport.zoom;
+                    let index = geometry::Index::new(&self.store.document);
+                    if let Some(id) = geometry::draw_order(&self.store.document)
+                        .into_iter()
+                        .rev()
+                        .map(|i| &self.store.document.elements[i])
+                        .find(|e| {
+                            !e.hidden
+                                && !e.locked
+                                && !removed.contains(&e.id)
+                                && geometry::touches(&index, e, point, 10.0 / zoom)
+                        })
+                        .map(|e| e.id.clone())
+                    {
+                        removed.insert(id);
+                    }
+                }
+            }
+            Some(Gesture::Pan { last }) => {
+                let current = self.cursor.unwrap_or(*last);
+                let (dx, dy) = (current[0] - last[0], current[1] - last[1]);
+                self.store.document.viewport.pan_x += dx;
+                self.store.document.viewport.pan_y += dy;
+                *last = current;
+            }
+            None => {}
+        }
+    }
+
+    fn drag_up(&mut self, drag: &mut Drag, point: Point) {
+        self.resume_ai();
+        self.snap_guides.clear();
+        let gesture = self.gesture.take();
+        match gesture {
+            Some(
+                Gesture::Move { before, .. }
+                | Gesture::Resize { before, .. }
+                | Gesture::Rotate { before, .. }
+                | Gesture::ConnectorPoint { before, .. },
+            ) => {
+                let after = std::mem::replace(&mut self.store.document, before);
+                if !drag.cancelled() {
+                    self.commit(after);
+                } else {
+                    self.selected.clear();
+                }
+            }
+            Some(Gesture::ShapeDrag { before, id, .. }) => {
+                let after = std::mem::replace(&mut self.store.document, before);
+                if !drag.cancelled() {
+                    self.commit(after);
+                    self.selected = vec![id];
+                    self.tool = Tool::Select;
+                }
+            }
+            Some(Gesture::Erase {
+                before,
+                partial,
+                path,
+                removed,
+            }) if !drag.cancelled() => {
+                self.finish_erase(before, partial, &path, removed);
+            }
+            Some(Gesture::Erase { before, .. }) => self.store.document = before,
+            Some(Gesture::Marquee {
+                start,
+                current,
+                additive,
+            }) if !drag.cancelled() => {
+                self.finish_marquee(start, current, additive);
+            }
+            Some(Gesture::Marquee { .. }) => {}
+            Some(Gesture::Stroke(mut pen)) if !drag.cancelled() => {
+                // A release can be the first event at its final position.
+                pen.move_to(point);
+                let held = pen.held_at_end();
+                if pen.points.len() > 1 {
+                    let recognized = held.then(|| recognize_shape(&pen.points)).flatten();
+                    let mut next = self.store.document.clone();
+                    let id = match recognized {
+                        Some(kind) => {
+                            let (x0, y0, x1, y1) = bounds_of(&pen.points);
+                            let mut e =
+                                self.defaults
+                                    .element(kind, (x0 + x1) / 2.0, (y0 + y1) / 2.0);
+                            e.x = x0;
+                            e.y = y0;
+                            e.w = (x1 - x0).max(12.0);
+                            e.h = (y1 - y0).max(12.0);
+                            if kind == "line" {
+                                e.points = vec![
+                                    [pen.points[0][0] - x0, pen.points[0][1] - y0],
+                                    [
+                                        pen.points[pen.points.len() - 1][0] - x0,
+                                        pen.points[pen.points.len() - 1][1] - y0,
+                                    ],
+                                ];
+                            }
+                            e.author = Some(Author::User);
+                            let id = e.id.clone();
+                            next.elements.push(e);
+                            id
+                        }
+                        None => {
+                            let e = pen.element(&self.defaults);
+                            let id = e.id.clone();
+                            next.elements.push(e);
+                            id
+                        }
+                    };
+                    self.commit(next);
+                    if recognized.is_some() {
+                        self.selected = vec![id];
+                        self.tool = Tool::Select;
+                    }
+                }
+            }
+            Some(Gesture::Connector {
+                kind,
+                start,
+                current,
+                start_id,
+            }) if !drag.cancelled()
+                && (current[0] - start[0]).abs() + (current[1] - start[1]).abs() > 5.0 =>
+            {
+                let end_id = self
+                    .store
+                    .document
+                    .bindable_near(
+                        current[0],
+                        current[1],
+                        12.0 / self.store.document.viewport.zoom,
+                    )
+                    .filter(|id| Some(id) != start_id.as_ref());
+                let mut e = Element::new(kind, start[0], start[1]);
+                e.x = start[0].min(current[0]);
+                e.y = start[1].min(current[1]);
+                e.w = (start[0] - current[0]).abs();
+                e.h = (start[1] - current[1]).abs();
+                e.points = vec![
+                    [start[0] - e.x, start[1] - e.y],
+                    [current[0] - e.x, current[1] - e.y],
+                ];
+                e.bindings = Some(Bindings {
+                    start_id,
+                    end_id,
+                    ..Bindings::default()
+                });
+                e.author = Some(Author::User);
+                e.style.stroke_width = self.defaults.width;
+                e.style.opacity = self.defaults.opacity;
+                e.style.dash = self.defaults.dash;
+                e.style.route = self.defaults.route;
+                e.style.arrow_start = self.defaults.arrow_start;
+                e.style.arrow_end = self.defaults.arrow_end;
+                let id = e.id.clone();
+                let mut next = self.store.document.clone();
+                next.elements.push(e);
+                self.commit(next);
+                self.selected = vec![id];
+                self.tool = Tool::Select;
+            }
+            _ => {}
+        }
+    }
+
+    fn finish_erase(
+        &mut self,
+        before: Document,
+        partial: bool,
+        path: &[Point],
+        removed: std::collections::HashSet<String>,
+    ) {
+        let zoom = before.viewport.zoom;
+        let reach = 10.0 / zoom;
+        let mut next = before.clone();
+        next.elements.retain(|e| !removed.contains(&e.id));
+        if partial {
+            let mut kept = Vec::new();
+            next.elements.retain(|e| {
+                if e.kind != "freehand" || e.d.is_some() {
+                    return true;
+                }
+                let world: Vec<Point> = e.points.iter().map(|p| [e.x + p[0], e.y + p[1]]).collect();
+                let hit: Vec<bool> = world
+                    .iter()
+                    .map(|p| {
+                        path.iter()
+                            .any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) <= reach)
+                    })
+                    .collect();
+                if !hit.iter().any(|h| *h) {
+                    return true;
+                }
+                let mut run: Vec<Point> = Vec::new();
+                for (p, h) in world.iter().zip(&hit) {
+                    if *h {
+                        if run.len() >= 2 {
+                            kept.push(run_to_element(e, &run));
+                        }
+                        run.clear();
+                    } else {
+                        run.push(*p);
+                    }
+                }
+                if run.len() >= 2 {
+                    kept.push(run_to_element(e, &run));
+                }
+                false
+            });
+            next.elements.extend(kept);
+        }
+        let removed_refs: std::collections::HashSet<&str> =
+            removed.iter().map(String::as_str).collect();
+        for e in &mut next.elements {
+            crate::scene::detach_deleted(&before, e, &removed_refs);
+        }
+        self.commit(next);
+        self.selected.retain(|id| !removed.contains(id));
+    }
+
+    fn finish_marquee(&mut self, start: Point, current: Point, additive: bool) {
+        let rect = [
+            start[0].min(current[0]),
+            start[1].min(current[1]),
+            start[0].max(current[0]),
+            start[1].max(current[1]),
+        ];
+        let enclosed = current[0] < start[0];
+        let index = geometry::Index::new(&self.store.document);
+        let mut hit: Vec<String> = self
+            .store
+            .document
+            .elements
+            .iter()
+            .filter(|e| !e.hidden && !e.locked)
+            .filter(|e| {
+                let b = geometry::bounds(&index, e);
+                if enclosed {
+                    b[0] >= rect[0] && b[1] >= rect[1] && b[2] <= rect[2] && b[3] <= rect[3]
+                } else {
+                    b[0] <= rect[2] && b[2] >= rect[0] && b[1] <= rect[3] && b[3] >= rect[1]
+                }
+            })
+            .map(|e| e.id.clone())
+            .collect();
+        drop(index);
+        let groups: std::collections::HashSet<String> = self
+            .store
+            .document
+            .elements
+            .iter()
+            .filter(|e| hit.contains(&e.id))
+            .filter_map(|e| e.group.clone())
+            .collect();
+        if !groups.is_empty() {
+            for e in &self.store.document.elements {
+                if e.group.as_ref().is_some_and(|g| groups.contains(g)) && !hit.contains(&e.id) {
+                    hit.push(e.id.clone());
+                }
+            }
+        }
+        if additive {
+            for id in hit {
+                if !self.selected.contains(&id) {
+                    self.selected.push(id);
+                }
+            }
+        } else {
+            self.selected = hit;
         }
     }
 
@@ -378,18 +990,271 @@ impl AppState {
     }
 
     pub(super) fn cancel_gesture(&mut self) {
-        if let Some(Gesture::Move { before, .. } | Gesture::Resize { before, .. }) =
-            self.gesture.take()
+        if let Some(
+            Gesture::Move { before, .. }
+            | Gesture::Resize { before, .. }
+            | Gesture::Rotate { before, .. }
+            | Gesture::ConnectorPoint { before, .. }
+            | Gesture::ShapeDrag { before, .. }
+            | Gesture::Erase { before, .. },
+        ) = self.gesture.take()
         {
             self.store.document = before;
         }
+        self.snap_guides.clear();
     }
 
     pub fn gesture_points(&self) -> Option<Vec<[f32; 2]>> {
         match &self.gesture {
             Some(Gesture::Stroke(pen)) => Some(pen.points.clone()),
-            Some(Gesture::Arrow { start, current, .. }) => Some(vec![*start, *current]),
+            Some(Gesture::Connector { start, current, .. }) => Some(vec![*start, *current]),
             _ => None,
+        }
+    }
+
+    /// The points and timing of a pen stroke in progress, for the live ink-based preview.
+    pub fn gesture_pen(&self) -> Option<(&[Point], &[u32])> {
+        match &self.gesture {
+            Some(Gesture::Stroke(pen)) => Some((&pen.points, &pen.time_ms)),
+            _ => None,
+        }
+    }
+
+    pub fn gesture_brush(&self) -> Option<crate::scene::Brush> {
+        match &self.gesture {
+            Some(Gesture::Stroke(pen)) if pen.highlighter => Some(Brush::Highlighter),
+            Some(Gesture::Stroke(_)) => Some(self.defaults.brush),
+            _ => None,
+        }
+    }
+
+    pub fn marquee_world(&self) -> Option<[f32; 4]> {
+        match &self.gesture {
+            Some(Gesture::Marquee { start, current, .. }) => Some([
+                start[0].min(current[0]),
+                start[1].min(current[1]),
+                start[0].max(current[0]),
+                start[1].max(current[1]),
+            ]),
+            _ => None,
+        }
+    }
+
+    /// The person takes the pen for a moment: pauses the run if the gesture is away from what
+    /// it is drawing, or cancels it outright when the canvas itself is being edited (a move,
+    /// resize or a stroke that lands on the AI's own work).
+    fn pause_or_cancel_ai(&mut self, point: Point) {
+        let Some(id) = self.active_session.clone() else {
+            return;
+        };
+        let away = self.tool.is_pen()
+            && self
+                .preview
+                .as_ref()
+                .and_then(|p| geometry::content_bounds(p, |_| true))
+                .is_none_or(|b| {
+                    point[0] < b[0] || point[0] > b[2] || point[1] < b[1] || point[1] > b[3]
+                });
+        if away {
+            if let Some(client) = &self.client {
+                client.pause(&id);
+            }
+        } else {
+            self.cancel_ai();
+        }
+    }
+
+    fn resume_ai(&mut self) {
+        if let Some(id) = &self.active_session
+            && let Some(client) = &self.client
+        {
+            client.resume(id);
+        }
+    }
+}
+
+fn angle(about: Point, p: Point) -> f32 {
+    (p[1] - about[1]).atan2(p[0] - about[0])
+}
+
+fn bounds_of(points: &[Point]) -> (f32, f32, f32, f32) {
+    let (mut x0, mut y0, mut x1, mut y1) = (
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    );
+    for p in points {
+        x0 = x0.min(p[0]);
+        y0 = y0.min(p[1]);
+        x1 = x1.max(p[0]);
+        y1 = y1.max(p[1]);
+    }
+    (x0, y0, x1, y1)
+}
+
+fn run_to_element(original: &Element, world: &[Point]) -> Element {
+    let (x0, y0, x1, y1) = bounds_of(world);
+    let mut e = original.clone();
+    e.id = format!("el_{}", uuid::Uuid::new_v4().simple());
+    e.x = x0;
+    e.y = y0;
+    e.w = (x1 - x0).max(1.0);
+    e.h = (y1 - y0).max(1.0);
+    e.points = world.iter().map(|p| [p[0] - x0, p[1] - y0]).collect();
+    e.pressure = Vec::new();
+    e.time_ms = Vec::new();
+    e.d = None;
+    e
+}
+
+/// The delta that lines a moving selection's bounding box up with a neighbour's edge or centre
+/// within reach, plus the guide lines to draw for whichever axis snapped.
+fn snap_delta(
+    before: &Document,
+    ids: &[String],
+    dx: f32,
+    dy: f32,
+    reach: f32,
+) -> (f32, f32, Vec<[f32; 4]>) {
+    let moving: Vec<&Element> = before
+        .elements
+        .iter()
+        .filter(|e| ids.contains(&e.id))
+        .collect();
+    if moving.is_empty() {
+        return (dx, dy, Vec::new());
+    }
+    let (mut l, mut t, mut r, mut b) = (
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    );
+    for e in &moving {
+        l = l.min(e.x);
+        t = t.min(e.y);
+        r = r.max(e.x + e.w);
+        b = b.max(e.y + e.h);
+    }
+    let (l, t, r, b) = (l + dx, t + dy, r + dx, b + dy);
+    let cx = (l + r) / 2.0;
+    let cy = (t + b) / 2.0;
+    let others: Vec<&Element> = before
+        .elements
+        .iter()
+        .filter(|e| !ids.contains(&e.id) && !e.hidden)
+        .collect();
+    let mut best_x: Option<(f32, f32)> = None;
+    let mut best_y: Option<(f32, f32)> = None;
+    for e in &others {
+        for target in [e.x, e.x + e.w / 2.0, e.x + e.w] {
+            for value in [l, cx, r] {
+                let d = (target - value).abs();
+                if d <= reach && best_x.is_none_or(|(_, bd)| d < bd) {
+                    best_x = Some((target - value, d));
+                }
+            }
+        }
+        for target in [e.y, e.y + e.h / 2.0, e.y + e.h] {
+            for value in [t, cy, b] {
+                let d = (target - value).abs();
+                if d <= reach && best_y.is_none_or(|(_, bd)| d < bd) {
+                    best_y = Some((target - value, d));
+                }
+            }
+        }
+    }
+    let mut guides = Vec::new();
+    let snapped_dx = dx + best_x.map_or(0.0, |(delta, _)| delta);
+    let snapped_dy = dy + best_y.map_or(0.0, |(delta, _)| delta);
+    if let Some((delta, _)) = best_x {
+        guides.push([l + delta, (t + dy).min(t), r + delta, (b + dy).max(b)]);
+    }
+    if let Some((delta, _)) = best_y {
+        guides.push([(l + dx).min(l), t + delta, (r + dx).max(r), b + delta]);
+    }
+    (snapped_dx, snapped_dy, guides)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn resize_selection(
+    document: &mut Document,
+    before: &Document,
+    ids: &[String],
+    handle: Handle,
+    bounds0: [f32; 4],
+    rotation0: f32,
+    point: Point,
+    mods: rune::Mods,
+) {
+    let centre0 = [
+        (bounds0[0] + bounds0[2]) / 2.0,
+        (bounds0[1] + bounds0[3]) / 2.0,
+    ];
+    let local = geometry::rotate(point, centre0, -rotation0);
+    let (affects_w, affects_h) = handle.axes();
+    let west = matches!(handle, Handle::Nw | Handle::W | Handle::Sw);
+    let east = matches!(handle, Handle::Ne | Handle::E | Handle::Se);
+    let north = matches!(handle, Handle::Nw | Handle::N | Handle::Ne);
+    let south = matches!(handle, Handle::Sw | Handle::S | Handle::Se);
+    let (mut left, mut top, mut right, mut bottom) =
+        (bounds0[0], bounds0[1], bounds0[2], bounds0[3]);
+    if mods.alt {
+        if affects_w {
+            let half = (local[0] - centre0[0]).abs().max(6.0);
+            left = centre0[0] - half;
+            right = centre0[0] + half;
+        }
+        if affects_h {
+            let half = (local[1] - centre0[1]).abs().max(6.0);
+            top = centre0[1] - half;
+            bottom = centre0[1] + half;
+        }
+    } else {
+        if west {
+            left = local[0].min(right - 12.0);
+        }
+        if east {
+            right = local[0].max(left + 12.0);
+        }
+        if north {
+            top = local[1].min(bottom - 12.0);
+        }
+        if south {
+            bottom = local[1].max(top + 12.0);
+        }
+    }
+    if mods.shift && affects_w && affects_h {
+        let ratio = (bounds0[2] - bounds0[0]).max(1.0) / (bounds0[3] - bounds0[1]).max(1.0);
+        let (w, h) = (right - left, bottom - top);
+        if w / h.max(0.001) > ratio {
+            if north {
+                top = bottom - w / ratio;
+            } else {
+                bottom = top + w / ratio;
+            }
+        } else if west {
+            left = right - h * ratio;
+        } else {
+            right = left + h * ratio;
+        }
+    }
+    let (bw, bh) = (
+        (bounds0[2] - bounds0[0]).max(0.001),
+        (bounds0[3] - bounds0[1]).max(0.001),
+    );
+    let (nw, nh) = (right - left, bottom - top);
+    for id in ids {
+        let Some(e0) = before.elements.iter().find(|e| &e.id == id) else {
+            continue;
+        };
+        let rx = (e0.x - bounds0[0]) / bw;
+        let ry = (e0.y - bounds0[1]) / bh;
+        let rw = e0.w / bw;
+        let rh = e0.h / bh;
+        if let Some(e) = document.elements.iter_mut().find(|e| &e.id == id) {
+            selection::place_scaled(e, e0, left + rx * nw, top + ry * nh, rw * nw, rh * nh);
         }
     }
 }
