@@ -42,8 +42,11 @@ const FOOTER: f32 = 24.0;
 const MARGIN: f32 = 16.0;
 /// The axis line, in the gutter.
 const AXIS_X: f32 = GUTTER - 4.0;
-/// How far a move, split or merge curve runs in the time direction.
-const SHIFT: f32 = 24.0;
+/// Share of the room a track has either side of a transition that its curve may take.
+const ROOM_SHARE: f32 = 0.6;
+/// The shortest and longest a transition's curve runs in the time direction, in local units.
+const MIN_SHIFT: f32 = 24.0;
+const MAX_SHIFT: f32 = 120.0;
 /// How far a track still alive at the end runs past the last time.
 const TAIL: f32 = 8.0;
 /// Spacing of the sampled track lines.
@@ -760,6 +763,73 @@ impl Notes {
     }
 }
 
+/// Whether an event moves a track's line: a move, a split (for the new track) or a merge.
+fn is_transition(action: &Action) -> bool {
+    matches!(
+        action,
+        Action::Move { .. } | Action::Split { .. } | Action::Merge { .. }
+    )
+}
+
+/// For each event, the times of the neighbours of the track it changes: the previous event of
+/// that track and the next one. A split's new track has no previous event of its own, and a
+/// merging track has no next one.
+fn neighbours(tl: &Timeline) -> Vec<(Option<f32>, Option<f32>)> {
+    let mut out = vec![(None, None); tl.events.len()];
+    let mut last: Vec<Option<f32>> = vec![None; tl.tracks.len()];
+    for (i, event) in tl.events.iter().enumerate() {
+        match event.action {
+            Action::Start { track, .. } | Action::Event { track } => last[track] = Some(event.t),
+            Action::Move { track, .. } | Action::Merge { track, .. } => {
+                out[i].0 = last[track];
+                last[track] = Some(event.t);
+            }
+            Action::Split { track, new, .. } => {
+                last[track] = Some(event.t);
+                last[new] = Some(event.t);
+            }
+            Action::End { track } => last[track] = None,
+        }
+    }
+    let mut next: Vec<Option<f32>> = vec![None; tl.tracks.len()];
+    for (i, event) in tl.events.iter().enumerate().rev() {
+        match event.action {
+            Action::Start { track, .. } | Action::Event { track } | Action::End { track } => {
+                next[track] = Some(event.t)
+            }
+            Action::Move { track, .. } | Action::Merge { track, .. } => {
+                out[i].1 = next[track];
+                next[track] = Some(event.t);
+            }
+            Action::Split { track, new, .. } => {
+                out[i].1 = next[new];
+                next[new] = Some(event.t);
+                next[track] = Some(event.t);
+            }
+        }
+    }
+    out
+}
+
+/// How far each transition's curve runs in the time direction, in local units, for every event
+/// (zero for events that do not move a line). A curve takes 60% of the room its track has on
+/// either side of the event, the nearer side deciding, within the shortest and longest it may be.
+fn transition_heights(tl: &Timeline, scale: &Scale) -> Vec<f32> {
+    neighbours(tl)
+        .into_iter()
+        .zip(&tl.events)
+        .map(|((before, after), event)| {
+            if !is_transition(&event.action) {
+                return 0.0;
+            }
+            let y = scale.y(event.t);
+            let past = (y - scale.y(before.unwrap_or(tl.t_min))).abs();
+            let future = (scale.y(after.unwrap_or(tl.t_max)) - y).abs();
+            (ROOM_SHARE * past.min(future)).clamp(MIN_SHIFT, MAX_SHIFT)
+        })
+        .collect()
+}
+
 /// Lays the timeline out for a box of the given size. Pure: the same input gives the same layout.
 pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
     let left = GUTTER;
@@ -774,7 +844,8 @@ pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
         let n = slots.count(lane) as f32;
         lane_left(lane) + lane_w * (slots.slot(track, lane) as f32 + 1.0) / (n + 1.0)
     };
-    let shift = scale.sign() * SHIFT;
+    let s = scale.sign();
+    let heights = transition_heights(tl, &scale);
     let mut notes = Notes {
         w,
         marks: Vec::new(),
@@ -801,29 +872,36 @@ pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
                 }
             }
             Action::Move { track, .. } => {
+                // The curve is centred on the event: it leaves the old lane below the event
+                // (in the past) and arrives in the new one above it (in the future).
                 let Some(x) = alive[track] else { continue };
-                line_to(&mut paths[track], [x, y]);
+                let h = heights[i];
                 let to = x_of(track, lane);
-                curve_to(&mut paths[track], [to, y + shift]);
+                line_to(&mut paths[track], [x, y - s * h / 2.0]);
+                curve_to(&mut paths[track], [to, y + s * h / 2.0]);
                 alive[track] = Some(to);
-                notes.note(event.t, [x, y], colour(track), false, label);
+                notes.note(event.t, [(x + to) / 2.0, y], colour(track), false, label);
             }
             Action::Split { track, new, .. } => {
+                // The new track leaves the parent's line at the event and reaches its own lane
+                // a transition's height in the future.
                 let Some(x) = alive[track] else { continue };
                 let at = [x, y];
                 line_to(&mut paths[track], at);
                 notes.note(event.t, at, colour(track), false, label);
                 let to = x_of(new, lane);
                 paths[new] = vec![at];
-                curve_to(&mut paths[new], [to, y + shift]);
+                curve_to(&mut paths[new], [to, y + s * heights[i]]);
                 alive[new] = Some(to);
             }
             Action::Merge { track, into } => {
+                // The merging track leaves its lane a transition's height in the past and
+                // reaches the target's lane at the event, where the dot sits.
                 let Some(x) = alive[track] else { continue };
-                line_to(&mut paths[track], [x, y]);
-                notes.note(event.t, [x, y], colour(track), false, label);
                 let to = alive[into].unwrap_or(x);
-                curve_to(&mut paths[track], [to, y + shift]);
+                line_to(&mut paths[track], [x, y - s * heights[i]]);
+                curve_to(&mut paths[track], [to, y]);
+                notes.note(event.t, [to, y], colour(into), false, label);
                 alive[track] = None;
             }
             Action::End { track } => {
@@ -1440,5 +1518,129 @@ mod tests {
         assert_eq!((clock.t_min, clock.t_max, clock.times), (1990.0, 2025.0, 7));
         assert!(clock.from[1] > clock.to[1]);
         assert_eq!(clock.from[0], e.x + AXIS_X);
+    }
+}
+
+#[cfg(test)]
+mod curve_tests {
+    use super::*;
+
+    fn mark_at(lay: &Layout, t: f32) -> Mark {
+        lay.marks
+            .iter()
+            .find(|m| m.t == t)
+            .cloned()
+            .expect("a mark at that time")
+    }
+
+    fn line_of(lay: &Layout, track: usize) -> Vec<Point> {
+        lay.runs
+            .iter()
+            .find(|r| r.track == track)
+            .map(|r| r.points.clone())
+            .expect("a line for that track")
+    }
+
+    /// Where a line leaves the lane at \`from_x\` (its last point there) and where it reaches \`to_x\`.
+    fn curve_ends(points: &[Point], from_x: f32, to_x: f32) -> (Point, Point) {
+        let near = |p: &Point, x: f32| (p[0] - x).abs() < 1e-3;
+        let from = *points
+            .iter()
+            .rev()
+            .find(|p| near(p, from_x))
+            .expect("leaves its lane");
+        let to = *points
+            .iter()
+            .find(|p| near(p, to_x))
+            .expect("reaches its lane");
+        (from, to)
+    }
+
+    /// The height of the one move in a two-lane timeline, in local units.
+    fn move_height(text: &str) -> f32 {
+        let lay = layout(&parse(text).expect("parses"), 760.0, 520.0);
+        let old_x = mark_at(&lay, lay.marks[0].t).at[0];
+        let new_x = lay.marks.last().expect("a mark").at[0];
+        let (from, to) = curve_ends(&line_of(&lay, 0), old_x, new_x);
+        (to[1] - from[1]).abs()
+    }
+
+    #[test]
+    fn a_move_is_centred_on_its_time_and_its_curve_stands_a_height_either_side() {
+        for (direction, sign) in [("", -1.0), ("direction down\n", 1.0)] {
+            let text = format!(
+                "{direction}lane a A\nlane b B\ntrack x X\n1990 start x a\n2000 move x b\n2025 event x"
+            );
+            let lay = layout(&parse(&text).expect("parses"), 760.0, 520.0);
+            let y = lay.scale.y(2000.0);
+            let old_x = mark_at(&lay, 1990.0).at[0];
+            let new_x = mark_at(&lay, 2025.0).at[0];
+            let dot = mark_at(&lay, 2000.0).at;
+            assert!((dot[1] - y).abs() < 1e-3, "dot {dot:?} is not at {y}");
+            assert!((dot[0] - (old_x + new_x) / 2.0).abs() < 1e-3, "{dot:?}");
+            let (from, to) = curve_ends(&line_of(&lay, 0), old_x, new_x);
+            let height = (to[1] - from[1]) * sign;
+            assert!((24.0..=120.0).contains(&height), "height {height}");
+            assert!(
+                (from[1] - (y - sign * height / 2.0)).abs() < 1e-3,
+                "{from:?}"
+            );
+            assert!((to[1] - (y + sign * height / 2.0)).abs() < 1e-3, "{to:?}");
+            assert!((to[1] - y) * sign > 0.0, "the curve arrives in the future");
+        }
+    }
+
+    #[test]
+    fn a_transition_height_is_clamped_to_its_shortest_and_longest() {
+        let short = "lane a A\nlane b B\ntrack x X\n1 start x a\n2 move x b\n100 event x";
+        assert_eq!(move_height(short), 24.0);
+        let long = "lane a A\nlane b B\ntrack x X\n0 start x a\n50 move x b\n100 event x";
+        assert_eq!(move_height(long), 120.0);
+    }
+
+    #[test]
+    fn a_split_leaves_the_parent_at_the_event_and_reaches_its_lane_in_the_future() {
+        let text = "lane a A\nlane b B\ntrack x X\ntrack y Y\n1990 start x a\n2000 split x y b Breaks off\n2025 event y";
+        let lay = layout(&parse(text).expect("parses"), 760.0, 520.0);
+        let y = lay.scale.y(2000.0);
+        let parent_x = mark_at(&lay, 1990.0).at[0];
+        let new_x = mark_at(&lay, 2025.0).at[0];
+        assert_eq!(mark_at(&lay, 2000.0).at, [parent_x, y]);
+        let line = line_of(&lay, 1);
+        assert_eq!(line[0], [parent_x, y]);
+        let (_, to) = curve_ends(&line, parent_x, new_x);
+        let height = (to[1] - y) * lay.scale.sign();
+        assert!((24.0..=120.0).contains(&height), "height {height}");
+        assert!(
+            (to[1] - (y + lay.scale.sign() * height)).abs() < 1e-3,
+            "{to:?}"
+        );
+    }
+
+    #[test]
+    fn a_merge_leaves_its_lane_in_the_past_and_reaches_the_target_at_the_event() {
+        let text = "lane a A\nlane b B\ntrack x X\ntrack y Y\n1990 start x a\n1995 start y b\n2000 merge x y\n2025 event y";
+        let lay = layout(&parse(text).expect("parses"), 760.0, 520.0);
+        let y = lay.scale.y(2000.0);
+        let x_a = mark_at(&lay, 1990.0).at[0];
+        let target = mark_at(&lay, 1995.0).at[0];
+        assert_eq!(mark_at(&lay, 2000.0).at, [target, y]);
+        let (from, to) = curve_ends(&line_of(&lay, 0), x_a, target);
+        let height = (from[1] - y) * -lay.scale.sign();
+        assert!((24.0..=120.0).contains(&height), "height {height}");
+        assert!(
+            (from[1] - (y - lay.scale.sign() * height)).abs() < 1e-3,
+            "{from:?}"
+        );
+        assert_eq!(to, [target, y]);
+    }
+
+    #[test]
+    fn a_move_at_the_last_time_stays_inside_the_box() {
+        let text = "lane a A\nlane b B\ntrack x X\n1990 start x a\n2000 move x b";
+        let lay = layout(&parse(text).expect("parses"), 760.0, 520.0);
+        for point in line_of(&lay, 0) {
+            assert!(point[1] >= 0.0 && point[1] <= 520.0, "{point:?}");
+        }
     }
 }
