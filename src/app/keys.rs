@@ -300,6 +300,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::SelectTool(Tool::Image), tx);
             true
         }
+        Key::Text(c) if c == "n" => {
+            s.run(Command::SelectTool(Tool::Pin), tx);
+            true
+        }
         Key::Text(c) if c == "y" => {
             s.run(Command::SelectTool(Tool::Eyedropper), tx);
             true

@@ -2,6 +2,7 @@
 //! it, and the image toolbar's tools (crop, redact, trace, steps, callouts, spotlight).
 use super::command::Tool;
 use super::{AppState, Modal};
+use crate::geometry;
 use crate::scene::{Author, Bindings, Document, Element, ImageData, Trace};
 use rune::{ClipboardContent, ClipboardImage, TextEdit, Tx};
 use std::collections::HashSet;
@@ -43,8 +44,8 @@ pub struct ImageTool {
 
 /// Opacity of a traced picture: faint enough to draw over.
 const TRACE_OPACITY: f32 = 0.35;
-/// Diameter of a step marker, in world units.
-const STEP_SIZE: f32 = 32.0;
+/// Diameter of a pin marker, in world units.
+const PIN_SIZE: f32 = 32.0;
 /// Size of the text box a callout's note goes into, in world units.
 const CALLOUT_SIZE: [f32; 2] = [180.0, 56.0];
 /// A drag shorter than this (world units) is a click.
@@ -126,6 +127,39 @@ pub fn with_marks(document: &Document, ids: &[String]) -> Vec<String> {
     }
 }
 
+/// The ids given, plus every pin whose host is among them (recursively), and the note of each pin
+/// that goes with it: the text in the pin's group on the same host. A host's pins go with it when
+/// it is deleted, and a pin's note goes with the pin.
+pub fn with_pins(document: &Document, ids: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = ids.to_vec();
+    loop {
+        let before = all.len();
+        let found: Vec<String> = document
+            .elements
+            .iter()
+            .filter(|e| !all.contains(&e.id))
+            .filter(|e| {
+                let host_gone = e
+                    .parent
+                    .as_deref()
+                    .is_some_and(|p| all.iter().any(|id| id == p));
+                let pin_of_gone_host = e.pin && host_gone;
+                let note_of_pin = e.kind == "text"
+                    && e.group.is_some()
+                    && document.elements.iter().any(|p| {
+                        p.pin && all.contains(&p.id) && p.group == e.group && p.parent == e.parent
+                    });
+                pin_of_gone_host || note_of_pin
+            })
+            .map(|e| e.id.clone())
+            .collect();
+        all.extend(found);
+        if all.len() == before {
+            return all;
+        }
+    }
+}
+
 /// The picture element under a world point, topmost first, hidden ones skipped.
 pub fn picture_at(document: &Document, point: [f32; 2]) -> Option<String> {
     document
@@ -188,39 +222,112 @@ pub fn uncrop(e: &mut Element) {
     }
 }
 
-/// The step number a marker's label reads as, if it is one.
-fn step_number(e: &Element) -> Option<u32> {
-    (e.kind == "ellipse")
+/// The pictures in a document, by id. Pins on a picture are pins even without the pin flag.
+fn picture_ids(document: &Document) -> HashSet<&str> {
+    document
+        .elements
+        .iter()
+        .filter(|e| is_image(e))
+        .map(|e| e.id.as_str())
+        .collect()
+}
+
+/// The number a pin reads as, given the ids of the pictures in its document. An ellipse is a pin
+/// when it has the pin flag, or when it sits on a picture (a step from before pins had a flag).
+fn number_in(pictures: &HashSet<&str>, e: &Element) -> Option<u32> {
+    let on_picture = e.parent.as_deref().is_some_and(|p| pictures.contains(p));
+    (e.kind == "ellipse" && (e.pin || on_picture))
         .then(|| e.label.as_deref()?.trim().parse::<u32>().ok())
         .flatten()
 }
 
-/// Whether `e` is a numbered step marker on `image`.
-fn is_step_of(e: &Element, image: &str) -> bool {
-    e.parent.as_deref() == Some(image) && step_number(e).is_some()
+/// The number of a pin, if `e` is one (see `number_in`).
+#[cfg(test)]
+pub fn pin_number(document: &Document, e: &Element) -> Option<u32> {
+    number_in(&picture_ids(document), e)
 }
 
-/// The number the next step on a picture gets: one more than the highest existing step.
-pub fn next_step(document: &Document, image: &str) -> u32 {
+/// Whether `e` is a pin, numbered or not.
+fn is_pin(pictures: &HashSet<&str>, e: &Element) -> bool {
+    e.pin || number_in(pictures, e).is_some()
+}
+
+/// The number the next pin on `host` gets: one more than the highest existing pin. `None` is the
+/// blank canvas.
+pub fn next_pin(document: &Document, host: Option<&str>) -> u32 {
+    let pictures = picture_ids(document);
     document
         .elements
         .iter()
-        .filter(|e| is_step_of(e, image))
-        .filter_map(step_number)
+        .filter(|e| e.parent.as_deref() == host)
+        .filter_map(|e| number_in(&pictures, e))
         .max()
         .unwrap_or(0)
         + 1
 }
 
-/// Number the steps on a picture 1, 2, 3... in drawing order.
-pub fn renumber(document: &mut Document, image: &str) {
-    let mut n = 0;
-    for e in &mut document.elements {
-        if is_step_of(e, image) {
-            n += 1;
-            e.label = Some(n.to_string());
+/// Number the pins on `host` 1, 2, 3... in document order. `None` is the blank canvas.
+pub fn renumber_pins(document: &mut Document, host: Option<&str>) {
+    let pictures = picture_ids(document);
+    let numbered: Vec<usize> = document
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.parent.as_deref() == host && number_in(&pictures, e).is_some())
+        .map(|(i, _)| i)
+        .collect();
+    for (n, i) in numbered.into_iter().enumerate() {
+        document.elements[i].label = Some((n + 1).to_string());
+    }
+}
+
+/// The hosts whose pins a renumber command renumbers: those of the selected pins, or every host
+/// with a pin when no pin is selected. `None` is the blank canvas.
+pub fn pin_hosts(document: &Document, selected: &[String]) -> Vec<Option<String>> {
+    let pictures = picture_ids(document);
+    let pins: Vec<&Element> = document
+        .elements
+        .iter()
+        .filter(|e| is_pin(&pictures, e))
+        .collect();
+    let chosen: Vec<&Element> = pins
+        .iter()
+        .copied()
+        .filter(|e| selected.contains(&e.id))
+        .collect();
+    let source = if chosen.is_empty() { pins } else { chosen };
+    let mut hosts: Vec<Option<String>> = Vec::new();
+    for e in source {
+        if !hosts.contains(&e.parent) {
+            hosts.push(e.parent.clone());
         }
     }
+    hosts
+}
+
+/// The element a pin dropped at `point` belongs to: the topmost visible element under it that can
+/// hold a pin. Lines, arrows, strokes, text and other pins are passed over, so a pin placed on
+/// another pin belongs to that pin's host. `None` is the blank canvas.
+pub fn pin_host(document: &Document, point: [f32; 2]) -> Option<String> {
+    let pictures = picture_ids(document);
+    geometry::hit_where(document, point[0], point[1], |e| {
+        !matches!(e.kind.as_str(), "line" | "arrow" | "freehand" | "text") && !is_pin(&pictures, e)
+    })
+}
+
+/// A numbered pin centred on `at`, in `colour`. Its parent is set by the caller.
+pub fn make_pin(at: [f32; 2], number: u32, colour: &str) -> Element {
+    let mut e = Element::new("ellipse", at[0], at[1]);
+    e.w = PIN_SIZE;
+    e.h = PIN_SIZE;
+    (e.x, e.y) = (at[0] - PIN_SIZE / 2.0, at[1] - PIN_SIZE / 2.0);
+    e.label = Some(number.to_string());
+    e.style.fill = colour.into();
+    e.style.stroke = colour.into();
+    e.style.text_color = Some("#ffffff".into());
+    e.pin = true;
+    author(&mut e);
+    e
 }
 
 /// Read the picture for `opendraw annotate FILE` (or `-` for stdin), at most 32 MB.
@@ -442,7 +549,7 @@ impl AppState {
             Mode::Off => {}
             Mode::Steps => {
                 if !drag {
-                    self.add_step(&image, start);
+                    self.add_pin(Some(&image), start);
                 }
             }
             Mode::Crop if drag => {
@@ -466,6 +573,17 @@ impl AppState {
             }
             Mode::Callout if drag => self.add_callout(&image, start, end),
             _ => {}
+        }
+    }
+
+    /// Renumber the pins on the hosts the selection points at, as one undo step.
+    pub fn renumber_pins_selected(&mut self) {
+        let mut next = self.store.document.clone();
+        for host in pin_hosts(&self.store.document, &self.selected) {
+            renumber_pins(&mut next, host.as_deref());
+        }
+        if next != self.store.document {
+            self.commit(next);
         }
     }
 
@@ -496,7 +614,7 @@ impl AppState {
             }
             Action::Renumber => {
                 let mut next = self.store.document.clone();
-                renumber(&mut next, &id);
+                renumber_pins(&mut next, Some(&id));
                 self.commit(next);
             }
         }
@@ -513,21 +631,26 @@ impl AppState {
         true
     }
 
-    /// A numbered marker at a point on a picture.
-    fn add_step(&mut self, image: &str, at: [f32; 2]) {
-        let number = next_step(&self.store.document, image);
-        let mut e = Element::new("ellipse", at[0] - STEP_SIZE / 2.0, at[1] - STEP_SIZE / 2.0);
-        e.w = STEP_SIZE;
-        e.h = STEP_SIZE;
-        e.label = Some(number.to_string());
-        e.style.fill = self.defaults.stroke.clone();
-        e.style.stroke = self.defaults.stroke.clone();
-        e.style.text_color = Some("#ffffff".into());
-        e.parent = Some(image.to_owned());
-        author(&mut e);
+    /// A numbered pin at a point, on `host` (`None` is the blank canvas), as one undo step.
+    pub(super) fn add_pin(&mut self, host: Option<&str>, at: [f32; 2]) {
+        let number = next_pin(&self.store.document, host);
+        let mut e = make_pin(at, number, &self.defaults.stroke);
+        e.parent = host.map(str::to_owned);
         let mut next = self.store.document.clone();
         next.elements.push(e);
         self.commit(next);
+    }
+
+    /// The release of a Pin click: a pin on whatever is under the point. A longer drag places
+    /// nothing.
+    pub(super) fn finish_pin(&mut self, start: [f32; 2], end: [f32; 2]) {
+        let moved = (end[0] - start[0]).abs().max((end[1] - start[1]).abs());
+        let zoom = self.store.document.viewport.zoom.max(0.0001);
+        if moved * zoom >= MIN_DRAG {
+            return;
+        }
+        let host = pin_host(&self.store.document, start);
+        self.add_pin(host.as_deref(), start);
     }
 
     /// An arrow from a point on the picture to a rounded box, and inline editing in the box.
@@ -953,7 +1076,7 @@ mod tests {
         rt.state.selected = vec![step.id.clone()];
         rt.state.delete_selected();
         assert_eq!(labels(&rt.state), ["2"]);
-        assert_eq!(next_step(&rt.state.store.document, "img"), 3);
+        assert_eq!(next_pin(&rt.state.store.document, Some("img")), 3);
         rt.state.selected = vec!["img".into()];
         rt.state.image_action(Action::Renumber);
         assert_eq!(labels(&rt.state), ["1"]);
@@ -1034,6 +1157,269 @@ mod tests {
             },
         );
         assert!(svg.contains("Pays here"), "the note is in the export");
+    }
+
+    /// A plain element of `kind` with its top left corner at (x, y) and size (w, h).
+    fn block(id: &str, kind: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = Element::new(kind, 0.0, 0.0);
+        (e.id, e.x, e.y, e.w, e.h) = (id.into(), x, y, w, h);
+        e
+    }
+
+    /// A press and a release on one point: a click.
+    fn click(rt: &mut rune::Runtime<crate::app::AppState>, at: [f32; 2]) {
+        rt.pointer_down(at[0], at[1]);
+        rt.frame(0.01);
+        rt.pointer_up(at[0], at[1]);
+        rt.frame(0.02);
+    }
+
+    /// The labels of the pins on `host`, in document order.
+    fn pin_labels(doc: &Document, host: Option<&str>) -> Vec<String> {
+        doc.elements
+            .iter()
+            .filter(|e| e.pin && e.parent.as_deref() == host)
+            .filter_map(|e| e.label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn pins_on_the_blank_canvas_have_no_parent_and_number_from_one() {
+        let mut rt = rt_for(picture_state());
+        rt.state.set_tool(Tool::Pin);
+        for at in [[450.0, 520.0], [500.0, 520.0], [550.0, 520.0]] {
+            click(&mut rt, at);
+        }
+        let doc = rt.state.store.document.clone();
+        assert_eq!(pin_labels(&doc, None), ["1", "2", "3"]);
+        assert!(
+            doc.elements
+                .iter()
+                .filter(|e| e.pin)
+                .all(|e| e.parent.is_none())
+        );
+        assert_eq!(rt.state.store.revision, 3, "one undo step per pin");
+        assert_eq!(rt.state.tool, Tool::Pin, "the tool stays for the next pin");
+
+        // A pin pressed on the picture belongs to it.
+        click(&mut rt, [150.0, 150.0]);
+        assert_eq!(
+            pin_labels(&rt.state.store.document, Some("img")),
+            ["1"],
+            "the picture is a host"
+        );
+    }
+
+    #[test]
+    fn pins_on_shapes_and_cards_belong_to_them_and_count_per_host() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements
+            .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
+        doc.elements
+            .push(block("code", "code", 100.0, 400.0, 200.0, 100.0));
+        doc.elements
+            .push(block("table", "table", 600.0, 100.0, 160.0, 100.0));
+        doc.elements
+            .push(block("lane", "lane", 400.0, 600.0, 300.0, 120.0));
+        s.store.document = doc;
+        for at in [
+            [480.0, 450.0],
+            [200.0, 450.0],
+            [480.0, 430.0],
+            [680.0, 150.0],
+            [550.0, 660.0],
+            [50.0, 700.0],
+        ] {
+            s.finish_pin(at, at);
+        }
+        let doc = &s.store.document;
+        assert_eq!(pin_labels(doc, Some("box")), ["1", "2"]);
+        assert_eq!(pin_labels(doc, Some("code")), ["1"]);
+        assert_eq!(pin_labels(doc, Some("table")), ["1"]);
+        assert_eq!(pin_labels(doc, Some("lane")), ["1"]);
+        assert_eq!(pin_labels(doc, None), ["1"]);
+        assert_eq!(next_pin(doc, Some("box")), 3);
+    }
+
+    #[test]
+    fn pin_host_passes_over_arrows_text_and_pins() {
+        let mut doc = Document::default();
+        doc.elements
+            .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
+        let mut arrow = block("arrow", "arrow", 400.0, 450.0, 160.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [160.0, 0.0]];
+        doc.elements.push(arrow);
+        let mut note = block("note", "text", 400.0, 440.0, 160.0, 20.0);
+        note.label = Some("Hi".into());
+        doc.elements.push(note);
+        let mut pin = make_pin([480.0, 450.0], 1, "#e03131");
+        pin.parent = Some("box".into());
+        doc.elements.push(pin);
+        assert_eq!(pin_host(&doc, [480.0, 450.0]).as_deref(), Some("box"));
+        assert_eq!(pin_host(&doc, [50.0, 50.0]), None, "the blank canvas");
+
+        let mut loose = Document::default();
+        loose
+            .elements
+            .push(block("note", "text", 400.0, 440.0, 160.0, 20.0));
+        assert_eq!(
+            pin_host(&loose, [480.0, 450.0]),
+            None,
+            "text alone hosts nothing"
+        );
+    }
+
+    #[test]
+    fn moving_a_host_moves_its_pins_and_one_undo_restores_both() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements
+            .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
+        s.store.document = doc;
+        s.finish_pin([420.0, 420.0], [420.0, 420.0]);
+        s.finish_pin([540.0, 480.0], [540.0, 480.0]);
+        s.selected = vec!["box".into()];
+        let revision = s.store.revision;
+        let mut rt = rt_for(s);
+        drag(&mut rt, [470.0, 460.0], [530.0, 490.0]);
+        let doc = rt.state.store.document.clone();
+        let at = |id: &str| {
+            let e = doc.elements.iter().find(|e| e.id == id).unwrap();
+            [e.x, e.y]
+        };
+        assert_eq!(at("box"), [460.0, 430.0]);
+        let moved: Vec<[f32; 2]> = doc
+            .elements
+            .iter()
+            .filter(|e| e.pin)
+            .map(|e| [e.x, e.y])
+            .collect();
+        assert_eq!(
+            moved,
+            [[464.0, 434.0], [584.0, 494.0]],
+            "the pins moved with it"
+        );
+        assert_eq!(
+            rt.state.store.revision,
+            revision + 1,
+            "one undo step for the move"
+        );
+    }
+
+    #[test]
+    fn deleting_a_host_deletes_its_pins_and_their_notes_and_nothing_else() {
+        let mut doc = Document::default();
+        doc.elements
+            .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
+        doc.elements
+            .push(block("other", "rect", 100.0, 400.0, 160.0, 100.0));
+        let mut pin = make_pin([420.0, 420.0], 1, "#e03131");
+        pin.id = "pin".into();
+        pin.parent = Some("box".into());
+        pin.group = Some("grp_note".into());
+        doc.elements.push(pin);
+        let mut note = block("note", "text", 442.0, 408.0, 240.0, 20.0);
+        note.label = Some("Login fails".into());
+        note.group = Some("grp_note".into());
+        note.parent = Some("box".into());
+        doc.elements.push(note);
+        let mut other_pin = make_pin([120.0, 420.0], 1, "#e03131");
+        other_pin.id = "other_pin".into();
+        other_pin.parent = Some("other".into());
+        doc.elements.push(other_pin);
+        let mut s = state();
+        s.store.document = doc;
+        s.selected = vec!["box".into()];
+        s.delete_selected();
+        let ids: Vec<&str> = s
+            .store
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(ids, ["other", "other_pin"]);
+        s.store.undo();
+        assert_eq!(
+            s.store.document.elements.len(),
+            5,
+            "one undo brings them all back"
+        );
+    }
+
+    #[test]
+    fn a_legacy_step_counts_as_a_pin_and_an_unflagged_ellipse_does_not() {
+        let mut doc = Document::default();
+        doc.elements
+            .push(picture("img", 100.0, 100.0, 200.0, 200.0));
+        let mut step = block("step", "ellipse", 100.0, 100.0, 32.0, 32.0);
+        step.label = Some("2".into());
+        step.parent = Some("img".into());
+        doc.elements.push(step);
+        let mut stray = block("stray", "ellipse", 400.0, 400.0, 32.0, 32.0);
+        stray.label = Some("3".into());
+        stray.parent = Some("box".into());
+        doc.elements.push(stray);
+        assert_eq!(next_pin(&doc, Some("img")), 3, "the legacy step is a pin");
+        assert_eq!(
+            next_pin(&doc, Some("box")),
+            1,
+            "an unflagged ellipse is not"
+        );
+        assert_eq!(pin_number(&doc, &doc.elements[1]), Some(2));
+        assert_eq!(pin_number(&doc, &doc.elements[2]), None);
+    }
+
+    #[test]
+    fn renumber_pins_acts_on_the_hosts_of_selected_pins_or_on_all_of_them() {
+        let mut doc = Document::default();
+        doc.elements
+            .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
+        for (label, parent) in [("5", Some("box")), ("9", Some("box")), ("7", None)] {
+            let mut pin = make_pin([420.0, 420.0], 1, "#e03131");
+            pin.label = Some(label.into());
+            pin.parent = parent.map(str::to_owned);
+            pin.id = format!("pin{label}");
+            doc.elements.push(pin);
+        }
+        let mut s = state();
+        s.store.document = doc;
+        s.selected = vec!["pin7".into()];
+        s.renumber_pins_selected();
+        assert_eq!(
+            pin_labels(&s.store.document, Some("box")),
+            ["5", "9"],
+            "only the canvas host"
+        );
+        assert_eq!(pin_labels(&s.store.document, None), ["1"]);
+        assert_eq!(s.store.revision, 1, "one undo step");
+
+        s.selected.clear();
+        s.renumber_pins_selected();
+        assert_eq!(
+            pin_labels(&s.store.document, Some("box")),
+            ["1", "2"],
+            "every host"
+        );
+        assert_eq!(s.store.revision, 2);
+    }
+
+    #[test]
+    fn the_pin_key_selects_the_tool_and_escape_returns_to_the_pointer() {
+        let mut rt = rt_for(picture_state());
+        rt.key(KeyEvent {
+            key: Key::Text("n".into()),
+            mods: Mods::default(),
+        });
+        rt.frame(0.03);
+        assert_eq!(rt.state.tool, Tool::Pin);
+        rt.key(KeyEvent {
+            key: Key::Escape,
+            mods: Mods::default(),
+        });
+        rt.frame(0.04);
+        assert_eq!(rt.state.tool, Tool::Select);
     }
 
     #[test]

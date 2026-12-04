@@ -73,6 +73,10 @@ pub(super) enum Gesture {
     Pan {
         last: [f32; 2],
     },
+    /// A press with the Pin tool. A release close to it places a pin there.
+    Pin {
+        start: Point,
+    },
     /// A drag with the image tool over the selected picture.
     Image {
         mode: super::annotate::Mode,
@@ -404,6 +408,10 @@ impl AppState {
             });
             return;
         }
+        if self.tool == Tool::Pin {
+            self.gesture = Some(Gesture::Pin { start: point });
+            return;
+        }
         if let Some(kind) = self.tool.shape_kind() {
             let before = self.store.document.clone();
             let element = self.defaults.element(kind, point[0], point[1]);
@@ -571,6 +579,7 @@ impl AppState {
             }
             Some(Gesture::Marquee { current, .. }) => *current = point,
             Some(Gesture::Image { current, .. }) => *current = point,
+            Some(Gesture::Pin { .. }) => {}
             Some(Gesture::Resize {
                 before,
                 ids,
@@ -776,6 +785,7 @@ impl AppState {
             }) if !drag.cancelled() => {
                 self.finish_image_gesture(mode, image, start, point);
             }
+            Some(Gesture::Pin { start }) if !drag.cancelled() => self.finish_pin(start, point),
             Some(Gesture::Stroke(mut pen)) if !drag.cancelled() => {
                 // A release can be the first event at its final position.
                 pen.move_to(point);

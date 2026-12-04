@@ -277,6 +277,7 @@ const MENU: &[(&str, Command)] = &[
     ("Flip vertical", Command::FlipVertical),
     ("Paste style", Command::PasteStyle),
     ("Save as stamp", Command::SaveStamp),
+    ("Renumber pins", Command::RenumberPins),
 ];
 
 fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
