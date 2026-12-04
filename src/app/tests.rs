@@ -3058,3 +3058,35 @@ fn a_picture_that_cannot_be_drawn_leaves_the_paste_as_it_was() {
     assert_eq!(rt.state.store.document.elements, before);
     assert!(rt.state.error.is_some());
 }
+
+#[test]
+fn a_video_segment_is_blank_before_its_first_frame_and_the_replay_from_it() {
+    let mut document = Document::default();
+    let mut stroke = Element::new("freehand", 100.0, 100.0);
+    stroke.id = "stroke".into();
+    stroke.points = vec![[0.0, 0.0], [100.0, 0.0], [100.0, 100.0]];
+    document.elements.push(stroke);
+    let plan = crate::replay::ReplayPlan::new(&document, Some(2.0), None);
+    assert!(!plan.moment(&document, 1.0, false).elements.is_empty());
+    let frame = 1.0 / 30.0;
+    // The frame before the segment's first is blank, and keeps the document's paper and viewport.
+    let blank = replay_frame(&plan, &document, 1.0 - frame as f32, false, Some(1.0));
+    assert!(blank.elements.is_empty());
+    assert_eq!(blank.meta, document.meta);
+    assert_eq!(blank.viewport, document.viewport);
+    assert_eq!(blank.version, document.version);
+    // From the segment's first frame on, each frame is the replay's own, as a single run draws it.
+    for seconds in [1.0, 1.0 + frame as f32, 1.5] {
+        let own = plan.moment(&document, seconds, false);
+        assert_eq!(
+            replay_frame(&plan, &document, seconds, false, Some(1.0)),
+            own
+        );
+        assert_eq!(replay_frame(&plan, &document, seconds, false, None), own);
+    }
+    // A clock a rounding error short of the first frame's time is that frame.
+    assert_eq!(
+        replay_frame(&plan, &document, 1.0 - 1e-5, false, Some(1.0)),
+        plan.moment(&document, 1.0 - 1e-5, false)
+    );
+}

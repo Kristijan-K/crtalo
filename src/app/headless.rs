@@ -22,6 +22,9 @@ pub struct Headless {
     pub assets: Option<PathBuf>,
     /// Write the drawing to this file and exit. The format follows the extension.
     pub export: Option<PathBuf>,
+    /// With `--replay`: the replay is blank before this many seconds. A video segment (see
+    /// `canvas_api::segments`) starts here, and frames before its first are never written.
+    pub replay_from: Option<f32>,
     /// The picture size in pixels for exports and pictures. 1200x800 when absent.
     pub size: Option<[f32; 2]>,
     /// The dark theme for exports and pictures.
@@ -160,6 +163,17 @@ impl Headless {
                     out.dark = needed()? == "dark";
                     i += 1;
                 }
+                "--replay-from" => {
+                    let text = needed()?;
+                    let seconds = text
+                        .parse::<f32>()
+                        .map_err(|_| format!("--replay-from is a number of seconds: {text}"))?;
+                    if !seconds.is_finite() || seconds < 0.0 {
+                        return Err("--replay-from must be 0 or more".into());
+                    }
+                    out.replay_from = Some(seconds);
+                    i += 1;
+                }
                 "--hand-json" => {
                     let text = needed()?;
                     let hand = serde_json::from_str(&text)
@@ -250,6 +264,23 @@ mod tests {
             "--fit nonsense",
             "--only ,",
             "--view",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn replay_from_is_a_segment_start_in_seconds() {
+        assert_eq!(
+            parse("--replay --replay-from 2.5").unwrap().replay_from,
+            Some(2.5)
+        );
+        assert_eq!(parse("--replay").unwrap().replay_from, None);
+        for bad in [
+            "--replay-from",
+            "--replay-from -1",
+            "--replay-from soon",
+            "--replay-from inf",
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }

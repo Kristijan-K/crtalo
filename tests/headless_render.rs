@@ -27,12 +27,17 @@ fn workspace() -> PathBuf {
     root
 }
 
-/// Runs the binary as the service runs its render child: the document first, then the flags, with
+/// Runs the binary as the service runs its render child: the showcase first, then the flags, with
 /// no display in the environment.
 fn render_child(root: &Path, flags: &[&str]) -> Output {
+    render_document(root, &root.join("showcase.json"), flags)
+}
+
+/// `render_child` for the document at `document`.
+fn render_document(root: &Path, document: &Path, flags: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_opendraw"))
         .arg("--headless-document")
-        .arg(root.join("showcase.json"))
+        .arg(document)
         .args(flags)
         .env("HOME", root)
         .env("XDG_CONFIG_HOME", root.join("config"))
@@ -157,6 +162,250 @@ fn the_service_child_renders_a_short_replay_video_without_a_display() {
         bytes.len() > 1024 && &bytes[4..8] == b"ftyp",
         "the replay is not an MP4 ({} bytes)",
         bytes.len()
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// The flags of a short replay at 320x240, 30 frames a second, with `extra` added.
+fn replay_args<'a>(extra: &[&'a str]) -> Vec<&'a str> {
+    let mut args = vec![
+        "--canvas-only",
+        "--theme",
+        "light",
+        "--fit",
+        "--plain",
+        "--size",
+        "320x240",
+        "--scale",
+        "1",
+        "--replay",
+        "--replay-duration",
+        "1",
+        "--fps",
+        "30",
+    ];
+    args.extend_from_slice(extra);
+    args
+}
+
+/// A document every run draws the same way: the legacy plan fox, with ellipses, strokes and text
+/// and no picture or translucent element. It is copied to the folder as `plain.json`.
+fn plain_document(root: &Path) -> PathBuf {
+    let path = root.join("plain.json");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy-plan-fox.json");
+    fs::copy(fixture, &path).unwrap();
+    path
+}
+
+/// The plain document with its first element made translucent: a document drawn in one run.
+fn translucent_document(root: &Path) -> PathBuf {
+    let mut document: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(plain_document(root)).unwrap()).unwrap();
+    document["elements"][0]["hidden"] = serde_json::json!(false);
+    document["elements"][0]["style"]["opacity"] = serde_json::json!(0.5);
+    let path = root.join("translucent.json");
+    fs::write(&path, document.to_string()).unwrap();
+    path
+}
+
+/// The RGBA pixels of a PNG frame the child drew.
+fn frame_pixels(dir: &Path, index: usize) -> image::RgbaImage {
+    let path = dir.join(format!("frame_{index:04}.png"));
+    image::open(&path)
+        .unwrap_or_else(|e| panic!("{} is not a PNG: {e}", path.display()))
+        .to_rgba8()
+}
+
+#[test]
+fn a_replay_segment_draws_the_frames_a_single_replay_draws() {
+    // `--video-jobs` draws each segment in its own child from the segment's first frame, and the
+    // frames must match the single run's: the same pixels, within a small tolerance for drivers.
+    const TOLERANCE: u8 = 2;
+    let root = workspace();
+    let document = plain_document(&root);
+    let whole = root.join("whole");
+    let first = root.join("first");
+    let second = root.join("second");
+    let (whole_s, first_s, second_s) = (
+        whole.to_str().unwrap(),
+        first.to_str().unwrap(),
+        second.to_str().unwrap(),
+    );
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&["--out", whole_s, "--frames", "30"]),
+    );
+    assert_succeeded(&output);
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&[
+            "--out",
+            first_s,
+            "--frames",
+            "15",
+            "--start",
+            "0",
+            "--replay-from",
+            "0",
+        ]),
+    );
+    assert_succeeded(&output);
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&[
+            "--out",
+            second_s,
+            "--frames",
+            "15",
+            "--start",
+            "0.5",
+            "--replay-from",
+            "0.5",
+        ]),
+    );
+    assert_succeeded(&output);
+    for frame in 0..30 {
+        let (dir, index) = if frame < 15 {
+            (&first, frame)
+        } else {
+            (&second, frame - 15)
+        };
+        let single = frame_pixels(&whole, frame);
+        let segment = frame_pixels(dir, index);
+        assert_eq!(single.dimensions(), segment.dimensions(), "frame {frame}");
+        let worst = single
+            .as_raw()
+            .iter()
+            .zip(segment.as_raw())
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            worst <= TOLERANCE,
+            "frame {frame} differs by {worst} levels"
+        );
+    }
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// Every frame of an MP4, as RGB24 bytes, decoded by ffmpeg.
+fn decoded_frames(path: &Path, width: usize, height: usize) -> Vec<Vec<u8>> {
+    let output = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(path)
+        .args(["-f", "rawvideo", "-pix_fmt", "rgb24", "-"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    output
+        .stdout
+        .chunks_exact(width * height * 3)
+        .map(<[u8]>::to_vec)
+        .collect()
+}
+
+fn mean_difference(a: &[u8], b: &[u8]) -> f64 {
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| f64::from(x.abs_diff(*y)))
+        .sum::<f64>()
+        / a.len() as f64
+}
+
+#[test]
+fn a_video_joined_from_segments_has_every_frame_in_order_and_the_look_of_one_run() {
+    // Sixty frames are two segments of thirty. The joined file is encoded per segment, so its bits
+    // differ from one run's. Two encodes of the same frames differ by under a level a pixel on
+    // average (the encoder's noise), so each frame is checked against that, and the whole video is
+    // checked for order: shifted by a frame, it would sit nearer the neighbours' frames.
+    let root = workspace();
+    let document = plain_document(&root);
+    let single = root.join("single.mp4");
+    let joined = root.join("joined.mp4");
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&["--video", single.to_str().unwrap(), "--frames", "60"]),
+    );
+    assert_succeeded(&output);
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&[
+            "--video",
+            joined.to_str().unwrap(),
+            "--frames",
+            "60",
+            "--video-jobs",
+            "2",
+        ]),
+    );
+    assert_succeeded(&output);
+    let one = decoded_frames(&single, 320, 240);
+    let two = decoded_frames(&joined, 320, 240);
+    assert_eq!(one.len(), 60, "the single run");
+    assert_eq!(two.len(), 60, "the joined video");
+    let mut own_total = 0.0;
+    let mut next_total = 0.0;
+    let mut previous_total = 0.0;
+    for frame in 0..60 {
+        let own = mean_difference(&two[frame], &one[frame]);
+        assert!(
+            own < 3.0,
+            "frame {frame}: {own:.2} levels a pixel from the single run's"
+        );
+        own_total += own;
+        if frame + 1 < 60 {
+            next_total += mean_difference(&two[frame], &one[frame + 1]);
+        }
+        if frame > 0 {
+            previous_total += mean_difference(&two[frame], &one[frame - 1]);
+        }
+    }
+    assert!(
+        own_total < next_total && own_total < previous_total,
+        "the joined frames are out of order: own {own_total:.1}, one frame later {next_total:.1}, one earlier {previous_total:.1}"
+    );
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_document_that_cannot_be_split_is_the_same_video_in_one_run() {
+    // A translucent element keeps its document in one run, so asking for segments changes nothing:
+    // the encoder gets the same frames and writes the same bytes.
+    let root = workspace();
+    let document = translucent_document(&root);
+    let single = root.join("single.mp4");
+    let asked = root.join("asked.mp4");
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&["--video", single.to_str().unwrap(), "--frames", "60"]),
+    );
+    assert_succeeded(&output);
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&[
+            "--video",
+            asked.to_str().unwrap(),
+            "--frames",
+            "60",
+            "--video-jobs",
+            "2",
+        ]),
+    );
+    assert_succeeded(&output);
+    assert!(
+        fs::read(&single).unwrap() == fs::read(&asked).unwrap(),
+        "the videos differ"
     );
     let _ = fs::remove_dir_all(&root);
 }

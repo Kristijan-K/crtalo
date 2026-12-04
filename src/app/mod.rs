@@ -446,11 +446,35 @@ impl AppState {
     }
 }
 
+/// How far before a segment's first frame the clock may read and still be before it. A frame is
+/// 1/30 s or more, so this only absorbs the rounding of `seconds` from the clock.
+const SEGMENT_SLACK: f32 = 1e-4;
+
+/// The replay's canvas at `seconds`. Before `from` (a video segment's first frame) it is blank:
+/// those frames are not written, so drawing them would only cost time.
+pub fn replay_frame(
+    plan: &crate::replay::ReplayPlan,
+    document: &Document,
+    seconds: f32,
+    tip: bool,
+    from: Option<f32>,
+) -> Document {
+    if from.is_some_and(|from| seconds + SEGMENT_SLACK < from) {
+        return Document {
+            version: document.version,
+            meta: document.meta.clone(),
+            viewport: document.viewport.clone(),
+            elements: Vec::new(),
+        };
+    }
+    plan.moment(document, seconds, tip)
+}
+
 pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let expired = s.prune_paste_choice();
     if let Some((document, tip, plan)) = &s.replay {
         let seconds = s.headless.until.unwrap_or(clock as f32);
-        s.store.document = plan.moment(document, seconds, *tip);
+        s.store.document = replay_frame(plan, document, seconds, *tip, s.headless.replay_from);
         return true;
     }
     let now = Instant::now();
