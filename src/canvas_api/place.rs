@@ -25,6 +25,20 @@ const TEXT_FORMATS: &[&str] = &[
     "timeline",
 ];
 
+/// The key a chart argument comes under. It is not a text format: it takes source text or a JSON object.
+const CHART_KEY: &[&str] = &["chart"];
+
+/// The source a chart argument gives: text as it is, or a JSON object converted to source text.
+fn chart_argument(call: &Object) -> Result<String, Problems> {
+    let value = call.get("chart").cloned().unwrap_or(Value::Null);
+    let text = match &value {
+        Value::String(text) => Ok(text.clone()),
+        Value::Object(_) => crate::chart::from_json(&value),
+        _ => Err("give chart as source text, or as a JSON object with a type".to_owned()),
+    };
+    text.map_err(|e| Problems::one("chart", e))
+}
+
 /// The one place that calls crate::import: the format names models use, mapped to the importer's.
 fn import_text(
     format: &str,
@@ -67,6 +81,7 @@ const FIELDS: &[Field] = &[
     ("excalidraw", &[]),
     ("table", &["csv"]),
     ("timeline", &[]),
+    ("chart", &[]),
     ("at", &["position", "pos"]),
     ("box", &["size", "wh"]),
     ("lang", &["language"]),
@@ -84,6 +99,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     let given: Vec<&str> = ["image", "code", "markdown", "stamp"]
         .iter()
         .chain(TEXT_FORMATS)
+        .chain(CHART_KEY)
         .copied()
         .filter(|f| call.has(f))
         .collect();
@@ -120,9 +136,14 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     let source = (*what == "image")
         .then(|| look::source(draft, &call, "image", &mut problems))
         .flatten();
-    let text = (*what != "image")
+    let text = (*what != "image" && *what != "chart")
         .then(|| call.text(what, 800_000, &mut problems))
         .flatten();
+    let chart_text = if *what == "chart" {
+        Some(chart_argument(&call)?)
+    } else {
+        None
+    };
     let plain = call.flag("plain", &mut problems).unwrap_or(false);
     if *what == "markdown"
         && text
@@ -221,6 +242,17 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
             e.markdown = Some(MarkdownData { text, plain });
             vec![e]
         }
+        "chart" => {
+            let source = chart_text.unwrap_or_default();
+            crate::chart::parse(&source).map_err(|e| Problems::one("chart", e))?;
+            let mut e = Element::new("chart", 0.0, 0.0);
+            [e.w, e.h] = size.unwrap_or([640.0, 420.0]);
+            e.chart = Some(crate::scene::ChartData {
+                text: source,
+                reveal: None,
+            });
+            vec![e]
+        }
         "code" => {
             let text = text.unwrap_or_default();
             let columns = text
@@ -274,7 +306,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     if elements.is_empty() {
         return Err(Problems::one(*what, "contains nothing to place"));
     }
-    if matches!(*what, "image" | "code" | "markdown") {
+    if matches!(*what, "image" | "code" | "markdown" | "chart") {
         let e = &mut elements[0];
         [e.x, e.y] = at.unwrap_or([centre[0] - e.w / 2.0, centre[1] - e.h / 2.0]);
         e.id = match &id {
@@ -606,5 +638,41 @@ mod element_id_tests {
         for id in ids {
             assert!(d.element(id).is_some(), "{id}");
         }
+    }
+}
+
+#[cfg(test)]
+mod chart_place_tests {
+    use crate::canvas_api::testing::{fails, run};
+    use crate::canvas_api::{Draft, Mode, Profile};
+    use crate::scene::Document;
+    use serde_json::json;
+
+    #[test]
+    fn a_chart_places_from_source_text_or_json_and_a_bad_one_says_why() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "place",
+            json!({"chart": "chart bar\ndata\nQ,A\nq1,3\n", "at": [10, 10], "box": [500, 300], "id": "c1"}),
+        );
+        let c = d.element("c1").unwrap();
+        assert_eq!(c.kind, "chart");
+        assert_eq!([c.x, c.y, c.w, c.h], [10.0, 10.0, 500.0, 300.0]);
+        run(
+            &mut d,
+            "place",
+            json!({"chart": {"type":"line","title":"Latency","categories":["Mon","Tue"],"series":[{"name":"p50","values":[12,null]},{"name":"p99","values":[80,95],"colour":"#e03131","dash":"dashed"}]}, "at": [0, 0], "id": "c2"}),
+        );
+        let text = &d.element("c2").unwrap().chart.as_ref().unwrap().text;
+        assert!(
+            text.starts_with("chart line") && text.contains("series p99 #e03131 dashed"),
+            "{text}"
+        );
+        assert!(crate::chart::parse(text).is_ok());
+        let error = fails(&mut d, "place", json!({"chart": "chart bar\nseries\n"}));
+        assert!(error.contains("line 2"), "{error}");
+        let error = fails(&mut d, "place", json!({"chart": {"type": "ring"}}));
+        assert!(error.contains("ring"), "{error}");
     }
 }

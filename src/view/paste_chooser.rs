@@ -170,7 +170,7 @@ pub(super) fn paste_chooser(
         .collect()
     };
     let [x, y] = place_avoiding(content, size, [w, h], &obstacles);
-    let current = PasteChoice::row_of(choice.chosen);
+    let current = choice.current_row(choice.chosen);
     let mut body = col().key("paste-chooser-list").padding(6.0).gap(1.0);
     body = body.child(small(p, "Read the paste as"));
     for (label, format) in choice.alternatives() {
@@ -230,6 +230,7 @@ mod tests {
         s.store.document.elements.push(e);
         s.selected = vec!["paste".into()];
         s.paste_choice = Some(PasteChoice {
+            chart: false,
             revision: s.store.revision,
             text: "flowchart LR\n A --> B".into(),
             at: [0.0, 0.0],

@@ -3,6 +3,7 @@
 //! behind [Host], so the tools can be tested as plain functions.
 pub mod args;
 mod callouts;
+mod chart_edit;
 pub mod colour;
 mod content;
 pub mod control;
@@ -16,6 +17,7 @@ pub mod geometry;
 pub mod legacy;
 pub mod live;
 pub mod look;
+mod marks;
 mod objects;
 mod picture;
 mod pins;
@@ -422,6 +424,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "callouts" => callouts::callouts(draft, &arguments, host),
         "stamps" => stamp::list(draft, &arguments, host),
         "timeline_edit" => timeline_edit::timeline_edit(draft, &arguments, host),
+        "chart_edit" => chart_edit::chart_edit(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),
         "finish" => state::finish(draft, &arguments),
         "canvas_get_state" => state::legacy_get_state(draft, &arguments),
@@ -458,6 +461,42 @@ pub(crate) mod testing {
         pub images: Vec<Vec<u8>>,
         /// Where stamps are read from. None: no stamps.
         pub stamps: Option<std::path::PathBuf>,
+    }
+
+    /// A drawing with a table, t1, of Month, Sales and Returns, and a bar chart, c1, linked to it.
+    pub fn linked_chart() -> Draft {
+        let mut table = crate::scene::Element::new("table", 500.0, 0.0);
+        table.id = "t1".into();
+        (table.w, table.h) = (200.0, 80.0);
+        table.table = Some(crate::scene::TableData {
+            rows: vec![
+                vec!["Month".into(), "Sales".into(), "Returns".into()],
+                vec!["Jan".into(), "10".into(), "2".into()],
+            ],
+            header: true,
+            row_ids: Vec::new(),
+        });
+        let mut chart = crate::scene::Element::new("chart", 0.0, 0.0);
+        chart.id = "c1".into();
+        chart.chart = Some(crate::scene::ChartData {
+            text: "chart bar\ndata_from t1\n".into(),
+            reveal: None,
+        });
+        let document = crate::scene::Document {
+            elements: vec![chart, table],
+            ..Default::default()
+        };
+        Draft::new(document, 0, Profile::Headless, Mode::Draw)
+    }
+
+    /// Whether the chart `id` reads its data now.
+    pub fn reads(d: &Draft, id: &str) -> bool {
+        let find = |x: &str| d.document.elements.iter().find(|e| e.id == x);
+        d.document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .is_some_and(|e| crate::chart::linked(e, &find).is_ok())
     }
 
     pub fn png(w: u32, h: u32) -> Vec<u8> {

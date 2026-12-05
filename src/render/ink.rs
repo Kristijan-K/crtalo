@@ -183,6 +183,7 @@ pub(super) fn marker_overflows(e: &Element, mine: Option<&HandProfile>) -> bool 
         zoom: 1.0,
         size: [0.0, 0.0],
         scroll: None,
+        link_error: None,
     };
     let (region, passes) = marker_passes(&unit, e, &hand, &loops);
     passes.iter().any(|polygons| {

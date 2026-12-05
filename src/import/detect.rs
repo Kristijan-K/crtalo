@@ -485,6 +485,9 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
                 && table_evidence(&rows)
             {
                 add(Format::Table, name, 0.88);
+                if super::chart::has_numeric_column(&rows) {
+                    add(Format::Chart(None), "Chart", 0.86);
+                }
                 break;
             }
         }

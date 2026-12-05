@@ -212,7 +212,7 @@ Adds boxes, lanes, databases, ERD tables and UI pieces, and the arrows between t
 
 Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`), `at` (top-left), `box` (`[w, h]`), `label`, `parent` (a lane id; the shape moves with it), `orientation` (lanes: `horizontal` or `vertical`), `fields` (ERD: `{id, name, type, key}` items, with `key` `PK`, `FK`, `PK/FK` or blank), `color`, `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `hand`, `group`.
 
-Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "field"}` for an ERD field; or `{"id", "mark"}` for a timeline milestone, see `timeline.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `color`, `dash` (`solid`, `dashed` or `dotted`). Arrowheads: `arrow`, `none`, `triangle`, `dot`, `bar`, `diamond`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`.
+Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "field"}` for an ERD field; or `{"id", "mark"}` for a timeline milestone or a chart data point, see `timeline.md` and `charts.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `color`, `dash` (`solid`, `dashed` or `dotted`). Arrowheads: `arrow`, `none`, `triangle`, `dot`, `bar`, `diamond`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`.
 
 Answer: as for `draw`.
 
@@ -295,9 +295,10 @@ Drops numbered pins on anything: a picture, code card, table, shape, lane or the
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required. |
-| `pins` | One to 50 pins, each `{"at":[x,y], "on":"id", "note":"text", "color":"#rrggbb"}`. `at` is required. |
+| `pins` | One to 50 pins, each `{"at":[x,y], "on":"id", "note":"text", "color":"#rrggbb"}`, or `{"on":"chart", "mark":"id", ...}` in place of `at`. One of `at` and `mark` is required. |
 | `at` | The pin's centre. Without `on`, the pin belongs to the topmost element under `at` that can hold a pin, or to the canvas. |
 | `on` | An element id to pin to instead. Lines, arrows, strokes, text and other pins cannot hold a pin. |
+| `mark` | A milestone of the timeline `on`, or a data point of the chart `on`. The pin is placed where the mark is when the call runs, and does not follow later data changes. Needs `on`, and cannot be combined with `at`. An unknown or hidden mark is an error. See `charts.md`. |
 | `note` | Text beside the pin, up to 500 characters. It is a text element in the pin's colour, on the same host and in the same group. |
 | `color` | The pin's colour, `#rrggbb`. Default `#e03131`. |
 | `renumber` | Picture ids, or `"canvas"` for the drawing series, to renumber after placing. Another element id also means the drawing series. |
@@ -315,7 +316,7 @@ Callouts on anything: an arrow from a spot on a picture, code line, table row, s
 | `on` | The element the arrow starts on. Without `on`, `point` finds the element under it. |
 | `at` | `[fx,fy]`, a fraction of `on`'s box. On a picture the spot stays on its pixel through crops. |
 | `line` / `row` | A code line, counted from 1, or a table row, counted from 0. Only on a code card or table. |
-| `mark` | A milestone id of the timeline `on`, which must be a timeline. The arrow starts on the milestone and the note goes beside it. Not with `at`, `line`, `row` or `point`. An unknown id is an error listing the timeline's milestones. |
+| `mark` | A milestone id of the timeline `on`, or a data point id of the chart `on` (`get_state` lists them). The arrow starts on the milestone or point and the note goes beside it. Not with `at`, `line`, `row` or `point`. An unknown id is an error. See `charts.md`. |
 | `point` | A world point. With `on` it is the start; alone it starts on what is under it, or on the canvas. |
 | `note` | Text for a new note box, up to 300 characters. Exactly one of `note` and `to`. |
 | `to` | An element id the arrow ends on. No note is made. It cannot be the start's own element. |
@@ -359,6 +360,27 @@ Edits a timeline's lanes, tracks and events in place. Its id, box, style and the
 
 Answer: as for `draw`, plus `timeline` with the new `source`, its `lanes`, `tracks`, the number of `events` and `moves`, and the `milestones` still present.
 
+### `chart_edit`
+
+Edits a chart's type, categories, series, options and data in place. Its id, box, style and the arrows bound to its data points stay as they are. The steps are applied in order and checked as they go: a failing step refuses the whole call and names its number.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. `id` is the drawing; in-editor calls take the chart's id as `id`. |
+| `element_id` | Required for headless calls: the id of the chart to edit. |
+| `source` | A whole new source, instead of `ops`. |
+| `ops` | Up to 100 steps, each with an `op` and what it needs (below). |
+| `set_type` | `type`: bar, line, area, pie, donut, scatter or plot. |
+| `set_value` | `series`, `category` and `value` (a number, or `null` for an empty cell). |
+| `add_category` / `remove_category` | `category`; `values` lists one value per series for an add. |
+| `add_series` / `set_series` / `remove_series` | `name`; `values`, `colour` for an add; `colour`, `fill` (solid, hatch, marker), `trace`, `dash`, `axis` (right or left) and `hidden` for a set. |
+| `set_option` | `key` and `value`: title, subtitle, x_title, y_title, x_min, x_max, y_min, y_max, x_format, y_format, x_log, y_log, stack, horizontal, legend, labels, palette, grid, smooth, markers, donut, replay or look. |
+| `set_data` | `csv`: the whole data block. |
+
+A chart linked to a table (`data_from`) takes its data from that table, so data steps are refused there. A data point that an arrow is attached to cannot be removed. Example: `{"id":"drawing","revision":4,"element_id":"c1","ops":[{"op":"set_value","series":"2026","category":"Q2","value":150},{"op":"set_option","key":"legend","value":"bottom"}]}`
+
+Answer: as for `draw`, plus `chart` with the parsed type, categories, series, datum ids and the new `source`.
+
 ### `place`
 
 Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas. Each call takes one source.
@@ -379,6 +401,7 @@ Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas.
 | `sql` | CREATE TABLE statements: one ERD table per statement, with its keys, and a bound arrow for each reference. |
 | `table` | CSV or Markdown: an editable table. |
 | `timeline` | Timeline source: a first line `timeline`, then lane, track and event lines. A bad line is refused with its number. See `timeline.md`. |
+| `chart` | Chart source text, or a JSON object with `type`, `title`, `x`, `y`, `categories`, `series`, `functions` and `points` (plot). A bad source is refused with its line. Bar, line, area, pie, donut, scatter and plot; see the Charts section of the guide. |
 | `compose` | Docker Compose YAML (alias `docker_compose`): services and their dependencies, as editable shapes and arrows. |
 | `openapi` | OpenAPI or Swagger, JSON or YAML: the HTTP operations, grouped by their first tag. |
 | `excalidraw` | Excalidraw scene JSON: its shapes, text and arrows, translated into OpenDraw elements. External images are not loaded. |

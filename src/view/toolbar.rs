@@ -1017,6 +1017,10 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
             item("insert-timeline", "Timeline…")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Timeline)),
         )
+        .child(item("insert-chart", "Chart").on_press(|s: &mut AppState| {
+            s.popover = None;
+            s.insert_chart();
+        }))
         .child(
             item("insert-markdown", "Markdown note").on_press(|s: &mut AppState| {
                 s.popover = None;

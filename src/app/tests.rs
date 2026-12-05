@@ -19,6 +19,7 @@ pub(crate) fn state() -> AppState {
         edit: TextEdit::new(""),
         edit_id: None,
         timeline_edit: timeline::TimelineEditor::default(),
+        chart_edit: chart::ChartEditor::default(),
         draft_text: None,
         popover: None,
         context_menu: None,
@@ -2506,26 +2507,67 @@ fn the_chooser_expires_on_its_own_clock_without_input() {
 }
 
 #[test]
-fn unsupported_mermaid_becomes_a_mermaid_code_card_with_code_and_text_readings() {
+fn a_mermaid_pie_becomes_a_chart_and_its_code_reading_is_one_choice_away() {
     let mut rt = rt_for(state());
     rt.paste("pie title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85");
     rt.frame(0.02);
-    let e = &rt.state.store.document.elements[0];
     assert_eq!(rt.state.store.document.elements.len(), 1);
+    let e = &rt.state.store.document.elements[0];
+    assert_eq!(e.kind, "chart", "a Mermaid pie is a native chart");
+    let choice = rt.state.live_paste_choice().unwrap();
+    let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
+    assert_eq!(rows, ["Chart", "Code", "Text"]);
+    rt.state.choose_paste(crate::import::Format::Code);
+    rt.frame(0.04);
+    let e = &rt.state.store.document.elements[0];
     assert_eq!(e.kind, "code");
     let code = e.code.as_ref().unwrap();
     assert_eq!(code.lang.as_deref(), Some("mermaid"));
     assert_eq!(code.title.as_deref(), Some("Mermaid pie"));
+}
+
+#[test]
+fn a_mermaid_xychart_becomes_a_native_chart_and_its_code_reading_is_one_choice_away() {
+    let mut rt = rt_for(state());
+    rt.paste("xychart-beta\n    title \"Revenue\"\n    x-axis [jan, feb, mar]\n    y-axis \"Revenue (in $)\" 4000 --> 11000\n    bar [5000, 6000, 7500]\n    line [5200, 6100, 7000]");
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    assert_eq!(
+        rt.state.store.document.elements[0].kind, "chart",
+        "a Mermaid xychart is a native chart"
+    );
     let choice = rt.state.live_paste_choice().unwrap();
     let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
-    assert_eq!(rows, ["Picture", "Code", "Text"]);
+    assert_eq!(rows, ["Chart", "Code", "Text"]);
+}
+
+#[test]
+fn dropping_a_csv_makes_a_table_and_the_chooser_turns_it_into_a_chart_in_one_undo() {
+    let dir = test_directory("drop-csv");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("sales.csv");
+    std::fs::write(&file, "Month,Sales\nJan,10\nFeb,14\n").unwrap();
+    let mut rt = rt_for(state());
+    let revision = rt.state.store.revision;
+    rt.state.paste_files(&[file.clone()], [600.0, 400.0]);
+    rt.frame(0.02);
     assert_eq!(
-        crate::app::paste::PasteChoice::row_of(choice.chosen),
-        "Code"
+        rt.state.store.revision,
+        revision + 1,
+        "the drop is one step"
     );
-    rt.state.choose_paste(crate::import::Format::Text);
+    assert_eq!(rt.state.store.document.elements[0].kind, "table");
+    rt.state
+        .choose_paste(crate::import::Format::Chart(Some(crate::chart::Kind::Line)));
     rt.frame(0.04);
-    assert_eq!(rt.state.store.document.elements[0].kind, "text");
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    assert_eq!(rt.state.store.document.elements[0].kind, "chart");
+    assert!(rt.state.store.undo());
+    assert!(
+        rt.state.store.document.elements.is_empty(),
+        "one undo goes back before the drop, as it does for a pasted chart"
+    );
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -3178,7 +3220,7 @@ fn a_mermaid_diagram_that_cannot_be_shapes_offers_a_picture_row() {
     let mut rt = rt_for(state());
     rt.pointer_move(400.0, 400.0);
     rt.frame(0.0);
-    rt.paste("pie showData\n  title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85");
+    rt.paste("gantt\n  title Plan\n  section Build\n  Design :a1, 2026-01-01, 3d");
     rt.frame(0.02);
     let choice = rt.state.paste_choice.clone().expect("the chooser opens");
     assert_eq!(choice.chosen, crate::import::Format::Code);

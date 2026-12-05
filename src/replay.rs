@@ -18,7 +18,8 @@ struct Part {
     /// Set for one line of a clean text label, which is written a character at a time.
     writing: Option<Writing>,
     /// Set for a stretch of a timeline's clock: the times it covers, from and to. Its timing sweeps
-    /// the now line between them, and it is never drawn itself.
+    /// the now line between them, and it is never drawn itself. A chart's stretches cover its share of
+    /// the replay instead (0 to 1), which is the reveal the chart is drawn at.
     clock: Option<(f32, f32)>,
     /// Set for the quick pop of a linked element: the pen glides along its top edge while the
     /// element and its children appear whole. The element is never traced.
@@ -689,9 +690,180 @@ fn plan(
             parts.extend(timeline_parts(document, i, &groups, mine, theme));
             continue;
         }
+        if document.elements[i].kind == "chart" {
+            parts.extend(chart_parts(document, &index, i, mine, theme));
+            continue;
+        }
         parts.extend(element_parts(document, &index, i, mine, theme));
     }
     parts
+}
+
+/// A chart's parts, by its replay. `grow` draws its stretches, the pen following the edges that grow.
+/// `pen` draws the ordinary elements it expands to, one after another. `whole` pops it in. A chart that
+/// does not parse has no parts, so it is shown whole from the start, as is one whose link is broken.
+fn chart_parts(
+    document: &Document,
+    index: &Index,
+    i: usize,
+    mine: Option<&HandProfile>,
+    theme: &Theme,
+) -> Vec<Part> {
+    let e = &document.elements[i];
+    let find = |id: &str| index.get(id);
+    match crate::chart::replay_mode(e) {
+        None => Vec::new(),
+        Some(crate::chart::Replay::Whole) => vec![pop_part(document, index, i)],
+        Some(crate::chart::Replay::Pen) => {
+            let mut parts = Vec::new();
+            for child in crate::chart::expand_linked_pen_order(e, &find) {
+                let mut child_parts = element_parts_of(&child, index, i, mine, theme);
+                shorten_jumps(&mut child_parts);
+                parts.extend(chain_fill(child_parts));
+            }
+            hurry_chart(&mut parts);
+            parts
+        }
+        Some(crate::chart::Replay::Grow) => crate::chart::timing(e, &find)
+            .map_or_else(Vec::new, |timing| grown_parts(e, i, &timing)),
+    }
+}
+
+/// Reconnects one chart child's own strokes so the pen does not lift farther than it must between
+/// one and the next: a stroke whose far end is nearer the one before it is traced backwards instead.
+/// This is how a hand draws a rectangle's sides in one trip around it, or hatches it row by row,
+/// rather than returning across the whole shape before every pass. What each stroke draws, once it
+/// is finished, is exactly the same either way; only which end the pen starts from changes.
+fn shorten_jumps(parts: &mut [Part]) {
+    for i in 1..parts.len() {
+        let Some(from) = parts[i - 1].stroke.samples.last().map(|s| [s.x, s.y]) else {
+            continue;
+        };
+        let Some(first) = parts[i].stroke.samples.first().map(|s| [s.x, s.y]) else {
+            continue;
+        };
+        let Some(last) = parts[i].stroke.samples.last().map(|s| [s.x, s.y]) else {
+            continue;
+        };
+        let distance = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+        if distance(from, last) < distance(from, first) {
+            reverse_stroke(&mut parts[i].stroke);
+        }
+    }
+}
+
+/// Chains a run of a chart child's own parts into one continuous stroke, so the pen does not lift and
+/// think between one pass and the next the way it would between two unrelated strokes: once
+/// `shorten_jumps` has put them in the order that keeps each one closest to the last, a rectangle's
+/// four sides, traced one after another, or a hatch's many lines, become one gesture. Only a run of
+/// the same kind (outline or fill) in the same colour, width and brush is joined, so an outline never
+/// runs into its own fill, and the next child's own parts keep theirs.
+fn chain_fill(parts: Vec<Part>) -> Vec<Part> {
+    let mut out: Vec<Part> = Vec::with_capacity(parts.len());
+    for part in parts {
+        let joins = part.writing.is_none()
+            && out.last().is_some_and(|p: &Part| {
+                p.writing.is_none()
+                    && p.is_fill == part.is_fill
+                    && p.colour == part.colour
+                    && p.width == part.width
+                    && p.brush == part.brush
+            });
+        if joins {
+            let prev = out.last_mut().expect("just checked a last part");
+            let offset = prev.stroke.duration;
+            let base = prev.stroke.samples.len() as u32;
+            prev.stroke
+                .corners
+                .extend(part.stroke.corners.iter().map(|c| c + base));
+            prev.stroke
+                .samples
+                .extend(part.stroke.samples.into_iter().map(|mut s| {
+                    s.t += offset;
+                    s
+                }));
+            prev.stroke.duration += part.stroke.duration;
+        } else {
+            out.push(part);
+        }
+    }
+    out
+}
+
+/// A stroke drawn from its last sample back to its first, in the same time.
+fn reverse_stroke(stroke: &mut ink::InkStroke) {
+    let duration = stroke.duration;
+    let last = stroke.samples.len().saturating_sub(1) as u32;
+    stroke.samples.reverse();
+    for sample in &mut stroke.samples {
+        sample.t = duration - sample.t;
+    }
+    for corner in &mut stroke.corners {
+        *corner = last.saturating_sub(*corner);
+    }
+}
+
+/// Longest a chart's own pen replay may take, fast enough to watch, however many bars or hatch
+/// passes it draws. Its own strokes are sped up together, like a linked arrow's, so it still
+/// outlines then fills each bar in turn, only quicker.
+const CHART_PEN_BUDGET: f32 = 2.0;
+
+/// Speeds up a chart's own pen parts together so their natural pace fits `CHART_PEN_BUDGET`,
+/// leaving a chart that is already quick enough alone. Its parts also count as one gesture for the
+/// pen's timing, like a linked group's: the pen is already out and drawing the chart, so it does not
+/// pause to "reach for another pen" between one series' colour and the next the way it would between
+/// two unrelated elements.
+fn hurry_chart(parts: &mut [Part]) {
+    let natural: f32 = parts.iter().map(|p| p.stroke.duration.max(0.0)).sum();
+    if natural > CHART_PEN_BUDGET {
+        let speed = natural / CHART_PEN_BUDGET;
+        for part in parts.iter_mut() {
+            hurry(part, speed);
+        }
+    }
+    for part in parts.iter_mut() {
+        part.gesture = true;
+    }
+}
+
+/// The parts of a growing chart: one stretch of the pen for each stretch of its replay, moved to the
+/// chart's place in the drawing. Its clock runs in shares of the chart, so the chart is drawn at them.
+fn grown_parts(e: &Element, source: usize, timing: &crate::chart::Timing) -> Vec<Part> {
+    timing
+        .stretches
+        .iter()
+        .map(|stretch| {
+            let duration = stretch.to - stretch.from;
+            let samples = stretch
+                .path
+                .iter()
+                .zip(&stretch.shares)
+                .map(|(p, share)| ink::Sample {
+                    x: e.x + p[0],
+                    y: e.y + p[1],
+                    width: 2.0,
+                    t: duration * share,
+                })
+                .collect();
+            Part {
+                source,
+                stroke: ink::InkStroke {
+                    duration,
+                    samples,
+                    corners: Vec::new(),
+                },
+                brush: Brush::Ink,
+                colour: e.style.stroke.clone(),
+                width: 2.0,
+                opacity: e.style.opacity,
+                is_fill: false,
+                writing: None,
+                clock: Some((stretch.from / timing.seconds, stretch.to / timing.seconds)),
+                pop: false,
+                gesture: false,
+            }
+        })
+        .collect()
 }
 
 /// The parts of one element that is not a timeline, in the order a hand would draw them.
@@ -702,8 +874,19 @@ fn element_parts(
     mine: Option<&HandProfile>,
     theme: &Theme,
 ) -> Vec<Part> {
+    let resolved = geometry::resolved_pin(index, &document.elements[i]);
+    element_parts_of(&resolved, index, i, mine, theme)
+}
+
+/// The parts of one element, drawn as `source` in the plan. Expanded children use the chart's index.
+fn element_parts_of(
+    e: &Element,
+    index: &Index,
+    i: usize,
+    mine: Option<&HandProfile>,
+    theme: &Theme,
+) -> Vec<Part> {
     let mut parts = Vec::new();
-    let e = &document.elements[i];
     let width = e.style.stroke_width.max(0.05);
     let brush = e.brush.unwrap_or(Brush::Ink);
     let hand = match e.hand.unwrap_or(Hand::Clean) {
@@ -1325,7 +1508,7 @@ impl ReplayPlan {
                 continue;
             }
             if own.is_empty() {
-                if element.kind == "timeline" {
+                if element.kind == "timeline" || element.kind == "chart" {
                     out.elements.push(element.clone());
                 }
                 continue;
@@ -1357,7 +1540,14 @@ impl ReplayPlan {
                 }
             }
             if let Some(until) = self.clock_until(own, &pose) {
-                over.push(tag_source(with_until(element, until), element));
+                // A chart's clock runs in its shares of the replay (0 to 1). It is absent until it has begun.
+                if element.kind == "chart" {
+                    if until > 0.0 {
+                        over.push(tag_source(with_reveal(element, until), element));
+                    }
+                } else {
+                    over.push(tag_source(with_until(element, until), element));
+                }
             }
             for &i in own {
                 let part = &self.parts[i];
@@ -1459,6 +1649,15 @@ fn with_until(element: &Element, until: f32) -> Element {
     e
 }
 
+/// The chart as it stands at a share (0 to 1) of its replay.
+fn with_reveal(element: &Element, reveal: f32) -> Element {
+    let mut e = element.clone();
+    if let Some(chart) = e.chart.as_mut() {
+        chart.reveal = Some(reveal);
+    }
+    e
+}
+
 /// A synthetic replay stroke keeps its original ID for `--only` filtering.
 fn tag_source(mut part: Element, source: &Element) -> Element {
     part.source = Some(SourceData {
@@ -1525,6 +1724,11 @@ fn solid_reveals(
     let mut solid: Vec<Option<Solid>> = document.elements.iter().map(|_| None).collect();
     let mut covered = vec![Vec::new(); parts.len()];
     for (ei, e) in document.elements.iter().enumerate() {
+        // A chart's fills are its expanded children's (a bar's hatch, a slice's wash). The chart has no region of
+        // its own, so its children are drawn as the passes they are, and never as one solid fill of the chart.
+        if e.kind == "chart" {
+            continue;
+        }
         let fills: Vec<usize> = by_source[ei]
             .iter()
             .copied()
@@ -1626,7 +1830,7 @@ mod tests {
 
     /// Every frame of a replay with the pen down must put the nib on the head being drawn, and the
     /// pen must travel between strokes without drawing.
-    fn assert_nib_on_every_frame(doc: &Document) {
+    pub(super) fn assert_nib_on_every_frame(doc: &Document) {
         let prepared = ReplayPlan::new(doc, Some(10.0), None);
         let (mut drawing, mut lifted) = (0, 0);
         let mut t = 0.0_f32;
@@ -2591,6 +2795,79 @@ mod timeline_replay_tests {
     use super::*;
     use crate::scene::TimelineData;
 
+    #[test]
+    fn a_linked_chart_replays_its_table_not_an_error_card() {
+        let mut table = Element::new("table", 0.0, 0.0);
+        table.id = "t3".into();
+        table.table = Some(crate::scene::TableData {
+            rows: vec![
+                vec!["Q".into(), "A".into()],
+                vec!["q1".into(), "5".into()],
+                vec!["q2".into(), "7".into()],
+            ],
+            header: true,
+            row_ids: Vec::new(),
+        });
+        let mut chart = Element::new("chart", 0.0, 0.0);
+        (chart.w, chart.h) = (640.0, 420.0);
+        chart.chart = Some(crate::scene::ChartData {
+            text: "chart bar\ndata_from t3\n".into(),
+            reveal: None,
+        });
+        let theme = Theme::on_paper(None, false);
+        let linked_doc = Document {
+            elements: vec![table, chart.clone()],
+            ..Document::default()
+        };
+        let unlinked_doc = Document {
+            elements: vec![chart],
+            ..Document::default()
+        };
+        let chart_parts = |doc: &Document, source: usize| {
+            plan(doc, None, None, &theme)
+                .iter()
+                .filter(|p| p.source == source)
+                .count()
+        };
+        let linked = chart_parts(&linked_doc, 1);
+        let error_card = chart_parts(&unlinked_doc, 0);
+        assert!(
+            linked > error_card,
+            "the linked chart draws its bars and axes ({linked} parts), not an error card ({error_card} parts)"
+        );
+    }
+
+    #[test]
+    fn a_chart_replays_its_expanded_parts_not_just_its_box() {
+        // Pen replay draws each expanded element as its own part; grow draws the chart's stretches instead.
+        let mut chart = Element::new("chart", 0.0, 0.0);
+        (chart.w, chart.h) = (640.0, 420.0);
+        chart.chart = Some(crate::scene::ChartData {
+            text: crate::chart::EXAMPLE.replacen("chart bar\n", "chart bar\nreplay pen\n", 1),
+            reveal: None,
+        });
+        let mut boxed = Element::new("rect", 0.0, 0.0);
+        (boxed.w, boxed.h) = (640.0, 420.0);
+        let theme = Theme::on_paper(None, false);
+        let whole_doc = Document {
+            elements: vec![chart],
+            ..Document::default()
+        };
+        let outline_doc = Document {
+            elements: vec![boxed],
+            ..Document::default()
+        };
+        let whole = plan(&whole_doc, None, None, &theme);
+        let outline = plan(&outline_doc, None, None, &theme);
+        assert!(
+            whole.len() > outline.len(),
+            "{} vs {}",
+            whole.len(),
+            outline.len()
+        );
+        assert!(whole.iter().all(|p| p.source == 0));
+    }
+
     fn timeline_document(text: &str) -> Document {
         let mut e = Element::new("timeline", 380.0, 260.0);
         e.id = "life".into();
@@ -3190,5 +3467,529 @@ mod milestone_replay_tests {
         let bounds = painted_bounds(&doc, None, |_| true, false).expect("bounds");
         assert!(bounds[0] <= 100.0 && bounds[1] <= 100.0, "{bounds:?}");
         assert!(bounds[2] >= 300.0 && bounds[3] >= 220.0, "{bounds:?}");
+    }
+}
+
+#[cfg(test)]
+mod chart_replay_tests {
+    use super::*;
+    use crate::chart;
+    use crate::scene::{Bindings, ChartData, Document};
+
+    const BARS: &str = "chart bar\ntitle Sales\ndata\nQuarter,Sales,Target\nQ1,120,130\nQ2,135,150\nQ3,128,165\nQ4,150,180\n";
+    const LINE: &str = "chart line\nmarkers\ndata\nDay,p50,p99\nMon,12,80\nTue,14,95\nWed,11,70\n";
+    const PIE: &str = "chart pie\ndata\nSource,Visits\nSearch,4200\nDirect,2100\nSocial,900\n";
+    const SCATTER: &str = "chart scatter\ndata\nX,Y\n1,2\n2,3\n3,5\n";
+    const AREA: &str = "chart area\nsmooth\ndata\nDay,p50,p99\nMon,12,80\nTue,14,95\nWed,11,70\n";
+    const PLOT: &str = "chart plot\nx x from -3 to 3 step 1\ny y from -2 to 2\ngrid\nfn sin(x) #1971c2 sin\npoint 0 0 Origin\n";
+
+    fn chart_doc(text: &str) -> Document {
+        let mut e = Element::new("chart", 40.0, 40.0);
+        e.id = "sales".into();
+        (e.w, e.h) = (640.0, 420.0);
+        e.chart = Some(ChartData {
+            text: text.into(),
+            reveal: None,
+        });
+        Document {
+            elements: vec![e],
+            ..Document::default()
+        }
+    }
+
+    /// The reveal a frame shows its chart at: None while the chart is absent, 1 once it is whole.
+    fn reveal_of(frame: &Document) -> Option<f32> {
+        frame
+            .elements
+            .iter()
+            .find(|e| e.kind == "chart")
+            .map(|e| e.chart.as_ref().and_then(|c| c.reveal).unwrap_or(1.0))
+    }
+
+    fn frames(duration: f32) -> impl Iterator<Item = f32> {
+        (0..)
+            .map(|k| k as f32 / 30.0)
+            .take_while(move |t| *t < duration)
+    }
+
+    #[test]
+    fn a_chart_is_absent_before_its_clock_and_whole_at_the_end() {
+        let doc = chart_doc(BARS);
+        let plan = ReplayPlan::new(&doc, None, None);
+        let (duration, _) = plan.schedule().expect("a replay");
+        assert_eq!(reveal_of(&moment(&doc, 0.0, None, false)), None);
+        assert_eq!(reveal_of(&moment(&doc, duration, None, false)), Some(1.0));
+        let whole = moment(&doc, duration, None, false);
+        assert!(whole.elements[0].chart.as_ref().unwrap().reveal.is_none());
+    }
+
+    #[test]
+    fn the_reveal_only_grows_and_each_moment_is_the_same_every_time() {
+        for text in [BARS, LINE, AREA, PIE, SCATTER, PLOT] {
+            let doc = chart_doc(text);
+            let plan = ReplayPlan::new(&doc, None, None);
+            let (duration, _) = plan.schedule().expect("a replay");
+            let mut last = 0.0_f32;
+            for t in frames(duration) {
+                let frame = plan.moment(&doc, t, true);
+                let reveal = reveal_of(&frame).unwrap_or(0.0);
+                assert!(
+                    reveal + 1e-6 >= last,
+                    "reveal fell at {t}s: {last} -> {reveal}"
+                );
+                last = reveal;
+                let again = ReplayPlan::new(&doc, None, None).moment(&doc, t, true);
+                assert_eq!(
+                    serde_json::to_value(&frame).unwrap(),
+                    serde_json::to_value(&again).unwrap(),
+                    "a moment is deterministic at {t}s"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_axes_data_and_labels_take_their_times() {
+        let none = |_: &str| None::<&Element>;
+        let bars = chart::timing(&chart_doc(BARS).elements[0], &none).expect("bars");
+        assert_eq!(bars.seconds, 0.6 + 4.0 * 0.25 + 0.4);
+        let pie = chart::timing(&chart_doc(PIE).elements[0], &none).expect("a pie");
+        assert_eq!(pie.seconds, 3.0 * 0.25 + 0.4, "a pie has no axes");
+        let scatter = chart::timing(&chart_doc(SCATTER).elements[0], &none).expect("a scatter");
+        assert_eq!(scatter.seconds, 0.6 + 1.5 + 0.4);
+    }
+
+    #[test]
+    fn the_pen_is_on_the_growing_edge_in_every_frame() {
+        for text in [BARS, LINE, AREA, PIE, SCATTER, PLOT] {
+            let doc = chart_doc(text);
+            super::tests::assert_nib_on_every_frame(&doc);
+        }
+    }
+
+    /// A bar's stretch: the pen goes straight up from its baseline to its top.
+    fn rising(part: &Part) -> bool {
+        match (part.stroke.samples.first(), part.stroke.samples.last()) {
+            (Some(a), Some(b)) => (a.x - b.x).abs() < 1e-3 && a.y > b.y + 1.0,
+            _ => false,
+        }
+    }
+
+    #[test]
+    fn the_pen_tip_is_on_the_top_of_the_bar_that_is_rising() {
+        let doc = chart_doc("chart bar\ndata\nQ,A\nq1,50\n");
+        let plan = ReplayPlan::new(&doc, None, None);
+        let (duration, _) = plan.schedule().expect("a replay");
+        let mut checked = 0;
+        for t in frames(duration) {
+            let Some(current) = plan.line.at(t).current else {
+                continue;
+            };
+            if !rising(&plan.parts[current.stroke]) {
+                continue;
+            }
+            let frame = plan.moment(&doc, t, true);
+            let Some(cursor) = frame
+                .elements
+                .iter()
+                .find(|e| e.id == "opendraw-replay-tool-0")
+            else {
+                continue;
+            };
+            let nib = [
+                cursor.x + cursor.points[0][0],
+                cursor.y + cursor.points[0][1],
+            ];
+            // The frame holds the chart as it stands; its bars are what it expands to at that reveal.
+            let drawn = frame
+                .elements
+                .iter()
+                .find(|e| e.kind == "chart")
+                .map(|chart| chart::expand(chart, chart.chart.as_ref().and_then(|c| c.reveal)))
+                .unwrap_or_default();
+            let on_top = drawn.iter().any(|e| {
+                e.kind == "rect"
+                    && (e.x + e.w / 2.0 - nib[0]).abs() < 0.5
+                    && (e.y - nib[1]).abs() < 0.5
+            });
+            assert!(on_top, "t={t}s: no bar top under the pen at {nib:?}");
+            checked += 1;
+        }
+        assert!(
+            checked > 5,
+            "{checked} frames with a bar rising under the pen"
+        );
+    }
+
+    #[test]
+    fn pen_mode_replays_the_expanded_children_as_ordinary_parts_tagged_with_the_chart() {
+        let text = BARS.replacen("chart bar\n", "chart bar\nreplay pen\n", 1);
+        let doc = chart_doc(&text);
+        let plan = ReplayPlan::new(&doc, None, None);
+        assert!(!plan.parts.is_empty());
+        assert!(
+            plan.parts
+                .iter()
+                .all(|p| p.source == 0 && p.clock.is_none())
+        );
+        // Pen mode is the ordinary element replay of each expanded child, category by category, with
+        // each child's own runs of the same outline or fill joined into one gesture.
+        let index = Index::new(&doc);
+        let theme = Theme::on_paper(None, false);
+        let find = |id: &str| index.get(id);
+        let mut expected: Vec<Part> = Vec::new();
+        for child in chart::expand_linked_pen_order(&doc.elements[0], &find) {
+            let mut child_parts = element_parts_of(&child, &index, 0, None, &theme);
+            shorten_jumps(&mut child_parts);
+            expected.extend(chain_fill(child_parts));
+        }
+        assert_eq!(plan.by_source[0].len(), plan.parts.len());
+        assert_eq!(plan.parts.len(), expected.len());
+        let actual = chart_parts(&doc, &index, 0, None, &theme);
+        assert_eq!(actual.len(), expected.len());
+        for (got, want) in actual.iter().zip(&expected) {
+            assert_eq!(
+                (
+                    got.colour.as_str(),
+                    got.width,
+                    got.opacity,
+                    got.is_fill,
+                    got.brush
+                ),
+                (
+                    want.colour.as_str(),
+                    want.width,
+                    want.opacity,
+                    want.is_fill,
+                    want.brush
+                ),
+            );
+        }
+        let (duration, _) = plan.schedule().expect("a replay");
+        let mid = moment(&doc, duration / 2.0, None, false);
+        assert!(
+            mid.elements.iter().any(|e| {
+                e.source
+                    .as_ref()
+                    .is_some_and(|s| s.format == "opendraw-replay" && s.text == "sales")
+            }),
+            "the pen draws parts tagged with the chart"
+        );
+        assert_eq!(reveal_of(&moment(&doc, duration, None, false)), Some(1.0));
+    }
+
+    #[test]
+    fn none_mode_pops_the_chart_in_whole() {
+        let text = BARS.replacen("chart bar\n", "chart bar\nreplay none\n", 1);
+        let doc = chart_doc(&text);
+        let plan = ReplayPlan::new(&doc, None, None);
+        let (duration, _) = plan.schedule().expect("a replay");
+        for t in frames(duration) {
+            if let Some(reveal) = reveal_of(&plan.moment(&doc, t, false)) {
+                assert_eq!(reveal, 1.0, "a pop-in chart is never partly drawn ({t}s)");
+            }
+        }
+        assert!(reveal_of(&plan.moment(&doc, duration / 2.0, false)).is_some());
+        assert!(
+            moment(&doc, duration, None, false).elements[0]
+                .chart
+                .as_ref()
+                .unwrap()
+                .reveal
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_chart_that_does_not_parse_is_shown_whole_at_once() {
+        let doc = chart_doc("chart bar\nfn x");
+        let frame = moment(&doc, 0.0, None, false);
+        assert_eq!(frame.elements.len(), 1);
+        assert_eq!(reveal_of(&frame), Some(1.0));
+        assert!(ReplayPlan::new(&doc, None, None).schedule().is_none());
+    }
+
+    #[test]
+    fn a_data_point_is_a_mark_where_its_bar_top_is_and_it_moves_with_the_data() {
+        let mut doc = chart_doc("chart bar\ndata\nQ,A\nq1,50\nq2,80\n");
+        let top = |doc: &Document| {
+            let chart = &doc.elements[0];
+            let point = crate::geometry::anchor_point(chart, Some(Anchor::Mark("q2".into())), None)
+                .expect("q2 is a mark");
+            // Some bar has its top centre exactly on the mark.
+            let on_a_bar = chart::expand(chart, None).iter().any(|bar| {
+                bar.kind == "rect"
+                    && (bar.x + bar.w / 2.0 - point[0]).abs() < 0.01
+                    && (bar.y - point[1]).abs() < 0.01
+            });
+            assert!(on_a_bar, "{point:?} is on a bar's top");
+            point
+        };
+        let before = top(&doc);
+        // A taller neighbour rescales the axis, so the second bar's top, and its mark, move down the box.
+        doc.elements[0].chart.as_mut().unwrap().text =
+            "chart bar\ndata\nQ,A\nq1,100\nq2,80\n".into();
+        let after = top(&doc);
+        assert!(after[1] > before[1], "the mark moves with the data");
+    }
+
+    #[test]
+    fn a_pin_bound_to_a_data_point_replays_resolved_not_stale() {
+        let mut doc = chart_doc("chart bar\ndata\nQ,A\nq1,50\nq2,80\n");
+        let spot =
+            crate::geometry::anchor_point(&doc.elements[0], Some(Anchor::Mark("q2".into())), None)
+                .expect("q2 is a mark");
+        let mut pin = crate::app::annotate::make_pin(spot, 1, "#e03131");
+        pin.id = "pin".into();
+        pin.parent = Some("sales".into());
+        pin.bindings = Some(Bindings {
+            start_id: Some("sales".into()),
+            start_anchor: Some(Anchor::Mark("q2".into())),
+            end_id: None,
+            end_anchor: None,
+        });
+        // A stale stored place, far from the data point it is bound to.
+        (pin.x, pin.y) = (0.0, 0.0);
+        doc.elements.push(pin);
+        let bounds = painted_bounds(&doc, None, |e| e.id == "pin", false).expect("the pin draws");
+        let centre = [(bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0];
+        assert!(
+            (centre[0] - spot[0]).hypot(centre[1] - spot[1]) < 1.0,
+            "{centre:?} is not on the data point {spot:?}"
+        );
+    }
+
+    #[test]
+    fn a_linked_chart_grows_from_its_table_rows() {
+        let mut table = Element::new("table", 0.0, 0.0);
+        table.id = "t3".into();
+        table.table = Some(crate::scene::TableData {
+            rows: vec![
+                vec!["Q".into(), "A".into()],
+                vec!["q1".into(), "5".into()],
+                vec!["q2".into(), "7".into()],
+            ],
+            header: true,
+            row_ids: Vec::new(),
+        });
+        let mut chart_e = Element::new("chart", 0.0, 0.0);
+        (chart_e.w, chart_e.h) = (640.0, 420.0);
+        chart_e.chart = Some(ChartData {
+            text: "chart bar\ndata_from t3\n".into(),
+            reveal: None,
+        });
+        let doc = Document {
+            elements: vec![table, chart_e],
+            ..Document::default()
+        };
+        let plan = ReplayPlan::new(&doc, None, None);
+        let (duration, _) = plan.schedule().expect("a replay");
+        assert!(plan.parts.iter().any(|p| p.source == 1));
+        assert_eq!(reveal_of(&moment(&doc, duration, None, false)), Some(1.0));
+    }
+
+    #[test]
+    fn a_hand_drawn_bar_is_outlined_and_filled_before_the_pen_moves_on_to_the_next() {
+        // Pen mode draws each bar as its own parts: the outline in the series colour, then the hatch. A bar
+        // that has finished is in the frame, and the bar after it is not started.
+        let mut e = Element::new("chart", 40.0, 40.0);
+        e.id = "sales".into();
+        (e.w, e.h) = (640.0, 420.0);
+        e.hand = Some(Hand::Sketch);
+        e.chart = Some(ChartData {
+            text: "chart bar\nseries A #1971c2 hatch\ndata\nTeam,A\nRed,3\nBlue,6\nGreen,4\n"
+                .into(),
+            reveal: None,
+        });
+        let doc = Document {
+            elements: vec![e],
+            ..Document::default()
+        };
+        let plan = ReplayPlan::new(&doc, None, None);
+        let index = Index::new(&doc);
+        let theme = Theme::on_paper(None, false);
+        let find = |id: &str| index.get(id);
+        // The parts of each child, in order: the bars are the rectangles. A single series has only
+        // one segment per category, so the pen order is the same as the series order here.
+        let mut bars = Vec::new();
+        let mut at = 0;
+        for child in chart::expand_linked_pen_order(&doc.elements[0], &find) {
+            let mut child_parts = element_parts_of(&child, &index, 0, None, &theme);
+            shorten_jumps(&mut child_parts);
+            let n = chain_fill(child_parts).len();
+            if child.kind == "rect" {
+                bars.push(at..at + n);
+            }
+            at += n;
+        }
+        assert_eq!(at, plan.parts.len());
+        assert_eq!(bars.len(), 3);
+        let (first, last) = (bars[0].clone(), bars[2].clone());
+        assert!(!plan.parts[first.start].is_fill, "the outline comes first");
+        assert_eq!(plan.parts[first.start].colour, "#1971c2");
+        assert!(
+            first.clone().any(|i| plan.parts[i].is_fill),
+            "the bar has hatch"
+        );
+        // The moment the first bar's last part is done.
+        let (duration, _) = plan.schedule().expect("a replay");
+        let when = (0..=4000)
+            .map(|k| duration * k as f32 / 4000.0)
+            .find(|&t| plan.line.at(t).finished >= first.end)
+            .expect("the first bar finishes");
+        let frame = plan.moment(&doc, when, false);
+        let drawn = |i: usize| {
+            let id = format!("opendraw-replay-0-{i}");
+            frame.elements.iter().find(|e| e.id == id)
+        };
+        // A variable-width outline is replayed as an ink shape in the series colour, otherwise as a stroke.
+        let outline = drawn(first.start).expect("the first bar's outline is drawn");
+        assert!(
+            outline.style.fill == "#1971c2" || outline.style.stroke == "#1971c2",
+            "the outline is in its series colour: {:?}",
+            outline.style
+        );
+        assert!(
+            first
+                .clone()
+                .filter(|&i| plan.parts[i].is_fill)
+                .any(|i| drawn(i).is_some()),
+            "the first bar's fill is in the frame"
+        );
+        assert!(
+            last.clone().all(|i| drawn(i).is_none()),
+            "the last bar's fill is not started"
+        );
+    }
+
+    #[test]
+    fn a_hatched_hand_drawn_bar_chart_replays_well_under_fifteen_seconds() {
+        // The chart from the sample drawing: two hatched, stacked series over three categories. Its
+        // hatch alone used to take the hand's own pace for every line, well past a minute to replay.
+        let text = "chart bar\ntitle Hand-drawn, hatched\nstack\nseries A #1971c2 hatch\nseries B #2f9e44 hatch\ndata\nTeam,A,B\nRed,3,5\nBlue,6,2\nGreen,4,4\n";
+        let mut e = Element::new("chart", 0.0, 0.0);
+        e.id = "sketch".into();
+        (e.w, e.h) = (640.0, 400.0);
+        e.hand = Some(Hand::Sketch);
+        e.chart = Some(ChartData {
+            text: text.into(),
+            reveal: None,
+        });
+        let doc = Document {
+            elements: vec![e],
+            ..Document::default()
+        };
+        let plan = ReplayPlan::new(&doc, None, None);
+        let (duration, _) = plan.schedule().expect("a replay");
+        assert!(
+            duration < 15.0,
+            "a hatched bar chart should replay well under 15s, took {duration}s"
+        );
+    }
+
+    #[test]
+    fn pen_order_is_category_major_bottom_to_top_axes_first_labels_last() {
+        // Two stacked series over three categories: the pen should finish Red's bottom-to-top
+        // segments before it starts Blue's, not draw every bar of series A before any of series B.
+        let text = "chart bar\nstack\nseries A #1971c2\nseries B #2f9e44\ndata\nTeam,A,B\nRed,3,5\nBlue,6,2\nGreen,4,4\n";
+        let doc = chart_doc(text);
+        let ordered = chart::expand_pen_order(&doc.elements[0]);
+        // A bar is tall; a legend swatch is a small fixed-size square, so size tells them apart.
+        let is_bar = |c: &Element| c.kind == "rect" && c.h > 20.0;
+        let rects: Vec<&Element> = ordered.iter().filter(|c| is_bar(c)).collect();
+        assert_eq!(rects.len(), 6, "two segments for each of three categories");
+        for pair in rects.chunks(2) {
+            assert_eq!(
+                pair[0].style.fill, "#1971c2",
+                "series A sits at the bottom of its category and is traced first"
+            );
+            assert_eq!(
+                pair[1].style.fill, "#2f9e44",
+                "series B stacks on top and is traced right after it"
+            );
+        }
+        let centres: Vec<f32> = rects
+            .chunks(2)
+            .map(|pair| pair[0].x + pair[0].w / 2.0)
+            .collect();
+        assert!(
+            centres[0] < centres[1] && centres[1] < centres[2],
+            "categories run left to right, Red then Blue then Green: {centres:?}"
+        );
+        // Axes first: something is drawn before the first bar.
+        let first_bar = ordered.iter().position(is_bar).expect("a bar");
+        assert!(first_bar > 0, "the axes are traced before any bar");
+        assert_ne!(
+            ordered[0].kind, "rect",
+            "the very first part is an axis, not a bar"
+        );
+        // Labels and legend last: only text and legend swatches follow the last bar.
+        let last_bar = ordered.iter().rposition(is_bar).expect("a bar");
+        assert!(
+            ordered[last_bar + 1..]
+                .iter()
+                .all(|c| c.kind == "text" || (c.kind == "rect" && c.h <= 20.0)),
+            "only labels and the legend are traced after the last bar"
+        );
+    }
+
+    #[test]
+    fn hand_drawn_pie_slices_are_outlined_in_their_own_colour_before_the_wash() {
+        let mut hand = Element::new("chart", 0.0, 0.0);
+        hand.id = "sales".into();
+        (hand.w, hand.h) = (400.0, 400.0);
+        hand.hand = Some(Hand::Sketch);
+        hand.chart = Some(ChartData {
+            text: PIE.into(),
+            reveal: None,
+        });
+        let slices: Vec<Element> = chart::expand(&hand, None)
+            .into_iter()
+            .filter(|c| c.kind == "freehand" && c.closed)
+            .collect();
+        assert!(!slices.is_empty(), "a pie has slices");
+        for slice in &slices {
+            assert_eq!(
+                slice.style.stroke, slice.style.fill,
+                "a hand-drawn slice is outlined in its own colour, not the white separator"
+            );
+        }
+        // Clean look keeps the white separator between slices.
+        let mut clean = hand.clone();
+        clean.hand = None;
+        let clean_slices: Vec<Element> = chart::expand(&clean, None)
+            .into_iter()
+            .filter(|c| c.kind == "freehand" && c.closed)
+            .collect();
+        assert!(!clean_slices.is_empty());
+        for slice in &clean_slices {
+            assert_eq!(
+                slice.style.stroke, "#ffffff",
+                "the clean look is unchanged: a white separator"
+            );
+        }
+        // Pen replay traces each slice's outline before its wash.
+        let doc = Document {
+            elements: vec![hand],
+            ..Document::default()
+        };
+        let index = Index::new(&doc);
+        let theme = Theme::on_paper(None, false);
+        let find = |id: &str| index.get(id);
+        let mut checked = 0;
+        for child in chart::expand_linked_pen_order(&doc.elements[0], &find)
+            .into_iter()
+            .filter(|c| c.kind == "freehand" && c.closed)
+        {
+            let parts = element_parts_of(&child, &index, 0, None, &theme);
+            assert!(!parts.is_empty());
+            assert!(!parts[0].is_fill, "the slice's outline is traced first");
+            assert!(
+                parts.iter().skip(1).any(|p| p.is_fill),
+                "then its wash follows"
+            );
+            checked += 1;
+        }
+        assert!(checked > 0, "at least one slice was checked");
     }
 }

@@ -4,6 +4,8 @@ mod architecture;
 mod assets;
 mod camera;
 mod canvas_api;
+mod chart;
+mod chart_source;
 mod content;
 mod export;
 mod geometry;
