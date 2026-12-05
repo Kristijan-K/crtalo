@@ -242,7 +242,31 @@ impl AppState {
             .iter_mut()
             .find(|e| e.id == table)
             .ok_or_else(|| format!("The linked table {table} is not in this drawing."))?;
+        if element.locked {
+            return Err(format!(
+                "The linked table {table} is locked; unlock it to edit the chart's data."
+            ));
+        }
+        let header = |e: &Element| {
+            e.table
+                .as_ref()
+                .and_then(|t| t.rows.first().cloned())
+                .unwrap_or_default()
+        };
+        let before = header(element);
         content::edit_table(element, steps)?;
+        let after = header(element);
+        // The charts' series lines follow a renamed or removed column, in the same step.
+        if before != after {
+            for e in &mut next.elements {
+                if chart_source::linked_table(e).as_deref() != Some(table) {
+                    continue;
+                }
+                if let Some(data) = e.chart.as_mut() {
+                    data.text = chart_source::follow_header(&data.text, &before, &after);
+                }
+            }
+        }
         chart_source::check_links(&next, table, &reading)?;
         self.commit_chart(next)
     }
@@ -1172,6 +1196,82 @@ mod tests {
         assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
         assert_eq!(table_rows(&s, "t1")[0][2], "Returns");
         assert!(reads(&s, "c1"));
+    }
+
+    #[test]
+    fn a_styled_series_on_a_linked_chart_reads_and_can_be_renamed_and_removed() {
+        let mut s = with_chart("chart bar\nseries Sales #e03131 hatch\ndata_from t1\n");
+        add_table(&mut s);
+        assert!(crate::chart::parse(&chart_text(&s, "c1")).is_ok());
+        assert!(
+            reads(&s, "c1"),
+            "a series line names a column of the linked table"
+        );
+
+        s.chart_select_series("Sales");
+        s.chart_edit.series_name = rune::TextEdit::new("Revenue");
+        s.chart_rename_series();
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert_eq!(table_rows(&s, "t1")[0], ["Month", "Revenue"]);
+        assert!(reads(&s, "c1"));
+
+        s.chart_grid_edit(GridEdit::AddColumn);
+        s.chart_grid_edit(GridEdit::RemoveColumn(1));
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert!(reads(&s, "c1"));
+    }
+
+    #[test]
+    fn a_grid_edit_refuses_a_locked_linked_table() {
+        let mut s = with_chart(LINKED);
+        add_table(&mut s);
+        s.store.document.elements[1].locked = true;
+        let revision = s.store.revision;
+        s.chart_edit_cell(1, 1);
+        s.chart_edit.cell_text = rune::TextEdit::new("99");
+        s.chart_cell_save();
+        let error = s.chart_edit.error.clone().unwrap_or_default();
+        assert!(error.contains("locked"), "{error}");
+        assert_eq!(s.store.revision, revision);
+        assert_eq!(table_rows(&s, "t1")[1][1], "10");
+    }
+
+    #[test]
+    fn an_alt_drag_duplicate_of_a_linked_chart_keeps_the_rows_and_drops_the_link() {
+        let mut s = with_chart(LINKED);
+        add_table(&mut s);
+        // Clear of the chrome, so the press lands inside the chart and not on a handle.
+        (
+            s.store.document.elements[0].x,
+            s.store.document.elements[0].y,
+        ) = (200.0, 200.0);
+        let revision = s.store.revision;
+        let mut rt = rt_for(s);
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
+            alt: true,
+            ..rune::Mods::default()
+        }));
+        rt.pointer_down(520.0, 410.0);
+        rt.pointer_move(600.0, 460.0);
+        rt.pointer_up(600.0, 460.0);
+        rt.frame(0.02);
+        rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::default()));
+        let s = &rt.state;
+        assert_eq!(s.store.revision, revision + 1, "one undo step");
+        assert_eq!(chart_text(s, "c1"), LINKED, "the original stays linked");
+        let copy = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "chart" && e.id != "c1")
+            .expect("a copy");
+        let text = &copy.chart.as_ref().unwrap().text;
+        assert!(!text.contains("data_from"), "{text}");
+        assert!(
+            text.contains("Feb,14"),
+            "the copy keeps the table's rows: {text}"
+        );
     }
 
     #[test]

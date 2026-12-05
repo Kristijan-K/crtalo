@@ -279,6 +279,28 @@ pub fn linked_table(e: &Element) -> Option<String> {
     chart::parse(text).ok()?.data_from
 }
 
+/// A linked chart's source after its table's header changed from `before` to `after`. Its series
+/// lines follow the columns they name: a renamed column renames its line, and a line whose column is
+/// gone is dropped. A source without series lines, or one that does not parse, is returned unchanged.
+pub fn follow_header(text: &str, before: &[String], after: &[String]) -> String {
+    let Ok(mut chart) = chart::parse(text) else {
+        return text.to_owned();
+    };
+    if chart.styles.is_empty() || before == after {
+        return text.to_owned();
+    }
+    if before.len() == after.len() {
+        for style in &mut chart.styles {
+            if let Some(i) = before.iter().position(|name| *name == style.name) {
+                style.name = after[i].clone();
+            }
+        }
+    } else {
+        chart.styles.retain(|s| after.contains(&s.name));
+    }
+    chart.to_source()
+}
+
 /// The source with its link pointed at another table, which a copy of the table has under a new id.
 pub fn relink(text: &str, table: &str) -> String {
     let mut out = String::new();

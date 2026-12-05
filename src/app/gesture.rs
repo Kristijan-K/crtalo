@@ -586,12 +586,20 @@ impl AppState {
             let ids = selection::with_descendants(&self.store.document, &self.selected);
             if mods.alt {
                 let before = self.store.document.clone();
-                let originals: Vec<Element> = before
+                let selected: Vec<Element> = before
                     .elements
                     .iter()
                     .filter(|e| ids.contains(&e.id))
                     .cloned()
                     .collect();
+                // A chart copied without its table keeps the table's rows, as copy and duplicate do.
+                let originals = match self.detach_copies(selected) {
+                    Ok(elements) => elements,
+                    Err(error) => {
+                        self.error = Some(error);
+                        return;
+                    }
+                };
                 // Inserted live, uncommitted: the Move gesture below commits once at release,
                 // so an Alt-drag duplicate is one undo step, not an insert plus a move.
                 let duplicates = Self::remap_elements(&originals, [0.0, 0.0]);

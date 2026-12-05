@@ -715,7 +715,9 @@ pub fn parse(text: &str) -> Result<Chart, String> {
         chart
             .read_rows(&rows, true)
             .map_err(|e| with_line(e, i + 1))?;
-    } else {
+    } else if chart.data_from.is_none() {
+        // A linked chart's columns come from its table, so its series lines are checked when the
+        // link is resolved (`linked` parses the source with the table's rows), not here.
         chart.check_styles().map_err(|e| e.to_string())?;
     }
     if chart.kind == Kind::Plot && chart.data_from.is_some() {
