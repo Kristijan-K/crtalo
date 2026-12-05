@@ -2,13 +2,13 @@
 
 These are the tools of the `opendraw-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `look`, `revise`, `place`, `stamps`, `layout_align`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `place`, `stamps`, `layout_align`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`.
 
 
 ## Rules for every call
 
 - `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list`, `stamps` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
-- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `revise`, `place`, `layout_align`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
+- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `place`, `layout_align`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A problem in a call is reported all at once, each with a `path` (for example `strokes[0].hand`) and a `problem`. Nothing changes. Send one corrected call.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
@@ -26,6 +26,8 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `canvas_open` `size` | 50 to 20,000 on each side (default `[1200, 800]`) |
 | `layout_align` `gap` | 0 to 1,000 (default 24) |
 | `place` `box` | 4 to 20,000 |
+| `edit_content` edits | 1 to 200 per call |
+| Ordinary table | 2,000 rows and 200 columns |
 | `create_drawing` plan | 1 to 500 elements |
 | `create_drawing` `video` `duration_seconds` | 2 to 60 |
 | Jobs running at once | 4; a fifth export is refused until one finishes |
@@ -41,6 +43,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `must be at most 20000 bytes`, `has 4500 points` | A stroke is too large | Split it into several strokes |
 | `no element or group named "x"` | An id, group or `region` does not exist | Read the names with `get_state` |
 | `Field x is used by relationship y` | A field is in use by an arrow | Delete the arrow first, then edit the field |
+| `This is an ERD table; edit its rows in its own editor` | `edit_content` was sent a table with stable field ids | Use `diagram`, which keeps the field ids and relationships |
 | `The drawing is busy`, `The drawing is still being prepared` | A `create_drawing` job or an export is running | Call `wait` with the job id, then retry |
 | `Unknown drawing` | The `id` is wrong or the drawing was removed | Call `list` to find it |
 | `That image path is not allowed` | A hidden folder, or a folder of OpenDraw itself | Send the picture as base64 with `{"data": …}` |
@@ -199,6 +202,23 @@ Edits ERD fields and lane membership together, so relationships stay attached.
 | `parents` | Each `{id, lane}`: moves a shape into a lane. `lane` `null` detaches it. |
 
 Answer: as for `draw`. Refused with a path when a removed field is in a relationship, or when an id does not exist.
+
+### `edit_content`
+
+Changes the text of existing Markdown cards, code cards and ordinary tables in place. Ids, positions, styles, parents and bindings stay as they are. An ERD table is refused: its rows have stable field ids, so edit it with `diagram`.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `summary` | What the edit does, for the undo history. |
+| `edits` | One to 200 edits, each changing exactly one element. |
+| `markdown` | The element's new Markdown source. |
+| `code` | Any of `text`, `lang`, `title`, `highlight` (line numbers) and `start_line`; fields left out keep their value, and an empty `lang` or `title` clears it. |
+| `table` | `ops`: one or more cell, insert-row, delete-row or whole-source steps, applied in order. A new row needs the table's current number of cells; columns cannot be added or removed here. |
+
+For `table`, `{"cell":{"row":1,"column":0,"text":"5"}}` changes a cell, `{"insert_row":{"at":2,"cells":["a","b"]}}` inserts a row, `{"delete_row":{"at":0}}` removes one, and `{"source":"| H |\n| --- |\n| x |"}` replaces the whole ordinary table while keeping its column count. A table keeps at least one row. The first row is the header, and the `---` line goes below it.
+
+Answer: `edited` (the ids changed) and `operation_id`. Nothing changes when any edit is refused.
 
 ### `look`
 

@@ -198,9 +198,29 @@ impl AppState {
                     }
                     self.error = None;
                 } else if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
-                    match e.markdown.as_mut() {
-                        Some(markdown) => markdown.text = source,
-                        None => e.label = (!value.is_empty()).then_some(value),
+                    // Code and ordinary tables reparse their source; a refused edit keeps the
+                    // editor open with the reason, and nothing is committed.
+                    if e.code.is_some() {
+                        let edit = crate::content::CodeEdit {
+                            text: Some(source.clone()),
+                            ..Default::default()
+                        };
+                        if let Err(error) = crate::content::set_code(e, &edit) {
+                            self.error = Some(error);
+                            return;
+                        }
+                        self.error = None;
+                    } else if e.table.as_ref().is_some_and(|t| t.row_ids.is_empty()) {
+                        if let Err(error) = crate::content::set_table_source(e, &source) {
+                            self.error = Some(error);
+                            return;
+                        }
+                        self.error = None;
+                    } else {
+                        match e.markdown.as_mut() {
+                            Some(markdown) => markdown.text = source,
+                            None => e.label = (!value.is_empty()).then_some(value),
+                        }
                     }
                 } else {
                     self.error = Some(

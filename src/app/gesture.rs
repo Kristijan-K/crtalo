@@ -566,6 +566,13 @@ impl AppState {
                         crate::architecture::editor_text(e)
                             .or_else(|| e.timeline.as_ref().map(|t| t.text.clone()))
                             .or_else(|| e.markdown.as_ref().map(|m| m.text.clone()))
+                            .or_else(|| e.code.as_ref().map(|c| c.text.clone()))
+                            .or_else(|| {
+                                e.table
+                                    .as_ref()
+                                    .filter(|t| t.row_ids.is_empty())
+                                    .map(crate::content::table_source)
+                            })
                             .or_else(|| e.label.clone())
                     })
                     .unwrap_or_default();

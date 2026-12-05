@@ -4,6 +4,7 @@
 pub mod args;
 mod callouts;
 pub mod colour;
+mod content;
 pub mod control;
 #[cfg(test)]
 mod crop_check;
@@ -400,6 +401,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "letter" => draw::letter(draft, &arguments, host),
         "look" => look::look(draft, &arguments, host),
         "revise" => revise::revise(draft, &arguments, host),
+        "edit_content" => content::edit_content(draft, &arguments, host),
         "shapes" => shapes::shapes(draft, &arguments, host),
         "diagram" => diagram::diagram(draft, &arguments, host),
         "layout_align" => shapes::layout_align(draft, &arguments, host, true),

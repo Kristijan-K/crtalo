@@ -3,6 +3,7 @@ mod app;
 mod architecture;
 mod assets;
 mod canvas_api;
+mod content;
 mod export;
 mod geometry;
 mod import;
