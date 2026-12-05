@@ -85,6 +85,25 @@ pub(super) fn button(p: &Palette, label: impl Into<String>, active: bool) -> El 
         )
 }
 
+/// Centres a dialog card in the window. The card keeps its own height, so it can size to its content.
+pub(super) fn centred(w: f32, h: f32, card: El) -> El {
+    col().absolute(0.0, 0.0).size(w, h).center().child(card)
+}
+
+/// The scrolling middle of a dialog whose content can be taller than the window. Buttons stay
+/// outside it so they remain in view.
+pub(super) fn scroll_body(key: &str, body: El) -> El {
+    col()
+        .key(key)
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(body)
+}
+
 pub(super) fn title(p: &Palette, s: impl Into<String>) -> El {
     text(s.into())
         .font(tok::TextStyle::new(18.0, 650.0))
