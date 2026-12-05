@@ -3,13 +3,13 @@
 //! viewport the person was working in is never changed by a presentation, so leaving it
 //! restores it exactly.
 use super::{AppState, Modal};
+use crate::camera::{ease, fit, lerp};
 use crate::geometry;
 use crate::scene::{Document, Element, Viewport};
+use crate::scenes;
 use rune::{Drag, Key, KeyEvent, Phase};
 use std::time::{Duration, Instant};
 
-/// Empty space kept around a slide, in window points.
-const MARGIN: f32 = 48.0;
 /// How long a move between slides takes.
 const MOVE: Duration = Duration::from_millis(450);
 /// The slide counter stays this long, then fades over the last part of it.
@@ -29,21 +29,16 @@ pub struct Presenting {
     counter_at: Option<Instant>,
 }
 
-/// The slides of a drawing: each frame's rectangle (left, top, right, bottom) in drawing order,
-/// or the whole drawing as one slide when there are no frames.
+/// The slides of a drawing: its scenes in replay order (frames stand in for scenes when there are
+/// no scene elements), or the whole drawing as one slide when there are neither.
 pub fn slides(document: &Document) -> Vec<[f32; 4]> {
-    let frames: Vec<[f32; 4]> = document
-        .elements
-        .iter()
-        .filter(|e| e.kind == "frame")
-        .map(rect_of)
-        .collect();
-    if frames.is_empty() {
-        return geometry::content_bounds(document, |_| true)
-            .into_iter()
-            .collect();
+    let found = scenes::scenes(document);
+    if !found.is_empty() {
+        return found.iter().map(|s| s.rect).collect();
     }
-    frames
+    geometry::content_bounds(document, |_| true)
+        .into_iter()
+        .collect()
 }
 
 fn rect_of(e: &Element) -> [f32; 4] {
@@ -53,36 +48,6 @@ fn rect_of(e: &Element) -> [f32; 4] {
         e.x.max(e.x + e.w),
         e.y.max(e.y + e.h),
     ]
-}
-
-/// The viewport that shows `rect` in the middle of a window of `size` with a margin.
-pub fn fit(rect: [f32; 4], size: [f32; 2]) -> Viewport {
-    let w = (rect[2] - rect[0]).max(1.0);
-    let h = (rect[3] - rect[1]).max(1.0);
-    let zoom = ((size[0] - 2.0 * MARGIN).max(1.0) / w)
-        .min((size[1] - 2.0 * MARGIN).max(1.0) / h)
-        .clamp(0.05, 16.0);
-    Viewport {
-        pan_x: size[0] / 2.0 - (rect[0] + w / 2.0) * zoom,
-        pan_y: size[1] / 2.0 - (rect[1] + h / 2.0) * zoom,
-        zoom,
-    }
-}
-
-fn ease(t: f32) -> f32 {
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-    }
-}
-
-fn lerp(a: &Viewport, b: &Viewport, t: f32) -> Viewport {
-    Viewport {
-        pan_x: a.pan_x + (b.pan_x - a.pan_x) * t,
-        pan_y: a.pan_y + (b.pan_y - a.pan_y) * t,
-        zoom: a.zoom + (b.zoom - a.zoom) * t,
-    }
 }
 
 /// The camera at `now` for `p` showing `rect` in a window of `size`.
@@ -250,21 +215,35 @@ impl AppState {
         true
     }
 
-    /// Replays the contents of the current slide: the elements whose centres lie in its frame.
+    /// Replays the contents of the current slide: the elements that belong to its scene. A drawing
+    /// with no scenes or frames replays the elements whose centres lie in the whole drawing.
     pub fn replay_slide(&mut self) {
-        let Some(p) = &self.slideshow else {
+        let Some(slide) = self.slideshow.as_ref().map(|p| p.slide) else {
             return;
         };
-        let rects = slides(&self.store.document);
-        let Some(rect) = rects.get(p.slide).copied() else {
-            return;
-        };
+        let found = scenes::scenes(&self.store.document);
         let mut document = self.store.document.clone();
-        document.elements.retain(|e| {
-            let r = rect_of(e);
-            let (cx, cy) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
-            cx >= rect[0] && cx <= rect[2] && cy >= rect[1] && cy <= rect[3]
-        });
+        if found.is_empty() {
+            let rects = slides(&self.store.document);
+            let Some(rect) = rects.get(slide).copied() else {
+                return;
+            };
+            document.elements.retain(|e| {
+                let r = rect_of(e);
+                let (cx, cy) = ((r[0] + r[2]) / 2.0, (r[1] + r[3]) / 2.0);
+                cx >= rect[0] && cx <= rect[2] && cy >= rect[1] && cy <= rect[3]
+            });
+        } else {
+            if slide >= found.len() {
+                return;
+            }
+            let mut assigned = scenes::assign(&self.store.document, &found)
+                .into_iter()
+                .map(|scene| scene == Some(slide));
+            document
+                .elements
+                .retain(|_| assigned.next().unwrap_or(false));
+        }
         self.open_replay_document(document);
     }
 }
@@ -273,7 +252,7 @@ impl AppState {
 mod tests {
     use crate::app::tests::{rect_at, rt_for, state};
     use crate::app::{AppState, Modal};
-    use crate::scene::{Document, Element, Store};
+    use crate::scene::{Document, Element, SceneSettings, Store, Transition};
     use rune::{Key, KeyEvent, Mods};
     use std::time::{Duration, Instant};
 
@@ -324,6 +303,27 @@ mod tests {
         let whole = super::slides(&doc);
         assert_eq!(whole.len(), 1);
         assert!(whole[0][2] > whole[0][0]);
+    }
+
+    #[test]
+    fn scenes_take_priority_over_frames_as_slides() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        let mut scene = Element::new("scene", 1200.0, 0.0);
+        scene.id = "s".into();
+        scene.x = 1200.0;
+        scene.y = 0.0;
+        scene.w = 300.0;
+        scene.h = 200.0;
+        scene.scene = Some(SceneSettings {
+            order: 1,
+            hold: None,
+            transition: Transition::Glide,
+        });
+        s.store.document.elements.push(scene);
+        assert_eq!(
+            super::slides(&s.store.document),
+            vec![[1200.0, 0.0, 1500.0, 200.0]]
+        );
     }
 
     #[test]
@@ -381,7 +381,7 @@ mod tests {
         let centre = (1150.0 * v.zoom + v.pan_x, 100.0 * v.zoom + v.pan_y);
         assert!((centre.0 - 600.0).abs() < 0.5 && (centre.1 - 400.0).abs() < 0.5);
         // The 300 wide slide fits inside the window minus the margins.
-        assert!(300.0 * v.zoom <= 1200.0 - 2.0 * super::MARGIN + 0.5);
+        assert!(300.0 * v.zoom <= 1200.0 - 2.0 * crate::camera::MARGIN + 0.5);
     }
 
     #[test]
