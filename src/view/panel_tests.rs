@@ -694,3 +694,50 @@ fn the_region_bar_never_covers_the_style_panel() {
         rect_of(&rt, "style-panel")
     );
 }
+
+#[test]
+fn the_timeline_editor_intro_wraps_and_its_body_fits_the_scroll_area() {
+    let mut s = state();
+    let mut timeline = crate::scene::Element::new("timeline", 100.0, 100.0);
+    timeline.id = "tl".into();
+    timeline.timeline = Some(crate::scene::TimelineData {
+        text: "timeline\nlane home Home\ntrack ana Ana\n1990 start ana home Born\n".into(),
+        until: None,
+    });
+    s.store.document.elements.push(timeline);
+    s.selected = vec!["tl".into()];
+    s.open_timeline_edit();
+    let rt = rt_sized(s, 1440.0, 900.0);
+    let [_, _, panel_w, _] = rect_of(&rt, "timeline-editor");
+    let [_, _, intro_w, intro_h] = rect_of(&rt, "timeline-editor-intro");
+    // The panel pads 18 on each side; the intro must wrap inside what is left.
+    assert!(
+        intro_w <= panel_w - 36.0 + 0.5,
+        "intro is {intro_w} wide in a {panel_w} panel"
+    );
+    assert!(intro_h > 20.0, "intro wraps onto a second line: {intro_h}");
+    // Nothing at the bottom (the Statement hint) is cut off when the panel is at rest.
+    let [_, _, _, scroll_h] = rect_of(&rt, "timeline-editor-scroll");
+    let [_, _, _, body_h] = rect_of(&rt, "timeline-editor-body");
+    assert!(
+        body_h <= scroll_h + 0.5,
+        "editor body {body_h} is taller than its scroll area {scroll_h}"
+    );
+}
+
+#[test]
+fn a_long_layer_name_is_cut_before_the_row_buttons() {
+    let mut s = state();
+    let mut long = rect_at("a", 300.0, 300.0);
+    long.label = Some("Third-party provider with a name far too long for the panel".into());
+    s.store.document.elements.push(long);
+    s.layers_panel = true;
+    let rt = rt_sized(s, 1440.0, 900.0);
+    let [nx, _, nw, _] = rect_of(&rt, "layer-label-a");
+    let [ux, _, _, _] = rect_of(&rt, "layer-up-a");
+    assert!(
+        nx + nw <= ux,
+        "name ends at {} and runs into the bring-forward button at {ux}",
+        nx + nw
+    );
+}

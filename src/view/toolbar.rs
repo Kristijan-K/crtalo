@@ -296,6 +296,18 @@ pub(super) fn icon(name: &str, color: Color) -> El {
                 STROKE,
                 color,
             ),
+        // A rubber stamp: a knob on a neck, a block with a flared base, and the surface it marks.
+        "stamps" => shape()
+            .stroke_path(&circle(12.0, 6.6, 2.6), STROKE, LineCap::Round, color)
+            .stroke(vec![[12.0, 9.2], [12.0, 12.4]], STROKE, color)
+            .stroke_with(
+                vec![[7.0, 12.4], [17.0, 12.4], [18.5, 16.0], [5.5, 16.0]],
+                true,
+                STROKE,
+                LineCap::Round,
+                color,
+            )
+            .stroke(vec![[4.0, 19.5], [20.0, 19.5]], STROKE, color),
         "code" => shape()
             .stroke(vec![[9.5, 6.0], [4.5, 12.0], [9.5, 18.0]], STROKE, color)
             .stroke(vec![[14.5, 6.0], [19.5, 12.0], [14.5, 18.0]], STROKE, color),
@@ -686,7 +698,7 @@ enum MoreAction {
 const MORE_TOOLS: &[(&str, &str, &str, &str, MoreAction)] = &[
     ("tool-image", "image", "Image", "I", MoreAction::Image),
     ("tool-code", "code", "Code card", "`", MoreAction::Code),
-    ("tool-stamps", "image", "Stamps", "", MoreAction::Stamps),
+    ("tool-stamps", "stamps", "Stamps", "", MoreAction::Stamps),
     ("tool-ui", "ui", "UI primitive", "U", MoreAction::Ui),
     (
         "tool-laser",
@@ -995,5 +1007,18 @@ mod tests {
         assert_eq!(shortcut("Laser pointer"), "Q");
         assert_eq!(shortcut("Eyedropper"), "Y");
         assert_eq!(shortcut("Image"), "I");
+    }
+
+    #[test]
+    fn stamps_and_image_have_different_icons() {
+        let glyph = |name: &str| {
+            MORE_TOOLS
+                .iter()
+                .find(|item| item.2 == name)
+                .unwrap_or_else(|| panic!("{name} is in the toolbar"))
+                .1
+        };
+        assert_ne!(glyph("Stamps"), glyph("Image"));
+        assert_eq!(glyph("Stamps"), "stamps");
     }
 }

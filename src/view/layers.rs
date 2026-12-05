@@ -134,8 +134,10 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 })
         } else {
             text(name.clone())
+                .key(format!("layer-label-{id}"))
                 .font(type_::LABEL)
                 .color(if e.hidden { p.muted } else { p.ink })
+                .truncate()
         };
         list = list.child(
             row()
