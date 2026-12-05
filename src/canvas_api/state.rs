@@ -18,6 +18,12 @@ fn brief(draft: &Draft, e: &Element) -> Value {
     if let Some(group) = &e.group {
         value["group"] = json!(draft.group_name(group));
     }
+    if e.locked {
+        value["locked"] = json!(true);
+    }
+    if e.hidden {
+        value["hidden"] = json!(true);
+    }
     value
 }
 

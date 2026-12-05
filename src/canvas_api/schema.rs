@@ -173,7 +173,7 @@ fn revise() -> Tool {
         title: "Change the drawing",
         read_only: false,
         destructive: true,
-        description: r##"Change parts without resending the rest. ids: element ids or group names. In style, head and tail change a connector's endpoint marks without detaching it. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"scale":[{"ids":["head"],"by":1.15}],"replace":[{"id":"s12","d":"M300 400 Q340 380 380 410"}],"delete":["s7"]}"##,
+        description: r##"Change parts without resending the rest. ids: element ids or group names. In style, head and tail change a connector's endpoint marks without detaching it. Duplicate keeps children, fresh groups and copied bindings; flip mirrors; match copies a size. Locked objects accept only unlock, and only in scope. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"duplicate":[{"ids":["head"]}],"flip":[{"ids":["tail"],"axis":"horizontal"}],"group":[{"ids":["head","tail"],"name":"body"}],"front":["head"]}"##,
         schema: object(
             &[],
             json!({
@@ -183,6 +183,17 @@ fn revise() -> Tool {
                 "style": step(with(json!({"ids":ids(),"fill":{"type":"string"},"fill_style":choice(FillStyle::NAMES),"label":{"type":"string"},"head":choice(Arrowhead::NAMES),"tail":choice(Arrowhead::NAMES)}), &[]), &["ids"]),
                 "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"}}), &["id"]),
                 "delete": ids(),
+                "duplicate": step(json!({"ids":ids(),"by":point(),"children":{"type":"boolean"},"group":{"type":"string"}}), &["ids"]),
+                "group": step(json!({"ids":ids(),"name":{"type":"string"}}), &["ids"]),
+                "ungroup": ids(),
+                "lock": ids(),
+                "unlock": ids(),
+                "hide": ids(),
+                "show": ids(),
+                "flip": step(json!({"ids":ids(),"axis":choice(&["horizontal","vertical"]),"about":point(),"children":{"type":"boolean"}}), &["ids","axis"]),
+                "match": step(json!({"ids":ids(),"of":{"type":"string"},"width":{"type":"boolean"},"height":{"type":"boolean"}}), &["ids"]),
+                "forward": ids(),
+                "backward": ids(),
                 "front": ids(),
                 "back": ids(),
             }),
@@ -394,10 +405,10 @@ fn layout_align() -> Tool {
         title: "Align elements",
         read_only: false,
         destructive: false,
-        description: r##"Line elements up exactly: snap to the grid, or place them in a row or column with equal gaps. Example: {"ids":["web","api"],"mode":"row","gap":80}"##,
+        description: r##"Line elements up exactly: snap to the grid, place them in a row or column with equal gaps, align their edges or centres, or distribute them evenly. Example: {"ids":["web","api"],"mode":"left"}"##,
         schema: object(
             &["ids", "mode"],
-            json!({"ids":ids(),"mode":choice(&["grid","row","column"]),"gap":number()}),
+            json!({"ids":ids(),"mode":choice(&["grid","row","column","left","right","top","bottom","center_h","center_v","distribute_h","distribute_v"]),"gap":number()}),
         ),
     }
 }
@@ -813,11 +824,13 @@ mod tests {
         ] {
             assert!(names(Profile::Editor).contains(&name.to_owned()), "{name}");
         }
-        // The typed architecture editor adds a tool and a nested field schema.
+        // The typed architecture editor adds a tool and a nested field schema. The object
+        // actions in revise (duplicate, group, lock, hide, flip, match and layers) add about
+        // 2 KB; the caps still keep every other tool compact.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 21_100, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 23_500, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 26_600,
+            size(Profile::Headless) <= 28_500,
             "{}",
             size(Profile::Headless)
         );

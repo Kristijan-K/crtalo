@@ -218,7 +218,7 @@ Answer: a `note` (how pixels map to world coordinates), `revision`, `shows` (`pi
 
 ### `revise`
 
-Changes what is already there, without drawing it again. Every change is in one call.
+Changes what is already there, without drawing it again. Every change is in one call, and the whole call applies or none of it does.
 
 | Argument | Meaning |
 |---|---|
@@ -229,10 +229,18 @@ Changes what is already there, without drawing it again. Every change is in one 
 | `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `head`, `tail` (connector ends), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |
 | `replace` | Each `{id, d, points, closed, color, size, label}`: a new path or points for the same id. |
 | `delete` | Element ids or group names to delete. |
+| `duplicate` | Each `{ids, by, children, group}`: copies the elements, and their children unless `children` is false, by `by` (default `[20, 20]`). Copies get fresh ids and groups; a binding between copies points at the copies, and an end left outside them is dropped. `group` puts the copies in one named group. |
+| `group` | Each `{ids, name}`: puts the elements in one group. Without `name` a fresh name is made, and at least two ids are needed; with a name, one element may be added to an existing group. |
+| `ungroup` | Group names or element ids: clears every named group, or the group an element belongs to. |
+| `lock` / `unlock` | Ids or groups. A locked element refuses every change, including hiding, except `unlock`, and only when the request's scope covers it. Unlock it in one call, then change it in the next. |
+| `hide` / `show` | Ids or groups. A locked element must be unlocked first. Hidden elements stay in `get_state` with `hidden: true`. |
+| `flip` | Each `{ids, axis, about, children}`: mirrors horizontally or vertically about the centre of `ids`, or about the point `about`. Children follow unless `children` is false. Points, paths, tilt and rotation mirror together. |
+| `match` | Each `{ids, of, width, height}`: gives the other elements the reference's width, height, or both. The reference is `of`, or the first id. Without either flag both sizes are matched. |
+| `forward` / `backward` | Ids or groups: moves them one layer up or down. In a live or editor request, elements already on the canvas keep their place, as with `front` and `back`. |
 | `front` | Ids or groups to bring to the front. |
 | `back` | Ids or groups to send to the back. |
 
-Answer: as for `draw`.
+Answer: as for `draw`, plus `duplicated` (each old id to its new id) when `duplicate` was used.
 
 ### `pins`
 
@@ -308,14 +316,14 @@ Answer: `stamps`, sorted by name; each has `name` and `size` (`[w, h]`). An empt
 
 ### `layout_align`
 
-Lines elements up: on the grid, or in a row or column with equal gaps.
+Lines elements up: on the grid, in a row or column with equal gaps, on an edge or centre, or spaced evenly. A lane or frame moves with its members; naming a container and one of its members is refused.
 
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required. |
 | `ids` | The elements (or groups) to align. |
-| `mode` | `grid`, `row` or `column`. |
-| `gap` | The space between the elements, 0 to 1,000 (default 24). |
+| `mode` | `grid`, `row`, `column`; `left`, `right`, `top`, `bottom`, `center_h` (`centre`), `center_v` (`middle`); or `distribute_h`, `distribute_v` (at least three elements). |
+| `gap` | The space between the elements in `row` and `column`, 0 to 1,000 (default 24). |
 
 Answer: as for `draw`.
 

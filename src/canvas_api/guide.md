@@ -61,6 +61,7 @@ Write only what was asked for. Do not name the parts of a picture nobody asked t
 ## Working with the tools
 
 - Give every object a `group` name ("tail", "left wing"). `revise`, `look`, `fill` and `export` accept group names wherever they take ids.
+- `duplicate`, `group`, `flip` and `match` manage objects; locked ones accept only `unlock`.
 - Results carry measured bounds, coverage and warnings. Act on the warnings. `finish` repeats every warning that is still true.
 - Coverage is the larger of the drawing's share of the page width and of its height. Under 55%, scale it about its centre: `revise` with `{"scale":[{"ids":["…"],"by":1.3}]}`. The centre of the ids is the default.
 - Wrong input changes nothing and lists every problem at once with its path.

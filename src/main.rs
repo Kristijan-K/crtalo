@@ -10,6 +10,7 @@ mod ink;
 #[cfg(target_os = "linux")]
 mod linux_backend;
 mod mcp;
+mod objects;
 mod persistence;
 mod process;
 mod render;
