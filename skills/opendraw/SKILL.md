@@ -38,6 +38,7 @@ If your client reads MCP resources instead of this folder, the same files are at
 - A stale `revision` is refused. Call `look`, take the revision from the newest answer, and send the call again.
 - An error lists every problem in the call and changes nothing. Fix all of them in one new call.
 - Warnings are the tool telling you what to fix. Each code has a fix in `tools.md` and in the reference for the task.
+- `tidy` is the deterministic Region Tidy: exact `ids` or a `region`, no model, same result every time. It only grids, levels, spaces and straightens; it is not the AI Tidy and never redraws a sketch.
 - Write words only when the request asks for them. Unrequested words get an `unasked_label` warning.
 - Never invent a file path. A `place` image must be an absolute path to a real picture (not inside a hidden folder such as `~/.cache`), or base64 data.
 - Keep the strokes you draw as a person would: one pull of the pen per stroke, curves for organic shapes, no fringe of identical hairs.

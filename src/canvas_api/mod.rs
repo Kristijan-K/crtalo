@@ -27,6 +27,7 @@ mod shapes;
 mod skill;
 mod stamp;
 mod state;
+pub mod tidy;
 
 pub use args::Problems;
 pub use draft::{Change, Draft, Edit, Scope};
@@ -179,6 +180,7 @@ impl Mode {
                 "callouts",
                 "stamps",
                 "layout_align",
+                "tidy",
                 "draw",
                 "fill",
                 "finish",
@@ -188,6 +190,7 @@ impl Mode {
                 "revise",
                 "diagram",
                 "layout_align",
+                "tidy",
                 "shapes",
                 "draw",
                 "fill",
@@ -397,6 +400,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "shapes" => shapes::shapes(draft, &arguments, host),
         "diagram" => diagram::diagram(draft, &arguments, host),
         "layout_align" => shapes::layout_align(draft, &arguments, host, true),
+        "tidy" => tidy::tidy_tool(draft, &arguments, host),
         "place" => place::place(draft, &arguments, host),
         "pins" => pins::pins(draft, &arguments, host),
         "callouts" => callouts::callouts(draft, &arguments, host),

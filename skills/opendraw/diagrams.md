@@ -37,6 +37,8 @@ Each arrow:
 - `gap` is the space between the boxes, from 0 to 1000 (default 24).
 - Use it for siblings. Do not use it on a lane together with its children (see `architecture.md`).
 
+`tidy` is the deterministic alternative to choosing a layout: give exact `ids` or a `region` `[x, y, w, h]`, and it grids, levels, spaces rows and columns of three or more, and straightens loose connectors. It never moves lanes, frames or pictures on its own and skips locked and rotated elements. It is not the AI Tidy and does not redraw anything; use an AI Tidy mode for that.
+
 ## Sequence diagrams
 
 The pattern in `examples/login-sequence.json`:

@@ -1,6 +1,6 @@
 # Architecture, databases and ERD diagrams
 
-Use this reference for swimlanes, the database cylinder, ERD tables with fields and cardinalities, the `diagram` tool for editing them, `layout_align` for siblings, tidying, and importing Mermaid, SQL, SVG or tables. Copy from `examples/cloud-architecture.json` (lanes and databases), `examples/orders-erd.json` (four tables, cardinalities, and a field edit) and `examples/import-diagrams.json` (imports).
+Use this reference for swimlanes, the database cylinder, ERD tables with fields and cardinalities, the `diagram` tool for editing them, `layout_align` for siblings, `tidy` for the app's deterministic region tidy, and importing Mermaid, SQL, SVG or tables. Copy from `examples/cloud-architecture.json` (lanes and databases), `examples/orders-erd.json` (four tables, cardinalities, and a field edit) and `examples/import-diagrams.json` (imports).
 
 ## Swimlanes
 
@@ -61,8 +61,10 @@ A complete table:
 
 When asked to clean up what is already there, without changing what it says:
 
+- Use `tidy` for the same deterministic pass as the app's Region Tidy: exact `ids`, or a `region` `[x, y, w, h]`. It only grids, levels, spaces and straightens; it skips locked and rotated elements, never moves a lane on its own, and leaves parents, field ids, labels and bound endpoints alone. An empty region changes nothing.
+- `tidy` is not the AI Tidy. If the request needs a sketch redrawn, wording or colours changed, or a judgement about what the drawing should mean, that is an AI Tidy mode, not this tool.
 - Keep every label, lane parent, connection and field id. Relationship endpoints must stay bound.
-- Move lanes, not their contents one by one. Use `layout_align` for even spacing of siblings and `revise` for nudges.
+- For a layout you choose yourself, use `layout_align` for even spacing of siblings and `revise` for nudges. Move lanes, not their contents one by one.
 - Read the elements with `get_state` `detail` `full` before changing them, then `look` after.
 - Keep changes small. Change nothing that is already fine.
 
