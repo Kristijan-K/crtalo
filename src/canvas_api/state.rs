@@ -181,7 +181,7 @@ pub(super) fn get_state(draft: &mut Draft, arguments: &Value) -> Outcome {
                 let resolved = crate::chart::linked(e, &|id| {
                     draft.document.elements.iter().find(|x| x.id == id)
                 });
-                let shown = resolved.as_ref().unwrap_or(e);
+                let shown = resolved.as_ref().ok().and_then(Option::as_ref).unwrap_or(e);
                 if let Some(data) = shown.chart.as_ref() {
                     if let Ok(chart) = crate::chart::parse(&data.text) {
                         json["chart_summary"] = crate::chart::summary(&chart, shown);

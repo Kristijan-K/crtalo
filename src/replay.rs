@@ -708,7 +708,7 @@ fn chart_parts(
     theme: &Theme,
 ) -> Vec<Part> {
     let e = &document.elements[i];
-    crate::chart::expand(e, None)
+    crate::chart::expand_linked(e, &|id| index.get(id), None)
         .iter()
         .flat_map(|child| element_parts_of(child, index, i, mine, theme))
         .collect()
@@ -2569,6 +2569,48 @@ mod tests {
 mod timeline_replay_tests {
     use super::*;
     use crate::scene::TimelineData;
+
+    #[test]
+    fn a_linked_chart_replays_its_table_not_an_error_card() {
+        let mut table = Element::new("table", 0.0, 0.0);
+        table.id = "t3".into();
+        table.table = Some(crate::scene::TableData {
+            rows: vec![
+                vec!["Q".into(), "A".into()],
+                vec!["q1".into(), "5".into()],
+                vec!["q2".into(), "7".into()],
+            ],
+            header: true,
+            row_ids: Vec::new(),
+        });
+        let mut chart = Element::new("chart", 0.0, 0.0);
+        (chart.w, chart.h) = (640.0, 420.0);
+        chart.chart = Some(crate::scene::ChartData {
+            text: "chart bar\ndata_from t3\n".into(),
+            reveal: None,
+        });
+        let theme = Theme::on_paper(None, false);
+        let linked_doc = Document {
+            elements: vec![table, chart.clone()],
+            ..Document::default()
+        };
+        let unlinked_doc = Document {
+            elements: vec![chart],
+            ..Document::default()
+        };
+        let chart_parts = |doc: &Document, source: usize| {
+            plan(doc, None, None, &theme)
+                .iter()
+                .filter(|p| p.source == source)
+                .count()
+        };
+        let linked = chart_parts(&linked_doc, 1);
+        let error_card = chart_parts(&unlinked_doc, 0);
+        assert!(
+            linked > error_card,
+            "the linked chart draws its bars and axes ({linked} parts), not an error card ({error_card} parts)"
+        );
+    }
 
     #[test]
     fn a_chart_replays_its_expanded_parts_not_just_its_box() {

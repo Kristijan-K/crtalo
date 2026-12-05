@@ -10,14 +10,24 @@ const COLS: usize = 40;
 const CELL: usize = 2_000;
 
 fn delimited(s: &str, delim: char) -> Result<Vec<Vec<String>>, String> {
-    delimited_upto(s, delim, ROWS)
+    split(s, delim, ROWS, COLS * 4)
 }
 
-/// Splits delimited text into rows, reading at most `max_rows` of them (one more is read to show it is over).
-pub(crate) fn delimited_upto(
+/// Splits delimited text into every row, with no limit on width or count. Charts use it: their
+/// source is already capped in length, and a row or block over its limits is refused by the chart
+/// reader, with its line, rather than cut here.
+pub(crate) fn delimited_all(s: &str, delim: char) -> Result<Vec<Vec<String>>, String> {
+    split(s, delim, usize::MAX, usize::MAX)
+}
+
+/// Splits delimited text into rows. Reading stops once there are more than `max_rows` rows or a row
+/// has more than `max_cells` cells (one more row or cell is read to show it is over). Quoted cells may
+/// hold delimiters and line breaks.
+fn split(
     s: &str,
     delim: char,
     max_rows: usize,
+    max_cells: usize,
 ) -> Result<Vec<Vec<String>>, String> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
@@ -42,21 +52,19 @@ pub(crate) fn delimited_upto(
             beginning = false;
         } else if c == delim {
             row.push(std::mem::take(&mut cell));
-            check_width(&row, rows.len() + 1)?;
             beginning = true;
         } else if c == '\n' || c == '\r' {
             if c == '\r' && chars.peek() == Some(&'\n') {
                 chars.next();
             }
             row.push(std::mem::take(&mut cell));
-            check_width(&row, rows.len() + 1)?;
             rows.push(std::mem::take(&mut row));
             beginning = true;
         } else {
             cell.push(c);
             beginning = false;
         }
-        if rows.len() > max_rows {
+        if rows.len() > max_rows || row.len() > max_cells {
             break;
         }
     }
@@ -65,20 +73,11 @@ pub(crate) fn delimited_upto(
     }
     if !row.is_empty() || !cell.is_empty() {
         row.push(cell);
-        check_width(&row, rows.len() + 1)?;
         rows.push(row);
     }
     Ok(rows)
 }
 
-/// Refuses a row wider than the reader keeps, so that no cells are dropped without an error.
-fn check_width(row: &[String], number: usize) -> Result<(), String> {
-    if row.len() > COLS * 4 {
-        Err(format!("row {number} has more than {} cells", COLS * 4))
-    } else {
-        Ok(())
-    }
-}
 fn markdown(s: &str) -> Vec<Vec<String>> {
     let mut result = Vec::new();
     for (i, line) in s.lines().filter(|line| !line.trim().is_empty()).enumerate() {
@@ -280,6 +279,18 @@ pub fn import(s: &str, hand: Hand) -> Result<Canvas, String> {
 mod tests {
     use super::*;
     #[test]
+    fn table_import_still_cuts_a_wide_row_and_charts_read_it_whole() {
+        let wide = vec!["1"; 170].join(",");
+        let text = format!("{wide}\nx\n");
+        assert!(
+            delimited(&text, ',').is_ok(),
+            "the table reader does not refuse a wide row"
+        );
+        let all = delimited_all(&text, ',').unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].len(), 170);
+    }
+
     fn quoted_and_multiline_csv_markdown_and_html() {
         let c = delimited(
             "name,note\r\nAlice,\"one, two\nthree \"\"yes\"\"\"\r\n",

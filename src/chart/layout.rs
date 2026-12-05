@@ -158,6 +158,7 @@ pub fn axis_scale(axis: &Axis, lo: f64, hi: f64) -> (Scale, Vec<f64>, f64) {
         };
         return (scale, values, 10.0);
     }
+    let (lo, hi) = bound_range(axis, lo, hi);
     let ticks = nice_ticks(axis.min.unwrap_or(lo), axis.max.unwrap_or(hi), 5);
     let scale = Scale {
         lo: axis.min.unwrap_or(ticks.lo),
@@ -171,6 +172,20 @@ pub fn axis_scale(axis: &Axis, lo: f64, hi: f64) -> (Scale, Vec<f64>, f64) {
         .filter(|v| *v >= scale.lo - 1e-9 && *v <= scale.hi + 1e-9)
         .collect();
     (scale, values, ticks.step)
+}
+
+/// The data's range as an axis with user bounds sees it. A minimum at or above the data's top, or a
+/// maximum at or below its bottom, would leave the axis with no range (or an inverted one), so the far
+/// end moves out by a tenth of the bound (at least one). The bound itself stays the end it sets.
+fn bound_range(axis: &Axis, lo: f64, hi: f64) -> (f64, f64) {
+    let (mut lo, mut hi) = (lo, hi);
+    if let Some(min) = axis.min.filter(|min| *min >= hi) {
+        hi = min + (min.abs() * 0.1).max(1.0);
+    }
+    if let Some(max) = axis.max.filter(|max| *max <= lo) {
+        lo = max - (max.abs() * 0.1).max(1.0);
+    }
+    (lo, hi)
 }
 
 /// Ticks at every multiple of `step` inside from..to, for a plot's x axis. A step that is not
@@ -408,6 +423,10 @@ pub fn plan(chart: &Chart, w: f32, h: f32) -> Plan {
     title_block(chart, &mut plan, &mut frame);
     let items = legend_items(chart);
     let placed = reserve_legend(chart, &items, &mut frame);
+    if frame.w() < 40.0 || frame.h() < 40.0 {
+        // A long legend can leave too little room for the chart, so the box draws nothing.
+        return Plan::default();
+    }
     match chart.kind {
         Kind::Pie | Kind::Donut => pie(chart, &mut plan, frame),
         Kind::Scatter | Kind::Plot => numeric(chart, &mut plan, frame),
@@ -633,7 +652,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     };
     if chart.stack == Stack::Percent {
         (lo, hi) = (0.0, 100.0);
-    } else if chart.stack != Stack::Off && chart.kind != Kind::Line {
+    } else if chart.stack != Stack::Off {
         let positive = totals(&columns, rows);
         hi = positive.iter().copied().fold(hi, f64::max);
         for c in 0..rows {
@@ -815,6 +834,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                     } else {
                         rect
                     };
+                    let rect = clip_bar(rect, &frame, horizontal);
                     if !rect.iter().all(|v| v.is_finite()) {
                         continue;
                     }
@@ -888,19 +908,19 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                 let mut runs: Vec<Vec<(usize, Point, f64)>> = Vec::new();
                 let mut run: Vec<(usize, Point, f64)> = Vec::new();
                 for c in 0..rows {
-                    // A point a log axis cannot show ends the run, as a missing value does.
-                    let point = columns[i][c].and_then(|v| {
-                        let top = if stacked { prev[c] + v } else { v };
+                    // The stack is built from the values, whether or not they are drawn.
+                    let tops = columns[i][c].map(|v| if stacked { prev[c] + v } else { v });
+                    if let (true, Some(top)) = (stacked, tops) {
+                        prev[c] = top;
+                    }
+                    // A point a log axis cannot show, or one outside the frame, ends the run, as a
+                    // missing value does.
+                    let point = tops.and_then(|top| {
                         let p = [cat_centre(c), value_at(top)];
-                        finite_point(p).then_some((top, p))
+                        (finite_point(p) && inside(p, &frame)).then_some((top, p))
                     });
                     match point {
-                        Some((top, p)) => {
-                            if stacked {
-                                prev[c] = top;
-                            }
-                            run.push((c, p, top));
-                        }
+                        Some((top, p)) => run.push((c, p, top)),
                         None => {
                             if !run.is_empty() {
                                 runs.push(std::mem::take(&mut run));
@@ -979,6 +999,31 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
             }
         }
         _ => {}
+    }
+}
+
+/// Whether a point is inside the frame, with half a unit of slack for rounding at the edges.
+fn inside(p: Point, frame: &Frame) -> bool {
+    p[0] >= frame.l - 0.5 && p[0] <= frame.r + 0.5 && p[1] >= frame.t - 0.5 && p[1] <= frame.b + 0.5
+}
+
+/// A bar's rectangle held inside the frame along the value direction, so a bar that runs past the
+/// axis limits stops at the frame's edge. A bar wholly outside collapses, and the caller skips it.
+fn clip_bar(rect: [f32; 4], frame: &Frame, horizontal: bool) -> [f32; 4] {
+    if horizontal {
+        [
+            rect[0].clamp(frame.l, frame.r),
+            rect[1],
+            rect[2].clamp(frame.l, frame.r),
+            rect[3],
+        ]
+    } else {
+        [
+            rect[0],
+            rect[1].clamp(frame.t, frame.b),
+            rect[2],
+            rect[3].clamp(frame.t, frame.b),
+        ]
     }
 }
 
@@ -1282,6 +1327,9 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         plot_functions(chart, plan, frame, &x_at, &y_at, (x_lo, x_hi), &y_scale);
         for (i, spot) in chart.points.iter().enumerate() {
             let p = [x_at(spot.x), y_at(spot.y)];
+            if !inside(p, &frame) {
+                continue;
+            }
             let colour = spot.colour.clone().unwrap_or_else(|| chart.colour(i));
             plan.push(
                 1.0,
@@ -1316,6 +1364,9 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
             for (r, (x, y)) in chart.xs.iter().zip(&chart.series[s].values).enumerate() {
                 let (Some(x), Some(y)) = (x, y) else { continue };
                 let p = [x_at(*x), y_at(*y)];
+                if !inside(p, &frame) {
+                    continue;
+                }
                 let order = r as f32 / chart.xs.len().max(1) as f32;
                 plan.push(
                     order,

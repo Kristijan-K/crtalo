@@ -5,8 +5,10 @@ use super::args::{Field, Object, Problems, at};
 use super::{Draft, Host, Outcome, draw, review};
 use crate::chart;
 use crate::chart_source::{self, MAX_OPS, Op};
+use crate::scene::{ChartData, Document};
 use crate::timeline;
 use serde_json::{Value, json};
+use std::collections::BTreeSet;
 
 const FIELDS: &[Field] = &[
     ("id", &["element_id", "chart"]),
@@ -195,10 +197,10 @@ pub(super) fn chart_edit(draft: &mut Draft, arguments: &Value, host: &mut dyn Ho
     };
     problems.check()?;
 
-    let (current, w, h) = match draft
+    let current = match draft
         .element(&id)
         .filter(|e| e.kind == "chart")
-        .and_then(|e| e.chart.as_ref().map(|data| (data.text.clone(), e.w, e.h)))
+        .and_then(|e| e.chart.as_ref().map(|data| data.text.clone()))
     {
         Some(found) => found,
         None => {
@@ -218,8 +220,8 @@ pub(super) fn chart_edit(draft: &mut Draft, arguments: &Value, host: &mut dyn Ho
     };
 
     // A data point that an arrow is attached to must stay, or the arrow would stop being drawn.
-    let before = chart::datum_ids(&current, w, h);
-    let after = chart::datum_ids(&next_text, w, h);
+    let before = shown_datums(&draft.document, &id, &current);
+    let after = shown_datums(&draft.document, &id, &next_text);
     for datum in before.difference(&after) {
         if let Some(arrow) = timeline::attached_arrow(&draft.document, &id, datum) {
             problems.add("ops", format!("data point {datum} is the end of arrow {arrow}; keep that data, or detach the arrow first"));
@@ -240,6 +242,26 @@ pub(super) fn chart_edit(draft: &mut Draft, arguments: &Value, host: &mut dyn Ho
         result.value["chart"]["source"] = json!(next_text);
     }
     Ok(result)
+}
+
+/// The data points a chart shows once `text` is its source. A chart linked to a table is read with
+/// the table's rows, so its points are the ones drawn; a link that does not resolve shows none.
+fn shown_datums(document: &Document, id: &str, text: &str) -> BTreeSet<String> {
+    let Some(stored) = document.elements.iter().find(|e| e.id == id) else {
+        return BTreeSet::new();
+    };
+    let mut edited = stored.clone();
+    edited.chart = Some(ChartData {
+        text: text.to_owned(),
+        reveal: None,
+    });
+    let find = |other: &str| document.elements.iter().find(|x| x.id == other);
+    let shown = chart::linked(&edited, &find)
+        .ok()
+        .flatten()
+        .unwrap_or(edited);
+    let source = shown.chart.as_ref().map_or("", |c| c.text.as_str());
+    chart::datum_ids(source, shown.w, shown.h)
 }
 
 #[cfg(test)]
@@ -337,6 +359,65 @@ mod tests {
             json!({"id": "c1", "revision": 3, "ops": [{"op":"remove_category","category":"Q1"}]}),
         );
         assert!(error.contains("a1") && error.contains("Q1"), "{error}");
+    }
+
+    /// A chart linked to a table, with an arrow bound to its Q1 point.
+    fn linked_draft() -> Draft {
+        let mut doc = Document::default();
+        let mut table = Element::new("table", 0.0, 0.0);
+        table.id = "t3".into();
+        table.table = Some(crate::scene::TableData {
+            rows: vec![
+                vec!["Quarter".into(), "Sales".into()],
+                vec!["Q1".into(), "120".into()],
+                vec!["Q2".into(), "135".into()],
+            ],
+            header: true,
+            row_ids: Vec::new(),
+        });
+        doc.elements.push(table);
+        let mut c = Element::new("chart", 100.0, 50.0);
+        c.id = "c1".into();
+        (c.w, c.h) = (640.0, 420.0);
+        c.chart = Some(ChartData {
+            text: "chart bar\ndata_from t3\n".into(),
+            reveal: None,
+        });
+        doc.elements.push(c);
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "a1".into();
+        arrow.bindings = Some(Bindings {
+            start_id: None,
+            end_id: Some("c1".into()),
+            start_anchor: None,
+            end_anchor: Some(Anchor::Mark("Q1".into())),
+        });
+        doc.elements.push(arrow);
+        Draft::new(doc, 3, Profile::Headless, Mode::Diagram)
+    }
+
+    #[test]
+    fn a_linked_chart_keeps_the_points_its_arrows_name() {
+        let mut d = linked_draft();
+        let index = crate::geometry::Index::new(&d.document);
+        let arrow = d.element("a1").unwrap();
+        assert!(
+            !crate::geometry::paths(&index, arrow).is_empty(),
+            "the arrow reaches Q1 of the linked chart"
+        );
+        let error = fails(
+            &mut d,
+            "chart_edit",
+            json!({"id": "c1", "revision": 3, "source": "chart bar\ndata\nQuarter,Sales\nQ2,135\n"}),
+        );
+        assert!(error.contains("a1") && error.contains("Q1"), "{error}");
+        assert_eq!(source(&d), "chart bar\ndata_from t3\n");
+        run(
+            &mut d,
+            "chart_edit",
+            json!({"id": "c1", "revision": 3, "source": "chart bar\ndata\nQuarter,Sales\nQ1,9\n"}),
+        );
+        assert!(source(&d).contains("Q1,9"));
     }
 
     #[test]

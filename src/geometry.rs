@@ -3,6 +3,7 @@
 //! Rendering, hit-testing, bounds and replay all read this one description, so what is drawn,
 //! what is clickable and where connectors attach cannot drift apart. No Rune types.
 use crate::scene::{Align, Anchor, Arrowhead, Document, Element, Font, Route};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 pub type Point = [f32; 2];
@@ -339,13 +340,26 @@ fn lost_mark(index: &Index, e: &Element) -> bool {
             !id.as_deref()
                 .and_then(|id| index.get(id))
                 .is_some_and(|target| {
-                    crate::timeline::mark_point(target, mark)
-                        .or_else(|| crate::chart::mark_point(target, mark))
+                    let target = shown(index, target);
+                    crate::timeline::mark_point(&target, mark)
+                        .or_else(|| crate::chart::mark_point(&target, mark))
                         .is_some()
                 })
         }
         _ => false,
     })
+}
+
+/// The element as it is drawn. A chart linked to a table is read with the table's rows in its source,
+/// so its data points (marks) resolve; every other element is borrowed as it is.
+fn shown<'a>(index: &Index<'a>, e: &'a Element) -> Cow<'a, Element> {
+    if e.kind != "chart" {
+        return Cow::Borrowed(e);
+    }
+    match crate::chart::linked(e, &|id| index.get(id)) {
+        Ok(Some(resolved)) => Cow::Owned(resolved),
+        _ => Cow::Borrowed(e),
+    }
 }
 
 fn connector(index: &Index, e: &Element) -> Vec<Point> {
@@ -377,11 +391,12 @@ fn vertices(index: &Index, e: &Element) -> Vec<Point> {
             id.as_deref()
                 .filter(|id| *id != e.id)
                 .and_then(|id| index.get(id))
+                .map(|target| shown(index, target))
         };
         let targets = [find(&binding.start_id), find(&binding.end_id)];
         let anchors = [binding.start_anchor.clone(), binding.end_anchor.clone()];
         // Where the other end roughly is, before its own edge is known.
-        let rough = |i: usize, points: &[Point]| match targets[i] {
+        let rough = |i: usize, points: &[Point]| match &targets[i] {
             Some(t) => anchor_point(t, anchors[i].clone(), None).unwrap_or_else(|| centre(t)),
             None => points[if i == 0 { 0 } else { last }],
         };
@@ -391,8 +406,12 @@ fn vertices(index: &Index, e: &Element) -> Vec<Point> {
             [rough(1, &points), rough(0, &points)]
         };
         for i in 0..2 {
-            let Some(target) = targets[i] else { continue };
-            let other = if last >= 2 { None } else { targets[1 - i] };
+            let Some(target) = &targets[i] else { continue };
+            let other = if last >= 2 {
+                None
+            } else {
+                targets[1 - i].as_deref()
+            };
             let end = attach(target, anchors[i].clone(), towards[i], other, route);
             points[if i == 0 { 0 } else { last }] = end.at;
             outs[i] = end.out;

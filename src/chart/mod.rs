@@ -609,9 +609,10 @@ fn parse_cell(cell: &str, line: usize, column: &str) -> Result<Option<f64>, Stri
     }
 }
 
-/// The CSV rows of a data block with the line each one starts on. Blank lines are skipped.
+/// The CSV rows of a data block with the line each one starts on. Blank lines are skipped. Rows are
+/// not counted here: `read_rows` refuses too many, so a block is never cut short without an error.
 fn read_csv(text: &str, first_line: usize) -> Result<Vec<(usize, Vec<String>)>, String> {
-    let rows = crate::import::table::delimited_upto(text, ',', MAX_CATEGORIES + 2)?;
+    let rows = crate::import::table::delimited_all(text, ',')?;
     let mut out = Vec::new();
     for (index, row) in rows.into_iter().enumerate() {
         if row.len() == 1 && row[0].trim().is_empty() {
@@ -1067,32 +1068,86 @@ fn source(e: &Element) -> &str {
     e.chart.as_ref().map_or("", |c| c.text.as_str())
 }
 
-/// The chart with a linked table's rows written in as its data block. None when the chart has no
-/// link, the table is not there, or the table is an ERD table (those are refused).
-pub fn linked<'a>(e: &Element, find: &dyn Fn(&str) -> Option<&'a Element>) -> Option<Element> {
+/// The chart with a linked table's rows written in as its data block. `Ok(None)` when the chart has no
+/// link, or its own source does not parse (`expand` reports that). An error says why the link does not
+/// resolve: the table is missing or not an ordinary table, it is an ERD table, or one of its rows does
+/// not read (named by its row number).
+pub fn linked<'a>(
+    e: &Element,
+    find: &dyn Fn(&str) -> Option<&'a Element>,
+) -> Result<Option<Element>, String> {
     let text = source(e);
-    let chart = parse(text).ok()?;
-    let id = chart.data_from.as_deref()?;
-    let table = find(id)?.table.as_ref()?;
+    let Ok(chart) = parse(text) else {
+        return Ok(None);
+    };
+    let Some(id) = chart.data_from.as_deref() else {
+        return Ok(None);
+    };
+    let table = find(id).and_then(|t| t.table.as_ref()).ok_or_else(|| {
+        format!("the chart is linked to table {id}, which is not an ordinary table in this drawing")
+    })?;
     if !table.row_ids.is_empty() {
-        return None;
+        return Err(format!(
+            "the chart is linked to table {id}, which is an ERD table; charts read ordinary tables"
+        ));
     }
+    let out = with_table_rows(text, &table.rows);
+    parse(&out).map_err(|message| linked_error(id, &out, message))?;
+    let mut resolved = e.clone();
+    if let Some(data) = resolved.chart.as_mut() {
+        data.text = out;
+    }
+    Ok(Some(resolved))
+}
+
+/// The chart source with its `data_from` line dropped and the table's rows written as a data block.
+fn with_table_rows(text: &str, rows: &[Vec<String>]) -> String {
     let mut out = String::new();
     for line in text.lines().filter(|l| !l.trim().starts_with("data_from")) {
         out.push_str(line);
         out.push('\n');
     }
     out.push_str("data\n");
-    for row in &table.rows {
+    for row in rows {
         let cells: Vec<String> = row.iter().map(|c| csv_cell(c)).collect();
         out.push_str(&cells.join(","));
         out.push('\n');
     }
-    let mut resolved = e.clone();
-    if let Some(data) = resolved.chart.as_mut() {
-        data.text = out;
+    out
+}
+
+/// A parse error in a linked table's rows, with the line numbers of the generated source turned into
+/// the table's row numbers (row 1 is the header). A message without a row names the table.
+fn linked_error(id: &str, out: &str, message: String) -> String {
+    let data_line = out
+        .lines()
+        .position(|l| l.trim() == "data")
+        .map_or(0, |i| i + 1);
+    let located = message
+        .strip_prefix("line ")
+        .and_then(|rest| rest.split_once(": "))
+        .and_then(|(number, rest)| Some((number.parse::<usize>().ok()?, rest)));
+    match located {
+        Some((line, rest)) if line > data_line => {
+            format!("linked table {id}, row {}: {rest}", line - data_line)
+        }
+        Some((_, rest)) => format!("linked table {id}: {rest}"),
+        None => format!("linked table {id}: {message}"),
     }
-    Some(resolved)
+}
+
+/// The ordinary elements of a chart, with its link resolved against the drawing first. A link that
+/// does not resolve draws an error card that says why.
+pub fn expand_linked<'a>(
+    e: &Element,
+    find: &dyn Fn(&str) -> Option<&'a Element>,
+    reveal: Option<f32>,
+) -> Vec<Element> {
+    match linked(e, find) {
+        Ok(Some(resolved)) => expand(&resolved, reveal),
+        Ok(None) => expand(e, reveal),
+        Err(message) => draw::error_card(e, &message),
+    }
 }
 
 /// The ordinary elements a chart is drawn as. `reveal` (0 to 1) draws the replay's state; None
@@ -1112,6 +1167,11 @@ pub fn expand(e: &Element, reveal: Option<f32>) -> Vec<Element> {
         }
         Err(message) => draw::error_card(e, &message),
     }
+}
+
+/// The error card a chart draws when its link to a table does not resolve.
+pub fn error_parts(e: &Element, message: &str) -> Vec<Element> {
+    draw::error_card(e, message)
 }
 
 /// One data point of a chart element, where it is now, in world coordinates.
@@ -1284,6 +1344,12 @@ pub fn from_json(value: &Value) -> Result<String, String> {
     } else {
         let categories = json_list(object.get("categories"))?;
         let series = json_list(object.get("series"))?;
+        if chart.data_from.is_some() && (!categories.is_empty() || !series.is_empty()) {
+            return Err(
+                "data_from cannot be combined with categories or series; give either data_from, or categories and series"
+                    .into(),
+            );
+        }
         if !categories.is_empty() || !series.is_empty() || chart.data_from.is_none() {
             chart.has_data = true;
             chart.categories = categories.iter().map(json_label).collect();

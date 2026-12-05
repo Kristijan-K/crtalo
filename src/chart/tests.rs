@@ -187,14 +187,14 @@ fn a_linked_table_supplies_the_data_and_an_erd_table_is_refused() {
     });
     let linked_text = "chart bar\ndata_from t3\n";
     let e = element(linked_text);
-    let resolved = linked(&e, &|id| (id == "t3").then_some(&table)).expect("the table is found");
+    let resolved = linked(&e, &|id| (id == "t3").then_some(&table))
+        .expect("the table resolves")
+        .expect("the chart has a link");
     let text = &resolved.chart.as_ref().unwrap().text;
     assert!(text.contains("data\nQ,A\nq1,5"), "{text}");
     assert_eq!(marks(&resolved).len(), 1);
-    assert!(
-        linked(&e, &|_| None).is_none(),
-        "a missing table is not resolved"
-    );
+    let missing = linked(&e, &|_| None).unwrap_err();
+    assert!(missing.contains("not an ordinary table"), "{missing}");
     assert!(expand(&e, None).iter().any(|c| {
         c.label
             .as_deref()
@@ -202,7 +202,61 @@ fn a_linked_table_supplies_the_data_and_an_erd_table_is_refused() {
             .contains("linked to table t3")
     }));
     table.table.as_mut().unwrap().row_ids = vec!["r1".into(), "r2".into()];
-    assert!(linked(&e, &|id| (id == "t3").then_some(&table)).is_none());
+    let erd = linked(&e, &|id| (id == "t3").then_some(&table)).unwrap_err();
+    assert!(erd.contains("ERD table"), "{erd}");
+}
+
+fn table_with(rows: Vec<Vec<&str>>) -> Element {
+    let mut table = Element::new("table", 0.0, 0.0);
+    table.id = "t3".into();
+    table.table = Some(crate::scene::TableData {
+        rows: rows
+            .into_iter()
+            .map(|r| r.into_iter().map(String::from).collect())
+            .collect(),
+        header: true,
+        row_ids: Vec::new(),
+    });
+    table
+}
+
+#[test]
+fn a_bad_row_of_a_linked_table_is_named_by_its_row_number() {
+    let table = table_with(vec![vec!["Q", "A"], vec!["q1", "5"], vec!["q2", "x"]]);
+    let e = element("chart bar\ndata_from t3\n");
+    let message = linked(&e, &|id| (id == "t3").then_some(&table)).unwrap_err();
+    assert!(message.starts_with("linked table t3, row 3:"), "{message}");
+    assert!(message.contains("not a number"), "{message}");
+}
+
+#[test]
+fn a_linked_chart_draws_its_link_error_in_a_card() {
+    let e = element("chart bar\ndata_from t9\n");
+    let children = expand_linked(&e, &|_| None, None);
+    assert!(
+        children.iter().any(|c| c
+            .label
+            .as_deref()
+            .unwrap_or("")
+            .contains("not an ordinary table")),
+        "the error card names the link"
+    );
+}
+
+#[test]
+fn a_json_chart_refuses_data_from_with_categories_or_series() {
+    let err = from_json(&json!({
+        "type": "bar",
+        "data_from": "t3",
+        "categories": ["A"],
+        "series": [{"name": "S", "values": [1]}]
+    }))
+    .unwrap_err();
+    assert!(
+        err.contains("data_from") && err.contains("categories"),
+        "{err}"
+    );
+    assert!(from_json(&json!({"type": "bar", "data_from": "t3"})).is_ok());
 }
 
 #[test]
@@ -399,9 +453,13 @@ fn a_row_with_more_cells_than_the_header_is_refused_with_its_line() {
 }
 
 #[test]
-fn a_row_wider_than_the_reader_allows_is_an_error_not_a_cut() {
+fn a_row_wider_than_the_header_is_an_error_not_a_cut() {
     let wide = vec!["1"; 161].join(",");
-    assert!(crate::import::table::delimited_upto(&format!("{wide}\nx\n"), ',', 10).is_err());
+    let err = error_of(&format!("chart bar\ndata\nQ,A\nq1,{wide}\n"));
+    assert!(
+        err.contains("line 4") && err.contains("more cells"),
+        "{err}"
+    );
 }
 
 #[test]
@@ -450,4 +508,91 @@ fn a_scatter_line_percent_and_horizontal_bar_draw_their_points() {
         .map(|d| d.id)
         .collect();
     assert_eq!(ids, ["q1"]);
+}
+
+#[test]
+fn a_user_bound_below_the_data_keeps_a_real_range() {
+    // Data of 20 to 40 with a minimum of 50: the axis runs from 50 up, and nothing is drawn outside it.
+    let chart = parse("chart bar\ny min 50\ndata\nQ,A\nq1,20\nq2,40\n").unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    assert!(is_finite_plan(&plan));
+    let ticks = labels(&plan);
+    assert!(
+        ticks.contains(&"50".to_string()) && ticks.contains(&"55".to_string()),
+        "{ticks:?}"
+    );
+    assert!(
+        datum_ids(
+            "chart bar\ny min 50\ndata\nQ,A\nq1,20\nq2,40\n",
+            640.0,
+            420.0
+        )
+        .is_empty()
+    );
+}
+
+#[test]
+fn a_user_bound_above_the_data_keeps_a_real_range() {
+    let text = "chart line\ny max 5\ndata\nQ,A\nq1,10\nq2,20\n";
+    let chart = parse(text).unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    assert!(is_finite_plan(&plan));
+    assert!(labels(&plan).len() >= 2, "the axis keeps its tick labels");
+    assert!(
+        datum_ids(text, 640.0, 420.0).is_empty(),
+        "points above the axis are not drawn"
+    );
+}
+
+#[test]
+fn points_outside_a_bound_are_left_out_and_the_rest_stay() {
+    let text = "chart line\ny min 30\ndata\nQ,A\nq1,20\nq2,35\nq3,40\n";
+    let ids = datum_ids(text, 640.0, 420.0);
+    assert!(
+        !ids.contains("q1") && ids.contains("q2") && ids.contains("q3"),
+        "{ids:?}"
+    );
+}
+
+#[test]
+fn a_stacked_line_stays_inside_its_axis() {
+    let text = "chart line\nstack\ndata\nQ,A,B\nq1,10,10\nq2,10,10\n";
+    let chart = parse(text).unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    assert!(is_finite_plan(&plan));
+    for id in datum_ids(text, 640.0, 420.0) {
+        let p = plan.datums.iter().find(|d| d.id == id).unwrap().point;
+        assert!(p[1] >= PAD_BOX && p[1] <= 420.0 - PAD_BOX, "{id} at {p:?}");
+    }
+}
+
+/// The margin the layout keeps around a chart, for checks that points are in the box.
+const PAD_BOX: f32 = layout::PAD;
+
+#[test]
+fn a_long_legend_in_a_small_box_draws_nothing() {
+    let name = "a series name that is far too long for a box this small to hold beside its bars";
+    let chart = parse(&format!("chart bar\nlegend right\ndata\nQ,{name}\nq1,1\n")).unwrap();
+    let plan = layout::plan(&chart, 120.0, 120.0);
+    assert!(plan.parts.is_empty(), "{} parts", plan.parts.len());
+    assert!(plan.datums.is_empty());
+}
+
+#[test]
+fn blank_lines_do_not_count_against_the_row_limit() {
+    let mut text = String::from("chart bar\ndata\nQ,A\n");
+    for i in 0..1500 {
+        text.push_str(&format!("\nq{i},1\n\n"));
+    }
+    let chart = parse(&text).unwrap();
+    assert_eq!(chart.categories.len(), 1500);
+}
+
+#[test]
+fn too_many_rows_are_refused_not_cut() {
+    let mut text = String::from("chart bar\ndata\nQ,A\n");
+    for i in 0..=MAX_CATEGORIES {
+        text.push_str(&format!("\nq{i},1\n"));
+    }
+    assert!(error_of(&text).contains("more than"), "{}", error_of(&text));
 }

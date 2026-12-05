@@ -160,6 +160,8 @@ struct Local {
     /// A Markdown card's scroll in world units, clamped to its content. None where a card is
     /// not scrolled in the window: exports, replay and headless renders.
     scroll: Option<f32>,
+    /// Why a chart's link to a table does not resolve, so the chart draws an error card that says so.
+    link_error: Option<String>,
 }
 
 impl Local {
@@ -237,9 +239,13 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
     let zoom = context.viewport.zoom;
     for i in paint_order(document) {
         let stored = &document.elements[i];
-        let linked = (stored.kind == "chart")
+        let (linked, link_error) = match (stored.kind == "chart")
             .then(|| crate::chart::linked(stored, &|id| index.get(id)))
-            .flatten();
+        {
+            Some(Ok(resolved)) => (resolved, None),
+            Some(Err(message)) => (None, Some(message)),
+            None => (None, None),
+        };
         let e = linked.as_ref().unwrap_or(stored);
         let cursor = replay_cursor(e);
         let replay_source = e.source.as_ref().filter(|s| s.format == "opendraw-replay");
@@ -270,6 +276,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
                 ((b[3] - b[1]) * zoom).max(1.0),
             ],
             scroll: markdown_scroll(context, e),
+            link_error,
         };
         if x > context.size[0]
             || y > context.size[1]
@@ -519,7 +526,10 @@ fn chart_parts(
     version: u32,
     mine: Option<&crate::ink::HandProfile>,
 ) -> Vec<El> {
-    let children = crate::chart::expand(e, e.chart.as_ref().and_then(|c| c.reveal));
+    let children = match &local.link_error {
+        Some(message) => crate::chart::error_parts(e, message),
+        None => crate::chart::expand(e, e.chart.as_ref().and_then(|c| c.reveal)),
+    };
     expanded_parts(local, children, theme, version, mine)
 }
 
