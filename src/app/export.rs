@@ -262,7 +262,7 @@ impl AppState {
             return;
         }
         let folder = self.assets.folder().to_path_buf();
-        let mine = self.mine_hand.clone();
+        let mine = self.mine_hand;
         let dark = self.export.theme.is_dark();
         let show_tip = self.export.show_tip;
         let chrome = self.export.chrome;

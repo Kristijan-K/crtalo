@@ -269,7 +269,8 @@ impl Scope {
 /// Whether `next` is `base` with nothing changed but its lock, now off. This is the only way a
 /// locked element may appear in a patch.
 fn unlocks_only(base: &Element, next: &Element) -> bool {
-    if !base.locked || next.locked {
+    // A traced picture's lock belongs to the trace; only `untraces` may undo it.
+    if !base.locked || next.locked || base.image.as_ref().is_some_and(|i| i.trace.is_some()) {
         return false;
     }
     let mut unlocked = base.clone();

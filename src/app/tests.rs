@@ -3899,7 +3899,7 @@ fn the_image_tool_opens_the_portal_chooser_and_places_the_file_at_the_pointer() 
         .clone();
     assert!((placed.x + placed.w / 2.0 - 300.0).abs() < 0.01);
     assert!((placed.y + placed.h / 2.0 - 250.0).abs() < 0.01);
-    assert_eq!(rt.state.selected, [placed.id.clone()]);
+    assert_eq!(rt.state.selected, std::slice::from_ref(&placed.id));
     assert_eq!(rt.state.tool, Tool::Select);
     let asset = placed.image.as_ref().unwrap().asset.clone();
     assert!(

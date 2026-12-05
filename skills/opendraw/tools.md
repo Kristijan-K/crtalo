@@ -225,6 +225,7 @@ Edits ERD fields and lane membership together, so relationships stay attached.
 | `id`, `revision` | Required. |
 | `tables` | Each `{id, title, fields}`: the table's new title and its whole field list. Fields keep their `id` to keep relationships. |
 | `parents` | Each `{id, lane}`: moves a shape into a lane. `lane` `null` detaches it. |
+| `lanes` | Each `{id, position}`: moves a swimlane to a 0-based position in its stack; its children and the lanes it passes move with it. |
 
 Answer: as for `draw`. Refused with a path when a removed field is in a relationship, or when an id does not exist.
 

@@ -998,16 +998,13 @@ mod tests {
         ] {
             assert!(names(Profile::Editor).contains(&name.to_owned()), "{name}");
         }
-        // The caps keep every tool compact. Revision style fields, object actions in revise
-        // (duplicate, group, lock, hide, flip, match and layers) and the picture tool add to
-        // both profiles.
+        // The caps keep every tool compact. Style fields, object actions, picture editing, the
+        // timeline editor and card-content edits add to both profiles; external_digest binds
+        // conflict approval to the exact reviewed file.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        // The caps keep every tool compact. Style fields, object actions, picture editing and the
-        // timeline editor add to both profiles; external_digest binds conflict approval exactly.
-        let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 24_000, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 27_500, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 31_000,
+            size(Profile::Headless) <= 37_000,
             "{}",
             size(Profile::Headless)
         );
@@ -1187,6 +1184,15 @@ mod tests {
                             "timeline\nlane home Home\nlane work Work\ntrack ana #e03131 Ana\n1990 start ana home Born\n".into();
                         draft.document.elements.push(timeline);
                     }
+                    if name == "diagram" && args.get("lanes").is_some() {
+                        // The lane-order example edits swimlanes, so this drawing has two.
+                        for lane in ["lane_a", "lane_b"] {
+                            let mut e = crate::scene::Element::new("lane", 0.0, 0.0);
+                            e.id = lane.into();
+                            e.label = Some(lane.into());
+                            draft.document.elements.push(e);
+                        }
+                    }
                     let result = call(&mut draft, name, &args, &mut host);
                     assert!(!result.error, "{name} {example}: {}", result.value);
                 }
@@ -1205,6 +1211,6 @@ mod tests {
         );
         assert!(prompt("draw_like_a_person", &json!({})).is_err());
         assert!(prompt("nope", &json!({})).is_err());
-        assert!(guide().contains("15–60 strokes") && guide().len() < 8_200);
+        assert!(guide().contains("15–60 strokes") && guide().len() < 8_600);
     }
 }

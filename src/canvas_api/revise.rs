@@ -3,7 +3,7 @@ use super::args::{Field, Object, Problems, at};
 use super::draw::{self, LOOK, Look, fields};
 use super::geometry::{self, Point, Rect};
 use super::{Draft, Host, Outcome, ToolResult, review};
-use crate::scene::{Align, Document, Element, Font, detach_deleted};
+use crate::scene::{Document, Element, Font, detach_deleted};
 use kurbo::Affine;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -526,6 +526,7 @@ fn target(draft: &Draft, object: &Object, problems: &mut Problems) -> Vec<String
 
 #[cfg(test)]
 mod tests {
+    use crate::scene::Align;
     use super::super::testing::{fails, run};
     use super::super::{Draft, Mode, Profile};
     use super::*;

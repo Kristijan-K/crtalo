@@ -602,6 +602,7 @@ fn timeline_parts(
         ));
         let view = view_at(document, i, group.t);
         let index = Index::new(&view);
+        let first = out.len();
         // The arrows to the milestone are traced first. Then the other end and its children pop in
         // whole, and any arrow among its children is traced once they are there.
         for &arrow in &group.arrows {
@@ -741,6 +742,8 @@ fn element_parts(
             is_fill: false,
             writing: None,
             clock: None,
+            pop: false,
+            gesture: false,
         });
         return parts;
     }

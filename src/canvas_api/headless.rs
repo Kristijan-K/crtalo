@@ -1011,7 +1011,7 @@ fn write_copy(
     draft.canvas = [0.0, 0.0, 1200.0, 800.0];
     draft.paper = draft.document.meta.paper.clone();
     draft.assets.push(folder);
-    save(&draft, dir)?;
+    save(&draft, dir, None)?;
     let path = dir.join("drawing.rune-canvas.json");
     let job = Job {
         id: id.to_owned(),
@@ -1492,7 +1492,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         let checks = spec::Checks {
             format,
             size,
-            scale: scale.map(|s| s as f32),
+            scale,
             seconds,
             chrome,
         };
@@ -1556,7 +1556,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let frame = if chrome {
         render::chrome::frame(&draft.document, render::chrome::WINDOW)
     } else {
-        plan::frame(target, size, scale.map(|s| s as f32), 1600)
+        plan::frame(target, size, scale, 1600)
     };
     // Elements named in the script are placed in the window this frame draws.
     let script = match raw_script {
@@ -1686,6 +1686,7 @@ mod tests {
                 prompt_client: Arc::new(Mutex::new(None)),
                 canvas_lock: Arc::new(Mutex::new(())),
                 live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+                import_root: None,
             };
             let opened = run(&service, "canvas_open", json!({"title":"Original"})).unwrap();
             let id = opened["id"].as_str().unwrap().to_string();

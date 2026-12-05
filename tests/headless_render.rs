@@ -573,7 +573,7 @@ fn a_redacted_picture_is_black_in_the_replay_video() {
     let frames = decoded_frames(&mp4, 320, 240);
     let last = frames.last().expect("the replay has a frame");
     let (mut black, mut green) = (0usize, 0usize);
-    for pixel in last.chunks_exact(3) {
+    for pixel in last.as_chunks::<3>().0 {
         let [r, g, b] = [pixel[0], pixel[1], pixel[2]];
         if r < 60 && g < 60 && b < 60 {
             black += 1;
