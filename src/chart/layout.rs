@@ -1377,12 +1377,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                                 .and_then(|j| run.get(j))
                                 .map(|(_, pp, _)| *pp);
                             let next = run.get(idx + 1).map(|(_, pp, _)| *pp);
-                            let rect =
-                                if label_above(prev, *p, next) && p[1] - ROW_H - 4.0 >= frame.t {
-                                    [p[0] - half, p[1] - ROW_H - 4.0, p[0] + half, p[1] - 4.0]
-                                } else {
-                                    [p[0] - half, p[1] + 4.0, p[0] + half, p[1] + 4.0 + ROW_H]
-                                };
+                            let rect = label_rect(prev, *p, next, half, &frame);
                             plan.text(to, rect, &text, TICK_SIZE, Align::Center);
                         }
                         let id = datum_id(chart, &visible, s, *c);
@@ -1419,26 +1414,126 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     }
 }
 
-/// Whether a line's value label at `p` goes above it: true unless the point is a trough, or sits on a
-/// slope whose nearer neighbour leaves it less room there. A peak (both neighbours lower on the page)
-/// always labels above; a trough (both higher) always labels below, since that keeps the label off the
-/// line that meets the point from both sides. On a slope, the label goes on whichever side its one or
-/// two neighbours leave more room: away from whichever neighbour sits closer to the point's own height.
-fn label_above(prev: Option<Point>, p: Point, next: Option<Point>) -> bool {
+/// Which side of a line's point its value label prefers, and why: a peak or a trough has its side
+/// picked without weighing room against the line (both neighbours sit to the far side of it on the
+/// page), as does an open run end with just the one neighbour to lean away from; only a point on a
+/// monotonic slope, between two neighbours, picks its side by comparing the room each leaves.
+enum LabelSide {
+    Peak,
+    Trough,
+    Edge(bool),
+    Slope(bool),
+}
+
+/// Where a line's value label at `p` prefers to sit, from its neighbours on the same run (if any). A
+/// peak (both neighbours lower on the page) prefers above; a trough (both higher) prefers below, since
+/// that keeps the label off the line that meets the point from both sides. An open end leans away from
+/// its one neighbour. A slope point leans towards whichever side its two neighbours leave more room:
+/// away from whichever sits closer to the point's own height.
+fn label_side(prev: Option<Point>, p: Point, next: Option<Point>) -> LabelSide {
     match (prev, next) {
         (Some(a), Some(b)) => {
             let (lo, hi) = (a[1].min(b[1]), a[1].max(b[1]));
             if p[1] < lo {
-                true
+                LabelSide::Peak
             } else if p[1] > hi {
-                false
+                LabelSide::Trough
             } else {
-                (p[1] - lo) >= (hi - p[1])
+                LabelSide::Slope((p[1] - lo) >= (hi - p[1]))
             }
         }
-        (Some(n), None) | (None, Some(n)) => n[1] > p[1],
-        (None, None) => true,
+        (Some(n), None) | (None, Some(n)) => LabelSide::Edge(n[1] > p[1]),
+        (None, None) => LabelSide::Peak,
     }
+}
+
+/// Where the straight line from `p` towards `n` would be at height `y`, extended past the segment
+/// itself if `y` lies beyond it. A perfectly flat segment never leaves `p`'s own x.
+fn leg_x(p: Point, n: Point, y: f32) -> f32 {
+    if (n[1] - p[1]).abs() < 1e-6 {
+        p[0]
+    } else {
+        p[0] + (y - p[1]) * (n[0] - p[0]) / (n[1] - p[1])
+    }
+}
+
+/// A small gap kept clear between a dodged label and the line it slides past.
+const DODGE_PAD: f32 = 2.0;
+
+/// Slides a label sideways off its point, clear of whichever of its one or two segments would otherwise
+/// run under it between `near` and `far` (the label's two y edges), by placing it fully to whichever
+/// side needs the smaller move away from the point.
+fn label_dodge(
+    prev: Option<Point>,
+    p: Point,
+    next: Option<Point>,
+    near: f32,
+    far: f32,
+    half: f32,
+) -> f32 {
+    let mut right_bound = f32::MIN;
+    let mut left_bound = f32::MAX;
+    for n in [prev, next].into_iter().flatten() {
+        let (a, b) = (leg_x(p, n, near), leg_x(p, n, far));
+        right_bound = right_bound.max(a.max(b));
+        left_bound = left_bound.min(a.min(b));
+    }
+    if right_bound == f32::MIN {
+        return p[0];
+    }
+    let cx_right = right_bound + half + DODGE_PAD;
+    let cx_left = left_bound - half - DODGE_PAD;
+    if (cx_right - p[0]).abs() <= (p[0] - cx_left).abs() {
+        cx_right
+    } else {
+        cx_left
+    }
+}
+
+/// The rect for a line's value label at `p`, clear of the frame and, where it can be, of the segments
+/// either side of the point. The preferred side (from `label_side`) is used when it fits against
+/// `frame.t`/`frame.b`; otherwise the label falls back to the other side. A peak, a trough or an open
+/// end picks its side without weighing room against the line, so when neither side truly fits it keeps
+/// its own and instead slides sideways, clear of the wedge its segments would otherwise box it into; a
+/// slope point already weighed the room on each side, so it simply takes whichever side fits.
+fn label_rect(
+    prev: Option<Point>,
+    p: Point,
+    next: Option<Point>,
+    half: f32,
+    frame: &Frame,
+) -> [f32; 4] {
+    let side = label_side(prev, p, next);
+    let above = matches!(
+        side,
+        LabelSide::Peak | LabelSide::Edge(true) | LabelSide::Slope(true)
+    );
+    let gap = 4.0;
+    let fits_above = p[1] - ROW_H - gap >= frame.t;
+    let fits_below = p[1] + gap + ROW_H <= frame.b;
+    let use_above = match (above, fits_above, fits_below) {
+        (true, true, _) => true,
+        (true, false, true) => false,
+        (false, _, true) => false,
+        (false, true, false) => true,
+        (pref, _, _) => pref,
+    };
+    let forced = matches!(
+        side,
+        LabelSide::Peak | LabelSide::Trough | LabelSide::Edge(_)
+    );
+    let blocked = if above { !fits_above } else { !fits_below };
+    let (top, bottom) = if use_above {
+        (p[1] - ROW_H - gap, p[1] - gap)
+    } else {
+        (p[1] + gap, p[1] + gap + ROW_H)
+    };
+    let cx = if forced && blocked {
+        label_dodge(prev, p, next, bottom.min(top), bottom.max(top), half)
+    } else {
+        p[0]
+    };
+    [cx - half, top, cx + half, bottom]
 }
 
 /// A combo series' points, drawn after the main group so bars settle before an overlaid line traces over
@@ -1612,12 +1707,7 @@ fn overlay_series(
                                 .and_then(|j| run.get(j))
                                 .map(|(_, pp)| *pp);
                             let next = run.get(idx + 1).map(|(_, pp)| *pp);
-                            let rect =
-                                if label_above(prev, *p, next) && p[1] - ROW_H - 4.0 >= frame.t {
-                                    [p[0] - half, p[1] - ROW_H - 4.0, p[0] + half, p[1] - 4.0]
-                                } else {
-                                    [p[0] - half, p[1] + 4.0, p[0] + half, p[1] + 4.0 + ROW_H]
-                                };
+                            let rect = label_rect(prev, *p, next, half, &frame);
                             plan.text(to, rect, &text, TICK_SIZE, Align::Center);
                         }
                         let id = datum_id(chart, visible, s, *c);

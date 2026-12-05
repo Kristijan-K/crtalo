@@ -1419,3 +1419,70 @@ fn a_trough_labels_below_and_a_peak_labels_above_clear_of_the_line() {
         label.y
     );
 }
+
+/// Whether a point lies strictly inside a rect [l, t, r, b].
+fn inside_rect(p: [f32; 2], rect: [f32; 4]) -> bool {
+    p[0] > rect[0] && p[0] < rect[2] && p[1] > rect[1] && p[1] < rect[3]
+}
+
+/// Whether the straight segment from `a` to `b` ever enters `rect`, sampled finely enough for a
+/// label-sized box.
+fn segment_enters(a: [f32; 2], b: [f32; 2], rect: [f32; 4]) -> bool {
+    (0..=200).any(|i| {
+        let t = i as f32 / 200.0;
+        let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        inside_rect(p, rect)
+    })
+}
+
+#[test]
+fn a_peak_at_the_axis_top_with_no_headroom_dodges_its_label_round_the_line() {
+    // Q3's value equals the chart's auto-scaled max exactly, since no `y max` gives it headroom: the
+    // point sits right on frame.t, so the usual "label above the peak" spot has no room at all, and
+    // falling back to "below, centred" would run the label straight through both segments that meet
+    // at the peak.
+    let el = element("chart line\nlabels values\ndata\nQ,A\nQ1,10\nQ2,1\nQ3,10\nQ4,2\nQ5,9\n");
+    let points: Vec<[f32; 2]> = marks(&el).into_iter().map(|m| m.point).collect();
+    let (q2, q3, q4) = (points[1], points[2], points[3]);
+    let children = expand(&el, None);
+    let label = children
+        .iter()
+        .find(|c| {
+            c.kind == "text" && c.label.as_deref() == Some("10") && (c.x - q3[0]).abs() < 80.0
+        })
+        .expect("the peak's own label");
+    let rect = [label.x, label.y, label.x + label.w, label.y + label.h];
+    assert!(
+        !segment_enters(q2, q3, rect),
+        "the peak's label {rect:?} crosses its segment from Q2 {q2:?}"
+    );
+    assert!(
+        !segment_enters(q3, q4, rect),
+        "the peak's label {rect:?} crosses its segment to Q4 {q4:?}"
+    );
+}
+
+#[test]
+fn a_trough_at_the_axis_bottom_with_no_headroom_dodges_its_label_round_the_line() {
+    // Q3 sits exactly at the axis minimum, so "below the trough" has no room either: the symmetric
+    // case to the peak above.
+    let el = element(
+        "chart line\nlabels values\ny min 0 max 10\ndata\nQ,A\nQ1,1\nQ2,9\nQ3,0\nQ4,8\nQ5,2\n",
+    );
+    let points: Vec<[f32; 2]> = marks(&el).into_iter().map(|m| m.point).collect();
+    let (q2, q3, q4) = (points[1], points[2], points[3]);
+    let children = expand(&el, None);
+    let label = children
+        .iter()
+        .find(|c| c.kind == "text" && c.label.as_deref() == Some("0") && (c.x - q3[0]).abs() < 80.0)
+        .expect("the trough's own label");
+    let rect = [label.x, label.y, label.x + label.w, label.y + label.h];
+    assert!(
+        !segment_enters(q2, q3, rect),
+        "the trough's label {rect:?} crosses its segment from Q2 {q2:?}"
+    );
+    assert!(
+        !segment_enters(q3, q4, rect),
+        "the trough's label {rect:?} crosses its segment to Q4 {q4:?}"
+    );
+}
