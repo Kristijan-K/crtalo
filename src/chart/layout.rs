@@ -19,6 +19,8 @@ const TEXT_SIZE: f32 = 12.0;
 const TICK_SIZE: f32 = 11.0;
 const SWATCH: f32 = 10.0;
 const ENTRY_GAP: f32 = 18.0;
+/// The least height a label written inside a stacked segment needs: one line of the tick text, with room to spare.
+const LABEL_FIT: f32 = 16.0;
 const GRID: &str = "#dee2e6";
 const AXIS: &str = "#495057";
 const WHITE: &str = "#ffffff";
@@ -207,6 +209,7 @@ fn stepped(from: f64, to: f64, step: f64) -> (Scale, Vec<f64>, f64) {
     let last = last.min(first + MAX_TICKS as f64);
     let values = (first as i64..=last as i64)
         .map(|k| round(k as f64 * step))
+        .filter(|v| *v >= from && *v <= to)
         .collect();
     (scale, values, step)
 }
@@ -216,12 +219,7 @@ fn stepped(from: f64, to: f64, step: f64) -> (Scale, Vec<f64>, f64) {
 /// follow the step.
 pub fn format_number(v: f64, pattern: Option<&str>, step: f64) -> String {
     let Some(pattern) = pattern else {
-        let decimals = if step >= 1.0 || step <= 0.0 {
-            0
-        } else {
-            ((-step.log10()).ceil() as usize).min(MAX_DECIMALS)
-        };
-        return trim_minus(format!("{v:.decimals$}"));
+        return trim_minus(format!("{v:.decimals$}", decimals = step_decimals(step)));
     };
     let start = pattern.find(['0', '#']).unwrap_or(pattern.len());
     let (prefix, rest) = pattern.split_at(start);
@@ -240,6 +238,25 @@ pub fn format_number(v: f64, pattern: Option<&str>, step: f64) -> String {
         body
     };
     format!("{prefix}{body}{suffix}")
+}
+
+/// The decimals ticks are written with: those of the step, up to three places, so 1.57 reads with two. A
+/// step too fine for that gets as many places as it needs.
+fn step_decimals(step: f64) -> usize {
+    if !(step.is_finite() && step > 0.0) {
+        return 0;
+    }
+    for d in 0..=3 {
+        let scaled = step * 10f64.powi(d);
+        if (scaled - scaled.round()).abs() <= 1e-9 * scaled.max(1.0) {
+            return d as usize;
+        }
+    }
+    if step >= 1.0 {
+        2
+    } else {
+        ((-step.log10()).ceil() as usize).min(MAX_DECIMALS)
+    }
 }
 
 /// Drops a minus sign from a zero, so -0.0 prints as 0.
@@ -736,6 +753,14 @@ fn value_text(value: Option<f64>) -> String {
     value.map_or_else(|| "no value".to_owned(), label_text)
 }
 
+/// The text of a value label: the value, or with percent labels its share of the category's total.
+fn value_text_label(labels: Labels, v: f64, total: f64) -> String {
+    match labels {
+        Labels::Percent => format!("{:.0}%", v / total.max(f64::MIN_POSITIVE) * 100.0),
+        _ => label_text(v),
+    }
+}
+
 /// A number written for a value label: whole numbers without decimals, others to two places.
 fn label_text(v: f64) -> String {
     if v.fract() == 0.0 {
@@ -811,6 +836,10 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     let cat_names = chart.categories.clone();
     let cat_w = widest(&cat_names, TEXT_SIZE);
 
+    // The band under the chart's title is always reserved, whether or not an axis title sits in it, so the
+    // top tick label never reaches the title. An axis title is written in that band, above the plot.
+    let title_top = frame.t;
+    frame.t += ROW_H;
     // Room for the tick labels, the category labels and the axis titles.
     let mut below = 0.0;
     if horizontal {
@@ -823,9 +852,6 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         if value_axis.title.is_some() {
             below += ROW_H;
         }
-        if cat_axis.title.is_some() {
-            frame.t += ROW_H;
-        }
     } else {
         if !labels.is_empty() {
             frame.l += tick_w + 8.0;
@@ -836,11 +862,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         if cat_axis.title.is_some() {
             below += ROW_H;
         }
-        if value_axis.title.is_some() {
-            frame.t += ROW_H;
-        }
     }
-    let title_top = frame.t;
     frame.b -= below + 4.0;
     let value_row = frame.b + 4.0;
     let cat_row = frame.b + 4.0;
@@ -1009,42 +1031,55 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                         rect,
                     });
                     if chart.labels != Labels::Off {
-                        let text = match chart.labels {
-                            Labels::Percent => {
-                                format!("{:.0}%", v / totals_now[c].max(f64::MIN_POSITIVE) * 100.0)
-                            }
-                            _ => label_text(v),
-                        };
-                        let label_rect = if stacked {
-                            let mid_y = (rect[1] + rect[3]) / 2.0;
-                            let mid_x = (rect[0] + rect[2]) / 2.0;
-                            if horizontal {
-                                [rect[0], mid_y - 8.0, rect[2], mid_y + 8.0]
+                        let text = value_text_label(chart.labels, v, totals_now[c]);
+                        // A label sits at the bar's top: above a bar that rises, below one that falls. Inside a
+                        // stacked segment it is written only when the segment has room for it.
+                        let placed = if stacked {
+                            let (along, across) = if horizontal {
+                                (rect[2] - rect[0], rect[3] - rect[1])
                             } else {
-                                [mid_x - 30.0, mid_y - 8.0, mid_x + 30.0, mid_y + 8.0]
-                            }
+                                (rect[3] - rect[1], rect[2] - rect[0])
+                            };
+                            let fits =
+                                along >= text_width(&text, TICK_SIZE) + 4.0 && across >= LABEL_FIT;
+                            let mid = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
+                            fits.then(|| {
+                                (
+                                    [mid[0] - 30.0, mid[1] - 8.0, mid[0] + 30.0, mid[1] + 8.0],
+                                    Align::Center,
+                                )
+                            })
                         } else if horizontal {
-                            [
-                                rect[2] + 4.0,
-                                (rect[1] + rect[3]) / 2.0 - 8.0,
-                                rect[2] + 70.0,
-                                (rect[1] + rect[3]) / 2.0 + 8.0,
-                            ]
+                            let mid = (rect[1] + rect[3]) / 2.0;
+                            Some(if v >= 0.0 {
+                                (
+                                    [rect[2] + 4.0, mid - 8.0, rect[2] + 70.0, mid + 8.0],
+                                    Align::Left,
+                                )
+                            } else {
+                                (
+                                    [rect[0] - 70.0, mid - 8.0, rect[0] - 4.0, mid + 8.0],
+                                    Align::Right,
+                                )
+                            })
                         } else {
-                            [
-                                rect[0] - 10.0,
-                                rect[1] - 16.0,
-                                rect[2] + 10.0,
-                                rect[1] - 2.0,
-                            ]
-                        };
-                        let align = if horizontal && !stacked {
-                            Align::Left
-                        } else {
-                            Align::Center
+                            let mid = (rect[0] + rect[2]) / 2.0;
+                            Some(if v >= 0.0 {
+                                (
+                                    [mid - 30.0, rect[1] - ROW_H - 2.0, mid + 30.0, rect[1] - 2.0],
+                                    Align::Center,
+                                )
+                            } else {
+                                (
+                                    [mid - 30.0, rect[3] + 2.0, mid + 30.0, rect[3] + 2.0 + ROW_H],
+                                    Align::Center,
+                                )
+                            })
                         };
                         // A value label is written when its bar is finished.
-                        plan.text(to, label_rect, &text, TICK_SIZE, align);
+                        if let Some((label_rect, align)) = placed {
+                            plan.text(to, label_rect, &text, TICK_SIZE, align);
+                        }
                     }
                 }
             }
@@ -1156,6 +1191,20 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                         }
                     }
                     for (c, p, _) in run {
+                        if let (Labels::Values | Labels::Percent, Some(v)) =
+                            (chart.labels, columns[i][*c])
+                        {
+                            // Above each point, its own value (or share) written when the line reaches it.
+                            let text = value_text_label(chart.labels, v, totals_now[*c]);
+                            let half = (frame.w() / n / 2.0).clamp(10.0, 30.0);
+                            plan.text(
+                                to,
+                                [p[0] - half, p[1] - ROW_H - 4.0, p[0] + half, p[1] - 4.0],
+                                &text,
+                                TICK_SIZE,
+                                Align::Center,
+                            );
+                        }
                         let id = datum_id(chart, &visible, s, *c);
                         plan.datums.push(Datum {
                             id,
@@ -1460,9 +1509,22 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         let (y_lo, y_hi) = extent(&ys).unwrap_or((0.0, 1.0));
         (x_lo, x_hi, y_lo, y_hi)
     };
-    let (x_scale, x_values, x_step) = match (is_plot, chart.x.step, chart.x.from) {
-        (true, Some(step), Some(from)) => stepped(from, chart.x.to.unwrap_or(from + step), step),
-        _ => axis_scale(&chart.x, x_lo, x_hi),
+    // A plot's x range is exactly its from and to, so its ticks sit inside it: at its step, or at nice steps.
+    let (x_scale, x_values, x_step) = if is_plot {
+        match chart.x.step {
+            Some(step) => stepped(x_lo, x_hi, step),
+            None => axis_scale(
+                &Axis {
+                    min: Some(x_lo),
+                    max: Some(x_hi),
+                    ..chart.x.clone()
+                },
+                x_lo,
+                x_hi,
+            ),
+        }
+    } else {
+        axis_scale(&chart.x, x_lo, x_hi)
     };
     // A plot's y range is its from and to (or min and max), as its x range is; the data sets it only without them.
     let y_axis = if is_plot {
@@ -1480,10 +1542,9 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     let tick_w = widest(&y_labels, TICK_SIZE);
 
     frame.l += tick_w + 8.0;
+    // The band under the title, as for the bars: the y title (if any) sits in it, above the plot.
     let title_top = frame.t;
-    if chart.y.title.is_some() {
-        frame.t += ROW_H;
-    }
+    frame.t += ROW_H;
     let below = ROW_H + if chart.x.title.is_some() { ROW_H } else { 0.0 } + 4.0;
     frame.b -= below;
     let x_at = |v: f64| -> f32 { frame.l + frame.w() * x_scale.share(v) as f32 };

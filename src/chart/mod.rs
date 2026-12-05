@@ -267,11 +267,45 @@ impl Chart {
         palette[i % palette.len()].to_owned()
     }
 
-    /// The colour of a series: its own, or the palette's colour for its place.
+    /// The colour of a series: its own from a `series` line, or else the automatic colour for its place.
     pub fn series_colour(&self, s: usize) -> String {
-        self.style(&self.series[s].name)
-            .and_then(|st| st.colour.clone())
-            .unwrap_or_else(|| self.colour(s))
+        self.series_colours().swap_remove(s)
+    }
+
+    /// Every series' colour, in order. An automatic colour is the palette's colour for the series' place,
+    /// moved on past any colour a series names itself and past any an earlier series took. So two series
+    /// share a colour only when the palette has no other left.
+    fn series_colours(&self) -> Vec<String> {
+        let palette: Vec<&str> = if self.palette.is_empty() {
+            PALETTE.to_vec()
+        } else {
+            self.palette.iter().map(String::as_str).collect()
+        };
+        let own: Vec<Option<String>> = self
+            .series
+            .iter()
+            .map(|s| self.style(&s.name).and_then(|st| st.colour.clone()))
+            .collect();
+        let mut taken: Vec<String> = own
+            .iter()
+            .flatten()
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        let mut out = Vec::with_capacity(own.len());
+        for (s, named) in own.into_iter().enumerate() {
+            if let Some(named) = named {
+                out.push(named);
+                continue;
+            }
+            let start = s % palette.len();
+            let pick = (0..palette.len())
+                .map(|k| palette[(start + k) % palette.len()])
+                .find(|c| !taken.contains(&c.to_ascii_lowercase()))
+                .unwrap_or(palette[start]);
+            taken.push(pick.to_ascii_lowercase());
+            out.push(pick.to_owned());
+        }
+        out
     }
 
     pub fn series_fill(&self, s: usize) -> FillStyle {

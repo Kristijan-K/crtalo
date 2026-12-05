@@ -805,3 +805,235 @@ fn a_json_chart_refuses_a_non_number_donut_and_a_quoted_series_name() {
     .unwrap_err();
     assert!(err.contains("double quote"), "{err}");
 }
+
+/// The text of each label the expansion draws, with its box's height.
+fn text_boxes(children: &[Element]) -> Vec<(String, f32)> {
+    children
+        .iter()
+        .filter(|c| c.kind == "text")
+        .map(|c| (c.label.clone().unwrap_or_default(), c.h))
+        .collect()
+}
+
+#[test]
+fn value_labels_show_on_bars_lines_and_areas_and_fit_their_boxes() {
+    // A text box shorter than one line of its text is dropped by the renderer, so every label box must hold one.
+    let line_height = 11.0 * 1.3;
+    for (source, expected) in [
+        (
+            "chart bar\nlabels values\ndata\nQ,2025,2026\nQ1,120,140\nQ2,135,160\n",
+            ["120", "140", "135", "160"],
+        ),
+        (
+            "chart line\nlabels values\ndata\nQ,A\nq1,3.5\nq2,7\n",
+            ["3.5", "7", "", ""],
+        ),
+        (
+            "chart area\nlabels values\ndata\nQ,A,B\nq1,1,2\nq2,3,4\n",
+            ["1", "2", "3", "4"],
+        ),
+        (
+            "chart bar\nstack\nlabels values\ndata\nQ,A,B\nq1,40,60\n",
+            ["40", "60", "", ""],
+        ),
+    ] {
+        let children = expand(&element(source), None);
+        let boxes = text_boxes(&children);
+        for value in expected.iter().filter(|v| !v.is_empty()) {
+            let found = boxes.iter().find(|(text, _)| text == value);
+            let (_, h) = found.unwrap_or_else(|| panic!("{source}: no label {value} in {boxes:?}"));
+            assert!(
+                *h >= line_height,
+                "{source}: the {value} label box is {h} tall"
+            );
+        }
+    }
+    // Labels on a line or area are written above each point, as percentages when asked.
+    let percent = expand(
+        &element("chart line\nlabels percent\ndata\nQ,A,B\nq1,1,3\n"),
+        None,
+    );
+    assert!(text_boxes(&percent).iter().any(|(t, _)| t == "25%"));
+    assert!(text_boxes(&percent).iter().any(|(t, _)| t == "75%"));
+    // A stacked segment too short for its label writes none.
+    let thin = expand(
+        &element("chart bar\nstack\nlabels values\ndata\nQ,A,B\nq1,1000,1\n"),
+        None,
+    );
+    let texts = text_boxes(&thin);
+    assert!(texts.iter().any(|(t, _)| t == "1000"), "{texts:?}");
+    assert!(!texts.iter().any(|(t, _)| t == "1"), "{texts:?}");
+}
+
+#[test]
+fn automatic_series_colours_skip_the_colours_a_series_names() {
+    // 2026 would take the palette's second colour, which Target names: it takes the next free one instead.
+    let chart = parse(
+        "chart bar\nseries Target #e03131 dashed\ndata\nQuarter,2025,2026,Target\nQ1,1,2,3\n",
+    )
+    .unwrap();
+    let colours: Vec<String> = (0..chart.series.len())
+        .map(|s| chart.series_colour(s))
+        .collect();
+    assert_eq!(colours[2], "#e03131");
+    assert_eq!(colours[0], "#1971c2");
+    assert_eq!(colours[1], "#2f9e44", "{colours:?}");
+    // Each series' own colour, given to any column, is never shared by another series.
+    let chart = parse("chart line\nseries 2025 #2f9e44\nseries 2027 #1971c2\ndata\nQ,2025,2026,2027,2028\nq1,1,2,3,4\n").unwrap();
+    let colours: Vec<String> = (0..chart.series.len())
+        .map(|s| chart.series_colour(s))
+        .collect();
+    let mut unique = colours.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), colours.len(), "{colours:?}");
+    // The drawn bars carry those colours.
+    let bars = expand(
+        &element(
+            "chart bar\nseries Target #e03131\ndata\nQuarter,2025,2026,Target\nQ1,120,140,130\n",
+        ),
+        None,
+    );
+    // The bars come first; the legend's swatches follow them.
+    let fills: Vec<&str> = bars
+        .iter()
+        .filter(|c| c.kind == "rect")
+        .map(|c| c.style.fill.as_str())
+        .collect();
+    assert_eq!(fills[..3], ["#1971c2", "#2f9e44", "#e03131"], "{fills:?}");
+}
+
+#[test]
+fn a_plot_x_axis_runs_exactly_from_to_and_its_ticks_sit_inside() {
+    for source in [
+        "chart plot\nx x from -6.28 to 6.28\nfn 0\npoint -6.28 0\npoint 6.28 0\n",
+        "chart plot\nx x from -6.28 to 6.28 step pi/2\nfn 0\npoint -6.28 0\npoint 6.28 0\n",
+    ] {
+        let chart = parse(source).unwrap();
+        let plan = layout::plan(&chart, 640.0, 420.0);
+        // The constant function is sampled from one end of the x range to the other: those are the frame's sides.
+        let curve = plan
+            .parts
+            .iter()
+            .find_map(|p| match &p.shape {
+                layout::Shape::Poly { points, width, .. } if *width == 2.0 => Some(points.clone()),
+                _ => None,
+            })
+            .expect("the function is drawn");
+        let (left, right) = (curve[0][0], curve[curve.len() - 1][0]);
+        // The points at from and to sit on those sides.
+        let dots: Vec<f32> = plan
+            .parts
+            .iter()
+            .filter_map(|p| match &p.shape {
+                layout::Shape::Dot { centre, .. } => Some(centre[0]),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            (dots[0] - left).abs() < 1e-3 && (dots[1] - right).abs() < 1e-3,
+            "{dots:?} vs {left} {right}"
+        );
+        // The x tick values are inside from..to, and the axis draws no -10 or 10.
+        let ticks: Vec<f64> = plan
+            .parts
+            .iter()
+            .filter_map(|p| match &p.shape {
+                layout::Shape::Text { text, rect, .. }
+                    if (rect[0] + rect[2]) / 2.0 >= left - 0.5
+                        && (rect[0] + rect[2]) / 2.0 <= right + 0.5 =>
+                {
+                    text.parse::<f64>().ok()
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(ticks.len() >= 2, "{source}: {ticks:?}");
+        assert!(
+            ticks
+                .iter()
+                .all(|t| *t >= -6.28 - 1e-9 && *t <= 6.28 + 1e-9),
+            "{source}: {ticks:?}"
+        );
+    }
+}
+
+/// The top of the vertical axis lines in a plan: the highest point any axis reaches.
+fn axis_top(plan: &layout::Plan) -> f32 {
+    plan.parts
+        .iter()
+        .filter_map(|p| match &p.shape {
+            layout::Shape::Poly { points, stroke, .. }
+                if stroke == "#495057" && points.len() == 2 && points[0][0] == points[1][0] =>
+            {
+                Some(points[0][1].min(points[1][1]))
+            }
+            _ => None,
+        })
+        .fold(f32::MAX, f32::min)
+}
+
+#[test]
+fn the_plot_keeps_a_gap_under_its_title_and_no_label_meets_the_title() {
+    // Each source with the titles in it: the chart's, and an axis title when it has one.
+    let cases: [(&str, &[&str]); 6] = [
+        (
+            "chart bar\ntitle Sketch\nstack\ndata\nTeam,A,B\nRed,3,5\nBlue,6,2\n",
+            &["Sketch"],
+        ),
+        (
+            "chart bar\ntitle Sketch\ny Revenue\ndata\nTeam,A\nRed,8\nBlue,6\n",
+            &["Sketch", "Revenue"],
+        ),
+        (
+            "chart bar\ntitle Sketch\nhorizontal\ndata\nTeam,A\nRed,8\nBlue,6\n",
+            &["Sketch"],
+        ),
+        (
+            "chart line\ntitle Sketch\ndata\nTeam,A\nRed,8\nBlue,6\n",
+            &["Sketch"],
+        ),
+        (
+            "chart scatter\ntitle Sketch\ny kg\ndata\ncm,kg\n160,55\n185,84\n",
+            &["Sketch", "kg"],
+        ),
+        (
+            "chart plot\ntitle Sketch\ny y from 0 to 8\nfn x\n",
+            &["Sketch"],
+        ),
+    ];
+    for (source, titles) in cases {
+        let chart = parse(source).unwrap();
+        let plan = layout::plan(&chart, 640.0, 420.0);
+        let boxes: Vec<([f32; 4], String)> = plan
+            .parts
+            .iter()
+            .filter_map(|p| match &p.shape {
+                layout::Shape::Text { rect, text, .. } => Some((*rect, text.clone())),
+                _ => None,
+            })
+            .collect();
+        let title = boxes
+            .iter()
+            .find(|(_, t)| t == "Sketch")
+            .expect("the title")
+            .0;
+        let top = axis_top(&plan);
+        assert!(
+            top >= title[3] + 8.0,
+            "{source}: the plot starts at {top}, the title ends at {}",
+            title[3]
+        );
+        // No label box overlaps a title box, whether the chart's or an axis title's.
+        for (title_box, text) in boxes.iter().filter(|(_, t)| titles.contains(&t.as_str())) {
+            for (other, other_text) in boxes.iter().filter(|(_, t)| t != text) {
+                let overlap_x = title_box[2].min(other[2]) - title_box[0].max(other[0]);
+                let overlap_y = title_box[3].min(other[3]) - title_box[1].max(other[1]);
+                assert!(
+                    !(overlap_x > 0.5 && overlap_y > 0.5),
+                    "{source}: {text:?} {title_box:?} overlaps {other_text:?} {other:?}"
+                );
+            }
+        }
+    }
+}
