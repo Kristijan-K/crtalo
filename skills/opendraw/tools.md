@@ -2,13 +2,13 @@
 
 These are the tools of the `opendraw-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `look`, `revise`, `place`, `stamps`, `layout_align`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `look`, `revise`, `place`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`.
 
 
 ## Rules for every call
 
 - `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list`, `stamps` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
-- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `revise`, `place`, `layout_align`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
+- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `revise`, `place`, `layout_align`, `tidy`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A problem in a call is reported all at once, each with a `path` (for example `strokes[0].hand`) and a `problem`. Nothing changes. Send one corrected call.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
@@ -25,6 +25,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `list` `limit` | 1 to 200 (default 50) |
 | `canvas_open` `size` | 50 to 20,000 on each side (default `[1200, 800]`) |
 | `layout_align` `gap` | 0 to 1,000 (default 24) |
+| `tidy` `ids` | 1 to 500 elements or group names, or one `region` |
 | `place` `box` | 4 to 20,000 |
 | `create_drawing` plan | 1 to 500 elements |
 | `create_drawing` `video` `duration_seconds` | 2 to 60 |
@@ -318,6 +319,20 @@ Lines elements up: on the grid, or in a row or column with equal gaps.
 | `gap` | The space between the elements, 0 to 1,000 (default 24). |
 
 Answer: as for `draw`.
+
+### `tidy`
+
+Runs the app's deterministic Region Tidy, not the AI Tidy. It snaps sizes and corners to the grid, levels boxes that are nearly in a row or column, gives rows and columns of three or more equal gaps, and straightens nearly horizontal or vertical loose lines and arrows. It needs no model and the same input always gives the same drawing.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `ids` | Exact element ids or group names to tidy. Mutually exclusive with `region`. |
+| `region` | `[x, y, w, h]` in world units: tidy what is mostly inside it, as the Region tool does. Mutually exclusive with `ids`. |
+
+Give exactly one of `ids` or `region`. Locked, hidden and rotated elements are skipped; lanes, frames and pictures keep their own geometry, and parents, field ids, labels and bound endpoints are kept. An empty `region` changes nothing and is not the whole canvas. A scope error leaves the drawing untouched and spends no revision. Use `layout_align` when you want to choose the row, column, gap or grid yourself; use the AI Tidy mode when a sketch should be redrawn rather than regularised.
+
+Answer: as for `draw`, plus `changed` (how many elements the engine changed) and `tidy` (`engine` and `scope`). A no-op answers `changed` 0 and a `note`.
 
 ### `finish`
 

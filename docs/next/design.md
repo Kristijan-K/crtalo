@@ -100,7 +100,7 @@ All stages belong to one run and commit as **one undo step**, as today. The mode
 | **Draw** | Pen strokes and stages. Shapes only if asked. |
 | **Annotate** | Marks over an image or code without altering it, anchored so marks move with it. |
 | **Diagram** | Clean or sketch shapes with bound connectors. |
-| **Tidy** | Today's Beautify, plus "ink over my sketch" and "recognise shapes". |
+| **Tidy** | Today's Beautify, plus "ink over my sketch" and "recognise shapes". This is the AI Tidy. The separate deterministic Region Tidy (grid, alignment, spacing, straightening; no model) is shared with the MCP `tidy` tool. |
 
 ### It should feel like working next to someone
 

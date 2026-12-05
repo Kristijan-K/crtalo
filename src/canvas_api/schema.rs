@@ -402,6 +402,23 @@ fn layout_align() -> Tool {
     }
 }
 
+fn tidy() -> Tool {
+    Tool {
+        name: "tidy",
+        title: "Tidy deterministically",
+        read_only: false,
+        destructive: false,
+        description: r##"Deterministic Tidy (the app's Region Tidy, not AI Tidy): snap to the grid, level nearly aligned boxes, space rows/columns of three or more, and straighten nearly straight loose connectors. Give ids or a region [x,y,w,h]; an empty region changes nothing. Locked and rotated elements are skipped; lanes, frames and parents keep their geometry. Example: {"region":[40,40,500,300]} or {"ids":["web","api"]}"##,
+        schema: object(
+            &[],
+            json!({
+                "ids": ids(),
+                "region": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"[x, y, w, h] in world units"},
+            }),
+        ),
+    }
+}
+
 fn headless() -> Vec<Tool> {
     let job = || text("Drawing id");
     vec![
@@ -439,6 +456,7 @@ fn headless() -> Vec<Tool> {
         callouts(),
         stamps(),
         layout_align(),
+        tidy(),
         finish(Profile::Headless),
         Tool {
             name: "export",
@@ -594,6 +612,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             callouts(),
             stamps(),
             layout_align(),
+            tidy(),
             finish(profile),
         ],
     };
@@ -686,12 +705,12 @@ How to work: get_state, then look closely at the part in question with crop and 
         Mode::Diagram => {
             r##"You make editable diagrams and wireframes on a person's canvas.
 
-How to work: get_state, then place shapes near the pointer inside the view, and connect them with arrows whose from and to are element ids so they stay attached. Read left to right or top to bottom, with equal gaps of 60–120 units, boxes wide enough for their labels, and short labels. For architecture use lane, database, and erd_table shapes. Give lane contents a parent; use field ids for ERD endpoints and 0..1, 1, 0..*, 1..* for cardinality. Use diagram to edit membership or ERD fields. Colour by meaning with at most four hues. Use letter or draw only for handwritten extras the request asks for. Connect to existing elements by their ids instead of drawing them again. look to check for overlaps, crossing arrows and text that does not fit, correct it with revise or layout_align, then finish."##
+How to work: get_state, then place shapes near the pointer inside the view, and connect them with arrows whose from and to are element ids so they stay attached. Read left to right or top to bottom, with equal gaps of 60–120 units, boxes wide enough for their labels, and short labels. For architecture use lane, database, and erd_table shapes. Give lane contents a parent; use field ids for ERD endpoints and 0..1, 1, 0..*, 1..* for cardinality. Use diagram to edit membership or ERD fields. Colour by meaning with at most four hues. Use letter or draw only for handwritten extras the request asks for. Connect to existing elements by their ids instead of drawing them again. look to check for overlaps, crossing arrows and text that does not fit, correct it with revise, layout_align or the deterministic tidy, then finish."##
         }
         Mode::Tidy => {
             r##"You clean up what is already on a person's canvas without changing what it says or means.
 
-How to work: get_state with full detail for the elements you may change, then look. Keep every label, connection and idea. Preserve lane parents, row ids and relationship endpoints; move a lane with its children, and use diagram for ERD field edits. Align and space things with layout_align or revise, straighten what was meant to be straight, make sizes and colours consistent. Where a sketched outline clearly means a shape, replace it; to ink over a sketch, use revise replace with a better line for the same id. If a selection was given, change only the selected elements and add nothing. Change nothing that is already fine. look to check, then finish."##
+How to work: get_state with full detail for the elements you may change, then look. Keep every label, connection and idea. Preserve lane parents, row ids and relationship endpoints; move a lane with its children, and use diagram for ERD field edits. Align and space things with the deterministic tidy (exact ids or a region), or choose a layout with layout_align or revise; straighten what was meant to be straight, make sizes and colours consistent. Where a sketched outline clearly means a shape, replace it; to ink over a sketch, use revise replace with a better line for the same id. If a selection was given, change only the selected elements and add nothing. Change nothing that is already fine. look to check, then finish."##
         }
     };
     format!("{body}\n\n{SAFETY}")
@@ -809,15 +828,16 @@ mod tests {
             "shapes",
             "place",
             "layout_align",
+            "tidy",
             "finish",
         ] {
             assert!(names(Profile::Editor).contains(&name.to_owned()), "{name}");
         }
         // The typed architecture editor adds a tool and a nested field schema.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 21_100, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 22_100, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 26_600,
+            size(Profile::Headless) <= 28_000,
             "{}",
             size(Profile::Headless)
         );
@@ -825,6 +845,20 @@ mod tests {
             assert_eq!(tool["inputSchema"]["type"], "object");
             assert!(tool["annotations"]["openWorldHint"] == false);
         }
+    }
+
+    #[test]
+    fn tidy_is_a_revision_checked_headless_edit_with_ids_or_a_region() {
+        let tidy = tools(Profile::Headless)
+            .into_iter()
+            .find(|tool| tool["name"] == "tidy")
+            .expect("the headless server offers tidy");
+        let required = tidy["inputSchema"]["required"].as_array().unwrap();
+        assert!(required.contains(&json!("id")));
+        assert!(required.contains(&json!("revision")));
+        let properties = tidy["inputSchema"]["properties"].as_object().unwrap();
+        assert!(properties.contains_key("ids") && properties.contains_key("region"));
+        assert!(!tidy["annotations"]["readOnlyHint"].as_bool().unwrap());
     }
 
     #[test]
@@ -898,10 +932,10 @@ mod tests {
                     .find("Example: ")
                     .unwrap_or_else(|| panic!("{name} has no example"))
                     + 9;
-                let mode = if matches!(name, "layout_align" | "canvas_layout_align") {
-                    Mode::Diagram
-                } else {
-                    Mode::Draw
+                let mode = match name {
+                    "layout_align" | "canvas_layout_align" => Mode::Diagram,
+                    "tidy" => Mode::Tidy,
+                    _ => Mode::Draw,
                 };
                 for example in description[start..].split(" or ") {
                     let args: Value = serde_json::from_str(example.trim())
@@ -931,7 +965,7 @@ mod tests {
                             &mut host,
                         );
                     }
-                    if matches!(name, "layout_align" | "canvas_layout_align") {
+                    if matches!(name, "layout_align" | "canvas_layout_align" | "tidy") {
                         call(
                             &mut draft,
                             "shapes",

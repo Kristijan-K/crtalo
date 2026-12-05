@@ -108,7 +108,7 @@ def main():
                 except urllib.error.HTTPError as error:
                     assert error.code == 401
             tools = rpc("tools/list")["tools"]
-            assert {"canvas_open", "get_state", "draw", "fill", "letter", "look", "revise", "place", "stamps", "shapes", "diagram", "finish", "wait", "export", "list", "open_in_editor", "create_drawing", "get_drawing"} <= {tool["name"] for tool in tools}
+            assert {"canvas_open", "get_state", "draw", "fill", "letter", "look", "revise", "place", "stamps", "shapes", "diagram", "layout_align", "tidy", "finish", "wait", "export", "list", "open_in_editor", "create_drawing", "get_drawing"} <= {tool["name"] for tool in tools}
             assert "id" not in next(tool for tool in tools if tool["name"] == "stamps")["inputSchema"].get("required", [])
             assert all("annotations" in tool for tool in tools)
             assert len(rpc("prompts/list")["prompts"]) == 3
@@ -252,6 +252,32 @@ def main():
             imported, _ = tool("place", {"id": sid, "revision": 1, "mermaid": "flowchart LR\n  A[Start] --> B[Done]\n", "at": [400, 300], "box": 300})
             assert imported["revision"] == 2 and imported["placed"] == "mermaid", imported
             assert imported["bounds"][0] == 400 and imported["bounds"][1] == 300 and abs(imported["bounds"][2] - 300) < 0.5, imported["bounds"]
+
+            # Deterministic Tidy over MCP: revision-checked, exact scope, and a no-op stays a no-op.
+            tidy_open, _ = tool("canvas_open", {"title": "Deterministic tidy", "size": [900, 700]})
+            tid = tidy_open["id"]
+            tool("shapes", {"id": tid, "revision": 0, "shapes": [
+                {"id": "one", "kind": "rect", "at": [113, 101], "box": [151, 61]},
+                {"id": "two", "kind": "rect", "at": [339, 117], "box": [151, 61]},
+                {"id": "three", "kind": "rect", "at": [613, 104], "box": [151, 61]},
+                {"id": "outside", "kind": "rect", "at": [760, 500], "box": [96, 48]},
+                {"id": "turned", "kind": "rect", "at": [339, 331], "box": [151, 61], "rotation": 20},
+            ]})
+            empty, _ = tool("tidy", {"id": tid, "revision": 1, "region": [700, 40, 20, 20]})
+            assert empty["changed"] == 0 and empty["revision"] == 1, empty
+            assert "Nothing is in this region" in empty["note"], empty
+            missing_tidy, _ = tool("tidy", {"id": tid, "ids": ["one"]}, True)
+            assert "revision is required" in str(missing_tidy)
+            stale_tidy, _ = tool("tidy", {"id": tid, "revision": 0, "ids": ["one"]}, True)
+            assert "revision" in str(stale_tidy)
+            tidied, _ = tool("tidy", {"id": tid, "revision": 1, "ids": ["one", "two", "three"]})
+            assert tidied["revision"] == 2 and tidied["changed"] == 3, tidied
+            tidied_doc = json.loads(pathlib.Path(tidy_open["document_path"]).read_text())
+            tidy_elements = {element["id"]: element for element in tidied_doc["elements"]}
+            assert tidy_elements["turned"]["rotation"] == 20
+            assert len({round(tidy_elements[i]["y"] + tidy_elements[i]["h"] / 2, 4) for i in ("one", "two", "three")}) == 1
+            again, _ = tool("tidy", {"id": tid, "revision": 2, "ids": ["one", "two", "three"]})
+            assert again["changed"] == 0 and again["revision"] == 2, again
             tool("open_in_editor", {"id":"../../outside"}, True)
             svg, _ = tool("export", {"id":drawing,"format":"svg"})
             assert svg["export"]["format"] == "svg", svg

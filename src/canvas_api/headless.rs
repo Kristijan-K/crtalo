@@ -143,7 +143,7 @@ pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
         "open_in_editor" => result(open_editor(s, args)),
         "export" => result(export(s, args)),
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins"
-        | "callouts" | "finish" | "get_state" | "layout_align" | "diagram" => {
+        | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "diagram" => {
             result(drawing_call(s, name, args))
         }
         _ => return None,
@@ -337,6 +337,7 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
             | "pins"
             | "callouts"
             | "layout_align"
+            | "tidy"
             | "diagram"
     ) && rest.get("revision").is_none_or(Value::is_null)
     {
