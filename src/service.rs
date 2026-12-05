@@ -32,6 +32,8 @@ use uuid::Uuid;
 
 const MAX_REQUEST: usize = 24_000_000;
 const MAX_JOBS: usize = 4;
+/// The largest preview or export served into memory. Document reads have their own tighter limit.
+const MAX_SERVED_FILE: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -410,10 +412,9 @@ fn read_job(s: &Service, id: &str) -> Result<Job, String> {
         return Err("Unknown job".into());
     }
     let file = dir.join("job.json");
-    if !fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file() && m.len() <= 1_000_000) {
-        return Err("Unknown job".into());
-    }
-    let data = fs::read(file).map_err(|_| "Unknown job")?;
+    let data = persistence::read_regular_bounded(&file, 1_000_000)
+        .map_err(|_| "Unknown job")?
+        .ok_or("Unknown job")?;
     serde_json::from_slice(&data).map_err(|_| "Invalid job record".into())
 }
 /// The start time of a process, in clock ticks since boot, from `/proc/<pid>/stat`.
@@ -785,11 +786,17 @@ async fn get_file(
         return StatusCode::NOT_FOUND.into_response();
     }
     let path = s.root.join(id).join(&name);
-    if !regular_file(&path) {
-        return StatusCode::NOT_FOUND.into_response();
-    }
-    match fs::read(path) {
-        Ok(bytes) => (
+    let bytes = if name == "drawing.rune-canvas.json" {
+        persistence::read_headless_bytes(&path).ok().flatten()
+    } else {
+        // A preview or export is opened through a non-following descriptor too: a symlink or a
+        // FIFO swapped in after the name check must not escape the job folder or block a worker.
+        persistence::read_regular_bounded(&path, MAX_SERVED_FILE)
+            .ok()
+            .flatten()
+    };
+    match bytes {
+        Some(bytes) => (
             [
                 (header::CONTENT_TYPE, content_type(&name)),
                 (header::CACHE_CONTROL, "no-store"),
@@ -797,7 +804,7 @@ async fn get_file(
             bytes,
         )
             .into_response(),
-        Err(_) => StatusCode::NOT_FOUND.into_response(),
+        None => StatusCode::NOT_FOUND.into_response(),
     }
 }
 /// Whether a name is one `export_file` makes: `export-<label>-<nnn>.<ext>`, where the label is
@@ -822,10 +829,6 @@ fn is_export_name(name: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
         && counter.len() >= 3
         && counter.bytes().all(|b| b.is_ascii_digit())
-}
-/// Whether a path is a regular file; a symbolic link, even to a file, is not.
-fn regular_file(path: &FsPath) -> bool {
-    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
 }
 /// The content type of a file the service serves, from its extension.
 fn content_type(name: &str) -> &'static str {
@@ -981,8 +984,13 @@ mod tests {
         fs::write(&target, b"outside").unwrap();
         let link = dir.join("export-drawing-001.png");
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        assert!(!super::regular_file(&link));
-        assert!(super::regular_file(&target));
+        assert!(persistence::read_regular_bounded(&link, 1024).is_err());
+        assert_eq!(
+            persistence::read_regular_bounded(&target, 1024)
+                .unwrap()
+                .unwrap(),
+            b"outside"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 

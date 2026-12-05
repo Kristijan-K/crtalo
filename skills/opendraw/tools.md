@@ -94,19 +94,27 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `mode` | `draw` (pen strokes, default), `annotate`, `diagram`, or `tidy`. |
 | `live` | `true` draws in an open window that allows chats to draw. Use only when the person has allowed it. |
 | `window` | Which window, an id from `list`, when several allow drawing. |
-| `accept_external` | Conflict recovery only. After the owner confirms, `true` adopts the validated editable file rather than merging it with the record. Requires `id` and the recorded `revision` from the error. The old record and a reopenable copy (with images embedded) are backed up; the file itself is not overwritten. |
+| `accept_external` | Conflict recovery only. After the owner confirms, `true` adopts the validated editable file rather than merging it with the record. Requires `id`, the recorded `revision` and the exact `external_digest` from the error. The old record and a reopenable copy (with images embedded) are backed up; the file itself is not overwritten. |
 | `revision` | Recorded revision from the conflict, required with `accept_external:true`. |
+| `external_digest` | The exact 64-character digest from the conflict error, required with `accept_external:true`. It binds the approval to the reviewed bytes. If the file changed, the call is refused, reports the new digest, and the owner must confirm again. |
 
 Answer: `id`, `revision`, `title`, `canvas` (`[x, y, w, h]`), `document_path`.
 
 If the editor saved the file, headless reads and edits report a conflict rather than silently
 replacing it. Ask the owner which version to keep; `open_in_editor` and Save As preserve the file.
-Keep the associated `drawing.assets` folder and `canvas.json` as well. If the owner chooses the
-editable file, use `accept_external` as above, then use the new revision. This is explicit conflict
-recovery, not live two-way synchronization. Invalid or missing files/assets cannot be accepted.
-An interrupted headless save can also leave `drawing-before-save-<id>.rune-canvas.json` in the job
-folder: that is the exact previous file, including any embedded images. To open a non-embedded
-backup, first copy `drawing.assets` to `drawing-before-save-<id>.assets` beside it.
+Keep the associated `drawing.assets` folder, `canvas.json` and any
+`baseline-<revision>-<digest>.rune-canvas.json` copies as well. If the owner chooses the editable
+file, use `accept_external` with the `revision` and `external_digest` from the conflict, then use
+the new revision. The digest is proof that the owner reviewed those exact bytes: an A→B change is
+refused with B's digest, so ask again. This is explicit conflict recovery, not live two-way
+synchronization. Invalid or missing files/assets cannot be accepted.
+Each recorded version keeps a self-contained baseline with its images embedded, so it survives an
+editor pruning the shared image cache. An interrupted headless save can also leave
+`drawing-before-save-<id>.rune-canvas.json` in the job folder: that is the exact previous file,
+including any embedded images. To open a non-embedded backup, first copy `drawing.assets` to
+`drawing-before-save-<id>.assets` beside it. Run one service per data folder. Stop or quiesce any
+older service or editor build that does not take the shared document lock before upgrading; a
+non-cooperating writer is only detected afterwards as a conflict, never merged.
 
 ### `get_state`
 

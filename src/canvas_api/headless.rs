@@ -33,10 +33,13 @@ struct Stored {
     /// Exact bytes of the editable file paired with this record. Missing in older records.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     artifact_sha256: Option<String>,
+    /// Digest of the self-contained baseline saved independently of editor caches.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    baseline_sha256: Option<String>,
 }
 
 impl Stored {
-    fn draft(self, assets: PathBuf) -> Draft {
+    fn draft(self, assets: PathBuf, cache: PathBuf) -> Draft {
         let mode = Mode::ALL
             .into_iter()
             .find(|m| m.name() == self.mode)
@@ -49,6 +52,7 @@ impl Stored {
         d.looks = self.looks;
         d.strokes_since_look = self.strokes_since_look;
         d.stage = self.stage;
+        d.assets.push(cache);
         d.assets.push(assets);
         d.assets.push(crate::assets::embedded_folder());
         d
@@ -65,6 +69,7 @@ impl Stored {
             strokes_since_look: d.strokes_since_look,
             stage: d.stage,
             artifact_sha256: None,
+            baseline_sha256: None,
         }
     }
 }
@@ -87,36 +92,252 @@ fn dir(s: &Service, id: &str) -> Result<PathBuf, String> {
 fn asset_dir(dir: &Path) -> PathBuf {
     crate::assets::folder_for(&dir.join("drawing.rune-canvas.json"))
 }
+fn embedded_cache(dir: &Path) -> PathBuf {
+    dir.join(".headless-embedded-assets")
+}
 fn checksum(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
 fn read_stored(dir: &Path) -> Result<Option<Stored>, String> {
     let path = dir.join("canvas.json");
-    match fs::symlink_metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("Cannot read drawing record: {e}")),
-        Ok(m) if !m.file_type().is_file() || m.len() > 64_000_000 => {
-            return Err(
-                "Invalid or oversized drawing record; both files have been preserved".into(),
-            );
-        }
-        Ok(_) => {}
-    }
-    let data = fs::read(&path).map_err(|e| e.to_string())?;
-    if data.len() > 64_000_000 {
-        return Err("Drawing record is too large; both files have been preserved".into());
-    }
+    let Some(data) = crate::persistence::read_regular_bounded(&path, 64_000_000)? else {
+        return Ok(None);
+    };
     let stored: Stored = serde_json::from_slice(&data)
         .map_err(|_| "Invalid drawing record; both files have been preserved")?;
     stored.document.validate()?;
     Ok(Some(stored))
 }
 
-fn conflict(id: &str, revision: u64, reason: &str) -> String {
-    format!(
-        "Drawing conflict at recorded revision {revision}: {reason}. The editable file and canvas.json have not been overwritten. Use open_in_editor and Save As to preserve the file; also keep canvas.json, drawing.assets and any drawing-before-save-* files as backups. After the owner confirms the file should replace the recorded version, call canvas_open with id {id}, accept_external:true and revision:{revision}. This validates the file, backs up the old record and advances the revision; it does not merge changes."
-    )
+#[derive(Debug)]
+enum LoadError {
+    General(String),
+    Conflict {
+        id: String,
+        revision: u64,
+        digest: Option<String>,
+        reason: String,
+    },
+}
+
+impl From<String> for LoadError {
+    fn from(value: String) -> Self {
+        Self::General(value)
+    }
+}
+impl From<&str> for LoadError {
+    fn from(value: &str) -> Self {
+        Self::General(value.into())
+    }
+}
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::General(message) => f.write_str(message),
+            Self::Conflict {
+                id,
+                revision,
+                digest,
+                reason,
+            } => write!(
+                f,
+                "Drawing conflict at recorded revision {revision}: {reason}. The editable file and record have not been overwritten. Preserve the job folder and review the current file. After the owner confirms that exact file, call canvas_open with id {id}, accept_external:true, revision:{revision}, and external_digest from this conflict ({}). This does not merge changes.",
+                digest
+                    .as_deref()
+                    .unwrap_or("unavailable; repair or save a copy first")
+            ),
+        }
+    }
+}
+impl LoadError {
+    fn to_mcp(&self) -> Value {
+        let mut result = ToolResult::error(self.to_string());
+        if let Self::Conflict {
+            id,
+            revision,
+            digest,
+            ..
+        } = self
+        {
+            result.value["id"] = json!(id);
+            result.value["recorded_revision"] = json!(revision);
+            result.value["external_digest"] = json!(digest);
+        }
+        result.to_mcp()
+    }
+}
+fn conflict(id: &str, revision: u64, reason: &str, bytes: Option<&[u8]>) -> LoadError {
+    LoadError::Conflict {
+        id: id.into(),
+        revision,
+        digest: bytes.map(checksum),
+        reason: reason.into(),
+    }
+}
+
+fn legacy_revision(bytes: &[u8]) -> u64 {
+    let digest = Sha256::digest(bytes);
+    u64::from_be_bytes(digest[..8].try_into().unwrap()) & ((1u64 << 52) - 1)
+}
+
+fn is_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn baseline_path(dir: &Path, revision: u64, artifact_hash: &str) -> Result<PathBuf, String> {
+    if !is_digest(artifact_hash) {
+        return Err("Invalid baseline identifier".into());
+    }
+    Ok(dir.join(format!(
+        "baseline-{revision}-{artifact_hash}.rune-canvas.json"
+    )))
+}
+
+/// A durable standalone copy of the recorded scene and *all* its images. The immutable name
+/// includes the artifact digest, so a failed approval of A never blocks a subsequent review of B.
+fn write_baseline(
+    dir: &Path,
+    revision: u64,
+    artifact_hash: &str,
+    document: &Document,
+    folders: &[PathBuf],
+) -> Result<(PathBuf, String), String> {
+    let path = baseline_path(dir, revision, artifact_hash)?;
+    let mut baseline = document.clone();
+    baseline.embed_assets = true;
+    let baseline = crate::persistence::embedded(&baseline, folders)?;
+    let expected = crate::persistence::checked_bytes(&path, &baseline)?;
+    match crate::persistence::read_headless_bytes(&path)? {
+        Some(existing) if existing == expected => {}
+        Some(_) => return Err("An existing baseline differs; nothing was overwritten".into()),
+        None => match crate::persistence::create_new(&path, &baseline)? {
+            Some(written) if written == expected => {}
+            Some(_) => {
+                return Err(
+                    "Baseline serialization changed; the existing files were preserved".into(),
+                );
+            }
+            None => {
+                let existing = crate::persistence::read_headless_bytes(&path)?
+                    .ok_or("The baseline disappeared; nothing was overwritten")?;
+                if existing != expected {
+                    return Err("An existing baseline differs; nothing was overwritten".into());
+                }
+            }
+        },
+    }
+    crate::persistence::sync_recovery_directory(dir)?;
+    Ok((path, checksum(&expected)))
+}
+
+/// Find and validate the recorded baseline. Pre-upgrade records had no baseline digest; if one
+/// was migrated while the editable file still matched, it is accepted only after checking the
+/// whole scene. A v2/v3 migration can leave more than one name for the same recorded scene, so
+/// every candidate is checked and an unambiguous content match is used rather than guessing.
+fn read_baseline(dir: &Path, stored: &Stored) -> Result<(PathBuf, Vec<u8>), String> {
+    let mut candidates = if let Some(hash) = &stored.artifact_sha256 {
+        vec![baseline_path(dir, stored.revision, hash)?]
+    } else {
+        let prefix = format!("baseline-{}-", stored.revision);
+        let mut candidates = Vec::new();
+        for (index, entry) in fs::read_dir(dir).map_err(|e| e.to_string())?.enumerate() {
+            if index >= 10_000 {
+                return Err("Too many job files to identify a baseline safely".into());
+            }
+            let entry = entry.map_err(|e| e.to_string())?;
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if let Some(digest) = name
+                .strip_prefix(&prefix)
+                .and_then(|s| s.strip_suffix(".rune-canvas.json"))
+                && is_digest(digest)
+            {
+                candidates.push(entry.path());
+            }
+        }
+        if candidates.is_empty() {
+            return Err(
+                "The pre-upgrade baseline is missing; keep the job folder and recover manually"
+                    .into(),
+            );
+        }
+        candidates.sort();
+        candidates
+    };
+    let mut found = Vec::new();
+    let mut first_error = None;
+    for path in candidates.drain(..) {
+        match read_baseline_file(dir, &path, stored) {
+            Ok(value) => found.push(value),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    match found.len() {
+        1 => Ok(found.remove(0)),
+        0 => Err(first_error.unwrap_or_else(|| {
+            "The pre-upgrade baseline is missing or ambiguous; keep the job folder and recover manually".into()
+        })),
+        _ => {
+            // Every returned candidate was checked against the recorded scene. Multiple names
+            // arise only from v2/v3 migration copies; choose deterministically, never by mtime.
+            found.sort_by(|a, b| a.0.cmp(&b.0));
+            Ok(found.remove(0))
+        }
+    }
+}
+
+fn read_baseline_file(
+    dir: &Path,
+    path: &Path,
+    stored: &Stored,
+) -> Result<(PathBuf, Vec<u8>), String> {
+    let bytes = crate::persistence::read_headless_bytes(path)?.ok_or(
+        "The self-contained baseline is missing; keep the job folder and recover manually",
+    )?;
+    if stored
+        .baseline_sha256
+        .as_ref()
+        .is_some_and(|expected| checksum(&bytes) != *expected)
+    {
+        return Err("The self-contained baseline was changed; keep it and recover manually".into());
+    }
+    let mut document =
+        crate::persistence::checked_external_bytes(path, &bytes, &embedded_cache(dir))?;
+    if !document.embed_assets {
+        return Err("The recorded baseline does not embed its images".into());
+    }
+    document.embed_assets = stored.document.embed_assets;
+    let mut recorded = stored.document.clone();
+    crate::scene::retire_default_fills(&mut recorded);
+    if document != recorded {
+        return Err("The baseline does not match the recorded drawing; recover manually".into());
+    }
+    Ok((path.to_path_buf(), bytes))
+}
+
+fn pending_backups(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut backups = Vec::new();
+    for (index, entry) in fs::read_dir(dir).map_err(|e| e.to_string())?.enumerate() {
+        if index >= 10_000 {
+            return Err("Too many job files to check for interrupted saves".into());
+        }
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if let Some(id) = name
+            .strip_prefix("drawing-before-save-")
+            .and_then(|s| s.strip_suffix(".rune-canvas.json"))
+            && id.len() == 32
+            && id.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            backups.push(entry.path());
+        }
+    }
+    Ok(backups)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -127,15 +348,37 @@ struct Review {
 }
 
 /// Caller holds the document lock. A mismatch is never silently reconciled.
-fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), String> {
+fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), LoadError> {
     let dir = dir(s, id)?;
     let job = read_job(s, id)?;
     let path = dir.join("drawing.rune-canvas.json");
     let (stored, bytes) = if let Some(mut stored) = read_stored(&dir).map_err(|e| format!("{e}. Open the editable file in the editor and Save As; keep the entire job folder for recovery."))? {
-        let bytes = crate::persistence::read_bytes(&path)
-            .map_err(|e| conflict(id, stored.revision, &e))?
-            .ok_or_else(|| conflict(id, stored.revision, "the editable file is missing"))?;
+        let bytes = crate::persistence::read_headless_bytes(&path)
+            .map_err(|e| conflict(id, stored.revision, &e, None))?
+            .ok_or_else(|| conflict(id, stored.revision, "the editable file is missing", None))?;
         let actual = checksum(&bytes);
+        // A legacy record has no digest. Parse and materialise the actual file before
+        // reconstructing its bytes: the shared image cache may already be pruned, but the file
+        // itself still carries the images its record references.
+        let legacy_file = if stored.artifact_sha256.is_none() {
+            Some(
+                crate::persistence::checked_external_bytes(
+                    &path,
+                    &bytes,
+                    &embedded_cache(&dir),
+                )
+                .map_err(|e| {
+                    conflict(
+                        id,
+                        stored.revision,
+                        &format!("invalid editable file: {e}"),
+                        Some(&bytes),
+                    )
+                })?,
+            )
+        } else {
+            None
+        };
         let matches = match &stored.artifact_sha256 {
             Some(hash) => *hash == actual,
             // Legacy records did not keep a digest. Reconstruct exactly what their save wrote;
@@ -143,9 +386,13 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), String>
             None => {
                 let mut document = crate::persistence::embedded(
                     &stored.document,
-                    &[asset_dir(&dir), crate::assets::embedded_folder()],
+                    &[
+                        embedded_cache(&dir),
+                        asset_dir(&dir),
+                        crate::assets::embedded_folder(),
+                    ],
                 )
-                .map_err(|e| conflict(id, stored.revision, &e))?;
+                .map_err(|e| conflict(id, stored.revision, &e, Some(&bytes)))?;
                 let expected = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
                 if checksum(&expected) == actual {
                     true
@@ -165,21 +412,44 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), String>
                 id,
                 stored.revision,
                 "the editable file differs from its record or a save was interrupted",
+                Some(&bytes),
             ));
         }
         // Check the legacy bytes first, then apply the same load migration to both copies.
         crate::scene::retire_default_fills(&mut stored.document);
         // A valid but damaged or independently edited record must not be trusted merely because
         // its stored digest still names the file. Compare the actual document as well.
-        let mut file_doc = crate::persistence::read_document(&bytes)
-            .map_err(|e| conflict(id, stored.revision, &format!("invalid editable file: {e}")))?;
-        file_doc.embedded_assets.clear();
+        let file_doc = match legacy_file {
+            Some(document) => document,
+            None => crate::persistence::checked_external_bytes(
+                &path,
+                &bytes,
+                &embedded_cache(&dir),
+            )
+            .map_err(|e| {
+                conflict(
+                    id,
+                    stored.revision,
+                    &format!("invalid editable file: {e}"),
+                    Some(&bytes),
+                )
+            })?,
+        };
         if file_doc != stored.document {
             return Err(conflict(
                 id,
                 stored.revision,
                 "the document and revision record disagree",
+                Some(&bytes),
             ));
+        }
+        let folders = [embedded_cache(&dir), asset_dir(&dir), crate::assets::embedded_folder()];
+        if stored.baseline_sha256.is_some() {
+            read_baseline(&dir, &stored).map_err(|e| conflict(id, stored.revision, &e, Some(&bytes)))?;
+        } else {
+            // Migrate old records while their editable file still matches, without rewriting either.
+            write_baseline(&dir, stored.revision, &actual, &file_doc, &folders)
+                .map_err(|e| conflict(id, stored.revision, &e, Some(&bytes)))?;
         }
         (stored, bytes)
     } else {
@@ -188,11 +458,18 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), String>
         }
         // A legacy job has no trusted digest. Refuse damaged or missing assets rather than
         // loading it permissively and later rewriting a stripped or incomplete document.
-        let (document, bytes) = crate::persistence::load_for_recovery(&path)?;
+        let bytes = crate::persistence::read_headless_bytes(&path)?
+            .ok_or("The editable drawing is missing")?;
+        let revision = legacy_revision(&bytes);
+        let pending = pending_backups(&dir)?;
+        if !pending.is_empty() {
+            return Err(conflict(id, revision, "a recordless legacy save was interrupted; preserve and review drawing-before-save-* backups before deciding", Some(&bytes)));
+        }
+        let document = crate::persistence::checked_external_bytes(&path, &bytes, &embedded_cache(&dir))?;
         // Old create_drawing jobs have no record. Tie their first revision to the exact file,
         // so an external edit between a read and the first mutation makes that revision stale.
-        let digest = Sha256::digest(&bytes);
-        let revision = u64::from_be_bytes(digest[..8].try_into().unwrap()) & ((1u64 << 52) - 1);
+        let folders = [embedded_cache(&dir), asset_dir(&dir), crate::assets::embedded_folder()];
+        write_baseline(&dir, revision, &checksum(&bytes), &document, &folders)?;
         (
             Stored {
                 document,
@@ -205,12 +482,13 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), String>
                 strokes_since_look: 0,
                 stage: None,
                 artifact_sha256: None,
+                baseline_sha256: None,
             },
             bytes,
         )
     };
     stored.document.validate()?;
-    let mut draft = stored.draft(asset_dir(&dir));
+    let mut draft = stored.draft(asset_dir(&dir), embedded_cache(&dir));
     let review_path = dir.join("review.json");
     if fs::metadata(&review_path).is_ok_and(|m| m.is_file() && m.len() <= 1024)
         && let Ok(data) = fs::read(review_path)
@@ -245,7 +523,7 @@ fn preserve_before_save(path: &Path, before: &[u8]) -> Result<PathBuf, String> {
     }
     crate::persistence::sync_recovery_directory(dir)
         .map_err(|e| format!("Cannot sync previous drawing at {}: {e}", backup.display()))?;
-    if crate::persistence::read_bytes(path)?.as_deref() != Some(before) {
+    if crate::persistence::read_headless_bytes(path)?.as_deref() != Some(before) {
         return Err(format!(
             "The editable file changed during this call; it was not overwritten. The previous-file backup is {}",
             backup.display()
@@ -258,13 +536,23 @@ fn preserve_before_save(path: &Path, before: &[u8]) -> Result<PathBuf, String> {
 /// interruption between the two leaves a detectable conflict and the previous exact file.
 fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(), String> {
     let path = dir.join("drawing.rune-canvas.json");
+    let previous = read_stored(dir).ok().flatten();
     let document = crate::persistence::embedded(&draft.document, &draft.assets)?;
     let bytes = crate::persistence::checked_bytes(&path, &document)?;
     let mut stored = Stored::from_draft(draft);
-    stored.artifact_sha256 = Some(checksum(&bytes));
+    let artifact_hash = checksum(&bytes);
+    let (_, baseline_hash) = write_baseline(
+        dir,
+        draft.revision,
+        &artifact_hash,
+        &draft.document,
+        &draft.assets,
+    )?;
+    stored.artifact_sha256 = Some(artifact_hash);
+    stored.baseline_sha256 = Some(baseline_hash);
     let record = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
     let backup = if let Some(before) = before {
-        if crate::persistence::read_bytes(&path)?.as_deref() != Some(before) {
+        if crate::persistence::read_headless_bytes(&path)?.as_deref() != Some(before) {
             return Err("The editable file changed during this call; nothing was overwritten. Retry after resolving the conflict.".into());
         }
         let backup = preserve_before_save(&path, before)?;
@@ -299,7 +587,32 @@ fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(), String> 
             backup.display()
         );
     }
+    if let Some(previous) = previous {
+        remove_old_baseline(dir, &previous, stored.revision);
+    }
     Ok(())
+}
+
+/// Only remove a file whose content is bound by the previously committed record. Never delete an
+/// unexpected, pre-upgrade, or externally changed file. A crash before here simply leaves a copy.
+fn remove_old_baseline(dir: &Path, previous: &Stored, new_revision: u64) {
+    if previous.revision == new_revision {
+        return;
+    }
+    let (Some(artifact), Some(expected)) = (&previous.artifact_sha256, &previous.baseline_sha256)
+    else {
+        return;
+    };
+    let Ok(path) = baseline_path(dir, previous.revision, artifact) else {
+        return;
+    };
+    if crate::persistence::read_headless_bytes(&path)
+        .ok()
+        .flatten()
+        .is_some_and(|bytes| checksum(&bytes) == *expected)
+    {
+        let _ = fs::remove_file(path);
+    }
 }
 fn failure(e: impl Into<String>) -> Value {
     ToolResult::error(e).to_mcp()
@@ -313,60 +626,127 @@ fn result(r: Result<Value, Value>) -> Value {
 
 /// Explicitly adopt the editable file, never replacing it. The prior record is retained so the
 /// choice is recoverable; callers must supply the revision from the conflict and owner consent.
-fn accept_external(s: &Service, id: &str, expected: u64) -> Result<Value, String> {
+fn accept_external(
+    s: &Service,
+    id: &str,
+    expected: u64,
+    approved_digest: &str,
+) -> Result<Value, LoadError> {
     let dir = dir(s, id)?;
     let mut job = read_job(s, id)?;
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err("The drawing is busy; wait for its job to finish".into());
     }
-    let mut stored = read_stored(&dir)?.ok_or("There is no recorded revision to reconcile")?;
-    if stored.revision != expected {
-        return Err(format!(
-            "The recorded revision is {}, not {expected}; inspect the conflict again",
-            stored.revision
+    let path = dir.join("drawing.rune-canvas.json");
+    let bytes =
+        crate::persistence::read_headless_bytes(&path)?.ok_or("The editable file is missing")?;
+    let actual_digest = checksum(&bytes);
+    let previous = read_stored(&dir)?;
+    let pending = if previous.is_none() {
+        pending_backups(&dir)?
+    } else {
+        Vec::new()
+    };
+    if previous.is_none() && pending.is_empty() {
+        return Err("There is no interrupted recordless save to reconcile".into());
+    }
+    let old_revision = previous
+        .as_ref()
+        .map_or_else(|| legacy_revision(&bytes), |s| s.revision);
+    if expected != old_revision || approved_digest != actual_digest {
+        return Err(conflict(
+            id,
+            old_revision,
+            "the revision or editable file changed since review; obtain fresh owner approval",
+            Some(&bytes),
         ));
     }
-    let path = dir.join("drawing.rune-canvas.json");
-    let (document, bytes) = crate::persistence::load_for_recovery(&path)?;
-    let revision = stored
-        .revision
+    let revision = old_revision
         .checked_add(1)
         .ok_or("Revision limit reached")?;
-    let old_record = fs::read(dir.join("canvas.json")).map_err(|e| e.to_string())?;
-    let backup = dir.join(format!(
-        "canvas-before-external-{}.json",
-        Uuid::new_v4().simple()
-    ));
-    render::write_private(&backup, &old_record)?;
-    // Keep an ordinary reopenable copy too, including the previous version's images. A record
-    // backup alone is not a document and could otherwise strand image references.
-    let mut previous = stored.document.clone();
-    previous.embed_assets = true;
-    let previous = crate::persistence::embedded(
-        &previous,
-        &[asset_dir(&dir), crate::assets::embedded_folder()],
-    )
-    .map_err(|e| format!("Cannot back up the recorded drawing and its images: {e}. The editable file is unchanged; the old record is at {}", backup.display()))?;
-    let document_backup = dir.join(format!(
-        "drawing-before-external-{}.rune-canvas.json",
-        Uuid::new_v4().simple()
-    ));
-    if crate::persistence::create_new(&document_backup, &previous)?.is_none() {
-        return Err("The recovery document already exists; neither version was replaced".into());
-    }
-    crate::persistence::sync_recovery_directory(&dir)?;
-    if crate::persistence::read_bytes(&path)?.as_deref() != Some(bytes.as_slice()) {
-        return Err(format!(
-            "The editable file changed during recovery; it was not overwritten. The record backup is {}",
-            backup.display()
+    let document =
+        crate::persistence::checked_external_bytes(&path, &bytes, &embedded_cache(&dir))?;
+    let folders = [
+        embedded_cache(&dir),
+        asset_dir(&dir),
+        crate::assets::embedded_folder(),
+    ];
+
+    let (record_backup, document_backup) = if let Some(old) = &previous {
+        let (_, baseline) = match read_baseline(&dir, old) {
+            Ok(value) => value,
+            Err(error) if old.baseline_sha256.is_none() => {
+                // Records predating baseline snapshots may still be recoverable from their
+                // content-addressed images. Never adopt when that reconstruction is incomplete.
+                let mut copy = old.document.clone();
+                copy.embed_assets = true;
+                let copy = crate::persistence::embedded(&copy, &folders)
+                    .map_err(|e| format!("Cannot recover the pre-upgrade baseline ({error}): {e}. Preserve the job folder"))?;
+                let bytes = crate::persistence::checked_bytes(&path, &copy)?;
+                (PathBuf::new(), bytes)
+            }
+            Err(error) => {
+                return Err(format!("Cannot preserve the recorded baseline: {error}").into());
+            }
+        };
+        let old_record =
+            crate::persistence::read_regular_bounded(&dir.join("canvas.json"), 64_000_000)?
+                .ok_or("The drawing record disappeared")?;
+        let backup = dir.join(format!(
+            "canvas-before-external-{}.json",
+            Uuid::new_v4().simple()
+        ));
+        render::write_private(&backup, &old_record)?;
+        let document_backup = dir.join(format!(
+            "drawing-before-external-{}.rune-canvas.json",
+            Uuid::new_v4().simple()
+        ));
+        render::write_private(&document_backup, &baseline)?;
+        crate::persistence::sync_recovery_directory(&dir)?;
+        (Some(backup), Some(document_backup))
+    } else {
+        (None, None)
+    };
+
+    let (_, baseline_sha256) = write_baseline(&dir, revision, &actual_digest, &document, &folders)?;
+    let current = crate::persistence::read_headless_bytes(&path)?
+        .ok_or("The editable file disappeared during recovery")?;
+    if current != bytes {
+        return Err(conflict(
+            id,
+            old_revision,
+            "the editable file changed during recovery; obtain fresh owner approval",
+            Some(&current),
         ));
     }
-    stored.document = document;
-    stored.revision = revision;
-    stored.artifact_sha256 = Some(checksum(&bytes));
-    stored.looks = 0;
-    stored.strokes_since_look = 0;
-    stored.stage = None;
+    let stored = previous
+        .as_ref()
+        .map(|old| Stored {
+            document: document.clone(),
+            revision,
+            canvas: old.canvas,
+            mode: old.mode.clone(),
+            dark: old.dark,
+            brief: old.brief.clone(),
+            looks: 0,
+            strokes_since_look: 0,
+            stage: None,
+            artifact_sha256: Some(actual_digest.clone()),
+            baseline_sha256: Some(baseline_sha256.clone()),
+        })
+        .unwrap_or(Stored {
+            document: document.clone(),
+            revision,
+            canvas: [0.0, 0.0, 1200.0, 800.0],
+            mode: "draw".into(),
+            dark: false,
+            brief: String::new(),
+            looks: 0,
+            strokes_since_look: 0,
+            stage: None,
+            artifact_sha256: Some(actual_digest),
+            baseline_sha256: Some(baseline_sha256),
+        });
     job.png = None;
     job.png_path = None;
     job.mp4 = None;
@@ -379,8 +759,12 @@ fn accept_external(s: &Service, id: &str, expected: u64) -> Result<Value, String
     write_job(s, &job)?;
     let record = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
     crate::persistence::atomic_write(&dir.join("canvas.json"), &record)?;
+    crate::persistence::sync_recovery_directory(&dir)?;
+    if let Some(old) = &previous {
+        remove_old_baseline(&dir, old, revision);
+    }
     Ok(
-        json!({"id":id,"revision":revision,"title":stored.document.meta.title,"document_path":path,"canvas":geometry::report(stored.canvas),"accepted_external":true,"previous_record_backup":backup,"previous_document_backup":document_backup}),
+        json!({"id":id,"revision":revision,"title":stored.document.meta.title,"document_path":path,"canvas":geometry::report(stored.canvas),"accepted_external":true,"previous_record_backup":record_backup,"previous_document_backup":document_backup,"interrupted_backups":pending}),
     )
 }
 
@@ -417,6 +801,7 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
             ("window", &[]),
             ("accept_external", &[]),
             ("revision", &[]),
+            ("external_digest", &[]),
         ],
         &mut p,
     );
@@ -462,17 +847,26 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
     let window = a.text("window", 128, &mut p);
     let accept = a.flag("accept_external", &mut p).unwrap_or(false);
     let expected = a.integer("revision", 0..=u64::MAX - 1, &mut p);
+    let external_digest = a.text("external_digest", 64, &mut p);
     if id.is_some() && is_live {
         p.add("id", "choose a saved id or live:true, not both");
     }
-    if accept && (id.is_none() || is_live || expected.is_none()) {
+    if accept
+        && (id.is_none()
+            || is_live
+            || expected.is_none()
+            || external_digest.as_deref().is_none_or(|d| !is_digest(d)))
+    {
         p.add(
             "accept_external",
-            "requires a saved id and the recorded revision from the conflict",
+            "requires a saved id, recorded revision and exact external_digest from the reviewed conflict",
         );
     }
     if !accept && expected.is_some() {
         p.add("revision", "only used with accept_external:true");
+    }
+    if !accept && external_digest.is_some() {
+        p.add("external_digest", "only used with accept_external:true");
     }
     checked(p)?;
     if is_live {
@@ -510,11 +904,17 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
             .map_err(failure)?;
         if accept {
             return Ok(ToolResult::ok(
-                accept_external(s, &id, expected.unwrap()).map_err(failure)?,
+                accept_external(
+                    s,
+                    &id,
+                    expected.unwrap(),
+                    external_digest.as_deref().unwrap(),
+                )
+                .map_err(|e| e.to_mcp())?,
             )
             .to_mcp());
         }
-        let (draft, job, dir, _) = load(s, &id).map_err(failure)?;
+        let (draft, job, dir, _) = load(s, &id).map_err(|e| e.to_mcp())?;
         if matches!(job.status.as_str(), "queued" | "running") {
             return Err(failure("The drawing is still being prepared"));
         }
@@ -623,7 +1023,7 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     let dir = dir(s, &id).map_err(failure)?;
     let _file_lock = crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
         .map_err(failure)?;
-    let (mut draft, mut job, dir, before) = load(s, &id).map_err(failure)?;
+    let (mut draft, mut job, dir, before) = load(s, &id).map_err(|e| e.to_mcp())?;
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err(failure("The drawing is busy; wait for its job to finish"));
     }
@@ -702,12 +1102,12 @@ fn list(s: &Service, args: &Value) -> Result<Value, Value> {
                 {
                     drawings.push((modified, json!({"id":id,"title":draft.document.meta.title,"revision":draft.revision,"status":job.status})));
                 }
-                Err(error) if error.starts_with("Drawing conflict") => {
+                Err(error @ LoadError::Conflict { .. }) => {
                     if let Ok(Some(stored)) = read_stored(&dir)
                         && (query.is_empty()
                             || stored.document.meta.title.to_lowercase().contains(&query))
                     {
-                        drawings.push((modified, json!({"id":id,"title":stored.document.meta.title,"revision":stored.revision,"status":"conflict","error":error})));
+                        drawings.push((modified, json!({"id":id,"title":stored.document.meta.title,"revision":stored.revision,"status":"conflict","error":error.to_string()})));
                     }
                 }
                 _ => {}
@@ -762,8 +1162,10 @@ fn wait(s: &Service, args: &Value) -> Result<Value, Value> {
         ToolResult::ok(serde_json::to_value(&job).map_err(|e| failure(e.to_string()))?);
     if preview
         && job.png.is_some()
-        && let Ok(bytes) = fs::read(s.root.join(&id).join("preview.png"))
-        && bytes.len() <= look::MAX_IMAGE_BYTES
+        && let Ok(Some(bytes)) = crate::persistence::read_regular_bounded(
+            &s.root.join(&id).join("preview.png"),
+            look::MAX_IMAGE_BYTES as u64,
+        )
     {
         answer.pictures.push(canvas_api::Picture {
             mime: "image/png",
@@ -781,14 +1183,19 @@ fn open_editor(s: &Service, args: &Value) -> Result<Value, Value> {
         p.add("id", "required");
     }
     checked(p)?;
+    let _guard = s
+        .canvas_lock
+        .lock()
+        .map_err(|_| failure("Drawing unavailable"))?;
     let dir = dir(s, &id).map_err(failure)?;
-    let path = fs::canonicalize(dir.join("drawing.rune-canvas.json"))
-        .map_err(|_| failure("Drawing is not ready"))?;
-    if !path.starts_with(s.root.as_ref()) || !path.is_file() {
-        return Err(failure(
-            "Drawing must be a regular file inside the jobs directory",
-        ));
-    }
+    let path = dir.join("drawing.rune-canvas.json");
+    let _file_lock = crate::persistence::lock_document(&path).map_err(failure)?;
+    crate::persistence::read_headless_bytes(&path)
+        .map_err(failure)?
+        .ok_or_else(|| failure("Drawing is not ready"))?;
+    // A matching old drawing gains its baseline before an editor is launched. A conflict is
+    // deliberately still openable, so its owner can inspect it and save a separate copy.
+    let _ = load(s, &id);
     let child = Command::new(std::env::current_exe().map_err(|e| failure(e.to_string()))?)
         .arg("--file")
         .arg(&path)
@@ -805,6 +1212,14 @@ struct ServiceHost {
     dir: PathBuf,
     /// The crop the export was asked for; it names the file.
     crop: String,
+}
+
+impl ServiceHost {
+    fn image_folders(&self) -> Vec<PathBuf> {
+        let mut folders = self.local.readable.clone();
+        folders.push(asset_dir(&self.dir));
+        folders
+    }
 }
 
 /// A new file in the drawing's folder for one export, named by crop and format with a counter,
@@ -846,7 +1261,7 @@ impl Host for ServiceHost {
         self.local.strokes_added(change);
     }
     fn export(&mut self, document: &Document, request: &ExportRequest) -> Result<Value, String> {
-        let assets = [asset_dir(&self.dir)];
+        let assets = self.image_folders();
         let mine = crate::app::hand::saved();
         let shot = render::Shot {
             document,
@@ -1054,7 +1469,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let dir = dir(s, &id).map_err(failure)?;
     let _file_lock = crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
         .map_err(failure)?;
-    let (draft, mut job, dir, _) = load(s, &id).map_err(failure)?;
+    let (draft, mut job, dir, _) = load(s, &id).map_err(|e| e.to_mcp())?;
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err(failure("The drawing is busy; wait first"));
     }
@@ -1238,6 +1653,13 @@ mod tests {
         fn shape(&self, revision: u64, id: &str) -> Result<Value, Value> {
             self.call("shapes", json!({"revision":revision,"shapes":[{"id":id,"kind":"rect","at":[5,5],"box":[80,50]}]}))
         }
+        fn accept(&self, revision: u64) -> Result<Value, Value> {
+            let digest = checksum(&fs::read(&self.path).unwrap());
+            self.call(
+                "canvas_open",
+                json!({"accept_external":true,"revision":revision,"external_digest":digest}),
+            )
+        }
     }
 
     impl Drop for JobFixture {
@@ -1300,14 +1722,9 @@ mod tests {
         }
         let listed = run(&f.service, "list", json!({"query":"Original"})).unwrap();
         assert_eq!(listed["drawings"][0]["status"], "conflict");
-        assert!(
-            f.call("canvas_open", json!({"accept_external":true,"revision":0}))
-                .is_err()
-        );
+        assert!(f.accept(0).is_err());
         assert_eq!(fs::read(&f.path).unwrap(), edited);
-        let accepted = f
-            .call("canvas_open", json!({"accept_external":true,"revision":1}))
-            .unwrap();
+        let accepted = f.accept(1).unwrap();
         assert_eq!(accepted["revision"], 2);
         assert_eq!(
             fs::read(accepted["previous_record_backup"].as_str().unwrap()).unwrap(),
@@ -1361,6 +1778,252 @@ mod tests {
     }
 
     #[test]
+    fn external_approval_is_bound_to_the_reviewed_exact_file() {
+        let f = JobFixture::new();
+        f.shape(0, "first").unwrap();
+        let record = fs::read(f.record()).unwrap();
+        let (mut outside, _) = crate::persistence::load(&f.path).unwrap();
+        outside.meta.title = "Reviewed A".into();
+        crate::persistence::write_private(&f.path, &outside).unwrap();
+        let a = fs::read(&f.path).unwrap();
+        let conflict_a = f.call("get_state", json!({})).unwrap_err();
+        assert_eq!(conflict_a["recorded_revision"], 1);
+        assert_eq!(conflict_a["external_digest"], checksum(&a));
+        outside.meta.title = "Changed B".into();
+        crate::persistence::write_private(&f.path, &outside).unwrap();
+        let b = fs::read(&f.path).unwrap();
+        let refused = f.call("canvas_open", json!({"accept_external":true,"revision":1,"external_digest":conflict_a["external_digest"]})).unwrap_err();
+        assert_eq!(refused["external_digest"], checksum(&b));
+        assert!(refused.to_string().contains("fresh owner approval"));
+        assert_eq!(fs::read(&f.path).unwrap(), b);
+        assert_eq!(fs::read(f.record()).unwrap(), record);
+        assert!(
+            f.call("canvas_open", json!({"accept_external":true,"revision":1}))
+                .is_err(),
+            "digest is mandatory"
+        );
+        let accepted = f.call("canvas_open", json!({"accept_external":true,"revision":1,"external_digest":refused["external_digest"]})).unwrap();
+        assert_eq!(accepted["revision"], 2);
+        assert_eq!(fs::read(&f.path).unwrap(), b);
+    }
+
+    #[test]
+    fn embedded_pixels_survive_cache_loss_export_edits_and_cross_cache_recovery() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        use std::io::Cursor;
+        let f = JobFixture::new();
+        let cache_a = f.root.join("editor-cache-a");
+        let cache_b = f.root.join("editor-cache-b");
+        let old_cache = crate::assets::EMBEDDED_FOLDER.with(|slot| slot.replace(Some(cache_a)));
+        let picture = image::RgbaImage::from_pixel(2, 2, image::Rgba([241, 53, 19, 255]));
+        let mut encoded = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(picture)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        let png = encoded.into_inner();
+        let name = crate::assets::name_for(&png, "png");
+        let (mut document, _) = crate::persistence::load(&f.path).unwrap();
+        document.embed_assets = true;
+        document.version = crate::scene::EMBEDDED_VERSION;
+        let mut image = crate::scene::Element::new("image", 10.0, 10.0);
+        image.id = "red-picture".into();
+        image.w = 40.0;
+        image.h = 40.0;
+        image.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [2.0, 2.0],
+            ..Default::default()
+        });
+        document.elements.push(image);
+        document
+            .embedded_assets
+            .insert(name.clone(), STANDARD.encode(&png));
+        fs::write(&f.path, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
+        assert_eq!(f.accept(0).unwrap()["revision"], 1);
+        let dir = f.path.parent().unwrap();
+        fs::remove_dir_all(embedded_cache(dir)).unwrap();
+        crate::assets::EMBEDDED_FOLDER.with(|slot| {
+            slot.replace(Some(cache_b));
+        });
+        let before = fs::read(&f.path).unwrap();
+        f.call("get_state", json!({})).unwrap();
+        assert_eq!(fs::read(&f.path).unwrap(), before);
+        assert_eq!(fs::read(embedded_cache(dir).join(&name)).unwrap(), png);
+        // The load an export performs must restore the image after the cache is pruned too.
+        fs::remove_dir_all(embedded_cache(dir)).unwrap();
+        let (draft, _, _, _) = load(&f.service, &f.id).unwrap();
+        assert_eq!(fs::read(embedded_cache(dir).join(&name)).unwrap(), png);
+        let host = ServiceHost {
+            local: render::LocalHost::new(dir.to_path_buf(), asset_dir(dir), &draft.assets),
+            dir: dir.to_path_buf(),
+            crop: "drawing".into(),
+        };
+        let folders = host.image_folders();
+        assert!(folders.contains(&embedded_cache(dir)));
+        let svg = crate::export::svg(
+            &draft.document,
+            &crate::export::Options {
+                viewport: &draft.document.viewport,
+                size: [400.0, 300.0],
+                dark: false,
+                paper: None,
+                only: None,
+                assets: &folders,
+                mine: None,
+            },
+        );
+        let encoded_image = svg
+            .split("data:image/png;base64,")
+            .nth(1)
+            .expect("SVG embeds image")
+            .split(['\'', '"'])
+            .next()
+            .unwrap();
+        let pixel = image::load_from_memory(&STANDARD.decode(encoded_image).unwrap())
+            .unwrap()
+            .to_rgba8();
+        assert_eq!(pixel.get_pixel(0, 0).0, [241, 53, 19, 255]);
+        assert_eq!(f.shape(1, "unrelated").unwrap()["revision"], 2);
+        let current: Document = serde_json::from_slice(&fs::read(&f.path).unwrap()).unwrap();
+        assert_eq!(
+            STANDARD.decode(&current.embedded_assets[&name]).unwrap(),
+            png
+        );
+
+        // A cooperating editor with a different cache removes the picture after the headless save.
+        // The prior baseline must remain recoverable without either cache or a sibling asset file.
+        fs::remove_dir_all(embedded_cache(dir)).unwrap();
+        let mut external = current;
+        external.elements.retain(|e| e.id != "red-picture");
+        external.embedded_assets.clear();
+        fs::write(&f.path, serde_json::to_vec_pretty(&external).unwrap()).unwrap();
+        let conflict = f.call("get_state", json!({})).unwrap_err();
+        let accepted = f.call("canvas_open", json!({"accept_external":true,"revision":2,"external_digest":conflict["external_digest"]})).unwrap();
+        let prior: Document = serde_json::from_slice(
+            &fs::read(accepted["previous_document_backup"].as_str().unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(STANDARD.decode(&prior.embedded_assets[&name]).unwrap(), png);
+        assert!(prior.elements.iter().any(|e| e.id == "red-picture"));
+        crate::assets::EMBEDDED_FOLDER.with(|slot| {
+            slot.replace(old_cache);
+        });
+    }
+
+    #[test]
+    fn recordless_interrupted_save_requires_explicit_digest_bound_recovery() {
+        let f = JobFixture::new();
+        fs::remove_file(f.record()).unwrap();
+        let original = fs::read(&f.path).unwrap();
+        let backup = preserve_before_save(&f.path, &original).unwrap();
+        let mut document: Document = serde_json::from_slice(&original).unwrap();
+        document.meta.title = "after interrupted first edit".into();
+        crate::persistence::write_private(&f.path, &document).unwrap();
+        let current = fs::read(&f.path).unwrap();
+        let conflict = f.call("get_state", json!({})).unwrap_err();
+        assert!(
+            conflict
+                .to_string()
+                .contains("recordless legacy save was interrupted")
+        );
+        assert_eq!(conflict["external_digest"], checksum(&current));
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        assert!(!f.record().exists());
+        assert!(
+            f.shape(
+                conflict["recorded_revision"].as_u64().unwrap(),
+                "unapproved"
+            )
+            .is_err()
+        );
+        let accepted = f.call("canvas_open", json!({"accept_external":true,"revision":conflict["recorded_revision"],"external_digest":conflict["external_digest"]})).unwrap();
+        assert_eq!(fs::read(&f.path).unwrap(), current);
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        assert!(
+            accepted["interrupted_backups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v.as_str() == backup.to_str())
+        );
+        assert_eq!(
+            f.call("get_state", json!({})).unwrap()["revision"],
+            accepted["revision"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn editable_file_symlink_and_fifo_are_refused_without_following_or_blocking() {
+        use std::ffi::CString;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::symlink;
+        let mut f = JobFixture::new();
+        f.service.token = Arc::new("unit-token".into());
+        let original = fs::read(&f.path).unwrap();
+        let outside = f.root.join("outside.rune-canvas.json");
+        let mut secret = Document::default();
+        secret.meta.title = "OUTSIDE_SECRET_NEVER_RETURN".into();
+        fs::write(&outside, serde_json::to_vec(&secret).unwrap()).unwrap();
+        fs::remove_file(&f.path).unwrap();
+        symlink(&outside, &f.path).unwrap();
+        for (name, args) in [
+            ("get_state", json!({})),
+            ("canvas_open", json!({})),
+            ("export", json!({"format":"svg"})),
+            ("open_in_editor", json!({})),
+            (
+                "canvas_open",
+                json!({"accept_external":true,"revision":0,"external_digest":"0".repeat(64)}),
+            ),
+        ] {
+            let error = f.call(name, args).unwrap_err();
+            assert!(!error.to_string().contains("OUTSIDE_SECRET_NEVER_RETURN"));
+        }
+        let http = || {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(
+                axum::http::header::AUTHORIZATION,
+                "Bearer unit-token".parse().unwrap(),
+            );
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime
+                .block_on(super::super::get_file(
+                    axum::extract::State(f.service.clone()),
+                    headers,
+                    axum::extract::Path((f.id.clone(), "drawing.rune-canvas.json".to_string())),
+                ))
+                .status()
+        };
+        assert_eq!(http(), axum::http::StatusCode::NOT_FOUND);
+        assert_eq!(
+            fs::read(&outside).unwrap(),
+            serde_json::to_vec(&secret).unwrap()
+        );
+        fs::remove_file(&f.path).unwrap();
+        let name = CString::new(f.path.as_os_str().as_bytes()).unwrap();
+        // SAFETY: name is a valid, NUL-terminated path in this test's private directory.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let service = f.service.clone();
+        let id = f.id.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(run(&service, "get_state", json!({"id":id})));
+        });
+        assert!(
+            rx.recv_timeout(Duration::from_secs(2))
+                .expect("FIFO blocked the canvas mutex")
+                .is_err()
+        );
+        assert_eq!(http(), axum::http::StatusCode::NOT_FOUND);
+        fs::remove_file(&f.path).unwrap();
+        fs::write(&f.path, original).unwrap();
+    }
+
+    #[test]
     fn invalid_missing_and_interrupted_files_are_preserved_and_cannot_be_adopted() {
         let f = JobFixture::new();
         f.shape(0, "first").unwrap();
@@ -1376,17 +2039,17 @@ mod tests {
 
         fs::write(&f.path, b"{invalid").unwrap();
         assert!(f.call("get_state", json!({})).is_err());
-        assert!(
-            f.call("canvas_open", json!({"accept_external":true,"revision":1}))
-                .is_err()
-        );
+        assert!(f.accept(1).is_err());
         assert_eq!(fs::read(&f.path).unwrap(), b"{invalid");
         assert_eq!(fs::read(f.record()).unwrap(), old_record);
         fs::remove_file(&f.path).unwrap();
         assert!(f.call("get_state", json!({})).is_err());
         assert!(
-            f.call("canvas_open", json!({"accept_external":true,"revision":1}))
-                .is_err()
+            f.call(
+                "canvas_open",
+                json!({"accept_external":true,"revision":1,"external_digest":"0".repeat(64)})
+            )
+            .is_err()
         );
         assert!(!f.path.exists());
         assert_eq!(fs::read(f.record()).unwrap(), old_record);
@@ -1401,7 +2064,10 @@ mod tests {
         for (name, args) in [
             ("get_state", json!({})),
             ("canvas_open", json!({})),
-            ("canvas_open", json!({"accept_external":true,"revision":1})),
+            (
+                "canvas_open",
+                json!({"accept_external":true,"revision":1,"external_digest":checksum(&drawing)}),
+            ),
             (
                 "shapes",
                 json!({"revision":1,"shapes":[{"kind":"rect","at":[0,0],"box":[50,50]}]}),
@@ -1419,8 +2085,10 @@ mod tests {
         let f = JobFixture::new();
         let image = format!("interrupted-image-{}", Uuid::new_v4());
         let name = crate::assets::name_for(image.as_bytes(), "png");
-        let mut document = Document::default();
-        document.embed_assets = true;
+        let mut document = Document {
+            embed_assets: true,
+            ..Document::default()
+        };
         let mut picture = crate::scene::Element::new("image", 10.0, 10.0);
         picture.id = "prior-picture".into();
         picture.image = Some(crate::scene::ImageData {
@@ -1440,6 +2108,7 @@ mod tests {
         stored.document = document;
         stored.revision = 7;
         stored.artifact_sha256 = Some(checksum(&original));
+        stored.baseline_sha256 = None;
         let old_record = serde_json::to_vec(&stored).unwrap();
         fs::write(f.record(), &old_record).unwrap();
         let (mut draft, _, dir, before) = load(&f.service, &f.id).unwrap();
@@ -1487,26 +2156,17 @@ mod tests {
         doc.elements.push(picture);
         fs::write(&f.path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
         let mut external = fs::read(&f.path).unwrap();
-        assert!(
-            f.call("canvas_open", json!({"accept_external":true,"revision":0}))
-                .is_err()
-        );
+        assert!(f.accept(0).is_err());
         assert_eq!(fs::read(&f.path).unwrap(), external);
         assert_eq!(fs::read(f.record()).unwrap(), record);
         let folder = asset_dir(f.path.parent().unwrap());
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join(&name), bytes).unwrap();
-        assert_eq!(
-            f.call("canvas_open", json!({"accept_external":true,"revision":0}))
-                .unwrap()["revision"],
-            1
-        );
+        assert_eq!(f.accept(0).unwrap()["revision"], 1);
         doc.meta.title = "Second external edit".into();
         fs::write(&f.path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
         external = fs::read(&f.path).unwrap();
-        let accepted = f
-            .call("canvas_open", json!({"accept_external":true,"revision":1}))
-            .unwrap();
+        let accepted = f.accept(1).unwrap();
         assert_eq!(accepted["revision"], 2);
         let previous: Document = serde_json::from_slice(
             &fs::read(accepted["previous_document_backup"].as_str().unwrap()).unwrap(),
@@ -1527,10 +2187,7 @@ mod tests {
             .insert(crate::assets::name_for(bytes, "png"), "not-base64".into());
         fs::write(&f.path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
         let invalid = fs::read(&f.path).unwrap();
-        assert!(
-            f.call("canvas_open", json!({"accept_external":true,"revision":2}))
-                .is_err()
-        );
+        assert!(f.accept(2).is_err());
         assert_eq!(fs::read(&f.path).unwrap(), invalid);
         assert_eq!(fs::read(f.record()).unwrap(), old_record);
     }
@@ -1563,8 +2220,10 @@ mod tests {
     fn legacy_job_with_invalid_embedded_assets_cannot_be_rewritten() {
         let f = JobFixture::new();
         fs::remove_file(f.record()).unwrap();
-        let mut document = Document::default();
-        document.embed_assets = true;
+        let mut document = Document {
+            embed_assets: true,
+            ..Document::default()
+        };
         document.embedded_assets.insert(
             crate::assets::name_for(b"image", "png"),
             "not-base64".into(),
@@ -1586,8 +2245,10 @@ mod tests {
         let folder = asset_dir(f.path.parent().unwrap());
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join(&name), image.as_bytes()).unwrap();
-        let mut document = Document::default();
-        document.embed_assets = true;
+        let mut document = Document {
+            embed_assets: true,
+            ..Document::default()
+        };
         let mut picture = crate::scene::Element::new("image", 10.0, 10.0);
         picture.id = "legacy-picture".into();
         picture.image = Some(crate::scene::ImageData {
@@ -1600,12 +2261,13 @@ mod tests {
         stored.document = document.clone();
         stored.revision = 7;
         stored.artifact_sha256 = None;
+        stored.baseline_sha256 = None;
         let record = serde_json::to_vec(&stored).unwrap();
         fs::write(f.record(), &record).unwrap();
         let mut artifact = document;
         artifact
             .embedded_assets
-            .insert(name, STANDARD.encode(image));
+            .insert(name.clone(), STANDARD.encode(image));
         for version in [crate::scene::VERSION, crate::scene::EMBEDDED_VERSION] {
             artifact.version = version;
             let bytes = serde_json::to_vec_pretty(&artifact).unwrap();
@@ -1614,6 +2276,87 @@ mod tests {
             assert_eq!(fs::read(&f.path).unwrap(), bytes);
             assert_eq!(fs::read(f.record()).unwrap(), record);
         }
+        // Both migrations left a baseline at revision 7. A later external edit must still find a
+        // content-checked recorded copy instead of failing as ambiguous.
+        artifact.meta.title = "Legacy external".into();
+        let external = serde_json::to_vec_pretty(&artifact).unwrap();
+        fs::write(&f.path, &external).unwrap();
+        let conflict = f.call("get_state", json!({})).unwrap_err();
+        let accepted = f.call(
+            "canvas_open",
+            json!({"accept_external":true,"revision":7,"external_digest":conflict["external_digest"]}),
+        )
+        .unwrap();
+        assert_eq!(accepted["revision"], 8);
+        assert_eq!(fs::read(&f.path).unwrap(), external);
+        let previous: Document = serde_json::from_slice(
+            &fs::read(accepted["previous_document_backup"].as_str().unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert!(previous.elements.iter().any(|e| e.id == "legacy-picture"));
+        assert!(previous.embedded_assets.contains_key(&name));
+    }
+
+    #[test]
+    fn legacy_record_reloads_embedded_bytes_after_the_shared_cache_is_pruned() {
+        use std::io::Cursor;
+        let f = JobFixture::new();
+        let shared = f.root.join("pruned-shared-cache");
+        let old_cache = crate::assets::EMBEDDED_FOLDER.with(|slot| slot.replace(Some(shared)));
+        let picture = image::RgbaImage::from_pixel(2, 2, image::Rgba([19, 53, 241, 255]));
+        let mut encoded = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(picture)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        let png = encoded.into_inner();
+        let name = crate::assets::name_for(&png, "png");
+
+        let (mut document, _) = crate::persistence::load(&f.path).unwrap();
+        document.embed_assets = true;
+        let mut image = crate::scene::Element::new("image", 10.0, 10.0);
+        image.id = "legacy-picture".into();
+        image.w = 40.0;
+        image.h = 40.0;
+        image.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [2.0, 2.0],
+            ..Default::default()
+        });
+        document.elements.push(image);
+        crate::scene::retire_default_fills(&mut document);
+
+        // Write the exact bytes the embedded writer produces, using a source folder that is then
+        // discarded. Only the editable file carries the image; neither cache has it.
+        let source = f.root.join("legacy-source");
+        fs::create_dir(&source).unwrap();
+        fs::write(source.join(&name), &png).unwrap();
+        let embedded =
+            crate::persistence::embedded(&document, std::slice::from_ref(&source)).unwrap();
+        let bytes = serde_json::to_vec_pretty(&embedded).unwrap();
+        fs::write(&f.path, &bytes).unwrap();
+
+        let mut stored = read_stored(f.path.parent().unwrap()).unwrap().unwrap();
+        stored.document = document;
+        stored.revision = 9;
+        stored.artifact_sha256 = None;
+        stored.baseline_sha256 = None;
+        fs::write(f.record(), serde_json::to_vec(&stored).unwrap()).unwrap();
+        fs::remove_dir_all(&source).unwrap();
+
+        let dir = f.path.parent().unwrap();
+        assert!(!embedded_cache(dir).exists());
+        assert_eq!(f.call("get_state", json!({})).unwrap()["revision"], 9);
+        assert_eq!(fs::read(embedded_cache(dir).join(&name)).unwrap(), png);
+
+        // The next load must not depend on the previous per-job cache either.
+        fs::remove_dir_all(embedded_cache(dir)).unwrap();
+        assert_eq!(f.call("canvas_open", json!({})).unwrap()["revision"], 9);
+        assert_eq!(fs::read(embedded_cache(dir).join(&name)).unwrap(), png);
+        assert_eq!(fs::read(&f.path).unwrap(), bytes, "a read rewrote the file");
+
+        crate::assets::EMBEDDED_FOLDER.with(|slot| {
+            slot.replace(old_cache);
+        });
     }
 
     #[test]

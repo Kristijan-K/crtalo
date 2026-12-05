@@ -318,6 +318,86 @@ pub(crate) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     }
 }
 
+/// Read a headless-service file through a non-following descriptor. Opening a FIFO must not
+/// block the canvas mutex, and checking a path before `fs::read` is not race-safe.
+pub(crate) fn read_regular_bounded(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
+    #[cfg(unix)]
+    let file = {
+        use std::ffi::CString;
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
+        let parent = path.parent().ok_or("File has no parent directory")?;
+        let name = path.file_name().ok_or("File has no name")?;
+        let name = CString::new(name.as_bytes()).map_err(|_| "Invalid file name")?;
+        let mut options = OpenOptions::new();
+        options
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        let directory = options
+            .open(parent)
+            .map_err(|e| format!("Cannot open file directory: {e}"))?;
+        let fd = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return Ok(None);
+            }
+            return Err(format!("Cannot open regular file {}: {e}", path.display()));
+        }
+        // SAFETY: openat returned a new, owned descriptor.
+        unsafe { fs::File::from_raw_fd(fd) }
+    };
+    #[cfg(not(unix))]
+    let file = {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(
+                windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+            );
+        }
+        #[cfg(not(windows))]
+        if fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_file()) {
+            return Err("The file is not a regular file".into());
+        }
+        match options.open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("Cannot open {}: {e}", path.display())),
+        }
+    };
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("Cannot stat {}: {e}", path.display()))?;
+    if !meta.file_type().is_file() || meta.file_type().is_symlink() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if meta.len() > limit {
+        return Err("Document exceeds the size limit".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    if bytes.len() as u64 > limit {
+        return Err("Document exceeds the size limit".into());
+    }
+    Ok(Some(bytes))
+}
+
+pub(crate) fn read_headless_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    read_regular_bounded(path, MAX_EMBEDDED_DOCUMENT_BYTES)
+}
+
 // Every persisted canvas, including recovery files and the worker's disconnect path,
 // must satisfy the same validation and size limit as load().
 fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
@@ -359,11 +439,15 @@ pub(crate) fn checked_bytes(path: &Path, document: &Document) -> Result<Vec<u8>,
     Ok(bytes)
 }
 
-/// Strictly validate a file selected for conflict recovery. Normal opening tolerates broken
-/// embedded images with a warning; adopting such a file as the headless baseline must not.
-pub(crate) fn load_for_recovery(path: &Path) -> Result<(Document, Vec<u8>), String> {
-    let bytes = read_bytes(path)?.ok_or("The external drawing is missing")?;
-    let document = read_document(&bytes).map_err(|e| format!("Invalid external drawing: {e}"))?;
+/// Validate exactly the supplied bytes and materialise embedded images into the caller's cache.
+/// Never reread the path after computing an approval token: it could name another version.
+pub(crate) fn checked_external_bytes(
+    path: &Path,
+    bytes: &[u8],
+    cache: &Path,
+) -> Result<Document, String> {
+    let document = read_document(bytes).map_err(|e| format!("Invalid external drawing: {e}"))?;
+    document.validate()?;
     check_embedded(&document)?;
     let mut total = 0u64;
     for (name, text) in &document.embedded_assets {
@@ -382,8 +466,7 @@ pub(crate) fn load_for_recovery(path: &Path) -> Result<(Document, Vec<u8>), Stri
         }
     }
     ensure_assets(path, &document)?;
-    let document = checked(document, bytes.len() as u64, &assets::embedded_folder())?;
-    Ok((document, bytes))
+    checked(document, bytes.len() as u64, cache)
 }
 
 /// Serialize cooperating writers of a document across processes. The stable lock file is never
@@ -403,7 +486,9 @@ pub(crate) fn lock_document(path: &Path) -> Result<fs::File, String> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
     #[cfg(not(unix))]
     if fs::symlink_metadata(&lock).is_ok_and(|m| !m.file_type().is_file()) {

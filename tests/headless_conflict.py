@@ -3,6 +3,7 @@
 Run with: python3 tests/headless_conflict.py /path/to/opendraw
 No model, display, or user documents are used.
 """
+import hashlib
 import json
 import os
 import pathlib
@@ -82,16 +83,38 @@ def main():
             temp.write_text(json.dumps(file_doc))
             os.replace(temp, path)  # Simulates the editor's atomic save, outside a headless call.
             edited = path.read_bytes()
+            conflict = call("get_state", {"id": drawing}, error=True)
+            assert "conflict" in str(conflict).lower()
+            reviewed_digest = conflict["external_digest"]
+            assert reviewed_digest == hashlib.sha256(edited).hexdigest()
             for name, args in [
                 ("get_state", {"id": drawing}),
                 ("canvas_open", {"id": drawing}),
                 ("shapes", {"id": drawing, "revision": 1, "shapes": [
                     {"id": "not-written", "kind": "rect", "at": [0, 0], "box": [40, 40]}]}),
             ]:
-                assert "conflict" in str(call(name, args, error=True)).lower()
+                error = call(name, args, error=True)
+                assert "conflict" in str(error).lower()
+                assert error["external_digest"] == reviewed_digest
                 assert path.read_bytes() == edited and record.read_bytes() == old_record
-            accepted = call("canvas_open", {"id": drawing, "accept_external": True, "revision": 1})
-            assert accepted["revision"] == 2 and path.read_bytes() == edited
+            # Approval is bound to the reviewed bytes: an A -> B change is refused with B's digest.
+            changed = json.loads(edited)
+            changed["meta"]["title"] = "Changed after review"
+            temp.write_text(json.dumps(changed))
+            os.replace(temp, path)
+            changed_bytes = path.read_bytes()
+            refused = call("canvas_open", {
+                "id": drawing, "accept_external": True,
+                "revision": 1, "external_digest": reviewed_digest,
+            }, error=True)
+            assert "fresh owner approval" in str(refused)
+            assert refused["external_digest"] == hashlib.sha256(changed_bytes).hexdigest()
+            assert path.read_bytes() == changed_bytes and record.read_bytes() == old_record
+            accepted = call("canvas_open", {
+                "id": drawing, "accept_external": True,
+                "revision": 1, "external_digest": refused["external_digest"],
+            })
+            assert accepted["revision"] == 2 and path.read_bytes() == changed_bytes
             assert pathlib.Path(accepted["previous_record_backup"]).read_bytes() == old_record
             previous = json.loads(pathlib.Path(accepted["previous_document_backup"]).read_bytes())
             assert [element["id"] for element in previous["elements"]] == ["headless"]

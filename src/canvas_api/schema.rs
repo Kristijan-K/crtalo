@@ -423,8 +423,9 @@ fn headless() -> Vec<Tool> {
                     "mode": choice(&["draw", "annotate", "diagram", "tidy"]),
                     "live": {"type":"boolean"},
                     "window": text("Live window id from list"),
-                    "accept_external": {"type":"boolean","description":"Only after the owner confirms: adopt a conflicting saved file, preserving a backup; requires id and the recorded revision"},
+                    "accept_external": {"type":"boolean","description":"Owner-approved conflict recovery: adopt this exact file without merging; requires id, revision and external_digest"},
                     "revision": {"type":"integer","description":"Recorded revision from the conflict, required with accept_external"},
+                    "external_digest": {"type":"string","description":"Exact digest from the reviewed conflict, required with accept_external"},
                 }),
             ),
         },
@@ -818,8 +819,9 @@ mod tests {
         // The typed architecture editor adds a tool and a nested field schema.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 21_100, "{}", size(Profile::Editor));
+        // external_digest binds conflict approval to the exact reviewed file.
         assert!(
-            size(Profile::Headless) <= 26_600,
+            size(Profile::Headless) <= 27_000,
             "{}",
             size(Profile::Headless)
         );
