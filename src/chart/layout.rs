@@ -1087,6 +1087,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                     } else {
                         points.clone()
                     };
+                    let marker_shares = arc_shares(&sampled, &points);
                     if chart.kind == Kind::Area && run.len() > 1 {
                         let mut outline = sampled.clone();
                         for (c, _, _) in run.iter().rev() {
@@ -1127,13 +1128,9 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                         );
                     }
                     if chart.markers || chart.kind == Kind::Line && run.len() == 1 {
-                        // A marker pops as the head passes it.
-                        for (j, (_, p, _)) in run.iter().enumerate() {
-                            let at = if run.len() > 1 {
-                                from + (to - from) * j as f32 / (run.len() - 1) as f32
-                            } else {
-                                from
-                            };
+                        // A marker pops as the head passes it, so it waits until the trace reaches its place.
+                        for (share, (_, p, _)) in marker_shares.iter().zip(run.iter()) {
+                            let at = from + (to - from) * share;
                             plan.push(
                                 at,
                                 Shape::Dot {
@@ -1157,6 +1154,52 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         }
         _ => {}
     }
+}
+
+/// Where each point lies along a polyline, as a share of the line's length. A point sits at its nearest
+/// place on the line, which is where the pen head is when it passes the point. Shares never go back,
+/// so markers pop in the order the line is traced.
+fn arc_shares(line: &[Point], points: &[Point]) -> Vec<f32> {
+    let mut cumulative = vec![0.0_f32];
+    for pair in line.windows(2) {
+        let last = cumulative.last().copied().unwrap_or(0.0);
+        cumulative.push(last + (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]));
+    }
+    let total = cumulative.last().copied().unwrap_or(0.0);
+    let mut latest = 0.0_f32;
+    points
+        .iter()
+        .map(|&p| {
+            let share = if total > 0.0 {
+                nearest_along(line, &cumulative, p) / total
+            } else {
+                0.0
+            };
+            latest = latest.max(share);
+            latest
+        })
+        .collect()
+}
+
+/// The distance along a polyline to the point on it nearest `p`. `cumulative` holds the distance to
+/// the start of each segment.
+fn nearest_along(line: &[Point], cumulative: &[f32], p: Point) -> f32 {
+    let mut best = (f32::INFINITY, 0.0_f32);
+    for (i, pair) in line.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length_sq = dx * dx + dy * dy;
+        let f = if length_sq > 0.0 {
+            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length_sq).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let miss = (p[0] - (a[0] + dx * f)).hypot(p[1] - (a[1] + dy * f));
+        if miss < best.0 {
+            best = (miss, cumulative[i] + f * length_sq.sqrt());
+        }
+    }
+    best.1
 }
 
 /// Whether a point is inside the frame, with half a unit of slack for rounding at the edges.

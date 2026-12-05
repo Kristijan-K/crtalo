@@ -2,7 +2,7 @@
 //! its own, placed in the chart's own coordinates. Charts ignore rotation, as timelines do.
 use super::layout::{Plan, Shape};
 use super::reveal;
-use super::{Chart, Look};
+use super::{Chart, Look, effective_look};
 use crate::geometry::Point;
 use crate::scene::{Align, Dash, Element, FillStyle, Style};
 
@@ -17,7 +17,7 @@ pub(super) fn children(
     plan: &Plan,
     reveal: Option<f32>,
 ) -> Vec<Element> {
-    let look = chart.look.unwrap_or(Look::Clean);
+    let look = effective_look(owner, chart);
     let seconds = plan.seconds();
     let now = match reveal {
         Some(p) if seconds > 0.0 => Some(p.clamp(0.0, 1.0) * seconds),

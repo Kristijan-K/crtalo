@@ -12,7 +12,7 @@ mod reveal;
 
 pub use reveal::Stretch;
 
-use crate::scene::{Dash, Element, FillStyle, valid_color};
+use crate::scene::{Dash, Element, FillStyle, Hand, valid_color};
 use expr::Expr;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -1271,6 +1271,15 @@ pub enum Replay {
     Whole,
 }
 
+/// The look a chart is drawn with: its `look` word, or else the element's hand. An element with no hand,
+/// or a clean one, is drawn clean; any other hand is drawn by the ink engine.
+pub(super) fn effective_look(e: &Element, chart: &Chart) -> Look {
+    chart.look.unwrap_or(match e.hand {
+        None | Some(Hand::Clean) => Look::Clean,
+        Some(_) => Look::Hand,
+    })
+}
+
 /// The replay a chart's source asks for: its `replay` word, or else its look (a clean chart grows, a
 /// hand-drawn one is drawn with the pen). None when the source does not parse.
 pub fn replay_mode(e: &Element) -> Option<Replay> {
@@ -1279,7 +1288,7 @@ pub fn replay_mode(e: &Element) -> Option<Replay> {
         Some("pen") => Replay::Pen,
         Some("none") => Replay::Whole,
         Some(_) => Replay::Grow,
-        None => match chart.look.unwrap_or_default() {
+        None => match effective_look(e, &chart) {
             Look::Clean => Replay::Grow,
             Look::Hand => Replay::Pen,
         },
