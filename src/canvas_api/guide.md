@@ -64,7 +64,7 @@ Write only what was asked for. Do not name the parts of a picture nobody asked t
 - Results carry measured bounds, coverage and warnings. Act on the warnings. `finish` repeats every warning that is still true.
 - Coverage is the larger of the drawing's share of the page width and of its height. Under 55%, scale it about its centre: `revise` with `{"scale":[{"ids":["…"],"by":1.3}]}`. The centre of the ids is the default.
 - Wrong input changes nothing and lists every problem at once with its path.
-- Change what is wrong with `revise`; do not draw over it and do not start again.
+- Change what is wrong with `revise`; do not draw over it. `style` sets `font`, `font_size`, `align`, `text_color`, `corner_radius`, `route`, `dash` and `fill_angle`.
 - Every `look` returns a picture or an error. `crop` is `[x,y,w,h]`, `"drawing"`, `"page"`, `"all"`, an id or a group. Content crops include painted ink, rotated objects and labels.
 - `export` png, svg or pdf crops to the drawing with a margin. Use `"crop":"page"` for the whole page. It returns the file's url and its local path. Video with `show_tip` uses a wider crop for the moving pen and shadow.
 

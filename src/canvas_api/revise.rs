@@ -3,7 +3,7 @@ use super::args::{Field, Object, Problems, at};
 use super::draw::{self, LOOK, Look, fields};
 use super::geometry::{self, Point, Rect};
 use super::{Draft, Host, Outcome, ToolResult, review};
-use crate::scene::{Document, Element, detach_deleted};
+use crate::scene::{Align, Document, Element, Font, detach_deleted};
 use kurbo::Affine;
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -287,6 +287,21 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let own = fields(&[
             ("ids", &["id", "elements"]),
             ("label", &["text"]),
+            ("font", &["font_family", "fontFamily"]),
+            ("font_size", &["fontSize"]),
+            ("align", &["text_align", "textAlign"]),
+            (
+                "text_color",
+                &[
+                    "label_color",
+                    "labelColor",
+                    "label_colour",
+                    "labelColour",
+                    "textColor",
+                ],
+            ),
+            ("corner_radius", &["radius", "cornerRadius"]),
+            ("route", &["routing"]),
             ("head", &["arrow_end"]),
             ("tail", &["arrow_start"]),
         ]);
@@ -294,11 +309,23 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         let ids = target(draft, &object, &mut problems);
         let look = Look::read(&object, &mut problems);
         let label = object.text("label", 20_000, &mut problems);
+        let font = object.one_of(
+            "font",
+            Font::NAMES,
+            Font::parse,
+            &[("handwritten", "hand")],
+            &mut problems,
+        );
+        let font_size = object.number("font_size", 1.0..=2_000.0, &mut problems);
+        let align = object.align(&mut problems);
+        let text_color = object.colour("text_color", &mut problems);
+        let corner_radius = object.number("corner_radius", 0.0..=1_000.0, &mut problems);
+        let route = object.route(&mut problems);
         let head = object.arrowhead("head", &mut problems);
         let tail = object.arrowhead("tail", &mut problems);
         for id in ids {
             if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
-                if (head.is_some() || tail.is_some())
+                if (route.is_some() || head.is_some() || tail.is_some())
                     && !matches!(e.kind.as_str(), "line" | "arrow")
                 {
                     problems.add(&path, format!("{} is not a connector", e.id));
@@ -314,6 +341,25 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 }
                 if let Some(label) = &label {
                     e.label = (!label.is_empty()).then(|| label.clone());
+                }
+                if let Some(font) = font {
+                    e.style.font = Some(font);
+                }
+                if let Some(size) = font_size {
+                    e.style.font_size = Some(size);
+                }
+                if let Some(align) = align {
+                    e.style.align = Some(align);
+                }
+                // The label colour is separate from the outline, as it is in the editor.
+                if let Some(color) = &text_color {
+                    e.style.text_color = Some(color.clone());
+                }
+                if let Some(radius) = corner_radius {
+                    e.style.corner_radius = radius;
+                }
+                if let Some(route) = route {
+                    e.style.route = route;
                 }
                 if let Some(head) = head {
                     e.style.arrow_end = Some(head);
@@ -415,6 +461,23 @@ mod tests {
     use super::super::{Draft, Mode, Profile};
     use super::*;
 
+    fn diagram() -> Draft {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({
+                "shapes":[
+                    {"id":"title","kind":"text","at":[40,40],"box":[260,40],"label":"Status"},
+                    {"id":"box","kind":"rect","at":[40,140],"box":[200,100],"label":"API"},
+                    {"id":"other","kind":"rect","at":[460,140],"box":[200,100],"label":"DB"}
+                ],
+                "arrows":[{"id":"rel","from":"box","to":"other"}]
+            }),
+        );
+        d
+    }
+
     fn drawing() -> Draft {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
         run(
@@ -487,6 +550,120 @@ mod tests {
         );
         let b1 = d.element("b1").unwrap();
         assert_eq!([b1.x + b1.w / 2.0, b1.y + b1.h / 2.0], [600.0, 400.0]);
+    }
+
+    #[test]
+    fn style_edits_text_radius_and_route_in_place() {
+        use crate::scene::{Dash, FillStyle, Route};
+
+        let mut d = diagram();
+        let before = d.document.clone();
+        let revision = d.revision;
+        run(
+            &mut d,
+            "revise",
+            json!({"style":[
+                {"ids":["title"],"font":"mono","font_size":31,"align":"right","text_color":"#c2255c"},
+                {"ids":["box"],"corner_radius":27.5,"dash":"dashed","fill_style":"hatch","fill_angle":45},
+                {"ids":["rel"],"route":"elbow"}
+            ]}),
+        );
+        assert_eq!(d.revision, revision + 1, "one revision for the whole call");
+        let old = |id: &str| before.elements.iter().find(|e| e.id == id).unwrap().clone();
+        let title = d.element("title").unwrap();
+        assert_eq!((title.id.as_str(), title.kind.as_str()), ("title", "text"));
+        assert_eq!(title.label.as_deref(), Some("Status"));
+        assert_eq!(
+            (title.style.font, title.style.font_size, title.style.align),
+            (Some(Font::Mono), Some(31.0), Some(Align::Right))
+        );
+        assert_eq!(title.style.text_color.as_deref(), Some("#c2255c"));
+        assert_eq!(
+            [title.x, title.y, title.w, title.h],
+            [
+                old("title").x,
+                old("title").y,
+                old("title").w,
+                old("title").h
+            ],
+            "the text keeps its id and box"
+        );
+        let boxed = d.element("box").unwrap();
+        assert_eq!(boxed.id, "box");
+        assert_eq!(boxed.style.corner_radius, 27.5);
+        assert_eq!(boxed.style.dash, Dash::Dashed);
+        assert_eq!(boxed.style.fill_style, FillStyle::Hatch);
+        assert_eq!(boxed.style.fill_angle, Some(45.0));
+        assert_eq!(
+            [boxed.x, boxed.y, boxed.w, boxed.h],
+            [old("box").x, old("box").y, old("box").w, old("box").h]
+        );
+        let rel = d.element("rel").unwrap();
+        assert_eq!(rel.style.route, Route::Elbow);
+        assert_eq!(
+            rel.bindings,
+            old("rel").bindings,
+            "the connector keeps both ends"
+        );
+
+        let state = run(
+            &mut d,
+            "get_state",
+            json!({"detail":"full","ids":["title","box","rel"]}),
+        );
+        let full = state["full_elements"].as_array().unwrap();
+        let find = |id: &str| full.iter().find(|e| e["id"].as_str() == Some(id)).unwrap();
+        assert_eq!(find("title")["style"]["font"], "mono");
+        assert_eq!(find("title")["style"]["font_size"], 31.0);
+        assert_eq!(find("title")["style"]["align"], "right");
+        assert_eq!(find("title")["style"]["text_color"], "#c2255c");
+        assert_eq!(find("box")["style"]["corner_radius"], 27.5);
+        assert_eq!(find("box")["style"]["dash"], "dashed");
+        assert_eq!(find("box")["style"]["fill_angle"], 45.0);
+        assert_eq!(find("rel")["style"]["route"], "elbow");
+    }
+
+    #[test]
+    fn invalid_style_values_are_reported_together_and_change_nothing() {
+        let mut d = diagram();
+        let before = d.document.clone();
+        let revision = d.revision;
+        let error = fails(
+            &mut d,
+            "revise",
+            json!({"style":[
+                {"ids":["title"],"font":"comic","font_size":5000,"align":"middle","text_color":"not-a-colour"},
+                {"ids":["box"],"corner_radius":-1,"dash":"wavy","fill_angle":1000},
+                {"ids":["rel"],"route":"zigzag"}
+            ]}),
+        );
+        for expected in [
+            "style[0].font",
+            "style[0].font_size",
+            "style[0].align",
+            "style[0].text_color",
+            "style[1].corner_radius",
+            "style[1].dash",
+            "style[1].fill_angle",
+            "style[2].route",
+        ] {
+            assert!(error.contains(expected), "missing {expected}: {error}");
+        }
+        assert_eq!(d.document, before);
+        assert_eq!(d.revision, revision);
+    }
+
+    #[test]
+    fn a_route_edit_on_a_shape_is_refused_and_changes_nothing() {
+        let mut d = diagram();
+        let before = d.document.clone();
+        let error = fails(
+            &mut d,
+            "revise",
+            json!({"style":[{"ids":["box"],"corner_radius":8,"route":"elbow"}]}),
+        );
+        assert!(error.contains("not a connector"), "{error}");
+        assert_eq!(d.document, before);
     }
 
     #[test]

@@ -245,7 +245,7 @@ Changes what is already there, without drawing it again. Every change is in one 
 | `move` | Each `{ids, by}` or `{ids, to}`: move by `[dx, dy]` or to `[x, y]`. Moving a lane moves its children. |
 | `scale` | Each `{ids, by, about}`: scale by a factor, about the centre of `ids` unless `about` is given. |
 | `rotate` | Each `{ids, degrees, about}`. |
-| `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `head`, `tail` (connector ends), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |
+| `style` | Each `{ids, …}` with any of `fill`, `fill_style`, `label`, `font`, `font_size`, `align`, `text_color` (label colour), `corner_radius`, `route` (connector), `dash`, `fill_angle`, `head`, `tail` (connector ends), `brush`, `color`, `size`, `hand`, `opacity`, `stage`, `group`. |
 | `replace` | Each `{id, d, points, closed, color, size, label}`: a new path or points for the same id. |
 | `delete` | Element ids or group names to delete. |
 | `front` | Ids or groups to bring to the front. |
