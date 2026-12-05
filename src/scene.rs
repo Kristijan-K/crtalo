@@ -474,6 +474,8 @@ pub enum Anchor {
     Row(u32),
     /// A milestone of a timeline, by its id.
     Mark(String),
+    /// A point of a picture as fractions of the whole, uncropped picture, so it stays on the same pixel through crops.
+    Spot([f32; 2]),
 }
 
 impl Element {

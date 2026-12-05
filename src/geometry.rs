@@ -385,8 +385,9 @@ fn vertices(index: &Index, e: &Element) -> Vec<Point> {
     }
 }
 
-/// Where an anchor is on its target. `towards` picks the side for line and row anchors.
-fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>) -> Option<Point> {
+/// Where an anchor is on its target, or None when it does not fit the target. `towards` picks the
+/// side for line and row anchors.
+pub fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>) -> Option<Point> {
     let side = |y: f32| {
         let right = towards.is_none_or(|t| rotate(t, centre(e), -e.rotation)[0] >= centre(e)[0]);
         turned(e, [if right { e.x + e.w } else { e.x }, y])
@@ -410,9 +411,27 @@ fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>) -> 
             Some(side((layout.rows[row] + layout.rows[row + 1]) / 2.0))
         }
         Anchor::Mark(id) => crate::timeline::mark_point(e, &id),
+        Anchor::Spot(spot) => Some(spot_point(e, spot)),
     }
 }
 
+/// Where a spot on the whole picture is on the picture as it is now. A spot that a crop has cut
+/// away sits on the nearest visible edge. On anything but a picture the spot is a fraction of the box.
+fn spot_point(e: &Element, [sx, sy]: [f32; 2]) -> Point {
+    let [cx, cy, cw, ch] = e
+        .image
+        .as_ref()
+        .and_then(|data| data.crop)
+        .unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let visible = |s: f32, c: f32, size: f32| ((s - c) / size.max(f32::EPSILON)).clamp(0.0, 1.0);
+    turned(
+        e,
+        [
+            e.x + e.w * visible(sx, cx, cw),
+            e.y + e.h * visible(sy, cy, ch),
+        ],
+    )
+}
 fn attach(
     target: &Element,
     anchor: Option<Anchor>,

@@ -250,6 +250,24 @@ Drops numbered pins on anything: a picture, code card, table, shape, lane or the
 
 Answer: as for `draw`, plus `pins`: one `{"id", "number", "host", "series"}` per pin. `host` is null on the canvas; `series` is `"drawing"` or the picture id.
 
+### `callouts`
+
+Callouts on anything: an arrow from a spot on a picture, code line, table row, shape or the canvas to a note box placed beside it automatically, or to another element such as a screenshot. Callouts move with what they start on. Example: `{"callouts":[{"on":"shot1","at":[0.3,0.6],"note":"Error appears here"},{"on":"code1","line":2,"to":"shot1"}]}`
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `callouts` | One to 30 callouts, each as below. |
+| `on` | The element the arrow starts on. Without `on`, `point` finds the element under it. |
+| `at` | `[fx,fy]`, a fraction of `on`'s box. On a picture the spot stays on its pixel through crops. |
+| `line` / `row` | A code line, counted from 1, or a table row, counted from 0. Only on a code card or table. |
+| `point` | A world point. With `on` it is the start; alone it starts on what is under it, or on the canvas. |
+| `note` | Text for a new note box, up to 300 characters. Exactly one of `note` and `to`. |
+| `to` | An element id the arrow ends on. No note is made. It cannot be the start's own element. |
+| `color` | `#rrggbb` for the arrow and the note's outline. Default `#1971c2`. |
+
+Answer: as for `draw`, plus `callouts`: one `{"arrow", "note", "host", "anchor"}` per callout. `note` is null for `to`; `host` is null on the canvas; `anchor` is the start, such as `{"spot":[fx,fy]}`, `{"line":2}`, `{"row":1}` or `{"at":[fx,fy]}`.
+
 ### `place`
 
 Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas. Each call takes one source.

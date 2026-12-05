@@ -2,6 +2,7 @@
 //! docs/next/contract.md. Nothing here knows about Rune windows; rendering, files and delivery are
 //! behind [Host], so the tools can be tested as plain functions.
 pub mod args;
+mod callouts;
 pub mod colour;
 pub mod control;
 #[cfg(test)]
@@ -148,6 +149,7 @@ impl Mode {
                 "diagram",
                 "place",
                 "pins",
+                "callouts",
                 "stamps",
                 "finish",
             ],
@@ -161,6 +163,7 @@ impl Mode {
                 "shapes",
                 "diagram",
                 "pins",
+                "callouts",
                 "finish",
             ],
             Mode::Diagram => &[
@@ -172,6 +175,7 @@ impl Mode {
                 "revise",
                 "place",
                 "pins",
+                "callouts",
                 "stamps",
                 "layout_align",
                 "draw",
@@ -401,6 +405,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "layout_align" => shapes::layout_align(draft, &arguments, host, true),
         "place" => place::place(draft, &arguments, host),
         "pins" => pins::pins(draft, &arguments, host),
+        "callouts" => callouts::callouts(draft, &arguments, host),
         "stamps" => stamp::list(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),
         "finish" => state::finish(draft, &arguments),

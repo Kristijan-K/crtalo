@@ -221,6 +221,15 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             color,
         ),
         "ellipse" => shape().stroke_path(&circle(12.0, 12.0, 7.6), STROKE, LineCap::Round, color),
+        "callout" => shape()
+            .stroke_with(
+                vec![[10.0, 4.5], [20.0, 4.5], [20.0, 12.0], [10.0, 12.0]],
+                true,
+                STROKE,
+                LineCap::Round,
+                color,
+            )
+            .stroke(vec![[4.5, 19.5], [9.5, 13.0]], STROKE, color),
         "pin" => shape()
             .stroke_path(&circle(12.0, 9.0, 5.4), STROKE, LineCap::Round, color)
             .stroke(vec![[12.0, 14.4], [12.0, 20.5]], STROKE, color),
@@ -622,6 +631,17 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                 s.tool == Tool::Pin,
             )
             .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Pin), tx)),
+        )
+        .child(
+            tool(
+                p,
+                "tool-callout",
+                "callout",
+                "Callout (arrow to a note)",
+                "K",
+                s.tool == Tool::Callout,
+            )
+            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Callout), tx)),
         )
         .child(divider(p));
     if collapsed {
