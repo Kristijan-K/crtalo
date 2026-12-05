@@ -183,8 +183,9 @@ does), with a type switcher and buttons for *Data*, *Series*, *Axes & labels* an
 
 - Hovering a bar, slice or point shows its id and value. Clicking it sub-selects it, and the data
   grid scrolls to its cell. `chart::hit(e, world) -> Option<DatumId>` comes from the same layout.
-- Double-clicking the title or an axis title edits it inline. Double-clicking a legend entry opens
-  that series in the series panel.
+- Double-clicking the title opens the chart editor's title field (the Axes panel). Double-clicking an
+  axis title does nothing yet, and the title is not edited inline; both are follow-ups. Double-clicking
+  a legend entry opens that series in the series panel.
 - *Phase 3:* drag a bar's top or a line point vertically to change its value. Values snap to the
   axis tick step, and Shift turns snapping off. One drag is one undo step.
 - Resizing the element relays out (ticks, label rotation, legend wrap). Nothing is stretched.
@@ -349,13 +350,14 @@ entry in presentation mode.
 **Phase 2 status.** Done: the chart bar, the Data, Series and Axes panels, the CSV drop and paste
 readings, "Chart this", Mermaid `pie` and `xychart` import, `chart_edit ops`, and `plot`. A table edit that
 would stop a linked chart reading is refused (in the app and over MCP), and a repair that makes it read
-again goes through. Deleting a table is refused when its linked chart could not keep the rows.
+again goes through. Deleting a table is refused when its linked chart could not keep the rows, in the
+app, over MCP patches and in `revise`.
 The data grid builds 200 rows at a time, with a button for the next page.
 
 Not done yet, to follow up: paste a range into the data grid and Tab/Enter to move between cells; a click
 on a mark selecting it and scrolling the grid to its cell; a double-click on a legend entry opening its
 series; a pie with several series showing which series it uses; dropping a `.json` file (only `.csv` and
-`.tsv` are read as tables). Deleting a table through an MCP patch still unlinks its chart silently.
+`.tsv` are read as tables); inline editing of the chart title, and double-clicking an axis title to edit it.
 
 ## 10. Open questions
 
