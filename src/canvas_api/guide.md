@@ -67,7 +67,7 @@ Write only what was asked for. Do not name the parts of a picture nobody asked t
 - Wrong input changes nothing and lists every problem at once with its path.
 - Change what is wrong with `revise`; do not draw over it. `style` sets `font`, `font_size`, `align`, `text_color`, `corner_radius`, `route`, `dash` and `fill_angle`.
 - Every `look` returns a picture or an error. `crop` is `[x,y,w,h]`, `"drawing"`, `"page"`, `"all"`, an id or a group. Content crops include painted ink, rotated objects and labels.
-- `export` png, svg or pdf crops to the drawing with a margin. Use `"crop":"page"` for the whole page. It returns the file's url and its local path. Video with `show_tip` uses a wider crop for the moving pen and shadow. Video replays the drawing (not a screen recording); `chrome` frames it, `ui_script` scripts it.
+- `export` png, svg or pdf crops to the drawing with a margin. For a tour, number the chapters with `scenes` and export with `camera: "scenes"`. Use `"crop":"page"` for the whole page. It returns the file's url and its local path. Video with `show_tip` uses a wider crop for the moving pen and shadow. Video replays the drawing (not a screen recording); `chrome` frames it, `ui_script` scripts it.
 
 ## Example
 
@@ -94,4 +94,4 @@ For a database use `kind: "database"`. For an ERD use `kind: "erd_table"`, `labe
 
 ## Charts
 
-`place` takes `chart` as source text or a JSON object (bar, line, area, pie, donut, scatter, plot). Example: `{"chart":{"type":"bar","categories":["Q1","Q2"],"series":[{"name":"2026","values":[120,135]}]},"at":[80,80]}`. Edit with `chart_edit`. `callouts`, arrows and `pins` take a data point with `on` the chart and `mark` the id. A sketch-hand chart with no `look` word replays with the pen; `look clean` keeps it clean. See `charts.md`.
+`place` takes `chart` as source text or a JSON object (bar, line, area, pie, donut, scatter, plot). Example: `{"chart":{"type":"bar","categories":["Q1","Q2"],"series":[{"name":"2026","values":[120,135]}]},"at":[80,80]}`. Edit with `chart_edit`. `callouts`, arrows and `pins` take a data point with `on` the chart and `mark` the id. A hand-styled chart replays with the pen unless it says `look clean`. See `charts.md`.

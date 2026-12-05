@@ -25,6 +25,12 @@ pub struct Headless {
     /// With `--replay`: the replay is blank before this many seconds. A video segment (see
     /// `canvas_api::segments`) starts here, and frames before its first are never written.
     pub replay_from: Option<f32>,
+    /// With `--replay`: the camera follows the scenes (`--replay-camera scenes`) instead of one frame.
+    pub replay_scenes: bool,
+    /// With `--replay-captions`: each scene is named while it is on screen.
+    pub replay_captions: bool,
+    /// With `--replay-rest`: what happens to the elements that belong to no scene.
+    pub replay_rest: crate::scene_plan::Rest,
     /// The picture size in pixels for exports and pictures. 1200x800 when absent.
     pub size: Option<[f32; 2]>,
     /// The dark theme for exports and pictures.
@@ -174,6 +180,23 @@ impl Headless {
                     out.replay_from = Some(seconds);
                     i += 1;
                 }
+                "--replay-camera" => {
+                    let text = needed()?;
+                    out.replay_scenes = match text.as_str() {
+                        "scenes" => true,
+                        "fixed" => false,
+                        _ => return Err(format!("--replay-camera is fixed or scenes: {text}")),
+                    };
+                    i += 1;
+                }
+                "--replay-captions" => out.replay_captions = true,
+                "--replay-rest" => {
+                    let text = needed()?;
+                    out.replay_rest = crate::export::spec::rest(&text).ok_or_else(|| {
+                        format!("--replay-rest is overview, first or skip: {text}")
+                    })?;
+                    i += 1;
+                }
                 "--hand-json" => {
                     let text = needed()?;
                     let hand = serde_json::from_str(&text)
@@ -267,6 +290,19 @@ mod tests {
         ] {
             assert!(parse(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn the_replay_camera_flags_are_scenes_or_fixed_with_a_rest_and_captions() {
+        let scenes =
+            parse("--replay --replay-camera scenes --replay-rest first --replay-captions").unwrap();
+        assert!(scenes.replay_scenes && scenes.replay_captions);
+        assert_eq!(scenes.replay_rest, crate::scene_plan::Rest::First);
+        let fixed = parse("--replay --replay-camera fixed").unwrap();
+        assert!(!fixed.replay_scenes && !fixed.replay_captions);
+        assert_eq!(fixed.replay_rest, crate::scene_plan::Rest::Overview);
+        assert!(parse("--replay --replay-camera zoom").is_err());
+        assert!(parse("--replay --replay-rest last").is_err());
     }
 
     #[test]

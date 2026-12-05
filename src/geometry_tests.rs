@@ -602,8 +602,9 @@ fn the_showcase_is_valid_and_hit_where_it_is_drawn() {
     }
     for kind in crate::scene::KINDS {
         let shown = d.elements.iter().any(|e| e.kind == *kind);
+        // A scene is a camera target, never painted, so the showcase does not need one.
         assert!(
-            shown || kind.starts_with("ui_"),
+            shown || kind.starts_with("ui_") || *kind == "scene",
             "{kind} is not in the showcase"
         );
     }

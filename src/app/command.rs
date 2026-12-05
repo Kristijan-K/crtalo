@@ -29,6 +29,8 @@ pub enum Tool {
     Eyedropper,
     /// Drag a rectangle to mark part of the canvas for Tidy or AI. See region.rs.
     Region,
+    /// Drag a rectangle to make a scene for the replay camera. Shows the Scenes layer. See scene_edit.rs.
+    Scene,
 }
 
 impl Tool {
@@ -402,6 +404,9 @@ impl AppState {
         if tool != self.tool {
             self.pending_connector = None;
         }
+        if tool == Tool::Scene {
+            self.scenes_layer = true;
+        }
         self.tool = tool;
         if tool != Tool::Select {
             self.selected.clear();
@@ -431,7 +436,11 @@ impl AppState {
         if self.modal != Modal::None || self.gesture_active() || self.presenting() {
             return;
         }
-        match self.store.document.hit(world[0], world[1]) {
+        let scenes_on = self.scenes_layer;
+        let hit = crate::geometry::hit_where(&self.store.document, world[0], world[1], |e| {
+            super::scene_edit::can_pick_with(scenes_on, e)
+        });
+        match hit {
             Some(id) if !self.selected.contains(&id) => self.selected = vec![id],
             Some(_) => {}
             None => self.selected.clear(),

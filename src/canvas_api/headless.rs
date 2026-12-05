@@ -778,7 +778,7 @@ pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
         "open_in_editor" => result(open_editor(s, args)),
         "export" => result(export(s, args)),
         "import_copy" => result(import_copy(s, args)),
-        "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins"
+        "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins" | "scenes"
         | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "diagram" | "picture"
         | "edit_content" | "timeline_edit" | "chart_edit" => result(drawing_call(s, name, args)),
         _ => return None,
@@ -1085,6 +1085,7 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
             | "revise"
             | "place"
             | "pins"
+            | "scenes"
             | "callouts"
             | "layout_align"
             | "tidy"
@@ -1373,6 +1374,12 @@ impl Host for ServiceHost {
         if request.chrome {
             answer["chrome"] = json!(true);
         }
+        answer["camera"] = json!(if request.motion.scenes {
+            "scenes"
+        } else {
+            "fixed"
+        });
+        answer["scenes"] = json!(crate::scenes::scenes(document).len());
         Ok(answer)
     }
 }
@@ -1395,6 +1402,9 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             ("show_tip", &[]),
             ("chrome", &[]),
             ("ui_script", &[]),
+            ("camera", &[]),
+            ("captions", &[]),
+            ("rest", &[]),
         ],
         &mut p,
     );
@@ -1481,27 +1491,28 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             }
         }
     });
-    let seconds = a.number("seconds", 2.0..=60.0, &mut p).unwrap_or(8.0) as f64;
+    let seconds = a.number("seconds", 2.0..=180.0, &mut p).unwrap_or(8.0) as f64;
     let show_tip = a.flag("show_tip", &mut p).unwrap_or(false);
     let chrome = a.flag("chrome", &mut p).unwrap_or(false);
+    let camera = a
+        .one_of(
+            "camera",
+            &spec::Camera::NAMES,
+            spec::Camera::parse,
+            &[],
+            &mut p,
+        )
+        .unwrap_or_default();
+    let captions = a.flag("captions", &mut p).unwrap_or(false);
+    let rest = a
+        .one_of("rest", &spec::REST_NAMES, spec::rest, &[], &mut p)
+        .unwrap_or(crate::scene_plan::Rest::Overview);
     let raw_script = args.get("ui_script").filter(|v| !v.is_null());
     if raw_script.is_some() && !chrome {
         p.add(
             "ui_script",
             "needs chrome: true, which draws the app window",
         );
-    }
-    if let Some(format) = format {
-        let checks = spec::Checks {
-            format,
-            size,
-            scale,
-            seconds,
-            chrome,
-        };
-        if let Err(problem) = spec::validate(&checks) {
-            p.add(problem.field, &problem.message);
-        }
     }
     if id.is_empty() {
         p.add("id", "required");
@@ -1521,6 +1532,36 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err(failure("The drawing is busy; wait first"));
     }
+    // Scenes and frames are known only now, and a longer replay needs them.
+    let has_scenes = !crate::scenes::scenes(&draft.document).is_empty();
+    let mut checked_options = Problems::default();
+    if let Some(format) = format {
+        let checks = spec::Checks {
+            format,
+            size,
+            scale,
+            seconds,
+            chrome,
+            camera,
+            has_scenes,
+            captions,
+        };
+        if let Err(problem) = spec::validate(&checks) {
+            checked_options.add(problem.field, &problem.message);
+        }
+    }
+    checked(checked_options)?;
+    let scenes_used =
+        format.is_some_and(ExportFormat::is_video) && camera.follows_scenes(has_scenes);
+    let motion = spec::Motion {
+        scenes: scenes_used,
+        captions,
+        rest,
+    };
+    let mut notes: Vec<String> = Vec::new();
+    if scenes_used && crop != "drawing" && args.get("crop").is_some() {
+        notes.push("The camera follows the scenes, so crop does not frame the replay; it only sets the drawing's size.".into());
+    }
     let (content, selected) = match crop.as_str() {
         "page" | "canvas" => (spec::Crop::Page, None),
         "drawing" | "all" => (spec::Crop::Drawing, None),
@@ -1539,13 +1580,18 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         );
         checked(late)?;
     }
-    let mut target = plan::content_target(
-        &draft.document,
-        content,
-        selected.as_deref().unwrap_or(&[]),
-        draft.canvas,
-    );
-    if format.is_some_and(ExportFormat::is_video) {
+    // A scene has no ink: its crop is its rectangle, exactly, and takes no video padding.
+    let scene = crate::canvas_api::scenes::frame_of(&draft.document, &crop);
+    let mut target = match scene {
+        Some(rect) => rect,
+        None => plan::content_target(
+            &draft.document,
+            content,
+            selected.as_deref().unwrap_or(&[]),
+            draft.canvas,
+        ),
+    };
+    if format.is_some_and(ExportFormat::is_video) && scene.is_none() {
         let hand = crate::app::hand::saved();
         target = plan::video_target(
             &draft.document,
@@ -1584,7 +1630,10 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         show_tip,
         chrome,
         script,
+        motion,
     };
+    let scene_count = crate::scenes::scenes(&draft.document).len();
+    let camera_used = if scenes_used { "scenes" } else { "fixed" };
     let host = || ServiceHost {
         local: render::LocalHost::new(dir.clone(), asset_dir(&dir), &draft.assets),
         dir: dir.clone(),
@@ -1594,7 +1643,10 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         request.format,
         ExportFormat::Png | ExportFormat::Svg | ExportFormat::Pdf
     ) {
-        let output = host().export(&draft.document, &request).map_err(failure)?;
+        let mut output = host().export(&draft.document, &request).map_err(failure)?;
+        if !notes.is_empty() {
+            output["notes"] = json!(notes);
+        }
         if request.format == ExportFormat::Png {
             let file = output["file"].as_str().unwrap_or_default().to_string();
             job.png = Some(format!("/v1/jobs/{id}/files/{file}"));
@@ -1658,7 +1710,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         state.active.fetch_sub(1, Ordering::SeqCst);
     });
     Ok(ToolResult::ok(
-        json!({"id":id,"status":"running","stage":"exporting","say":"Call wait for the export."}),
+        json!({"id":id,"status":"running","stage":"exporting","camera":camera_used,"scenes":scene_count,"notes":notes,"say":"Call wait for the export."}),
     )
     .to_mcp())
 }
@@ -2835,6 +2887,67 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
+    }
+
+    /// Three frames side by side: a drawing with no scene elements, which the camera follows.
+    fn three_frames(fixture: &JobFixture) {
+        fixture
+            .call(
+                "shapes",
+                json!({"revision":0,"shapes":[
+                    {"id":"f1","kind":"frame","at":[0,0],"box":[300,200]},
+                    {"id":"f2","kind":"frame","at":[400,0],"box":[300,200]},
+                    {"id":"f3","kind":"frame","at":[800,0],"box":[300,200]}
+                ]}),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_video_past_a_minute_needs_scenes_and_auto_picks_them_when_present() {
+        let plain = JobFixture::new();
+        let error = plain
+            .call(
+                "export",
+                json!({"format":"mp4","seconds":120,"camera":"fixed"}),
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("60"), "{error}");
+
+        let framed = JobFixture::new();
+        three_frames(&framed);
+        // Auto follows the frames, so 120 seconds is accepted and the reply names the camera.
+        let started = framed
+            .call("export", json!({"format":"mp4","seconds":120}))
+            .unwrap();
+        assert_eq!(started["camera"], "scenes");
+        assert_eq!(started["scenes"], 3);
+        // Let the render finish before the fixture is removed.
+        let _ = framed.call("wait", json!({"seconds":30}));
+        let fixed = framed
+            .call(
+                "export",
+                json!({"format":"mp4","seconds":120,"camera":"fixed"}),
+            )
+            .unwrap_err();
+        assert!(fixed.to_string().contains("60"), "{fixed}");
+    }
+
+    #[test]
+    fn the_scenes_camera_needs_scenes_or_frames_and_captions_need_scenes() {
+        let empty = JobFixture::new();
+        let error = empty
+            .call("export", json!({"format":"mp4","camera":"scenes"}))
+            .unwrap_err();
+        assert!(error.to_string().contains("no scenes or frames"), "{error}");
+        let captions = empty
+            .call("export", json!({"format":"mp4","captions":true}))
+            .unwrap_err();
+        assert!(captions.to_string().contains("Captions"), "{captions}");
+        let bad = empty
+            .call("export", json!({"format":"mp4","camera":"zoom"}))
+            .unwrap_err();
+        assert!(bad.to_string().contains("camera"), "{bad}");
     }
 
     #[test]

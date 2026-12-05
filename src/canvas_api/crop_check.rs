@@ -21,7 +21,11 @@ fn scenes(dir: &Path, out: &mut Vec<PathBuf>) {
 /// Bézier control point, including points beyond a stale box. It does not call painted_bounds.
 fn reference_envelope(document: &crate::scene::Document) -> Option<geometry::Rect> {
     let mut result = None;
-    for e in document.elements.iter().filter(|e| !e.hidden) {
+    for e in document
+        .elements
+        .iter()
+        .filter(|e| !e.hidden && e.kind != "scene")
+    {
         let world = |p: [f32; 2]| {
             crate::geometry::rotate(
                 [e.x + p[0], e.y + p[1]],

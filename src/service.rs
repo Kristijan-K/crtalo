@@ -190,6 +190,38 @@ struct Video {
     /// asked for; a drawn frame, not a screen capture.
     #[serde(default)]
     chrome: bool,
+    /// The camera: "auto" (scenes when the drawing has any), "fixed" or "scenes".
+    #[serde(default)]
+    camera: Option<String>,
+    /// Name each scene while the camera is on it. Needs a camera that follows scenes.
+    #[serde(default)]
+    captions: bool,
+    /// What happens to elements no scene holds: "overview", "first" or "skip".
+    #[serde(default)]
+    rest: Option<String>,
+    /// The replay's camera options, resolved against the drawing when the job renders.
+    #[serde(skip)]
+    motion: crate::export::spec::Motion,
+}
+/// The replay's camera options for a video, with the camera resolved against the drawing's scenes.
+fn video_motion(video: &Video, doc: &crate::scene::Document) -> crate::export::spec::Motion {
+    use crate::export::spec;
+    let has_scenes = !crate::scenes::scenes(doc).is_empty();
+    let camera = video
+        .camera
+        .as_deref()
+        .and_then(spec::Camera::parse)
+        .unwrap_or_default();
+    let scenes = camera.follows_scenes(has_scenes);
+    spec::Motion {
+        scenes,
+        captions: scenes && video.captions,
+        rest: video
+            .rest
+            .as_deref()
+            .and_then(spec::rest)
+            .unwrap_or(crate::scene_plan::Rest::Overview),
+    }
 }
 fn default_duration() -> f64 {
     8.0
@@ -399,10 +431,45 @@ fn validate(req: &JobRequest) -> Result<(), String> {
         (None, Some(prompt)) if !prompt.trim().is_empty() && prompt.len() <= 20_000 => {}
         _ => return Err("Supply exactly one plan or nonempty prompt (up to 20,000 bytes)".into()),
     }
-    if let Some(video) = &req.video
-        && (!video.duration_seconds.is_finite() || !(2.0..=60.0).contains(&video.duration_seconds))
-    {
-        return Err("video.duration_seconds must be 2–60".into());
+    if let Some(video) = &req.video {
+        use crate::export::spec;
+        let camera = match video.camera.as_deref() {
+            None => spec::Camera::Auto,
+            Some(name) => {
+                spec::Camera::parse(name).ok_or("video.camera is auto, fixed or scenes")?
+            }
+        };
+        if let Some(name) = video.rest.as_deref()
+            && spec::rest(name).is_none()
+        {
+            return Err("video.rest is overview, first or skip".into());
+        }
+        let has_scenes = match &req.plan {
+            Some(plan) => !crate::scenes::scenes(&document(plan)?).is_empty(),
+            None => false,
+        };
+        let checks = spec::Checks {
+            format: spec::Format::Mp4,
+            size: None,
+            scale: None,
+            seconds: video.duration_seconds,
+            chrome: video.chrome,
+            camera,
+            has_scenes,
+            captions: video.captions,
+        };
+        if let Err(problem) = spec::validate(&checks) {
+            return Err(if problem.field == "seconds" {
+                let longest = if camera.follows_scenes(has_scenes) {
+                    180
+                } else {
+                    60
+                };
+                format!("video.duration_seconds must be 2–{longest}")
+            } else {
+                format!("video.{}: {}", problem.field, problem.message)
+            });
+        }
     }
     Ok(())
 }
@@ -570,6 +637,10 @@ fn work(s: &Service, job: &mut Job, req: JobRequest) -> Result<(), String> {
     job.png = Some(format!("/v1/jobs/{}/files/preview.png", job.id));
     job.png_path = Some(dir.join("preview.png").to_string_lossy().into_owned());
     if let Some(video) = req.video {
+        let video = Video {
+            motion: video_motion(&video, &doc),
+            ..video
+        };
         stage(s, job, "rendering video")?;
         if video.chrome {
             // The window draws the drawing under its own toolbar, so the view is fitted for it.
@@ -626,6 +697,7 @@ fn render(doc: &FsPath, out: &FsPath, video: Option<&Video>) -> Result<(), Strin
         if v.show_tip {
             command.arg("--replay-tip");
         }
+        command.args(v.motion.arguments());
         let jobs = crate::canvas_api::segments::default_jobs();
         if jobs > 1 {
             command.args(["--video-jobs", &jobs.to_string()]);
@@ -664,6 +736,7 @@ fn render_window(doc: &FsPath, out: &FsPath, video: &Video) -> Result<(), String
     if video.show_tip {
         command.arg("--replay-tip");
     }
+    command.args(video.motion.arguments());
     finish_render(command, out, true)
 }
 fn finish_render(mut command: Command, out: &FsPath, video: bool) -> Result<(), String> {

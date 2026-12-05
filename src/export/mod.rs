@@ -944,7 +944,10 @@ pub fn svg(document: &Document, options: &Options) -> String {
     let index = Index::new(document);
     for i in crate::render::paint_order(document) {
         let stored = &document.elements[i];
-        if stored.hidden || options.only.is_some_and(|only| !only.contains(&stored.id)) {
+        if stored.hidden
+            || stored.kind == "scene"
+            || options.only.is_some_and(|only| !only.contains(&stored.id))
+        {
             continue;
         }
         let resolved = crate::geometry::resolved_pin(&index, stored);

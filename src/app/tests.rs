@@ -14,6 +14,7 @@ pub(crate) fn state() -> AppState {
         tool: Tool::Select,
         defaults: Defaults::default(),
         modal: Modal::None,
+        insert_options: None,
         prompt: TextEdit::new(""),
         edit: TextEdit::new(""),
         edit_id: None,
@@ -29,6 +30,8 @@ pub(crate) fn state() -> AppState {
         style_drag: None,
         renaming: None,
         layers_panel: false,
+        scenes_layer: false,
+        scene_suggestions: None,
         style_more: false,
         paste_intent: PasteIntent::default(),
         copied: Vec::new(),
@@ -93,7 +96,7 @@ pub(crate) fn state() -> AppState {
 #[test]
 fn architecture_editor_insert_edit_and_undo() {
     let mut s = state();
-    s.insert_lanes(crate::scene::LaneOrientation::Horizontal);
+    s.insert_lanes(crate::scene::LaneOrientation::Horizontal, 3);
     assert_eq!(s.store.document.elements.len(), 3);
     assert!(s.store.document.elements.iter().all(|e| e.kind == "lane"));
     s.undo(false);
@@ -3268,7 +3271,15 @@ fn a_video_segment_is_blank_before_its_first_frame_and_the_replay_from_it() {
     assert!(!plan.moment(&document, 1.0, false).elements.is_empty());
     let frame = 1.0 / 30.0;
     // The frame before the segment's first is blank, and keeps the document's paper and viewport.
-    let blank = replay_frame(&plan, &document, 1.0 - frame as f32, false, Some(1.0));
+    let blank = replay_frame(
+        &plan,
+        None,
+        &document,
+        1.0 - frame as f32,
+        false,
+        Some(1.0),
+        [1200.0, 800.0],
+    );
     assert!(blank.elements.is_empty());
     assert_eq!(blank.meta, document.meta);
     assert_eq!(blank.viewport, document.viewport);
@@ -3277,14 +3288,41 @@ fn a_video_segment_is_blank_before_its_first_frame_and_the_replay_from_it() {
     for seconds in [1.0, 1.0 + frame as f32, 1.5] {
         let own = plan.moment(&document, seconds, false);
         assert_eq!(
-            replay_frame(&plan, &document, seconds, false, Some(1.0)),
+            replay_frame(
+                &plan,
+                None,
+                &document,
+                seconds,
+                false,
+                Some(1.0),
+                [1200.0, 800.0]
+            ),
             own
         );
-        assert_eq!(replay_frame(&plan, &document, seconds, false, None), own);
+        assert_eq!(
+            replay_frame(
+                &plan,
+                None,
+                &document,
+                seconds,
+                false,
+                None,
+                [1200.0, 800.0]
+            ),
+            own
+        );
     }
     // A clock a rounding error short of the first frame's time is that frame.
     assert_eq!(
-        replay_frame(&plan, &document, 1.0 - 1e-5, false, Some(1.0)),
+        replay_frame(
+            &plan,
+            None,
+            &document,
+            1.0 - 1e-5,
+            false,
+            Some(1.0),
+            [1200.0, 800.0]
+        ),
         plan.moment(&document, 1.0 - 1e-5, false)
     );
 }
@@ -3419,6 +3457,106 @@ fn wheel_forgets_the_scroll_of_deleted_cards_and_does_nothing_outside_the_window
     assert!(!s.scrolls_markdown(), "a suggested change shows the top");
     s.preview = None;
     assert!(s.scrolls_markdown());
+}
+
+fn double_click_at(rt: &mut Runtime<AppState>, x: f32, y: f32) {
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.05);
+}
+
+fn labelled_rect(label: &str) -> AppState {
+    let mut s = state();
+    let mut rect = rect_at("box", 100.0, 100.0);
+    rect.label = Some(label.into());
+    s.store.document.elements.push(rect);
+    s
+}
+
+#[test]
+fn escape_cancels_an_inline_label_edit_and_closes_the_editor() {
+    let mut rt = rt_for(labelled_rect("Old"));
+    double_click_at(&mut rt, 180.0, 150.0);
+    assert!(
+        matches!(rt.state.modal, Modal::Text),
+        "a double-click opens the label editor"
+    );
+    rt.key(key(Key::Text("x".into())));
+    rt.frame(0.016);
+    assert_eq!(rt.state.edit.text, "Oldx");
+    rt.key(key(Key::Escape));
+    rt.frame(0.016);
+    assert!(
+        !matches!(rt.state.modal, Modal::Text),
+        "Escape closes the label editor"
+    );
+    assert_eq!(
+        rt.state.store.document.elements[0].label.as_deref(),
+        Some("Old")
+    );
+}
+
+#[test]
+fn ctrl_enter_saves_an_inline_label_edit_and_closes_the_editor() {
+    let mut rt = rt_for(labelled_rect("Old"));
+    double_click_at(&mut rt, 180.0, 150.0);
+    assert!(
+        matches!(rt.state.modal, Modal::Text),
+        "a double-click opens the label editor"
+    );
+    rt.key(key(Key::Text("x".into())));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(
+        !matches!(rt.state.modal, Modal::Text),
+        "Ctrl+Enter closes the label editor"
+    );
+    assert_eq!(
+        rt.state.store.document.elements[0].label.as_deref(),
+        Some("Oldx")
+    );
+}
+
+#[test]
+fn escape_cancels_an_inline_markdown_source_edit() {
+    let mut s = state();
+    let mut card = long_card("md");
+    card.markdown.as_mut().unwrap().text = "# Old".into();
+    card.h = 120.0;
+    s.store.document.elements.push(card);
+    let mut rt = rt_for(s);
+    double_click_at(&mut rt, 300.0, 160.0);
+    assert!(
+        matches!(rt.state.modal, Modal::Text),
+        "a double-click opens the source"
+    );
+    rt.key(key(Key::Text("x".into())));
+    rt.frame(0.016);
+    rt.key(key(Key::Escape));
+    rt.frame(0.016);
+    assert!(
+        !matches!(rt.state.modal, Modal::Text),
+        "Escape closes the source editor"
+    );
+    assert_eq!(
+        rt.state.store.document.elements[0]
+            .markdown
+            .as_ref()
+            .unwrap()
+            .text,
+        "# Old",
+        "Escape keeps the source as it was"
+    );
 }
 
 #[test]

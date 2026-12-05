@@ -27,6 +27,7 @@ pub mod render;
 mod review;
 mod revise;
 pub mod rpc;
+pub mod scenes;
 mod schema;
 pub mod segments;
 mod shapes;
@@ -158,6 +159,7 @@ impl Mode {
                 "diagram",
                 "place",
                 "pins",
+                "scenes",
                 "callouts",
                 "stamps",
                 "picture",
@@ -185,6 +187,7 @@ impl Mode {
                 "revise",
                 "place",
                 "pins",
+                "scenes",
                 "callouts",
                 "stamps",
                 "layout_align",
@@ -199,6 +202,7 @@ impl Mode {
                 "diagram",
                 "layout_align",
                 "tidy",
+                "scenes",
                 "shapes",
                 "draw",
                 "fill",
@@ -333,6 +337,8 @@ pub struct ExportRequest {
     pub chrome: bool,
     /// Checked synthetic events replayed on a copy of the app: clicks, drags and keys.
     pub script: Vec<Value>,
+    /// How a replay's camera moves: scenes, captions and what happens to unassigned elements.
+    pub motion: crate::export::spec::Motion,
 }
 
 /// Where an image comes from.
@@ -413,6 +419,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "tidy" => tidy::tidy_tool(draft, &arguments, host),
         "place" => place::place(draft, &arguments, host),
         "pins" => pins::pins(draft, &arguments, host),
+        "scenes" => scenes::scenes(draft, &arguments, host),
         "picture" => picture::picture(draft, &arguments, host),
         "callouts" => callouts::callouts(draft, &arguments, host),
         "stamps" => stamp::list(draft, &arguments, host),

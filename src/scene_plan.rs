@@ -1,0 +1,649 @@
+//! Scene replays: the ink is drawn one scene at a time while the camera glides from one numbered
+//! area to the next. A scene plan is a list of beats in video time. Each beat moves the camera,
+//! draws a stretch of ink, or holds, and the ink is frozen in every beat that does not draw.
+use crate::camera::{frame_rect, glide};
+use crate::geometry;
+use crate::ink::HandProfile;
+use crate::replay::ReplayPlan;
+use crate::scene::{Document, Transition};
+use crate::scenes::{self, LAST_HOLD, Scene};
+use std::collections::HashMap;
+
+/// Empty space kept around a scene's frame, as a fraction of its size.
+const MARGIN: f32 = 0.06;
+/// The most a scene is magnified, so a small scene does not blow its ink up.
+const MAX_ZOOM: f32 = 2.0;
+/// The least time a scene with ink is given when the replay has a target length.
+const LEAST_DRAW: f32 = 1.5;
+/// Seconds a scene's caption takes to fade in when its camera move begins and out when the scene
+/// is left.
+pub const CAPTION_FADE: f32 = 0.25;
+
+/// What happens to the elements that belong to no scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Rest {
+    /// They are drawn during a closing move to the whole drawing.
+    #[default]
+    Overview,
+    /// They are drawn before the first scene.
+    First,
+    /// They are not drawn until the final frame.
+    Skip,
+}
+
+/// The state of a scene replay at one moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SceneShot {
+    /// Seconds into the ink timeline to show.
+    pub ink_seconds: f32,
+    /// The camera's world rectangle `[left, top, right, bottom]`.
+    pub camera: [f32; 4],
+    /// The scene the camera is on or moving to, if any.
+    pub scene: Option<usize>,
+}
+
+/// One stretch of the replay: its camera at each end and the ink it covers.
+#[derive(Clone, Debug, PartialEq)]
+struct Beat {
+    /// Seconds the beat takes apart from its drawing.
+    fixed: f32,
+    /// Whether the ink is drawn in this beat, so its share of the time is allocated.
+    drawn: bool,
+    /// Ink seconds at the beat's start and end. Equal when the ink is frozen.
+    ink: [f32; 2],
+    from: [f32; 4],
+    to: [f32; 4],
+    scene: Option<usize>,
+    /// Where the beat starts in video time, and how long it lasts.
+    start: f32,
+    duration: f32,
+}
+
+/// A scene replay: its scenes in order, its beats, and the ink plan they draw from.
+pub struct ScenePlan {
+    replay: ReplayPlan,
+    scenes: Vec<Scene>,
+    beats: Vec<Beat>,
+}
+
+impl ScenePlan {
+    /// The scene replay of `document`, or None when it has no scenes and no frames. The ink is
+    /// planned at natural pace; `target` stretches the drawing to that many seconds where it can.
+    /// `aspect` and `out_width` describe the output the camera frames for.
+    pub fn new(
+        document: &Document,
+        target: Option<f32>,
+        mine: Option<&HandProfile>,
+        dark: bool,
+        aspect: f32,
+        out_width: f32,
+        rest: Rest,
+    ) -> Option<ScenePlan> {
+        let scenes = scenes::scenes(document);
+        if scenes.is_empty() {
+            return None;
+        }
+        let assigned = scenes::assign(document, &scenes);
+        let offset = u32::from(rest == Rest::First);
+        let key: Vec<Option<u32>> = document
+            .elements
+            .iter()
+            .zip(&assigned)
+            .map(|(e, scene)| match scene {
+                Some(s) => Some(*s as u32 + offset),
+                None if rest == Rest::First && e.kind != "scene" => Some(0),
+                None => None,
+            })
+            .collect();
+        let replay = ReplayPlan::ordered_themed(document, None, mine, None, dark, &key);
+        let spans = ink_spans(&replay.part_spans(), &key);
+        let frames: Vec<[f32; 4]> = scenes
+            .iter()
+            .map(|s| frame_rect(s.rect, aspect, MARGIN, MAX_ZOOM, out_width))
+            .collect();
+        let whole = geometry::content_bounds(document, |_| true)
+            .map(|rect| frame_rect(rect, aspect, MARGIN, MAX_ZOOM, out_width));
+        let overview = whole.filter(|_| rest == Rest::Overview);
+        let mut beats = build_beats(&scenes, &frames, &spans, rest, overview);
+        allocate(&mut beats, target);
+        Some(ScenePlan {
+            replay,
+            scenes,
+            beats,
+        })
+    }
+
+    /// Seconds the replay lasts.
+    pub fn duration(&self) -> f32 {
+        self.beats.last().map_or(0.0, |b| b.start + b.duration)
+    }
+
+    /// The scenes in replay order, as the plan numbers them.
+    pub fn scenes(&self) -> &[Scene] {
+        &self.scenes
+    }
+
+    /// The ink and camera at `t` seconds of video. At and after the end, the whole drawing is shown.
+    pub fn at(&self, t: f32) -> SceneShot {
+        let Some(last) = self.beats.last() else {
+            return SceneShot {
+                ink_seconds: 0.0,
+                camera: [0.0; 4],
+                scene: None,
+            };
+        };
+        if t >= self.duration() {
+            return SceneShot {
+                ink_seconds: self.replay.ink_duration(),
+                camera: last.to,
+                scene: last.scene,
+            };
+        }
+        let index = self
+            .beats
+            .partition_point(|b| b.start <= t.max(0.0))
+            .saturating_sub(1);
+        let beat = &self.beats[index];
+        let u = if beat.duration > 0.0 {
+            ((t - beat.start) / beat.duration).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        let camera = if beat.from == beat.to {
+            beat.from
+        } else {
+            glide(beat.from, beat.to, u)
+        };
+        SceneShot {
+            ink_seconds: beat.ink[0] + (beat.ink[1] - beat.ink[0]) * u,
+            camera,
+            scene: beat.scene,
+        }
+    }
+
+    /// The video time each scene's camera move begins, as (scene index, seconds), in scene order.
+    /// The first scene, which starts framed, begins when its drawing does.
+    pub fn scene_starts(&self) -> Vec<(usize, f32)> {
+        (0..self.scenes.len())
+            .filter_map(|i| {
+                self.beats
+                    .iter()
+                    .find(|b| b.scene == Some(i))
+                    .map(|b| (i, b.start))
+            })
+            .collect()
+    }
+
+    /// The scene a caption names at `t` seconds of video, and how opaque the caption is (0 to 1).
+    /// The caption is on from the scene's move until the camera leaves it, and fades over
+    /// `CAPTION_FADE` at each end. None while the camera is on no scene (the closing overview).
+    pub fn caption(&self, t: f32) -> Option<(usize, f32)> {
+        let index = self
+            .beats
+            .partition_point(|b| b.start <= t.max(0.0))
+            .saturating_sub(1);
+        let scene = self.beats.get(index)?.scene?;
+        let mut first = index;
+        while first > 0 && self.beats[first - 1].scene == Some(scene) {
+            first -= 1;
+        }
+        let mut last = index;
+        while last + 1 < self.beats.len() && self.beats[last + 1].scene == Some(scene) {
+            last += 1;
+        }
+        let begin = self.beats[first].start;
+        let end = self.beats[last].start + self.beats[last].duration;
+        let alpha = ((t - begin) / CAPTION_FADE).min((end - t) / CAPTION_FADE);
+        Some((scene, alpha.clamp(0.0, 1.0)))
+    }
+
+    /// The drawing as it looks at `t` seconds of video. The final frame is the whole drawing.
+    pub fn moment(&self, document: &Document, t: f32, show_tip: bool) -> Document {
+        self.replay
+            .moment(document, self.at(t).ink_seconds, show_tip)
+    }
+}
+
+/// The ink seconds each key's parts cover, as (first start, last end).
+fn ink_spans(parts: &[(usize, f32, f32)], key: &[Option<u32>]) -> HashMap<Option<u32>, (f32, f32)> {
+    let mut spans: HashMap<Option<u32>, (f32, f32)> = HashMap::new();
+    for &(source, start, end) in parts {
+        let k = key.get(source).copied().flatten();
+        let span = spans.entry(k).or_insert((start, end));
+        span.0 = span.0.min(start);
+        span.1 = span.1.max(end);
+    }
+    spans
+}
+
+/// Lays out the beats in order: for each scene, a move to it, the ink drawn in it and a hold.
+/// Elements with no scene are drawn first (`Rest::First`) or in the closing overview.
+fn build_beats(
+    scenes: &[Scene],
+    frames: &[[f32; 4]],
+    spans: &HashMap<Option<u32>, (f32, f32)>,
+    rest: Rest,
+    overview: Option<[f32; 4]>,
+) -> Vec<Beat> {
+    let mut beats = Vec::new();
+    let mut ink = 0.0f32;
+    let offset = u32::from(rest == Rest::First);
+    let last = scenes.len() - 1;
+    if rest == Rest::First
+        && let Some(&(a, b)) = spans.get(&Some(0))
+    {
+        beats.push(Beat::draw(frames[0], Some(0), a, b));
+        ink = b;
+    }
+    for (i, scene) in scenes.iter().enumerate() {
+        let camera = frames[i];
+        if i > 0 {
+            let from = frames[i - 1];
+            let fixed = match scene.transition {
+                Transition::Cut => 0.0,
+                Transition::Glide => move_seconds(from, camera),
+            };
+            beats.push(Beat::frozen(fixed, from, camera, Some(i), ink));
+        }
+        if let Some(&(a, b)) = spans.get(&Some(i as u32 + offset)) {
+            beats.push(Beat::draw(camera, Some(i), a, b));
+            ink = b;
+        }
+        let hold = if i == last && overview.is_none() {
+            LAST_HOLD
+        } else {
+            scene.hold
+        };
+        beats.push(Beat::frozen(hold, camera, camera, Some(i), ink));
+    }
+    if let Some(whole) = overview {
+        let from = frames[last];
+        let fixed = move_seconds(from, whole);
+        match spans.get(&None) {
+            Some(&(a, b)) => {
+                beats.push(Beat {
+                    fixed,
+                    drawn: true,
+                    ink: [a, b],
+                    from,
+                    to: whole,
+                    scene: None,
+                    start: 0.0,
+                    duration: 0.0,
+                });
+                ink = b;
+            }
+            None => beats.push(Beat::frozen(fixed, from, whole, None, ink)),
+        }
+        beats.push(Beat::frozen(LAST_HOLD, whole, whole, None, ink));
+    }
+    beats
+}
+
+impl Beat {
+    /// A beat that draws ink from `a` to `b` with the camera on `camera`.
+    fn draw(camera: [f32; 4], scene: Option<usize>, a: f32, b: f32) -> Beat {
+        Beat {
+            fixed: 0.0,
+            drawn: true,
+            ink: [a, b],
+            from: camera,
+            to: camera,
+            scene,
+            start: 0.0,
+            duration: 0.0,
+        }
+    }
+
+    /// A beat with no ink drawn: the camera moves or holds while the ink stays at `ink`.
+    fn frozen(fixed: f32, from: [f32; 4], to: [f32; 4], scene: Option<usize>, ink: f32) -> Beat {
+        Beat {
+            fixed,
+            drawn: false,
+            ink: [ink, ink],
+            from,
+            to,
+            scene,
+            start: 0.0,
+            duration: 0.0,
+        }
+    }
+}
+
+/// Seconds for the camera to glide between two frames, longer for a longer move.
+fn move_seconds(from: [f32; 4], to: [f32; 4]) -> f32 {
+    let (x0, y0) = ((from[0] + from[2]) / 2.0, (from[1] + from[3]) / 2.0);
+    let (x1, y1) = ((to[0] + to[2]) / 2.0, (to[1] + to[3]) / 2.0);
+    let width = (to[2] - to[0]).max(1.0);
+    let distance = (x1 - x0).hypot(y1 - y0);
+    (0.5 + 0.2 * (1.0 + distance / width).ln()).clamp(0.5, 1.1)
+}
+
+/// Sets each beat's duration and start. Without a target, drawn beats take their natural ink time.
+/// With one, the time left after the fixed parts is shared between the drawn beats in proportion
+/// to their natural time, each drawn beat getting at least `LEAST_DRAW` seconds.
+fn allocate(beats: &mut [Beat], target: Option<f32>) {
+    let natural: Vec<f32> = beats
+        .iter()
+        .map(|b| {
+            if b.drawn {
+                (b.ink[1] - b.ink[0]).max(0.0)
+            } else {
+                0.0
+            }
+        })
+        .collect();
+    let mut draws = natural.clone();
+    if let Some(target) = target {
+        let fixed: f32 = beats.iter().map(|b| b.fixed).sum();
+        let avail = target - fixed;
+        let drawn: Vec<usize> = (0..beats.len()).filter(|&i| natural[i] > 0.0).collect();
+        if drawn.is_empty() {
+            // Nothing to draw: the closing beat holds for the rest of the target.
+            if let Some(last) = beats.last_mut() {
+                last.fixed += avail.max(0.0);
+            }
+        } else {
+            let weights: Vec<f32> = drawn.iter().map(|&i| natural[i]).collect();
+            let shares = share(avail, &weights, LEAST_DRAW);
+            draws = vec![0.0; beats.len()];
+            for (&i, share) in drawn.iter().zip(shares) {
+                draws[i] = share;
+            }
+        }
+    }
+    let mut start = 0.0;
+    for (beat, draw) in beats.iter_mut().zip(draws) {
+        beat.start = start;
+        beat.duration = beat.fixed + if beat.drawn { draw } else { 0.0 };
+        start += beat.duration;
+    }
+}
+
+/// Shares `avail` seconds between weights in proportion, with each at least `floor`, where
+/// the total can afford it. Shares that the floor lifts are fixed and the rest re-shared.
+fn share(avail: f32, weights: &[f32], floor: f32) -> Vec<f32> {
+    let n = weights.len();
+    let mut floored = vec![false; n];
+    let budget = |floored: &[bool]| {
+        let lifted = floored.iter().filter(|f| **f).count() as f32;
+        (avail - lifted * floor).max(0.0)
+    };
+    loop {
+        let free: f32 = (0..n).filter(|&i| !floored[i]).map(|i| weights[i]).sum();
+        if free <= 0.0 {
+            break;
+        }
+        let low: Vec<usize> = (0..n)
+            .filter(|&i| !floored[i] && budget(&floored) * weights[i] / free < floor)
+            .collect();
+        if low.is_empty() {
+            break;
+        }
+        for i in low {
+            floored[i] = true;
+        }
+    }
+    let free: f32 = (0..n).filter(|&i| !floored[i]).map(|i| weights[i]).sum();
+    let budget = budget(&floored);
+    (0..n)
+        .map(|i| {
+            if floored[i] || free <= 0.0 {
+                floor
+            } else {
+                budget * weights[i] / free
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scene::{Element, SceneSettings};
+
+    const ASPECT: f32 = 1.6;
+    const OUT: f32 = 1280.0;
+
+    fn shape(id: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = Element::new("rect", x, y);
+        e.id = id.into();
+        e.x = x;
+        e.y = y;
+        e.w = w;
+        e.h = h;
+        e
+    }
+
+    fn scene(id: &str, order: u32, x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = shape(id, x, y, w, h);
+        e.kind = "scene".into();
+        e.scene = Some(SceneSettings {
+            order,
+            hold: None,
+            transition: Transition::Glide,
+        });
+        e
+    }
+
+    fn doc(elements: Vec<Element>) -> Document {
+        Document {
+            elements,
+            ..Default::default()
+        }
+    }
+
+    /// Two scenes side by side, each with two boxes in it, and a box in neither.
+    fn two_scenes() -> Document {
+        doc(vec![
+            scene("s1", 1, 0.0, 0.0, 400.0, 300.0),
+            shape("a", 50.0, 50.0, 100.0, 80.0),
+            shape("b", 200.0, 50.0, 100.0, 80.0),
+            scene("s2", 2, 1000.0, 0.0, 400.0, 300.0),
+            shape("c", 1100.0, 50.0, 100.0, 80.0),
+        ])
+    }
+
+    fn plan_of(d: &Document, target: Option<f32>) -> ScenePlan {
+        ScenePlan::new(d, target, None, false, ASPECT, OUT, Rest::Overview).expect("scenes")
+    }
+
+    fn drawn_ids(d: &Document, plan: &ScenePlan, t: f32) -> Vec<String> {
+        plan.moment(d, t, false)
+            .elements
+            .iter()
+            .map(|e| e.id.clone())
+            .collect()
+    }
+
+    fn draw_beat(plan: &ScenePlan, scene: usize) -> Beat {
+        plan.beats
+            .iter()
+            .find(|b| b.drawn && b.scene == Some(scene))
+            .cloned()
+            .expect("a drawn beat for the scene")
+    }
+
+    #[test]
+    fn a_document_with_no_scenes_or_frames_has_no_scene_plan() {
+        let d = doc(vec![shape("a", 0.0, 0.0, 10.0, 10.0)]);
+        assert!(ScenePlan::new(&d, None, None, false, ASPECT, OUT, Rest::Overview).is_none());
+    }
+
+    #[test]
+    fn the_duration_equals_the_target_when_one_is_given() {
+        let plan = plan_of(&two_scenes(), Some(30.0));
+        assert!((plan.duration() - 30.0).abs() < 1e-3, "{}", plan.duration());
+        let natural = plan_of(&two_scenes(), None);
+        assert!(natural.duration() > 0.0);
+    }
+
+    #[test]
+    fn the_scene_starts_are_the_video_times_each_move_begins() {
+        let plan = plan_of(&two_scenes(), Some(30.0));
+        let starts = plan.scene_starts();
+        assert_eq!(starts.len(), 2);
+        assert_eq!(starts[0].0, 0);
+        assert_eq!(starts[0].1, 0.0);
+        assert_eq!(starts[1].0, 1);
+        assert!(starts[1].1 > 0.0 && starts[1].1 < plan.duration());
+    }
+
+    #[test]
+    fn the_ink_is_frozen_during_moves_and_holds() {
+        let plan = plan_of(&two_scenes(), Some(30.0));
+        let mut frozen = 0;
+        for beat in plan.beats.iter().filter(|b| !b.drawn && b.duration > 0.0) {
+            frozen += 1;
+            for k in 0..10 {
+                let t = beat.start + beat.duration * k as f32 / 10.0;
+                let ink = plan.at(t).ink_seconds;
+                assert!((ink - beat.ink[0]).abs() < 1e-5, "ink moved at {t}: {ink}");
+            }
+        }
+        assert!(frozen >= 3, "moves and holds expected, found {frozen}");
+    }
+
+    #[test]
+    fn each_scene_finishes_drawing_inside_its_draw_segment() {
+        let d = two_scenes();
+        let plan = plan_of(&d, Some(30.0));
+        let assigned = scenes::assign(&d, plan.scenes());
+        for scene in 0..2 {
+            let beat = draw_beat(&plan, scene);
+            let draw_end = beat.start + beat.duration;
+            let finished = plan.at(draw_end).ink_seconds;
+            for (source, _, end) in plan.replay.part_spans() {
+                if assigned[source] == Some(scene) {
+                    assert!(
+                        end <= finished + 1e-3,
+                        "{source} ends at {end} after {finished}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_camera_at_mid_draw_is_the_scene_frame() {
+        let d = two_scenes();
+        let plan = plan_of(&d, Some(30.0));
+        let beat = draw_beat(&plan, 0);
+        let mid = beat.start + beat.duration / 2.0;
+        let frame = frame_rect(plan.scenes()[0].rect, ASPECT, MARGIN, MAX_ZOOM, OUT);
+        let camera = plan.at(mid).camera;
+        for k in 0..4 {
+            assert!(
+                (camera[k] - frame[k]).abs() < 1e-2,
+                "{camera:?} vs {frame:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_connector_between_scenes_two_and_four_is_not_drawn_before_scene_four() {
+        let mut link = Element::new("arrow", 0.0, 0.0);
+        link.id = "link".into();
+        link.bindings = Some(crate::scene::Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("b".into()),
+            ..Default::default()
+        });
+        let d = doc(vec![
+            scene("s1", 1, 0.0, 0.0, 400.0, 300.0),
+            scene("s2", 2, 1000.0, 0.0, 400.0, 300.0),
+            shape("a", 1050.0, 50.0, 100.0, 80.0),
+            scene("s3", 3, 2000.0, 0.0, 400.0, 300.0),
+            scene("s4", 4, 3000.0, 0.0, 400.0, 300.0),
+            shape("b", 3050.0, 50.0, 100.0, 80.0),
+            link,
+        ]);
+        let plan = plan_of(&d, Some(40.0));
+        let fourth = draw_beat(&plan, 3);
+        let mut t = 0.0;
+        while t < fourth.start {
+            assert!(
+                !drawn_ids(&d, &plan, t).contains(&"link".to_string()),
+                "at {t}"
+            );
+            t += 0.25;
+        }
+        assert!(drawn_ids(&d, &plan, plan.duration()).contains(&"link".to_string()));
+    }
+
+    #[test]
+    fn a_scene_nested_in_scene_one_draws_no_ink() {
+        let d = doc(vec![
+            scene("outer", 1, 0.0, 0.0, 1000.0, 1000.0),
+            shape("a", 50.0, 50.0, 100.0, 80.0),
+            scene("inner", 2, 100.0, 100.0, 50.0, 50.0),
+        ]);
+        let plan = plan_of(&d, Some(20.0));
+        // The inner scene is the second in order, so it is scene index 1.
+        assert_eq!(plan.scenes()[1].id, "inner");
+        assert!(plan.beats.iter().all(|b| !(b.drawn && b.scene == Some(1))));
+    }
+
+    #[test]
+    fn the_overview_draws_unassigned_elements_only_after_the_last_scene() {
+        let mut d = two_scenes();
+        d.elements.push(shape("far", 5000.0, 5000.0, 100.0, 80.0));
+        let plan = plan_of(&d, Some(40.0));
+        let overview = plan
+            .beats
+            .iter()
+            .find(|b| b.drawn && b.scene.is_none())
+            .expect("an overview beat that draws the rest")
+            .clone();
+        assert!(!drawn_ids(&d, &plan, overview.start).contains(&"far".to_string()));
+        assert!(drawn_ids(&d, &plan, plan.duration()).contains(&"far".to_string()));
+    }
+
+    #[test]
+    fn a_move_takes_longer_the_farther_it_goes() {
+        let frame = [0.0, 0.0, 100.0, 100.0];
+        assert!((move_seconds(frame, frame) - 0.5).abs() < 1e-6);
+        let far = [10_000.0, 0.0, 10_100.0, 100.0];
+        assert!((move_seconds(frame, far) - 1.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_caption_names_the_scene_on_screen_and_fades_in_and_out() {
+        let mut d = two_scenes();
+        // A box in no scene is drawn in the closing overview, which names no scene.
+        d.elements.push(shape("far", 5000.0, 5000.0, 100.0, 80.0));
+        let plan = plan_of(&d, Some(40.0));
+        let first = draw_beat(&plan, 0);
+        assert_eq!(
+            plan.caption(first.start + first.duration / 2.0)
+                .map(|c| c.0),
+            Some(0)
+        );
+        let (_, start) = plan.scene_starts()[1];
+        let at_start = plan.caption(start).expect("scene two is named");
+        assert_eq!(at_start.0, 1);
+        assert!(at_start.1 < 0.01, "fades in from nothing: {at_start:?}");
+        let later = plan.caption(start + 0.5).expect("still on screen");
+        assert!((later.1 - 1.0).abs() < 1e-6);
+        let overview = plan
+            .beats
+            .iter()
+            .find(|b| b.drawn && b.scene.is_none())
+            .expect("an overview")
+            .clone();
+        assert_eq!(plan.caption(overview.start + 0.1), None);
+    }
+
+    #[test]
+    fn a_cut_transition_takes_no_time_to_move() {
+        let mut d = two_scenes();
+        d.elements[3].scene.as_mut().unwrap().transition = Transition::Cut;
+        let plan = plan_of(&d, Some(30.0));
+        let move_into_two = plan
+            .beats
+            .iter()
+            .find(|b| !b.drawn && b.scene == Some(1) && b.from != b.to)
+            .expect("the move into scene two");
+        assert_eq!(move_into_two.duration, 0.0);
+    }
+}

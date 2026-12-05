@@ -5,6 +5,8 @@
 //! when the current format supports it; [validate] is the final guard for a request assembled
 //! elsewhere.
 
+use crate::scene_plan::Rest;
+
 /// The smallest side of a fixed output, in pixels.
 pub const MIN_SIDE: u32 = 16;
 /// The largest side of a fixed output, in pixels.
@@ -13,10 +15,93 @@ pub const MAX_SIDE: u32 = 4096;
 pub const MIN_SECONDS: f64 = 2.0;
 /// The longest replay an export may render, in seconds.
 pub const MAX_SECONDS: f64 = 60.0;
+/// The longest replay that follows scenes, in seconds. Each scene needs its own share of the time,
+/// so a tour of a dozen scenes is longer than a plain replay can be.
+pub const MAX_SCENE_SECONDS: f64 = 180.0;
 /// The replay length used when the caller does not choose one.
 pub const DEFAULT_SECONDS: f64 = 8.0;
 /// The page the window exports with crop `page`; the headless service keeps its own canvas.
 pub const PAGE: [f32; 4] = [0.0, 0.0, 1200.0, 800.0];
+
+/// How the camera of a replay moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Camera {
+    /// Scenes when the drawing has any scenes or frames, otherwise the fixed camera.
+    #[default]
+    Auto,
+    /// The whole drawing, or the crop, in one frame for the whole replay.
+    Fixed,
+    /// Each scene in turn, with the camera gliding between them.
+    Scenes,
+}
+
+impl Camera {
+    /// The names the headless service and the MCP schema use, in order.
+    pub const NAMES: [&'static str; 3] = ["auto", "fixed", "scenes"];
+
+    /// The camera named `text`, or None for any other word.
+    pub fn parse(text: &str) -> Option<Camera> {
+        match text {
+            "auto" => Some(Camera::Auto),
+            "fixed" => Some(Camera::Fixed),
+            "scenes" => Some(Camera::Scenes),
+            _ => None,
+        }
+    }
+
+    /// Whether the replay follows scenes, given whether the drawing has any scenes or frames.
+    pub fn follows_scenes(self, has_scenes: bool) -> bool {
+        match self {
+            Camera::Auto | Camera::Scenes => has_scenes,
+            Camera::Fixed => false,
+        }
+    }
+}
+
+/// The names of the rests, in order: what happens to elements that belong to no scene.
+pub const REST_NAMES: [&str; 3] = ["overview", "first", "skip"];
+
+/// The rest named `text`, or None for any other word.
+pub fn rest(text: &str) -> Option<Rest> {
+    match text {
+        "overview" => Some(Rest::Overview),
+        "first" => Some(Rest::First),
+        "skip" => Some(Rest::Skip),
+        _ => None,
+    }
+}
+
+/// The options of a replay that depend on scenes. A plain replay uses the default.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Motion {
+    /// The camera follows the scenes rather than staying on one frame.
+    pub scenes: bool,
+    /// A lower-third label names the scene while it is on screen.
+    pub captions: bool,
+    /// What happens to the elements that belong to no scene.
+    pub rest: Rest,
+}
+
+impl Motion {
+    /// The replay's options as the child renderer's flags. A plain replay has none.
+    pub fn arguments(self) -> Vec<String> {
+        if !self.scenes {
+            return Vec::new();
+        }
+        let rest = REST_NAMES[match self.rest {
+            Rest::Overview => 0,
+            Rest::First => 1,
+            Rest::Skip => 2,
+        }];
+        let mut args: Vec<String> = ["--replay-camera", "scenes", "--replay-rest", rest]
+            .map(str::to_owned)
+            .into();
+        if self.captions {
+            args.push("--replay-captions".into());
+        }
+        args
+    }
+}
 
 /// A file format the renderers write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,6 +252,12 @@ pub struct Checks {
     pub seconds: f64,
     /// Render the app window around the drawing.
     pub chrome: bool,
+    /// The camera the request asked for.
+    pub camera: Camera,
+    /// Whether the drawing has scenes, or frames that stand in for them.
+    pub has_scenes: bool,
+    /// Whether the request asks for scene captions.
+    pub captions: bool,
 }
 
 /// A field name and a sentence a person can act on.
@@ -209,12 +300,36 @@ pub fn validate(checks: &Checks) -> Result<(), Problem> {
     {
         return Err(Problem::new("scale", "Scale must be from 0.05 to 8."));
     }
+    if checks.camera == Camera::Scenes && !checks.has_scenes {
+        return Err(Problem::new(
+            "camera",
+            "The drawing has no scenes or frames to follow; add scenes, or use camera \"fixed\".",
+        ));
+    }
+    if checks.camera == Camera::Scenes && !checks.format.is_video() {
+        return Err(Problem::new(
+            "camera",
+            "Scenes replay as MP4 or GIF; PNG, SVG and PDF are single pictures.",
+        ));
+    }
+    let scenes = checks.format.is_video() && checks.camera.follows_scenes(checks.has_scenes);
+    if checks.captions && !scenes {
+        return Err(Problem::new(
+            "captions",
+            "Captions label scenes in an MP4 or GIF replay of a drawing that has scenes.",
+        ));
+    }
+    let longest = if scenes {
+        MAX_SCENE_SECONDS
+    } else {
+        MAX_SECONDS
+    };
     if checks.format.is_video()
-        && (!checks.seconds.is_finite() || !(MIN_SECONDS..=MAX_SECONDS).contains(&checks.seconds))
+        && (!checks.seconds.is_finite() || !(MIN_SECONDS..=longest).contains(&checks.seconds))
     {
         return Err(Problem::new(
             "seconds",
-            format!("Replay length must be {MIN_SECONDS} to {MAX_SECONDS} seconds."),
+            format!("Replay length must be {MIN_SECONDS} to {longest} seconds."),
         ));
     }
     if checks.chrome {
@@ -251,6 +366,9 @@ mod tests {
             scale: None,
             seconds: DEFAULT_SECONDS,
             chrome: false,
+            camera: Camera::Auto,
+            has_scenes: false,
+            captions: false,
         }
     }
 
@@ -318,6 +436,74 @@ mod tests {
         request.size = None;
         request.scale = Some(1.0);
         assert_eq!(validate(&request).unwrap_err().field, "scale");
+    }
+
+    #[test]
+    fn a_scene_replay_may_run_for_three_minutes_and_a_plain_one_for_one() {
+        let mut request = checks(Format::Mp4);
+        request.has_scenes = true;
+        request.seconds = 120.0;
+        assert!(validate(&request).is_ok());
+        request.seconds = MAX_SCENE_SECONDS + 1.0;
+        assert_eq!(validate(&request).unwrap_err().field, "seconds");
+        request.camera = Camera::Fixed;
+        request.seconds = 120.0;
+        assert_eq!(validate(&request).unwrap_err().field, "seconds");
+    }
+
+    #[test]
+    fn scenes_need_scenes_or_frames_and_a_video_format() {
+        let mut request = checks(Format::Mp4);
+        request.camera = Camera::Scenes;
+        assert_eq!(validate(&request).unwrap_err().field, "camera");
+        request.has_scenes = true;
+        assert!(validate(&request).is_ok());
+        request.format = Format::Png;
+        assert_eq!(validate(&request).unwrap_err().field, "camera");
+    }
+
+    #[test]
+    fn auto_camera_follows_scenes_only_when_there_are_some() {
+        assert!(Camera::Auto.follows_scenes(true));
+        assert!(!Camera::Auto.follows_scenes(false));
+        assert!(!Camera::Fixed.follows_scenes(true));
+        let mut request = checks(Format::Gif);
+        request.captions = true;
+        assert_eq!(validate(&request).unwrap_err().field, "captions");
+        request.has_scenes = true;
+        assert!(validate(&request).is_ok());
+    }
+
+    #[test]
+    fn camera_and_rest_words_are_the_documented_names() {
+        for name in Camera::NAMES {
+            assert!(Camera::parse(name).is_some(), "{name}");
+        }
+        assert_eq!(Camera::parse("zoom"), None);
+        assert_eq!(rest("overview"), Some(Rest::Overview));
+        assert_eq!(rest("first"), Some(Rest::First));
+        assert_eq!(rest("skip"), Some(Rest::Skip));
+        assert_eq!(rest("last"), None);
+    }
+
+    #[test]
+    fn motion_is_passed_to_the_renderer_only_when_it_follows_scenes() {
+        assert!(Motion::default().arguments().is_empty());
+        let motion = Motion {
+            scenes: true,
+            captions: true,
+            rest: Rest::First,
+        };
+        assert_eq!(
+            motion.arguments(),
+            [
+                "--replay-camera",
+                "scenes",
+                "--replay-rest",
+                "first",
+                "--replay-captions"
+            ]
+        );
     }
 
     #[test]

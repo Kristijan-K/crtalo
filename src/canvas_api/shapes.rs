@@ -114,6 +114,13 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     for (i, item) in list.iter().enumerate() {
         let path = at("shapes", i);
         let mut object = Object::read(item, &path, &shape_fields(SHAPE), &mut problems);
+        if object.get("kind").and_then(Value::as_str) == Some("scene") {
+            problems.add(
+                object.path("kind"),
+                "a scene is not a shape: the scenes tool numbers it and places its camera",
+            );
+            continue;
+        }
         object.flatten("style", STYLE, &mut problems);
         let look = Look::read(&object, &mut problems).or(&defaults);
         object.require("kind", &KINDS.join(", "), &mut problems);

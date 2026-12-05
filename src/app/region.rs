@@ -12,7 +12,7 @@
 //! `Scope::region`).
 use super::command::Tool;
 use super::{AppState, Modal};
-use crate::canvas_api::tidy::{ids_in, tidy};
+use crate::canvas_api::tidy::tidy;
 use crate::geometry::{self, Point};
 
 /// A drag shorter than this many screen points is a click, which clears the region.
@@ -28,7 +28,7 @@ impl AppState {
     /// The elements the region holds now.
     pub fn region_ids(&self) -> Vec<String> {
         match self.region_world() {
-            Some(rect) => ids_in(self.drawn_document(), rect),
+            Some(rect) => self.pickable_ids_in(self.drawn_document(), rect),
             None => Vec::new(),
         }
     }
@@ -64,7 +64,7 @@ impl AppState {
         let rect = self.region?;
         let document = self.drawn_document();
         let index = geometry::Index::new(document);
-        let ids = ids_in(document, rect);
+        let ids = self.pickable_ids_in(document, rect);
         let grown = document
             .elements
             .iter()
@@ -84,7 +84,7 @@ impl AppState {
     /// Marks `rect` (`[left, top, right, bottom]`) as the region and selects what it holds.
     pub fn set_region(&mut self, rect: [f32; 4]) {
         self.region = Some(rect);
-        self.selected = ids_in(&self.store.document, rect);
+        self.selected = self.pickable_ids_in(&self.store.document, rect);
         self.tool = Tool::Select;
         let n = self.selected.len();
         self.status = format!(
@@ -148,6 +148,7 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::canvas_api::tidy::ids_in;
     use crate::scene::{Document, Element};
 
     fn boxed(id: &str, x: f32, y: f32, w: f32, h: f32) -> Element {

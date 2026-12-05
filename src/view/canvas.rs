@@ -51,6 +51,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     if s.preview.is_none() {
         drawing = selection(drawing, s, doc, p);
     }
+    drawing = super::scenes::overlay(drawing, s, p, w, h);
     drawing = changes(drawing, s, p, w, h);
     drawing = gesture_preview(drawing, s, context, theme, w, h);
     drawing = connector_preview(drawing, s, p, w, h);

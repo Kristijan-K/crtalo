@@ -429,6 +429,13 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             }
         }
         touched.retain(|id| !deleted.contains(id.as_str()));
+        // Deleting a scene leaves the others numbered 1 to n.
+        if gone
+            .iter()
+            .any(|id| draft.element(id).is_some_and(|e| e.kind == "scene"))
+        {
+            crate::scenes::renumber(&mut next);
+        }
     }
 
     for (name, front) in [("back", false), ("front", true)] {

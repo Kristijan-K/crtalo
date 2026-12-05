@@ -1527,7 +1527,7 @@ pub fn content_bounds(document: &Document, keep: impl Fn(&Element) -> bool) -> O
     document
         .elements
         .iter()
-        .filter(|e| !e.hidden && keep(e))
+        .filter(|e| !e.hidden && e.kind != "scene" && keep(e))
         .map(|e| {
             let e = resolved_pin(&index, e);
             let strokes = if is_path(&e) {
@@ -1627,7 +1627,8 @@ fn contains(e: &Element, p: Point, margin: f32) -> bool {
     }
 }
 
-/// The topmost visible element under a point.
+/// The topmost visible element under a point. Tests use it; the editor uses `hit_where`.
+#[cfg(test)]
 pub fn hit(document: &Document, x: f32, y: f32) -> Option<String> {
     hit_where(document, x, y, |_| true)
 }
@@ -1657,9 +1658,11 @@ pub fn bindable_near(document: &Document, x: f32, y: f32, radius: f32) -> Option
         .rev()
         .map(|i| &document.elements[i])
         .find(|e| {
+            // A scene is never a connector's end: it is not painted.
             !e.hidden
                 && !is_path(e)
                 && e.kind != "text"
+                && e.kind != "scene"
                 && contains(e, [x, y], radius)
                 // Inside a frame the canvas is free; only its border takes connectors.
                 && (!matches!(e.kind.as_str(), "frame" | "lane") || !contains(e, [x, y], -radius))

@@ -15,6 +15,18 @@ fn rune_align(align: Align) -> rune::Align {
     }
 }
 
+/// The editor's own keys, heard by the field before it edits: Ctrl/Cmd+Enter saves and Escape
+/// cancels. Set with `on_input_key`: a field's `on_key` never runs while the field has focus, and
+/// a focused field would otherwise take Escape to blur itself and leave the editor open.
+fn editor_key(s: &mut AppState, key: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
+    match key.key {
+        Key::Enter if key.mods.cmd || key.mods.ctrl => s.finish_text(false),
+        Key::Escape => s.finish_text(true),
+        _ => return false,
+    }
+    true
+}
+
 /// The editor for a Markdown card's source. It covers the card, so the rendered text does not show
 /// through, and it is set in the card's own text size and inset.
 fn markdown_source(root: El, s: &AppState, target: &Element, w: f32, h: f32, p: &Palette) -> El {
@@ -53,14 +65,7 @@ fn markdown_source(root: El, s: &AppState, target: &Element, w: f32, h: f32, p: 
 ",
         )
     })
-    .on_key(|s: &mut AppState, key, _tx| {
-        if matches!(key.key, Key::Enter) && (key.mods.cmd || key.mods.ctrl) {
-            s.finish_text(false);
-            true
-        } else {
-            false
-        }
-    });
+    .on_input_key(editor_key);
     root.child(scrim).child(
         el().key("inline-text")
             .absolute(x, y)
@@ -146,14 +151,7 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
 ",
         )
     })
-    .on_key(|s: &mut AppState, key, _tx| {
-        if matches!(key.key, Key::Enter) && (key.mods.cmd || key.mods.ctrl) {
-            s.finish_text(false);
-            true
-        } else {
-            false
-        }
-    });
+    .on_input_key(editor_key);
 
     if source {
         let hint = if timeline {

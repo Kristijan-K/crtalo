@@ -256,7 +256,8 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
                 && !cursor
                 && replay_source.is_none_or(|s| !only.contains(&s.text))
         });
-        if e.hidden || filtered {
+        // A scene is a camera target for the replay, never ink.
+        if e.hidden || filtered || e.kind == "scene" {
             continue;
         }
         let strokes = if geometry::is_path(e) {
@@ -447,6 +448,7 @@ fn parts(
         }
         "text" => label(local, e, theme).into_iter().collect(),
         "sticky" => vec![turn(cards::sticky(local, e, theme), e)],
+        "scene" => Vec::new(),
         "frame" => vec![turn(cards::frame(local, e, theme), e)],
         "lane" => vec![turn(cards::lane(local, e, theme), e)],
         "timeline" => timeline_parts(local, e, theme, version, mine),
@@ -624,6 +626,8 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         hidden: _,
         author: _,
         stage: _,
+        // Replay settings only; a scene is never painted.
+        scene: _,
         brush,
         hand,
         closed,

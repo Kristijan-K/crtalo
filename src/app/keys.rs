@@ -18,6 +18,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.paste_choice.take().is_some() {
             return true;
         }
+        // Escape first clears suggested scenes, leaving the drawing as it was.
+        if s.discard_scene_suggestions() {
+            return true;
+        }
         // Esc first ends a connector a click started, leaving the document as it was.
         if s.cancel_connector() {
             return true;
@@ -31,6 +35,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Export => s.close_export(),
             Modal::Calibrate => s.close_calibration(),
             Modal::StampName => s.close_stamp_name(),
+            Modal::InsertOptions => s.cancel_insert_options(),
             Modal::Timeline => s.close_timeline_edit(),
             Modal::Chart => s.close_chart_edit(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
@@ -50,8 +55,16 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // The replay is read-only: only its own keys reach the app while it is open.
     if s.modal == Modal::Replay {
-        if matches!(&ev.key, Key::Text(c) if c == " ") {
-            s.toggle_replay();
+        match &ev.key {
+            Key::Text(c) if c == " " => s.toggle_replay(),
+            Key::Text(c) if c == "]" => s.step_scene(1),
+            Key::Text(c) if c == "[" => s.step_scene(-1),
+            Key::Text(c) => {
+                if let Some(number) = c.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) {
+                    s.jump_to_scene(number - 1);
+                }
+            }
+            _ => {}
         }
         return true;
     }
@@ -63,6 +76,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             "i" => Some("ui_input"),
             "k" => Some("ui_card"),
             "n" => Some("ui_navbar"),
+            "m" => Some("ui_modal"),
             _ => None,
         };
         if let Some(kind) = kind {

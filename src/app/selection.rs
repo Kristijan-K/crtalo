@@ -177,12 +177,13 @@ pub fn place_scaled(e: &mut Element, original: &Element, x: f32, y: f32, w: f32,
 
 impl AppState {
     pub fn select_all(&mut self) {
+        let scenes_on = self.scenes_layer;
         self.selected = self
             .store
             .document
             .elements
             .iter()
-            .filter(|e| !e.hidden && !e.locked)
+            .filter(|e| !e.hidden && !e.locked && super::scene_edit::can_pick_with(scenes_on, e))
             .map(|e| e.id.clone())
             .collect();
         self.tool = super::command::Tool::Select;
@@ -190,12 +191,13 @@ impl AppState {
 
     /// Tab (Shift+Tab backward) moves the selection to the next element in document order.
     pub fn cycle_selection(&mut self, backward: bool) {
+        let scenes_on = self.scenes_layer;
         let ids: Vec<&str> = self
             .store
             .document
             .elements
             .iter()
-            .filter(|e| !e.hidden && !e.locked)
+            .filter(|e| !e.hidden && !e.locked && super::scene_edit::can_pick_with(scenes_on, e))
             .map(|e| e.id.as_str())
             .collect();
         if ids.is_empty() {
