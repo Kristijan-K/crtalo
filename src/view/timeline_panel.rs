@@ -105,7 +105,7 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
 pub(super) fn editor(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let width = 680.0_f32.min((w - 32.0).max(320.0));
     // A short window shrinks the panel rather than running its last controls off the bottom.
-    let height = (h - 100.0).clamp(340.0, 760.0).min((h - 24.0).max(240.0));
+    let height = (h - 100.0).clamp(340.0, 800.0).min((h - 24.0).max(240.0));
     let x = (w - width) / 2.0;
     let y = ((h - height) / 2.0).max(12.0);
     let scrim = el()
@@ -147,7 +147,10 @@ pub(super) fn editor(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
         .child(small(
             p,
             "Lanes are columns, tracks are lines, and events are statements. Changes keep the timeline's place and its milestone arrows.",
-        ));
+        )
+            .key("timeline-editor-intro")
+            .w_full()
+            .wrap());
     if let Some(message) = &form.message {
         body = body.child(text(message.clone()).font(type_::LABEL).color(p.accent));
     }
@@ -397,10 +400,14 @@ pub(super) fn editor(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                         )
                         .child(action_row(p, "timeline-event", "Save event", true)),
                 )
-                .child(small(
-                    p,
-                    "Start with the time, such as 2008 move ana work First job.",
-                )),
+                .child(
+                    small(
+                        p,
+                        "Start with the time, such as 2008 move ana work First job.",
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
         )
     } else {
         body.child(
@@ -423,10 +430,14 @@ pub(super) fn editor(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                         )
                         .child(action_row(p, "timeline-event", "Add event", false)),
                 )
-                .child(small(
-                    p,
-                    "Start with the time, such as 2008 move ana work First job.",
-                )),
+                .child(
+                    small(
+                        p,
+                        "Start with the time, such as 2008 move ana work First job.",
+                    )
+                    .w_full()
+                    .wrap(),
+                ),
         )
     };
 
