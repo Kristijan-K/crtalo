@@ -1,0 +1,761 @@
+//! The `scenes` tool: the numbered areas that a replay or a presentation visits, in order. A scene
+//! is an invisible rectangle. It is never painted, never exported and never counted as content; it
+//! only tells the camera where to go, in what order and for how long. The rules for which element
+//! belongs to which scene live in `crate::scenes`.
+use super::args::{self, Field, Object, Problems};
+use super::geometry::{self, Rect};
+use super::{Draft, Host, Outcome, ToolResult};
+use crate::scene::{Author, Document, Element, SceneSettings, Transition};
+use crate::scenes::{self as replay_scenes, Scene};
+use serde_json::{Value, json};
+
+/// Most scenes one call may set.
+const MAX_SET: usize = 50;
+/// Most ids one call may order or delete.
+const MAX_IDS: usize = 500;
+/// Longest label, in characters.
+const MAX_LABEL: usize = 80;
+/// Longest hold a scene may ask for, in seconds.
+const MAX_HOLD: f32 = 10.0;
+/// Width over height of a suggested scene when the call names none: 1280 by 800.
+const DEFAULT_ASPECT: f32 = 1.6;
+
+const FIELDS: &[Field] = &[
+    ("set", &[]),
+    ("order", &[]),
+    ("delete", &[]),
+    ("suggest", &[]),
+    ("aspect", &[]),
+];
+const SET_FIELDS: &[Field] = &[
+    ("id", &[]),
+    ("at", &["position", "pos", "xy"]),
+    ("box", &["size", "wh", "dimensions"]),
+    ("label", &["title", "text"]),
+    ("hold", &["pause"]),
+    ("transition", &[]),
+    ("order", &["number"]),
+];
+
+/// What `suggest` asked for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Suggest {
+    /// Propose areas without changing the drawing.
+    Preview,
+    /// Add the proposed areas after the existing scenes.
+    Apply,
+}
+
+/// One entry of `set`, checked. `path` names it in problems.
+struct Wanted {
+    path: String,
+    id: Option<String>,
+    at: Option<[f32; 2]>,
+    size: Option<[f32; 2]>,
+    label: Option<String>,
+    hold: Option<f32>,
+    transition: Option<Transition>,
+    order: Option<u32>,
+}
+
+/// Runs the `scenes` tool: creates, updates, orders and deletes scenes, and suggests new ones.
+/// One call is one revision and one undo step.
+pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
+    let mut problems = Problems::default();
+    let call = Object::read(arguments, "", FIELDS, &mut problems);
+    let items = call.list("set", MAX_SET, &mut problems);
+    let order = call.strings("order", MAX_IDS, &mut problems);
+    let delete = call.strings("delete", MAX_IDS, &mut problems);
+    let suggest = call.one_of(
+        "suggest",
+        &["preview", "apply"],
+        |word| match word {
+            "preview" => Some(Suggest::Preview),
+            "apply" => Some(Suggest::Apply),
+            _ => None,
+        },
+        &[],
+        &mut problems,
+    );
+    let aspect = call
+        .number("aspect", 0.1..=10.0, &mut problems)
+        .unwrap_or(DEFAULT_ASPECT);
+    let mut wanted = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        wanted.extend(read_scene(item, i, &mut problems));
+    }
+    if wanted.is_empty() && order.is_empty() && delete.is_empty() && suggest.is_none() {
+        problems.add("arguments", "give set, order, delete or suggest");
+    }
+    problems.check()?;
+
+    let mut next = draft.document.clone();
+    for item in &wanted {
+        apply_set(draft, &mut next, item, &mut problems);
+    }
+    for id in unique(&delete) {
+        delete_scene(draft, &mut next, &id, &mut problems);
+    }
+    if !order.is_empty() {
+        apply_order(&mut next, &unique(&order), &mut problems);
+    }
+    let mut proposals = Vec::new();
+    if let Some(suggest) = suggest {
+        let rects = replay_scenes::suggest(&next, aspect);
+        match suggest {
+            Suggest::Preview => proposals = rects,
+            Suggest::Apply => append_suggested(draft, &mut next, &rects),
+        }
+    }
+    problems.check()?;
+    replay_scenes::renumber(&mut next);
+    draft.accept(next, None, host)?;
+
+    let mut value = json!({"revision": draft.revision, "scenes": listing(&draft.document)});
+    if suggest == Some(Suggest::Preview) {
+        value["proposals"] = proposal_list(&proposals);
+    }
+    let warnings = warnings(&draft.document);
+    if !warnings.is_empty() {
+        value["warnings"] = json!(warnings);
+    }
+    Ok(ToolResult::ok(value))
+}
+
+/// One entry of the set list, checked. None when it has a problem, which is already recorded.
+fn read_scene(item: &Value, i: usize, problems: &mut Problems) -> Option<Wanted> {
+    let path = args::at("set", i);
+    let object = Object::read(item, &path, SET_FIELDS, problems);
+    let before = problems.len();
+    let mut ok = true;
+    let id = object.id("id", problems);
+    let at = object.point("at", problems);
+    let size = object.pair("box", 1e-3..=1e6, problems);
+    let label = match object.text("label", 4 * MAX_LABEL, problems) {
+        Some(text) if text.trim().chars().count() > MAX_LABEL => {
+            problems.add(
+                object.path("label"),
+                format!("must be at most {MAX_LABEL} characters"),
+            );
+            ok = false;
+            None
+        }
+        Some(text) if !text.trim().is_empty() => Some(text.trim().to_owned()),
+        _ => None,
+    };
+    let hold = object.number("hold", 0.0..=MAX_HOLD, problems);
+    let transition = object.one_of(
+        "transition",
+        &["glide", "cut"],
+        |word| match word {
+            "glide" => Some(Transition::Glide),
+            "cut" => Some(Transition::Cut),
+            _ => None,
+        },
+        &[],
+        problems,
+    );
+    let order = object.number("order", 1.0..=10_000.0, problems);
+    (ok && problems.len() == before).then_some(Wanted {
+        path,
+        id,
+        at,
+        size,
+        label,
+        hold,
+        transition,
+        order: order.map(|n| n.round() as u32),
+    })
+}
+
+/// Creates the scene an entry names, or updates the scene with its id.
+fn apply_set(draft: &mut Draft, next: &mut Document, item: &Wanted, problems: &mut Problems) {
+    let existing = item
+        .id
+        .as_ref()
+        .and_then(|id| next.elements.iter().position(|e| &e.id == id));
+    if let Some(index) = existing {
+        let id = next.elements[index].id.clone();
+        if next.elements[index].kind != "scene" {
+            let kind = next.elements[index].kind.clone();
+            problems.add(
+                format!("{}.id", item.path),
+                format!("{id:?} is a {kind}, not a scene"),
+            );
+            return;
+        }
+        if !draft.may_edit(&id) {
+            problems.add(
+                &item.path,
+                format!("{id:?} may not be changed in this request"),
+            );
+            return;
+        }
+        let e = &mut next.elements[index];
+        if let Some([x, y]) = item.at {
+            (e.x, e.y) = (x, y);
+        }
+        if let Some([w, h]) = item.size {
+            (e.w, e.h) = (w, h);
+        }
+        if let Some(label) = &item.label {
+            e.label = Some(label.clone());
+        }
+        let settings = e.scene.get_or_insert_with(SceneSettings::default);
+        if let Some(order) = item.order {
+            settings.order = order;
+        }
+        if let Some(hold) = item.hold {
+            settings.hold = Some(hold);
+        }
+        if let Some(transition) = item.transition {
+            settings.transition = transition;
+        }
+        return;
+    }
+    let (Some([x, y]), Some([w, h])) = (item.at, item.size) else {
+        problems.add(&item.path, "a new scene needs at and box");
+        return;
+    };
+    let order = item.order.unwrap_or_else(|| top_order(next) + 1);
+    let id = item.id.clone().unwrap_or_else(|| draft.new_id());
+    let mut e = Element::new("scene", 0.0, 0.0);
+    e.id = id;
+    (e.x, e.y, e.w, e.h) = (x, y, w, h);
+    e.label = Some(
+        item.label
+            .clone()
+            .unwrap_or_else(|| format!("Scene {order}")),
+    );
+    e.author = Some(Author::Ai);
+    e.scene = Some(SceneSettings {
+        order,
+        hold: item.hold,
+        transition: item.transition.unwrap_or_default(),
+    });
+    next.elements.push(e);
+}
+
+/// Removes a scene. Only scene elements can be deleted this way.
+fn delete_scene(draft: &Draft, next: &mut Document, id: &str, problems: &mut Problems) {
+    match next.elements.iter().position(|e| e.id == id) {
+        Some(index) if next.elements[index].kind != "scene" => {
+            problems.add(
+                "delete",
+                format!("{id:?} is not a scene; revise deletes other elements"),
+            );
+        }
+        Some(_) if !draft.may_edit(id) => {
+            problems.add(
+                "delete",
+                format!("{id:?} may not be changed in this request"),
+            );
+        }
+        Some(index) => {
+            next.elements.remove(index);
+        }
+        None => problems.add("delete", format!("no scene {id:?}")),
+    }
+}
+
+/// Gives the listed scenes numbers 1 to k in that order. The other scenes follow in their current
+/// order.
+fn apply_order(next: &mut Document, ids: &[String], problems: &mut Problems) {
+    for (i, id) in ids.iter().enumerate() {
+        if !next
+            .elements
+            .iter()
+            .any(|e| &e.id == id && e.kind == "scene")
+        {
+            problems.add(args::at("order", i), format!("no scene {id:?}"));
+        }
+    }
+    if !problems.is_empty() {
+        return;
+    }
+    let mut current: Vec<(u32, usize, String)> = next
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.kind == "scene")
+        .map(|(i, e)| (e.scene.as_ref().map_or(0, |s| s.order), i, e.id.clone()))
+        .collect();
+    current.sort();
+    let mut sequence: Vec<String> = ids.to_vec();
+    sequence.extend(
+        current
+            .into_iter()
+            .map(|(_, _, id)| id)
+            .filter(|id| !ids.contains(id)),
+    );
+    for (rank, id) in sequence.iter().enumerate() {
+        if let Some(e) = next.elements.iter_mut().find(|e| &e.id == id) {
+            e.scene.get_or_insert_with(SceneSettings::default).order = rank as u32 + 1;
+        }
+    }
+}
+
+/// Appends a scene for each suggested rectangle, after the scenes already there.
+fn append_suggested(draft: &mut Draft, next: &mut Document, rects: &[Rect]) {
+    let mut top = top_order(next);
+    for rect in rects {
+        top += 1;
+        let mut e = Element::new("scene", 0.0, 0.0);
+        e.id = draft.new_id();
+        (e.x, e.y) = (rect[0], rect[1]);
+        (e.w, e.h) = (rect[2] - rect[0], rect[3] - rect[1]);
+        e.label = Some(format!("Scene {top}"));
+        e.author = Some(Author::Ai);
+        e.scene = Some(SceneSettings {
+            order: top,
+            hold: None,
+            transition: Transition::Glide,
+        });
+        next.elements.push(e);
+    }
+}
+
+/// The highest scene number in the drawing, or 0 when it has none.
+pub(super) fn top_order(document: &Document) -> u32 {
+    document
+        .elements
+        .iter()
+        .filter_map(|e| e.scene.as_ref())
+        .map(|s| s.order)
+        .max()
+        .unwrap_or(0)
+}
+
+/// The ids without repeats, in the order they were first given.
+fn unique(ids: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for id in ids {
+        if !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+/// The scene elements of a drawing in replay order, with the number of elements each one holds
+/// and how many elements lie outside every scene. A drawing with no scene elements has none
+/// here: its frames are only a fallback for replays.
+struct Placed {
+    scenes: Vec<Scene>,
+    members: Vec<usize>,
+    outside: usize,
+}
+
+fn place(document: &Document) -> Placed {
+    if !document.elements.iter().any(|e| e.kind == "scene") {
+        return Placed {
+            scenes: Vec::new(),
+            members: Vec::new(),
+            outside: 0,
+        };
+    }
+    let scenes = replay_scenes::scenes(document);
+    let assigned = replay_scenes::assign(document, &scenes);
+    let mut members = vec![0; scenes.len()];
+    let mut outside = 0;
+    for (e, scene) in document.elements.iter().zip(&assigned) {
+        match scene {
+            Some(index) => members[*index] += 1,
+            None if e.kind != "scene" => outside += 1,
+            None => {}
+        }
+    }
+    Placed {
+        scenes,
+        members,
+        outside,
+    }
+}
+
+/// The scenes of a drawing as the tools list them: number, id, label, `at`, `box`, hold, transition
+/// and members. Empty when the drawing has no scene elements.
+pub fn listing(document: &Document) -> Vec<Value> {
+    let placed = place(document);
+    placed
+        .scenes
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let [l, t, r, b] = s.rect;
+            json!({
+                "n": i + 1,
+                "id": s.id,
+                "label": s.label,
+                "at": [geometry::round(l), geometry::round(t)],
+                "box": [geometry::round(r - l), geometry::round(b - t)],
+                "hold": geometry::round(s.hold),
+                "transition": transition_name(s.transition),
+                "members": placed.members[i],
+            })
+        })
+        .collect()
+}
+
+fn transition_name(transition: Transition) -> &'static str {
+    match transition {
+        Transition::Glide => "glide",
+        Transition::Cut => "cut",
+    }
+}
+
+/// Warnings about the scenes: one that holds no elements, and elements that no scene holds.
+fn warnings(document: &Document) -> Vec<Value> {
+    let placed = place(document);
+    let mut out = Vec::new();
+    for (i, s) in placed.scenes.iter().enumerate() {
+        if placed.members[i] == 0 {
+            out.push(json!({
+                "code": "camera_only",
+                "id": s.id,
+                "say": format!("Scene {} holds no elements: the camera moves there and draws nothing. Keep it for a closing shot, or move elements into it.", i + 1),
+            }));
+        }
+    }
+    if placed.outside > 0 {
+        out.push(json!({
+            "code": "outside_scenes",
+            "count": placed.outside,
+            "say": format!("{} elements are outside every scene, so they are drawn in the closing overview. Move them into a scene, or leave them there on purpose.", placed.outside),
+        }));
+    }
+    out
+}
+
+fn proposal_list(rects: &[Rect]) -> Value {
+    let list: Vec<Value> = rects
+        .iter()
+        .enumerate()
+        .map(|(i, r)| {
+            json!({
+                "n": i + 1,
+                "at": [geometry::round(r[0]), geometry::round(r[1])],
+                "box": [geometry::round(r[2] - r[0]), geometry::round(r[3] - r[1])],
+            })
+        })
+        .collect();
+    json!(list)
+}
+
+/// The rectangle of the scene an id names, exactly as drawn. None when the id names anything
+/// else. A scene has no ink, so crops use this rather than the ink in it.
+pub fn frame_of(document: &Document, id: &str) -> Option<Rect> {
+    let e = document
+        .elements
+        .iter()
+        .find(|e| e.id == id && e.kind == "scene")?;
+    Some([
+        e.x.min(e.x + e.w),
+        e.y.min(e.y + e.h),
+        e.x.max(e.x + e.w),
+        e.y.max(e.y + e.h),
+    ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{Recorder, fails, run};
+    use super::super::{Draft, Mode, Profile, call};
+    use super::*;
+    use crate::scene::Document;
+
+    fn draft() -> Draft {
+        Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw)
+    }
+
+    /// The scene with this id, as its number and label.
+    fn scene(d: &Draft, id: &str) -> (u32, Option<String>) {
+        let e = d.element(id).expect("the scene exists");
+        (e.scene.as_ref().unwrap().order, e.label.clone())
+    }
+
+    fn order_of(d: &Draft, id: &str) -> u32 {
+        d.element(id).unwrap().scene.as_ref().unwrap().order
+    }
+
+    /// Two boxes of content, one inside each of two scenes, and one box outside them both.
+    fn tour() -> Draft {
+        let mut d = draft();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"id": "inside_a", "kind": "rect", "at": [20, 20], "box": [60, 40]},
+                {"id": "inside_b", "kind": "rect", "at": [420, 20], "box": [60, 40]},
+                {"id": "loose", "kind": "rect", "at": [900, 600], "box": [60, 40]},
+            ]}),
+        );
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [
+                {"id": "a", "at": [0, 0], "box": [300, 200], "label": "Ink"},
+                {"id": "b", "at": [400, 0], "box": [300, 200], "label": "Shapes"},
+            ]}),
+        );
+        d
+    }
+
+    #[test]
+    fn new_scenes_are_numbered_in_order_with_default_labels() {
+        let mut d = draft();
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"set": [
+                {"at": [0, 0], "box": [300, 200]},
+                {"at": [400, 0], "box": [300, 200], "label": "Shapes", "hold": 1.5, "transition": "cut"},
+            ]}),
+        );
+        let list = value["scenes"].as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["n"], 1);
+        assert_eq!(list[0]["label"], "Scene 1");
+        assert_eq!(list[0]["at"], json!([0.0, 0.0]));
+        assert_eq!(list[0]["box"], json!([300.0, 200.0]));
+        assert_eq!(list[0]["transition"], "glide");
+        assert_eq!(list[1]["label"], "Shapes");
+        assert_eq!(list[1]["hold"], 1.5);
+        assert_eq!(list[1]["transition"], "cut");
+        assert_eq!(value["revision"], 1);
+        assert!(d.document.elements.iter().all(|e| e.kind == "scene"));
+    }
+
+    #[test]
+    fn an_existing_scene_is_updated_in_place_and_keeps_its_number() {
+        let mut d = tour();
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [
+                {"id": "b", "box": [500, 260], "label": "Shapes again", "hold": 2},
+            ]}),
+        );
+        let b = d.element("b").unwrap();
+        assert_eq!((b.w, b.h), (500.0, 260.0));
+        assert_eq!(scene(&d, "b"), (2, Some("Shapes again".into())));
+        assert_eq!(b.scene.as_ref().unwrap().hold, Some(2.0));
+        assert_eq!(
+            d.document
+                .elements
+                .iter()
+                .filter(|e| e.kind == "scene")
+                .count(),
+            2
+        );
+    }
+
+    #[test]
+    fn bad_scenes_are_refused_and_change_nothing() {
+        let mut d = tour();
+        let before = d.document.clone();
+        let long = "x".repeat(MAX_LABEL + 1);
+        for args in [
+            json!({"set": [{"at": [0, 0], "box": [0, 100]}]}),
+            json!({"set": [{"at": [0, 0], "box": [100, 100], "hold": 11}]}),
+            json!({"set": [{"at": [0, 0], "box": [100, 100], "label": long}]}),
+            json!({"set": [{"id": "inside_a", "box": [100, 100]}]}),
+            json!({"set": [{"at": [0, 0]}]}),
+            json!({"set": [{"at": [0, 0], "box": [100, 100], "transition": "jump"}]}),
+            json!({"delete": ["inside_a"]}),
+            json!({"order": ["ghost"]}),
+        ] {
+            assert!(!fails(&mut d, "scenes", args).is_empty());
+        }
+        assert_eq!(d.document, before);
+        assert!(fails(&mut d, "scenes", json!({})).contains("give set"));
+        let message = fails(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "inside_a", "box": [100, 100]}]}),
+        );
+        assert!(message.contains("not a scene"), "{message}");
+    }
+
+    #[test]
+    fn order_puts_the_named_scenes_first_and_keeps_the_rest_in_their_order() {
+        let mut d = tour();
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "c", "at": [800, 0], "box": [300, 200], "label": "ERD"}]}),
+        );
+        run(&mut d, "scenes", json!({"order": ["c", "a"]}));
+        assert_eq!(order_of(&d, "c"), 1);
+        assert_eq!(order_of(&d, "a"), 2);
+        assert_eq!(order_of(&d, "b"), 3);
+    }
+
+    #[test]
+    fn delete_removes_scenes_and_renumbers_the_rest() {
+        let mut d = tour();
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "c", "at": [800, 0], "box": [300, 200]}]}),
+        );
+        let value = run(&mut d, "scenes", json!({"delete": ["a"]}));
+        assert!(d.element("a").is_none());
+        assert_eq!(order_of(&d, "b"), 1);
+        assert_eq!(order_of(&d, "c"), 2);
+        assert_eq!(value["scenes"][0]["id"], "b");
+        assert!(
+            d.element("inside_a").is_some(),
+            "content is never deleted with a scene"
+        );
+    }
+
+    #[test]
+    fn suggest_preview_proposes_areas_and_changes_nothing() {
+        let mut d = draft();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [
+                {"kind": "rect", "at": [0, 0], "box": [100, 60]},
+                {"kind": "rect", "at": [2000, 0], "box": [100, 60]},
+                {"kind": "rect", "at": [4000, 0], "box": [100, 60]},
+            ]}),
+        );
+        let revision = d.revision;
+        let before = d.document.clone();
+        let value = run(&mut d, "scenes", json!({"suggest": "preview"}));
+        assert_eq!(value["proposals"].as_array().unwrap().len(), 3);
+        assert_eq!(d.document, before);
+        assert_eq!(d.revision, revision);
+        assert_eq!(value["scenes"], json!([]));
+    }
+
+    #[test]
+    fn suggest_apply_appends_after_the_existing_scenes() {
+        let mut d = tour();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"kind": "rect", "at": [2000, 0], "box": [100, 60]}]}),
+        );
+        let value = run(&mut d, "scenes", json!({"suggest": "apply", "aspect": 1.6}));
+        let list = value["scenes"].as_array().unwrap();
+        // The two scenes stay first; each suggested area follows with the next number.
+        assert!(list.len() >= 3, "{list:?}");
+        assert_eq!(list[0]["id"], "a");
+        assert_eq!(list[1]["id"], "b");
+        assert_eq!(list[2]["n"], 3);
+        assert_eq!(list[2]["label"], "Scene 3");
+        let (w, h) = (
+            list[2]["box"][0].as_f64().unwrap(),
+            list[2]["box"][1].as_f64().unwrap(),
+        );
+        assert!((w / h - 1.6).abs() < 0.01, "{w} by {h}");
+    }
+
+    #[test]
+    fn members_count_the_elements_each_scene_holds_and_warn_about_the_rest() {
+        let mut d = tour();
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "empty", "at": [1200, 0], "box": [100, 100]}]}),
+        );
+        let list = value["scenes"].as_array().unwrap();
+        assert_eq!(list[0]["members"], 1);
+        assert_eq!(list[1]["members"], 1);
+        assert_eq!(list[2]["members"], 0);
+        let codes: Vec<&str> = value["warnings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|w| w["code"].as_str().unwrap())
+            .collect();
+        assert!(codes.contains(&"camera_only"), "{codes:?}");
+        assert!(codes.contains(&"outside_scenes"), "{codes:?}");
+        // A drawing without scenes has nothing to warn about.
+        let value = run(&mut draft(), "scenes", json!({"suggest": "preview"}));
+        assert!(value.get("warnings").is_none());
+    }
+
+    #[test]
+    fn get_state_lists_the_scenes_with_their_members() {
+        let mut d = tour();
+        let value = run(&mut d, "get_state", json!({}));
+        let list = value["canvas"]["scenes"].as_array().unwrap();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0]["id"], "a");
+        assert_eq!(list[0]["members"], 1);
+        assert!(
+            run(&mut draft(), "get_state", json!({}))["canvas"]
+                .get("scenes")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn revise_delete_renumbers_the_scenes_that_remain() {
+        let mut d = tour();
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "c", "at": [800, 0], "box": [300, 200]}]}),
+        );
+        run(&mut d, "revise", json!({"delete": ["a"]}));
+        assert_eq!(order_of(&d, "b"), 1);
+        assert_eq!(order_of(&d, "c"), 2);
+    }
+
+    #[test]
+    fn duplicating_a_scene_gives_the_copy_the_next_number() {
+        let mut d = tour();
+        run(
+            &mut d,
+            "revise",
+            json!({"duplicate": [{"ids": ["a"], "by": [0, 400]}]}),
+        );
+        let copy = d
+            .document
+            .elements
+            .iter()
+            .rfind(|e| e.kind == "scene")
+            .unwrap();
+        assert_eq!(copy.scene.as_ref().unwrap().order, 3);
+    }
+
+    #[test]
+    fn look_crop_by_scene_id_frames_exactly_that_scene() {
+        let mut d = tour();
+        let mut host = Recorder::default();
+        call(&mut d, "look", &json!({"crop": "b"}), &mut host);
+        let shown = *host.looks.last().unwrap();
+        let rect = frame_of(&d.document, "b").unwrap();
+        assert_eq!(rect, [400.0, 0.0, 700.0, 200.0]);
+        assert!(
+            geometry::inside(rect, shown, 0.0),
+            "shows {shown:?}, scene is {rect:?}"
+        );
+        // The whole drawing is 960 units wide; the scene's view is about its own width.
+        assert!(shown[2] - shown[0] < 500.0, "{shown:?}");
+    }
+
+    #[test]
+    fn frame_of_names_only_scenes() {
+        let d = tour();
+        assert_eq!(frame_of(&d.document, "a"), Some([0.0, 0.0, 300.0, 200.0]));
+        assert_eq!(frame_of(&d.document, "inside_a"), None);
+        assert_eq!(frame_of(&d.document, "ghost"), None);
+    }
+
+    #[test]
+    fn shapes_refuse_a_scene_and_point_to_the_scenes_tool() {
+        let mut d = draft();
+        let message = fails(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"kind": "scene", "at": [0, 0]}]}),
+        );
+        assert!(message.contains("scenes tool"), "{message}");
+        assert!(d.document.elements.is_empty());
+    }
+}

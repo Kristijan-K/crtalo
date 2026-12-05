@@ -20,6 +20,7 @@ Read only what the task needs.
 | Circles, steps, pins and notes over a picture or screenshot | `annotate.md` |
 | PNG, SVG, MP4, GIF, crops, waiting for a job, where files go | `export-and-replay.md` |
 | Exact arguments, result fields, errors, warnings and recovery | `tools.md` |
+| A replay that moves the camera between numbered areas (a feature tour) | `export-and-replay.md`, "Replay a tour with scenes" |
 | Complete call sequences to copy | `examples/README.md` and the JSON files in `examples/` |
 
 If your client reads MCP resources instead of this folder, the same files are at `opendraw://skill/<file>`, for example `opendraw://skill/hand-drawing.md` or `opendraw://skill/examples/fox-sleeping.json`.

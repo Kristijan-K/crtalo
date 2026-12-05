@@ -6,7 +6,7 @@
 use super::Draft;
 use super::args::{Object, Problems, at};
 use super::geometry;
-use crate::scene::{Author, Document, Element};
+use crate::scene::{Author, Document, Element, SceneSettings};
 use std::collections::{HashMap, HashSet};
 
 /// Runs the object actions of a revise call against `next`. Problems are collected; the caller
@@ -152,6 +152,18 @@ fn duplicate(
             },
             Some(Author::Ai),
         );
+        // A copied scene takes the next number, after every scene already in the drawing.
+        let mut top = next
+            .elements
+            .iter()
+            .filter_map(|e| e.scene.as_ref())
+            .map(|s| s.order)
+            .max()
+            .unwrap_or(0);
+        for e in made.iter_mut().filter(|e| e.kind == "scene") {
+            top += 1;
+            e.scene.get_or_insert_with(SceneSettings::default).order = top;
+        }
         if let Some(group) = into_group {
             for e in &mut made {
                 e.group = Some(group.clone());
