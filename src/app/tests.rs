@@ -3228,7 +3228,15 @@ fn a_video_segment_is_blank_before_its_first_frame_and_the_replay_from_it() {
     assert!(!plan.moment(&document, 1.0, false).elements.is_empty());
     let frame = 1.0 / 30.0;
     // The frame before the segment's first is blank, and keeps the document's paper and viewport.
-    let blank = replay_frame(&plan, &document, 1.0 - frame as f32, false, Some(1.0));
+    let blank = replay_frame(
+        &plan,
+        None,
+        &document,
+        1.0 - frame as f32,
+        false,
+        Some(1.0),
+        [1200.0, 800.0],
+    );
     assert!(blank.elements.is_empty());
     assert_eq!(blank.meta, document.meta);
     assert_eq!(blank.viewport, document.viewport);
@@ -3237,14 +3245,41 @@ fn a_video_segment_is_blank_before_its_first_frame_and_the_replay_from_it() {
     for seconds in [1.0, 1.0 + frame as f32, 1.5] {
         let own = plan.moment(&document, seconds, false);
         assert_eq!(
-            replay_frame(&plan, &document, seconds, false, Some(1.0)),
+            replay_frame(
+                &plan,
+                None,
+                &document,
+                seconds,
+                false,
+                Some(1.0),
+                [1200.0, 800.0]
+            ),
             own
         );
-        assert_eq!(replay_frame(&plan, &document, seconds, false, None), own);
+        assert_eq!(
+            replay_frame(
+                &plan,
+                None,
+                &document,
+                seconds,
+                false,
+                None,
+                [1200.0, 800.0]
+            ),
+            own
+        );
     }
     // A clock a rounding error short of the first frame's time is that frame.
     assert_eq!(
-        replay_frame(&plan, &document, 1.0 - 1e-5, false, Some(1.0)),
+        replay_frame(
+            &plan,
+            None,
+            &document,
+            1.0 - 1e-5,
+            false,
+            Some(1.0),
+            [1200.0, 800.0]
+        ),
         plan.moment(&document, 1.0 - 1e-5, false)
     );
 }

@@ -648,7 +648,10 @@ fn headless() -> Vec<Tool> {
                     "height": {"type":"integer","minimum":16,"maximum":4096,"description":"Output height"},
                     "theme": choice(&["light", "dark"]),
                     "paper": text("#rrggbb or none"),
-                    "seconds": {"type":"number","minimum":2,"maximum":60},
+                    "seconds": {"type":"number","minimum":2,"maximum":180,"description":"2 to 60, or 180 with scenes"},
+                    "camera": {"type":"string","enum":["auto","fixed","scenes"],"description":"mp4/gif. auto: scenes when present; scenes: glide scene to scene; crop is ignored then"},
+                    "captions": {"type":"boolean","description":"With scenes: name each scene on screen. Off by default"},
+                    "rest": {"type":"string","enum":["overview","first","skip"],"description":"With scenes: elements in no scene go to the closing overview (default), first, or skip"},
                     "show_tip": {"type":"boolean","description":"Widen the video crop for the pen"},
                     "chrome": {"type":"boolean","description":"Off by default: draw the app window frame around the replay (png, mp4, gif). Drawn, not a screen recording"},
                     "ui_script": {"type":"array","maxItems":300,"description":"With chrome: synthetic clicks, drags and keys played on a copy, not recorded. See the skill","items":{"type":"object"}},
@@ -723,7 +726,7 @@ pub fn plan_schema() -> Value {
                     "bindings": {"type":"object","properties":{"start_id":{"type":"string"},"end_id":{"type":"string"}}}
                 }))}
             })),
-            "video": {"type":"object","properties":{"duration_seconds":{"type":"number","minimum":2,"maximum":60},"show_tip":{"type":"boolean"},"chrome":{"type":"boolean","description":"Draw the app window frame; not a screen recording"}}}
+            "video": {"type":"object","properties":{"duration_seconds":{"type":"number","minimum":2,"maximum":180},"show_tip":{"type":"boolean"},"chrome":{"type":"boolean","description":"Draw the app window frame; not a screen recording"},"camera":{"type":"string","enum":["auto","fixed","scenes"]},"captions":{"type":"boolean"},"rest":{"type":"string","enum":["overview","first","skip"]}}}
         }),
     )
 }

@@ -469,6 +469,9 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `theme` | `light` or `dark`. |
 | `paper` | A colour, or `none` for a transparent background. |
 | `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`; up to 180 when the drawing has scenes. |
+| `camera` | `mp4` and `gif`. `auto` (default): scenes when the drawing has scenes or frames, otherwise `fixed`. `scenes`: the camera glides from scene to scene, and needs scenes or frames; `crop` does not frame it. `fixed`: the whole drawing or `crop` in one frame. |
+| `captions` | `true` labels each scene on screen while the camera is on it. Needs `camera` `scenes` (or `auto` with scenes). Off by default. |
+| `rest` | With scenes: `overview` (default), `first` or `skip`, for elements that no scene holds. |
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
 | `chrome` | Off by default. `true` draws the app window frame with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. Not with a crop other than `drawing`, or with `scale`/`width`/`height`. A drawn frame, not a screen recording. |
 | `ui_script` | With `chrome`: up to 300 synthetic clicks, drags and keys replayed on a copy of the app, not recorded from a person. See `export-and-replay.md`. |

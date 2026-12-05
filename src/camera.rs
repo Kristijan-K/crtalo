@@ -1,6 +1,5 @@
 //! The camera shared by presentation, the replay and export. World rectangles are
 //! `[left, top, right, bottom]`; a viewport maps world points to window points.
-#![allow(dead_code)] // The export and MCP callers that use this arrive in the next change.
 use crate::scene::Viewport;
 use std::f32::consts::PI;
 

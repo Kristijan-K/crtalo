@@ -53,8 +53,16 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     // The replay is read-only: only its own keys reach the app while it is open.
     if s.modal == Modal::Replay {
-        if matches!(&ev.key, Key::Text(c) if c == " ") {
-            s.toggle_replay();
+        match &ev.key {
+            Key::Text(c) if c == " " => s.toggle_replay(),
+            Key::Text(c) if c == "]" => s.step_scene(1),
+            Key::Text(c) if c == "[" => s.step_scene(-1),
+            Key::Text(c) => {
+                if let Some(number) = c.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) {
+                    s.jump_to_scene(number - 1);
+                }
+            }
+            _ => {}
         }
         return true;
     }

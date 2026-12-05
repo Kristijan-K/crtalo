@@ -845,6 +845,37 @@ fn the_export_card_ends_just_below_its_buttons() {
     }
 }
 
+#[test]
+fn a_scene_replay_numbers_each_scene_on_the_scrubber_and_offers_follow_after_a_pan() {
+    let mut s = state();
+    let mut doc = crate::scene::Document::default();
+    for (n, x) in [0.0f32, 400.0, 800.0].into_iter().enumerate() {
+        let mut frame = crate::scene::Element::new("frame", x, 0.0);
+        frame.id = format!("f{n}");
+        frame.x = x;
+        frame.y = 0.0;
+        frame.w = 300.0;
+        frame.h = 200.0;
+        doc.elements.push(frame);
+    }
+    s.store = crate::scene::Store::new(doc).unwrap();
+    s.canvas_size = [1400.0, 900.0];
+    s.open_replay();
+    let mut rt = rt_sized(s, 1400.0, 900.0);
+    assert!(has(&rt, "replay-scene-tick-1"));
+    assert!(has(&rt, "replay-scene-tick-3"));
+    assert!(!has(&rt, "replay-scene-tick-4"));
+    assert!(!has(&rt, "replay-follow"), "the camera is following");
+
+    // Taking the camera off the scenes shows Follow; clicking it resumes the camera.
+    rt.state.replay_bar.as_mut().expect("a replay").following = false;
+    rt.frame(0.02);
+    assert!(has(&rt, "replay-follow"));
+    click(&mut rt, "replay-follow");
+    assert!(rt.state.replay_bar.as_ref().expect("a replay").following);
+    assert!(!has(&rt, "replay-follow"));
+}
+
 // Scenes in the editor: the Scenes layer, the Scene tool, the Scenes panel and Suggest. See
 // scene_edit.rs for the rules these tests check.
 

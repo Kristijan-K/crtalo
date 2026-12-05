@@ -4,7 +4,7 @@
 //! window option renders a window around the drawing; it is not a recording of UI activity.
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::{AppState, ExportSizeMode};
-use crate::export::spec::{self, Crop, Format, Orientation, Theme};
+use crate::export::spec::{self, Camera, Crop, Format, Orientation, Theme};
 use rune::tok::type_;
 use rune::{Color, El, col, el, row, text, text_input};
 
@@ -100,7 +100,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                 )
                 .child(small(
                     p,
-                    format!("seconds · {} to {}", spec::MIN_SECONDS, spec::MAX_SECONDS),
+                    format!("seconds · {} to {}", spec::MIN_SECONDS, s.export_longest()),
                 ))
                 .child(
                     button(p, "Pen tip", s.export.show_tip)
@@ -110,6 +110,10 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                         .on_press(|s: &mut AppState| s.toggle_export_tip()),
                 ),
         );
+    }
+
+    if s.export_offers_scenes() {
+        body = body.child(small(p, "CAMERA")).child(camera_row(s, p));
     }
 
     if s.export.format.supports_chrome() {
@@ -176,6 +180,37 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
         .child(actions);
 
     root.child(shade).child(centred(w, h, card))
+}
+
+/// Fixed or Scenes, and with Scenes the captions choice.
+fn camera_row(s: &AppState, p: &Palette) -> El {
+    let mut line = row().gap(8.0).center_y();
+    for (camera, label, key) in [
+        (Camera::Fixed, "Fixed", "export-camera-fixed"),
+        (Camera::Scenes, "Scenes", "export-camera-scenes"),
+    ] {
+        line = line.child(
+            button(p, label, s.export.camera == camera)
+                .key(key)
+                .label(format!("Camera {}", label.to_lowercase()))
+                .help(if camera == Camera::Scenes {
+                    "The camera glides from scene to scene, drawing each one in turn."
+                } else {
+                    "The whole drawing, or the crop, stays in one frame."
+                })
+                .on_press(move |s: &mut AppState| s.set_export_camera(camera)),
+        );
+    }
+    if s.export.camera == Camera::Scenes {
+        line = line.child(
+            button(p, "Captions", s.export.captions)
+                .key("export-captions")
+                .label("Name each scene while it is on screen")
+                .help("A small label with the scene's number and name, shown while the camera is on that scene. Off by default.")
+                .on_press(|s: &mut AppState| s.toggle_export_captions()),
+        );
+    }
+    line
 }
 
 fn crop_key(crop: Crop) -> &'static str {

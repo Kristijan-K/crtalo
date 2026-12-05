@@ -1,7 +1,6 @@
 //! Scene replays: the ink is drawn one scene at a time while the camera glides from one numbered
 //! area to the next. A scene plan is a list of beats in video time. Each beat moves the camera,
 //! draws a stretch of ink, or holds, and the ink is frozen in every beat that does not draw.
-#![allow(dead_code)] // The export and MCP callers that use this arrive in the next change.
 use crate::camera::{frame_rect, glide};
 use crate::geometry;
 use crate::ink::HandProfile;
@@ -16,6 +15,9 @@ const MARGIN: f32 = 0.06;
 const MAX_ZOOM: f32 = 2.0;
 /// The least time a scene with ink is given when the replay has a target length.
 const LEAST_DRAW: f32 = 1.5;
+/// Seconds a scene's caption takes to fade in when its camera move begins and out when the scene
+/// is left.
+pub const CAPTION_FADE: f32 = 0.25;
 
 /// What happens to the elements that belong to no scene.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -170,6 +172,29 @@ impl ScenePlan {
                     .map(|b| (i, b.start))
             })
             .collect()
+    }
+
+    /// The scene a caption names at `t` seconds of video, and how opaque the caption is (0 to 1).
+    /// The caption is on from the scene's move until the camera leaves it, and fades over
+    /// `CAPTION_FADE` at each end. None while the camera is on no scene (the closing overview).
+    pub fn caption(&self, t: f32) -> Option<(usize, f32)> {
+        let index = self
+            .beats
+            .partition_point(|b| b.start <= t.max(0.0))
+            .saturating_sub(1);
+        let scene = self.beats.get(index)?.scene?;
+        let mut first = index;
+        while first > 0 && self.beats[first - 1].scene == Some(scene) {
+            first -= 1;
+        }
+        let mut last = index;
+        while last + 1 < self.beats.len() && self.beats[last + 1].scene == Some(scene) {
+            last += 1;
+        }
+        let begin = self.beats[first].start;
+        let end = self.beats[last].start + self.beats[last].duration;
+        let alpha = ((t - begin) / CAPTION_FADE).min((end - t) / CAPTION_FADE);
+        Some((scene, alpha.clamp(0.0, 1.0)))
     }
 
     /// The drawing as it looks at `t` seconds of video. The final frame is the whole drawing.
@@ -580,6 +605,33 @@ mod tests {
         assert!((move_seconds(frame, frame) - 0.5).abs() < 1e-6);
         let far = [10_000.0, 0.0, 10_100.0, 100.0];
         assert!((move_seconds(frame, far) - 1.1).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_caption_names_the_scene_on_screen_and_fades_in_and_out() {
+        let mut d = two_scenes();
+        // A box in no scene is drawn in the closing overview, which names no scene.
+        d.elements.push(shape("far", 5000.0, 5000.0, 100.0, 80.0));
+        let plan = plan_of(&d, Some(40.0));
+        let first = draw_beat(&plan, 0);
+        assert_eq!(
+            plan.caption(first.start + first.duration / 2.0)
+                .map(|c| c.0),
+            Some(0)
+        );
+        let (_, start) = plan.scene_starts()[1];
+        let at_start = plan.caption(start).expect("scene two is named");
+        assert_eq!(at_start.0, 1);
+        assert!(at_start.1 < 0.01, "fades in from nothing: {at_start:?}");
+        let later = plan.caption(start + 0.5).expect("still on screen");
+        assert!((later.1 - 1.0).abs() < 1e-6);
+        let overview = plan
+            .beats
+            .iter()
+            .find(|b| b.drawn && b.scene.is_none())
+            .expect("an overview")
+            .clone();
+        assert_eq!(plan.caption(overview.start + 0.1), None);
     }
 
     #[test]
