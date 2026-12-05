@@ -10,6 +10,13 @@ pub fn source_of(e: &Element) -> Option<String> {
     crate::architecture::editor_text(e)
         .or_else(|| e.timeline.as_ref().map(|t| t.text.clone()))
         .or_else(|| e.markdown.as_ref().map(|m| m.text.clone()))
+        .or_else(|| e.code.as_ref().map(|c| c.text.clone()))
+        .or_else(|| {
+            e.table
+                .as_ref()
+                .filter(|t| t.row_ids.is_empty())
+                .map(crate::content::table_source)
+        })
 }
 
 /// Whether `e` has a source editor, without copying its source. The style panel asks this
@@ -20,6 +27,8 @@ pub fn has_source(e: &Element) -> bool {
         .is_some_and(|t| !t.row_ids.is_empty() && t.rows.first().is_some_and(|r| !r.is_empty()))
         || e.timeline.is_some()
         || e.markdown.is_some()
+        || e.code.is_some()
+        || e.table.as_ref().is_some_and(|t| t.row_ids.is_empty())
 }
 
 impl AppState {
@@ -312,9 +321,29 @@ impl AppState {
                     }
                     self.error = None;
                 } else if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
-                    match e.markdown.as_mut() {
-                        Some(markdown) => markdown.text = source,
-                        None => e.label = (!value.is_empty()).then_some(value),
+                    // Code and ordinary tables reparse their source; a refused edit keeps the
+                    // editor open with the reason, and nothing is committed.
+                    if e.code.is_some() {
+                        let edit = crate::content::CodeEdit {
+                            text: Some(source.clone()),
+                            ..Default::default()
+                        };
+                        if let Err(error) = crate::content::set_code(e, &edit) {
+                            self.error = Some(error);
+                            return;
+                        }
+                        self.error = None;
+                    } else if e.table.as_ref().is_some_and(|t| t.row_ids.is_empty()) {
+                        if let Err(error) = crate::content::set_table_source(e, &source) {
+                            self.error = Some(error);
+                            return;
+                        }
+                        self.error = None;
+                    } else {
+                        match e.markdown.as_mut() {
+                            Some(markdown) => markdown.text = source,
+                            None => e.label = (!value.is_empty()).then_some(value),
+                        }
                     }
                 } else {
                     self.error = Some(

@@ -88,8 +88,11 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
     let font = target.style.font.unwrap_or(Font::Sans);
     let erd = crate::architecture::editor_text(target).is_some();
     let timeline = target.kind == "timeline";
+    let code = target.code.is_some();
+    let table = target.table.as_ref().is_some_and(|t| t.row_ids.is_empty());
     // Source text is set like an ERD table's: small, left aligned, one line per statement.
-    let source = erd || timeline;
+    let source = erd || timeline || code || table;
+    let font = if code { Font::Mono } else { font };
     let size = target
         .style
         .font_size
@@ -120,6 +123,10 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
     .key("inline-text-input")
     .label(if timeline {
         "Timeline: lanes, then tracks, then events"
+    } else if code {
+        "Code source · Ctrl+Enter saves"
+    } else if table {
+        "Table: one row per line, | between cells · Ctrl+Enter saves"
     } else if erd {
         "ERD: keep #number on existing rows; + starts a new row"
     } else {
@@ -151,10 +158,14 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
     if source {
         let hint = if timeline {
             "One statement per line: start, move, split, merge, end or event. Ctrl+Enter saves."
+        } else if code {
+            "Edit the source. Highlighted lines must exist. Ctrl+Enter saves."
+        } else if table {
+            "Keep the --- line under the header. A row needs as many cells as the table has columns. Ctrl+Enter saves."
         } else {
             "Keep #number to rename or reorder. New row: + name | type | PK/FK. Ctrl+Enter saves."
         };
-        let mut editor = col()
+        let mut panel = col()
             .key("inline-text")
             .absolute(x, y)
             .fill(p.panel)
@@ -166,11 +177,14 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
                     .color(p.muted)
                     .w(width)
                     .wrap(),
-            )
-            .child(field);
-        // A timeline's parser names the line that is wrong; keep that message beside the box.
-        if timeline && let Some(error) = &s.error {
-            editor = editor.child(
+            );
+        // A refused edit stays in the editor with its reason, so nothing typed is lost.
+        if let Some(error) = s
+            .error
+            .as_ref()
+            .filter(|_| code || table || erd || timeline)
+        {
+            panel = panel.child(
                 text(error.clone())
                     .font(rune::tok::type_::LABEL)
                     .color(rune::color::hex("#ae303c").unwrap())
@@ -178,7 +192,7 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
                     .wrap(),
             );
         }
-        root.child(scrim).child(editor)
+        root.child(scrim).child(panel.child(field))
     } else {
         root.child(scrim).child(
             el().key("inline-text")

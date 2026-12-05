@@ -4100,3 +4100,383 @@ fn a_space_pan_goes_on_after_the_toolkit_ends_its_drag() {
     );
     assert!(rt.state.space_pan.is_none());
 }
+
+#[test]
+fn code_and_table_source_commit_in_place_and_a_refused_table_keeps_its_text() {
+    let mut s = state();
+    let mut code = crate::scene::Element::new("code", 0.0, 0.0);
+    code.code = Some(crate::scene::CodeData {
+        text: "a\nb".into(),
+        ..Default::default()
+    });
+    let code_id = code.id.clone();
+    let mut table = crate::scene::Element::new("table", 300.0, 0.0);
+    (table.w, table.h) = (300.0, 80.0);
+    table.table = Some(crate::scene::TableData {
+        rows: vec![vec!["H1".into(), "H2".into()], vec!["x".into(), "y".into()]],
+        header: true,
+        row_ids: Vec::new(),
+    });
+    let table_id = table.id.clone();
+    let mut next = s.store.document.clone();
+    next.elements.extend([code, table]);
+    s.commit(next);
+
+    s.edit_id = Some(code_id.clone());
+    s.edit = TextEdit::new("fn main() {}\nprintln!(1);");
+    s.modal = Modal::Text;
+    s.finish_text(false);
+    assert!(
+        s.modal == Modal::None,
+        "a valid code edit closes the editor"
+    );
+    let code = s
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == code_id)
+        .unwrap();
+    assert_eq!(
+        code.code.as_ref().unwrap().text,
+        "fn main() {}\nprintln!(1);"
+    );
+
+    s.edit_id = Some(table_id.clone());
+    s.edit = TextEdit::new("| H1 | H2 |\n| --- | --- |\n| x | y | extra |");
+    s.modal = Modal::Text;
+    s.finish_text(false);
+    assert!(
+        s.modal == Modal::Text,
+        "a refused table keeps its editor open"
+    );
+    assert!(
+        s.error.as_deref().is_some_and(|e| e.contains("columns")),
+        "{:?}",
+        s.error
+    );
+    assert_eq!(
+        s.edit.text, "| H1 | H2 |\n| --- | --- |\n| x | y | extra |",
+        "what was typed is still there"
+    );
+    let table = s
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == table_id)
+        .unwrap();
+    assert_eq!(
+        table.table.as_ref().unwrap().rows[1],
+        vec!["x".to_owned(), "y".into()]
+    );
+
+    s.edit = TextEdit::new("| H1 | H2 |\n| --- | --- |\n| x \\| z | 5 |\n| new | row |");
+    s.finish_text(false);
+    assert!(s.modal == Modal::None && s.error.is_none());
+    let table = s
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == table_id)
+        .unwrap();
+    assert_eq!(
+        table.table.as_ref().unwrap().rows,
+        vec![
+            vec!["H1".to_owned(), "H2".into()],
+            vec!["x | z".into(), "5".into()],
+            vec!["new".into(), "row".into()],
+        ]
+    );
+    s.undo(false);
+    let table = s
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == table_id)
+        .unwrap();
+    assert_eq!(
+        table.table.as_ref().unwrap().rows.len(),
+        2,
+        "the table edit is one undo step"
+    );
+}
+
+#[test]
+fn code_and_table_source_editors_open_on_double_click_and_keep_the_element() {
+    use crate::scene::{Bindings, CodeData, TableData};
+
+    let mut s = state();
+    let mut frame = Element::new("frame", 0.0, 0.0);
+    frame.id = "frame".into();
+    (frame.x, frame.y, frame.w, frame.h) = (0.0, 0.0, 800.0, 600.0);
+    let mut code = Element::new("code", 0.0, 0.0);
+    code.id = "code".into();
+    (code.x, code.y, code.w, code.h) = (60.0, 60.0, 300.0, 120.0);
+    code.parent = Some("frame".into());
+    code.group = Some("bits".into());
+    code.bindings = Some(Bindings {
+        start_id: Some("frame".into()),
+        ..Default::default()
+    });
+    code.code = Some(CodeData {
+        text: "a\nb".into(),
+        lang: Some("text".into()),
+        title: Some("old.txt".into()),
+        highlight: vec![2],
+        ..Default::default()
+    });
+    let mut table = Element::new("table", 0.0, 0.0);
+    table.id = "grid".into();
+    (table.x, table.y, table.w, table.h) = (420.0, 60.0, 300.0, 120.0);
+    table.parent = Some("frame".into());
+    table.bindings = Some(Bindings {
+        start_id: Some("frame".into()),
+        ..Default::default()
+    });
+    table.table = Some(TableData {
+        rows: vec![
+            vec!["Name".into(), "Notes".into()],
+            vec!["a | b".into(), "  padded  ".into()],
+        ],
+        header: true,
+        row_ids: Vec::new(),
+    });
+    let mut arrow = Element::new("arrow", 900.0, 700.0);
+    arrow.id = "link".into();
+    arrow.bindings = Some(Bindings {
+        end_id: Some("grid".into()),
+        ..Default::default()
+    });
+    let mut document = Document::default();
+    document.elements.extend([frame, code, table, arrow]);
+    s.store = Store::new(document).unwrap();
+    let mut rt = rt_for(s);
+
+    // Double-click the code card: the editor holds its source, and the card keeps everything else.
+    let code_centre = rt.state.world_to_screen(210.0, 120.0);
+    rt.pointer_down(code_centre[0], code_centre[1]);
+    rt.pointer_up(code_centre[0], code_centre[1]);
+    rt.frame(0.02);
+    rt.pointer_down(code_centre[0], code_centre[1]);
+    rt.pointer_up(code_centre[0], code_centre[1]);
+    rt.frame(0.05);
+    assert!(matches!(rt.state.modal, Modal::Text));
+    assert_eq!(rt.state.edit.text, "a\nb");
+    let before_code = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "code")
+        .unwrap()
+        .clone();
+    // Shortening the source below a highlighted line is refused, and the editor stays open.
+    rt.update(|s, _| s.edit = TextEdit::new("only one line"));
+    rt.update(|s, _| s.finish_text(false));
+    assert!(matches!(rt.state.modal, Modal::Text));
+    assert!(
+        rt.state
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("Highlighted line 2")),
+        "{:?}",
+        rt.state.error
+    );
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "code")
+            .unwrap(),
+        &before_code,
+        "a refused code edit changes nothing"
+    );
+    rt.update(|s, _| s.edit = TextEdit::new("one\ntwo\nthree"));
+    rt.update(|s, _| s.finish_text(false));
+    assert!(matches!(rt.state.modal, Modal::None));
+    assert!(rt.state.error.is_none(), "{:?}", rt.state.error);
+    let mut expected_code = before_code.clone();
+    expected_code.code.as_mut().unwrap().text = "one\ntwo\nthree".into();
+    let code = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "code")
+        .unwrap();
+    assert_eq!(
+        code, &expected_code,
+        "the code card is the same element with new source"
+    );
+
+    let before_table = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "grid")
+        .unwrap()
+        .clone();
+    let source = crate::content::table_source(before_table.table.as_ref().unwrap());
+    let revision = rt.state.store.revision;
+    // A fresh click sequence: the code editor's double-click is still the runtime's last click.
+    rt.frame(1.0);
+    let table_centre = rt.state.world_to_screen(
+        before_table.x + before_table.w / 2.0,
+        before_table.y + before_table.h / 2.0,
+    );
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .hit(table_centre[0], table_centre[1])
+            .as_deref(),
+        Some("grid"),
+        "the table is under the click"
+    );
+    rt.pointer_down(table_centre[0], table_centre[1]);
+    rt.pointer_up(table_centre[0], table_centre[1]);
+    rt.frame(0.08);
+    assert_eq!(
+        rt.state.selected,
+        vec!["grid".to_owned()],
+        "the first click selects the table"
+    );
+    rt.pointer_down(table_centre[0], table_centre[1]);
+    rt.pointer_up(table_centre[0], table_centre[1]);
+    rt.frame(0.10);
+    assert!(
+        matches!(rt.state.modal, Modal::Text),
+        "selected {:?}, error {:?}",
+        rt.state.selected,
+        rt.state.error
+    );
+    assert_eq!(
+        rt.state.edit.text, source,
+        "the editor shows the table as Markdown"
+    );
+
+    // A row with the wrong number of cells is refused, and what was typed stays in the editor.
+    rt.update(|s, _| s.edit = TextEdit::new("| Name | Notes |\n| --- | --- |\n| x | y | extra |"));
+    rt.update(|s, _| s.finish_text(false));
+    assert!(matches!(rt.state.modal, Modal::Text));
+    assert!(
+        rt.state
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("columns")),
+        "{:?}",
+        rt.state.error
+    );
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "grid")
+            .unwrap(),
+        &before_table,
+        "a refused table changes nothing"
+    );
+    assert_eq!(
+        rt.state.store.revision, revision,
+        "a refused table is no undo step"
+    );
+
+    // Cancel leaves the table and the revision alone too.
+    rt.update(|s, _| s.finish_text(true));
+    assert!(matches!(rt.state.modal, Modal::None));
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "grid")
+            .unwrap(),
+        &before_table
+    );
+    assert_eq!(
+        rt.state.store.revision, revision,
+        "a cancel is no undo step"
+    );
+
+    // Awkward cells survive the source round trip, and the whole edit is one undo step.
+    rt.frame(1.0);
+    rt.pointer_down(table_centre[0], table_centre[1]);
+    rt.pointer_up(table_centre[0], table_centre[1]);
+    rt.frame(0.12);
+    rt.pointer_down(table_centre[0], table_centre[1]);
+    rt.pointer_up(table_centre[0], table_centre[1]);
+    rt.frame(0.14);
+    assert!(matches!(rt.state.modal, Modal::Text));
+    rt.update(|s, _| {
+        s.edit = TextEdit::new(
+            "| Name | Notes |\n| --- | --- |\n| a \\| b | \\s\\spadded\\s\\s |\n| line1\\nline2 | back\\\\slash |",
+        )
+    });
+    rt.update(|s, _| s.finish_text(false));
+    assert!(matches!(rt.state.modal, Modal::None));
+    assert!(rt.state.error.is_none(), "{:?}", rt.state.error);
+    let mut expected_table = before_table.clone();
+    expected_table.table.as_mut().unwrap().rows = vec![
+        vec!["Name".into(), "Notes".into()],
+        vec!["a | b".into(), "  padded  ".into()],
+        vec!["line1\nline2".into(), "back\\slash".into()],
+    ];
+    expected_table.h = 180.0;
+    let table = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "grid")
+        .unwrap();
+    assert_eq!(
+        table, &expected_table,
+        "the table keeps its id, parent and bindings"
+    );
+    assert_eq!(
+        rt.state.store.revision,
+        revision + 1,
+        "one table edit is one undo step"
+    );
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "link")
+            .unwrap()
+            .bindings,
+        Some(Bindings {
+            end_id: Some("grid".into()),
+            ..Default::default()
+        }),
+        "an arrow bound to the table stays bound"
+    );
+    assert!(rt.state.store.undo());
+    let table = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "grid")
+        .unwrap();
+    assert_eq!(
+        table, &before_table,
+        "undo returns the whole table in one step"
+    );
+}

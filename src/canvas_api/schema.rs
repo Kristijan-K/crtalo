@@ -252,6 +252,41 @@ fn timeline_edit() -> Tool {
     }
 }
 
+fn edit_content() -> Tool {
+    Tool {
+        name: "edit_content",
+        title: "Edit card content",
+        read_only: false,
+        destructive: true,
+        description: r##"Edit the text of Markdown cards, code cards and ordinary tables in place. Each element keeps its id, place, style, parent and bindings. An ERD table is refused: edit its fields with diagram, which keeps their ids."##,
+        schema: object(
+            &["edits"],
+            json!({
+                "summary": text("What the edit does, for the undo history"),
+                "edits": list(object(&["id"], json!({
+                    "id": text("The element to change"),
+                    "markdown": text("New Markdown source"),
+                    "code": object(&[], json!({
+                        "text": text("Source of a code card"),
+                        "lang": text("Language; empty clears it"),
+                        "title": text("File name or title; empty clears it"),
+                        "highlight": {"type":"array","items":{"type":"integer"}},
+                        "start_line": {"type":"integer"}
+                    })),
+                    "table": object(&["ops"], json!({
+                        "ops": list(object(&[], json!({
+                            "cell": object(&["row","column","text"], json!({"row":{"type":"integer"},"column":{"type":"integer"},"text":text("Cell text; row 0 is the header")})),
+                            "insert_row": object(&["at","cells"], json!({"at":{"type":"integer"},"cells":{"type":"array","items":{"type":"string"}}})),
+                            "delete_row": object(&["at"], json!({"at":{"type":"integer"}})),
+                            "source": text("Whole table as Markdown source; keep the header, the --- line and the table's column count")
+                        })))
+                    }))
+                })))
+            }),
+        ),
+    }
+}
+
 fn shapes() -> Tool {
     let end = json!({"description":"id, [x,y], or {id, line|row|field|at|mark}; field is a stable ERD field id; mark is a timeline milestone id","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point(),"mark":{"type":"string"}}}]});
     Tool {
@@ -558,6 +593,7 @@ fn headless() -> Vec<Tool> {
         diagram(),
         look_tool(),
         revise(),
+        edit_content(),
         place(Profile::Headless),
         pins(),
         picture(),
@@ -928,12 +964,25 @@ mod tests {
             "export",
             "create_drawing",
             "get_drawing",
+            "edit_content",
         ] {
             assert!(
                 names(Profile::Headless).contains(&name.to_owned()),
                 "{name}"
             );
         }
+        let edit = tools(Profile::Headless)
+            .into_iter()
+            .find(|t| t["name"] == "edit_content")
+            .unwrap();
+        let required = edit["inputSchema"]["required"].as_array().unwrap();
+        for name in ["id", "revision", "edits"] {
+            assert!(required.iter().any(|v| v == name), "{name} is not required");
+        }
+        assert!(
+            !required.iter().any(|v| v == "base_revision"),
+            "the standard revision is the only revision a call takes"
+        );
         for name in [
             "get_state",
             "draw",
@@ -958,7 +1007,7 @@ mod tests {
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 24_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 30_000,
+            size(Profile::Headless) <= 31_000,
             "{}",
             size(Profile::Headless)
         );
@@ -1068,6 +1117,8 @@ mod tests {
                         | "create_drawing"
                         | "import_copy"
                         | "get_drawing"
+                        // Needs existing Markdown, code or table elements, which this setup does not draw.
+                        | "edit_content"
                 ) {
                     continue;
                 }

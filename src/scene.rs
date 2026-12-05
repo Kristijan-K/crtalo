@@ -8,7 +8,7 @@ use uuid::Uuid;
 const MAX_ELEMENTS: usize = 10_000;
 const MAX_POINTS: usize = 50_000;
 /// Characters of Markdown source one card may hold.
-const MAX_MARKDOWN: usize = 200_000;
+pub const MAX_MARKDOWN: usize = 200_000;
 
 /// The newest document version this build writes for a drawing that does not embed its images.
 /// Version 1 documents still load unchanged.
