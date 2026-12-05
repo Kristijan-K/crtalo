@@ -111,7 +111,7 @@ Ctrl+Alt+S saves a named version of a saved drawing next to it, in `<name>.histo
 
 Autosave writes saved drawings to disk with an atomic replace, and it pauses if it detects an external change. An untitled drawing is never written as a document. While it has changes, OpenDraw keeps a recovery copy every 30 seconds and on close. Saves and copies are synced to disk before and after the atomic rename. If the recovery folder cannot take the close-time copy, it goes to `$XDG_RUNTIME_DIR/opendraw-recovery/` or a private folder in the system temp directory. If nothing can be kept, the window stays open and says why; closing it again closes it anyway. The next start offers to recover the newest copy left by a window that is no longer running, from any of these folders.
 
-**Single-file drawings.** File > *Save as single file…* writes a drawing that carries its images inside the JSON, so the file alone is the whole drawing. *Embed images in file* in the same menu turns this on or off for the open drawing; while it is on, every save, version and recovery copy embeds the images it uses. On open, each embedded image is checked against its SHA-256 name (mismatches are skipped) and kept in `~/.local/share/opendraw/embedded-assets/`. An image may be at most 32 MB and a drawing's images 256 MB in total. Older OpenDraw builds ignore the embedded images, so open single-file drawings with this build or later. See [Files and folders](#files-and-folders).
+**Single-file drawings.** File > *Save as single file…* writes a drawing that carries its images inside the JSON, so the file alone is the whole drawing. *Embed images in file* in the same menu turns this on or off for the open drawing; while it is on, every save, version and recovery copy embeds the images it uses. Each image is encoded once and its text is reused by later saves, up to 512 MB of text. On open, each embedded image is checked against its SHA-256 name (mismatches are skipped) and kept in `~/.local/share/opendraw/embedded-assets/`. An image may be at most 32 MB and a drawing's images 256 MB in total. An embedded drawing is written as document version 3, which older OpenDraw builds refuse to open, so open single-file drawings with this build or later. See [Files and folders](#files-and-folders).
 
 ### Replay
 
@@ -372,7 +372,7 @@ The `--video`, `--script`, `--keys`, `--pointer` and `--duration` flags come fro
 | `name.history/` | Named versions of that drawing. Automatic "Before restore" versions end in `-auto` |
 | `~/Pictures/OpenDraw/` | Default folder for Save. Files are named with the date and an index, such as `2026-12-03-1.rune-canvas.json` |
 | `~/.local/share/opendraw/recovery/` | Recovery copies of unsaved drawings. `trash/` holds discarded copies and is emptied after seven days |
-| `~/.local/share/opendraw/embedded-assets/` | Images read from single-file drawings, named by SHA-256. Not cleaned automatically |
+| `~/.local/share/opendraw/embedded-assets/` | Images read from single-file drawings, named by SHA-256. A drawing that uses one marks it as used; at start, one unused for 30 days is deleted and restored from its drawing the next time that opens |
 | `~/.local/share/opendraw/stamps/` | Saved stamps |
 | `~/.local/share/opendraw/jobs/` | Service jobs (default; set with `--data-dir`) |
 | `~/.config/opendraw/settings.json` | Settings: the OpenCode server, the model, and `mcp_port` (default 7331) |
@@ -395,7 +395,7 @@ Autosave replaces the file with a new one, so it does not follow a symlink. Open
 - **Exports.** SVG and PDF draw soft card shadows, exact rounded corners and clipped hatch lines. PDF text outside WinAnsi (Latin Extended-A such as č ć š ž đ, Greek, Cyrillic) uses an embedded subset of the bundled Inter (`assets/fonts/`, SIL OFL); other scripts and emoji still become `?`, and such text is upright even when italic.
 - **Architecture.** Lanes are resized and reordered by hand, and an AI run does not do it for you; rotating a lane turns its members but does not reassign them. ERD fields use a pipe-delimited editor; write a literal `|` as `\|` and a backslash as `\\`. SQL and Mermaid ER imports get stable ERD field IDs; CSV and Markdown tables, and tables in older drawings, do not. Older OpenDraw builds cannot read the new lane and database kinds or the four new endpoint values.
 - **External changes** are detected on a best-effort basis. This is not multi-writer synchronisation.
-- **Single-file drawings** embed every image on each save, so very large embedded drawings save more slowly. The embedded-image folder is shared and not pruned.
+- **Single-file drawings** rewrite every image's text on a save that changes the drawing, so very large embedded drawings take longer to write; the text of each image is cached, not re-encoded. Older builds refuse these files. The embedded-image folder is shared: an image unused for 30 days is deleted at start, and the drawing that uses it restores it.
 - **Acceptance.** Local editing, autosave, pointer interaction and a live AI generation flow have been exercised. Golden pictures cover every brush, hand and theme (`cargo test --locked --test golden_render -- --ignored`; `OPENDRAW_UPDATE_GOLDEN=1` regenerates them). They were made on one GPU and driver, so another machine may need its own. The fixed prompt set on three models is not done.
 
 ## Tests and headless rendering
