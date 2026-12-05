@@ -49,6 +49,8 @@ pub struct Settings {
     pub server: String,
     pub model: String,
     pub mcp_port: u16,
+    /// The colour theme: `auto`, `system` or a theme's slug. See `themes::ThemeChoice`.
+    pub theme: String,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -56,6 +58,7 @@ impl Default for Settings {
             server: String::new(),
             model: String::new(),
             mcp_port: 7331,
+            theme: "auto".to_owned(),
         }
     }
 }
@@ -1674,5 +1677,41 @@ mod tests {
         let start = std::time::Instant::now();
         assert!(output_with_timeout(&mut command, std::time::Duration::from_millis(100)).is_err());
         assert!(start.elapsed() < std::time::Duration::from_secs(3));
+    }
+}
+
+#[cfg(test)]
+mod settings_tests {
+    use super::Settings;
+
+    #[test]
+    fn a_settings_file_from_before_themes_loads_as_auto() {
+        let old =
+            r#"{"server":"http://127.0.0.1:4096","model":"anthropic/claude","mcp_port":7444}"#;
+        let settings: Settings = serde_json::from_str(old).expect("old settings load");
+        assert_eq!(settings.theme, "auto");
+        assert_eq!(settings.server, "http://127.0.0.1:4096");
+        assert_eq!(settings.model, "anthropic/claude");
+        assert_eq!(settings.mcp_port, 7444);
+    }
+
+    #[test]
+    fn an_empty_settings_file_loads_with_every_default() {
+        let settings: Settings = serde_json::from_str("{}").expect("empty settings load");
+        assert_eq!(settings.theme, "auto");
+        assert_eq!(settings.mcp_port, 7331);
+    }
+
+    #[test]
+    fn saving_a_theme_keeps_the_other_settings() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"server":"s","model":"m","mcp_port":9}"#).unwrap();
+        settings.theme = "nord".to_owned();
+        let text = serde_json::to_string(&settings).unwrap();
+        let back: Settings = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.theme, "nord");
+        assert_eq!(back.server, "s");
+        assert_eq!(back.model, "m");
+        assert_eq!(back.mcp_port, 9);
     }
 }

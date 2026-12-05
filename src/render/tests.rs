@@ -713,3 +713,43 @@ fn scrolling_a_card_redraws_that_card_and_nothing_else() {
         "one card redraws, the rest are reused"
     );
 }
+
+#[test]
+fn the_window_theme_colours_the_canvas_only_when_the_paper_is_unset() {
+    use crate::themes::{Chrome, ThemeColors};
+    let doc = Document::default();
+    let viewport = Viewport::default();
+    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let mut context = RenderContext::new(&viewport, [1200.0, 800.0], true, &assets);
+
+    // Headless and export renders set no window theme, so the canvas is exactly as it was.
+    assert_eq!(Theme::new(&doc, &context), Theme::on_paper(None, true));
+    assert!(!context.follows_theme(&doc));
+
+    // The window with OpenDraw's dark palette: the same colours as before the theme system.
+    context.canvas = Some(Chrome::opendraw(true));
+    assert_eq!(Theme::new(&doc, &context), Theme::on_paper(None, true));
+    assert!(context.follows_theme(&doc));
+
+    // A theme takes its paper, ink and panel from itself.
+    let nord_text = include_str!("../../assets/themes/omarchy/nord.toml");
+    let nord = Chrome::derive(&ThemeColors::parse(nord_text).expect("nord parses"));
+    context.canvas = Some(nord);
+    let themed = Theme::new(&doc, &context);
+    assert!(themed.dark);
+    assert_eq!(themed.paper, nord.paper.color());
+    assert_eq!(themed.ink, nord.ink.color());
+    assert_eq!(themed.panel, nord.panel.color());
+    let mut auto_doc = doc.clone();
+    auto_doc.meta.paper = Some("auto".into());
+    assert_eq!(Theme::new(&auto_doc, &context), themed);
+
+    // An explicit paper keeps today's logic, whatever the window's theme.
+    let mut paper_doc = doc.clone();
+    paper_doc.meta.paper = Some("#fbf8f1".into());
+    assert_eq!(
+        Theme::new(&paper_doc, &context),
+        Theme::on_paper(Some("#fbf8f1"), true)
+    );
+    assert!(!context.follows_theme(&paper_doc));
+}

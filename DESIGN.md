@@ -58,6 +58,23 @@ The pointer falls back to the viewport center if it is outside the canvas when t
 - The palette shows the scope explicitly: “Selection · 2 objects” or “Whole canvas”. For selected cleanup, neighboring objects are context. Preserve labels and connected edges; updating endpoints of a bound connector as a consequence of moving a selected shape is allowed, but ordinary unselected objects cannot be overwritten.
 - Submit closes the palette and shows **Working…** and a Cancel control. On completion the canvas updates and a short status appears (“Canvas updated”, “No changes”, “Canvas changed · Run again”, or a clear error). Cancel discards pending AI work and leaves the drawing intact. No transcript, tokens, streaming prose, or user-facing OpenCode conversation.
 
+### Colour themes
+
+`src/themes` holds the palettes: OpenDraw's two built-in palettes, the Omarchy palettes bundled from
+`assets/themes/omarchy`, and installed Omarchy themes. `ThemeChoice` (Auto, System or a slug) is saved
+in `settings.json`. `resolve` is a pure function of the choice, the catalogue, the system's dark setting
+and Omarchy's current theme. `Roots` is injected, so tests never read the real home folder.
+
+A theme yields a `Chrome`: the window's palette and the canvas paper, ink, muted text and panel. OpenDraw's
+own two chromes are fixed, so they stay exactly as they were. Other themes derive theirs from
+`background` and `foreground`, nudging text until it meets the contrast the window needs. Tests check
+every catalogued theme.
+
+Only the interactive window follows a theme. `AppState::themed` is false for snapshots and canvas-only
+renders, and `RenderContext::canvas` is set only in `view::view`. A document that sets its own paper keeps
+today's logic. Omarchy's theme generation is polled about once a second while the window follows
+Omarchy or a named theme, and it is never read on the UI thread apart from that small file.
+
 ## 2. Runtime architecture
 
 ```text

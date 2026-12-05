@@ -26,6 +26,7 @@ mod scenes;
 mod service;
 mod stamps;
 mod tablet;
+mod themes;
 mod timeline;
 mod timeline_source;
 mod view;
