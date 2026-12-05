@@ -115,7 +115,7 @@ fn a_hit_on_a_bar_names_the_bar() {
     let e = element("chart bar\ndata\nQ,A\nOne,10\nTwo,20\n");
     let spot = marks(&e).into_iter().find(|m| m.id == "Two").unwrap();
     let inside = [spot.point[0], spot.point[1] + 4.0];
-    assert_eq!(hit(&e, inside).as_deref(), Some("Two"));
+    assert_eq!(hit(&e, inside).map(|h| h.id).as_deref(), Some("Two"));
     assert_eq!(hit(&e, [-500.0, -500.0]), None);
 }
 

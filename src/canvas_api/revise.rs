@@ -389,6 +389,9 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     if !gone.is_empty() {
         let deleted: HashSet<&str> = gone.iter().map(String::as_str).collect();
         let before = next.clone();
+        if let Err(error) = crate::chart_source::check_unlinks(&before, &deleted) {
+            problems.add("delete", error);
+        }
         next.elements.retain(|e| !deleted.contains(e.id.as_str()));
         for e in &mut next.elements {
             // A connector that was already there keeps the end it had, so the deletion explains it.
@@ -398,15 +401,14 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 .iter()
                 .find(|b| b.id == e.id)
                 .is_some_and(|b| b == e);
-            detach_deleted(
-                if untouched && draft.is_fixed(&e.id) {
-                    &draft.base
-                } else {
-                    &before
-                },
-                e,
-                &deleted,
-            );
+            let source = if untouched && draft.is_fixed(&e.id) {
+                &draft.base
+            } else {
+                &before
+            };
+            if let Err(error) = detach_deleted(source, e, &deleted) {
+                problems.add("delete", error);
+            }
         }
         touched.retain(|id| !deleted.contains(id.as_str()));
     }

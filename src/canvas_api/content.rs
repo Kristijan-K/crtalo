@@ -101,6 +101,7 @@ pub(super) fn edit_content(draft: &mut Draft, arguments: &Value, host: &mut dyn 
     if let Err(message) = draft.scope.check(&draft.base, &patch) {
         return Ok(ToolResult::error(message));
     }
+    // A chart linked to an edited table must still read after the edit; apply_patch refuses otherwise.
     let next = match crate::scene::apply_patch(&draft.document, &patch, &[], false) {
         Ok(next) => next,
         Err(message) => return Ok(ToolResult::error(message)),
@@ -310,6 +311,42 @@ mod tests {
             ..Document::default()
         };
         Draft::new(document, 0, Profile::Headless, Mode::Draw)
+    }
+
+    #[test]
+    fn a_table_edit_that_stops_a_linked_chart_reading_is_refused_and_a_repair_goes_through() {
+        use super::super::testing::{linked_chart, reads};
+        let mut d = linked_chart();
+        assert!(reads(&d, "c1"));
+        let before = d.document.clone();
+        let refused = fails(
+            &mut d,
+            "edit_content",
+            json!({"base_revision": 0, "summary": "Break the chart", "edits": [
+                {"id": "t1", "table": {"ops": [{"cell": {"row": 0, "column": 2, "text": "Sales"}}]}}
+            ]}),
+        );
+        assert!(refused.contains("would not read"), "{refused}");
+        assert_eq!(d.document, before, "the refused edit changes nothing");
+        assert_eq!(d.revision, 0);
+
+        // A table that already breaks its chart can be repaired by an edit that makes it read again.
+        d.document
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "t1")
+            .and_then(|e| e.table.as_mut())
+            .unwrap()
+            .rows[0][2] = "Sales".into();
+        assert!(!reads(&d, "c1"), "the chart is broken before the repair");
+        run(
+            &mut d,
+            "edit_content",
+            json!({"base_revision": 0, "summary": "Repair the header", "edits": [
+                {"id": "t1", "table": {"ops": [{"cell": {"row": 0, "column": 2, "text": "Refunds"}}]}}
+            ]}),
+        );
+        assert!(reads(&d, "c1"), "the repaired chart reads again");
     }
 
     fn get<'a>(d: &'a Draft, id: &str) -> &'a Element {

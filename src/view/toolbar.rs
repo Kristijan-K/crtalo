@@ -886,6 +886,10 @@ pub(super) fn diagram_menu(p: &Palette) -> El {
                 s.insert_timeline();
             }),
         )
+        .child(item("insert-chart", "Chart").on_press(|s: &mut AppState| {
+            s.popover = None;
+            s.insert_chart();
+        }))
         .child(
             item("insert-markdown", "Markdown note").on_press(|s: &mut AppState| {
                 s.popover = None;

@@ -545,6 +545,18 @@ impl AppState {
                 return;
             }
             if drag.clicks >= 2 {
+                // A double-click on a chart's title edits the title.
+                let on_title = self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id)
+                    .is_some_and(|e| e.kind == "chart" && crate::chart::in_title_band(e, point));
+                if on_title {
+                    self.edit_chart_title(&id);
+                    return;
+                }
                 let entered = self.selected == [id.clone()];
                 let has_group = self
                     .store
@@ -992,7 +1004,10 @@ impl AppState {
         let removed_refs: std::collections::HashSet<&str> =
             removed.iter().map(String::as_str).collect();
         for e in &mut next.elements {
-            crate::scene::detach_deleted(&before, e, &removed_refs);
+            if let Err(error) = crate::scene::detach_deleted(&before, e, &removed_refs) {
+                self.error = Some(error);
+                return;
+            }
         }
         self.commit(next);
         self.selected.retain(|id| !removed.contains(id));
