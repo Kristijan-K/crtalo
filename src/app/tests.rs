@@ -3379,6 +3379,106 @@ fn wheel_forgets_the_scroll_of_deleted_cards_and_does_nothing_outside_the_window
     assert!(s.scrolls_markdown());
 }
 
+fn double_click_at(rt: &mut Runtime<AppState>, x: f32, y: f32) {
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.05);
+}
+
+fn labelled_rect(label: &str) -> AppState {
+    let mut s = state();
+    let mut rect = rect_at("box", 100.0, 100.0);
+    rect.label = Some(label.into());
+    s.store.document.elements.push(rect);
+    s
+}
+
+#[test]
+fn escape_cancels_an_inline_label_edit_and_closes_the_editor() {
+    let mut rt = rt_for(labelled_rect("Old"));
+    double_click_at(&mut rt, 180.0, 150.0);
+    assert!(
+        matches!(rt.state.modal, Modal::Text),
+        "a double-click opens the label editor"
+    );
+    rt.key(key(Key::Text("x".into())));
+    rt.frame(0.016);
+    assert_eq!(rt.state.edit.text, "Oldx");
+    rt.key(key(Key::Escape));
+    rt.frame(0.016);
+    assert!(
+        !matches!(rt.state.modal, Modal::Text),
+        "Escape closes the label editor"
+    );
+    assert_eq!(
+        rt.state.store.document.elements[0].label.as_deref(),
+        Some("Old")
+    );
+}
+
+#[test]
+fn ctrl_enter_saves_an_inline_label_edit_and_closes_the_editor() {
+    let mut rt = rt_for(labelled_rect("Old"));
+    double_click_at(&mut rt, 180.0, 150.0);
+    assert!(
+        matches!(rt.state.modal, Modal::Text),
+        "a double-click opens the label editor"
+    );
+    rt.key(key(Key::Text("x".into())));
+    rt.frame(0.016);
+    rt.key(KeyEvent {
+        key: Key::Enter,
+        mods: Mods {
+            ctrl: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(
+        !matches!(rt.state.modal, Modal::Text),
+        "Ctrl+Enter closes the label editor"
+    );
+    assert_eq!(
+        rt.state.store.document.elements[0].label.as_deref(),
+        Some("Oldx")
+    );
+}
+
+#[test]
+fn escape_cancels_an_inline_markdown_source_edit() {
+    let mut s = state();
+    let mut card = long_card("md");
+    card.markdown.as_mut().unwrap().text = "# Old".into();
+    card.h = 120.0;
+    s.store.document.elements.push(card);
+    let mut rt = rt_for(s);
+    double_click_at(&mut rt, 300.0, 160.0);
+    assert!(
+        matches!(rt.state.modal, Modal::Text),
+        "a double-click opens the source"
+    );
+    rt.key(key(Key::Text("x".into())));
+    rt.frame(0.016);
+    rt.key(key(Key::Escape));
+    rt.frame(0.016);
+    assert!(
+        !matches!(rt.state.modal, Modal::Text),
+        "Escape closes the source editor"
+    );
+    assert_eq!(
+        rt.state.store.document.elements[0]
+            .markdown
+            .as_ref()
+            .unwrap()
+            .text,
+        "# Old",
+        "Escape keeps the source as it was"
+    );
+}
+
 #[test]
 fn a_markdown_card_opens_its_source_on_double_click_and_saves_it_as_typed() {
     let mut s = state();
