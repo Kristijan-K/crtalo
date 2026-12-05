@@ -1022,6 +1022,8 @@ pub fn detach_deleted(document: &Document, e: &mut Element, deleted: &HashSet<&s
     if e.parent.as_deref().is_some_and(|id| deleted.contains(id)) {
         e.parent = None;
     }
+    // A chart linked to a table that is going keeps the table's rows as its own data.
+    crate::chart_source::unlink_deleted(document, e, deleted);
     let Some(bindings) = &e.bindings else { return };
     let start = bindings
         .start_id

@@ -9,6 +9,7 @@ use rune::TextEdit;
 pub fn source_of(e: &Element) -> Option<String> {
     crate::architecture::editor_text(e)
         .or_else(|| e.timeline.as_ref().map(|t| t.text.clone()))
+        .or_else(|| e.chart.as_ref().map(|c| c.text.clone()))
         .or_else(|| e.markdown.as_ref().map(|m| m.text.clone()))
         .or_else(|| e.code.as_ref().map(|c| c.text.clone()))
         .or_else(|| {
@@ -26,6 +27,7 @@ pub fn has_source(e: &Element) -> bool {
         .as_ref()
         .is_some_and(|t| !t.row_ids.is_empty() && t.rows.first().is_some_and(|r| !r.is_empty()))
         || e.timeline.is_some()
+        || e.chart.is_some()
         || e.markdown.is_some()
         || e.code.is_some()
         || e.table.as_ref().is_some_and(|t| t.row_ids.is_empty())
@@ -294,7 +296,27 @@ impl AppState {
                     .find(|e| e.id == id)
                     .and_then(crate::architecture::editor_text)
                     .is_some();
-                if timeline {
+                let chart = next
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id)
+                    .is_some_and(|e| e.kind == "chart");
+                if chart {
+                    // A chart that does not parse keeps its editor open, showing why.
+                    if let Err(error) = crate::chart::parse(&source) {
+                        self.error = Some(error);
+                        return;
+                    }
+                    if let Some(data) = next
+                        .elements
+                        .iter_mut()
+                        .find(|e| e.id == id)
+                        .and_then(|e| e.chart.as_mut())
+                    {
+                        data.text = source.clone();
+                    }
+                    self.error = None;
+                } else if timeline {
                     // A timeline that does not parse keeps its editor open, showing why.
                     if let Err(error) = crate::timeline::parse(&value) {
                         self.error = Some(error);

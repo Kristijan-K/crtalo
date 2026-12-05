@@ -545,6 +545,18 @@ impl AppState {
                 return;
             }
             if drag.clicks >= 2 {
+                // A double-click on a chart's title edits the title.
+                let on_title = self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id)
+                    .is_some_and(|e| e.kind == "chart" && crate::chart::in_title_band(e, point));
+                if on_title {
+                    self.edit_chart_title(&id);
+                    return;
+                }
                 let entered = self.selected == [id.clone()];
                 let has_group = self
                     .store

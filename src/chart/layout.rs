@@ -359,6 +359,8 @@ pub struct Datum {
     pub id: String,
     pub point: Point,
     pub rect: [f32; 4],
+    /// The datum's value as the hover shows it.
+    pub value: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -609,6 +611,11 @@ fn totals(columns: &[Vec<Option<f64>>], rows: usize) -> Vec<f64> {
 }
 
 /// A number written for a value label: whole numbers without decimals, others to two places.
+/// A datum's value as the hover shows it: its number, or `no value` for a gap.
+fn value_text(value: Option<f64>) -> String {
+    value.map_or_else(|| "no value".to_owned(), label_text)
+}
+
 fn label_text(v: f64) -> String {
     if v.fract() == 0.0 {
         format!("{v:.0}")
@@ -858,6 +865,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                     };
                     plan.datums.push(Datum {
                         id: id.clone(),
+                        value: value_text(chart.series[s].values[c]),
                         point,
                         rect,
                     });
@@ -991,6 +999,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                         let id = datum_id(chart, &visible, s, *c);
                         plan.datums.push(Datum {
                             id,
+                            value: value_text(chart.series[s].values[*c]),
                             point: *p,
                             rect: [p[0] - 6.0, p[1] - 6.0, p[0] + 6.0, p[1] + 6.0],
                         });
@@ -1354,6 +1363,7 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
             }
             plan.datums.push(Datum {
                 id,
+                value: format!("{}, {}", spot.x, spot.y),
                 point: p,
                 rect: [p[0] - 6.0, p[1] - 6.0, p[0] + 6.0, p[1] + 6.0],
             });
@@ -1383,6 +1393,7 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                 };
                 plan.datums.push(Datum {
                     id,
+                    value: format!("{x}, {y}"),
                     point: p,
                     rect: [p[0] - 6.0, p[1] - 6.0, p[0] + 6.0, p[1] + 6.0],
                 });
@@ -1464,6 +1475,10 @@ fn plot_functions(
         };
         plan.datums.push(Datum {
             id: format!("fn{}", k + 1),
+            value: f
+                .expr
+                .value(mid)
+                .map_or_else(String::new, |y| format!("y = {}", label_text(y))),
             point: at,
             rect: [at[0] - 6.0, at[1] - 6.0, at[0] + 6.0, at[1] + 6.0],
         });
@@ -1572,6 +1587,7 @@ fn pie(chart: &Chart, plan: &mut Plan, frame: Frame) {
             });
         plan.datums.push(Datum {
             id: slug(chart.categories.get(c).map_or("", String::as_str)),
+            value: label_text(v),
             point: label_at,
             rect: [min[0], min[1], max[0], max[1]],
         });

@@ -161,6 +161,8 @@ pub enum Command {
     RenumberPins,
     /// Edit the note of the selected pin, adding one beside it when it has none.
     EditPinNote,
+    /// Make a chart linked to the selected table, beside it.
+    ChartThis,
     /// Insert a swimlane directly before or after the selected lane in its stack.
     InsertLane {
         after: bool,
@@ -250,6 +252,7 @@ impl AppState {
                     && super::annotate::selected_pin(&self.store.document, &self.selected).is_some()
             }
             Command::InsertLane { .. } => !busy && self.single_lane_position().is_some(),
+            Command::ChartThis => !busy && self.can_chart_this(),
             Command::MoveLane { later } => {
                 !busy
                     && self.single_lane_position().is_some_and(|(index, count)| {
@@ -340,6 +343,7 @@ impl AppState {
             Command::EditSource => {
                 self.edit_selected_source();
             }
+            Command::ChartThis => self.chart_this_table(),
             Command::Undo => self.undo(false),
             Command::Redo => self.undo(true),
             Command::Delete => self.delete_selected(),

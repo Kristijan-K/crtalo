@@ -24,7 +24,7 @@ fn section_label(p: &Palette, label: &str) -> El {
 }
 
 /// A one-line label field with the panel's input styling.
-fn field(
+pub(super) fn field(
     edit: &rune::TextEdit,
     key: &'static str,
     label: &'static str,

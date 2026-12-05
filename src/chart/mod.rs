@@ -42,7 +42,7 @@ Q3,128,171
 Q4,150,190
 ";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Bar,
     Line,
@@ -502,6 +502,25 @@ impl Chart {
         Ok(())
     }
 
+    /// The data block as the grid shows it: a header row (the first column's name, then each series),
+    /// then one row per category. A gap is an empty cell.
+    pub fn grid(&self) -> Vec<Vec<String>> {
+        let mut rows = vec![
+            std::iter::once(self.first_name.clone())
+                .chain(self.series.iter().map(|s| s.name.clone()))
+                .collect::<Vec<String>>(),
+        ];
+        for (c, category) in self.categories.iter().enumerate() {
+            let mut row = vec![category.clone()];
+            row.extend(self.series.iter().map(|s| match s.values.get(c) {
+                Some(Some(v)) => v.to_string(),
+                _ => String::new(),
+            }));
+            rows.push(row);
+        }
+        rows
+    }
+
     /// Replaces the data block with CSV text, as `chart_edit set_data` does.
     pub fn set_data(&mut self, csv: &str) -> Result<(), String> {
         let rows = read_csv(csv, 1)?;
@@ -585,6 +604,19 @@ fn push_look(text: &mut String, colour: Option<&str>, dash: Option<Dash>, label:
         text.push(' ');
         text.push_str(label);
     }
+}
+
+/// CSV text for rows of cells, quoting where a cell needs it. Used to write a grid back as a data block.
+pub fn csv_rows(rows: &[Vec<String>]) -> String {
+    rows.iter()
+        .map(|row| {
+            row.iter()
+                .map(|c| csv_cell(c))
+                .collect::<Vec<_>>()
+                .join(",")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn csv_cell(cell: &str) -> String {
@@ -1221,10 +1253,16 @@ pub fn mark_point(e: &Element, id: &str) -> Option<[f32; 2]> {
         .map(|m| m.point)
 }
 
-/// The id of the data point under a world point. The chart editor's hover uses it (phase 2), so it
-/// is not called yet.
-#[allow(dead_code)]
-pub fn hit(e: &Element, world: [f32; 2]) -> Option<String> {
+/// The data point under the pointer: its id, for callouts and the hover label, and its value.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Hover {
+    pub id: String,
+    pub value: String,
+}
+
+/// The data point under a world point. Hovering a chart shows it; a linked chart without its table
+/// has none.
+pub fn hit(e: &Element, world: [f32; 2]) -> Option<Hover> {
     let chart = parse(source(e)).ok()?;
     if chart.data_from.is_some() {
         return None;
@@ -1240,7 +1278,19 @@ pub fn hit(e: &Element, world: [f32; 2]) -> Option<String> {
                 && local[1] >= r[1] - 2.0
                 && local[1] <= r[3] + 2.0
         })
-        .map(|d| d.id)
+        .map(|d| Hover {
+            id: d.id,
+            value: d.value,
+        })
+}
+
+/// The height of the band at the top of a chart where its title is. A double-click there edits it.
+const TITLE_BAND: f32 = 48.0;
+
+/// Whether a world point is over a chart's title band.
+pub fn in_title_band(e: &Element, world: [f32; 2]) -> bool {
+    let local_y = world[1] - e.y;
+    (0.0..=TITLE_BAND.min(e.h * 0.2)).contains(&local_y) && world[0] >= e.x && world[0] <= e.x + e.w
 }
 
 /// A summary of a parsed chart for `get_state`: the type, categories, series, axes and data points.

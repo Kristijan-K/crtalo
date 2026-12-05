@@ -792,3 +792,57 @@ fn the_export_card_ends_just_below_its_buttons() {
         );
     }
 }
+
+#[test]
+fn a_selected_chart_shows_its_bar_and_its_grid_edits_a_value() {
+    let mut s = state();
+    let mut chart = crate::scene::Element::new("chart", 100.0, 100.0);
+    chart.id = "ch".into();
+    chart.chart = Some(crate::scene::ChartData {
+        text: crate::chart::EXAMPLE.into(),
+        reveal: None,
+    });
+    s.store.document.elements.push(chart);
+    s.selected = vec!["ch".into()];
+    let mut rt = rt_sized(s, 1400.0, 1600.0);
+    assert!(has(&rt, "chart-bar"));
+    click(&mut rt, "chart-data");
+    assert!(has(&rt, "chart-editor"));
+    click(&mut rt, "chart-cell-1-2");
+    assert!(has(&rt, "chart-cell-input"));
+    rt.state.chart_edit.cell_text = rune::TextEdit::new("175");
+    click(&mut rt, "chart-cell-save");
+    let text = rt.state.store.document.elements[0]
+        .chart
+        .as_ref()
+        .unwrap()
+        .text
+        .clone();
+    assert!(text.contains("Q1,120,175"), "{text}");
+    click(&mut rt, "chart-close");
+    assert_eq!(rt.state.modal, Modal::None);
+}
+
+#[test]
+fn the_chart_bar_switches_the_type_in_one_step() {
+    let mut s = state();
+    let mut chart = crate::scene::Element::new("chart", 100.0, 100.0);
+    chart.id = "ch".into();
+    chart.chart = Some(crate::scene::ChartData {
+        text: crate::chart::EXAMPLE.into(),
+        reveal: None,
+    });
+    s.store.document.elements.push(chart);
+    s.selected = vec!["ch".into()];
+    let mut rt = rt_sized(s, 1400.0, 1600.0);
+    let revision = rt.state.store.revision;
+    click(&mut rt, "chart-type-line");
+    let text = rt.state.store.document.elements[0]
+        .chart
+        .as_ref()
+        .unwrap()
+        .text
+        .clone();
+    assert!(text.starts_with("chart line"), "{text}");
+    assert_eq!(rt.state.store.revision, revision + 1);
+}

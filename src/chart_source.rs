@@ -5,7 +5,8 @@ use crate::chart::{
     self, Chart, Kind, Labels, Legend, MAX_CATEGORIES, MAX_CELLS, MAX_SERIES, Series, SeriesStyle,
     Stack,
 };
-use crate::scene::{Dash, FillStyle, valid_color};
+use crate::scene::{Dash, Document, Element, FillStyle, valid_color};
+use std::collections::HashSet;
 
 /// Steps one edit may hold.
 pub const MAX_OPS: usize = 100;
@@ -48,6 +49,19 @@ pub enum Op {
         value: String,
     },
     SetData {
+        csv: String,
+    },
+    /// Renames a category. The name must be new, and a scatter's new name must still be a number.
+    RenameCategory {
+        from: String,
+        to: String,
+    },
+    RenameSeries {
+        from: String,
+        to: String,
+    },
+    /// Ends a link to a table: the data block takes the CSV given, which holds the table's rows.
+    Unlink {
         csv: String,
     },
 }
@@ -127,6 +141,20 @@ fn step(chart: &mut Chart, op: &Op) -> Result<(), String> {
             Ok(())
         }
         Op::SetOption { key, value } => set_option(chart, key, value),
+        Op::RenameCategory { from, to } => {
+            no_link(chart)?;
+            rename_category(chart, from, to)
+        }
+        Op::RenameSeries { from, to } => {
+            no_link(chart)?;
+            rename_series(chart, from, to)
+        }
+        Op::Unlink { csv } => {
+            if chart.data_from.take().is_none() {
+                return Err("the chart is not linked to a table".into());
+            }
+            chart.set_data(csv)
+        }
         Op::SetData { csv } => {
             if chart.kind == Kind::Plot {
                 return Err("a plot takes fn and point lines, not a data block".into());
@@ -187,6 +215,107 @@ fn no_link(chart: &Chart) -> Result<(), String> {
             "the chart is linked to table {id}; edit the table, or replace the source with a data block"
         )),
         None => Ok(()),
+    }
+}
+
+fn rename_category(chart: &mut Chart, from: &str, to: &str) -> Result<(), String> {
+    let row = row_index(chart, from)?;
+    let to = chart::one_line("category", to.trim())?.to_owned();
+    if to.is_empty() {
+        return Err("the category needs a name".into());
+    }
+    if chart
+        .categories
+        .iter()
+        .enumerate()
+        .any(|(i, c)| i != row && *c == to)
+    {
+        return Err(format!("the category {to} already exists"));
+    }
+    if chart.kind == Kind::Scatter {
+        chart.xs[row] = Some(scatter_x(&to)?);
+    }
+    chart.categories[row] = to;
+    Ok(())
+}
+
+fn rename_series(chart: &mut Chart, from: &str, to: &str) -> Result<(), String> {
+    let s = series_index(chart, from)?;
+    let to = chart::one_line("series name", to.trim())?.to_owned();
+    if to.is_empty() {
+        return Err("the series needs a name".into());
+    }
+    if chart
+        .series
+        .iter()
+        .enumerate()
+        .any(|(i, x)| i != s && x.name == to)
+    {
+        return Err(format!("a series named {to} already exists"));
+    }
+    chart.series[s].name = to.clone();
+    if let Some(style) = chart.styles.iter_mut().find(|st| st.name == from) {
+        style.name = to;
+    }
+    Ok(())
+}
+
+/// The source of a chart with its link to a table ended: its data block holds `rows`, the table's.
+pub fn unlink_text(text: &str, rows: &[Vec<String>]) -> Result<String, String> {
+    apply(
+        text,
+        &[Op::Unlink {
+            csv: chart::csv_rows(rows),
+        }],
+    )
+}
+
+/// The id of the table a chart is linked to, if its source is linked (`data_from`).
+pub fn linked_table(e: &Element) -> Option<String> {
+    let text = &e.chart.as_ref()?.text;
+    chart::parse(text).ok()?.data_from
+}
+
+/// The source with its link pointed at another table, which a copy of the table has under a new id.
+pub fn relink(text: &str, table: &str) -> String {
+    let mut out = String::new();
+    for line in text.lines() {
+        if line.trim().starts_with("data_from") {
+            out.push_str(&format!("data_from {table}"));
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Ends the link of a chart whose table is being deleted, so the chart keeps the table's last rows.
+/// `document` is the drawing before the delete; `deleted` holds the ids going away. A chart that
+/// is not linked to one of them, or whose source does not read, is left as it is.
+pub fn unlink_deleted(document: &Document, chart: &mut Element, deleted: &HashSet<&str>) {
+    let Some(data) = chart.chart.as_ref() else {
+        return;
+    };
+    let Some(id) = chart::parse(&data.text)
+        .ok()
+        .and_then(|c| c.data_from)
+        .filter(|id| deleted.contains(id.as_str()))
+    else {
+        return;
+    };
+    let Some(table) = document
+        .elements
+        .iter()
+        .find(|t| t.id == id)
+        .and_then(|t| t.table.as_ref())
+    else {
+        return;
+    };
+    if let Ok(text) = unlink_text(&data.text, &table.rows) {
+        if let Some(data) = chart.chart.as_mut() {
+            data.text = text;
+        }
     }
 }
 

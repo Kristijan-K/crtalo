@@ -54,7 +54,7 @@ impl AppState {
     }
 
     pub fn copy(&mut self, tx: &mut Tx) {
-        let elements = self.selected_elements_owned();
+        let elements = self.detach_copies(self.selected_elements_owned());
         if elements.is_empty() || elements.len() > MAX_CLIPBOARD_ELEMENTS {
             return;
         }
@@ -111,7 +111,7 @@ impl AppState {
     }
 
     pub fn duplicate_selected(&mut self) {
-        let elements = self.selected_elements_owned();
+        let elements = self.detach_copies(self.selected_elements_owned());
         if elements.is_empty() {
             return;
         }
@@ -150,13 +150,33 @@ impl AppState {
         if elements.is_empty() || elements.len() > MAX_CLIPBOARD_ELEMENTS {
             return Vec::new();
         }
-        crate::objects::remap(
+        let mut out = crate::objects::remap(
             elements,
             shift,
             |_| format!("el_{}", Uuid::new_v4().simple()),
             |_| format!("grp_{}", Uuid::new_v4().simple()),
             Some(crate::scene::Author::User),
-        )
+        );
+        Self::relink_copied_charts(elements, &mut out);
+        out
+    }
+
+    /// A chart copied with its table keeps the link, to the table's copy. `remap` keeps the order of the
+    /// elements, so `copies[i]` is the copy of `originals[i]`.
+    fn relink_copied_charts(originals: &[Element], copies: &mut [Element]) {
+        let fresh: std::collections::HashMap<String, String> = originals
+            .iter()
+            .zip(copies.iter())
+            .map(|(old, new)| (old.id.clone(), new.id.clone()))
+            .collect();
+        for copy in copies.iter_mut() {
+            let Some(table) = crate::chart_source::linked_table(copy) else {
+                continue;
+            };
+            if let (Some(new_id), Some(data)) = (fresh.get(&table), copy.chart.as_mut()) {
+                data.text = crate::chart_source::relink(&data.text, new_id);
+            }
+        }
     }
 
     /// Remaps and inserts in one commit, for paste and the duplicate command.
