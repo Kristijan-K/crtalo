@@ -779,9 +779,8 @@ pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
         "export" => result(export(s, args)),
         "import_copy" => result(import_copy(s, args)),
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins"
-        | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "diagram" => {
-            result(drawing_call(s, name, args))
-        }
+        | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "diagram" | "picture"
+        | "edit_content" | "timeline_edit" => result(drawing_call(s, name, args)),
         _ => return None,
     })
 }
@@ -1090,6 +1089,9 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
             | "layout_align"
             | "tidy"
             | "diagram"
+            | "picture"
+            | "edit_content"
+            | "timeline_edit"
     ) && rest.get("revision").is_none_or(Value::is_null)
     {
         return Err(failure(
@@ -2192,6 +2194,119 @@ mod tests {
         let restored: Document = serde_json::from_slice(&backup).unwrap();
         assert!(restored.embedded_assets.contains_key(&name));
         assert_ne!(fs::read(&f.path).unwrap(), original);
+    }
+
+    #[test]
+    fn every_advertised_headless_tool_is_routed_and_lists_each_field_once() {
+        let f = JobFixture::new();
+        for advertised in crate::canvas_api::tools(crate::canvas_api::Profile::Headless) {
+            let name = advertised["name"].as_str().unwrap();
+            let none = Vec::new();
+            let required = advertised["inputSchema"]["required"]
+                .as_array()
+                .unwrap_or(&none);
+            for (index, field) in required.iter().enumerate() {
+                assert!(
+                    !required[..index].contains(field),
+                    "{name} lists {field} twice"
+                );
+            }
+            // These are served by the service itself or by the editor's own list, not by tool().
+            if matches!(
+                name,
+                "canvas_open"
+                    | "import_copy"
+                    | "export"
+                    | "wait"
+                    | "list"
+                    | "stamps"
+                    | "open_in_editor"
+                    | "create_drawing"
+                    | "get_drawing"
+            ) {
+                continue;
+            }
+            // An empty call reaches the drawing dispatch and fails on the missing id; it is not "Unknown".
+            assert!(
+                tool(&f.service, name, &json!({})).is_some(),
+                "{name} is advertised but not routed"
+            );
+        }
+    }
+
+    #[test]
+    fn headless_routes_edit_content_and_timeline_edit_by_element_id() {
+        let f = JobFixture::new();
+        let placed = f
+            .call(
+                "place",
+                json!({"revision":0,"markdown":"# Notes","at":[40,40],"element_id":"notes"}),
+            )
+            .unwrap();
+        let card = f
+            .call(
+                "edit_content",
+                json!({"revision":placed["revision"],"edits":[{"id":"notes","markdown":"# Changed"}]}),
+            )
+            .unwrap();
+        assert_eq!(card["revision"], placed["revision"].as_u64().unwrap() + 1);
+
+        let placed = f
+            .call(
+                "place",
+                json!({"revision":card["revision"],"timeline":"timeline\nlane home Home\nlane work Work\ntrack ana #e03131 Ana\n1990 start ana home Born\n","at":[40,200],"element_id":"tl1"}),
+            )
+            .unwrap();
+        let edited = f
+            .call(
+                "timeline_edit",
+                json!({"revision":placed["revision"],"element_id":"tl1","ops":[{"op":"add_lane","id":"club","label":"Club"}]}),
+            )
+            .unwrap();
+        assert_eq!(edited["revision"], placed["revision"].as_u64().unwrap() + 1);
+        let (doc, _) = crate::persistence::load(&f.path).unwrap();
+        let timeline = doc.elements.iter().find(|e| e.id == "tl1").unwrap();
+        let source = &timeline.timeline.as_ref().unwrap().text;
+        assert!(source.contains("lane club Club"), "{source}");
+        // Without element_id there is no timeline to edit, so the call fails and changes nothing.
+        let before = fs::read(&f.path).unwrap();
+        assert!(
+            f.call(
+                "timeline_edit",
+                json!({"revision":edited["revision"],"ops":[{"op":"add_lane","id":"x","label":"X"}]}),
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(&f.path).unwrap(), before);
+    }
+
+    #[test]
+    fn headless_routes_picture_to_the_picture_it_names() {
+        let f = JobFixture::new();
+        let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
+        let bytes = b"a screenshot by content hash";
+        let name = crate::assets::name_for(bytes, "png");
+        let mut shot = crate::scene::Element::new("image", 10.0, 10.0);
+        shot.id = "shot1".into();
+        (shot.x, shot.y, shot.w, shot.h) = (400.0, 150.0, 200.0, 100.0);
+        shot.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [200.0, 100.0],
+            ..Default::default()
+        });
+        doc.elements.push(shot);
+        fs::write(&f.path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+        let folder = asset_dir(f.path.parent().unwrap());
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join(&name), bytes).unwrap();
+        assert_eq!(f.accept(0).unwrap()["revision"], 1);
+        let redacted = f
+            .call(
+                "picture",
+                json!({"revision":1,"picture":"shot1","action":"redact","rect":[420,180,160,24]}),
+            )
+            .unwrap();
+        assert_eq!(redacted["revision"], 2);
     }
 
     #[test]

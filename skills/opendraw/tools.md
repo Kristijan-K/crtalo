@@ -329,7 +329,8 @@ Edits a timeline's lanes, tracks and events in place. Its id, box, style and the
 
 | Argument | Meaning |
 |---|---|
-| `id`, `revision` | Required. The timeline to edit. |
+| `id`, `revision` | Required. `id` is the drawing; in-editor calls take the timeline's id as `id`. |
+| `element_id` | Required for headless calls: the id of the timeline to edit. |
 | `source` | A whole new source, instead of `ops`. See `timeline.md`. |
 | `ops` | Up to 200 steps, each as below. |
 | `op` | `add_lane`, `set_lane`, `remove_lane`, `add_track`, `set_track`, `remove_track`, `add_event`, `set_event` or `remove_event`. |
