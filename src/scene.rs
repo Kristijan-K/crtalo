@@ -1358,6 +1358,28 @@ mod tests {
         let back: Element = serde_json::from_str(&text).unwrap();
         assert!(back.pin);
     }
+
+    #[test]
+    fn a_pin_bound_to_a_mark_round_trips_and_older_pins_without_it_still_load() {
+        let mut pin = Element::new("ellipse", 0.0, 0.0);
+        pin.pin = true;
+        pin.bindings = Some(Bindings {
+            start_id: Some("sales".into()),
+            start_anchor: Some(Anchor::Mark("q2".into())),
+            end_id: None,
+            end_anchor: None,
+        });
+        let text = serde_json::to_string(&pin).unwrap();
+        let back: Element = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.bindings, pin.bindings);
+
+        let mut old = Element::new("ellipse", 0.0, 0.0);
+        old.pin = true;
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("bindings"), "{text}");
+        let loaded: Element = serde_json::from_str(&text).unwrap();
+        assert!(loaded.bindings.is_none());
+    }
 }
 
 #[cfg(test)]

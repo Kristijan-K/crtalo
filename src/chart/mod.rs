@@ -1380,6 +1380,15 @@ pub fn shown_marks<'a>(e: &Element, find: &dyn Fn(&str) -> Option<&'a Element>) 
     }
 }
 
+/// The ids of the data points a chart shows now, reading a linked table first. A chart whose link
+/// does not resolve shows none, the same as `shown_marks`.
+pub fn shown_datum_ids<'a>(
+    e: &Element,
+    find: &dyn Fn(&str) -> Option<&'a Element>,
+) -> BTreeSet<String> {
+    shown_marks(e, find).into_iter().map(|m| m.id).collect()
+}
+
 /// Where a data point is, in world coordinates, as the chart is drawn (its link resolved first). A chart's
 /// marks never move during a replay, so this is the final place of the point.
 pub fn shown_mark_point<'a>(

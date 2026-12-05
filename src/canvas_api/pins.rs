@@ -1,7 +1,8 @@
 //! Numbered pins on anything: a picture, code card, table, shape, lane or the blank canvas. A pin
-//! belongs to what it is on and moves and deletes with it. Pins on a picture count on their own
-//! series; every other pin counts in the drawing series. A note is text beside its pin, on the
-//! same host and in the same group.
+//! belongs to what it is on and moves and deletes with it. A pin placed on a mark of a timeline or
+//! chart keeps that mark as its own anchor, so it follows the mark the same way a bound arrow does.
+//! Pins on a picture count on their own series; every other pin counts in the drawing series. A note
+//! is text beside its pin, on the same host and in the same group.
 use super::args::{self, Field, Object, Problems};
 use super::draw::{receipt, wrap};
 use super::{Draft, Host, Outcome, marks, review};
@@ -9,7 +10,7 @@ use crate::app::annotate::{
     LINE_HEIGHT, NOTE_OFFSET, NOTE_SIZE, NOTE_WIDTH, can_host, is_image, make_pin, next_pin,
     pin_host, renumber_pins, series_for_host,
 };
-use crate::scene::{Align, Author, Element, Font};
+use crate::scene::{Align, Anchor, Author, Bindings, Element, Font};
 use serde_json::{Value, json};
 
 /// Most pins one call may place.
@@ -34,6 +35,9 @@ const PIN_FIELDS: &[Field] = &[
 struct Wanted {
     at: [f32; 2],
     on: Option<String>,
+    /// The data point this pin is bound to, when it was placed with `mark`. The pin keeps this as
+    /// its own anchor, so it moves to the mark's place whenever that changes.
+    mark: Option<String>,
     note: Option<String>,
     colour: String,
 }
@@ -66,6 +70,14 @@ pub(super) fn pins(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
         let mut e = make_pin(pin.at, number, &pin.colour);
         e.id = draft.new_id();
         e.parent = on.clone();
+        if let Some(mark) = &pin.mark {
+            e.bindings = Some(Bindings {
+                start_id: on.clone(),
+                start_anchor: Some(Anchor::Mark(mark.clone())),
+                end_id: None,
+                end_anchor: None,
+            });
+        }
         e.author = Some(Author::Ai);
         let group = pin.note.is_some().then(|| {
             let name = draft.new_id();
@@ -173,13 +185,15 @@ fn read_pin(draft: &Draft, item: &Value, i: usize, problems: &mut Problems) -> O
     ok.then_some(Wanted {
         at,
         on,
+        mark,
         note,
         colour,
     })
 }
 
-/// Where a pin on a mark goes: the mark's place in its host now. The mark must be shown, and the pin's
-/// host is `on`. A pin does not follow its mark when the data changes, as an arrow does.
+/// Where a pin on a mark goes, right now: the mark's place in its host. The mark must be shown, and the
+/// pin's host is `on`. The pin keeps the mark as its own anchor (see `pins()`), so it moves to the
+/// mark's new place whenever the data changes, the same way an arrow bound to a mark does.
 fn marked_point(
     draft: &Draft,
     object: &Object,
@@ -557,6 +571,132 @@ mod tests {
             (centre[0] - spot[0]).hypot(centre[1] - spot[1]) < 0.01,
             "{centre:?} is not on {spot:?}"
         );
+    }
+
+    #[test]
+    fn a_pin_on_a_mark_keeps_a_binding_to_it() {
+        let mut d = draft(Document {
+            elements: vec![sales()],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "pins",
+            json!({"pins": [{"on": "sales", "mark": "q2"}]}),
+        );
+        let pin = d.document.elements.iter().find(|e| e.pin).expect("a pin");
+        let binding = pin
+            .bindings
+            .as_ref()
+            .expect("a pin on a mark keeps a binding");
+        assert_eq!(binding.start_id.as_deref(), Some("sales"));
+        assert_eq!(
+            binding.start_anchor,
+            Some(crate::scene::Anchor::Mark("q2".into()))
+        );
+    }
+
+    #[test]
+    fn a_pin_on_a_mark_moves_when_the_chart_moves() {
+        let mut d = draft(Document {
+            elements: vec![sales()],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "pins",
+            json!({"pins": [{"on": "sales", "mark": "q2"}]}),
+        );
+        if let Some(chart) = d.document.elements.iter_mut().find(|e| e.id == "sales") {
+            chart.x += 70.0;
+            chart.y += 40.0;
+        }
+        let index = crate::geometry::Index::new(&d.document);
+        let pin = d.document.elements.iter().find(|e| e.pin).expect("a pin");
+        let resolved = crate::geometry::resolved_pin(&index, pin);
+        let spot = crate::chart::shown_mark_point(&d.document.elements[0], &no_links, "q2")
+            .expect("q2 is shown");
+        let centre = [resolved.x + resolved.w / 2.0, resolved.y + resolved.h / 2.0];
+        assert!(
+            (centre[0] - spot[0]).hypot(centre[1] - spot[1]) < 0.01,
+            "{centre:?} is not on {spot:?}"
+        );
+    }
+
+    #[test]
+    fn a_pin_on_a_mark_moves_when_the_value_changes() {
+        let mut d = draft(Document {
+            elements: vec![sales()],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "pins",
+            json!({"pins": [{"on": "sales", "mark": "q2"}]}),
+        );
+        let before = {
+            let index = crate::geometry::Index::new(&d.document);
+            let pin = d.document.elements.iter().find(|e| e.pin).unwrap();
+            let resolved = crate::geometry::resolved_pin(&index, pin);
+            [resolved.x, resolved.y]
+        };
+        let revision = d.revision;
+        run(
+            &mut d,
+            "chart_edit",
+            json!({"id": "sales", "revision": revision, "ops": [{"op":"set_value","series":"A","category":"q2","value":200}]}),
+        );
+        let after = {
+            let index = crate::geometry::Index::new(&d.document);
+            let pin = d.document.elements.iter().find(|e| e.pin).unwrap();
+            let resolved = crate::geometry::resolved_pin(&index, pin);
+            [resolved.x, resolved.y]
+        };
+        assert_ne!(before, after, "the pin follows the bar's new height");
+    }
+
+    #[test]
+    fn a_pin_with_no_mark_binding_is_unaffected_by_the_chart_changing() {
+        let mut d = draft(Document {
+            elements: vec![sales(), rect("box", 400.0, 400.0)],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "pins",
+            json!({"pins": [{"at": [420.0, 420.0], "on": "box"}]}),
+        );
+        let pin = d.document.elements.iter().find(|e| e.pin).unwrap();
+        assert!(pin.bindings.is_none());
+    }
+
+    #[test]
+    fn a_pin_on_a_mark_blocks_removing_that_category() {
+        let mut d = draft(Document {
+            elements: vec![sales()],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "pins",
+            json!({"pins": [{"on": "sales", "mark": "q2"}]}),
+        );
+        let pin_id = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.pin)
+            .unwrap()
+            .id
+            .clone();
+        let revision = d.revision;
+        let error = fails(
+            &mut d,
+            "chart_edit",
+            json!({"id": "sales", "revision": revision, "ops": [{"op":"remove_category","category":"q2"}]}),
+        );
+        assert!(error.contains(&pin_id) && error.contains("q2"), "{error}");
+        assert!(error.contains("pin"), "{error}");
     }
 
     #[test]

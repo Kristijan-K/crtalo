@@ -500,6 +500,31 @@ pub fn callout_anchor(document: &Document, host: &Element, world: [f32; 2]) -> O
     }
 }
 
+/// The milestone or data point a pin placed on `host` near `world` snaps to, with where that mark
+/// is now: the id and point for a timeline or chart within `MARK_SNAP`, so the pin follows it like
+/// a callout's arrow does. A host that is not a timeline or chart, or too far from any mark, gets
+/// none, and the pin simply sits where it was clicked.
+pub fn pin_anchor(
+    document: &Document,
+    host: &Element,
+    world: [f32; 2],
+) -> Option<(String, [f32; 2])> {
+    match host.kind.as_str() {
+        "timeline" => {
+            let id = crate::timeline::nearest_mark(host, world, MARK_SNAP)?;
+            let point = crate::timeline::mark_point(host, &id)?;
+            Some((id, point))
+        }
+        "chart" => {
+            let find = |id: &str| document.elements.iter().find(|e| e.id == id);
+            let id = crate::chart::nearest_mark(host, &find, world, MARK_SNAP)?;
+            let point = crate::chart::shown_mark_point(host, &find, &id)?;
+            Some((id, point))
+        }
+        _ => None,
+    }
+}
+
 /// The code line under a point in the element's own (unturned) frame, counted from 1 and kept
 /// within the card's text.
 fn code_line_at(host: &Element, local: [f32; 2]) -> Option<u32> {
@@ -874,12 +899,26 @@ impl AppState {
         true
     }
 
-    /// A pin at a point, on `host` (`None` is the blank canvas), numbered in its series, as one undo step.
+    /// A pin at a point, on `host` (`None` is the blank canvas), numbered in its series, as one undo
+    /// step. A point near a milestone or data point of `host` snaps to it and binds the pin there, so
+    /// it moves with that mark from then on.
     pub(super) fn add_pin(&mut self, host: Option<&str>, at: [f32; 2]) {
         let series = series_for_host(&self.store.document, host);
         let number = next_pin(&self.store.document, series.as_deref());
+        let anchor = host
+            .and_then(|id| self.store.document.elements.iter().find(|e| e.id == id))
+            .and_then(|h| pin_anchor(&self.store.document, h, at));
+        let at = anchor.as_ref().map_or(at, |(_, point)| *point);
         let mut e = make_pin(at, number, &self.defaults.stroke);
         e.parent = host.map(str::to_owned);
+        if let (Some(host_id), Some((mark, _))) = (host, &anchor) {
+            e.bindings = Some(Bindings {
+                start_id: Some(host_id.to_owned()),
+                start_anchor: Some(Anchor::Mark(mark.clone())),
+                end_id: None,
+                end_anchor: None,
+            });
+        }
         let mut next = self.store.document.clone();
         next.elements.push(e);
         self.commit(next);
@@ -1592,6 +1631,73 @@ mod tests {
         );
         assert_eq!(pin_labels(doc, None), ["1", "2", "3", "4", "5", "6"]);
         assert_eq!(next_pin(doc, None), 7);
+    }
+
+    /// A bar chart with two data points, at (x, y).
+    fn chart(id: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new("chart", x, y);
+        e.id = id.into();
+        (e.w, e.h) = (640.0, 420.0);
+        e.chart = Some(crate::scene::ChartData {
+            text: "chart bar
+data
+Q,A
+q1,50
+q2,80
+"
+            .into(),
+            reveal: None,
+        });
+        e
+    }
+
+    #[test]
+    fn a_pin_placed_on_a_data_point_snaps_to_it_and_keeps_a_binding() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements.push(chart("sales", 100.0, 100.0));
+        s.store.document = doc;
+        let spot =
+            crate::chart::mark_point(&s.store.document.elements[0], "q2").expect("q2 is shown");
+        s.finish_pin(spot, spot);
+        let pin = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.pin)
+            .expect("a pin");
+        assert_eq!(pin.parent.as_deref(), Some("sales"));
+        let centre = [pin.x + pin.w / 2.0, pin.y + pin.h / 2.0];
+        assert!(
+            (centre[0] - spot[0]).hypot(centre[1] - spot[1]) < 0.01,
+            "{centre:?} is not on {spot:?}"
+        );
+        let binding = pin.bindings.as_ref().expect("a binding to the mark");
+        assert_eq!(binding.start_id.as_deref(), Some("sales"));
+        assert_eq!(
+            binding.start_anchor,
+            Some(crate::scene::Anchor::Mark("q2".into()))
+        );
+    }
+
+    #[test]
+    fn a_pin_placed_away_from_any_data_point_has_no_binding() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements.push(chart("sales", 100.0, 100.0));
+        s.store.document = doc;
+        // The middle of the chart's box, far from either bar.
+        s.finish_pin([420.0, 120.0], [420.0, 120.0]);
+        let pin = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.pin)
+            .expect("a pin");
+        assert_eq!(pin.parent.as_deref(), Some("sales"));
+        assert!(pin.bindings.is_none());
     }
 
     #[test]
