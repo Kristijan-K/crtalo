@@ -1569,6 +1569,11 @@ fn solid_reveals(
     let mut solid: Vec<Option<Solid>> = document.elements.iter().map(|_| None).collect();
     let mut covered = vec![Vec::new(); parts.len()];
     for (ei, e) in document.elements.iter().enumerate() {
+        // A chart's fills are its expanded children's (a bar's hatch, a slice's wash). The chart has no region of
+        // its own, so its children are drawn as the passes they are, and never as one solid fill of the chart.
+        if e.kind == "chart" {
+            continue;
+        }
         let fills: Vec<usize> = by_source[ei]
             .iter()
             .copied()
@@ -3597,5 +3602,76 @@ mod chart_replay_tests {
         let (duration, _) = plan.schedule().expect("a replay");
         assert!(plan.parts.iter().any(|p| p.source == 1));
         assert_eq!(reveal_of(&moment(&doc, duration, None, false)), Some(1.0));
+    }
+
+    #[test]
+    fn a_hand_drawn_bar_is_outlined_and_filled_before_the_pen_moves_on_to_the_next() {
+        // Pen mode draws each bar as its own parts: the outline in the series colour, then the hatch. A bar
+        // that has finished is in the frame, and the bar after it is not started.
+        let mut e = Element::new("chart", 40.0, 40.0);
+        e.id = "sales".into();
+        (e.w, e.h) = (640.0, 420.0);
+        e.hand = Some(Hand::Sketch);
+        e.chart = Some(ChartData {
+            text: "chart bar\nseries A #1971c2 hatch\ndata\nTeam,A\nRed,3\nBlue,6\nGreen,4\n"
+                .into(),
+            reveal: None,
+        });
+        let doc = Document {
+            elements: vec![e],
+            ..Document::default()
+        };
+        let plan = ReplayPlan::new(&doc, None, None);
+        let index = Index::new(&doc);
+        let theme = Theme::on_paper(None, false);
+        let find = |id: &str| index.get(id);
+        // The parts of each child, in order: the bars are the rectangles.
+        let mut bars = Vec::new();
+        let mut at = 0;
+        for child in chart::expand_linked(&doc.elements[0], &find, None) {
+            let n = element_parts_of(&child, &index, 0, None, &theme).len();
+            if child.kind == "rect" {
+                bars.push(at..at + n);
+            }
+            at += n;
+        }
+        assert_eq!(at, plan.parts.len());
+        assert_eq!(bars.len(), 3);
+        let (first, last) = (bars[0].clone(), bars[2].clone());
+        assert!(!plan.parts[first.start].is_fill, "the outline comes first");
+        assert_eq!(plan.parts[first.start].colour, "#1971c2");
+        assert!(
+            first.clone().any(|i| plan.parts[i].is_fill),
+            "the bar has hatch"
+        );
+        // The moment the first bar's last part is done.
+        let (duration, _) = plan.schedule().expect("a replay");
+        let when = (0..=4000)
+            .map(|k| duration * k as f32 / 4000.0)
+            .find(|&t| plan.line.at(t).finished >= first.end)
+            .expect("the first bar finishes");
+        let frame = plan.moment(&doc, when, false);
+        let drawn = |i: usize| {
+            let id = format!("opendraw-replay-0-{i}");
+            frame.elements.iter().find(|e| e.id == id)
+        };
+        // A variable-width outline is replayed as an ink shape in the series colour, otherwise as a stroke.
+        let outline = drawn(first.start).expect("the first bar's outline is drawn");
+        assert!(
+            outline.style.fill == "#1971c2" || outline.style.stroke == "#1971c2",
+            "the outline is in its series colour: {:?}",
+            outline.style
+        );
+        assert!(
+            first
+                .clone()
+                .filter(|&i| plan.parts[i].is_fill)
+                .any(|i| drawn(i).is_some()),
+            "the first bar's fill is in the frame"
+        );
+        assert!(
+            last.clone().all(|i| drawn(i).is_none()),
+            "the last bar's fill is not started"
+        );
     }
 }

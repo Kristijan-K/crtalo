@@ -39,7 +39,7 @@ pub(super) fn children(
                 n,
                 "rect",
                 *rect,
-                fill_only(colour, look_fill(look, *fill)),
+                box_style(look, colour, *fill),
             )),
             Shape::Poly {
                 points,
@@ -145,6 +145,21 @@ pub(super) fn error_card(owner: &Element, message: &str) -> Vec<Element> {
     );
     label.label = Some(text);
     vec![frame, label]
+}
+
+/// A bar's outline under the hand look: its series colour, a little heavier than a hairline. The pen traces
+/// it, then lays the bar's fill, before it moves on to the next bar. The clean look draws no outline.
+const BAR_OUTLINE: f32 = 1.2;
+
+fn box_style(look: Look, colour: &str, fill: FillStyle) -> Style {
+    match look {
+        Look::Clean => fill_only(colour, FillStyle::Solid),
+        Look::Hand => Style {
+            stroke: colour.into(),
+            stroke_width: BAR_OUTLINE,
+            ..fill_only(colour, fill)
+        },
+    }
 }
 
 /// Fills are solid under a clean look, whatever the series asked for.
