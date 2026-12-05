@@ -2751,6 +2751,7 @@ pub fn attached_arrow(document: &Document, timeline: &str, mark: &str) -> Option
     document
         .elements
         .iter()
+        .filter(|e| crate::geometry::is_connector(e))
         .find(|arrow| {
             arrow.bindings.as_ref().is_some_and(|b| {
                 [(&b.start_id, &b.start_anchor), (&b.end_id, &b.end_anchor)]
@@ -2762,6 +2763,37 @@ pub fn attached_arrow(document: &Document, timeline: &str, mark: &str) -> Option
             })
         })
         .map(|arrow| arrow.id.clone())
+}
+
+/// The pin, if any, sitting on a milestone or data point of a host: a pin keeps one binding
+/// naming its host and mark the same way an arrow's bound end does.
+pub fn attached_pin(document: &Document, host: &str, mark: &str) -> Option<String> {
+    document
+        .elements
+        .iter()
+        .find(|e| {
+            e.pin
+                && e.bindings.as_ref().is_some_and(|b| {
+                    b.start_id.as_deref() == Some(host)
+                        && matches!(&b.start_anchor, Some(Anchor::Mark(m)) if m == mark)
+                })
+        })
+        .map(|e| e.id.clone())
+}
+
+/// What stands in the way of removing a milestone or data point: an arrow bound to it, or a pin
+/// sitting on it. Either would stop being drawn where it was, so a caller refuses the removal and
+/// names whichever this is.
+pub enum Attachment {
+    Arrow(String),
+    Pin(String),
+}
+
+/// The arrow or pin attached to a milestone or data point of a host, if either has one.
+pub fn attached_to(document: &Document, host: &str, mark: &str) -> Option<Attachment> {
+    attached_arrow(document, host, mark)
+        .map(Attachment::Arrow)
+        .or_else(|| attached_pin(document, host, mark).map(Attachment::Pin))
 }
 
 /// Gives each milestone its id. An id written after '@' must be unique in the timeline, and one

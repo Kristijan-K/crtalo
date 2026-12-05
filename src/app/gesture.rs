@@ -345,6 +345,35 @@ impl AppState {
         crate::chart::legend_hit_linked(e, &find, point).map(ChartDoubleClick::Legend)
     }
 
+    /// Frees any of these pins from the mark it is bound to, drawn where it was found, so a
+    /// direct drag of a pin (not one simply carried along as its host moves) actually moves it.
+    fn detach_selected_pins(&mut self, ids: &[String]) {
+        let index = geometry::Index::new(&self.store.document);
+        let detaching: Vec<Element> = ids
+            .iter()
+            .filter_map(|id| {
+                self.store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| &e.id == id)
+                    .and_then(|e| geometry::detach_pin(&index, e))
+            })
+            .collect();
+        drop(index);
+        for e in detaching {
+            if let Some(slot) = self
+                .store
+                .document
+                .elements
+                .iter_mut()
+                .find(|el| el.id == e.id)
+            {
+                *slot = e;
+            }
+        }
+    }
+
     fn unlocked_hit(&self, x: f32, y: f32) -> Option<String> {
         self.store.document.hit(x, y).filter(|id| {
             self.store
@@ -615,6 +644,10 @@ impl AppState {
                 self.selected = self.resolve_click(id);
             }
             let ids = selection::with_descendants(&self.store.document, &self.selected);
+            // A pin picked directly (not just carried along as a mark's host moves) comes free
+            // of its mark here, the same way a dragged connector end re-resolves its binding.
+            let selected = self.selected.clone();
+            self.detach_selected_pins(&selected);
             if mods.alt {
                 let before = self.store.document.clone();
                 let selected: Vec<Element> = before

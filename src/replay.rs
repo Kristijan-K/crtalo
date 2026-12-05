@@ -874,7 +874,8 @@ fn element_parts(
     mine: Option<&HandProfile>,
     theme: &Theme,
 ) -> Vec<Part> {
-    element_parts_of(&document.elements[i], index, i, mine, theme)
+    let resolved = geometry::resolved_pin(index, &document.elements[i]);
+    element_parts_of(&resolved, index, i, mine, theme)
 }
 
 /// The parts of one element, drawn as `source` in the plan. Expanded children use the chart's index.
@@ -3422,7 +3423,7 @@ mod milestone_replay_tests {
 mod chart_replay_tests {
     use super::*;
     use crate::chart;
-    use crate::scene::{ChartData, Document};
+    use crate::scene::{Bindings, ChartData, Document};
 
     const BARS: &str = "chart bar\ntitle Sales\ndata\nQuarter,Sales,Target\nQ1,120,130\nQ2,135,150\nQ3,128,165\nQ4,150,180\n";
     const LINE: &str = "chart line\nmarkers\ndata\nDay,p50,p99\nMon,12,80\nTue,14,95\nWed,11,70\n";
@@ -3679,6 +3680,32 @@ mod chart_replay_tests {
             "chart bar\ndata\nQ,A\nq1,100\nq2,80\n".into();
         let after = top(&doc);
         assert!(after[1] > before[1], "the mark moves with the data");
+    }
+
+    #[test]
+    fn a_pin_bound_to_a_data_point_replays_resolved_not_stale() {
+        let mut doc = chart_doc("chart bar\ndata\nQ,A\nq1,50\nq2,80\n");
+        let spot =
+            crate::geometry::anchor_point(&doc.elements[0], Some(Anchor::Mark("q2".into())), None)
+                .expect("q2 is a mark");
+        let mut pin = crate::app::annotate::make_pin(spot, 1, "#e03131");
+        pin.id = "pin".into();
+        pin.parent = Some("sales".into());
+        pin.bindings = Some(Bindings {
+            start_id: Some("sales".into()),
+            start_anchor: Some(Anchor::Mark("q2".into())),
+            end_id: None,
+            end_anchor: None,
+        });
+        // A stale stored place, far from the data point it is bound to.
+        (pin.x, pin.y) = (0.0, 0.0);
+        doc.elements.push(pin);
+        let bounds = painted_bounds(&doc, None, |e| e.id == "pin", false).expect("the pin draws");
+        let centre = [(bounds[0] + bounds[2]) / 2.0, (bounds[1] + bounds[3]) / 2.0];
+        assert!(
+            (centre[0] - spot[0]).hypot(centre[1] - spot[1]) < 1.0,
+            "{centre:?} is not on the data point {spot:?}"
+        );
     }
 
     #[test]

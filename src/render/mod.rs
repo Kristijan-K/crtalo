@@ -247,6 +247,8 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
             None => (None, None),
         };
         let e = linked.as_ref().unwrap_or(stored);
+        let resolved_pin = geometry::resolved_pin(&index, e);
+        let e = resolved_pin.as_ref();
         let cursor = replay_cursor(e);
         let replay_source = e.source.as_ref().filter(|s| s.format == "opendraw-replay");
         let filtered = context.only.is_some_and(|only| {

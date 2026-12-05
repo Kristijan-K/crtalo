@@ -219,12 +219,21 @@ pub(super) fn chart_edit(draft: &mut Draft, arguments: &Value, host: &mut dyn Ho
         None => chart_source::apply(&current, &ops).map_err(|e| Problems::one("ops", e))?,
     };
 
-    // A data point that an arrow is attached to must stay, or the arrow would stop being drawn.
+    // A data point that an arrow is attached to, or a pin sits on, must stay, or that mark would
+    // stop being drawn where it was.
     let before = shown_datums(&draft.document, &id, &current);
     let after = shown_datums(&draft.document, &id, &next_text);
     for datum in before.difference(&after) {
-        if let Some(arrow) = timeline::attached_arrow(&draft.document, &id, datum) {
-            problems.add("ops", format!("data point {datum} is the end of arrow {arrow}; keep that data, or detach the arrow first"));
+        match timeline::attached_to(&draft.document, &id, datum) {
+            Some(timeline::Attachment::Arrow(arrow)) => problems.add(
+                "ops",
+                format!("data point {datum} is the end of arrow {arrow}; keep that data, or detach the arrow first"),
+            ),
+            Some(timeline::Attachment::Pin(pin)) => problems.add(
+                "ops",
+                format!("data point {datum} has pin {pin} on it; keep that data, or move the pin first"),
+            ),
+            None => {}
         }
     }
     problems.check()?;

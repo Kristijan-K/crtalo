@@ -41,6 +41,7 @@ A pin is a numbered circle on anything: a picture, code card, table, shape, lane
 - Add a `note` for the words beside the pin. The note is text on the same element, in the pin's colour.
 - Pass `renumber` (picture ids, or `"canvas"` for the drawing) to put that series back in order after adding more.
 - `pins` works in annotate, draw and diagram modes.
+- On a timeline or chart, a pin can sit on a mark: `on` the timeline or chart with `mark` the milestone's or data point's id. The pin keeps that mark as its own anchor, so it follows the mark the same way a bound arrow does. Dragging a pin onto a mark in the app snaps it there and binds it the same way. Moving a bound pin, by dragging it in the app or with `revise`'s `move`, frees it from the mark from where it was drawn; moving its host instead leaves the binding and the pin follows as before. Removing a milestone or data point a pin sits on is refused the same as for an arrow's bound end: move or remove the pin first.
 
 ## Callouts on anything
 

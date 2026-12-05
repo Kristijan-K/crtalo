@@ -274,9 +274,15 @@ line break or control character; the error names the key.
 - Then these work without new tools:
   `callouts {on:"c1", mark:"2026/Q3", note:"Record quarter"}`, `pins {on:"c1", mark:"2026/Q3"}`, and
   `shapes` arrows `{to:{id:"c1", mark:"Search"}}`. `pins` take a `mark` field, checked the same way as callouts.
-- The callout and arrow move with the data: if Q3 changes from 171 to 210, the arrow follows the bar top.
-  A pin is placed where its point is when the call runs and does not follow later changes (as built;
-  the spec first said it would). Refused marks: an unknown id, a hidden one, or `pins` without `on`.
+- The callout, arrow and pin all move with the data: if Q3 changes from 171 to 210, the arrow follows
+  the bar top, and a pin placed with `mark` keeps that mark as its own anchor (`geometry::resolved_pin`),
+  resolved at draw time the same way an arrow's bound end is. Dragging a pin onto a mark in the app
+  binds it the same way. Moving a bound pin on purpose (dragging it in the app, or `revise`'s `move`
+  naming the pin itself) frees it from the mark (`geometry::detach_pin`), drawn from where it was;
+  moving the pin's host instead (the chart or timeline, carrying the pin along as its descendant)
+  leaves the binding and the pin keeps following. Removing a milestone or data point a pin sits on is
+  refused the same as for an arrow's bound end, naming the pin (`timeline::attached_to`). Refused
+  marks: an unknown id, a hidden one, or `pins` without `on`.
 
 ### Tool description
 

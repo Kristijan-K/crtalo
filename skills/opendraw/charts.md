@@ -13,8 +13,9 @@ Each data point of a chart has an id: its category (a bar, a line vertex, a pie 
 Rules:
 
 - A mark must be shown. A point drawn outside the chart's box is not shown, and an id the chart does not have is refused. The error lists the chart's data points, up to 20, and says how many more there are.
-- A callout or an arrow follows its data: when a value changes, the arrow meets the new bar top.
-- A pin does not follow its data. It is placed where the point is when the call runs. After a data change, move it with `revise` or place it again.
+- A callout, an arrow or a pin follows its data: when a value changes, it meets the new bar top. A pin placed with `mark` keeps that mark as its own anchor, the same as an arrow's bound end.
+- Moving a bound pin (dragging it in the app, or `revise`'s `move`) frees it from the mark, drawn from wherever it was; moving the chart or timeline instead leaves the pin bound and following.
+- Removing a data point a pin sits on, or a milestone, is refused the same as for an arrow's bound end: move or remove the pin first.
 - A chart linked to a table (`data_from`) reads the table's rows first. If the link is broken, the error says why, rather than reporting missing points.
 - `get_state` lists the first 200 data point ids of a chart. `datum_count` gives the total, and `datums_truncated` says whether the list is partial.
 
