@@ -98,6 +98,7 @@ def main():
                 print("PASS", item["id"], name, flush=True)
 
         redacted_picture(binary, env, root)
+        picture_replay_video(binary, env, root)
 
 
 MARKER = (18, 200, 40)
@@ -162,6 +163,72 @@ def redacted_picture(binary, env, root):
     assert middle is not None, "no frame shows the picture"
     assert any(x > middle + 4 for x in green), "the last frame does not show the unredacted half"
     print("PASS redacted picture in the replay video", flush=True)
+
+
+def picture_replay_video(binary, env, root):
+    """A picture drawn before an annotation is in the replay from its first frame, and it is not
+    hidden while the annotation draws over it. A picture drawn after an annotation appears once
+    the annotation is drawn. A redacted picture never shows its marker colour in the redacted half."""
+    folder = root / "picture-first.assets"
+    folder.mkdir()
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "color=c=0x12c828:s=200x100",
+                    "-frames:v", "1", str(folder / "picture.png")], check=True, timeout=60)
+    name = "sha256-" + hashlib.sha256((folder / "picture.png").read_bytes()).hexdigest() + ".png"
+    (folder / "picture.png").rename(folder / name)
+    line = {"id": "line", "kind": "freehand", "hand": "sketch", "x": 100, "y": 100, "w": 400,
+            "h": 200, "points": [[0, 100], [200, 0], [400, 100]],
+            "style": {"stroke": "#e01010", "fill": "transparent", "stroke_width": 6}}
+
+    def picture(redact=None):
+        item = {"id": "picture", "kind": "image", "x": 100, "y": 100, "w": 400, "h": 200,
+                "style": {"stroke": "transparent", "fill": "transparent"},
+                "image": {"asset": name, "natural": [200, 100]}}
+        if redact:
+            item["image"]["redact"] = redact
+        return item
+
+    def render(tag, elements):
+        # The asset folder is named after the document, as the app names it.
+        scene = root / (tag + ".json")
+        scene.write_text(json.dumps({"version": 2, "meta": {"title": tag},
+                                     "viewport": {"pan_x": 0, "pan_y": 0, "zoom": 1},
+                                     "elements": elements}))
+        assets = root / (tag + ".assets")
+        assets.mkdir(exist_ok=True)
+        (assets / name).write_bytes((folder / name).read_bytes())
+        video = root / (tag + ".mp4")
+        subprocess.run([str(binary), "--headless-document", str(scene), "--canvas-only", "--plain",
+                        "--theme", "light", "--paper", "#ffffff", "--fit", "--size", "480x320",
+                        "--scale", "1", "--replay", "--replay-duration", "6", "--fps", "10",
+                        "--frames", "60", "--video", str(video)], env=env, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.PIPE, check=True, timeout=300)
+        return video_frames(video, 480, 320)
+
+    def green_columns(raw, width=480):
+        return [k % width for k in range(len(raw) // 3) if is_marker(raw[3 * k], raw[3 * k + 1], raw[3 * k + 2])]
+
+    first = render("picture-first", [picture(), line])
+    for seconds in (0.5, 3.0, 5.9):
+        assert green_columns(first[int(seconds * 10)]), f"no picture at {seconds}s"
+
+    last = render("picture-last", [line, picture()])
+    assert not green_columns(last[0]), "the picture shows before the line it follows"
+    assert any(green_columns(frame) for frame in last), "the picture never shows"
+
+    redacted = render("picture-redacted", [picture([[0.0, 0.0, 0.5, 1.0]]), line])
+    shown = False
+    for index, raw in enumerate(redacted):
+        black = [k % 480 for k in range(len(raw) // 3)
+                 if raw[3 * k] < 40 and raw[3 * k + 1] < 40 and raw[3 * k + 2] < 40]
+        green = green_columns(raw)
+        if not black and not green:
+            continue
+        middle = (min(black + green) + max(black + green)) / 2
+        leaked = [x for x in green if x < middle - 4]
+        assert not leaked, f"frame {index}: the marker shows in the redacted half at x={leaked[0]}"
+        shown = shown or bool(green)
+    assert shown, "the redacted picture never shows its right half"
+    print("PASS picture and annotation in the replay video", flush=True)
 
 
 if __name__ == "__main__":

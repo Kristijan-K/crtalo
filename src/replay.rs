@@ -658,6 +658,23 @@ fn element_parts(
                 });
             }
         };
+    // A picture is not drawn stroke by stroke. It is one empty part, which takes no time, so it
+    // comes in when the strokes before it in the plan are done: the strokes after it draw over it,
+    // and the picture itself is shown whole (crop, redactions and spotlight included) or not at all.
+    if e.kind == "image" && e.image.is_some() {
+        parts.push(Part {
+            source: i,
+            stroke: ink::InkStroke::default(),
+            brush,
+            colour: String::new(),
+            width,
+            opacity: e.style.opacity,
+            is_fill: false,
+            writing: None,
+            clock: None,
+        });
+        return parts;
+    }
     let visible_outline = e.style.stroke != "transparent" && e.style.stroke_width > 0.0;
     if e.kind == "text" {
         parts.extend(text_lines(e, i));
@@ -825,7 +842,14 @@ pub fn painted_bounds(
 ) -> Option<[f32; 4]> {
     let mut result: Option<[f32; 4]> = None;
     for part in plan(document, mine, None) {
-        if !keep(&document.elements[part.source]) {
+        let source = &document.elements[part.source];
+        if !keep(source) {
+            continue;
+        }
+        if source.kind == "image" && source.image.is_some() {
+            // A picture is shown whole once it comes in, so the replay covers all of it.
+            let b = [source.x, source.y, source.x + source.w, source.y + source.h];
+            result = Some(result.map_or(b, |old| geometry::union(old, b)));
             continue;
         }
         let mut b = [
@@ -2511,6 +2535,47 @@ mod milestone_replay_tests {
         }
     }
 
+    fn picture(id: &str, redact: Vec<[f32; 4]>) -> Element {
+        let mut e = Element::new("image", 0.0, 0.0);
+        e.id = id.into();
+        (e.x, e.y) = (100.0, 100.0);
+        (e.w, e.h) = (200.0, 120.0);
+        e.style.fill = "transparent".into();
+        e.image = Some(crate::scene::ImageData {
+            asset: format!("sha256-{}.png", "a".repeat(64)),
+            natural: [200.0, 120.0],
+            redact,
+            ..Default::default()
+        });
+        e
+    }
+
+    fn red_line(id: &str) -> Element {
+        let mut e = Element::new("freehand", 120.0, 140.0);
+        e.id = id.into();
+        e.points = vec![[0.0, 0.0], [160.0, 40.0], [60.0, 80.0]];
+        e.style.stroke = "#e01010".into();
+        e.style.stroke_width = 4.0;
+        e
+    }
+
+    fn sketched_rect(id: &str) -> Element {
+        let mut e = Element::new("rect", 140.0, 160.0);
+        e.id = id.into();
+        (e.w, e.h) = (120.0, 60.0);
+        e.hand = Some(Hand::Sketch);
+        e.style.stroke = "#1040e0".into();
+        e.style.stroke_width = 3.0;
+        e
+    }
+
+    fn doc_of(elements: Vec<Element>) -> Document {
+        Document {
+            elements,
+            ..Document::default()
+        }
+    }
+
     /// One frame of the callout replay: the clock, whether the shot and the arrow are drawn, and
     /// whether the pen is popping the shot in.
     struct Beat {
@@ -2649,5 +2714,129 @@ mod milestone_replay_tests {
             gestured.duration,
             before.duration
         );
+    }
+
+    /// The picture as the frame shows it: its element, when it is shown at all.
+    fn shown_picture<'a>(frame: &'a Document, id: &str) -> Option<&'a Element> {
+        frame.elements.iter().find(|e| e.id == id)
+    }
+
+    #[test]
+    fn a_picture_alone_is_shown_whole_in_every_frame_with_its_redactions() {
+        let pic = picture("pic", vec![[0.0, 0.0, 0.5, 1.0]]);
+        let doc = doc_of(vec![pic.clone()]);
+        let plan = ReplayPlan::new(&doc, Some(6.0), None);
+        for step in 0..=30 {
+            let t = step as f32 * 0.2;
+            let frame = plan.moment(&doc, t, false);
+            let shown = shown_picture(&frame, "pic")
+                .unwrap_or_else(|| panic!("the picture is missing at {t}s"));
+            assert_eq!(shown.image, pic.image, "at {t}s");
+        }
+    }
+
+    #[test]
+    fn a_picture_is_visible_while_the_annotation_drawn_after_it_animates() {
+        let pic = picture("pic", vec![[0.6, 0.0, 0.4, 1.0]]);
+        let doc = doc_of(vec![pic.clone(), red_line("line")]);
+        let plan = ReplayPlan::new(&doc, Some(6.0), None);
+        let duration = plan.schedule().expect("a replay").0;
+        assert!(duration > 1.0, "the line takes time to draw: {duration}s");
+        let mut drawn_while_shown = false;
+        for step in 0..=60 {
+            let t = duration * step as f32 / 60.0;
+            let frame = plan.moment(&doc, t, false);
+            let shown = shown_picture(&frame, "pic")
+                .unwrap_or_else(|| panic!("the picture is missing at {t}s"));
+            assert_eq!(shown.image, pic.image, "the redaction at {t}s");
+            let picture_at = frame.elements.iter().position(|e| e.id == "pic").unwrap();
+            if frame
+                .elements
+                .iter()
+                .enumerate()
+                .any(|(i, e)| i > picture_at && e.id.starts_with("opendraw-replay-1-"))
+            {
+                drawn_while_shown = true;
+            }
+        }
+        assert!(drawn_while_shown, "the line never draws over the picture");
+        // The picture is in its document place: beneath the annotation that follows it.
+        let early = plan.moment(&doc, 0.5, false);
+        assert!(shown_picture(&early, "pic").is_some());
+    }
+
+    #[test]
+    fn a_picture_is_shown_at_its_place_in_the_plan_and_the_line_before_it_is_not_hidden() {
+        // The line comes first: the picture is above it, so it appears once the line is drawn.
+        let doc = doc_of(vec![red_line("line"), picture("pic", Vec::new())]);
+        let plan = ReplayPlan::new(&doc, Some(6.0), None);
+        let duration = plan.schedule().expect("a replay").0;
+        let first_shown = (0..=600)
+            .map(|step| duration * step as f32 / 600.0)
+            .find(|&t| shown_picture(&plan.moment(&doc, t, false), "pic").is_some())
+            .expect("the picture shows before the end");
+        assert!(
+            first_shown > 0.5,
+            "shown at {first_shown}s, before its line"
+        );
+        assert!(
+            first_shown < duration - 0.05,
+            "shown only at the end: {first_shown}s"
+        );
+    }
+
+    #[test]
+    fn mixed_shapes_and_screenshot_markup_keep_their_z_order_in_every_frame() {
+        let pic = picture("pic", vec![[0.0, 0.0, 1.0, 0.2]]);
+        let doc = doc_of(vec![pic.clone(), sketched_rect("box"), red_line("line")]);
+        let plan = ReplayPlan::new(&doc, Some(6.0), None);
+        let duration = plan.schedule().expect("a replay").0;
+        for step in 0..=80 {
+            let t = duration * step as f32 / 80.0;
+            let frame = plan.moment(&doc, t, true);
+            let pic_at = frame
+                .elements
+                .iter()
+                .position(|e| e.id == "pic")
+                .unwrap_or_else(|| panic!("the picture is missing at {t}s"));
+            assert_eq!(frame.elements[pic_at].image, pic.image, "at {t}s");
+            // Nothing from the markup is drawn beneath the picture it sits on.
+            for (i, e) in frame.elements.iter().enumerate() {
+                if e.id.starts_with("opendraw-replay-1-") || e.id.starts_with("opendraw-replay-2-")
+                {
+                    assert!(i > pic_at, "{} is beneath the picture at {t}s", e.id);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_frame_is_the_document_and_the_picture_matches_it() {
+        let pic = picture("pic", vec![[0.2, 0.2, 0.3, 0.3]]);
+        let mut pic_crop = picture("crop", vec![]);
+        pic_crop.image.as_mut().unwrap().crop = Some([0.1, 0.1, 0.8, 0.8]);
+        pic_crop.image.as_mut().unwrap().spotlight = Some([0.2, 0.2, 0.5, 0.5]);
+        let doc = doc_of(vec![
+            pic.clone(),
+            red_line("line"),
+            pic_crop.clone(),
+            sketched_rect("box"),
+        ]);
+        let plan = ReplayPlan::new(&doc, Some(6.0), None);
+        let duration = plan.schedule().expect("a replay").0;
+        let last = plan.moment(&doc, duration - 1e-3, false);
+        assert_eq!(shown_picture(&last, "pic").unwrap().image, pic.image);
+        assert_eq!(shown_picture(&last, "crop").unwrap().image, pic_crop.image);
+        assert_eq!(plan.moment(&doc, duration, false), doc);
+        assert_eq!(plan.moment(&doc, duration + 1.0, false), doc);
+    }
+
+    #[test]
+    fn a_picture_is_covered_by_the_replay_bounds_before_it_is_drawn() {
+        let pic = picture("pic", Vec::new());
+        let doc = doc_of(vec![pic, red_line("line")]);
+        let bounds = painted_bounds(&doc, None, |_| true, false).expect("bounds");
+        assert!(bounds[0] <= 100.0 && bounds[1] <= 100.0, "{bounds:?}");
+        assert!(bounds[2] >= 300.0 && bounds[3] >= 220.0, "{bounds:?}");
     }
 }
