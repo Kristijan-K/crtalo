@@ -1,10 +1,13 @@
-//! Pictures and videos of the whole app window, with its toolbar and panels around the drawing.
+//! Pictures and videos of the app window frame, with its toolbar and panels around the drawing.
 //!
 //! This is a demo option and it is off unless asked for: every other render here is the canvas
 //! alone. The window is drawn by this same program in a child process, as with the other
-//! renders. A video either replays the drawing inside the window, or plays a short script of
-//! clicks, drags and keys (`ui_script`) on the real toolbar so that the viewer sees how an option
-//! is chosen: the pointer ripples where it presses and key presses show as keycaps.
+//! renders; it is a reconstructed frame, not a screen or window capture. A video either replays
+//! the drawing inside the frame, or plays a checked script of clicks, drags and keys
+//! (`ui_script`) on a copy of the app so that the viewer sees how an option is chosen: the
+//! pointer ripples where it presses and key presses show as keycaps. A script is a scripted
+//! demo, not a recording of a person; nothing is captured from the display, the pointer, the
+//! keyboard or the desktop.
 //!
 //! A script is checked here before it goes anywhere. Only the events below are accepted and each is
 //! rebuilt from its checked fields, so a script cannot reach files, dialogs, the clipboard or the

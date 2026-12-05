@@ -184,7 +184,8 @@ struct Video {
     duration_seconds: f64,
     #[serde(default)]
     show_tip: bool,
-    /// Replay inside the whole app window, with its toolbar and panels. Off unless asked for.
+    /// Draw the app window frame, with its toolbar and panels, around the replay. Off unless
+    /// asked for; a drawn frame, not a screen capture.
     #[serde(default)]
     chrome: bool,
 }

@@ -93,7 +93,7 @@ grim -g "$(slurp)" - | opendraw annotate -
 
 ### Code and tables
 
-Code cards show syntax-coloured code with line numbers and highlighted lines. Arrows can bind to a single line of a code card. Tables are editable grids. Both render and export like other elements, and replay types the code in.
+Code cards show syntax-coloured code with line numbers and highlighted lines. Arrows can bind to a single line of a code card. Tables are editable grids. Both render and export like other elements. In a replay their text appears with the finished card; the replay does not type the code in.
 
 ### Markdown notes
 
@@ -117,7 +117,7 @@ Autosave writes saved drawings to disk with an atomic replace, and it pauses if 
 
 ### Replay
 
-File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. A timeline replays as a clock: a now line sweeps up the time axis and every track grows at the same moment. In `style threads` each track is a glowing thread that rises and scrolls, with its name on its head. You can pause, seek, pick the speed and export it as MP4. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form.
+File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. The replay is reconstructed from the document: OpenDraw redraws the strokes and does not record the screen, the pointer or the keyboard. A timeline replays as a clock: a now line sweeps up the time axis and every track grows at the same moment. In `style threads` each track is a glowing thread that rises and scrolls, with its name on its head. You can pause, seek, pick the speed and export it as MP4. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form. Plain labels (text, sticky notes, shape labels and pins) are written a character at a time; code, Markdown and table card text appears with the finished card.
 
 ### Stamps
 
@@ -130,8 +130,8 @@ The File menu and `--export` (see [Command line](#command-line)) write PNG, SVG 
 - **PNG**: the visible content with padding, in the window's current light or dark theme and without the dot grid. Large pictures are limited to 8,000 pixels per side. An empty drawing cannot be exported.
 - **SVG**: vector paths with pictures embedded. A picture with a crop or redaction is embedded as pixels with them applied, never as its original file.
 - **PDF**: the same drawing as the SVG. SVG pictures are drawn as pixels at their size on the page.
-- **MP4**: the replay, from the replay bar or the service.
-- **GIF**: the replay, from the service only.
+- **MP4**: the reconstructed replay, from the replay bar or the service.
+- **GIF**: the reconstructed replay, from the service only.
 
 Excalidraw drawings can still be pasted in; OpenDraw no longer writes them.
 
@@ -160,7 +160,7 @@ Press `Z` (or pick **Region** in the toolbar, the last tool) and drag a rectangl
 - **Ask AI**: opens the AI panel scoped to the region ("Region · 5 objects · AI stays inside it"). The run is shown the marked part and may only add or change things that stay inside it; an edit that reaches outside is refused, and so is deleting anything that was not in the region. Tidy with nothing in the region changes nothing.
 - **×** clears the region. So do `Esc` and a click on empty canvas with the Region tool. A region is never saved.
 
-Selecting a few elements works the same way: Tidy and the AI panel act on the selection when there is no region. The tests cover the scope rules (`canvas_api::draft`), the tidy algorithm (`app::region`) and the toolbar flow (`view::panel_tests`). [A 24-second recording](demo/region/region-scope.mp4) shows the whole flow on the real window; it types a request but does not run the AI.
+Selecting a few elements works the same way: Tidy and the AI panel act on the selection when there is no region. The tests cover the scope rules (`canvas_api::draft`), the tidy algorithm (`app::region`) and the toolbar flow (`view::panel_tests`). [A 24-second scripted video](demo/region/region-scope.mp4) shows the whole flow rendered in the real window: it types a request but does not run the AI. It is played from a script, not captured from a screen.
 
 **A real AI run.** In [demo/region/real-ai](demo/region/real-ai) the real window (not an offscreen render) is driven by [window.script.json](demo/region/real-ai/window.script.json) with Rune's `--window-script`: two pen strokes (a fish and a house), the Region tool around the fish, Ask AI in Draw mode, and the prompt "Color this fish and make it look nicer…". The model (`openai/gpt-6-luna#max`) took about 4½ minutes and replaced the fish stroke with 57 elements (outline, fins, orange and teal colour, scales, an eye, shading). The saved drawing shows all 57 inside the region and the house untouched. This run calls a real model and costs credits, so it is a manual check and not part of `cargo test`: `opendraw --file X.rune-canvas.json --window-script SCRIPT.json` on a scratch copy.
 
@@ -218,7 +218,7 @@ curl -sS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7332/v1/jobs/JOB_ID
 # Use the returned document, png, or mp4 URL with the same Authorization header.
 ```
 
-`video` takes `chrome: true` (off by default) to replay inside the whole app window, with its toolbar and panels, instead of the canvas alone.
+`video` takes `chrome: true` (off by default) to draw a window frame around the replay, with its toolbar and panels, instead of the canvas alone. The frame is a drawn picture, not a screen recording.
 
 A plan uses a 1200×800 canvas and an ordered list of editable elements. Each element needs `id`, `kind`, `x`, `y`, `w` and `h`. Paths (`freehand`, `line`, `arrow`) need at least two `points` relative to `x,y`. Coordinates outside the canvas are not fitted automatically. The MCP tool's schema lists every allowed kind and field.
 
@@ -387,12 +387,13 @@ Autosave replaces the file with a new one, so it does not follow a symlink. Open
 
 ## Current limitations
 
+- **Screen and workflow recording.** Not implemented. Replay MP4/GIF files are reconstructed from the drawing, and `chrome` or `ui_script` videos are drawn or scripted on a copy of the app. Recording a real workflow would need an external capture tool and explicit consent; OpenDraw does not read the screen or input devices for this.
 - **Platforms.** Linux is the only tested platform. macOS and Windows are untested at runtime. Process liveness for recovery has macOS/Unix and Windows code paths that type-check, but a full cross-build needs C cross-toolchains that were not available. This is not a packaged desktop release.
 - **Tablets.** Rune's native Wayland backend does not receive tablet pen events yet. With a tablet connected at launch, OpenDraw uses XWayland so the stylus works as a pointer. Connect the tablet before you start the app, or restart it after you plug the tablet in. Pressure, tilt and the eraser end need XWayland (or X11) and `OPENDRAW_PRESSURE=1`. None of them has been tested on hardware. Tilt widens pencil and brush strokes as the pen leans. The eraser end is found by its device name containing "eraser" (the Wacom tool-type property is not read); while it is down it erases, whatever tool is selected.
 - **Drag and drop.** Rune is pinned to `d248a58a`, which includes native Wayland file drops (anomalyco/rune #1808, #1866, #1872). Native delivery has not been verified on a real Wayland compositor yet. Files land where they are dropped; a drop over a panel lands at the nearest free canvas point. Paste always works. Rune's `tooling` feature is on so release builds accept the headless render flags (without it, Rune #1775 makes the headless service need a display). Rune is not moved past `d248a58a`, because revisions from #2943 on paint marker colour outside its region.
 - **Fonts and scaling.** Fractional scaling and other XWayland behaviour may differ from native Wayland.
 - **AI previews** use a fixed 1200×800 view and Rune's default appearance, which can differ from the window.
-- **Replay** draws each stroke progressively with the pencil nib on the stroke head. `create_drawing` text in a hand drawing is written as hand lettering; clean diagram labels are written a character at a time. Solid fills are revealed under their marker passes, with no jump at the end. Old documents lose the old plan default lavender fill (#eeebff on elements with no author and no editor id) when they load.
+- **Replay** draws each stroke progressively with the pencil nib on the stroke head. `create_drawing` text in a hand drawing is written as hand lettering; clean text, sticky notes, shape labels and pins are written a character at a time, including turned labels. Code, Markdown and table cards replay as a plain outline and then their finished card, rather than typing their text. Solid fills are revealed under their marker passes, with no jump at the end. Replays are reconstructed, not screen recordings; `chrome` draws a window frame and `ui_script` replays synthetic events. Old documents lose the old plan default lavender fill (#eeebff on elements with no author and no editor id) when they load.
 - **Marker colour** is clipped to its region. Regions too complex for the clipping budget are painted as one solid wash, and the result carries a `marker_clip_budget` warning. Shade is lighter than the prototype because Rune layers have no multiply blend. SVG/PDF export marker colour as a wash with clipped marks, not per-pass layers.
 - **Exports.** SVG and PDF draw soft card shadows, exact rounded corners and clipped hatch lines. PDF text outside WinAnsi (Latin Extended-A such as č ć š ž đ, Greek, Cyrillic) uses an embedded subset of the bundled Inter (`assets/fonts/`, SIL OFL); other scripts and emoji still become `?`, and such text is upright even when italic.
 - **Architecture.** Lanes are resized and reordered by hand, and an AI run does not do it for you; rotating a lane turns its members but does not reassign them. ERD fields use a pipe-delimited editor; write a literal `|` as `\|` and a backslash as `\\`. SQL and Mermaid ER imports get stable ERD field IDs; CSV and Markdown tables, and tables in older drawings, do not. Older OpenDraw builds cannot read the new lane and database kinds or the four new endpoint values.
@@ -412,21 +413,23 @@ python3 tests/replay_frames.py   # opt-in: replay frames, incl. a redacted pictu
 
 The test suite covers rendering and shared geometry, assets and save ordering, headless flags, editor zoom and pen recording, the scene patch boundary, one-step undo, persistence conflicts and recovery, and Rune input routing.
 
-The pictures in this README were rendered headless at 1440×900, and the tour at 1280×800, with the flags described above. The tour was recorded from a Rune script.
+The pictures in this README were rendered headless at 1440×900, and the tour at 1280×800, with the flags described above. The tour was rendered from a Rune script.
 
-## Recordings
+## Replay videos and the window frame
 
-**Recording the window, with its toolbars and panels.** The window is off by default everywhere and an option where it matters:
+**These are replays, not screen recordings.** A replay redraws the drawing from its elements and its recorded strokes. OpenDraw does not capture the display, the window, the pointer, the keyboard or the desktop, and it keeps no recording in the background. The app window is a *drawn* frame around that replay, off by default:
 
-- **Live app:** File > Replay drawing, then the **UI** button on the replay bar, then **MP4**. Off, the MP4 is the drawing alone, fitted; on, it replays inside the whole window.
-- **Headless service (MCP and HTTP):** `export` takes `chrome: true` for `png`, `mp4` and `gif`, and `create_drawing`'s `video` takes `chrome: true`. `export` also takes `ui_script`: clicks, drags and key presses played on the real toolbar, with a ripple where the pointer presses and keycaps for keys, so a video shows how an option is chosen. Events can name drawing elements by id, so no pixel coordinates are needed. See `skills/opendraw/export-and-replay.md`.
-- **From a script:** `bin/record-demo DOCUMENT SCRIPT.json OUT.mp4` records any Rune input script on a copy of the document, without a display, a model or your settings. `demo/region/region-tidy.script.json` is the script of the region demo.
+- **Live app:** File > Replay drawing, then the **Window** button on the replay bar, then **MP4**. Off, the MP4 is the drawing alone, fitted; on, the replay is drawn inside a picture of the app window, with its toolbar and panels. The frame is static; only the drawing is replayed.
+- **Headless service (MCP and HTTP):** `export` takes `chrome: true` for `png`, `mp4` and `gif`, and `create_drawing`'s `video` takes `chrome: true`. This draws the same window frame. `export` also takes `ui_script`: a list of synthetic clicks, drags and key presses replayed on a copy of the app, with a ripple where the pointer presses and keycaps for keys, so a video shows how an option is chosen. This is scripted playback for a demo, not a recording of a person, and it cannot reach files, dialogs, the clipboard or the network. Events can name drawing elements by id, so no pixel coordinates are needed. See `skills/opendraw/export-and-replay.md`.
+- **From a script:** `bin/record-demo DOCUMENT SCRIPT.json OUT.mp4` renders any Rune input script on a copy of the document, without a display, a model or your settings. It is an offscreen render of a script, not screen capture. `demo/region/region-tidy.script.json` is the script of the region demo.
 
-- [Region demo (MP4, 24 s)](demo/region/region-scope.mp4), recorded with `bin/record-demo`, and its stills in [demo/region](demo/region): the Region tool, the marked region, Tidy inside it only, one undo, a second region, and the AI panel scoped to it.
+A real screen or workflow recording needs an external capture tool and the person's consent; OpenDraw does not provide one.
+
+- [Region demo (MP4, 24 s)](demo/region/region-scope.mp4), rendered with `bin/record-demo`, and its stills in [demo/region](demo/region): the Region tool, the marked region, Tidy inside it only, one undo, a second region, and the AI panel scoped to it.
 - [The same through the headless MCP (MP4, 10 s)](demo/region/headless-ui-demo.mp4), from `export` with `chrome` and the `ui_script` in [headless-ui-script.json](demo/region/headless-ui-script.json).
 
 - [Tour (MP4, 53 s)](demo/opendraw-tour.mp4): draws, colour changes, a pasted Mermaid chart, a pasted screenshot with a callout and a redaction, the AI panel with a typed (not run) request, the fox drawing's replay, and one presented slide.
-- Earlier, from the development app on an isolated X11 desktop: [live generation and editing (80 s)](demo/opendraw-live.mp4) and [live AI cleanup (85 s)](demo/opendraw-editing-live.mp4). The diagrams there came from OpenCode Go / DeepSeek. The first shows the safety-updated build with an idle interval trimmed; the cleanup recording was made before those fixes. The [fixture prototype](demo/opendraw-design-preview.mp4) is separate and is labelled as such.
+- Earlier external captures on an isolated X11 desktop: [live generation and editing (80 s)](demo/opendraw-live.mp4) and [live AI cleanup (85 s)](demo/opendraw-editing-live.mp4). The diagrams there came from OpenCode Go / DeepSeek. The first shows the safety-updated build with an idle interval trimmed; the cleanup recording was made before those fixes. The [fixture prototype](demo/opendraw-design-preview.mp4) is separate and is labelled as such.
 
 ## More
 

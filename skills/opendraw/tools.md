@@ -345,8 +345,8 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `paper` | A colour, or `none` for a transparent background. |
 | `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`. |
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
-| `chrome` | Off by default. `true` renders the whole app window with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. |
-| `ui_script` | With `chrome`: up to 300 clicks, drags and keys played on the toolbar. See `export-and-replay.md`. |
+| `chrome` | Off by default. `true` draws the app window frame with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. A drawn frame, not a screen recording. |
+| `ui_script` | With `chrome`: up to 300 synthetic clicks, drags and keys replayed on a copy of the app, not recorded from a person. See `export-and-replay.md`. |
 
 Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.
 
@@ -390,7 +390,7 @@ Builds a whole simple diagram or hand drawing from one plan, in one call. The dr
 | Argument | Meaning |
 |---|---|
 | `plan` | `{title, elements}`. `elements` is a list of 1 to 500 items, each with `id`, `kind`, `x`, `y`, `w`, `h`, and optionally `label`, `points`, `d`, `style` (`stroke`, `fill`, `stroke_width`, `corner_radius`) and `bindings` (`start_id`, `end_id`). |
-| `video` | `{duration_seconds, show_tip, chrome}`: makes a replay video when given. `duration_seconds` is 2 to 60. `chrome` (off by default) replays inside the whole app window, with its toolbar and panels. |
+| `video` | `{duration_seconds, show_tip, chrome}`: makes a reconstructed replay video when given. `duration_seconds` is 2 to 60. `chrome` (off by default) draws the app window frame, with its toolbar and panels, around the replay; it is not a screen recording. |
 
 Element kinds: `rect`, `ellipse`, `diamond`, `arrow`, `line`, `text`, `freehand`, `sticky`, `frame`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`. `points` are local to `x` and `y`; an arrow or line needs at least two. Arrows, labelled boxes, frames, sticky notes and UI kinds make a clean diagram; plain shapes and freehand strokes are a hand drawing. There is no fill unless `style.fill` is set.
 

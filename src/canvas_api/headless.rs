@@ -589,7 +589,7 @@ impl Host for ServiceHost {
 }
 
 impl ServiceHost {
-    /// The same export as a picture or video of the whole app window, with toolbar and panels.
+    /// The same export as a picture or video of the drawn app window frame, with toolbar and panels.
     fn export_window(&self, shot: &render::Shot, request: &ExportRequest) -> Result<Value, String> {
         use render::chrome;
         let (extension, name_ext) = match request.format {

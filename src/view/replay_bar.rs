@@ -47,15 +47,21 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         ))
         .child(speeds)
         .child(
-            button(p, "UI", bar.with_ui)
+            button(p, "Window", bar.with_ui)
                 .key("replay-ui")
-                .label("Show toolbars in the exported MP4")
-                .help("Include the app's toolbars and panels in the exported MP4 (off by default)")
+                .label("Draw the app window around the exported MP4")
+                .help(
+                    "Draw the app's toolbar and panels around the replay in the exported MP4. \
+                     This is a drawn frame, not a screen recording; the drawing is replayed, \
+                     not captured.",
+                )
                 .on_press(|s: &mut AppState| s.toggle_replay_ui()),
         )
         .child(
             button(p, "MP4", false)
                 .key("replay-export")
+                .label("Export the replay as MP4")
+                .help("Render the replay as an MP4. The video redraws the drawing; it does not record your screen.")
                 .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.export_replay_mp4(tx)),
         )
         .child(

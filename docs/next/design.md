@@ -160,7 +160,7 @@ Paste at the pointer. Detect, insert the best guess, then show a small chooser t
 
 **Images.** Rune already decodes and draws images and reads clipboard PNGs on Linux. Crop, opacity, lock, replace. Marks drawn over an image attach to it and move, scale and export with it. Annotation kit: arrow, box, numbered steps, spotlight, magnifier, **redact** (destroys the pixels on export, not a removable blur). **Trace mode** dims and locks the image as an underlay. AI can annotate it, trace it as strokes, or turn a whiteboard photo into editable shapes. Files dragged from a file manager do not reach native Wayland windows in Rune, so paste and an Insert button come first.
 
-**Code cards.** Language detection, line numbers, highlighted lines, theme, optional `path:start-end` link with a "changed on disk" badge. Arrows bind to a **line**, so a connector can run from line 4 to a box. Highlighting comes from `rune-kit::syntax`. Draw over it freely; replay types it in.
+**Code cards.** Language detection, line numbers, highlighted lines, theme, optional `path:start-end` link with a "changed on disk" badge. Arrows bind to a **line**, so a connector can run from line 4 to a box. Highlighting comes from `rune-kit::syntax`. Draw over it freely. The current replay shows the finished card rather than typing it in; typed card text is a later pass.
 
 **Architecture.** `rune-mermaid` parses 17 diagram types but only exposes a finished picture; its parser is private. Use it for *Picture* now, write our own flowchart, sequence and ER parsers for *Shapes*, and offer the exposure upstream. Keep the source on the group so "edit as Mermaid" round-trips until shapes are changed by hand.
 

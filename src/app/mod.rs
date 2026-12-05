@@ -256,11 +256,12 @@ impl AppState {
             });
         let mine_hand = headless.hand.or_else(hand::saved);
         let replay = replay_settings.map(|(document, target, tip)| {
-            let prepared = crate::replay::ReplayPlan::only(
+            let prepared = crate::replay::ReplayPlan::only_themed(
                 &document,
                 target,
                 mine_hand.as_ref(),
                 headless.only.as_ref(),
+                headless.dark,
             );
             (document, tip, prepared)
         });
