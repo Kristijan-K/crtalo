@@ -83,6 +83,10 @@ pub fn summary(draft: &Draft) -> Value {
             .collect();
         value["groups"] = json!(list);
     }
+    let scenes = super::scenes::listing(document);
+    if !scenes.is_empty() {
+        value["scenes"] = json!(scenes);
+    }
     if let Some(b) = geometry::content_bounds(document) {
         value["content"] = json!(geometry::report(b));
     }

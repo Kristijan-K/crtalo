@@ -778,7 +778,7 @@ pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
         "open_in_editor" => result(open_editor(s, args)),
         "export" => result(export(s, args)),
         "import_copy" => result(import_copy(s, args)),
-        "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins"
+        "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins" | "scenes"
         | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "diagram" | "picture"
         | "edit_content" | "timeline_edit" => result(drawing_call(s, name, args)),
         _ => return None,
@@ -1085,6 +1085,7 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
             | "revise"
             | "place"
             | "pins"
+            | "scenes"
             | "callouts"
             | "layout_align"
             | "tidy"
@@ -1538,13 +1539,18 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         );
         checked(late)?;
     }
-    let mut target = plan::content_target(
-        &draft.document,
-        content,
-        selected.as_deref().unwrap_or(&[]),
-        draft.canvas,
-    );
-    if format.is_some_and(ExportFormat::is_video) {
+    // A scene has no ink: its crop is its rectangle, exactly, and takes no video padding.
+    let scene = crate::canvas_api::scenes::frame_of(&draft.document, &crop);
+    let mut target = match scene {
+        Some(rect) => rect,
+        None => plan::content_target(
+            &draft.document,
+            content,
+            selected.as_deref().unwrap_or(&[]),
+            draft.canvas,
+        ),
+    };
+    if format.is_some_and(ExportFormat::is_video) && scene.is_none() {
         let hand = crate::app::hand::saved();
         target = plan::video_target(
             &draft.document,
