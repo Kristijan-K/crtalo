@@ -233,11 +233,11 @@ fn timeline_edit() -> Tool {
         title: "Edit a timeline in place",
         read_only: false,
         destructive: false,
-        description: r##"Edit a timeline's lanes, tracks and events in place; keeps its id, box and arrows. Give ops (applied in order; a failing step changes nothing) or source (whole new source). set_* keeps unnamed parts. set_event/remove_event name a line by its 1-based source number. Example: {"id":"tl1","ops":[{"op":"add_lane","id":"club","label":"Club"}]}"##,
+        description: r##"Edit a timeline's lanes, tracks and events in place; keeps its id, box and arrows. Give ops (applied in order; a failing step changes nothing) or source (whole new source). set_* keeps unnamed parts. set_event/remove_event name a line by its 1-based source number. Headless calls take the drawing as id and the timeline as element_id. Example: {"id":"<drawing id>","revision":3,"element_id":"tl1","ops":[{"op":"add_lane","id":"club","label":"Club"}]}"##,
         schema: object(
-            &["id"],
+            &["element_id"],
             json!({
-                "id": text("Timeline id"),
+                "element_id": text("Timeline id"),
                 "source": text("Whole new source; instead of ops"),
                 "ops": list(object(&["op"], json!({
                     "op": op,
@@ -797,7 +797,11 @@ pub fn tools(profile: Profile) -> Vec<Value> {
                     required.push(json!("revision"));
                 }
                 if let Some(Value::Array(more)) = tool.schema.get("required") {
-                    required.extend(more.clone());
+                    for item in more {
+                        if !required.contains(item) {
+                            required.push(item.clone());
+                        }
+                    }
                 }
                 tool.schema["required"] = json!(required);
             }
@@ -1129,8 +1133,14 @@ mod tests {
                     _ => Mode::Draw,
                 };
                 for example in description[start..].split(" or ") {
-                    let args: Value = serde_json::from_str(example.trim())
+                    let mut args: Value = serde_json::from_str(example.trim())
                         .unwrap_or_else(|e| panic!("{name}: {e}: {example}"));
+                    if profile == Profile::Headless && name == "timeline_edit" {
+                        // The headless service takes the drawing id and revision and passes the rest on.
+                        args.as_object_mut()
+                            .unwrap()
+                            .retain(|key, _| key != "id" && key != "revision");
+                    }
                     if args.get("image").is_some() {
                         continue;
                     }

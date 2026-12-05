@@ -103,7 +103,7 @@ A timeline is 760 by 520 units. A timeline with many distinct times is taller. T
 
 ## Editing it in place
 
-Use `timeline_edit` to change lanes, tracks and events without replacing the whole source or losing the element's id, box, style and milestone arrows. It takes `id`, `revision`, and either `ops` or a whole new `source`. The ops are applied in order and checked after each one; a step that would leave the timeline invalid refuses the whole call and changes nothing.
+Use `timeline_edit` to change lanes, tracks and events without replacing the whole source or losing the element's id, box, style and milestone arrows. It takes the drawing `id`, `revision`, the timeline's `element_id`, and either `ops` or a whole new `source`. The ops are applied in order and checked after each one; a step that would leave the timeline invalid refuses the whole call and changes nothing.
 
 | Op | What it does |
 |---|---|
