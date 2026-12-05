@@ -2348,8 +2348,12 @@ fn a_reading_that_does_not_fit_leaves_the_paste_in_place() {
         .expect("the chooser opens after a paste");
     assert_eq!(rt.state.store.document.elements.len(), 10_000);
 
-    // The chooser's source is swapped for a diagram that needs more room than is left.
-    rt.state.paste_choice.as_mut().unwrap().text = "flowchart LR\n  A[Start] --> B[End]".into();
+    // The chooser's source is swapped for a diagram that needs more room than is left. Building
+    // 10,000 elements can outlast the chooser's 8 second lifetime on a busy machine, so the clock
+    // is restarted: this test is about room, not time.
+    let live = rt.state.paste_choice.as_mut().unwrap();
+    live.text = "flowchart LR\n  A[Start] --> B[End]".into();
+    live.shown = std::time::Instant::now();
     rt.state.choose_paste(crate::import::Format::Mermaid);
     rt.frame(0.04);
 

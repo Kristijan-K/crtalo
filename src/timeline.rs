@@ -433,7 +433,7 @@ fn label_or(line: usize, label: &str, default: &str) -> Result<String, String> {
 
 /// Takes an optional '@id' from the front of a milestone's text. The id must be a valid id.
 fn take_mark_id(line: usize, rest: &mut &str) -> Result<Option<String>, String> {
-    let (word, after) = split_word(*rest);
+    let (word, after) = split_word(rest);
     let Some(id) = word.strip_prefix('@') else {
         return Ok(None);
     };

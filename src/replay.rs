@@ -518,7 +518,7 @@ fn plan(
             },
         );
     }
-    let (links, member_of) = find_links(document, &keep);
+    let (links, member_of) = find_links(document, keep);
     for i in order {
         if !keep(i) || member_of[i].is_some() {
             continue;
@@ -588,7 +588,7 @@ fn element_parts(
                 add(stroke, brush, &e.style.stroke, width, false);
             }
         } else {
-            for stroke in geometry::paths(&index, e) {
+            for stroke in geometry::paths(index, e) {
                 add(
                     exact_stroke(&stroke, width, hand.speed),
                     brush,
@@ -599,7 +599,7 @@ fn element_parts(
             }
         }
     } else if geometry::is_connector(e) && visible_outline {
-        let path = geometry::paths(&index, e)
+        let path = geometry::paths(index, e)
             .into_iter()
             .next()
             .unwrap_or_default();
@@ -2288,7 +2288,10 @@ mod milestone_replay_tests {
     }
 
     /// Frames every 50 ms of the replay, with a cap on how many there are.
-    fn frames(doc: &Document) -> Vec<(f32, (Option<f32>, bool, bool))> {
+    /// A frame's time and what it shows: how far along, and two flags the tests read.
+    type Frame = (f32, (Option<f32>, bool, bool));
+
+    fn frames(doc: &Document) -> Vec<Frame> {
         let plan = ReplayPlan::new(doc, None, None);
         let duration = plan.schedule().map_or(0.0, |(d, _)| d);
         let count = ((duration / 0.05).ceil() as usize).min(4_000);
