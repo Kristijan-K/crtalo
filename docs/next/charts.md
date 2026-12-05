@@ -346,6 +346,17 @@ entry in presentation mode.
 4. **More**: combo/second axis, histogram, waterfall, funnel, radar, heatmap, drag-to-edit values,
    `.xlsx` drop, and the optional live table link.
 
+**Phase 2 status.** Done: the chart bar, the Data, Series and Axes panels, the CSV drop and paste
+readings, "Chart this", Mermaid `pie` and `xychart` import, `chart_edit ops`, and `plot`. A table edit that
+would stop a linked chart reading is refused (in the app and over MCP), and a repair that makes it read
+again goes through. Deleting a table is refused when its linked chart could not keep the rows.
+The data grid builds 200 rows at a time, with a button for the next page.
+
+Not done yet, to follow up: paste a range into the data grid and Tab/Enter to move between cells; a click
+on a mark selecting it and scrolling the grid to its cell; a double-click on a legend entry opening its
+series; a pie with several series showing which series it uses; dropping a `.json` file (only `.csv` and
+`.tsv` are read as tables). Deleting a table through an MCP patch still unlinks its chart silently.
+
 ## 10. Open questions
 
 Resolved; see the decisions at the top.
