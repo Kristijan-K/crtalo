@@ -2,7 +2,7 @@
 //! buttons run `Command::BringForward`/`SendBackward`); keyboard navigation is a `focus_group`
 //! list, each row's accessible name its label or kind.
 use super::toolbar::icon;
-use super::{Palette, panel, small};
+use super::{Palette, button, panel, small};
 use crate::app::{AppState, Command};
 use rune::tok::type_;
 use rune::{Color, El, Tx, col, el, row, text};
@@ -87,6 +87,10 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         })
         .collect();
     for (i, e) in s.store.document.elements.iter().enumerate().rev() {
+        // Scenes are listed in the Scenes section, and only while the Scenes layer is shown.
+        if e.kind == "scene" {
+            continue;
+        }
         let id = e.id.clone();
         let id_select = id.clone();
         let id_lock = id.clone();
@@ -216,11 +220,17 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 }),
         );
     }
-    if s.store.document.elements.is_empty() {
+    let count = s
+        .store
+        .document
+        .elements
+        .iter()
+        .filter(|e| e.kind != "scene")
+        .count();
+    if count == 0 {
         list = list.child(small(p, "No objects yet"));
     }
-    let count = s.store.document.elements.len();
-    let list = col()
+    let mut body = col()
         .key("layers-body")
         .gap(6.0)
         .w_full()
@@ -230,9 +240,20 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 .items_center()
                 .child(small(p, "LAYERS"))
                 .child(el().grow(1.0))
+                .child(
+                    button(p, "Scenes", s.scenes_layer)
+                        .key("scenes-layer-toggle")
+                        .label("Show scenes")
+                        .help("Show scenes")
+                        .on_press(|s: &mut AppState| s.toggle_scenes_layer()),
+                )
                 .child(small(p, format!("{count}"))),
         )
         .child(list);
+    if s.scenes_layer {
+        body = body.child(super::scenes::section(s, p));
+    }
+    let list = body;
     root.child(
         panel(p)
             .key("layers-panel")

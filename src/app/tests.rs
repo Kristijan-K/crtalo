@@ -28,6 +28,8 @@ pub(crate) fn state() -> AppState {
         style_drag: None,
         renaming: None,
         layers_panel: false,
+        scenes_layer: false,
+        scene_suggestions: None,
         style_more: false,
         paste_intent: PasteIntent::default(),
         copied: Vec::new(),

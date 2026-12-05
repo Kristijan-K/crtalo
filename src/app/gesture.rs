@@ -45,6 +45,12 @@ pub(super) enum Gesture {
         start: [f32; 2],
         current: [f32; 2],
     },
+    /// Marking a scene with the Scene tool: 16:10 unless `free` (Shift held). See scene_edit.rs.
+    Scene {
+        start: [f32; 2],
+        current: [f32; 2],
+        free: bool,
+    },
     Resize {
         before: Document,
         ids: Vec<String>,
@@ -320,7 +326,11 @@ impl AppState {
     }
 
     fn unlocked_hit(&self, x: f32, y: f32) -> Option<String> {
-        self.store.document.hit(x, y).filter(|id| {
+        let scenes_on = self.scenes_layer;
+        crate::geometry::hit_where(&self.store.document, x, y, |e| {
+            super::scene_edit::can_pick_with(scenes_on, e)
+        })
+        .filter(|id| {
             self.store
                 .document
                 .elements
@@ -426,7 +436,11 @@ impl AppState {
             return;
         }
         if self.tool == Tool::Eyedropper {
-            if let Some(id) = self.store.document.hit(point[0], point[1])
+            let scenes_on = self.scenes_layer;
+            if let Some(id) =
+                crate::geometry::hit_where(&self.store.document, point[0], point[1], |e| {
+                    super::scene_edit::can_pick_with(scenes_on, e)
+                })
                 && let Some(e) = self.store.document.elements.iter().find(|e| e.id == id)
             {
                 self.defaults.stroke = e.style.stroke.clone();
@@ -444,6 +458,14 @@ impl AppState {
             self.gesture = Some(Gesture::Region {
                 start: point,
                 current: point,
+            });
+            return;
+        }
+        if self.tool == Tool::Scene {
+            self.gesture = Some(Gesture::Scene {
+                start: point,
+                current: point,
+                free: mods.shift,
             });
             return;
         }
@@ -613,6 +635,7 @@ impl AppState {
 
     fn drag_move(&mut self, mods: rune::Mods, point: Point) {
         self.snap_guides.clear();
+        let scenes_on = self.scenes_layer;
         match &mut self.gesture {
             Some(Gesture::Move {
                 before,
@@ -631,7 +654,8 @@ impl AppState {
                         dy = ((old.y + dy) / grid).round() * grid - old.y;
                     }
                 } else {
-                    let (sx, sy, guides) = snap_delta(before, ids, dx, dy, SNAP_REACH / zoom);
+                    let (sx, sy, guides) =
+                        snap_delta(before, ids, dx, dy, SNAP_REACH / zoom, scenes_on);
                     dx = sx;
                     dy = sy;
                     self.snap_guides = guides;
@@ -651,6 +675,10 @@ impl AppState {
             }
             Some(Gesture::Marquee { current, .. }) => *current = point,
             Some(Gesture::Region { current, .. }) => *current = point,
+            Some(Gesture::Scene { current, free, .. }) => {
+                *current = point;
+                *free = mods.shift;
+            }
             Some(Gesture::Image { current, .. }) => *current = point,
             Some(Gesture::Pin { .. }) => {}
             Some(Gesture::Callout { .. }) => {}
@@ -781,6 +809,7 @@ impl AppState {
                         .find(|e| {
                             !e.hidden
                                 && !e.locked
+                                && super::scene_edit::can_pick_with(scenes_on, e)
                                 && !removed.contains(&e.id)
                                 && geometry::touches(&index, e, point, 10.0 / zoom)
                         })
@@ -866,6 +895,10 @@ impl AppState {
                 self.finish_region(start, point);
             }
             Some(Gesture::Region { .. }) => {}
+            Some(Gesture::Scene { start, free, .. }) if !drag.cancelled() => {
+                self.finish_scene(start, point, free)
+            }
+            Some(Gesture::Scene { .. }) => {}
             Some(Gesture::Image {
                 mode, image, start, ..
             }) if !drag.cancelled() => {
@@ -1007,12 +1040,13 @@ impl AppState {
         ];
         let enclosed = current[0] < start[0];
         let index = geometry::Index::new(&self.store.document);
+        let scenes_on = self.scenes_layer;
         let mut hit: Vec<String> = self
             .store
             .document
             .elements
             .iter()
-            .filter(|e| !e.hidden && !e.locked)
+            .filter(|e| !e.hidden && !e.locked && super::scene_edit::can_pick_with(scenes_on, e))
             .filter(|e| {
                 let b = geometry::bounds(&index, e);
                 if enclosed {
@@ -1084,7 +1118,10 @@ impl AppState {
         }
         self.forget_stale_scrolls();
         let [wx, wy] = self.screen_to_world(x, y);
-        let Some(id) = self.store.document.hit(wx, wy) else {
+        let scenes_on = self.scenes_layer;
+        let Some(id) = crate::geometry::hit_where(&self.store.document, wx, wy, |e| {
+            super::scene_edit::can_pick_with(scenes_on, e)
+        }) else {
             return false;
         };
         let zoom = self.store.document.viewport.zoom;
@@ -1211,6 +1248,18 @@ impl AppState {
                 start[0].max(current[0]),
                 start[1].max(current[1]),
             ]),
+            _ => None,
+        }
+    }
+
+    /// The scene being marked with the Scene tool, as a rectangle `[left, top, right, bottom]`.
+    pub fn scene_draft(&self) -> Option<[f32; 4]> {
+        match &self.gesture {
+            Some(Gesture::Scene {
+                start,
+                current,
+                free,
+            }) => Some(super::scene_edit::scene_rect(*start, *current, *free)),
             _ => None,
         }
     }
@@ -1489,6 +1538,7 @@ fn snap_delta(
     dx: f32,
     dy: f32,
     reach: f32,
+    scenes_on: bool,
 ) -> (f32, f32, Vec<[f32; 4]>) {
     let moving: Vec<&Element> = before
         .elements
@@ -1516,7 +1566,9 @@ fn snap_delta(
     let others: Vec<&Element> = before
         .elements
         .iter()
-        .filter(|e| !ids.contains(&e.id) && !e.hidden)
+        .filter(|e| {
+            !ids.contains(&e.id) && !e.hidden && super::scene_edit::can_pick_with(scenes_on, e)
+        })
         .collect();
     let mut best_x: Option<(f32, f32)> = None;
     let mut best_y: Option<(f32, f32)> = None;

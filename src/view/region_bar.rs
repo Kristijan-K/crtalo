@@ -6,7 +6,7 @@ use rune::{El, row};
 /// Where the style panel on the left ends. It shows whenever something is selected, and a region
 /// that holds elements selects them, so the bar stays to its right.
 const STYLE_EDGE: f32 = 236.0;
-const BAR_W: f32 = 318.0;
+const BAR_W: f32 = 412.0;
 const BAR_H: f32 = 48.0;
 
 /// Mounts the bar under the region (above it when there is no room), or returns `root` when no
@@ -39,6 +39,10 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .unwrap_or_else(|| "Region · 0 objects".to_owned());
     let empty = s.region_ids().is_empty();
     let mut tidy = button(p, "Tidy", false).key("region-tidy");
+    let make_scene = button(p, "Make scene", false)
+        .key("region-make-scene")
+        .label("Make the marked region a scene")
+        .on_press(|s: &mut AppState| s.make_scene_from_region());
     let mut ask = button(p, "Ask AI", true).key("region-ai");
     if !empty {
         tidy = tidy.on_press(|s: &mut AppState| s.tidy_scope());
@@ -59,6 +63,7 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     .child(small(p, name).key("region-label"))
                     .child(rune::el().grow(1.0))
                     .child(tidy)
+                    .child(make_scene)
                     .child(ask)
                     .child(
                         button(p, "×", false)
