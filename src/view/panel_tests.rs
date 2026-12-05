@@ -23,6 +23,44 @@ fn click(rt: &mut Runtime<AppState>, key: &str) {
     rt.frame(0.02);
 }
 
+#[test]
+fn a_selected_timeline_opens_the_structured_editor_and_adds_a_lane() {
+    let mut s = state();
+    let mut timeline = crate::scene::Element::new("timeline", 100.0, 100.0);
+    timeline.id = "tl".into();
+    timeline.timeline = Some(crate::scene::TimelineData {
+        text: "timeline\nlane home Home\ntrack ana #e03131 Ana\n1990 start ana home Born\n".into(),
+        until: None,
+    });
+    s.store.document.elements.push(timeline);
+    s.selected = vec!["tl".into()];
+    let mut rt = rt_sized(s, 1400.0, 1600.0);
+    assert!(has(&rt, "timeline-bar"));
+    click(&mut rt, "timeline-edit");
+    assert!(has(&rt, "timeline-editor"));
+    assert!(has(&rt, "timeline-lane-id"));
+    assert!(has(&rt, "timeline-track-id"));
+    assert!(has(&rt, "timeline-event-statement"));
+
+    rt.state.timeline_edit.lane_id = rune::TextEdit::new("club");
+    rt.state.timeline_edit.lane_label = rune::TextEdit::new("Club");
+    click(&mut rt, "timeline-lane-save");
+    let source = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "tl")
+        .and_then(|e| e.timeline.as_ref())
+        .unwrap()
+        .text
+        .clone();
+    assert!(source.contains("lane club Club"), "{source}");
+    click(&mut rt, "timeline-close");
+    assert_eq!(rt.state.modal, crate::app::Modal::None);
+}
+
 fn tool_rt(tool: Tool) -> Runtime<AppState> {
     let mut s = state();
     s.tool = tool;

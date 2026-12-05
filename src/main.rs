@@ -19,6 +19,7 @@ mod service;
 mod stamps;
 mod tablet;
 mod timeline;
+mod timeline_source;
 mod view;
 
 use rune::AppSpec;

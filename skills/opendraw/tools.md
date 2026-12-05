@@ -2,13 +2,13 @@
 
 These are the tools of the `opendraw-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `look`, `revise`, `place`, `stamps`, `layout_align`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `look`, `revise`, `callouts`, `timeline_edit`, `place`, `stamps`, `layout_align`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`.
 
 
 ## Rules for every call
 
 - `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list`, `stamps` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
-- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `revise`, `place`, `layout_align`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
+- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `revise`, `place`, `timeline_edit`, `layout_align`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A problem in a call is reported all at once, each with a `path` (for example `strokes[0].hand`) and a `problem`. Nothing changes. Send one corrected call.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
@@ -25,6 +25,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `list` `limit` | 1 to 200 (default 50) |
 | `canvas_open` `size` | 50 to 20,000 on each side (default `[1200, 800]`) |
 | `layout_align` `gap` | 0 to 1,000 (default 24) |
+| `timeline_edit` `ops` | 1 to 200 steps |
 | `place` `box` | 4 to 20,000 |
 | `create_drawing` plan | 1 to 500 elements |
 | `create_drawing` `video` `duration_seconds` | 2 to 60 |
@@ -41,6 +42,8 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `must be at most 20000 bytes`, `has 4500 points` | A stroke is too large | Split it into several strokes |
 | `no element or group named "x"` | An id, group or `region` does not exist | Read the names with `get_state` |
 | `Field x is used by relationship y` | A field is in use by an arrow | Delete the arrow first, then edit the field |
+| `milestone @x is the end of arrow y` | A `timeline_edit` would remove or rename a milestone an arrow uses | Keep the milestone, or detach the arrow first |
+| `step N (op): …` | A `timeline_edit` step is wrong, so none were applied | Fix that step and send the corrected call |
 | `The drawing is busy`, `The drawing is still being prepared` | A `create_drawing` job or an export is running | Call `wait` with the job id, then retry |
 | `Unknown drawing` | The `id` is wrong or the drawing was removed | Call `list` to find it |
 | `That image path is not allowed` | A hidden folder, or a folder of OpenDraw itself | Send the picture as base64 with `{"data": …}` |
@@ -267,6 +270,26 @@ Callouts on anything: an arrow from a spot on a picture, code line, table row, s
 | `color` | `#rrggbb` for the arrow and the note's outline. Default `#1971c2`. |
 
 Answer: as for `draw`, plus `callouts`: one `{"arrow", "note", "host", "anchor"}` per callout. `note` is null for `to`; `host` is null on the canvas; `anchor` is the start, such as `{"spot":[fx,fy]}`, `{"line":2}`, `{"row":1}` or `{"at":[fx,fy]}`.
+
+### `timeline_edit`
+
+Edits a timeline's lanes, tracks and events in place. Its id, box, style and the arrows bound to its milestones stay as they are. The steps are applied in order and checked as they go: a step that would leave the timeline invalid refuses the whole call and changes nothing.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. The timeline to edit. |
+| `source` | A whole new source, instead of `ops`. See `timeline.md`. |
+| `ops` | Up to 200 steps, each as below. |
+| `op` | `add_lane`, `set_lane`, `remove_lane`, `add_track`, `set_track`, `remove_track`, `add_event`, `set_event` or `remove_event`. |
+| `id` | A lane or track id, for the lane and track steps. |
+| `label` | A lane or track label. An event's label is part of its statement. |
+| `colour` | A track colour, `#rrggbb`. On `set_track`, leave it out to keep the current colour. |
+| `statement` | An event line, starting with its time, such as `2008 move ana work First job`. |
+| `line` | For `set_event` and `remove_event`: the event's 1-based line in the source as the call began. |
+
+`set_lane` and `set_track` keep any part they are not given. A milestone that an arrow is attached to cannot be removed or renamed; detach the arrow first. Example: `{"id":"tl1","revision":4,"ops":[{"op":"add_lane","id":"club","label":"Club"},{"op":"add_event","statement":"2001 start ivo club Joins"}]}`
+
+Answer: as for `draw`, plus `timeline` with the new `source`, its `lanes`, `tracks`, the number of `events` and `moves`, and the `milestones` still present.
 
 ### `place`
 

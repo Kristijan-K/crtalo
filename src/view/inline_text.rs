@@ -154,22 +154,31 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
         } else {
             "Keep #number to rename or reorder. New row: + name | type | PK/FK. Ctrl+Enter saves."
         };
-        root.child(scrim).child(
-            col()
-                .key("inline-text")
-                .absolute(x, y)
-                .fill(p.panel)
-                .padding(8.0)
-                .gap(6.0)
-                .child(
-                    text(hint)
-                        .font(rune::tok::type_::LABEL)
-                        .color(p.muted)
-                        .w(width)
-                        .wrap(),
-                )
-                .child(field),
-        )
+        let mut editor = col()
+            .key("inline-text")
+            .absolute(x, y)
+            .fill(p.panel)
+            .padding(8.0)
+            .gap(6.0)
+            .child(
+                text(hint)
+                    .font(rune::tok::type_::LABEL)
+                    .color(p.muted)
+                    .w(width)
+                    .wrap(),
+            )
+            .child(field);
+        // A timeline's parser names the line that is wrong; keep that message beside the box.
+        if timeline && let Some(error) = &s.error {
+            editor = editor.child(
+                text(error.clone())
+                    .font(rune::tok::type_::LABEL)
+                    .color(rune::color::hex("#ae303c").unwrap())
+                    .w(width)
+                    .wrap(),
+            );
+        }
+        root.child(scrim).child(editor)
     } else {
         root.child(scrim).child(
             el().key("inline-text")

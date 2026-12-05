@@ -91,9 +91,29 @@ Use `place` with `timeline` set to the source. Use `at` for the top-left corner 
 
 A timeline is 760 by 520 units. A timeline with many distinct times is taller. Timelines ignore rotation.
 
+## Editing it in place
+
+Use `timeline_edit` to change lanes, tracks and events without replacing the whole source or losing the element's id, box, style and milestone arrows. It takes `id`, `revision`, and either `ops` or a whole new `source`. The ops are applied in order and checked after each one; a step that would leave the timeline invalid refuses the whole call and changes nothing.
+
+| Op | What it does |
+|---|---|
+| `add_lane`, `set_lane`, `remove_lane` | Add a lane from `id` and `label`; rename its `label` (the id stays); remove it. |
+| `add_track`, `set_track`, `remove_track` | Add a track from `id`, optional `colour` and `label`; change its label or colour; remove it. |
+| `add_event`, `set_event`, `remove_event` | Add a `statement`; replace the event on `line`; remove the event on `line`. |
+
+`line` is the event's 1-based line in the source as the call began, so a list can change one line and remove another without the numbers moving. A milestone an arrow is attached to cannot be removed or renamed: the call names the arrow, and you detach it first. Example:
+
+```json
+{"id": "tl1", "revision": 4, "ops": [{"op": "add_lane", "id": "club", "label": "Club"}, {"op": "add_event", "statement": "2001 start ivo club Joins"}]}
+```
+
+The answer includes the new `source`, its `lanes` and `tracks`, the number of `events`, and the `milestones` still present. See `tools.md` for every argument and error.
+
 ## In the app
 
-Insert ▾ > Timeline places one at the centre of the view and opens its source. Double-click any timeline to edit its source. Ctrl+Enter saves. A source error keeps the editor open and shows its message. Pasting text whose first line is `timeline` makes a timeline.
+Insert ▾ > Timeline places one at the centre of the view and opens its source. Double-click any timeline to edit its source. Ctrl+Enter saves. A source error keeps the editor open and shows the line and message beside the box. Pasting text whose first line is `timeline` makes a timeline.
+
+Select one timeline and a small bar appears above it. **Edit timeline** opens lane, track and event controls: add a lane, track or event; rename a lane or track label; change a track colour; edit an event statement; or remove any of them. Changes are applied to the source in place, as one undo step, so the timeline keeps its id, box, style, and any arrow bound to a milestone. A change that would remove a milestone an arrow uses is refused with the arrow's id; detach the arrow first, or keep the milestone. **Edit source** opens the whole text for larger rewrites.
 
 The same timeline with milestones, and an arrow that appears at the first job:
 

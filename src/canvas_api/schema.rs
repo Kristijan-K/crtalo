@@ -190,6 +190,42 @@ fn revise() -> Tool {
     }
 }
 
+fn timeline_edit() -> Tool {
+    let op = choice(&[
+        "add_lane",
+        "set_lane",
+        "remove_lane",
+        "add_track",
+        "set_track",
+        "remove_track",
+        "add_event",
+        "set_event",
+        "remove_event",
+    ]);
+    Tool {
+        name: "timeline_edit",
+        title: "Edit a timeline in place",
+        read_only: false,
+        destructive: false,
+        description: r##"Edit a timeline's lanes, tracks and events in place; keeps its id, box and arrows. Give ops (applied in order; a failing step changes nothing) or source (whole new source). set_* keeps unnamed parts. set_event/remove_event name a line by its 1-based source number. Example: {"id":"tl1","ops":[{"op":"add_lane","id":"club","label":"Club"}]}"##,
+        schema: object(
+            &["id"],
+            json!({
+                "id": text("Timeline id"),
+                "source": text("Whole new source; instead of ops"),
+                "ops": list(object(&["op"], json!({
+                    "op": op,
+                    "id": text("Lane or track id"),
+                    "label": text("Label"),
+                    "colour": text("#rrggbb"),
+                    "statement": text("Event line, starting with its time"),
+                    "line": json!({"type":"integer","minimum":1}),
+                }))),
+            }),
+        ),
+    }
+}
+
 fn shapes() -> Tool {
     let end = json!({"description":"id, [x,y], or {id, line|row|field|at|mark}; field is a stable ERD field id; mark is a timeline milestone id","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point(),"mark":{"type":"string"}}}]});
     Tool {
@@ -579,7 +615,11 @@ fn legacy_tools() -> Vec<Tool> {
 /// MCP tool definitions for one server.
 pub fn tools(profile: Profile) -> Vec<Value> {
     let mut list = match profile {
-        Profile::Headless => headless(),
+        Profile::Headless => {
+            let mut list = headless();
+            list.push(timeline_edit());
+            list
+        }
         Profile::Editor | Profile::Live => vec![
             get_state(),
             draw(),
@@ -816,8 +856,9 @@ mod tests {
         // The typed architecture editor adds a tool and a nested field schema.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 21_100, "{}", size(Profile::Editor));
+        // The timeline editor adds one tool: its ops, and the lane/track/event fields.
         assert!(
-            size(Profile::Headless) <= 26_600,
+            size(Profile::Headless) <= 28_000,
             "{}",
             size(Profile::Headless)
         );
@@ -938,6 +979,14 @@ mod tests {
                             &json!({"shapes":[{"id":"web","kind":"rect","at":[0,0]},{"id":"api","kind":"rect","at":[50,0]}]}),
                             &mut host,
                         );
+                    }
+                    if name == "timeline_edit" {
+                        // The example edits a timeline, so the drawing it runs against has tl1.
+                        let mut timeline = crate::scene::Element::new("timeline", 0.0, 0.0);
+                        timeline.id = "tl1".into();
+                        timeline.timeline.as_mut().unwrap().text =
+                            "timeline\nlane home Home\nlane work Work\ntrack ana #e03131 Ana\n1990 start ana home Born\n".into();
+                        draft.document.elements.push(timeline);
                     }
                     let result = call(&mut draft, name, &args, &mut host);
                     assert!(!result.error, "{name} {example}: {}", result.value);

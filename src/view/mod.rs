@@ -17,6 +17,7 @@ mod region_bar;
 mod replay_bar;
 mod stamps;
 mod style_panel;
+mod timeline_panel;
 mod toolbar;
 
 use crate::app::{Align2, AppState, Command, Modal, Popover};
@@ -104,6 +105,8 @@ const CHROME_KEYS: &[&str] = &[
     "ai-panel",
     "region-bar",
     "image-tools",
+    "timeline-bar",
+    "timeline-editor",
     "recovery-banner",
     "empty-hint",
 ];
@@ -212,6 +215,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     {
         root = root.child(tools);
     }
+    if s.modal == Modal::None
+        && let Some(bar) = timeline_panel::bar(s, w, &p)
+    {
+        root = root.child(bar);
+    }
     // A cramped view may leave no content-clear position outside the chrome. Keep the chooser
     // usable in that case, while placement normally slides it away from the editor's panels.
     if let Some(chooser) = chooser {
@@ -253,6 +261,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = inline_text::inline_text(root, s, w, h, &p);
     } else if s.modal == Modal::Replay {
         root = replay_bar::bar(root, s, w, h, &p);
+    } else if s.modal == Modal::Timeline {
+        root = timeline_panel::editor(root, s, w, h, &p);
     } else if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }

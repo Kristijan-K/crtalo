@@ -26,6 +26,7 @@ mod shapes;
 mod skill;
 mod stamp;
 mod state;
+mod timeline_edit;
 
 pub use args::Problems;
 pub use draft::{Change, Draft, Edit, Scope};
@@ -407,6 +408,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "pins" => pins::pins(draft, &arguments, host),
         "callouts" => callouts::callouts(draft, &arguments, host),
         "stamps" => stamp::list(draft, &arguments, host),
+        "timeline_edit" => timeline_edit::timeline_edit(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),
         "finish" => state::finish(draft, &arguments),
         "canvas_get_state" => state::legacy_get_state(draft, &arguments),
