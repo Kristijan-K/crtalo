@@ -301,7 +301,7 @@ pub fn read_document(bytes: &[u8]) -> Result<Document, serde_json::Error> {
     Ok(document)
 }
 
-fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     match fs::File::open(path) {
         Ok(file) => {
             let mut bytes = Vec::new();
@@ -316,6 +316,86 @@ fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("Cannot read {}: {e}", path.display())),
     }
+}
+
+/// Read a headless-service file through a non-following descriptor. Opening a FIFO must not
+/// block the canvas mutex, and checking a path before `fs::read` is not race-safe.
+pub(crate) fn read_regular_bounded(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {
+    #[cfg(unix)]
+    let file = {
+        use std::ffi::CString;
+        use std::os::fd::{AsRawFd, FromRawFd};
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
+        let parent = path.parent().ok_or("File has no parent directory")?;
+        let name = path.file_name().ok_or("File has no name")?;
+        let name = CString::new(name.as_bytes()).map_err(|_| "Invalid file name")?;
+        let mut options = OpenOptions::new();
+        options
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC);
+        let directory = options
+            .open(parent)
+            .map_err(|e| format!("Cannot open file directory: {e}"))?;
+        let fd = unsafe {
+            libc::openat(
+                directory.as_raw_fd(),
+                name.as_ptr(),
+                libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC,
+            )
+        };
+        if fd < 0 {
+            let e = std::io::Error::last_os_error();
+            if e.kind() == std::io::ErrorKind::NotFound {
+                return Ok(None);
+            }
+            return Err(format!("Cannot open regular file {}: {e}", path.display()));
+        }
+        // SAFETY: openat returned a new, owned descriptor.
+        unsafe { fs::File::from_raw_fd(fd) }
+    };
+    #[cfg(not(unix))]
+    let file = {
+        let mut options = OpenOptions::new();
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            options.custom_flags(
+                windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT,
+            );
+        }
+        #[cfg(not(windows))]
+        if fs::symlink_metadata(path).is_ok_and(|m| !m.file_type().is_file()) {
+            return Err("The file is not a regular file".into());
+        }
+        match options.open(path) {
+            Ok(file) => file,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("Cannot open {}: {e}", path.display())),
+        }
+    };
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("Cannot stat {}: {e}", path.display()))?;
+    if !meta.file_type().is_file() || meta.file_type().is_symlink() {
+        return Err(format!("{} is not a regular file", path.display()));
+    }
+    if meta.len() > limit {
+        return Err("Document exceeds the size limit".into());
+    }
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    if bytes.len() as u64 > limit {
+        return Err("Document exceeds the size limit".into());
+    }
+    Ok(Some(bytes))
+}
+
+pub(crate) fn read_headless_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    read_regular_bounded(path, MAX_EMBEDDED_DOCUMENT_BYTES)
 }
 
 // Every persisted canvas, including recovery files and the worker's disconnect path,
@@ -350,6 +430,79 @@ fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
         "Document exceeds the 20 MiB safety limit; cannot save a reopenable copy"
     }
     .into())
+}
+
+/// Prepare the exact bytes for a named document before changing either copy of it.
+pub(crate) fn checked_bytes(path: &Path, document: &Document) -> Result<Vec<u8>, String> {
+    let bytes = document_bytes(document)?;
+    ensure_assets(path, document)?;
+    Ok(bytes)
+}
+
+/// Validate exactly the supplied bytes and materialise embedded images into the caller's cache.
+/// Never reread the path after computing an approval token: it could name another version.
+pub(crate) fn checked_external_bytes(
+    path: &Path,
+    bytes: &[u8],
+    cache: &Path,
+) -> Result<Document, String> {
+    let document = read_document(bytes).map_err(|e| format!("Invalid external drawing: {e}"))?;
+    document.validate()?;
+    check_embedded(&document)?;
+    let mut total = 0u64;
+    for (name, text) in &document.embedded_assets {
+        if !valid_asset(name) || text.len() as u64 > base64_len(assets::MAX_BYTES) {
+            return Err(format!("Invalid or oversized embedded image {name}"));
+        }
+        let data = STANDARD
+            .decode(text)
+            .map_err(|_| format!("Invalid embedded image {name}"))?;
+        if data.len() as u64 > assets::MAX_BYTES || !assets::matches_name(name, &data) {
+            return Err(format!("Invalid or oversized embedded image {name}"));
+        }
+        total = total.saturating_add(data.len() as u64);
+        if total > MAX_EMBEDDED_TOTAL {
+            return Err(too_much(MAX_EMBEDDED_TOTAL));
+        }
+    }
+    ensure_assets(path, &document)?;
+    checked(document, bytes.len() as u64, cache)
+}
+
+/// Serialize cooperating writers of a document across processes. The stable lock file is never
+/// removed: removing it while another process has it open would create two independent locks.
+/// Closing the handle (including on a crash) releases the OS lock.
+pub(crate) fn lock_document(path: &Path) -> Result<fs::File, String> {
+    let parent = path.parent().ok_or("Document has no parent directory")?;
+    // Match atomic_write's existing behavior for a new file in a not-yet-created folder.
+    fs::create_dir_all(parent).map_err(|e| format!("Cannot create document directory: {e}"))?;
+    let name = path
+        .file_name()
+        .ok_or("Document has no filename")?
+        .to_string_lossy();
+    let lock = parent.join(format!(".{name}.opendraw-lock"));
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(not(unix))]
+    if fs::symlink_metadata(&lock).is_ok_and(|m| !m.file_type().is_file()) {
+        return Err("Document lock is not a regular file".into());
+    }
+    let file = options
+        .open(&lock)
+        .map_err(|e| format!("Cannot open document lock: {e}"))?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("Document lock is not a regular file".into());
+    }
+    file.lock()
+        .map_err(|e| format!("Cannot lock document: {e}"))?;
+    Ok(file)
 }
 
 /// Create a new document without ever replacing an existing path, even if another
@@ -421,9 +574,23 @@ fn sync_directory(directory: &Path) {
     }
 }
 
+/// A recovery backup must be durable *before* its source is replaced. Unlike best-effort
+/// post-rename syncing, failure here prevents the replacement.
+pub(crate) fn sync_recovery_directory(directory: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        fs::File::open(directory)
+            .and_then(|handle| handle.sync_all())
+            .map_err(|e| format!("Cannot sync recovery backup directory: {e}"))?;
+    }
+    #[cfg(not(unix))]
+    let _ = directory;
+    Ok(())
+}
+
 /// Writes `bytes` to a temporary file in the same folder, syncs it, renames it over `path` and
 /// syncs the folder. A failure leaves `path` as it was and no temporary file behind.
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("Document has no parent directory")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let temp = parent.join(format!(".opendraw-{}.tmp", Uuid::new_v4().simple()));
@@ -448,9 +615,6 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result
 }
 
-/// Files larger than this are checked by their stamp before they are read; see `unchanged`.
-const STAMP_FIRST_BYTES: u64 = MIB;
-
 /// Writes `document` if the file still holds `last_seen`. `confirmed` is the stamp the file had
 /// when it was last found to hold `last_seen`, and is kept up to date with what this write leaves.
 fn save_if_unchanged(
@@ -460,7 +624,10 @@ fn save_if_unchanged(
     confirmed: &mut Option<FileStamp>,
 ) -> Result<Vec<u8>, String> {
     let bytes = document_bytes(document)?;
-    if !unchanged(path, last_seen, *confirmed)? {
+    let _lock = lock_document(path)?;
+    // Length and mtime can be identical after a different writer replaces the file. The watcher
+    // may use stamps to avoid repeated reads, but a write must compare the exact bytes under lock.
+    if read_bytes(path)? != *last_seen {
         return Err("File changed before save; autosave paused".into());
     }
     ensure_assets(path, document)?;
@@ -469,30 +636,19 @@ fn save_if_unchanged(
     Ok(bytes)
 }
 
-/// Whether the file still holds `last_seen`. A file over `STAMP_FIRST_BYTES` whose stamp is still
-/// `confirmed` is taken as unchanged without reading it. Any other file is read, as it always was.
-fn unchanged(
-    path: &Path,
-    last_seen: &Option<Vec<u8>>,
-    confirmed: Option<FileStamp>,
-) -> Result<bool, String> {
-    let large = last_seen
-        .as_ref()
-        .is_some_and(|bytes| bytes.len() as u64 > STAMP_FIRST_BYTES);
-    if large && confirmed.is_some() && file_stamp(path) == confirmed {
-        return Ok(true);
-    }
-    Ok(read_bytes(path)? == *last_seen)
-}
-
 /// A saved document must not introduce or retain references to missing assets. A drawing that
 /// embeds its images has them checked by `check_embedded`.
 fn ensure_assets(path: &Path, document: &Document) -> Result<(), String> {
-    if document.embed_assets || assets::missing(document, &assets::folder_for(path)).is_empty() {
-        Ok(())
-    } else {
-        Err("An image in this drawing is missing; save paused".into())
+    if !document.embed_assets {
+        if !assets::missing(document, &assets::folder_for(path)).is_empty() {
+            return Err("An image in this drawing is missing; save paused".into());
+        }
+        for name in assets::referenced(document) {
+            assets::load_from(&[assets::folder_for(path)], name)
+                .map_err(|e| format!("An image in this drawing cannot be saved: {e}"))?;
+        }
     }
+    Ok(())
 }
 
 /// Write a recovery copy, copying images before the document.
@@ -1191,11 +1347,11 @@ mod tests {
         assert_eq!(cache.bytes, 2);
     }
 
-    /// A file over 1 MB is not read before a save while its stamp is the one it was last seen
-    /// with. Here it could not be read at all, and the save still goes through.
+    /// Even a large file with the same stamp must be read before a save; otherwise an external
+    /// writer can change its contents without changing its length and timestamp.
     #[cfg(unix)]
     #[test]
-    fn a_large_file_with_an_unchanged_stamp_is_not_read_before_a_save() {
+    fn a_large_file_is_read_before_a_save_even_with_an_unchanged_stamp() {
         use std::os::unix::fs::PermissionsExt;
         let dir = private_test_dir("stamp-large");
         let path = dir.join("large.rune-canvas.json");
@@ -1208,14 +1364,19 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
         assert!(read_bytes(&path).is_err(), "the file cannot be read");
         document.meta.title = "b".repeat(MIB as usize + 1);
-        save_if_unchanged(&path, &last_seen, &document, &mut confirmed).unwrap();
-        assert_eq!(confirmed, file_stamp(&path), "the new stamp is recorded");
-        // Once the stamp differs the file is read, and a change made elsewhere is refused.
-        fs::write(
-            &path,
-            b"changed somewhere else, and longer than the drawing",
-        )
-        .unwrap();
+        assert!(save_if_unchanged(&path, &last_seen, &document, &mut confirmed).is_err());
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let changed = document_bytes(&document).unwrap();
+        assert_eq!(changed.len(), bytes.len());
+        fs::write(&path, &changed).unwrap();
+        let modified = confirmed.unwrap().1;
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(modified))
+            .unwrap();
+        assert_eq!(file_stamp(&path), confirmed);
         let outside = fs::read(&path).unwrap();
         document.meta.title = "c".repeat(MIB as usize + 1);
         assert!(save_if_unchanged(&path, &last_seen, &document, &mut confirmed).is_err());

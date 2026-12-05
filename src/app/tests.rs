@@ -278,6 +278,14 @@ fn test_directory(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("opendraw-{name}-{}", uuid::Uuid::new_v4().simple()))
 }
 
+fn visible_files(directory: &std::path::Path) -> usize {
+    std::fs::read_dir(directory)
+        .unwrap()
+        .filter_map(Result::ok)
+        .filter(|entry| !entry.file_name().to_string_lossy().starts_with('.'))
+        .count()
+}
+
 #[test]
 fn startup_is_blank_unless_a_document_was_explicitly_requested() {
     let (document, file, error) = startup_document(None);
@@ -322,7 +330,7 @@ fn default_save_uses_date_and_unique_index_then_autosaves() {
     assert_eq!(persistence::load(&first).unwrap().0, s.store.document);
     s.save_current().unwrap();
     assert_eq!(s.file.as_ref(), Some(&first));
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+    assert_eq!(visible_files(&dir), 2);
 
     let mut other = state();
     other.save_default_in(&dir, "2026-12-03").unwrap();
@@ -443,7 +451,7 @@ fn new_warns_before_discard_and_does_not_autosave_the_new_canvas() {
     s.insert("rect");
     close(&mut s, &mut Tx::default());
     assert_eq!(persistence::load(&path).unwrap().0, saved);
-    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    assert_eq!(visible_files(&dir), 1);
     drop(s);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -918,8 +926,8 @@ fn wheel_during_cancelled_move_never_persists_intermediate_geometry() {
     s.persistence.as_ref().unwrap().flush().unwrap();
     assert_eq!(persistence::load(&path).unwrap().0, doc);
     drop(s);
-    let _ = std::fs::remove_file(path);
-    let _ = std::fs::remove_dir(dir);
+    // The persistent document lock lives alongside the file.
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
