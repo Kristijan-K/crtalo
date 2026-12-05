@@ -6,7 +6,7 @@ use super::{AppState, Modal};
 use crate::export;
 use crate::import::{self, Format, Imported, Options};
 use crate::scene::{Author, Element, Hand, ImageData};
-use rune::{ClipboardContent, Tx};
+use rune::{ClipboardContent, FileDialogOptions, Tx};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -498,7 +498,7 @@ impl AppState {
         let added = self
             .assets
             .add_bytes(bytes)
-            .map_err(|e| format!("Cannot paste that picture: {e}"))?;
+            .map_err(|e| format!("The picture cannot be stored: {e}"))?;
         let [natural_w, natural_h] = added.natural;
         let zoom = self.store.document.viewport.zoom.max(0.0001);
         let room = [
@@ -524,13 +524,63 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return false;
         }
-        let mut e = match self.picture_element(bytes, 1.0) {
+        let e = match self.picture_element(bytes, 1.0) {
             Ok(e) => e,
             Err(message) => {
                 self.status = message;
                 return false;
             }
         };
+        self.add_picture_at(e, at)
+    }
+
+    /// The Image tool: ask the desktop portal for one picture file and place what is chosen at
+    /// the pointer. The position is taken now, before the chooser opens, so the picture lands
+    /// where the person was working even if they move the mouse while choosing.
+    pub fn choose_image(&mut self, tx: &mut Tx) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let at = self.cursor_world();
+        tx.open_file(
+            FileDialogOptions {
+                title: "Place an image".into(),
+                ..Default::default()
+            }
+            .filter("Images", &PICTURE_EXTENSIONS),
+            move |s: &mut AppState, result, _| match result {
+                Ok(Some(path)) => {
+                    s.import_picture(&path, at);
+                }
+                Ok(None) => {}
+                Err(e) => s.error = Some(e.to_string()),
+            },
+        );
+    }
+
+    /// Read one picture file through the same size-limited, regular-file-only path as paste
+    /// and drop, then place it centred on `at`. Storing it goes through the assets, so a file
+    /// that only looks like a picture is refused there rather than trusted by its name.
+    pub fn import_picture(&mut self, path: &Path, at: [f32; 2]) -> bool {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return false;
+        }
+        let e =
+            read_limited(path, MAX_FILE_BYTES).and_then(|bytes| self.picture_element(&bytes, 1.0));
+        match e {
+            Ok(e) => self.add_picture_at(e, at),
+            Err(error) => {
+                self.error = Some(format!("Cannot place {}: {error}", file_name(path)));
+                false
+            }
+        }
+    }
+
+    /// Put a finished picture element centred on `at` as one undo step.
+    fn add_picture_at(&mut self, mut e: Element, at: [f32; 2]) -> bool {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return false;
+        }
         e.x = at[0] - e.w / 2.0;
         e.y = at[1] - e.h / 2.0;
         !self.add_elements(vec![e], Vec::new()).is_empty()

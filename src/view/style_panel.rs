@@ -364,6 +364,29 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
     }
 }
 
+/// The visible way into the source editor for a timeline, ERD table or Markdown card: the
+/// same editor a double-click opens.
+fn edit_source_button(p: &Palette) -> El {
+    row()
+        .key("style-edit-source")
+        .gap(8.0)
+        .items_center()
+        .px(8.0)
+        .py(6.0)
+        .radius(6.0)
+        .fill(p.wash)
+        .border(1.0, p.border)
+        .role("button")
+        .label("Edit text")
+        .help("Edit the selected timeline, ERD table or Markdown source (Ctrl+E)")
+        .focusable(true)
+        .child(icon("text", p.ink))
+        .child(text("Edit text").font(type_::LABEL).color(p.ink))
+        .on_press(|s: &mut AppState| {
+            s.edit_selected_source();
+        })
+}
+
 /// The disclosure row that shows or hides the less common groups.
 fn more_toggle(p: &Palette, open: bool) -> El {
     row()
@@ -402,6 +425,10 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
     let fill_invalid = hex_invalid(&s.fill_hex.borrow());
 
     let mut body = col().key("style-body").gap(10.0).w_full();
+
+    if s.can_edit_source() {
+        body = body.child(section(p, "SOURCE", edit_source_button(p)));
+    }
 
     let stroke_label = if want.text_only {
         "TEXT COLOUR"

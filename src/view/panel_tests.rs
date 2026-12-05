@@ -1,6 +1,6 @@
 //! The style panel shows only the groups that apply to the selection or to the active tool.
 use crate::app::tests::{rect_at, rt_for, state};
-use crate::app::{AppState, Tool};
+use crate::app::{AppState, Modal, Tool};
 use crate::view;
 use rune::{Env, Runtime};
 
@@ -144,13 +144,55 @@ fn the_toolbar_never_overlaps_the_title_or_the_ai_box() {
 
 #[test]
 fn a_narrow_toolbar_keeps_the_rare_tools_in_a_more_flyout() {
+    let dir = std::env::temp_dir().join(format!(
+        "opendraw-toolbar-image-{}",
+        uuid::Uuid::new_v4().simple()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    let picture = dir.join("picture.png");
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::DynamicImage::new_rgb8(8, 8)
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    std::fs::write(&picture, bytes.into_inner()).unwrap();
+
     let mut rt = rt_sized(state(), 900.0, 600.0);
     assert!(!has(&rt, "tool-image"));
     click(&mut rt, "tool-more");
     assert!(has(&rt, "more-tool-image"));
     click(&mut rt, "more-tool-image");
-    assert_eq!(rt.state.tool, Tool::Image);
-    assert!(!has(&rt, "more-tools"), "choosing a tool closes the flyout");
+    assert!(
+        !has(&rt, "more-tools"),
+        "choosing the tool closes the flyout"
+    );
+    let (kind, options) = rt.file_dialog().expect("Image asks for a file");
+    assert_eq!(kind, rune::FileDialogKind::Open);
+    assert_eq!(options.filters[0].0, "Images");
+    rt.resolve_file_dialog(Some(picture)).unwrap();
+    rt.frame(0.02);
+    assert_eq!(rt.state.tool, Tool::Select);
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .any(|e| e.kind == "image"),
+        "the chosen picture is placed"
+    );
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_narrow_flyout_selects_laser_and_eyedropper_as_its_shortcuts_say() {
+    let mut rt = rt_sized(state(), 900.0, 600.0);
+    click(&mut rt, "tool-more");
+    click(&mut rt, "more-tool-laser");
+    assert_eq!(rt.state.tool, Tool::Laser);
+    click(&mut rt, "tool-more");
+    click(&mut rt, "more-tool-eyedropper");
+    assert_eq!(rt.state.tool, Tool::Eyedropper);
 }
 
 #[test]
@@ -200,6 +242,64 @@ fn insert_diagram_menu_creates_editable_shapes() {
             .any(|e| e.kind == "timeline")
     );
     assert!(rt.state.modal == crate::app::Modal::Text);
+}
+
+fn markdown_state(text: &str) -> (AppState, String) {
+    let mut s = state();
+    let mut card = crate::scene::Element::new("markdown", 400.0, 300.0);
+    card.markdown.as_mut().unwrap().text = text.into();
+    let id = card.id.clone();
+    s.store.document.elements.push(card);
+    s.selected = vec![id.clone()];
+    (s, id)
+}
+
+#[test]
+fn a_selected_markdown_card_has_a_visible_edit_button_that_opens_its_source() {
+    let (s, id) = markdown_state("# Old");
+    let mut rt = rt_for(s);
+    assert!(has(&rt, "style-edit-source"), "the Edit button is visible");
+    click(&mut rt, "style-edit-source");
+    assert!(matches!(rt.state.modal, Modal::Text));
+    assert_eq!(rt.state.edit_id.as_deref(), Some(id.as_str()));
+    assert_eq!(rt.state.edit.text, "# Old");
+}
+
+#[test]
+fn a_selected_erd_table_has_a_visible_edit_button_that_opens_its_fields() {
+    let mut s = state();
+    s.insert_erd();
+    let id = s.selected[0].clone();
+    let source = crate::architecture::editor_text(&s.store.document.elements[0]).unwrap();
+    let mut rt = rt_for(s);
+    assert!(has(&rt, "style-edit-source"));
+    click(&mut rt, "style-edit-source");
+    assert!(matches!(rt.state.modal, Modal::Text));
+    assert_eq!(rt.state.edit_id.as_deref(), Some(id.as_str()));
+    assert_eq!(rt.state.edit.text, source);
+}
+
+#[test]
+fn a_selected_timeline_has_a_visible_edit_button_that_opens_its_source() {
+    let mut s = state();
+    s.insert_timeline();
+    let id = s.selected[0].clone();
+    s.finish_text(true);
+    let mut rt = rt_for(s);
+    assert!(has(&rt, "style-edit-source"));
+    click(&mut rt, "style-edit-source");
+    assert!(matches!(rt.state.modal, Modal::Text));
+    assert_eq!(rt.state.edit_id.as_deref(), Some(id.as_str()));
+    assert_eq!(rt.state.edit.text, crate::timeline::EXAMPLE);
+}
+
+#[test]
+fn a_plain_rectangle_has_no_source_edit_affordance() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("box", 300.0, 300.0));
+    s.selected = vec!["box".into()];
+    let rt = rt_for(s);
+    assert!(!has(&rt, "style-edit-source"));
 }
 
 #[test]

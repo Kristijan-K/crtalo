@@ -256,6 +256,10 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 ))
                 .child(small(
                     p,
+                    "Ctrl+E  Edit the selected ERD, timeline or Markdown source",
+                ))
+                .child(small(
+                    p,
                     "Ctrl+N  New          Ctrl+O  Open          Ctrl+S  Save",
                 ))
                 .child(small(

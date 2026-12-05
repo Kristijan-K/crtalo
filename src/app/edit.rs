@@ -1,9 +1,74 @@
 //! Inserting, deleting, styling and text edits, each one undoable commit.
 use super::{AppState, Modal, Tool};
-use crate::scene::Author;
+use crate::scene::{Author, Element};
 use rune::TextEdit;
 
+/// The source text of `e` that has its own editor: an ERD table's field lines, a timeline's
+/// source, or a Markdown card's text. A label is not a source: double-click still edits one,
+/// but the Edit command leaves plain labels to that gesture.
+pub fn source_of(e: &Element) -> Option<String> {
+    crate::architecture::editor_text(e)
+        .or_else(|| e.timeline.as_ref().map(|t| t.text.clone()))
+        .or_else(|| e.markdown.as_ref().map(|m| m.text.clone()))
+}
+
+/// Whether `e` has a source editor, without copying its source. The style panel asks this
+/// every frame a source-bearing element is selected.
+pub fn has_source(e: &Element) -> bool {
+    e.table
+        .as_ref()
+        .is_some_and(|t| !t.row_ids.is_empty() && t.rows.first().is_some_and(|r| !r.is_empty()))
+        || e.timeline.is_some()
+        || e.markdown.is_some()
+}
+
 impl AppState {
+    /// The first selected element with a source editor, and that source.
+    fn selected_source(&self) -> Option<(String, String)> {
+        self.selected.iter().find_map(|id| {
+            let e = self.store.document.elements.iter().find(|e| &e.id == id)?;
+            if e.locked {
+                return None;
+            }
+            source_of(e).map(|text| (id.clone(), text))
+        })
+    }
+
+    /// Whether Edit text would open an editor for the selection.
+    pub fn can_edit_source(&self) -> bool {
+        self.selected.iter().any(|id| {
+            self.store
+                .document
+                .elements
+                .iter()
+                .find(|e| &e.id == id)
+                .is_some_and(|e| !e.locked && has_source(e))
+        })
+    }
+
+    /// Open the editor for the selected timeline, ERD table or Markdown card, exactly as a
+    /// double-click does. Returns whether it opened.
+    pub fn edit_selected_source(&mut self) -> bool {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return false;
+        }
+        let Some((id, source)) = self.selected_source() else {
+            return false;
+        };
+        self.begin_source_edit(id, source);
+        true
+    }
+
+    /// Put the text editor on `id`, holding `source`. A double-click and the Edit command
+    /// share this, so both save through `finish_text` the same way.
+    pub(super) fn begin_source_edit(&mut self, id: String, source: String) {
+        self.edit_id = Some(id);
+        self.draft_text = None;
+        self.edit = TextEdit::new(source);
+        self.edit.focused = true;
+        self.modal = Modal::Text;
+    }
+
     pub fn insert(&mut self, kind: &str) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
