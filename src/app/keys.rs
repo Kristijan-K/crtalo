@@ -18,6 +18,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         if s.paste_choice.take().is_some() {
             return true;
         }
+        // Escape first clears suggested scenes, leaving the drawing as it was.
+        if s.discard_scene_suggestions() {
+            return true;
+        }
         // Esc first ends a connector a click started, leaving the document as it was.
         if s.cancel_connector() {
             return true;
