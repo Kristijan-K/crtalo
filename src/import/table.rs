@@ -42,19 +42,21 @@ pub(crate) fn delimited_upto(
             beginning = false;
         } else if c == delim {
             row.push(std::mem::take(&mut cell));
+            check_width(&row, rows.len() + 1)?;
             beginning = true;
         } else if c == '\n' || c == '\r' {
             if c == '\r' && chars.peek() == Some(&'\n') {
                 chars.next();
             }
             row.push(std::mem::take(&mut cell));
+            check_width(&row, rows.len() + 1)?;
             rows.push(std::mem::take(&mut row));
             beginning = true;
         } else {
             cell.push(c);
             beginning = false;
         }
-        if rows.len() > max_rows || row.len() > COLS * 4 {
+        if rows.len() > max_rows {
             break;
         }
     }
@@ -63,9 +65,19 @@ pub(crate) fn delimited_upto(
     }
     if !row.is_empty() || !cell.is_empty() {
         row.push(cell);
+        check_width(&row, rows.len() + 1)?;
         rows.push(row);
     }
     Ok(rows)
+}
+
+/// Refuses a row wider than the reader keeps, so that no cells are dropped without an error.
+fn check_width(row: &[String], number: usize) -> Result<(), String> {
+    if row.len() > COLS * 4 {
+        Err(format!("row {number} has more than {} cells", COLS * 4))
+    } else {
+        Ok(())
+    }
 }
 fn markdown(s: &str) -> Vec<Vec<String>> {
     let mut result = Vec::new();

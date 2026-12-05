@@ -5,6 +5,7 @@
 use super::{Axis, Chart, Kind, Labels, Legend, Stack, slug};
 use crate::geometry::Point;
 use crate::scene::{Align, Dash, FillStyle};
+use std::collections::BTreeSet;
 
 /// The gap between the box and the chart's content.
 pub const PAD: f32 = 12.0;
@@ -26,6 +27,10 @@ const MIN_SAMPLES: usize = 32;
 const MAX_SAMPLES: usize = crate::chart::MAX_SAMPLES;
 /// The widest a slice or axis step may make the plan (a guard against silly steps).
 const MAX_TICKS: usize = 1_000;
+/// Tick values beyond this many steps from zero are not drawn: the arithmetic would lose the step.
+const TICK_LIMIT: f64 = 1e15;
+/// The most decimal places a number label is written with.
+const MAX_DECIMALS: usize = 15;
 
 /// The axis range and its tick values. `share` maps a value into 0..1 along the axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,15 +63,50 @@ pub struct Ticks {
     pub step: f64,
 }
 
-/// Rounds to 1-2-5 × 10^n steps covering lo..hi, with about `target` steps.
+/// Rounds to 1-2-5 × 10^n steps covering lo..hi, with about `target` steps. A range that cannot be
+/// stepped, or whose ticks would sit more than 1e15 steps from zero, gets no tick values, so the
+/// axis keeps its range and draws no labels.
 pub fn nice_ticks(lo: f64, hi: f64, target: usize) -> Ticks {
-    let (lo, hi) = if hi > lo {
-        (lo, hi)
-    } else {
-        let pad = if lo == 0.0 { 1.0 } else { lo.abs() * 0.1 };
-        (lo - pad, hi + pad)
-    };
-    let raw = (hi - lo) / target.max(1) as f64;
+    let target = target.max(1) as f64;
+    let (mut lo, mut hi) = if hi > lo { (lo, hi) } else { widen(lo, hi) };
+    let mut raw = (hi - lo) / target;
+    if !(raw.is_finite() && raw > 0.0) {
+        (lo, hi) = widen(lo, hi);
+        raw = (hi - lo) / target;
+    }
+    let step = nice_step(raw);
+    if !(step.is_finite() && step > 0.0) {
+        return Ticks {
+            lo,
+            hi,
+            values: Vec::new(),
+            step: 0.0,
+        };
+    }
+    let first = (lo / step).floor();
+    let last = (hi / step).ceil();
+    if !(first.abs() < TICK_LIMIT && last.abs() < TICK_LIMIT) {
+        return Ticks {
+            lo,
+            hi,
+            values: Vec::new(),
+            step,
+        };
+    }
+    let last = last.min(first + MAX_TICKS as f64);
+    let values = (first as i64..=last as i64)
+        .map(|k| round(k as f64 * step))
+        .collect();
+    Ticks {
+        lo: round(first * step),
+        hi: round(last * step),
+        values,
+        step,
+    }
+}
+
+/// The 1-2-5 step just above a raw step size. The raw size must be positive and finite.
+fn nice_step(raw: f64) -> f64 {
     let magnitude = 10f64.powf(raw.log10().floor());
     let norm = raw / magnitude;
     let factor = if norm <= 1.0 {
@@ -78,29 +118,36 @@ pub fn nice_ticks(lo: f64, hi: f64, target: usize) -> Ticks {
     } else {
         10.0
     };
-    let step = magnitude * factor;
-    let first = (lo / step).floor() as i64;
-    let last = (hi / step).ceil() as i64;
-    let last = last.min(first + MAX_TICKS as i64);
-    let values = (first..=last).map(|k| round(k as f64 * step)).collect();
-    Ticks {
-        lo: round(first as f64 * step),
-        hi: round(last as f64 * step),
-        values,
-        step,
-    }
+    magnitude * factor
+}
+
+/// Widens a flat or unusable range by a tenth of its size (by one when it sits at zero), so that it can be stepped.
+fn widen(lo: f64, hi: f64) -> (f64, f64) {
+    let size = lo.abs().max(hi.abs());
+    let pad = if size.is_finite() && size > 1e-300 {
+        size * 0.1
+    } else {
+        1.0
+    };
+    (lo - pad, hi + pad)
 }
 
 fn round(v: f64) -> f64 {
-    (v * 1e9).round() / 1e9
+    let scaled = v * 1e9;
+    if scaled.is_finite() {
+        scaled.round() / 1e9
+    } else {
+        v
+    }
 }
 
 /// The scale and tick values of one value axis. Its own min and max win over the data's range.
 /// A log axis puts ticks at powers of ten.
 pub fn axis_scale(axis: &Axis, lo: f64, hi: f64) -> (Scale, Vec<f64>, f64) {
     if axis.log {
-        let lo = axis.min.unwrap_or(lo).max(1e-12);
-        let hi = axis.max.unwrap_or(hi).max(lo * 10.0);
+        // The limits keep the decades within 1e-12 to 1e300, so a silly range cannot make billions of ticks.
+        let lo = axis.min.unwrap_or(lo).max(1e-12).min(1e299);
+        let hi = axis.max.unwrap_or(hi).max(lo * 10.0).min(1e300);
         let first = lo.log10().floor() as i32;
         let last = hi.log10().ceil() as i32;
         let values = (first..=last).map(|k| 10f64.powi(k)).collect();
@@ -126,16 +173,24 @@ pub fn axis_scale(axis: &Axis, lo: f64, hi: f64) -> (Scale, Vec<f64>, f64) {
     (scale, values, ticks.step)
 }
 
-/// Ticks at every multiple of `step` inside from..to, for a plot's x axis.
+/// Ticks at every multiple of `step` inside from..to, for a plot's x axis. A step that is not
+/// positive, or a range more than 1e15 steps from zero, gets no ticks.
 fn stepped(from: f64, to: f64, step: f64) -> (Scale, Vec<f64>, f64) {
     let scale = Scale {
         lo: from,
         hi: to,
         log: false,
     };
-    let first = (from / step).ceil() as i64;
-    let last = (to / step).floor() as i64;
-    let values = (first..=last.min(first + MAX_TICKS as i64))
+    if !(step.is_finite() && step > 0.0) {
+        return (scale, Vec::new(), step);
+    }
+    let first = (from / step).ceil();
+    let last = (to / step).floor();
+    if !(first.abs() < TICK_LIMIT && last.abs() < TICK_LIMIT) || last < first {
+        return (scale, Vec::new(), step);
+    }
+    let last = last.min(first + MAX_TICKS as f64);
+    let values = (first as i64..=last as i64)
         .map(|k| round(k as f64 * step))
         .collect();
     (scale, values, step)
@@ -149,7 +204,7 @@ pub fn format_number(v: f64, pattern: Option<&str>, step: f64) -> String {
         let decimals = if step >= 1.0 || step <= 0.0 {
             0
         } else {
-            (-step.log10()).ceil() as usize
+            ((-step.log10()).ceil() as usize).min(MAX_DECIMALS)
         };
         return trim_minus(format!("{v:.decimals$}"));
     };
@@ -159,7 +214,10 @@ pub fn format_number(v: f64, pattern: Option<&str>, step: f64) -> String {
         .find(|c: char| !"0#,.".contains(c))
         .unwrap_or(rest.len());
     let (digits, suffix) = rest.split_at(end);
-    let decimals = digits.split_once('.').map_or(0, |(_, d)| d.len());
+    let decimals = digits
+        .split_once('.')
+        .map_or(0, |(_, d)| d.len())
+        .min(MAX_DECIMALS);
     let body = trim_minus(format!("{:.*}", decimals, v));
     let body = if digits.contains(',') {
         group(&body)
@@ -296,7 +354,9 @@ pub struct Plan {
 
 impl Plan {
     fn push(&mut self, order: f32, shape: Shape) {
-        self.parts.push(Part { order, shape });
+        if finite_shape(&shape) {
+            self.parts.push(Part { order, shape });
+        }
     }
 
     fn text(&mut self, order: f32, rect: [f32; 4], text: &str, size: f32, align: Align) {
@@ -374,7 +434,42 @@ pub fn plan(chart: &Chart, w: f32, h: f32) -> Plan {
             );
         }
     }
+    plan.datums.retain(|d| finite_point(d.point));
+    unique_ids(&mut plan.datums);
     plan
+}
+
+/// Whether a point has two real coordinates.
+fn finite_point(p: Point) -> bool {
+    p[0].is_finite() && p[1].is_finite()
+}
+
+/// Whether every coordinate of a shape is a real number. Shapes that are not are never drawn.
+fn finite_shape(shape: &Shape) -> bool {
+    match shape {
+        Shape::Box { rect, .. } | Shape::Text { rect, .. } => rect.iter().all(|v| v.is_finite()),
+        Shape::Poly { points, .. } => points.iter().all(|p| finite_point(*p)),
+        Shape::Dot { centre, radius, .. } => finite_point(*centre) && radius.is_finite(),
+    }
+}
+
+/// Gives each data point its own id. A repeated id gets -2, -3 and so on, so a mark or arrow names one point.
+fn unique_ids(datums: &mut [Datum]) {
+    let original: BTreeSet<String> = datums.iter().map(|d| d.id.clone()).collect();
+    let mut used = BTreeSet::new();
+    for d in datums.iter_mut() {
+        if used.insert(d.id.clone()) {
+            continue;
+        }
+        let base = d.id.clone();
+        let fresh = (2..)
+            .map(|k| format!("{base}-{k}"))
+            .find(|c| !original.contains(c) && !used.contains(c));
+        if let Some(fresh) = fresh {
+            used.insert(fresh.clone());
+            d.id = fresh;
+        }
+    }
 }
 
 fn title_block(chart: &Chart, plan: &mut Plan, frame: &mut Frame) {
@@ -555,7 +650,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
             hi = hi.max(*v);
         }
     }
-    if lo > hi {
+    if lo > hi || !lo.is_finite() || !hi.is_finite() {
         (lo, hi) = (0.0, 1.0);
     }
     let percent = chart.stack == Stack::Percent;
@@ -621,6 +716,8 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         }
     };
 
+    // A log axis has no zero: a bar or area that starts at zero starts at the axis floor instead.
+    let floor = |v: f64| if scale.log && v <= 0.0 { scale.lo } else { v };
     gridlines(chart, plan, frame, &values, &value_at, horizontal);
     axes(plan, frame);
     tick_texts(
@@ -699,7 +796,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                     } else {
                         (0.0, v)
                     };
-                    let (a, b) = (value_at(start), value_at(end));
+                    let (a, b) = (value_at(floor(start)), value_at(end));
                     let centre = cat_centre(c);
                     let offset = if stacked { 0.0 } else { i as f32 * width };
                     let base = centre - group / 2.0 + offset;
@@ -718,6 +815,9 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                     } else {
                         rect
                     };
+                    if !rect.iter().all(|v| v.is_finite()) {
+                        continue;
+                    }
                     if (rect[2] - rect[0]).abs() < 0.05 || (rect[3] - rect[1]).abs() < 0.05 {
                         continue;
                     }
@@ -788,13 +888,18 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                 let mut runs: Vec<Vec<(usize, Point, f64)>> = Vec::new();
                 let mut run: Vec<(usize, Point, f64)> = Vec::new();
                 for c in 0..rows {
-                    match columns[i][c] {
-                        Some(v) => {
-                            let top = if stacked { prev[c] + v } else { v };
+                    // A point a log axis cannot show ends the run, as a missing value does.
+                    let point = columns[i][c].and_then(|v| {
+                        let top = if stacked { prev[c] + v } else { v };
+                        let p = [cat_centre(c), value_at(top)];
+                        finite_point(p).then_some((top, p))
+                    });
+                    match point {
+                        Some((top, p)) => {
                             if stacked {
                                 prev[c] = top;
                             }
-                            run.push((c, [cat_centre(c), value_at(top)], top));
+                            run.push((c, p, top));
                         }
                         None => {
                             if !run.is_empty() {
@@ -823,7 +928,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                             } else {
                                 0.0
                             };
-                            outline.push([cat_centre(*c), value_at(base)]);
+                            outline.push([cat_centre(*c), value_at(floor(base))]);
                         }
                         plan.push(
                             order,
@@ -1064,7 +1169,17 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         (true, Some(step), Some(from)) => stepped(from, chart.x.to.unwrap_or(from + step), step),
         _ => axis_scale(&chart.x, x_lo, x_hi),
     };
-    let (y_scale, y_values, y_step) = axis_scale(&chart.y, y_lo, y_hi);
+    // A plot's y range is its from and to (or min and max), as its x range is; the data sets it only without them.
+    let y_axis = if is_plot {
+        Axis {
+            min: chart.y.from.or(chart.y.min),
+            max: chart.y.to.or(chart.y.max),
+            ..chart.y.clone()
+        }
+    } else {
+        chart.y.clone()
+    };
+    let (y_scale, y_values, y_step) = axis_scale(&y_axis, y_lo, y_hi);
     let y_labels = tick_labels(&y_values, chart.y.format.as_deref(), y_step);
     let x_labels = tick_labels(&x_values, chart.x.format.as_deref(), x_step);
     let tick_w = widest(&y_labels, TICK_SIZE);
