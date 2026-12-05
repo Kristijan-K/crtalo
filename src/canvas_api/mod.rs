@@ -321,10 +321,11 @@ pub struct ExportRequest {
     pub paper: Option<String>,
     pub seconds: f64,
     pub show_tip: bool,
-    /// Render the whole app window, with its toolbar and panels, instead of the canvas alone.
-    /// Off by default; for feature demos. See `render::chrome`.
+    /// Draw the app window frame, with its toolbar and panels, around the replay instead of the
+    /// canvas alone. Off by default; for feature demos. A drawn frame, not a screen capture.
+    /// See `render::chrome`.
     pub chrome: bool,
-    /// Checked events played in that window: clicks, drags and keys on the real toolbar.
+    /// Checked synthetic events replayed on a copy of the app: clicks, drags and keys.
     pub script: Vec<Value>,
 }
 

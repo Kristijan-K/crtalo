@@ -2,6 +2,7 @@
 //! a cursor that lifts. Built on `ink::timeline`; the last frame is always the original document.
 use crate::geometry::{self, Index, Point};
 use crate::ink::{self, Current, HandProfile, Pose, StrokeInput, Timed, timeline};
+use crate::render::Theme;
 use crate::scene::{Align, Anchor, Brush, Document, Element, FillStyle, Hand, SourceData, Stage};
 use std::collections::HashMap;
 
@@ -26,13 +27,14 @@ struct Part {
     gesture: bool,
 }
 
-/// One line of a clean text label as it is written, left to right.
+/// One line of a label as it is written, left to right.
 struct Writing {
     line: String,
-    /// Top left of the line, relative to the element.
-    at: Point,
     /// Replay seconds of the pen per character.
     step: f32,
+    /// The text-only element this line is drawn as while it is being written. Its label is filled
+    /// in one character at a time; it is never part of the finished drawing.
+    template: Element,
 }
 
 /// Seconds the pen takes to write one character of a clean text label, before the replay's pace.
@@ -186,13 +188,53 @@ fn regions(e: &Element) -> Vec<Vec<Point>> {
     }
 }
 
-/// A clean text label, one line at a time, as the pen writes it: along each line, one character
-/// per step, so the label reads as it is written and its pen is on the character being written.
-fn text_lines(e: &Element, source: usize) -> Vec<Part> {
+/// The text-only element one line of a label is drawn as while it is being written. It keeps the
+/// finished label's font, size, colour and turn, but has no box, outline or fill of its own.
+fn label_template(
+    e: &Element,
+    left: f32,
+    top: f32,
+    width: f32,
+    height: f32,
+    size: f32,
+    colour: &str,
+) -> Element {
+    let centre = geometry::centre(e);
+    let middle = geometry::rotate(
+        [e.x + left + width / 2.0, e.y + top + height / 2.0],
+        centre,
+        e.rotation,
+    );
+    let mut t = Element::new("text", 0.0, 0.0);
+    t.x = middle[0] - width / 2.0;
+    t.y = middle[1] - height / 2.0;
+    (t.w, t.h) = (width.max(1.0), height.max(1.0));
+    t.rotation = e.rotation;
+    t.style.font = Some(geometry::font(e));
+    t.style.font_size = Some(size);
+    t.style.align = Some(Align::Left);
+    t.style.text_color = Some(colour.to_owned());
+    t.style.stroke = colour.to_owned();
+    t.style.stroke_width = 0.0;
+    t.style.fill = "transparent".into();
+    t.style.fill_style = FillStyle::None;
+    t.style.opacity = e.style.opacity;
+    t
+}
+
+/// A label, one line at a time, as the pen writes it: along each line, one character per step, so
+/// the label reads as it is written and its pen is on the character being written. Works for a
+/// text element and for the label of a sticky, shape, pin or UI box, in the label's own layout and
+/// turn. The finished element still replaces every one of these lines at the end.
+fn text_lines(e: &Element, source: usize, theme: &Theme) -> Vec<Part> {
     let Some(placed) = crate::render::text::place(e) else {
         return Vec::new();
     };
     let size = placed.look.size;
+    let line_height = size * crate::render::text::LINE;
+    // The full hex, alpha included: a translucent label stays translucent while it is written.
+    let colour = theme.label(e).hex();
+    let colour = colour.as_str();
     let mut out = Vec::new();
     for (number, line) in placed.lines.iter().enumerate() {
         let count = line.chars().count();
@@ -206,9 +248,13 @@ fn text_lines(e: &Element, source: usize) -> Vec<Part> {
                 Align::Center => (placed.width - used) / 2.0,
                 Align::Right => placed.width - used,
             };
-        let top = placed.at[1] + number as f32 * size * crate::render::text::LINE;
-        // The pen runs along the middle of the line, through the end of each character.
+        let top = placed.at[1] + number as f32 * line_height;
+        let height = line_height * 1.02;
+        let template = label_template(e, left, top, used + 1.0, height, size, colour);
+        // The pen runs along the middle of the line, through the end of each character. A turned
+        // label is written along the same turned line the finished text sits on.
         let middle = top + size * 0.5;
+        let centre = geometry::centre(e);
         let mut samples = Vec::with_capacity(count + 1);
         for k in 0..=count {
             let x = if count <= WRITE_EXACT {
@@ -217,9 +263,10 @@ fn text_lines(e: &Element, source: usize) -> Vec<Part> {
             } else {
                 left + used * k as f32 / count as f32
             };
+            let point = geometry::rotate([e.x + x, e.y + middle], centre, e.rotation);
             samples.push(ink::Sample {
-                x: e.x + x,
-                y: e.y + middle,
+                x: point[0],
+                y: point[1],
                 width: size,
                 t: k as f32 * WRITE_STEP,
             });
@@ -232,14 +279,14 @@ fn text_lines(e: &Element, source: usize) -> Vec<Part> {
                 corners: Vec::new(),
             },
             brush: Brush::Ink,
-            colour: e.style.stroke.clone(),
+            colour: colour.to_owned(),
             width: size,
             opacity: e.style.opacity,
             is_fill: false,
             writing: Some(Writing {
                 line: line.clone(),
-                at: [left, top],
                 step: WRITE_STEP,
+                template,
             }),
             clock: None,
             pop: false,
@@ -247,6 +294,26 @@ fn text_lines(e: &Element, source: usize) -> Vec<Part> {
         });
     }
     out
+}
+
+/// Whether an element's label is drawn by the text layout that `text_lines` knows. Frames and
+/// lanes put their title in their own band, lines and arrows centre it on the path, and code,
+/// Markdown and table cards draw their own text: those keep their finished form for now.
+fn label_writing_kind(e: &Element) -> bool {
+    matches!(
+        e.kind.as_str(),
+        "text"
+            | "sticky"
+            | "rect"
+            | "ellipse"
+            | "diamond"
+            | "database"
+            | "ui_button"
+            | "ui_input"
+            | "ui_card"
+            | "ui_modal"
+            | "ui_navbar"
+    ) || (e.kind == "freehand" && e.closed)
 }
 
 /// Seconds of replay per distinct event time on a timeline's clock.
@@ -498,6 +565,7 @@ fn timeline_parts(
     i: usize,
     groups: &[&Link],
     mine: Option<&HandProfile>,
+    theme: &Theme,
 ) -> Vec<Part> {
     let e = &document.elements[i];
     // A timeline that does not parse has no clock, and is shown whole from the start.
@@ -534,12 +602,11 @@ fn timeline_parts(
         ));
         let view = view_at(document, i, group.t);
         let index = Index::new(&view);
-        let first = out.len();
         // The arrows to the milestone are traced first. Then the other end and its children pop in
         // whole, and any arrow among its children is traced once they are there.
         for &arrow in &group.arrows {
             let from = out.len();
-            out.extend(element_parts(&view, &index, arrow, mine));
+            out.extend(element_parts(&view, &index, arrow, mine, theme));
             for part in &mut out[from..] {
                 hurry(part, LINKED_ARROW_SPEED);
             }
@@ -555,7 +622,7 @@ fn timeline_parts(
             out.push(pop_part(&view, &index, member));
         }
         for member in connectors {
-            out.extend(element_parts(&view, &index, member, mine));
+            out.extend(element_parts(&view, &index, member, mine, theme));
         }
         out.push(hold(e, i, point(group.t), group.t));
         // The group's parts are one gesture for the pen's timing. The clock stretches are not.
@@ -580,6 +647,7 @@ fn plan(
     document: &Document,
     mine: Option<&HandProfile>,
     only: Option<&std::collections::HashSet<String>>,
+    theme: &Theme,
 ) -> Vec<Part> {
     let keep = |i: usize| {
         let e = &document.elements[i];
@@ -617,10 +685,10 @@ fn plan(
         }
         if document.elements[i].kind == "timeline" {
             let groups: Vec<&Link> = links.iter().filter(|link| link.timeline == i).collect();
-            parts.extend(timeline_parts(document, i, &groups, mine));
+            parts.extend(timeline_parts(document, i, &groups, mine, theme));
             continue;
         }
-        parts.extend(element_parts(document, &index, i, mine));
+        parts.extend(element_parts(document, &index, i, mine, theme));
     }
     parts
 }
@@ -631,6 +699,7 @@ fn element_parts(
     index: &Index,
     i: usize,
     mine: Option<&HandProfile>,
+    theme: &Theme,
 ) -> Vec<Part> {
     let mut parts = Vec::new();
     let e = &document.elements[i];
@@ -677,7 +746,7 @@ fn element_parts(
     }
     let visible_outline = e.style.stroke != "transparent" && e.style.stroke_width > 0.0;
     if e.kind == "text" {
-        parts.extend(text_lines(e, i));
+        parts.extend(text_lines(e, i, theme));
         return parts;
     }
     if e.kind == "freehand" && visible_outline {
@@ -828,6 +897,11 @@ fn element_parts(
             }
         }
     }
+    // Labels are written after the box or shape they sit on, and the finished element replaces
+    // the written lines at the end.
+    if label_writing_kind(e) {
+        parts.extend(text_lines(e, i, theme));
+    }
     parts
 }
 
@@ -841,7 +915,8 @@ pub fn painted_bounds(
     show_tip: bool,
 ) -> Option<[f32; 4]> {
     let mut result: Option<[f32; 4]> = None;
-    for part in plan(document, mine, None) {
+    let theme = Theme::on_paper(document.meta.paper.as_deref(), false);
+    for part in plan(document, mine, None, &theme) {
         let source = &document.elements[part.source];
         if !keep(source) {
             continue;
@@ -1094,17 +1169,32 @@ pub struct ReplayPlan {
 }
 
 impl ReplayPlan {
+    #[cfg(test)]
     pub fn new(document: &Document, target: Option<f32>, mine: Option<&HandProfile>) -> Self {
-        Self::only(document, target, mine, None)
+        Self::only_themed(document, target, mine, None, false)
     }
 
+    #[cfg(test)]
     pub fn only(
         document: &Document,
         target: Option<f32>,
         mine: Option<&HandProfile>,
         only: Option<&std::collections::HashSet<String>>,
     ) -> Self {
-        let parts = plan(document, mine, only);
+        Self::only_themed(document, target, mine, only, false)
+    }
+
+    /// A plan for a window in the light or dark look. The look decides the colour of a label while
+    /// it is being written; the finished frame always takes the element's own style.
+    pub fn only_themed(
+        document: &Document,
+        target: Option<f32>,
+        mine: Option<&HandProfile>,
+        only: Option<&std::collections::HashSet<String>>,
+        dark: bool,
+    ) -> Self {
+        let theme = Theme::on_paper(document.meta.paper.as_deref(), dark);
+        let parts = plan(document, mine, only, &theme);
         let mut colours = Vec::new();
         let timed: Vec<Timed> = parts
             .iter()
@@ -1324,18 +1414,13 @@ fn tag_source(mut part: Element, source: &Element) -> Element {
     part
 }
 
-/// The first `shown` characters of one line of a clean text label, in the label's own style and
-/// place. Left aligned at the line's place, so the characters already written stay where they are.
+/// The first `shown` characters of one line of a label, in the label's own style and place. It is
+/// a text-only element, so a sticky or a shape's label can be written without drawing its card or
+/// box again.
 fn written(id: String, source: &Element, writing: &Writing, shown: usize) -> Element {
-    let size = crate::geometry::font_size(source);
-    let mut e = source.clone();
+    let mut e = writing.template.clone();
     e.id = id;
     e.label = Some(writing.line.chars().take(shown).collect());
-    e.x = source.x + writing.at[0];
-    e.y = source.y + writing.at[1];
-    // One line, as tall as the line's height, so the layout keeps it on a single row.
-    e.h = size * crate::render::text::LINE * 1.02;
-    e.style.align = Some(Align::Left);
     tag_source(e, source)
 }
 
@@ -1624,7 +1709,7 @@ mod tests {
         label.style.stroke = "#5541bf".into();
         label.style.stroke_width = 2.0;
         doc.elements.push(label);
-        let parts = plan(&doc, None, None);
+        let parts = plan(&doc, None, None, &Theme::on_paper(None, false));
         assert!(!parts.is_empty());
         for part in &parts {
             assert!(part.writing.is_some(), "a label part is writing, not a box");
@@ -1688,6 +1773,185 @@ mod tests {
                 .iter()
                 .any(|e| e.id.starts_with("opendraw-replay-0-text-"))
         );
+    }
+
+    /// The replay seconds covering every written line of one source element.
+    fn writing_span(plan: &ReplayPlan, source: usize) -> Option<(f32, f32)> {
+        plan.parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| part.source == source && part.writing.is_some())
+            .map(|(i, _)| plan.line.stroke(i).unwrap())
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+    }
+
+    /// What the replay shows as written label text for one source element, in painting order.
+    fn written_labels(frame: &Document, source: usize) -> Vec<String> {
+        frame
+            .elements
+            .iter()
+            .filter(|e| e.id.starts_with(&format!("opendraw-replay-{source}-text-")))
+            .filter_map(|e| e.label.clone())
+            .collect()
+    }
+
+    #[test]
+    fn a_wrapped_multiline_label_is_written_line_by_line_and_ends_as_the_label() {
+        let mut doc = Document::default();
+        let mut label = Element::new("text", 0.0, 0.0);
+        label.id = "paragraph".into();
+        (label.x, label.y, label.w, label.h) = (100.0, 100.0, 190.0, 120.0);
+        label.label = Some("The quick brown fox jumps over the lazy dog".into());
+        label.style.stroke = "#3a241a".into();
+        doc.elements.push(label.clone());
+        let placed = crate::render::text::place(&label).expect("the label wraps");
+        assert!(placed.lines.len() > 1, "{:?}", placed.lines);
+        let plan = ReplayPlan::new(&doc, Some(4.0), None);
+        let lines: Vec<(f32, f32)> = plan
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| part.source == 0 && part.writing.is_some())
+            .map(|(i, _)| plan.line.stroke(i).unwrap())
+            .collect();
+        assert_eq!(
+            lines.len(),
+            placed.lines.iter().filter(|line| !line.is_empty()).count()
+        );
+        // While the second line is being written the first is complete and the second is a
+        // prefix, so the label reads as one piece of writing rather than a pop-in.
+        let (start, end) = lines[1];
+        let frame = plan.moment(&doc, (start + end) / 2.0, false);
+        let shown = written_labels(&frame, 0);
+        assert_eq!(shown.len(), 2, "{shown:?}");
+        assert_eq!(shown[0], placed.lines[0]);
+        assert!(shown[1].chars().count() < placed.lines[1].chars().count());
+        assert!(placed.lines[1].starts_with(&shown[1]));
+        assert!(
+            !frame.elements.iter().any(|e| e.id == "paragraph"),
+            "the finished label must wait for its last line"
+        );
+        assert_eq!(plan.moment(&doc, plan.line.duration, false), doc);
+    }
+
+    #[test]
+    fn a_sticky_note_and_a_pin_are_written_after_their_boxes_and_finish_as_the_document() {
+        let mut doc = Document::default();
+        let mut note = Element::new("sticky", 0.0, 0.0);
+        note.id = "note".into();
+        (note.x, note.y, note.w, note.h) = (100.0, 100.0, 180.0, 140.0);
+        note.label = Some("Ship it".into());
+        note.style.fill = "#ffe99a".into();
+        let mut pin = crate::app::annotate::make_pin([420.0, 180.0], 12, "#e03131");
+        pin.id = "pin2".into();
+        doc.elements = vec![note.clone(), pin.clone()];
+        let plan = ReplayPlan::new(&doc, Some(4.0), None);
+        for (source, expected) in [(0, "Ship it"), (1, "12")] {
+            let (start, end) = writing_span(&plan, source).expect("the label is written");
+            assert!(end > start);
+            let frame = plan.moment(&doc, start + (end - start) * 0.5, false);
+            let shown = written_labels(&frame, source);
+            assert_eq!(shown.len(), 1, "source {source}: {shown:?}");
+            assert!(expected.starts_with(&shown[0]), "{shown:?}");
+            assert!(!shown[0].is_empty());
+            assert!(
+                !frame
+                    .elements
+                    .iter()
+                    .any(|e| e.id == doc.elements[source].id),
+                "source {source} is still being written"
+            );
+        }
+        assert_eq!(plan.moment(&doc, plan.line.duration, false), doc);
+    }
+
+    #[test]
+    fn code_markdown_and_table_cards_keep_their_text_for_the_finished_card() {
+        let mut doc = Document::default();
+        let mut code = Element::new("code", 0.0, 0.0);
+        code.id = "code".into();
+        code.code.as_mut().unwrap().text = "fn main() {}\n    println!();".into();
+        let mut table = Element::new("table", 0.0, 0.0);
+        table.id = "table".into();
+        table.table.as_mut().unwrap().rows = vec![
+            vec!["Name".into(), "Value".into()],
+            vec!["a".into(), "1".into()],
+        ];
+        let mut markdown = Element::new("markdown", 0.0, 0.0);
+        markdown.id = "notes".into();
+        markdown.markdown.as_mut().unwrap().text = "# Notes\n\nA paragraph.".into();
+        doc.elements = vec![code, table, markdown];
+        let plan = ReplayPlan::new(&doc, Some(4.0), None);
+        assert!(
+            plan.parts.iter().all(|part| part.writing.is_none()),
+            "card bodies are not typed yet"
+        );
+        let (duration, _) = plan.schedule().unwrap();
+        assert_eq!(plan.moment(&doc, duration, false), doc);
+    }
+
+    #[test]
+    fn a_rotated_label_is_written_along_its_turned_line() {
+        let mut doc = Document::default();
+        let mut label = Element::new("text", 0.0, 0.0);
+        label.id = "turned".into();
+        (label.x, label.y, label.w, label.h) = (180.0, 120.0, 220.0, 44.0);
+        label.rotation = 32.0;
+        label.label = Some("Turned label".into());
+        label.style.stroke = "#123456".into();
+        doc.elements.push(label.clone());
+        let plan = ReplayPlan::new(&doc, Some(3.0), None);
+        let (start, end) = writing_span(&plan, 0).unwrap();
+        let frame = plan.moment(&doc, (start + end) / 2.0, false);
+        let overlay = frame
+            .elements
+            .iter()
+            .find(|e| e.id.starts_with("opendraw-replay-0-text-"))
+            .expect("a written overlay");
+        assert!((overlay.rotation - label.rotation).abs() < 1e-4);
+        let placed = crate::render::text::place(&label).unwrap();
+        let used = crate::render::text::advance(&placed.lines[0], placed.look);
+        let left = placed.at[0]
+            + match placed.align {
+                Align::Left => 0.0,
+                Align::Center => (placed.width - used) / 2.0,
+                Align::Right => placed.width - used,
+            };
+        let top = placed.at[1];
+        let height = placed.look.size * crate::render::text::LINE * 1.02;
+        let expected = geometry::rotate(
+            [
+                label.x + left + (used + 1.0) / 2.0,
+                label.y + top + height / 2.0,
+            ],
+            geometry::centre(&label),
+            label.rotation,
+        );
+        let centre = [overlay.x + overlay.w / 2.0, overlay.y + overlay.h / 2.0];
+        assert!(
+            (centre[0] - expected[0]).abs() < 1.5 && (centre[1] - expected[1]).abs() < 1.5,
+            "{centre:?} is not {expected:?}"
+        );
+        // The pen follows the same turned line: every sample is on it.
+        let part = plan
+            .parts
+            .iter()
+            .find(|part| part.source == 0 && part.writing.is_some())
+            .unwrap();
+        let (from, to) = (
+            part.stroke.samples.first().unwrap(),
+            part.stroke.samples.last().unwrap(),
+        );
+        for sample in &part.stroke.samples {
+            let along =
+                (sample.x - from.x) * (to.x - from.x) + (sample.y - from.y) * (to.y - from.y);
+            let cross =
+                (sample.x - from.x) * (to.y - from.y) - (sample.y - from.y) * (to.x - from.x);
+            let length = (to.x - from.x).hypot(to.y - from.y).max(1e-6);
+            assert!(along >= -1e-3 && along <= length * length + 1e-3);
+            assert!(cross.abs() / length < 0.05, "pen is off the turned line");
+        }
+        assert_eq!(plan.moment(&doc, plan.line.duration, false), doc);
     }
 
     #[test]
@@ -1789,7 +2053,7 @@ mod tests {
         );
         let mut doc = Document::default();
         doc.elements.push(arrow);
-        let parts = plan(&doc, None, None);
+        let parts = plan(&doc, None, None, &Theme::on_paper(None, false));
         assert_eq!(parts.len(), 2);
         for (sample, point) in parts[1].stroke.samples.iter().zip(&expected.strokes[0]) {
             assert!((sample.x - point[0]).abs() < 0.001 && (sample.y - point[1]).abs() < 0.001);
@@ -1807,7 +2071,7 @@ mod tests {
         let h = geometry::element_head(&arrow, Arrowhead::ZeroOrOne, &path);
         let mut doc = Document::default();
         doc.elements.push(arrow);
-        let parts = plan(&doc, None, None);
+        let parts = plan(&doc, None, None, &Theme::on_paper(None, false));
         let last = parts[0].stroke.samples.last().unwrap();
         assert!((last.x - (110.0 - h.trim)).abs() < 0.01);
         assert!(
@@ -2018,7 +2282,7 @@ mod tests {
         contour.style.fill = "transparent".into();
         contour.stage = Some(Stage::Contour);
         doc.elements = vec![wash, contour];
-        let parts = plan(&doc, None, None);
+        let parts = plan(&doc, None, None, &Theme::on_paper(None, false));
         assert_eq!(parts[0].source, 1);
         assert!(
             parts
@@ -2036,7 +2300,7 @@ mod tests {
         e.style.fill = "#e9772c".into();
         e.style.fill_style = FillStyle::Marker;
         doc.elements.push(e);
-        let parts = plan(&doc, None, None);
+        let parts = plan(&doc, None, None, &Theme::on_paper(None, false));
         assert!(
             parts
                 .iter()
@@ -2068,7 +2332,7 @@ mod tests {
             natural: false,
         });
         doc.elements.push(e.clone());
-        let actual = &plan(&doc, None, None)[0].stroke;
+        let actual = &plan(&doc, None, None, &Theme::on_paper(None, false))[0].stroke;
         assert_eq!(actual.samples.len(), expected.samples.len());
         for (a, b) in actual.samples.iter().zip(&expected.samples) {
             assert!((a.x - b.x - e.x).abs() < 0.02 && (a.y - b.y - e.y).abs() < 0.02);
@@ -2352,6 +2616,40 @@ mod timeline_replay_tests {
             "{:?}",
             [l, t, r, b]
         );
+    }
+
+    #[test]
+    fn a_written_label_does_not_disturb_the_clock_or_the_last_frame() {
+        let mut doc = timeline_document(crate::timeline::EXAMPLE);
+        let mut label = Element::new("text", 0.0, 0.0);
+        label.id = "caption".into();
+        (label.x, label.y, label.w, label.h) = (80.0, 760.0, 260.0, 40.0);
+        label.label = Some("A written caption".into());
+        doc.elements.push(label);
+        let plan = ReplayPlan::new(&doc, None, None);
+        let (start, end) = plan.line.stroke(0).expect("the clock is the first stroke");
+        let mid = plan.moment(&doc, (start + end) / 2.0, false);
+        let until = timeline_of(&mid)
+            .expect("the timeline is drawn")
+            .expect("the clock is cut at its middle");
+        assert!((until - 2007.5).abs() < 0.2, "{until}");
+        let caption = plan
+            .parts
+            .iter()
+            .enumerate()
+            .filter(|(_, part)| part.source == 1 && part.writing.is_some())
+            .map(|(i, _)| plan.line.stroke(i).unwrap())
+            .reduce(|a, b| (a.0.min(b.0), a.1.max(b.1)))
+            .expect("the caption is written");
+        let frame = plan.moment(&doc, (caption.0 + caption.1) / 2.0, false);
+        assert!(
+            frame
+                .elements
+                .iter()
+                .any(|e| e.id.starts_with("opendraw-replay-1-text-") && e.label.is_some())
+        );
+        let (duration, _) = plan.schedule().unwrap();
+        assert_eq!(plan.moment(&doc, duration, false), doc);
     }
 
     #[test]

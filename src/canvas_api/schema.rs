@@ -515,7 +515,7 @@ fn headless() -> Vec<Tool> {
             title: "Export a drawing",
             read_only: false,
             destructive: false,
-            description: r##"Export png, svg, pdf, mp4 or gif. Content crops include ink; "page" uses the page. mp4/gif replay; call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
+            description: r##"Export png, svg, pdf, mp4 or gif. Content crops include ink; "page" uses the page. mp4/gif replay the drawing (not screen capture); call wait. Example: {"id":"…","format":"mp4","seconds":12,"show_tip":true}"##,
             schema: object(
                 &["id", "format"],
                 json!({
@@ -529,8 +529,8 @@ fn headless() -> Vec<Tool> {
                     "paper": text("#rrggbb or none"),
                     "seconds": {"type":"number","minimum":2,"maximum":60},
                     "show_tip": {"type":"boolean","description":"Widen the video crop for the pen"},
-                    "chrome": {"type":"boolean","description":"Off by default: render the app window with its toolbars (png, mp4, gif)"},
-                    "ui_script": {"type":"array","maxItems":300,"description":"With chrome: clicks, drags and keys to play, see the skill","items":{"type":"object"}},
+                    "chrome": {"type":"boolean","description":"Off by default: draw the app window frame around the replay (png, mp4, gif). Drawn, not a screen recording"},
+                    "ui_script": {"type":"array","maxItems":300,"description":"With chrome: synthetic clicks, drags and keys played on a copy, not recorded. See the skill","items":{"type":"object"}},
                 }),
             ),
         },
@@ -602,7 +602,7 @@ pub fn plan_schema() -> Value {
                     "bindings": {"type":"object","properties":{"start_id":{"type":"string"},"end_id":{"type":"string"}}}
                 }))}
             })),
-            "video": {"type":"object","properties":{"duration_seconds":{"type":"number","minimum":2,"maximum":60},"show_tip":{"type":"boolean"},"chrome":{"type":"boolean"}}}
+            "video": {"type":"object","properties":{"duration_seconds":{"type":"number","minimum":2,"maximum":60},"show_tip":{"type":"boolean"},"chrome":{"type":"boolean","description":"Draw the app window frame; not a screen recording"}}}
         }),
     )
 }

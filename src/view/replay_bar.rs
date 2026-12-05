@@ -47,11 +47,13 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         ))
         .child(speeds)
         .child(
+
             button(p, "Export…", false)
                 .key("replay-export")
                 .label("Export this replay")
-                .help("Choose MP4 or GIF, the replay length, theme, crop, output size and the app window")
+                .help("Choose MP4 or GIF, the replay length, theme, crop, output size and the drawn app-window frame. The video redraws the drawing; it does not record your screen.")
                 .on_press(|s: &mut AppState| s.open_replay_export()),
+
         )
         .child(
             button(p, "Close", false)

@@ -67,7 +67,7 @@ Write only what was asked for. Do not name the parts of a picture nobody asked t
 - Wrong input changes nothing and lists every problem at once with its path.
 - Change what is wrong with `revise`; do not draw over it. `style` sets `font`, `font_size`, `align`, `text_color`, `corner_radius`, `route`, `dash` and `fill_angle`.
 - Every `look` returns a picture or an error. `crop` is `[x,y,w,h]`, `"drawing"`, `"page"`, `"all"`, an id or a group. Content crops include painted ink, rotated objects and labels.
-- `export` png, svg or pdf crops to the drawing with a margin. Use `"crop":"page"` for the whole page. It returns the file's url and its local path. Video with `show_tip` uses a wider crop for the moving pen and shadow.
+- `export` png, svg or pdf crops to the drawing with a margin. Use `"crop":"page"` for the whole page. It returns the file's url and its local path. Video with `show_tip` uses a wider crop for the moving pen and shadow. Video replays the drawing (not a screen recording); `chrome` frames it, `ui_script` scripts it.
 
 ## Example
 

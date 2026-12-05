@@ -2,6 +2,8 @@
 
 Use this reference to get a drawing out of OpenDraw: a picture, an SVG, a replay video or GIF, and where the files are. Each export is a call on the drawing's `id`. Copy from the `export` and `wait` calls at the end of the examples.
 
+A replay is reconstructed from the drawing's elements and recorded strokes. It is not a screen recording, a window capture or a recording of anyone's pointer or keyboard.
+
 ## Formats
 
 | `format` | Call | What comes back |
@@ -21,8 +23,8 @@ Use this reference to get a drawing out of OpenDraw: a picture, an SVG, a replay
 - `paper`: a colour such as `#fbf8f1`, or `none` for a transparent background (the PNG is RGBA).
 - `seconds`: the length of a replay, from 2 to 60 (default 8), for `mp4` and `gif`.
 - `show_tip`: shows the moving pen in a replay, and widens the crop to take it in.
-- `chrome`: **off by default.** `true` renders the whole app window, with its toolbar and panels around the drawing, instead of the canvas alone. It works for `png`, `mp4` and `gif`, at 1280×800, with the drawing fitted to the free part of the window (the answer's `frame` gives the zoom and view). It always shows the whole drawing: use `crop: "drawing"` and no `scale` or size. Use it for feature demos. An `mp4` then replays the drawing inside the window. Without `ui_script` it is a rendered window, not a recording of what someone did in the app.
-- `ui_script`: with `chrome`, a list of clicks, drags and key presses played on the real toolbar, so the video shows how an option is chosen. The pointer ripples where it presses and keys show as keycaps. The video is as long as the script (up to 60 seconds) and `seconds` is ignored. See [UI scripts](#ui-scripts).
+- `chrome`: **off by default.** `true` draws the app window frame, with its toolbar and panels around the drawing, instead of the canvas alone. It works for `png`, `mp4` and `gif`, at 1280×800, with the drawing fitted to the free part of the window (the answer's `frame` gives the zoom and view). It always shows the whole drawing: use `crop: "drawing"` and no `scale` or size. The frame is drawn, not captured; an `mp4` replays the drawing inside it. Without `ui_script` it is not a recording of what someone did in the app.
+- `ui_script`: with `chrome`, a list of synthetic clicks, drags and key presses replayed on a copy of the app, so the video shows how an option is chosen. The pointer ripples where it presses and keys show as keycaps. This is scripted playback for a demo, not a recording of a person using the app. The video is as long as the script (up to 60 seconds) and `seconds` is ignored. See [UI scripts](#ui-scripts).
 
 ## UI scripts
 
@@ -36,7 +38,7 @@ Each event has `t` (seconds from the start) and `type`:
 | `key` | `name` (one letter or digit, or Escape, Enter, Tab, Space, Backspace, Delete, Left, Right, Up, Down, Home, End) and the flags `shift`, `ctrl`, `alt`, `cmd` |
 | `type` | `text` (up to 200 characters), `every` (seconds per character, default 0.05) |
 
-Up to 300 events. Anything else (files, dialogs, paste) is refused, and the AI is never started in the window. Example, marking the region around `a` and `b` and tidying only that:
+Up to 300 events. Anything else (files, dialogs, paste) is refused, and the AI is never started in the window. No display, pointer, keyboard or desktop data is read: the events are a script, not a capture. Example, marking the region around `a` and `b` and tidying only that:
 
 ```json
 {"id":"…","format":"mp4","chrome":true,"ui_script":[
@@ -68,7 +70,8 @@ Results give absolute paths. Report the path you were given. Do not build one yo
 
 ## Replays
 
-- A replay plays the strokes in the order they were drawn. Shapes appear as their outline first and then as their final form.
+- A replay plays the strokes in the order they were drawn. Shapes appear as their outline first and then as their final form. Plain labels (text, sticky notes, shape labels and pins) are written a character at a time; code, Markdown and table cards replay as a plain outline and then their finished card.
+- The last frame is the finished drawing. A timeline's clock and milestone pauses are part of the replay, not extra frames.
 - Choose `seconds` for the length of the drawing: 8–12 for a short hand drawing is a reasonable start.
 - `crop` `page` gives the whole picture; a crop to one element gives a close replay of that element.
 

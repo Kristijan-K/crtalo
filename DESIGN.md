@@ -25,6 +25,7 @@ Checked against the code on branch `feat/next-docs`, based on `main` at `b06fa7a
 
 - Single-file drawings embed their images in the document (plan §7) as a save option, not an export. Excalidraw export was removed; exports are PNG, SVG and PDF, with MP4 and GIF replays.
 - No magnifier annotation (plan §5) and no voice-over or narration (plan §6). I did not find code for either.
+- No screen or workflow recording. MP4/GIF are reconstructed replays; the window chrome is a drawn frame and `ui_script` is scripted playback, not a capture. A real workflow recording would need an external capture tool and explicit consent.
 - Pressure, tilt and the eraser end on real hardware.
 - Mermaid types other than flowcharts and ER diagrams, and the "Diagram this" route for other formats. These were not checked in this pass.
 - The acceptance matrix in plan §9: golden images for every brush, hand and theme are in `tests/golden_render.rs` (opt-in, GPU). The fixed prompt set on three models is not done.
@@ -157,4 +158,4 @@ V1 aims for native Linux first, with Rune portability kept open. Collaboration, 
 
 - [OpenCode V2 API](https://opencode.ai/docs/api/), [MCP configuration and session metadata](https://opencode.ai/docs/mcp-servers/), [permissions](https://opencode.ai/docs/permissions/), [image attachments](https://opencode.ai/docs/attachments/).
 - The local CLI and this OpenCode session resolved to the same server process. Model discovery returned enabled `opencode-go/deepseek-v4.1-flash`, with tool support and text/image input. Two synthetic runs verified PNG input and the archive behavior described above.
-- The [prototype recording](demo/opendraw-design-preview.mp4) comes from [Rune headless tooling](https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md#agent-tooling) with scripted input and fixture AI. Its element trees verify the prompt, spinner, aligned labels after cleanup, and staggered positions after one undo. The target host is Linux/Hyprland Wayland with Cua Driver installed; native background drag and video capture remain to be verified on a real build.
+- The [prototype video](demo/opendraw-design-preview.mp4) comes from [Rune headless tooling](https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md#agent-tooling) with scripted input and fixture AI; it is a scripted render, not a screen capture. Its element trees verify the prompt, spinner, aligned labels after cleanup, and staggered positions after one undo. The target host is Linux/Hyprland Wayland with Cua Driver installed; native background drag and video capture remain to be verified on a real build.
