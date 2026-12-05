@@ -4,7 +4,7 @@ use crate::assets::{self, Assets};
 use crate::geometry;
 use crate::persistence::{self, Persistence};
 use crate::scene::{Document, Store};
-use rune::{CloseResponse, FileDialogOptions, Tx};
+use rune::{CloseResponse, Tx};
 use std::path::{Path, PathBuf};
 
 pub(super) type OpenedDocument = (PathBuf, Vec<u8>);
@@ -43,7 +43,7 @@ pub(super) fn startup_document(
     }
 }
 
-fn drawings_directory() -> Result<PathBuf, String> {
+pub(super) fn drawings_directory() -> Result<PathBuf, String> {
     let dirs = directories::UserDirs::new().ok_or("Cannot determine your home directory")?;
     Ok(dirs
         .picture_dir()
@@ -120,6 +120,9 @@ impl AppState {
             Persistence::start(path.clone(), bytes.clone(), self.waker.clone())
         });
         self.file = opened.map(|(path, _)| path);
+        if let Some(path) = self.file.clone() {
+            self.remember_recent(&path);
+        }
         self.assets = match &self.file {
             Some(path) => Assets::for_document(path, self.store.document.embed_assets),
             None => Assets::untitled(),
@@ -179,47 +182,6 @@ impl AppState {
         }
     }
 
-    pub fn open_file(&mut self, tx: &mut Tx) {
-        if self.gesture.is_some() || self.modal != Modal::None {
-            return;
-        }
-        tx.open_file(
-            FileDialogOptions {
-                title: "Open drawing".into(),
-                ..Default::default()
-            }
-            .filter("OpenDraw", &["json"]),
-            |s: &mut AppState, result, _| match result {
-                Ok(Some(path)) => {
-                    // Flush before reading, including when reopening the current file.
-                    if let Some(p) = &s.persistence
-                        && let Err(e) = p.flush()
-                    {
-                        s.error = Some(format!(
-                            "Save the current drawing as a copy before switching: {e}"
-                        ));
-                        return;
-                    }
-                    match persistence::load(&path) {
-                        Ok((document, Some(bytes))) => {
-                            s.request_document_action(DocumentAction::Open {
-                                path,
-                                document,
-                                bytes: Some(bytes),
-                            })
-                        }
-                        Ok((_, None)) => {
-                            s.error = Some("The selected drawing no longer exists.".into())
-                        }
-                        Err(e) => s.error = Some(e),
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => s.error = Some(e.to_string()),
-            },
-        );
-    }
-
     pub(super) fn adopt_saved_file(&mut self, path: PathBuf, bytes: Vec<u8>) {
         self.persistence = Some(Persistence::start_at_revision(
             path.clone(),
@@ -231,6 +193,7 @@ impl AppState {
         self.assets = Assets::for_document(&path, self.store.document.embed_assets)
             .with_waker_of(&self.assets);
         self.file = Some(path.clone());
+        self.remember_recent(&path);
         self.forget_recovery();
         self.saving = false;
         self.error = None;
@@ -325,48 +288,6 @@ impl AppState {
         }
         self.adopt_saved_file(path, bytes);
         Ok(())
-    }
-
-    pub fn save_as(&mut self, tx: &mut Tx) {
-        self.save_as_with(tx, self.store.document.embed_assets);
-    }
-
-    /// Save As, into one file that holds every image the drawing uses.
-    pub fn save_as_single(&mut self, tx: &mut Tx) {
-        self.save_as_with(tx, true);
-    }
-
-    fn save_as_with(&mut self, tx: &mut Tx, embed: bool) {
-        self.settle_text();
-        if self.gesture.is_some() || self.modal != Modal::None {
-            return;
-        }
-        let title = if embed {
-            "Save drawing as a single file"
-        } else {
-            "Save drawing as"
-        };
-        tx.save_file(
-            FileDialogOptions {
-                title: title.into(),
-                directory: drawings_directory().ok().filter(|p| p.is_dir()),
-                file_name: Some("drawing.rune-canvas.json".into()),
-                ..Default::default()
-            }
-            .filter("OpenDraw", &["json"]),
-            move |s: &mut AppState, result, _| match result {
-                Ok(Some(mut path)) => {
-                    if path.extension().is_none() {
-                        path.set_extension("rune-canvas.json");
-                    }
-                    if let Err(e) = s.save_named(path, embed) {
-                        s.error = Some(e);
-                    }
-                }
-                Ok(None) => {}
-                Err(e) => s.error = Some(e.to_string()),
-            },
-        );
     }
 
     /// File > Embed images in file: turns the setting on or off for this drawing.

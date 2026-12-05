@@ -281,6 +281,10 @@ mod place_parity_tests {
                     json!({"timeline": crate::timeline::EXAMPLE, "at": [100, 100]}),
                 ),
                 (
+                    "chart",
+                    json!({"chart": crate::chart::EXAMPLE, "at": [100, 100]}),
+                ),
+                (
                     "at",
                     json!({"timeline": crate::timeline::EXAMPLE, "position": [1, 1]}),
                 ),

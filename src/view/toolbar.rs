@@ -1017,6 +1017,10 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
             item("insert-timeline", "Timeline…")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Timeline)),
         )
+        .child(item("insert-chart", "Chart").on_press(|s: &mut AppState| {
+            s.popover = None;
+            s.insert_chart();
+        }))
         .child(
             item("insert-markdown", "Markdown note").on_press(|s: &mut AppState| {
                 s.popover = None;
@@ -1064,9 +1068,14 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
         )
 }
 
-/// The compact file menu under the title: New, Open, Save, Save as, the image setting, and Export.
-/// `embed` is whether the drawing keeps its images in its file, shown as a check.
-pub(super) fn file_menu(p: &Palette, embed: bool, scenes: bool) -> El {
+/// The compact file menu under the title: New, Open, the recent drawings, Save, Save as, the image
+/// setting, and Export. `embed` is whether the drawing keeps its images in its file, shown as a check.
+pub(super) fn file_menu(
+    p: &Palette,
+    embed: bool,
+    scenes: bool,
+    recents: &[crate::app::files::RecentItem],
+) -> El {
     let item = |key: &'static str, label: &'static str| {
         row()
             .key(key)
@@ -1078,7 +1087,7 @@ pub(super) fn file_menu(p: &Palette, embed: bool, scenes: bool) -> El {
             .focusable(true)
             .child(text(label).font(type_::BODY).color(p.ink))
     };
-    let body = col()
+    let mut body = col()
         .key("file-menu-list")
         .padding(6.0)
         .gap(1.0)
@@ -1091,7 +1100,42 @@ pub(super) fn file_menu(p: &Palette, embed: bool, scenes: bool) -> El {
                 s.popover = None;
                 s.open_file(tx);
             }),
-        )
+        );
+    let recent: Vec<_> = recents
+        .iter()
+        .filter(|r| r.path.is_file())
+        .take(5)
+        .collect();
+    if !recent.is_empty() {
+        body = body.child(
+            row()
+                .px(10.0)
+                .pt(4.0)
+                .child(text("RECENT").font(type_::LABEL).color(p.muted)),
+        );
+        for (i, entry) in recent.into_iter().enumerate() {
+            let name = crate::app::files::label(&entry.path);
+            let path = entry.path.clone();
+            body = body.child(
+                row()
+                    .key(format!("menu-recent-{i}"))
+                    .px(10.0)
+                    .py(6.0)
+                    .radius(6.0)
+                    .role("menuitem")
+                    .label(format!("Open {name}"))
+                    .help(crate::app::files::display(&entry.path))
+                    .focusable(true)
+                    .on_press(move |s: &mut AppState| {
+                        s.popover = None;
+                        s.open_recent(path.clone());
+                    })
+                    .child(text(name).font(type_::BODY).color(p.ink).truncate()),
+            );
+        }
+        body = body.child(el().h(1.0).fill(p.border));
+    }
+    let body = body
         .child(item("menu-save", "Save").on_press(|s: &mut AppState| {
             s.popover = None;
             s.save_drawing();

@@ -545,7 +545,7 @@ fn deleting_a_target_keeps_the_drawn_route() {
         ]);
         let before = arrow_points(&d, &d.elements[2]);
         let mut left = d.elements[2].clone();
-        detach_deleted(&d, &mut left, &["a", "b"].into());
+        detach_deleted(&d, &mut left, &["a", "b"].into()).unwrap();
         let after = arrow_points(&document([left.clone()]), &left);
         assert!(
             close(before[0], after[0]) && close(before[before.len() - 1], after[after.len() - 1])
@@ -588,6 +588,7 @@ fn the_showcase_is_valid_and_hit_where_it_is_drawn() {
     d.elements.push(Element::new("lane", 1500.0, 200.0));
     d.elements.push(Element::new("database", 1800.0, 400.0));
     d.elements.push(Element::new("timeline", 2200.0, 200.0));
+    d.elements.push(Element::new("chart", 2200.0, 700.0));
     let mut card = Element::new("markdown", 1500.0, 700.0);
     card.markdown.as_mut().unwrap().text = "# Note\n\nA card of **Markdown**.".into();
     d.elements.push(card);

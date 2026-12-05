@@ -662,8 +662,11 @@ pub fn diff(base: &Document, next: &Document) -> (Vec<String>, Vec<Element>) {
             Some(before) => {
                 // Deleting a shape detaches its connectors; that is part of the deletion, not an edit.
                 let mut detached = (*before).clone();
-                detach_deleted(base, &mut detached, &gone);
-                detached != **e
+                // A chart that cannot keep its rows counts as changed; the patch that deletes it is refused anyway.
+                match detach_deleted(base, &mut detached, &gone) {
+                    Ok(()) => detached != **e,
+                    Err(_) => true,
+                }
             }
         })
         .cloned()

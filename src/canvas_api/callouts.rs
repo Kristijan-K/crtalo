@@ -3,7 +3,7 @@
 //! bound to what it starts on, so the callout moves with it. A note goes where it covers nothing.
 use super::args::{self, Field, Object, Problems};
 use super::draw::{receipt, text_width, wrap};
-use super::{Draft, Host, Outcome, Profile, review};
+use super::{Draft, Host, Outcome, Profile, marks, review};
 use crate::app::annotate::{arrow_between, callout_anchor, can_host, is_image, pin_host};
 use crate::geometry::{self, Index};
 use crate::scene::{Align, Anchor, Arrowhead, Author, Bindings, Document, Element, Font};
@@ -204,8 +204,8 @@ fn read_start(
     check_start_kind(draft, object, on, &start, problems).then_some(start)
 }
 
-/// Whether `id` names a milestone of the timeline `on` that is shown in its box. A problem names
-/// the milestones the timeline has.
+/// Whether `id` names a mark of the host `on` that is shown in its box: a milestone of a timeline or
+/// a data point of a chart. A problem names the marks the host has.
 fn check_mark(
     draft: &Draft,
     object: &Object,
@@ -214,44 +214,15 @@ fn check_mark(
     problems: &mut Problems,
 ) -> bool {
     let Some(host) = on.and_then(|name| draft.element(name)) else {
-        problems.add(object.path("mark"), "mark needs on, a timeline");
+        problems.add(object.path("mark"), "mark needs on, a timeline or a chart");
         return false;
     };
-    if host.kind != "timeline" {
-        problems.add(
-            object.path("on"),
-            format!(
-                "mark needs a timeline, and {:?} is a {}",
-                host.id, host.kind
-            ),
-        );
-        return false;
-    }
-    let spots = crate::timeline::final_marks(host);
-    let ids: Vec<&str> = spots.iter().map(|m| m.id.as_str()).collect();
-    match spots.iter().find(|m| m.id == id) {
-        None => {
-            let listed = if ids.is_empty() {
-                "the timeline has no milestones".to_owned()
-            } else {
-                format!("its milestones are {}", ids.join(", "))
-            };
-            let hint = args::closest(id, ids.iter().copied())
-                .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
-            problems.add(
-                object.path("mark"),
-                format!("no milestone {id:?} on {:?}; {listed}{hint}", host.id),
-            );
+    match marks::check(host, &|name| draft.element(name), id) {
+        Ok(_) => true,
+        Err(message) => {
+            problems.add(object.path("mark"), message);
             false
         }
-        Some(spot) if !spot.shown => {
-            problems.add(
-                object.path("mark"),
-                format!("milestone {id:?} lies outside the timeline's box"),
-            );
-            false
-        }
-        Some(_) => true,
     }
 }
 
@@ -387,7 +358,12 @@ fn resolve_start(
         Start::Mark(id) => Some(Anchor::Mark(id.clone())),
     };
     let at = match &start {
-        Start::Mark(id) => crate::timeline::final_mark_point(host, id).unwrap_or([host.x, host.y]),
+        Start::Mark(id) => marks::point(
+            host,
+            &|name| document.elements.iter().find(|e| e.id == name),
+            id,
+        )
+        .unwrap_or([host.x, host.y]),
         _ => geometry::anchor_point(host, anchor.clone(), None).unwrap_or(match &start {
             Start::Point(p) => *p,
             _ => [0.0, 0.0],
@@ -904,6 +880,16 @@ mod tests {
         e
     }
 
+    /// A chart `id` at (x, y), 640 by 420, of quarterly sales as bars.
+    fn chart(id: &str, x: f32, y: f32) -> Element {
+        let mut e = block(id, "chart", x, y, 640.0, 420.0);
+        e.chart = Some(crate::scene::ChartData {
+            text: "chart bar\ndata\nQ,A\nq1,50\nq2,80\n".into(),
+            reveal: None,
+        });
+        e
+    }
+
     /// Where an arrow starts, in world units.
     fn start_of(e: &Element) -> [f32; 2] {
         [e.x + e.points[0][0], e.y + e.points[0][1]]
@@ -912,6 +898,78 @@ mod tests {
     /// Whether two points are the same to half a unit.
     fn same(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).hypot(a[1] - b[1]) < 0.5
+    }
+
+    #[test]
+    fn a_callout_on_a_linked_chart_starts_on_the_data_point_shown() {
+        let mut table = block("t3", "table", 700.0, 20.0, 200.0, 120.0);
+        table.table = Some(crate::scene::TableData {
+            rows: vec![
+                vec!["Q".into(), "A".into()],
+                vec!["q1".into(), "50".into()],
+                vec!["q2".into(), "80".into()],
+            ],
+            header: true,
+            row_ids: Vec::new(),
+        });
+        let mut linked = chart("sales", 20.0, 20.0);
+        linked.chart = Some(crate::scene::ChartData {
+            text: "chart bar\ndata_from t3\n".into(),
+            reveal: None,
+        });
+        let mut d = draft(Document {
+            elements: vec![linked, table],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "sales", "mark": "q2", "note": "Best quarter"}]}),
+        );
+        let found = arrows(&d);
+        assert_eq!(found.len(), 1);
+        let host = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "sales")
+            .expect("the chart");
+        let find = |id: &str| d.document.elements.iter().find(|e| e.id == id);
+        let shown = crate::chart::shown_mark_point(host, &find, "q2").expect("q2 is shown");
+        assert!(
+            same(start_of(found[0]), shown),
+            "the arrow starts at {:?}, not on the shown point {shown:?}",
+            start_of(found[0])
+        );
+    }
+
+    #[test]
+    fn a_callout_marks_a_data_point_of_a_chart_and_refuses_an_unknown_one() {
+        let mut d = draft(Document {
+            elements: vec![chart("sales", 20.0, 20.0)],
+            ..Document::default()
+        });
+        let q2 =
+            crate::chart::mark_point(&d.document.elements[0], "q2").expect("q2 is a data point");
+        run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "sales", "mark": "q2", "note": "Best quarter"}]}),
+        );
+        let found = arrows(&d);
+        assert_eq!(found.len(), 1);
+        let bindings = found[0].bindings.as_ref().unwrap();
+        assert_eq!(bindings.start_anchor, Some(Anchor::Mark("q2".into())));
+        assert!(
+            same(start_of(found[0]), q2),
+            "the arrow starts on the top of q2's bar"
+        );
+        let refused = fails(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "sales", "mark": "q9", "note": "x"}]}),
+        );
+        assert!(refused.contains("data point"), "{refused}");
     }
 
     #[test]

@@ -35,6 +35,14 @@ pub enum TableEdit {
     DeleteRow {
         at: usize,
     },
+    /// A new column of empty cells at this index. Rows shorter than the index take it at their end.
+    InsertColumn {
+        at: usize,
+    },
+    /// Removes the column at this index from every row.
+    DeleteColumn {
+        at: usize,
+    },
     /// The whole table as Markdown source, with the same number of columns it has now.
     Source(String),
 }
@@ -133,7 +141,6 @@ pub fn edit_table(e: &mut Element, steps: &[TableEdit]) -> Result<(), String> {
     }
     let before = table.rows.len().max(1);
     let mut rows = table.rows.clone();
-    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     for step in steps {
         match step {
             TableEdit::Cell { row, column, text } => {
@@ -146,6 +153,7 @@ pub fn edit_table(e: &mut Element, steps: &[TableEdit]) -> Result<(), String> {
                 *cell = text.clone();
             }
             TableEdit::InsertRow { at, cells } => {
+                let width = width_of(&rows);
                 if *at > rows.len() {
                     return Err(format!(
                         "Row {at} is past the end of the table, which has {} rows",
@@ -169,7 +177,33 @@ pub fn edit_table(e: &mut Element, steps: &[TableEdit]) -> Result<(), String> {
                 }
                 rows.remove(*at);
             }
-            TableEdit::Source(source) => rows = parse_source(source, width)?,
+            TableEdit::InsertColumn { at } => {
+                let width = width_of(&rows);
+                if *at > width {
+                    return Err(format!(
+                        "Column {at} is past the end of the table, which has {width} columns"
+                    ));
+                }
+                for row in &mut rows {
+                    let index = (*at).min(row.len());
+                    row.insert(index, String::new());
+                }
+            }
+            TableEdit::DeleteColumn { at } => {
+                let width = width_of(&rows);
+                if *at >= width {
+                    return Err(format!("Column {at} is outside the table"));
+                }
+                if width == 1 {
+                    return Err("A table keeps at least one column".into());
+                }
+                for row in &mut rows {
+                    if *at < row.len() {
+                        row.remove(*at);
+                    }
+                }
+            }
+            TableEdit::Source(source) => rows = parse_source(source, width_of(&rows))?,
         }
     }
     if rows.is_empty() {
@@ -191,6 +225,11 @@ pub fn edit_table(e: &mut Element, steps: &[TableEdit]) -> Result<(), String> {
     table.rows = rows;
     e.h = h;
     Ok(())
+}
+
+/// The widest row of a table, in cells.
+fn width_of(rows: &[Vec<String>]) -> usize {
+    rows.iter().map(Vec::len).max().unwrap_or(0)
 }
 
 /// Replaces an ordinary table from its Markdown source, keeping its column count.
@@ -398,6 +437,24 @@ mod tests {
             "every cell survives, edges and escapes included"
         );
         assert_eq!(source.lines().nth(1), Some("| --- | --- | --- |"));
+    }
+
+    #[test]
+    fn a_column_is_inserted_and_deleted_in_every_row() {
+        let rows = |e: &Element| -> Vec<Vec<String>> { e.table.as_ref().unwrap().rows.clone() };
+        let mut e = table(vec![vec!["H1", "H2"], vec!["x", "y"]]);
+        edit_table(&mut e, &[TableEdit::InsertColumn { at: 1 }]).unwrap();
+        assert_eq!(rows(&e)[0], ["H1", "", "H2"]);
+        assert_eq!(rows(&e)[1], ["x", "", "y"]);
+        edit_table(&mut e, &[TableEdit::DeleteColumn { at: 1 }]).unwrap();
+        assert_eq!(rows(&e)[0], ["H1", "H2"]);
+        assert_eq!(rows(&e)[1], ["x", "y"]);
+        let before = rows(&e);
+        assert!(edit_table(&mut e, &[TableEdit::InsertColumn { at: 3 }]).is_err());
+        assert!(edit_table(&mut e, &[TableEdit::DeleteColumn { at: 2 }]).is_err());
+        assert_eq!(rows(&e), before, "a refused column step changes nothing");
+        let mut one = table(vec![vec!["Only"]]);
+        assert!(edit_table(&mut one, &[TableEdit::DeleteColumn { at: 0 }]).is_err());
     }
 
     #[test]

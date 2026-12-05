@@ -168,6 +168,24 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             &mut problems,
         );
         let ids = target(draft, &object, &mut problems);
+        // A pin directly named here is being moved on purpose, not just carried along by its
+        // host, so it comes free of the mark it was bound to, drawn from where that left it.
+        let index = crate::geometry::Index::new(&next);
+        let detaching: Vec<Element> = ids
+            .iter()
+            .filter_map(|id| {
+                next.elements
+                    .iter()
+                    .find(|e| &e.id == id)
+                    .and_then(|e| crate::geometry::detach_pin(&index, e))
+            })
+            .collect();
+        drop(index);
+        for e in detaching {
+            if let Some(slot) = next.elements.iter_mut().find(|el| el.id == e.id) {
+                *slot = e;
+            }
+        }
         let by = match (
             object.point("by", &mut problems),
             object.point("to", &mut problems),
@@ -389,6 +407,9 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     if !gone.is_empty() {
         let deleted: HashSet<&str> = gone.iter().map(String::as_str).collect();
         let before = next.clone();
+        if let Err(error) = crate::chart_source::check_unlinks(&before, &deleted) {
+            problems.add("delete", error);
+        }
         next.elements.retain(|e| !deleted.contains(e.id.as_str()));
         for e in &mut next.elements {
             // A connector that was already there keeps the end it had, so the deletion explains it.
@@ -398,15 +419,14 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                 .iter()
                 .find(|b| b.id == e.id)
                 .is_some_and(|b| b == e);
-            detach_deleted(
-                if untouched && draft.is_fixed(&e.id) {
-                    &draft.base
-                } else {
-                    &before
-                },
-                e,
-                &deleted,
-            );
+            let source = if untouched && draft.is_fixed(&e.id) {
+                &draft.base
+            } else {
+                &before
+            };
+            if let Err(error) = detach_deleted(source, e, &deleted) {
+                problems.add("delete", error);
+            }
         }
         touched.retain(|id| !deleted.contains(id.as_str()));
         // Deleting a scene leaves the others numbered 1 to n.

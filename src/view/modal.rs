@@ -45,7 +45,13 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     };
     body = match s.modal {
         // These are drawn over the canvas by their own view, not as a dialog.
-        Modal::Text | Modal::Replay | Modal::Calibrate | Modal::Export | Modal::Timeline => body,
+        Modal::Text
+        | Modal::Replay
+        | Modal::Calibrate
+        | Modal::Export
+        | Modal::Files
+        | Modal::Timeline
+        | Modal::Chart => body,
         Modal::StampName => body
             .child(small(p, "STAMP"))
             .child(title(

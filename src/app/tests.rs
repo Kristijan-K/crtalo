@@ -19,6 +19,7 @@ pub(crate) fn state() -> AppState {
         edit: TextEdit::new(""),
         edit_id: None,
         timeline_edit: timeline::TimelineEditor::default(),
+        chart_edit: chart::ChartEditor::default(),
         draft_text: None,
         popover: None,
         context_menu: None,
@@ -55,6 +56,9 @@ pub(crate) fn state() -> AppState {
         live_draft: None,
         replay_bar: None,
         export: ExportState::default(),
+        files: None,
+        recents: Default::default(),
+        recents_path: None,
         slideshow: None,
         versions: Default::default(),
         changes: Default::default(),
@@ -285,6 +289,18 @@ fn key(key: Key) -> KeyEvent {
     }
 }
 
+fn on_screen(rt: &Runtime<AppState>, key: &str) -> bool {
+    rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+}
+
+fn rect_on_screen(rt: &Runtime<AppState>, key: &str) -> [f32; 4] {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is not on screen"))
+        .rect
+}
+
 fn test_directory(name: &str) -> PathBuf {
     std::env::temp_dir().join(format!("opendraw-{name}-{}", uuid::Uuid::new_v4().simple()))
 }
@@ -498,66 +514,208 @@ fn keyboard_and_dialogs_route_new_open_and_save_as() {
             scale: 1.0,
         },
     );
+    let command = |c: char, shift: bool| KeyEvent {
+        key: Key::Command(c),
+        mods: Mods {
+            cmd: true,
+            shift,
+            ..Default::default()
+        },
+    };
     rt.on_key = Some(on_key);
     rt.frame(0.0);
     rt.key(key(Key::Text("r".into())));
     rt.frame(0.016);
-    rt.key(KeyEvent {
-        key: Key::Command('s'),
-        mods: Mods {
-            cmd: true,
-            shift: true,
-            ..Default::default()
-        },
+    rt.key(command('s', true));
+    rt.frame(0.016);
+    // Save As is OpenDraw's own dialog; the desktop chooser is not asked.
+    assert!(rt.state.modal == Modal::Files);
+    assert!(rt.file_dialog().is_none());
+    assert_eq!(
+        rt.state.files.as_ref().unwrap().mode,
+        files::FilesMode::Save
+    );
+    let folder = dir.clone();
+    rt.update(move |s, _| {
+        s.files_go(folder.clone());
+        s.files.as_mut().unwrap().name = TextEdit::new("named");
     });
     rt.frame(0.016);
-    assert_eq!(rt.file_dialog().unwrap().0, rune::FileDialogKind::Save);
-    rt.resolve_file_dialog(Some(dir.join("named"))).unwrap();
+    rt.key(key(Key::Enter));
     rt.frame(0.016);
+    assert!(rt.state.modal == Modal::None);
     assert_eq!(rt.state.file.as_ref(), Some(&target));
     assert!(target.exists());
-    rt.key(KeyEvent {
-        key: Key::Command('n'),
-        mods: Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    });
+    // The saved drawing and its folder are now the most recent.
+    assert_eq!(rt.state.recents.files[0].path, target);
+    assert_eq!(rt.state.recents.folders[0].path, dir);
+    rt.key(command('n', false));
     rt.frame(0.016);
     assert_eq!(rt.state.store.document, Document::default());
     assert!(rt.state.file.is_none());
     rt.key(key(Key::Text("o".into())));
     rt.frame(0.016);
-    rt.key(KeyEvent {
-        key: Key::Command('o'),
-        mods: Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    });
+    rt.key(command('o', false));
     rt.frame(0.016);
-    assert_eq!(rt.file_dialog().unwrap().0, rune::FileDialogKind::Open);
-    rt.resolve_file_dialog(Some(target.clone())).unwrap();
+    assert!(rt.state.modal == Modal::Files);
+    {
+        let dialog = rt.state.files.as_ref().unwrap();
+        assert_eq!(dialog.mode, files::FilesMode::Open);
+        // A new drawing starts in the most recent folder, with the recent drawing previewed.
+        assert_eq!(dialog.folder, dir);
+        assert_eq!(dialog.previews[0].path, target);
+        assert!(!dialog.previews[0].missing);
+        assert_eq!(dialog.entries[0].path, target);
+    }
+    // Enter opens the selected drawing; the unsaved canvas still asks first.
+    rt.key(key(Key::Down));
+    rt.frame(0.016);
+    rt.key(key(Key::Enter));
     rt.frame(0.016);
     assert!(rt.state.modal == Modal::ConfirmDiscard);
+    assert!(rt.state.files.is_none());
     assert_eq!(rt.state.store.document.elements[0].kind, "ellipse");
     rt.key(key(Key::Escape));
     rt.frame(0.016);
     assert!(rt.state.modal == Modal::None);
     assert_eq!(rt.state.store.document.elements[0].kind, "ellipse");
-    rt.key(KeyEvent {
-        key: Key::Command('o'),
-        mods: Mods {
-            cmd: true,
-            ..Default::default()
-        },
-    });
+    rt.key(command('o', false));
     rt.frame(0.016);
-    rt.resolve_file_dialog(Some(target.clone())).unwrap();
+    let open = target.clone();
+    rt.update(move |s, _| s.files_open(open.clone()));
     rt.frame(0.016);
     rt.state.confirm_document_action(false);
     assert_eq!(rt.state.store.document.elements[0].kind, "rect");
     assert_eq!(rt.state.file.as_ref(), Some(&target));
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_files_dialog_browses_folders_refuses_taken_names_and_closes_on_escape() {
+    let dir = test_directory("files-dialog");
+    std::fs::create_dir_all(dir.join("inner")).unwrap();
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.key(key(Key::Text("r".into())));
+    rt.frame(0.016);
+    let folder = dir.clone();
+    rt.update(move |s, tx| {
+        s.save_as(tx);
+        s.files_go(folder.clone());
+    });
+    rt.frame(0.016);
+    assert!(on_screen(&rt, "files-dialog"));
+    assert!(on_screen(&rt, "files-row-0"));
+    // A folder row opens on one click; Back returns.
+    let [x, y, w, h] = rect_on_screen(&rt, "files-row-0");
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.016);
+    assert_eq!(rt.state.files.as_ref().unwrap().folder, dir.join("inner"));
+    rt.update(|s, _| s.files_back());
+    rt.frame(0.016);
+    assert_eq!(rt.state.files.as_ref().unwrap().folder, dir);
+    // The first save in a folder is free; the second with the same name is refused in the dialog.
+    rt.update(|s, _| s.files.as_mut().unwrap().name = TextEdit::new("plan"));
+    rt.update(|s, _| s.files_confirm());
+    rt.frame(0.016);
+    assert!(rt.state.modal == Modal::None);
+    let first = dir.join("plan.rune-canvas.json");
+    assert_eq!(rt.state.file.as_ref(), Some(&first));
+    let before = std::fs::read(&first).unwrap();
+    rt.update(|s, tx| s.save_as(tx));
+    rt.frame(0.016);
+    // It offers a free name, not the drawing's own.
+    assert_eq!(rt.state.files.as_ref().unwrap().name.text, "plan-2");
+    rt.update(|s, _| s.files.as_mut().unwrap().name = TextEdit::new("plan"));
+    rt.frame(0.016);
+    assert!(on_screen(&rt, "files-name-taken"));
+    rt.update(|s, _| s.files_confirm());
+    rt.frame(0.016);
+    assert!(rt.state.modal == Modal::Files);
+    assert!(rt.state.files.as_ref().unwrap().error.is_some());
+    assert_eq!(std::fs::read(&first).unwrap(), before);
+    // A new folder is made in place and opened.
+    rt.update(|s, tx| {
+        s.files_begin_new_folder(tx);
+        s.files.as_mut().unwrap().new_folder = Some(TextEdit::new("made"));
+        s.files_confirm();
+    });
+    rt.frame(0.016);
+    assert!(dir.join("made").is_dir());
+    assert_eq!(rt.state.files.as_ref().unwrap().folder, dir.join("made"));
+    // A typed path goes to a folder; Escape first leaves the path, then closes the dialog.
+    let typed = dir.display().to_string();
+    rt.update(move |s, tx| {
+        s.files_edit_path(tx);
+        s.files.as_mut().unwrap().path_edit = Some(TextEdit::new(typed.clone()));
+        s.files_submit_path();
+    });
+    rt.frame(0.016);
+    assert_eq!(rt.state.files.as_ref().unwrap().folder, dir);
+    rt.update(|s, tx| s.files_edit_path(tx));
+    rt.frame(0.016);
+    rt.key(key(Key::Escape));
+    rt.frame(0.016);
+    assert!(rt.state.files.as_ref().unwrap().path_edit.is_none());
+    rt.key(key(Key::Escape));
+    rt.frame(0.016);
+    assert!(rt.state.modal == Modal::None && rt.state.files.is_none());
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_missing_recent_drawing_can_be_removed_and_the_file_menu_lists_recents() {
+    let dir = test_directory("files-recents");
+    std::fs::create_dir_all(&dir).unwrap();
+    let kept = dir.join("kept.rune-canvas.json");
+    let gone = dir.join("gone.rune-canvas.json");
+    let mut s = state();
+    s.insert("rect");
+    s.save_named(kept.clone(), false).unwrap();
+    s.remember_recent(&gone);
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.update(|s, tx| s.open_file(tx));
+    rt.frame(0.016);
+    {
+        let previews = &rt.state.files.as_ref().unwrap().previews;
+        assert_eq!(previews[0].path, gone);
+        assert!(previews[0].missing && previews[0].thumb.get().is_none());
+        assert!(!previews[1].missing);
+    }
+    assert!(on_screen(&rt, "files-recent-remove-0"));
+    let [x, y, w, h] = rect_on_screen(&rt, "files-recent-remove-0");
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.016);
+    assert!(rt.state.recents.files.iter().all(|r| r.path != gone));
+    assert_eq!(rt.state.files.as_ref().unwrap().previews.len(), 1);
+    rt.update(|s, _| s.close_files());
+    rt.update(|s, _| s.popover = Some(Popover::FileMenu));
+    rt.frame(0.016);
+    assert!(on_screen(&rt, "menu-recent-0"));
+    assert!(!on_screen(&rt, "menu-recent-1"));
     drop(rt);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -2512,26 +2670,67 @@ fn the_chooser_expires_on_its_own_clock_without_input() {
 }
 
 #[test]
-fn unsupported_mermaid_becomes_a_mermaid_code_card_with_code_and_text_readings() {
+fn a_mermaid_pie_becomes_a_chart_and_its_code_reading_is_one_choice_away() {
     let mut rt = rt_for(state());
     rt.paste("pie title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85");
     rt.frame(0.02);
-    let e = &rt.state.store.document.elements[0];
     assert_eq!(rt.state.store.document.elements.len(), 1);
+    let e = &rt.state.store.document.elements[0];
+    assert_eq!(e.kind, "chart", "a Mermaid pie is a native chart");
+    let choice = rt.state.live_paste_choice().unwrap();
+    let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
+    assert_eq!(rows, ["Chart", "Code", "Text"]);
+    rt.state.choose_paste(crate::import::Format::Code);
+    rt.frame(0.04);
+    let e = &rt.state.store.document.elements[0];
     assert_eq!(e.kind, "code");
     let code = e.code.as_ref().unwrap();
     assert_eq!(code.lang.as_deref(), Some("mermaid"));
     assert_eq!(code.title.as_deref(), Some("Mermaid pie"));
+}
+
+#[test]
+fn a_mermaid_xychart_becomes_a_native_chart_and_its_code_reading_is_one_choice_away() {
+    let mut rt = rt_for(state());
+    rt.paste("xychart-beta\n    title \"Revenue\"\n    x-axis [jan, feb, mar]\n    y-axis \"Revenue (in $)\" 4000 --> 11000\n    bar [5000, 6000, 7500]\n    line [5200, 6100, 7000]");
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    assert_eq!(
+        rt.state.store.document.elements[0].kind, "chart",
+        "a Mermaid xychart is a native chart"
+    );
     let choice = rt.state.live_paste_choice().unwrap();
     let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
-    assert_eq!(rows, ["Picture", "Code", "Text"]);
+    assert_eq!(rows, ["Chart", "Code", "Text"]);
+}
+
+#[test]
+fn dropping_a_csv_makes_a_table_and_the_chooser_turns_it_into_a_chart_in_one_undo() {
+    let dir = test_directory("drop-csv");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("sales.csv");
+    std::fs::write(&file, "Month,Sales\nJan,10\nFeb,14\n").unwrap();
+    let mut rt = rt_for(state());
+    let revision = rt.state.store.revision;
+    rt.state.paste_files(&[file.clone()], [600.0, 400.0]);
+    rt.frame(0.02);
     assert_eq!(
-        crate::app::paste::PasteChoice::row_of(choice.chosen),
-        "Code"
+        rt.state.store.revision,
+        revision + 1,
+        "the drop is one step"
     );
-    rt.state.choose_paste(crate::import::Format::Text);
+    assert_eq!(rt.state.store.document.elements[0].kind, "table");
+    rt.state
+        .choose_paste(crate::import::Format::Chart(Some(crate::chart::Kind::Line)));
     rt.frame(0.04);
-    assert_eq!(rt.state.store.document.elements[0].kind, "text");
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    assert_eq!(rt.state.store.document.elements[0].kind, "chart");
+    assert!(rt.state.store.undo());
+    assert!(
+        rt.state.store.document.elements.is_empty(),
+        "one undo goes back before the drop, as it does for a pasted chart"
+    );
+    std::fs::remove_dir_all(&dir).ok();
 }
 
 #[test]
@@ -3184,7 +3383,7 @@ fn a_mermaid_diagram_that_cannot_be_shapes_offers_a_picture_row() {
     let mut rt = rt_for(state());
     rt.pointer_move(400.0, 400.0);
     rt.frame(0.0);
-    rt.paste("pie showData\n  title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85");
+    rt.paste("gantt\n  title Plan\n  section Build\n  Design :a1, 2026-01-01, 3d");
     rt.frame(0.02);
     let choice = rt.state.paste_choice.clone().expect("the chooser opens");
     assert_eq!(choice.chosen, crate::import::Format::Code);

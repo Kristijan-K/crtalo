@@ -2,12 +2,14 @@
 pub mod annotate;
 mod assist;
 mod changes;
+pub mod chart;
 mod clipboard;
 mod command;
 mod document;
 pub(crate) use document::app_data;
 mod edit;
 pub mod export;
+pub mod files;
 mod gesture;
 pub mod hand;
 pub mod headless;
@@ -88,6 +90,8 @@ pub enum Modal {
     StampName,
     /// The structured editor for a selected timeline's lanes, tracks and events.
     Timeline,
+    /// The chart editor: data, series, and axes and labels for a selected chart.
+    Chart,
     /// The "My hand" calibration view: the canvas is replaced by six prompts.
     Calibrate,
     Help,
@@ -96,6 +100,8 @@ pub enum Modal {
     Replay,
     /// The Export dialog is open; editing is off while its options are chosen.
     Export,
+    /// The Open or Save As dialog is open. See files.rs.
+    Files,
 }
 
 enum DocumentAction {
@@ -124,6 +130,8 @@ pub struct AppState {
     pub edit_id: Option<String>,
     /// The structured timeline editor's form. Window state only: never saved or undone.
     pub timeline_edit: timeline::TimelineEditor,
+    /// The chart editor's panels and grid cell. Window state only: never saved or undone.
+    pub chart_edit: chart::ChartEditor,
     draft_text: Option<Element>,
     /// The one small dropdown open at a time (file menu, brush flyout, ...).
     pub popover: Option<Popover>,
@@ -189,6 +197,12 @@ pub struct AppState {
     pub replay_bar: Option<ReplayBar>,
     /// The Export dialog's choices, kept between openings. See export.rs.
     pub export: ExportState,
+    /// The Open or Save As dialog, while Modal::Files is open. See files.rs.
+    pub files: Option<files::FilesDialog>,
+    /// Recently opened and saved drawings and their folders.
+    pub recents: files::Recents,
+    /// Where the recent lists are kept; None keeps them in memory only (tests, snapshots).
+    pub recents_path: Option<PathBuf>,
     /// The presentation running, if any: its slide and camera. See present.rs.
     pub slideshow: Option<present::Presenting>,
     /// Named versions of this drawing: the History panel and a preview. See history.rs.
@@ -289,6 +303,11 @@ impl AppState {
                 .then(|| Persistence::start(path.clone(), Some(bytes.clone()), waker.clone()))
         });
         let file = opened.map(|(path, _)| path);
+        // Snapshot, video and headless runs neither read nor change the person's recent list.
+        // OPENDRAW_RECENT_FILE names another list, for demos and scripted checks.
+        let recents_path = std::env::var_os("OPENDRAW_RECENT_FILE")
+            .map(PathBuf::from)
+            .or_else(|| (!snapshot_only && !canvas_only).then(|| app_data().join("recent.json")));
         let headless = Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
             .unwrap_or_else(|e| {
                 eprintln!("OpenDraw: {e}");
@@ -367,6 +386,7 @@ impl AppState {
             edit: TextEdit::new(""),
             edit_id: None,
             timeline_edit: timeline::TimelineEditor::default(),
+            chart_edit: chart::ChartEditor::default(),
             draft_text: None,
             popover: None,
             context_menu: None,
@@ -403,6 +423,12 @@ impl AppState {
             live_draft: None,
             replay_bar: None,
             export: ExportState::default(),
+            files: None,
+            recents: recents_path
+                .as_deref()
+                .map(files::Recents::load)
+                .unwrap_or_default(),
+            recents_path,
             slideshow: None,
             versions: Default::default(),
             changes: Default::default(),
@@ -442,6 +468,9 @@ impl AppState {
             rx,
         };
         annotate::start(&mut state);
+        if let Some(path) = state.file.clone().filter(|_| !state.snapshot_only) {
+            state.remember_recent(&path);
+        }
         state
     }
 
@@ -633,7 +662,8 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let presenting = s.presentation_busy(now);
     s.tick_recovery(now);
     let theme_changed = s.theme_tick(now, tx);
-    s.poll(tx) || expired || presenting || theme_changed
+    let previews = s.files_poll();
+    s.poll(tx) || expired || presenting || theme_changed || previews
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());

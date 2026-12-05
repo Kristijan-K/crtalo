@@ -151,12 +151,21 @@ pub(super) fn timeline_edit(draft: &mut Draft, arguments: &Value, host: &mut dyn
         None => timeline_source::apply(&current, &ops).map_err(|e| Problems::one("ops", e))?,
     };
 
-    // A milestone that an arrow is attached to must stay, or the arrow would stop being drawn.
+    // A milestone that an arrow is attached to, or a pin sits on, must stay, or that mark would
+    // stop being drawn where it was.
     let before = timeline::mark_ids(&current);
     let after = timeline::mark_ids(&next_text);
     for mark in before.difference(&after) {
-        if let Some(arrow) = timeline::attached_arrow(&draft.document, &id, mark) {
-            problems.add("ops", format!("milestone @{mark} is the end of arrow {arrow}; keep that milestone, or detach the arrow first"));
+        match timeline::attached_to(&draft.document, &id, mark) {
+            Some(timeline::Attachment::Arrow(arrow)) => problems.add(
+                "ops",
+                format!("milestone @{mark} is the end of arrow {arrow}; keep that milestone, or detach the arrow first"),
+            ),
+            Some(timeline::Attachment::Pin(pin)) => problems.add(
+                "ops",
+                format!("milestone @{mark} has pin {pin} on it; keep that milestone, or move the pin first"),
+            ),
+            None => {}
         }
     }
     problems.check()?;
@@ -305,6 +314,35 @@ mod tests {
             }),
         );
         assert!(error.contains("@job") && error.contains("a1"), "{error}");
+        assert_eq!(d.document, before);
+    }
+
+    #[test]
+    fn a_milestone_with_a_pin_on_it_cannot_be_removed() {
+        let mut d = draft();
+        d.document.elements.retain(|e| e.id != "a1");
+        let mut pin = Element::new("ellipse", 0.0, 0.0);
+        pin.id = "p1".into();
+        pin.pin = true;
+        (pin.w, pin.h) = (32.0, 32.0);
+        pin.parent = Some("tl1".into());
+        pin.bindings = Some(Bindings {
+            start_id: Some("tl1".into()),
+            start_anchor: Some(Anchor::Mark("job".into())),
+            end_id: None,
+            end_anchor: None,
+        });
+        d.document.elements.push(pin);
+        let before = d.document.clone();
+        let error = fails(
+            &mut d,
+            "timeline_edit",
+            json!({
+                "id":"tl1","revision":3,
+                "source":"lane home Home\ntrack ana Ana\n1990 start ana home Born\n"
+            }),
+        );
+        assert!(error.contains("@job") && error.contains("p1"), "{error}");
         assert_eq!(d.document, before);
     }
 

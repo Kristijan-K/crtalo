@@ -101,10 +101,42 @@ pub(super) fn edit_content(draft: &mut Draft, arguments: &Value, host: &mut dyn 
     if let Err(message) = draft.scope.check(&draft.base, &patch) {
         return Ok(ToolResult::error(message));
     }
+    // A chart linked to an edited table must still read after the edit; apply_patch refuses otherwise.
     let next = match crate::scene::apply_patch(&draft.document, &patch, &[], false) {
         Ok(next) => next,
         Err(message) => return Ok(ToolResult::error(message)),
     };
+    // A data point that an arrow is attached to, or a pin sits on, must stay, or that mark would
+    // stop being drawn where it was: a table edit can drop a category a linked chart still needs.
+    for table in patch.upsert_elements.iter().filter(|e| e.kind == "table") {
+        for chart in draft.document.elements.iter().filter(|c| {
+            c.kind == "chart"
+                && crate::chart_source::linked_table(c).as_deref() == Some(table.id.as_str())
+        }) {
+            let find_before = |id: &str| draft.document.elements.iter().find(|x| x.id == id);
+            let before = crate::chart::shown_datum_ids(chart, &find_before);
+            let Some(chart_after) = next.elements.iter().find(|e| e.id == chart.id) else {
+                continue;
+            };
+            let find_after = |id: &str| next.elements.iter().find(|x| x.id == id);
+            let after = crate::chart::shown_datum_ids(chart_after, &find_after);
+            for datum in before.difference(&after) {
+                let message = match crate::timeline::attached_to(&draft.document, &chart.id, datum)
+                {
+                    Some(crate::timeline::Attachment::Arrow(arrow)) => format!(
+                        "data point {datum} of chart {} is the end of arrow {arrow}; keep that data, or detach the arrow first",
+                        chart.id
+                    ),
+                    Some(crate::timeline::Attachment::Pin(pin)) => format!(
+                        "data point {datum} of chart {} has pin {pin} on it; keep that data, or move the pin first",
+                        chart.id
+                    ),
+                    None => continue,
+                };
+                return Ok(ToolResult::error(message));
+            }
+        }
+    }
     let edited: Vec<String> = patch.upsert_elements.iter().map(|e| e.id.clone()).collect();
     draft.accept(next, None, host)?;
     Ok(ToolResult::ok(
@@ -310,6 +342,73 @@ mod tests {
             ..Document::default()
         };
         Draft::new(document, 0, Profile::Headless, Mode::Draw)
+    }
+
+    #[test]
+    fn a_table_edit_that_stops_a_linked_chart_reading_is_refused_and_a_repair_goes_through() {
+        use super::super::testing::{linked_chart, reads};
+        let mut d = linked_chart();
+        assert!(reads(&d, "c1"));
+        let before = d.document.clone();
+        let refused = fails(
+            &mut d,
+            "edit_content",
+            json!({"base_revision": 0, "summary": "Break the chart", "edits": [
+                {"id": "t1", "table": {"ops": [{"cell": {"row": 0, "column": 2, "text": "Sales"}}]}}
+            ]}),
+        );
+        assert!(refused.contains("would not read"), "{refused}");
+        assert_eq!(d.document, before, "the refused edit changes nothing");
+        assert_eq!(d.revision, 0);
+
+        // A table that already breaks its chart can be repaired by an edit that makes it read again.
+        d.document
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "t1")
+            .and_then(|e| e.table.as_mut())
+            .unwrap()
+            .rows[0][2] = "Sales".into();
+        assert!(!reads(&d, "c1"), "the chart is broken before the repair");
+        run(
+            &mut d,
+            "edit_content",
+            json!({"base_revision": 0, "summary": "Repair the header", "edits": [
+                {"id": "t1", "table": {"ops": [{"cell": {"row": 0, "column": 2, "text": "Refunds"}}]}}
+            ]}),
+        );
+        assert!(reads(&d, "c1"), "the repaired chart reads again");
+    }
+
+    #[test]
+    fn a_table_edit_that_drops_a_linked_chart_point_a_pin_sits_on_is_refused() {
+        use super::super::testing::linked_chart;
+        let mut d = linked_chart();
+        let mut pin = Element::new("ellipse", 0.0, 0.0);
+        pin.id = "p1".into();
+        pin.pin = true;
+        (pin.w, pin.h) = (32.0, 32.0);
+        pin.parent = Some("c1".into());
+        pin.bindings = Some(Bindings {
+            start_id: Some("c1".into()),
+            start_anchor: Some(Anchor::Mark("Sales/Jan".into())),
+            end_id: None,
+            end_anchor: None,
+        });
+        d.document.elements.push(pin);
+        let before = d.document.clone();
+        let error = fails(
+            &mut d,
+            "edit_content",
+            json!({"base_revision": 0, "summary": "Drop January", "edits": [
+                {"id": "t1", "table": {"ops": [{"delete_row": {"at": 1}}]}}
+            ]}),
+        );
+        assert!(
+            error.contains("Sales/Jan") && error.contains("p1"),
+            "{error}"
+        );
+        assert_eq!(d.document, before, "the refused edit changes nothing");
     }
 
     fn get<'a>(d: &'a Draft, id: &str) -> &'a Element {

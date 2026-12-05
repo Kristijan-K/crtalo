@@ -29,6 +29,13 @@ const HOLD_MS: u32 = 420;
 /// How long a laser point stays visible before it has fully faded.
 pub(super) const LASER_LIFETIME: std::time::Duration = std::time::Duration::from_millis(650);
 
+/// What a chart's double-click lands on (`AppState::chart_double_click_at`).
+enum ChartDoubleClick {
+    Title,
+    AxisTitle(&'static str, [f32; 4]),
+    Legend(String),
+}
+
 pub(super) enum Gesture {
     Move {
         before: Document,
@@ -333,6 +340,54 @@ impl AppState {
         }
     }
 
+    /// What a chart's double-click lands on: its title band, an axis title, or a legend entry
+    /// naming a series.
+    fn chart_double_click_at(&self, id: &str, point: Point) -> Option<ChartDoubleClick> {
+        let e = self
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id && e.kind == "chart")?;
+        if crate::chart::in_title_band(e, point) {
+            return Some(ChartDoubleClick::Title);
+        }
+        if let Some((key, rect)) = crate::chart::axis_title_hit(e, point) {
+            return Some(ChartDoubleClick::AxisTitle(key, rect));
+        }
+        let find = |fid: &str| self.store.document.elements.iter().find(|x| x.id == fid);
+        crate::chart::legend_hit_linked(e, &find, point).map(ChartDoubleClick::Legend)
+    }
+
+    /// Frees any of these pins from the mark it is bound to, drawn where it was found, so a
+    /// direct drag of a pin (not one simply carried along as its host moves) actually moves it.
+    fn detach_selected_pins(&mut self, ids: &[String]) {
+        let index = geometry::Index::new(&self.store.document);
+        let detaching: Vec<Element> = ids
+            .iter()
+            .filter_map(|id| {
+                self.store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| &e.id == id)
+                    .and_then(|e| geometry::detach_pin(&index, e))
+            })
+            .collect();
+        drop(index);
+        for e in detaching {
+            if let Some(slot) = self
+                .store
+                .document
+                .elements
+                .iter_mut()
+                .find(|el| el.id == e.id)
+            {
+                *slot = e;
+            }
+        }
+    }
+
     fn unlocked_hit(&self, x: f32, y: f32) -> Option<String> {
         let scenes_on = self.scenes_layer;
         crate::geometry::hit_where(&self.store.document, x, y, |e| {
@@ -575,6 +630,23 @@ impl AppState {
                 return;
             }
             if drag.clicks >= 2 {
+                // A double-click on a chart's title or an axis title edits it inline; on a
+                // legend entry, it opens the series the entry names in the Series panel.
+                match self.chart_double_click_at(&id, point) {
+                    Some(ChartDoubleClick::Title) => {
+                        self.edit_chart_title(&id);
+                        return;
+                    }
+                    Some(ChartDoubleClick::AxisTitle(key, rect)) => {
+                        self.edit_axis_title(&id, key, rect);
+                        return;
+                    }
+                    Some(ChartDoubleClick::Legend(name)) => {
+                        self.chart_open_series(&id, &name);
+                        return;
+                    }
+                    None => {}
+                }
                 let entered = self.selected == [id.clone()];
                 let has_group = self
                     .store
@@ -602,14 +674,26 @@ impl AppState {
                 self.selected = self.resolve_click(id);
             }
             let ids = selection::with_descendants(&self.store.document, &self.selected);
+            // A pin picked directly (not just carried along as a mark's host moves) comes free
+            // of its mark here, the same way a dragged connector end re-resolves its binding.
+            let selected = self.selected.clone();
+            self.detach_selected_pins(&selected);
             if mods.alt {
                 let before = self.store.document.clone();
-                let originals: Vec<Element> = before
+                let selected: Vec<Element> = before
                     .elements
                     .iter()
                     .filter(|e| ids.contains(&e.id))
                     .cloned()
                     .collect();
+                // A chart copied without its table keeps the table's rows, as copy and duplicate do.
+                let originals = match self.detach_copies(selected) {
+                    Ok(elements) => elements,
+                    Err(error) => {
+                        self.error = Some(error);
+                        return;
+                    }
+                };
                 // Inserted live, uncommitted: the Move gesture below commits once at release,
                 // so an Alt-drag duplicate is one undo step, not an insert plus a move.
                 let duplicates = Self::remap_elements(&originals, [0.0, 0.0]);
@@ -1033,7 +1117,10 @@ impl AppState {
         let removed_refs: std::collections::HashSet<&str> =
             removed.iter().map(String::as_str).collect();
         for e in &mut next.elements {
-            crate::scene::detach_deleted(&before, e, &removed_refs);
+            if let Err(error) = crate::scene::detach_deleted(&before, e, &removed_refs) {
+                self.error = Some(error);
+                return;
+            }
         }
         self.commit(next);
         self.selected.retain(|id| !removed.contains(id));
@@ -1484,6 +1571,11 @@ fn anchor_at(document: &Document, id: &str, point: Point) -> Option<crate::scene
     let e = document.elements.iter().find(|e| e.id == id)?;
     if e.timeline.is_some() {
         return crate::timeline::nearest_mark(e, point, MARK_SNAP).map(crate::scene::Anchor::Mark);
+    }
+    if e.chart.is_some() {
+        let find = |name: &str| document.elements.iter().find(|d| d.id == name);
+        return crate::chart::nearest_mark(e, &find, point, MARK_SNAP)
+            .map(crate::scene::Anchor::Mark);
     }
     table_row_at(document, id, point)
 }

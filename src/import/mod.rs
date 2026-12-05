@@ -2,6 +2,7 @@
 #![allow(dead_code)]
 
 mod build;
+mod chart;
 mod code;
 mod colour;
 mod compose;
@@ -17,7 +18,7 @@ mod preflight;
 mod route;
 mod sql;
 mod svg;
-mod table;
+pub(crate) mod table;
 mod text;
 mod timeline;
 mod to_mermaid;
@@ -53,6 +54,8 @@ pub enum Format {
     Table,
     /// A timeline's source text, as one timeline element that stays editable.
     Timeline,
+    /// Delimited rows as a chart element. None guesses the chart type from the rows.
+    Chart(Option<crate::chart::Kind>),
     /// A Markdown note: one card that shows the text as formatted Markdown.
     Markdown,
     Code,
@@ -92,6 +95,16 @@ pub struct Imported {
 }
 
 const MAX_SOURCE: usize = 500_000;
+
+/// The chart type a table's rows suggest, as a chart opened from a table guesses it.
+pub fn chart_guess(rows: &[Vec<String>]) -> crate::chart::Kind {
+    chart::guess(rows)
+}
+
+/// Whether a paste offers chart readings: delimited rows with a numeric column.
+pub fn chart_offered(text: &str) -> bool {
+    chart::offered(text)
+}
 
 /// Detect likely paste formats, most likely first.
 pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
@@ -166,7 +179,12 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
     let source = unfence(text).1;
     let mut canvas = match format {
         Format::Picture => return Err("A picture is not read from text".into()),
-        Format::Mermaid => mermaid::import(source, options.hand)?,
+        // A Mermaid pie or xychart is a native chart; other Mermaid diagrams are shapes.
+        Format::Mermaid => match chart::from_mermaid(source, options.hand) {
+            Some(canvas) => canvas?,
+            None => mermaid::import(source, options.hand)?,
+        },
+        Format::Chart(kind) => chart::import(source, kind, options.hand)?,
         Format::Sql => sql::import(source, options.hand)?,
         Format::Table => table::import(source, options.hand)?,
         Format::Timeline => timeline::import(source, options.hand)?,
@@ -282,6 +300,7 @@ fn format_name(format: Format) -> &'static str {
         Format::OpenApi => "openapi",
         Format::Table => "table",
         Format::Timeline => "timeline",
+        Format::Chart(_) => "chart",
         Format::Markdown => "markdown",
         Format::Code => "code",
         Format::Url => "url",
