@@ -714,12 +714,115 @@ fn chart_parts(
     match crate::chart::replay_mode(e) {
         None => Vec::new(),
         Some(crate::chart::Replay::Whole) => vec![pop_part(document, index, i)],
-        Some(crate::chart::Replay::Pen) => crate::chart::expand_linked(e, &find, None)
-            .iter()
-            .flat_map(|child| element_parts_of(child, index, i, mine, theme))
-            .collect(),
+        Some(crate::chart::Replay::Pen) => {
+            let mut parts = Vec::new();
+            for child in crate::chart::expand_linked_pen_order(e, &find) {
+                let mut child_parts = element_parts_of(&child, index, i, mine, theme);
+                shorten_jumps(&mut child_parts);
+                parts.extend(chain_fill(child_parts));
+            }
+            hurry_chart(&mut parts);
+            parts
+        }
         Some(crate::chart::Replay::Grow) => crate::chart::timing(e, &find)
             .map_or_else(Vec::new, |timing| grown_parts(e, i, &timing)),
+    }
+}
+
+/// Reconnects one chart child's own strokes so the pen does not lift farther than it must between
+/// one and the next: a stroke whose far end is nearer the one before it is traced backwards instead.
+/// This is how a hand draws a rectangle's sides in one trip around it, or hatches it row by row,
+/// rather than returning across the whole shape before every pass. What each stroke draws, once it
+/// is finished, is exactly the same either way; only which end the pen starts from changes.
+fn shorten_jumps(parts: &mut [Part]) {
+    for i in 1..parts.len() {
+        let Some(from) = parts[i - 1].stroke.samples.last().map(|s| [s.x, s.y]) else {
+            continue;
+        };
+        let Some(first) = parts[i].stroke.samples.first().map(|s| [s.x, s.y]) else {
+            continue;
+        };
+        let Some(last) = parts[i].stroke.samples.last().map(|s| [s.x, s.y]) else {
+            continue;
+        };
+        let distance = |a: [f32; 2], b: [f32; 2]| (a[0] - b[0]).hypot(a[1] - b[1]);
+        if distance(from, last) < distance(from, first) {
+            reverse_stroke(&mut parts[i].stroke);
+        }
+    }
+}
+
+/// Chains a run of a chart child's own parts into one continuous stroke, so the pen does not lift and
+/// think between one pass and the next the way it would between two unrelated strokes: once
+/// `shorten_jumps` has put them in the order that keeps each one closest to the last, a rectangle's
+/// four sides, traced one after another, or a hatch's many lines, become one gesture. Only a run of
+/// the same kind (outline or fill) in the same colour, width and brush is joined, so an outline never
+/// runs into its own fill, and the next child's own parts keep theirs.
+fn chain_fill(parts: Vec<Part>) -> Vec<Part> {
+    let mut out: Vec<Part> = Vec::with_capacity(parts.len());
+    for part in parts {
+        let joins = part.writing.is_none()
+            && out.last().is_some_and(|p: &Part| {
+                p.writing.is_none()
+                    && p.is_fill == part.is_fill
+                    && p.colour == part.colour
+                    && p.width == part.width
+                    && p.brush == part.brush
+            });
+        if joins {
+            let prev = out.last_mut().expect("just checked a last part");
+            let offset = prev.stroke.duration;
+            let base = prev.stroke.samples.len() as u32;
+            prev.stroke
+                .corners
+                .extend(part.stroke.corners.iter().map(|c| c + base));
+            prev.stroke
+                .samples
+                .extend(part.stroke.samples.into_iter().map(|mut s| {
+                    s.t += offset;
+                    s
+                }));
+            prev.stroke.duration += part.stroke.duration;
+        } else {
+            out.push(part);
+        }
+    }
+    out
+}
+
+/// A stroke drawn from its last sample back to its first, in the same time.
+fn reverse_stroke(stroke: &mut ink::InkStroke) {
+    let duration = stroke.duration;
+    let last = stroke.samples.len().saturating_sub(1) as u32;
+    stroke.samples.reverse();
+    for sample in &mut stroke.samples {
+        sample.t = duration - sample.t;
+    }
+    for corner in &mut stroke.corners {
+        *corner = last.saturating_sub(*corner);
+    }
+}
+
+/// Longest a chart's own pen replay may take, fast enough to watch, however many bars or hatch
+/// passes it draws. Its own strokes are sped up together, like a linked arrow's, so it still
+/// outlines then fills each bar in turn, only quicker.
+const CHART_PEN_BUDGET: f32 = 2.0;
+
+/// Speeds up a chart's own pen parts together so their natural pace fits `CHART_PEN_BUDGET`,
+/// leaving a chart that is already quick enough alone. Its parts also count as one gesture for the
+/// pen's timing, like a linked group's: the pen is already out and drawing the chart, so it does not
+/// pause to "reach for another pen" between one series' colour and the next the way it would between
+/// two unrelated elements.
+fn hurry_chart(parts: &mut [Part]) {
+    let natural: f32 = parts.iter().map(|p| p.stroke.duration.max(0.0)).sum();
+    if natural > CHART_PEN_BUDGET {
+        let speed = natural / CHART_PEN_BUDGET;
+        for part in parts.iter_mut() {
+            hurry(part, speed);
+        }
+    }
+    for part in parts.iter_mut() {
+        part.gesture = true;
     }
 }
 
@@ -3477,14 +3580,17 @@ mod chart_replay_tests {
                 .iter()
                 .all(|p| p.source == 0 && p.clock.is_none())
         );
-        // Pen mode is the ordinary element replay of each expanded child, one child after another.
+        // Pen mode is the ordinary element replay of each expanded child, category by category, with
+        // each child's own runs of the same outline or fill joined into one gesture.
         let index = Index::new(&doc);
         let theme = Theme::on_paper(None, false);
         let find = |id: &str| index.get(id);
-        let expected: Vec<Part> = chart::expand_linked(&doc.elements[0], &find, None)
-            .iter()
-            .flat_map(|child| element_parts_of(child, &index, 0, None, &theme))
-            .collect();
+        let mut expected: Vec<Part> = Vec::new();
+        for child in chart::expand_linked_pen_order(&doc.elements[0], &find) {
+            let mut child_parts = element_parts_of(&child, &index, 0, None, &theme);
+            shorten_jumps(&mut child_parts);
+            expected.extend(chain_fill(child_parts));
+        }
         assert_eq!(plan.by_source[0].len(), plan.parts.len());
         assert_eq!(plan.parts.len(), expected.len());
         let actual = chart_parts(&doc, &index, 0, None, &theme);
@@ -3625,11 +3731,14 @@ mod chart_replay_tests {
         let index = Index::new(&doc);
         let theme = Theme::on_paper(None, false);
         let find = |id: &str| index.get(id);
-        // The parts of each child, in order: the bars are the rectangles.
+        // The parts of each child, in order: the bars are the rectangles. A single series has only
+        // one segment per category, so the pen order is the same as the series order here.
         let mut bars = Vec::new();
         let mut at = 0;
-        for child in chart::expand_linked(&doc.elements[0], &find, None) {
-            let n = element_parts_of(&child, &index, 0, None, &theme).len();
+        for child in chart::expand_linked_pen_order(&doc.elements[0], &find) {
+            let mut child_parts = element_parts_of(&child, &index, 0, None, &theme);
+            shorten_jumps(&mut child_parts);
+            let n = chain_fill(child_parts).len();
             if child.kind == "rect" {
                 bars.push(at..at + n);
             }
@@ -3673,5 +3782,136 @@ mod chart_replay_tests {
             last.clone().all(|i| drawn(i).is_none()),
             "the last bar's fill is not started"
         );
+    }
+
+    #[test]
+    fn a_hatched_hand_drawn_bar_chart_replays_well_under_fifteen_seconds() {
+        // The chart from the sample drawing: two hatched, stacked series over three categories. Its
+        // hatch alone used to take the hand's own pace for every line, well past a minute to replay.
+        let text = "chart bar\ntitle Hand-drawn, hatched\nstack\nseries A #1971c2 hatch\nseries B #2f9e44 hatch\ndata\nTeam,A,B\nRed,3,5\nBlue,6,2\nGreen,4,4\n";
+        let mut e = Element::new("chart", 0.0, 0.0);
+        e.id = "sketch".into();
+        (e.w, e.h) = (640.0, 400.0);
+        e.hand = Some(Hand::Sketch);
+        e.chart = Some(ChartData {
+            text: text.into(),
+            reveal: None,
+        });
+        let doc = Document {
+            elements: vec![e],
+            ..Document::default()
+        };
+        let plan = ReplayPlan::new(&doc, None, None);
+        let (duration, _) = plan.schedule().expect("a replay");
+        assert!(
+            duration < 15.0,
+            "a hatched bar chart should replay well under 15s, took {duration}s"
+        );
+    }
+
+    #[test]
+    fn pen_order_is_category_major_bottom_to_top_axes_first_labels_last() {
+        // Two stacked series over three categories: the pen should finish Red's bottom-to-top
+        // segments before it starts Blue's, not draw every bar of series A before any of series B.
+        let text = "chart bar\nstack\nseries A #1971c2\nseries B #2f9e44\ndata\nTeam,A,B\nRed,3,5\nBlue,6,2\nGreen,4,4\n";
+        let doc = chart_doc(text);
+        let ordered = chart::expand_pen_order(&doc.elements[0]);
+        // A bar is tall; a legend swatch is a small fixed-size square, so size tells them apart.
+        let is_bar = |c: &Element| c.kind == "rect" && c.h > 20.0;
+        let rects: Vec<&Element> = ordered.iter().filter(|c| is_bar(c)).collect();
+        assert_eq!(rects.len(), 6, "two segments for each of three categories");
+        for pair in rects.chunks(2) {
+            assert_eq!(
+                pair[0].style.fill, "#1971c2",
+                "series A sits at the bottom of its category and is traced first"
+            );
+            assert_eq!(
+                pair[1].style.fill, "#2f9e44",
+                "series B stacks on top and is traced right after it"
+            );
+        }
+        let centres: Vec<f32> = rects
+            .chunks(2)
+            .map(|pair| pair[0].x + pair[0].w / 2.0)
+            .collect();
+        assert!(
+            centres[0] < centres[1] && centres[1] < centres[2],
+            "categories run left to right, Red then Blue then Green: {centres:?}"
+        );
+        // Axes first: something is drawn before the first bar.
+        let first_bar = ordered.iter().position(is_bar).expect("a bar");
+        assert!(first_bar > 0, "the axes are traced before any bar");
+        assert_ne!(
+            ordered[0].kind, "rect",
+            "the very first part is an axis, not a bar"
+        );
+        // Labels and legend last: only text and legend swatches follow the last bar.
+        let last_bar = ordered.iter().rposition(is_bar).expect("a bar");
+        assert!(
+            ordered[last_bar + 1..]
+                .iter()
+                .all(|c| c.kind == "text" || (c.kind == "rect" && c.h <= 20.0)),
+            "only labels and the legend are traced after the last bar"
+        );
+    }
+
+    #[test]
+    fn hand_drawn_pie_slices_are_outlined_in_their_own_colour_before_the_wash() {
+        let mut hand = Element::new("chart", 0.0, 0.0);
+        hand.id = "sales".into();
+        (hand.w, hand.h) = (400.0, 400.0);
+        hand.hand = Some(Hand::Sketch);
+        hand.chart = Some(ChartData {
+            text: PIE.into(),
+            reveal: None,
+        });
+        let slices: Vec<Element> = chart::expand(&hand, None)
+            .into_iter()
+            .filter(|c| c.kind == "freehand" && c.closed)
+            .collect();
+        assert!(!slices.is_empty(), "a pie has slices");
+        for slice in &slices {
+            assert_eq!(
+                slice.style.stroke, slice.style.fill,
+                "a hand-drawn slice is outlined in its own colour, not the white separator"
+            );
+        }
+        // Clean look keeps the white separator between slices.
+        let mut clean = hand.clone();
+        clean.hand = None;
+        let clean_slices: Vec<Element> = chart::expand(&clean, None)
+            .into_iter()
+            .filter(|c| c.kind == "freehand" && c.closed)
+            .collect();
+        assert!(!clean_slices.is_empty());
+        for slice in &clean_slices {
+            assert_eq!(
+                slice.style.stroke, "#ffffff",
+                "the clean look is unchanged: a white separator"
+            );
+        }
+        // Pen replay traces each slice's outline before its wash.
+        let doc = Document {
+            elements: vec![hand],
+            ..Document::default()
+        };
+        let index = Index::new(&doc);
+        let theme = Theme::on_paper(None, false);
+        let find = |id: &str| index.get(id);
+        let mut checked = 0;
+        for child in chart::expand_linked_pen_order(&doc.elements[0], &find)
+            .into_iter()
+            .filter(|c| c.kind == "freehand" && c.closed)
+        {
+            let parts = element_parts_of(&child, &index, 0, None, &theme);
+            assert!(!parts.is_empty());
+            assert!(!parts[0].is_fill, "the slice's outline is traced first");
+            assert!(
+                parts.iter().skip(1).any(|p| p.is_fill),
+                "then its wash follows"
+            );
+            checked += 1;
+        }
+        assert!(checked > 0, "at least one slice was checked");
     }
 }
