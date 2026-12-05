@@ -694,3 +694,114 @@ fn a_chart_summary_lists_at_most_200_data_points_and_says_how_many_there_are() {
     assert_eq!(value["datums"].as_array().map(Vec::len), Some(200));
     assert_eq!(value["datums_truncated"], true);
 }
+
+#[test]
+fn axis_titles_with_setting_words_round_trip() {
+    for title in [
+        "Time to market",
+        "Days from launch",
+        "Sales (max) and min",
+        "  spaced  out ",
+    ] {
+        let mut chart = parse("chart line\ndata\nQ,A\nq1,1\nq2,2\n").unwrap();
+        chart.x.title = Some(title.into());
+        chart.y.title = Some(title.into());
+        let source = chart.to_source();
+        let back = parse(&source).unwrap_or_else(|e| panic!("{source}: {e}"));
+        assert_eq!(back.x.title.as_deref(), Some(title), "{source}");
+        assert_eq!(back.y.title.as_deref(), Some(title), "{source}");
+    }
+    let text = "chart line\ndata\nQ,A\nq1,1\n";
+    let set = |key: &str, value: &str| Op::SetOption {
+        key: key.into(),
+        value: value.into(),
+    };
+    let edited = apply(text, &[set("x_title", "Time to market")]).unwrap();
+    assert_eq!(
+        parse(&edited).unwrap().x.title.as_deref(),
+        Some("Time to market")
+    );
+    let err = apply(text, &[set("x_title", "say \"hi\"")]).unwrap_err();
+    assert!(err.contains("double quote"), "{err}");
+    assert!(parse("chart line\nx \"Time to market\ndata\nQ,A\nq1,1\n").is_err());
+    assert!(parse("chart line\nx \"Time\" to market\ndata\nQ,A\nq1,1\n").is_err());
+}
+
+#[test]
+fn json_looks_are_checked_and_never_read_as_other_words() {
+    let point = |extra: Value| {
+        let mut p = json!({"x": 1, "y": 2});
+        p.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        from_json(&json!({"type": "plot", "points": [p]}))
+    };
+    assert!(
+        point(json!({"colour": "red"}))
+            .unwrap_err()
+            .contains("not a colour")
+    );
+    assert!(point(json!({"label": "dashed"})).is_ok());
+    assert!(
+        point(json!({"dash": "dotted"}))
+            .unwrap_err()
+            .contains("takes no dash")
+    );
+    assert!(point(json!({"label": "#1 seller"})).is_err());
+    let source = point(json!({"colour": "#e03131", "label": "Peak value"})).unwrap();
+    let spot = &parse(&source).unwrap().points[0];
+    assert_eq!(spot.colour.as_deref(), Some("#e03131"));
+    assert_eq!(spot.label.as_deref(), Some("Peak value"));
+    let function = |extra: Value| {
+        let mut f = json!({"expr": "sin(x)"});
+        f.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        from_json(&json!({"type": "plot", "functions": [f]}))
+    };
+    assert!(
+        function(json!({"dash": "wavy"}))
+            .unwrap_err()
+            .contains("wavy")
+    );
+    assert!(function(json!({"label": "dashed"})).is_err());
+    let source = function(json!({"dash": "dashed", "label": "Wave"})).unwrap();
+    let f = &parse(&source).unwrap().functions[0];
+    assert_eq!(
+        (f.dash, f.label.as_deref()),
+        (Some(Dash::Dashed), Some("Wave"))
+    );
+    let series = |extra: Value| {
+        let mut s = json!({"name": "A", "values": [1]});
+        s.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        from_json(&json!({"type": "bar", "categories": ["q1"], "series": [s]}))
+    };
+    assert!(
+        series(json!({"label": "Total"}))
+            .unwrap_err()
+            .contains("takes no label")
+    );
+    assert!(series(json!({"colour": "blue"})).is_err());
+    assert!(series(json!({"colour": "#1971c2", "dash": "dotted"})).is_ok());
+}
+
+#[test]
+fn a_json_chart_refuses_a_non_number_donut_and_a_quoted_series_name() {
+    let err = from_json(&json!({
+        "type": "donut",
+        "donut": "wide",
+        "categories": ["a"],
+        "series": [{"name": "S", "values": [1]}]
+    }))
+    .unwrap_err();
+    assert!(err.contains("donut"), "{err}");
+    let err = from_json(&json!({
+        "type": "bar",
+        "categories": ["q1"],
+        "series": [{"name": "a\"b", "values": [1], "colour": "#e03131"}]
+    }))
+    .unwrap_err();
+    assert!(err.contains("double quote"), "{err}");
+}

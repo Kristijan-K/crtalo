@@ -531,11 +531,26 @@ impl Chart {
     }
 }
 
+/// The words that start a setting on an axis line. They end a bare axis title.
+const AXIS_WORDS: &[&str] = &["min", "max", "log", "format", "from", "to", "step"];
+
+/// An axis title as source text. It goes in quotes when it has a setting word in it, or when its
+/// spaces would not read back the same way.
+fn axis_title_text(title: &str) -> String {
+    let plain = title.split_whitespace().collect::<Vec<&str>>().join(" ");
+    let has_setting_word = title.split_whitespace().any(|w| AXIS_WORDS.contains(&w));
+    if plain != title || has_setting_word || title.starts_with('"') {
+        format!("\"{title}\"")
+    } else {
+        title.to_owned()
+    }
+}
+
 /// The words of an axis line after its name: title, then each setting that is set.
 fn axis_words(axis: &Axis) -> Option<String> {
     let mut words: Vec<String> = Vec::new();
-    if let Some(title) = &axis.title {
-        words.push(title.clone());
+    if let Some(title) = axis.title.as_deref().filter(|t| !t.is_empty()) {
+        words.push(axis_title_text(title));
     }
     if let Some(min) = axis.min {
         words.push(format!("min {min}"));
@@ -894,23 +909,23 @@ fn number(text: &str, what: &str) -> Result<f64, String> {
 
 /// An axis line: a title, then the settings (min, max, log, format, from, to, step).
 fn axis(rest: &str) -> Result<Axis, String> {
-    const WORDS: &[&str] = &["min", "max", "log", "format", "from", "to", "step"];
-    let words: Vec<&str> = rest.split_whitespace().collect();
-    let mut axis = Axis::default();
+    let (title, tail) = axis_title(rest)?;
+    let words: Vec<&str> = tail.split_whitespace().collect();
+    let mut axis = Axis {
+        title,
+        ..Axis::default()
+    };
+    if let Some(first) = words.first().filter(|w| !AXIS_WORDS.contains(*w)) {
+        return Err(format!(
+            "{first} is not an axis setting; use min, max, log, format, from, to or step. Quote a title that has one of those words in it"
+        ));
+    }
     let mut i = 0;
-    let mut title = Vec::new();
-    while i < words.len() && !WORDS.contains(&words[i]) {
-        title.push(words[i]);
-        i += 1;
-    }
-    if !title.is_empty() {
-        axis.title = Some(title.join(" "));
-    }
     while i < words.len() {
         let key = words[i];
         i += 1;
         let start = i;
-        while i < words.len() && !WORDS.contains(&words[i]) {
+        while i < words.len() && !AXIS_WORDS.contains(&words[i]) {
             i += 1;
         }
         let value = words[start..i].join(" ");
@@ -951,6 +966,38 @@ fn axis(rest: &str) -> Result<Axis, String> {
         }
     }
     Ok(axis)
+}
+
+/// The title at the start of an axis line, and the text after it. A quoted title runs to its closing
+/// quote. A bare title runs up to the first setting word.
+fn axis_title(rest: &str) -> Result<(Option<String>, &str), String> {
+    let text = rest.trim();
+    if let Some(quoted) = text.strip_prefix('"') {
+        let end = quoted
+            .find('"')
+            .ok_or_else(|| "the axis title has no closing quote".to_owned())?;
+        return Ok((checked_title(&quoted[..end])?, &quoted[end + 1..]));
+    }
+    let mut words = Vec::new();
+    let mut tail = text;
+    loop {
+        let (word, after) = split_first(tail);
+        if word.is_empty() || AXIS_WORDS.contains(&word) {
+            break;
+        }
+        words.push(word);
+        tail = after;
+    }
+    Ok((checked_title(&words.join(" "))?, tail))
+}
+
+/// An axis title, or none when it is empty. A title cannot hold a double quote, since the quotes
+/// are how a title is written.
+fn checked_title(title: &str) -> Result<Option<String>, String> {
+    if title.contains('"') {
+        return Err("an axis title cannot contain a double quote".into());
+    }
+    Ok((!title.trim().is_empty()).then(|| title.to_owned()))
 }
 
 /// A `series` line: the column's name (in quotes when it has spaces), then its options.
@@ -1474,8 +1521,12 @@ pub fn from_json(value: &Value) -> Result<String, String> {
             header_line(&mut chart, &format!("{key} {word}"), 0)?;
         }
     }
-    if let Some(hole) = object.get("donut").and_then(Value::as_f64) {
-        header_line(&mut chart, &format!("donut {hole}"), 0)?;
+    match object.get("donut") {
+        None | Some(Value::Null) => {}
+        Some(value) => {
+            let hole = value.as_f64().ok_or("donut takes a number, such as 0.5")?;
+            header_line(&mut chart, &format!("donut {hole}"), 0)?;
+        }
     }
     if let Some(colours) = object.get("palette").and_then(Value::as_array) {
         let words: Vec<&str> = colours.iter().filter_map(Value::as_str).collect();
@@ -1491,7 +1542,10 @@ pub fn from_json(value: &Value) -> Result<String, String> {
                 .get("expr")
                 .and_then(Value::as_str)
                 .ok_or("each function needs an expr")?;
-            let line = format!("fn {expr}{}", json_look(&f));
+            let line = format!(
+                "fn {expr}{}",
+                json_look(&f, "fn", &["colour", "dash", "label"])?
+            );
             header_line(&mut chart, &line, 0)?;
         }
         for p in json_list(object.get("points"))? {
@@ -1503,7 +1557,10 @@ pub fn from_json(value: &Value) -> Result<String, String> {
                 .get("y")
                 .and_then(Value::as_f64)
                 .ok_or("each point needs a y")?;
-            let line = format!("point {x} {y}{}", json_look(&p));
+            let line = format!(
+                "point {x} {y}{}",
+                json_look(&p, "point", &["colour", "label"])?
+            );
             header_line(&mut chart, &line, 0)?;
         }
     } else {
@@ -1532,6 +1589,9 @@ pub fn from_json(value: &Value) -> Result<String, String> {
                 .and_then(Value::as_str)
                 .ok_or("each series needs a name")?;
             one_line("series name", name)?;
+            if name.contains('"') {
+                return Err("series name cannot contain a double quote".into());
+            }
             let raw = json_list(s.get("values").or(Some(&Value::Null)))?;
             if !raw.is_empty() && chart.categories.is_empty() {
                 return Err(format!(
@@ -1558,7 +1618,7 @@ pub fn from_json(value: &Value) -> Result<String, String> {
                 name: name.to_owned(),
                 values: pad(values, chart.categories.len()),
             });
-            let options = json_look(&s);
+            let options = json_look(&s, "series", &["colour", "dash"])?;
             let axis = match s.get("axis").and_then(Value::as_str) {
                 Some("right") => " axis right",
                 _ => "",
@@ -1600,22 +1660,57 @@ fn pad(mut values: Vec<Option<f64>>, len: usize) -> Vec<Option<f64>> {
     values
 }
 
-/// The colour, dash and label of a function, point or series, as header words.
-fn json_look(object: &Value) -> String {
+/// The look of a function, point or series, as header words: its colour, dash and label, for the
+/// keys the line takes. Each value is checked the way the header checks it, so a bad one is named
+/// instead of being read as another word. `owner` names the line in errors.
+fn json_look(object: &Value, owner: &str, keys: &[&str]) -> Result<String, String> {
+    for key in ["colour", "dash", "label"] {
+        let given = object.get(key).is_some_and(|v| !v.is_null());
+        if given && !keys.contains(&key) {
+            return Err(format!("{owner} takes no {key}"));
+        }
+    }
     let mut words = String::new();
-    if let Some(colour) = object.get("colour").and_then(Value::as_str) {
+    if let Some(colour_text) = json_text(object, "colour")? {
         words.push(' ');
-        words.push_str(colour);
+        words.push_str(&colour(&colour_text)?);
     }
-    if let Some(dash) = object.get("dash").and_then(Value::as_str) {
-        words.push(' ');
-        words.push_str(dash);
+    if let Some(dash_text) = json_text(object, "dash")? {
+        let dash = Dash::parse(&dash_text).ok_or_else(|| {
+            format!(
+                "dash takes one of {}, not {dash_text}",
+                Dash::NAMES.join(", ")
+            )
+        })?;
+        if dash != Dash::Solid {
+            words.push(' ');
+            words.push_str(dash.name());
+        }
     }
-    if let Some(label) = object.get("label").and_then(Value::as_str) {
-        words.push(' ');
-        words.push_str(label);
+    if let Some(label) = json_text(object, "label")? {
+        let label = label.split_whitespace().collect::<Vec<&str>>().join(" ");
+        let reads_as_look =
+            |w: &str| w.starts_with('#') || (keys.contains(&"dash") && Dash::parse(w).is_some());
+        if label.split_whitespace().any(reads_as_look) {
+            return Err(format!(
+                "{owner} label {label} has a word the chart reads as a colour or dash"
+            ));
+        }
+        if !label.is_empty() {
+            words.push(' ');
+            words.push_str(one_line(&format!("{owner} label"), &label)?);
+        }
     }
-    words
+    Ok(words)
+}
+
+/// A text key of a JSON object: none when it is absent or null, and an error when it is not text.
+fn json_text(object: &Value, key: &str) -> Result<Option<String>, String> {
+    match object.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(text)) => Ok(Some(text.clone())),
+        Some(_) => Err(format!("{key} must be text")),
+    }
 }
 
 /// An axis from its JSON object: title, min, max, log and format.
