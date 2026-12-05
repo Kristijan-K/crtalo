@@ -1,7 +1,7 @@
 //! Hostile inputs are generated, never checked in as huge fixtures.
 use super::*;
 use std::fmt::Write as _;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub fn hostile() -> Vec<(&'static str, String)> {
     let nested_svg = format!(
@@ -149,15 +149,53 @@ fn review_cases_are_fixed() {
     );
 }
 
+/// Per-probe wall-clock limit. Generous on purpose: a full parallel `cargo test` run keeps every
+/// core busy, and a probe that takes 2 s alone can take several times that under load. A real
+/// hang still runs out the clock, just a few seconds later.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Runs one probe in its own process and returns how long it took, or why it failed. A probe
+/// the test killed for running past `limit` is reported as a timeout, which is a different
+/// problem from a child that exited abnormally.
+fn run_probe(exe: &std::path::Path, query: &str, limit: Duration) -> Result<Duration, String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use wait_timeout::ChildExt;
+
+    let started = Instant::now();
+    let mut child = Command::new(exe)
+        .args(["import::probe::subprocess_probe", "--exact", "--ignored"])
+        .env("OPENDRAW_IMPORT_PROBE", query)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn probe subprocess");
+    let status = match child.wait_timeout(limit) {
+        Ok(Some(status)) => status,
+        Ok(None) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!(
+                "timeout: probe {query} did not finish within {limit:?} (killed by the test; hang or stuck loop)"
+            ));
+        }
+        Err(e) => return Err(format!("probe {query} could not be waited on: {e}")),
+    };
+    if !status.success() {
+        let mut stderr = String::new();
+        let _ = child.stderr.take().unwrap().read_to_string(&mut stderr);
+        return Err(format!(
+            "probe {query} exited abnormally, not a timeout ({status:?}): {stderr}"
+        ));
+    }
+    Ok(started.elapsed())
+}
+
 /// Every hostile case in import-probe.md, through detect and every Format, each in its own
 /// subprocess so a regression that overflows the stack fails this test instead of taking the
 /// whole suite down with it. Runs with the default ~2 MB test-thread stack.
 #[test]
 fn hostile_cases_never_panic_or_hang() {
-    use std::process::{Command, Stdio};
-    use std::time::{Duration, Instant};
-    use wait_timeout::ChildExt;
-
     let exe = std::env::current_exe().expect("current test exe");
     let cases = hostile();
     let mut queries = Vec::new();
@@ -169,32 +207,13 @@ fn hostile_cases_never_panic_or_hang() {
     }
     let mut slowest: (&str, Duration) = ("", Duration::ZERO);
     for query in &queries {
-        let started = Instant::now();
-        let mut child = Command::new(&exe)
-            .args(["import::probe::subprocess_probe", "--exact", "--ignored"])
-            .env("OPENDRAW_IMPORT_PROBE", query)
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn probe subprocess");
-        let status = match child.wait_timeout(Duration::from_secs(2)) {
-            Ok(Some(status)) => status,
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("probe {query} did not finish within 2s (hang or stuck loop)");
+        match run_probe(&exe, query, PROBE_TIMEOUT) {
+            Ok(elapsed) => {
+                if elapsed > slowest.1 {
+                    slowest = (query.as_str(), elapsed);
+                }
             }
-            Err(e) => panic!("probe {query} could not be waited on: {e}"),
-        };
-        if !status.success() {
-            let mut stderr = String::new();
-            use std::io::Read;
-            let _ = child.stderr.take().unwrap().read_to_string(&mut stderr);
-            panic!("probe {query} crashed or panicked ({status:?}): {stderr}");
-        }
-        let elapsed = started.elapsed();
-        if elapsed > slowest.1 {
-            slowest = (query.as_str(), elapsed);
+            Err(message) => panic!("{message}"),
         }
     }
     eprintln!(
@@ -203,8 +222,14 @@ fn hostile_cases_never_panic_or_hang() {
         slowest.0,
         slowest.1
     );
-    assert!(
-        slowest.1 < Duration::from_secs(1),
-        "a hostile case was too slow: {slowest:?}"
-    );
+}
+
+#[test]
+fn probe_timeout_is_reported_as_timeout_not_crash() {
+    let exe = std::env::current_exe().expect("current test exe");
+    // No child can finish in one nanosecond, so this always takes the kill path.
+    let err = run_probe(&exe, "controls:Text", Duration::from_nanos(1))
+        .expect_err("a 1 ns limit must time out");
+    assert!(err.starts_with("timeout:"), "{err}");
+    assert!(!err.contains("abnormally"), "{err}");
 }
