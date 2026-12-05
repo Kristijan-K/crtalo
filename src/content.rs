@@ -440,6 +440,24 @@ mod tests {
     }
 
     #[test]
+    fn a_column_is_inserted_and_deleted_in_every_row() {
+        let rows = |e: &Element| -> Vec<Vec<String>> { e.table.as_ref().unwrap().rows.clone() };
+        let mut e = table(vec![vec!["H1", "H2"], vec!["x", "y"]]);
+        edit_table(&mut e, &[TableEdit::InsertColumn { at: 1 }]).unwrap();
+        assert_eq!(rows(&e)[0], ["H1", "", "H2"]);
+        assert_eq!(rows(&e)[1], ["x", "", "y"]);
+        edit_table(&mut e, &[TableEdit::DeleteColumn { at: 1 }]).unwrap();
+        assert_eq!(rows(&e)[0], ["H1", "H2"]);
+        assert_eq!(rows(&e)[1], ["x", "y"]);
+        let before = rows(&e);
+        assert!(edit_table(&mut e, &[TableEdit::InsertColumn { at: 3 }]).is_err());
+        assert!(edit_table(&mut e, &[TableEdit::DeleteColumn { at: 2 }]).is_err());
+        assert_eq!(rows(&e), before, "a refused column step changes nothing");
+        let mut one = table(vec![vec!["Only"]]);
+        assert!(edit_table(&mut one, &[TableEdit::DeleteColumn { at: 0 }]).is_err());
+    }
+
+    #[test]
     fn a_table_edit_keeps_the_element_and_refuses_bad_steps_without_change() {
         let mut e = table(vec![vec!["H1", "H2"], vec!["x", "y"]]);
         let before = e.clone();

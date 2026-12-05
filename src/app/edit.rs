@@ -426,6 +426,10 @@ impl AppState {
         let marks = super::annotate::with_marks(&self.store.document, &self.selected);
         let ids = super::annotate::with_pins(&self.store.document, &marks);
         let deleted: std::collections::HashSet<&str> = ids.iter().map(String::as_str).collect();
+        if let Err(error) = crate::chart_source::check_unlinks(&self.store.document, &deleted) {
+            self.error = Some(error);
+            return;
+        }
         next.elements.retain(|e| !ids.contains(&e.id));
         for e in &mut next.elements {
             crate::scene::detach_deleted(&self.store.document, e, &deleted);

@@ -110,12 +110,24 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
                 .key("chart-source")
                 .on_press(|s: &mut AppState| s.edit_chart_source()),
         );
-    let body = col()
+    let mut body = col()
         .key("chart-bar-list")
         .padding(6.0)
         .gap(4.0)
         .child(types)
         .child(row().gap(8.0).items_center().child(looks).child(panels));
+    // A refused type or look says why here, since the editor may not be open.
+    if let Some(error) = &s.chart_edit.error {
+        body = body.child(
+            text(error.clone())
+                .font(type_::LABEL)
+                .color(danger())
+                .w_full()
+                .wrap(),
+        );
+    } else if let Some(message) = &s.chart_edit.message {
+        body = body.child(small(p, message.clone()));
+    }
     Some(panel(p).key("chart-bar").absolute(x, y).child(body))
 }
 
@@ -285,7 +297,8 @@ fn data_panel(s: &AppState, e: &crate::scene::Element, p: &Palette) -> El {
         );
     }
     col_body = col_body.child(actions);
-    for (r, cells) in grid.rows.iter().enumerate() {
+    let shown = s.chart_edit.rows_shown;
+    for (r, cells) in grid.rows.iter().enumerate().take(shown) {
         let mut line = row().key(format!("chart-row-{r}")).gap(0.0).items_center();
         for (c, value) in cells.iter().enumerate() {
             line = line.child(cell(s, p, r, c, value));
@@ -298,6 +311,23 @@ fn data_panel(s: &AppState, e: &crate::scene::Element, p: &Palette) -> El {
             );
         }
         col_body = col_body.child(line);
+    }
+    if grid.rows.len() > shown {
+        col_body = col_body.child(
+            row()
+                .key("chart-rows-more")
+                .gap(8.0)
+                .items_center()
+                .child(small(
+                    p,
+                    format!("Showing {shown} of {} rows.", grid.rows.len()),
+                ))
+                .child(
+                    button(p, "Show more rows", false)
+                        .key("chart-rows-show-more")
+                        .on_press(|s: &mut AppState| s.chart_show_more_rows()),
+                ),
+        );
     }
     col_body.child(
         row()
@@ -664,6 +694,7 @@ pub(super) fn hover(s: &AppState, p: &Palette) -> Option<El> {
         return None;
     }
     let world = s.cursor_world();
+    let find = |id: &str| s.store.document.elements.iter().find(|x| x.id == id);
     let hovered = s.store.document.elements.iter().rev().find_map(|e| {
         let inside = e.kind == "chart"
             && !e.hidden
@@ -674,7 +705,7 @@ pub(super) fn hover(s: &AppState, p: &Palette) -> Option<El> {
         if !inside {
             return None;
         }
-        chart::hit(e, world)
+        chart::hit_linked(e, &find, world)
     })?;
     let label = format!("{} · {}", hovered.id, hovered.value);
     Some(

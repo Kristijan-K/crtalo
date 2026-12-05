@@ -35,6 +35,9 @@ pub enum GridEdit {
     RemoveColumn(usize),
 }
 
+/// Rows a chart's grid builds at once; the rest are shown a page at a time, so a large grid stays quick.
+pub const GRID_ROWS: usize = 200;
+
 /// The chart editor's form and the grid cell being typed in. Window state only: never saved or undone.
 pub struct ChartEditor {
     pub tab: Tab,
@@ -55,6 +58,8 @@ pub struct ChartEditor {
     pub error: Option<String>,
     /// What the last change did, shown in the editor.
     pub message: Option<String>,
+    /// How many grid rows are built; more are added by "Show more rows".
+    pub rows_shown: usize,
 }
 
 impl Default for ChartEditor {
@@ -74,6 +79,7 @@ impl Default for ChartEditor {
             y_format: TextEdit::new(""),
             error: None,
             message: None,
+            rows_shown: GRID_ROWS,
         }
     }
 }
@@ -226,7 +232,10 @@ impl AppState {
     }
 
     /// Applies table steps to the table a chart is linked to, as one undoable edit.
+    /// A chart linked to the table that would stop reading refuses the edit, unless it did not read
+    /// before, so a repair still goes through.
     fn apply_table_edits(&mut self, table: &str, steps: &[TableEdit]) -> Result<(), String> {
+        let reading = chart_source::reading_links(&self.store.document, table);
         let mut next = self.store.document.clone();
         let element = next
             .elements
@@ -234,6 +243,7 @@ impl AppState {
             .find(|e| e.id == table)
             .ok_or_else(|| format!("The linked table {table} is not in this drawing."))?;
         content::edit_table(element, steps)?;
+        chart_source::check_links(&next, table, &reading)?;
         self.commit_chart(next)
     }
 
@@ -415,6 +425,9 @@ impl AppState {
         let (_, grid) = self.selected_grid()?;
         let cell_at = |r: usize, c: usize| grid.rows.get(r).and_then(|v| v.get(c)).cloned();
         if let Some(table) = &grid.table {
+            if row >= 1 && column >= 1 {
+                parse_value(text)?;
+            }
             return self.apply_table_edits(
                 table,
                 &[TableEdit::Cell {
@@ -533,6 +546,11 @@ impl AppState {
         self.gesture.is_none() && self.versions.preview.is_none()
     }
 
+    /// Shows the next page of grid rows.
+    pub fn chart_show_more_rows(&mut self) {
+        self.chart_edit.rows_shown = self.chart_edit.rows_shown.saturating_add(GRID_ROWS);
+    }
+
     /// Chooses the series the Series panel shows.
     pub fn chart_select_series(&mut self, name: &str) {
         self.chart_edit.series = Some(name.to_owned());
@@ -541,20 +559,38 @@ impl AppState {
         self.chart_edit.message = None;
     }
 
-    /// Renames the series the panel shows.
+    /// Renames the series the panel shows. On a linked chart the table's header cell is written.
     pub fn chart_rename_series(&mut self) {
         let Some(from) = self.chart_edit.series.clone() else {
             return;
         };
         let to = self.chart_edit.series_name.text.trim().to_owned();
-        let result = self.apply_chart_ops(vec![Op::RenameSeries {
-            from: from.clone(),
-            to: to.clone(),
-        }]);
+        let result = self.rename_series(&from, &to);
         if result.is_ok() {
             self.chart_edit.series = Some(to);
         }
         self.chart_result(result, &format!("Renamed {from}."));
+    }
+
+    /// Renames one series: the chart's own name, or on a linked chart the table's header cell.
+    fn rename_series(&mut self, from: &str, to: &str) -> Result<(), String> {
+        let (_, grid) = self.selected_grid()?;
+        let Some(table) = grid.table else {
+            return self.apply_chart_ops(vec![Op::RenameSeries {
+                from: from.to_owned(),
+                to: to.to_owned(),
+            }]);
+        };
+        let column =
+            series_column(&grid.rows, from).ok_or_else(|| format!("no series named {from}"))?;
+        self.apply_table_edits(
+            &table,
+            &[TableEdit::Cell {
+                row: 0,
+                column,
+                text: to.to_owned(),
+            }],
+        )
     }
 
     /// Changes one setting of a series. The step names the series; the caller fills in the setting.
@@ -615,11 +651,10 @@ impl AppState {
 
     /// Removes a series, which on a linked chart removes its table column.
     pub fn chart_remove_series(&mut self, name: &str) {
-        let column = self.selected_grid().ok().and_then(|(_, g)| {
-            g.rows
-                .first()
-                .and_then(|h| h.iter().position(|c| c == name))
-        });
+        let column = self
+            .selected_grid()
+            .ok()
+            .and_then(|(_, g)| series_column(&g.rows, name));
         let result = match column {
             Some(c) => self.run_grid_edit(GridEdit::RemoveColumn(c)),
             None => Err(format!("no series named {name}")),
@@ -628,7 +663,8 @@ impl AppState {
         self.chart_result(result, &format!("Removed {name}."));
     }
 
-    /// Saves the title, subtitle, axis titles, axis limits and number format. Only changed fields count.
+    /// Saves the title, subtitle, axis titles, axis limits and number format. All seven fields are written
+    /// each time; a field left as it was writes its own value back, so nothing else changes.
     pub fn chart_save_labels(&mut self) {
         let fields = [
             ("title", &self.chart_edit.title),
@@ -748,6 +784,16 @@ impl AppState {
             self.tool = super::Tool::Select;
         }
     }
+}
+
+/// The grid column of a series named in the header row. The first column names the categories, so it is
+/// never a series.
+pub(crate) fn series_column(rows: &[Vec<String>], name: &str) -> Option<usize> {
+    rows.first()?
+        .iter()
+        .skip(1)
+        .position(|c| c == name)
+        .map(|i| i + 1)
 }
 
 /// The chart kinds a switcher offers, with their words.
@@ -1050,6 +1096,181 @@ mod tests {
         s.finish_text(false);
         assert_eq!(s.modal, Modal::None);
         assert!(chart_text(&s, "c1").starts_with("chart pie"));
+    }
+
+    /// Whether the chart reads now, with its table's rows in place of a link.
+    fn reads(s: &AppState, id: &str) -> bool {
+        let find = |x: &str| s.store.document.elements.iter().find(|e| e.id == x);
+        s.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .is_some_and(|e| crate::chart::linked(e, &find).is_ok())
+    }
+
+    #[test]
+    fn a_linked_grid_value_that_is_not_a_number_is_refused_and_the_table_is_unchanged() {
+        let mut s = with_chart(LINKED);
+        add_table(&mut s);
+        let revision = s.store.revision;
+        s.chart_edit_cell(1, 1);
+        s.chart_edit.cell_text = rune::TextEdit::new("lots");
+        s.chart_cell_save();
+        let error = s.chart_edit.error.clone().unwrap_or_default();
+        assert!(error.contains("lots"), "{error}");
+        assert_eq!(table_rows(&s, "t1")[1][1], "10");
+        assert_eq!(s.store.revision, revision);
+        assert_eq!(s.chart_edit.cell, Some((1, 1)), "the cell stays open");
+    }
+
+    #[test]
+    fn a_linked_grid_value_is_one_undo_step_and_undo_brings_the_table_back() {
+        let mut s = with_chart(LINKED);
+        add_table(&mut s);
+        let revision = s.store.revision;
+        s.chart_edit_cell(2, 1);
+        s.chart_edit.cell_text = rune::TextEdit::new("18");
+        s.chart_cell_save();
+        assert_eq!(s.store.revision, revision + 1);
+        assert!(s.store.undo());
+        assert_eq!(table_rows(&s, "t1")[2][1], "14");
+    }
+
+    #[test]
+    fn a_linked_table_edit_that_breaks_the_chart_is_refused_and_a_repair_goes_through() {
+        let mut s = with_chart(LINKED);
+        add_table(&mut s);
+        s.chart_grid_edit(GridEdit::AddColumn);
+        let revision = s.store.revision;
+        s.chart_edit_cell(0, 2);
+        s.chart_edit.cell_text = rune::TextEdit::new("Sales");
+        s.chart_cell_save();
+        let error = s.chart_edit.error.clone().unwrap_or_default();
+        assert!(error.contains("appears twice"), "{error}");
+        assert_eq!(table_rows(&s, "t1")[0][2], "");
+        assert_eq!(
+            s.store.revision, revision,
+            "the refused header changes nothing"
+        );
+
+        // A table that already breaks its chart can be repaired by an edit that makes it read again.
+        let table = s
+            .store
+            .document
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "t1")
+            .and_then(|e| e.table.as_mut())
+            .unwrap();
+        table.rows[0][2] = "Sales".into();
+        assert!(!reads(&s, "c1"), "the chart is broken before the repair");
+        s.chart_edit_cell(0, 2);
+        s.chart_edit.cell_text = rune::TextEdit::new("Returns");
+        s.chart_cell_save();
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert_eq!(table_rows(&s, "t1")[0][2], "Returns");
+        assert!(reads(&s, "c1"));
+    }
+
+    #[test]
+    fn renaming_a_series_on_a_linked_chart_writes_the_table_header() {
+        let mut s = with_chart(LINKED);
+        add_table(&mut s);
+        s.chart_select_series("Sales");
+        s.chart_edit.series_name = rune::TextEdit::new("Revenue");
+        s.chart_rename_series();
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert_eq!(table_rows(&s, "t1")[0][1], "Revenue");
+        assert_eq!(s.chart_edit.series.as_deref(), Some("Revenue"));
+        assert_eq!(chart_text(&s, "c1"), LINKED, "the chart keeps its link");
+    }
+
+    #[test]
+    fn a_linked_chart_adds_and_removes_series_and_rows_in_the_table() {
+        let mut s = with_chart(LINKED);
+        add_table(&mut s);
+        s.chart_grid_edit(GridEdit::AddColumn);
+        s.chart_grid_edit(GridEdit::AddRow);
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert_eq!(table_rows(&s, "t1")[0].len(), 3);
+        assert_eq!(table_rows(&s, "t1").len(), 4);
+        assert!(reads(&s, "c1"));
+        s.chart_remove_series("Sales");
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert_eq!(table_rows(&s, "t1")[0].len(), 2);
+        s.chart_grid_edit(GridEdit::RemoveRow(3));
+        assert_eq!(table_rows(&s, "t1").len(), 3);
+        assert!(reads(&s, "c1"));
+    }
+
+    #[test]
+    fn a_delete_that_would_leave_a_chart_without_its_rows_is_refused() {
+        let mut s = with_chart(LINKED);
+        add_table(&mut s);
+        s.store
+            .document
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "t1")
+            .and_then(|e| e.table.as_mut())
+            .unwrap()
+            .rows[1][1] = "lots".into();
+        let revision = s.store.revision;
+        s.selected = vec!["t1".into()];
+        s.delete_selected();
+        assert!(
+            s.error.as_deref().unwrap_or_default().contains("lots"),
+            "{:?}",
+            s.error
+        );
+        assert!(
+            s.store.document.elements.iter().any(|e| e.id == "t1"),
+            "the table stays"
+        );
+        assert_eq!(s.store.revision, revision);
+        assert_eq!(chart_text(&s, "c1"), LINKED);
+    }
+
+    #[test]
+    fn a_large_grid_is_built_a_page_of_rows_at_a_time() {
+        let mut text = String::from("chart bar\ndata\nQuarter,Sales\n");
+        for i in 0..(GRID_ROWS + 50) {
+            text.push_str(&format!("r{i},{i}\n"));
+        }
+        let mut s = with_chart(&text);
+        s.open_chart_edit(Tab::Data);
+        assert_eq!(s.chart_edit.rows_shown, GRID_ROWS);
+        s.chart_show_more_rows();
+        assert_eq!(s.chart_edit.rows_shown, 2 * GRID_ROWS);
+    }
+
+    #[test]
+    fn a_hover_on_a_linked_chart_names_the_table_row_it_reads() {
+        let mut s = with_chart(LINKED);
+        add_table(&mut s);
+        let find = |id: &str| s.store.document.elements.iter().find(|x| x.id == id);
+        let e = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "c1")
+            .unwrap();
+        let resolved = crate::chart::linked(e, &find)
+            .unwrap()
+            .expect("the link resolves");
+        let mark = crate::chart::marks(&resolved)
+            .into_iter()
+            .find(|m| m.id.contains("Feb"))
+            .expect("a Feb bar");
+        let hover = crate::chart::hit_linked(e, &find, mark.point).expect("the bar is hit");
+        assert_eq!(hover.id, mark.id);
+        assert_eq!(hover.value, "14");
+        assert!(
+            crate::chart::hit(e, mark.point).is_none(),
+            "an unresolved link has no hover"
+        );
     }
 
     #[test]

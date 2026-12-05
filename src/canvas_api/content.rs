@@ -101,10 +101,24 @@ pub(super) fn edit_content(draft: &mut Draft, arguments: &Value, host: &mut dyn 
     if let Err(message) = draft.scope.check(&draft.base, &patch) {
         return Ok(ToolResult::error(message));
     }
+    // A chart linked to an edited table must still read after the edit, unless it did not read before.
+    let reading: Vec<(String, Vec<String>)> = patch
+        .upsert_elements
+        .iter()
+        .map(|e| {
+            let before = crate::chart_source::reading_links(&draft.document, &e.id);
+            (e.id.clone(), before)
+        })
+        .collect();
     let next = match crate::scene::apply_patch(&draft.document, &patch, &[], false) {
         Ok(next) => next,
         Err(message) => return Ok(ToolResult::error(message)),
     };
+    for (id, before) in &reading {
+        if let Err(message) = crate::chart_source::check_links(&next, id, before) {
+            return Ok(ToolResult::error(format!("{id}: {message}")));
+        }
+    }
     let edited: Vec<String> = patch.upsert_elements.iter().map(|e| e.id.clone()).collect();
     draft.accept(next, None, host)?;
     Ok(ToolResult::ok(

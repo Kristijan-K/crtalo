@@ -319,6 +319,67 @@ pub fn unlink_deleted(document: &Document, chart: &mut Element, deleted: &HashSe
     }
 }
 
+/// The ids of the charts in `document` that are linked to `table` and read now.
+pub fn reading_links(document: &Document, table: &str) -> Vec<String> {
+    let find = |id: &str| document.elements.iter().find(|x| x.id == id);
+    linked_charts(document, table)
+        .filter(|e| chart::linked(e, &find).is_ok())
+        .map(|e| e.id.clone())
+        .collect()
+}
+
+/// Refuses an edit of `table` (already applied in `document`) that stops a chart linked to it from
+/// reading. `before` lists the charts that read before the edit; one that did not read stays as it is,
+/// so a repair of the table still goes through.
+pub fn check_links(document: &Document, table: &str, before: &[String]) -> Result<(), String> {
+    let find = |id: &str| document.elements.iter().find(|x| x.id == id);
+    for e in linked_charts(document, table).filter(|e| before.contains(&e.id)) {
+        if let Err(message) = chart::linked(e, &find) {
+            return Err(format!("The chart {} would not read: {message}", e.id));
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a delete of the tables in `deleted` when a chart linked to one of them could not keep the
+/// table's rows as its own data. A chart that is deleted too needs no rows.
+pub fn check_unlinks(document: &Document, deleted: &HashSet<&str>) -> Result<(), String> {
+    for chart in &document.elements {
+        if deleted.contains(chart.id.as_str()) {
+            continue;
+        }
+        let Some(data) = chart.chart.as_ref() else {
+            continue;
+        };
+        let Some(id) = linked_table(chart).filter(|id| deleted.contains(id.as_str())) else {
+            continue;
+        };
+        let Some(table) = document
+            .elements
+            .iter()
+            .find(|t| t.id == id)
+            .and_then(|t| t.table.as_ref())
+        else {
+            continue;
+        };
+        unlink_text(&data.text, &table.rows).map_err(|error| {
+            format!(
+                "The chart {} cannot keep the rows of table {id}, so the table stays: {error}",
+                chart.id
+            )
+        })?;
+    }
+    Ok(())
+}
+
+/// The charts of `document` whose source links them to `table`.
+fn linked_charts<'a>(document: &'a Document, table: &'a str) -> impl Iterator<Item = &'a Element> {
+    document
+        .elements
+        .iter()
+        .filter(move |e| e.kind == "chart" && linked_table(e).as_deref() == Some(table))
+}
+
 fn series_index(chart: &Chart, name: &str) -> Result<usize, String> {
     chart
         .series
@@ -815,6 +876,50 @@ mod tests {
         assert_eq!(chart.xs, vec![Some(1.0), Some(3.0), Some(4.0)]);
         let back = apply(&text, &[Op::SetType("bar".into())]).unwrap();
         assert!(sample(&back).xs.is_empty(), "a bar has no x values");
+    }
+
+    #[test]
+    fn renaming_a_scatter_category_keeps_its_x_value_in_step_and_refuses_a_bad_name() {
+        const NUMERIC: &str = "chart scatter\ndata\nX,Y\n1,2\n2,3\n";
+        let text = apply(
+            NUMERIC,
+            &[Op::RenameCategory {
+                from: "1".into(),
+                to: "5".into(),
+            }],
+        )
+        .unwrap();
+        let chart = sample(&text);
+        assert_eq!(chart.categories[0], "5");
+        assert_eq!(chart.xs, vec![Some(5.0), Some(2.0)]);
+        for to in ["far", "2"] {
+            assert!(
+                apply(
+                    NUMERIC,
+                    &[Op::RenameCategory {
+                        from: "1".into(),
+                        to: to.into(),
+                    }],
+                )
+                .is_err(),
+                "{to} must be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn renaming_a_bar_category_keeps_its_values() {
+        let text = apply(
+            BAR,
+            &[Op::RenameCategory {
+                from: "Q1".into(),
+                to: "Jan".into(),
+            }],
+        )
+        .unwrap();
+        let chart = sample(&text);
+        assert_eq!(chart.categories[0], "Jan");
+        assert_eq!(chart.series[0].values[0], Some(120.0));
     }
 
     #[test]

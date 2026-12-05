@@ -1284,6 +1284,16 @@ pub fn hit(e: &Element, world: [f32; 2]) -> Option<Hover> {
         })
 }
 
+/// The data point under `world`, with a linked table's rows resolved first, as `marks_linked` does.
+pub fn hit_linked<'a>(
+    e: &Element,
+    find: &dyn Fn(&str) -> Option<&'a Element>,
+    world: [f32; 2],
+) -> Option<Hover> {
+    let resolved = linked(e, find).ok().flatten();
+    hit(resolved.as_ref().unwrap_or(e), world)
+}
+
 /// The height of the band at the top of a chart where its title is. A double-click there edits it.
 const TITLE_BAND: f32 = 48.0;
 

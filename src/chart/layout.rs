@@ -610,12 +610,12 @@ fn totals(columns: &[Vec<Option<f64>>], rows: usize) -> Vec<f64> {
         .collect()
 }
 
-/// A number written for a value label: whole numbers without decimals, others to two places.
 /// A datum's value as the hover shows it: its number, or `no value` for a gap.
 fn value_text(value: Option<f64>) -> String {
     value.map_or_else(|| "no value".to_owned(), label_text)
 }
 
+/// A number written for a value label: whole numbers without decimals, others to two places.
 fn label_text(v: f64) -> String {
     if v.fract() == 0.0 {
         format!("{v:.0}")

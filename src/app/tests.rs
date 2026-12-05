@@ -2524,6 +2524,50 @@ fn a_mermaid_pie_becomes_a_chart_and_its_code_reading_is_one_choice_away() {
 }
 
 #[test]
+fn a_mermaid_xychart_becomes_a_native_chart_and_its_code_reading_is_one_choice_away() {
+    let mut rt = rt_for(state());
+    rt.paste("xychart-beta\n    title \"Revenue\"\n    x-axis [jan, feb, mar]\n    y-axis \"Revenue (in $)\" 4000 --> 11000\n    bar [5000, 6000, 7500]\n    line [5200, 6100, 7000]");
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    assert_eq!(
+        rt.state.store.document.elements[0].kind, "chart",
+        "a Mermaid xychart is a native chart"
+    );
+    let choice = rt.state.live_paste_choice().unwrap();
+    let rows: Vec<&str> = choice.alternatives().iter().map(|(l, _)| *l).collect();
+    assert_eq!(rows, ["Chart", "Code", "Text"]);
+}
+
+#[test]
+fn dropping_a_csv_makes_a_table_and_the_chooser_turns_it_into_a_chart_in_one_undo() {
+    let dir = test_directory("drop-csv");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("sales.csv");
+    std::fs::write(&file, "Month,Sales\nJan,10\nFeb,14\n").unwrap();
+    let mut rt = rt_for(state());
+    let revision = rt.state.store.revision;
+    rt.state.paste_files(&[file.clone()], [600.0, 400.0]);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.store.revision,
+        revision + 1,
+        "the drop is one step"
+    );
+    assert_eq!(rt.state.store.document.elements[0].kind, "table");
+    rt.state
+        .choose_paste(crate::import::Format::Chart(Some(crate::chart::Kind::Line)));
+    rt.frame(0.04);
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    assert_eq!(rt.state.store.document.elements[0].kind, "chart");
+    assert!(rt.state.store.undo());
+    assert!(
+        rt.state.store.document.elements.is_empty(),
+        "one undo goes back before the drop, as it does for a pasted chart"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
 fn dropping_several_files_is_one_undo_step_and_nothing_overlaps() {
     let dir = test_directory("drop-many");
     std::fs::create_dir_all(&dir).unwrap();
