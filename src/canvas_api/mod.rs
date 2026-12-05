@@ -5,6 +5,7 @@ pub mod args;
 mod callouts;
 pub mod colour;
 pub mod control;
+pub mod copy_import;
 #[cfg(test)]
 mod crop_check;
 mod diagram;

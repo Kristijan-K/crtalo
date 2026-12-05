@@ -142,6 +142,7 @@ pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
         "wait" => result(wait(s, args)),
         "open_in_editor" => result(open_editor(s, args)),
         "export" => result(export(s, args)),
+        "import_copy" => result(import_copy(s, args)),
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins"
         | "callouts" | "finish" | "get_state" | "layout_align" | "diagram" => {
             result(drawing_call(s, name, args))
@@ -282,6 +283,83 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
     };
     write_job(s, &job).map_err(failure)?;
     Ok(ToolResult::ok(json!({"id":id,"revision":0,"title":draft.document.meta.title,"canvas":draft.canvas,"document_path":path})).to_mcp())
+}
+
+/// Makes a new drawing from a COPY of a drawing file in the import folder the operator allowed
+/// (see canvas_api/copy_import.rs). The original is read and never changed; the copy is a job of
+/// its own, with no link to the original, so later edits never reach the file.
+fn import_copy(s: &Service, args: &Value) -> Result<Value, Value> {
+    let mut p = Problems::default();
+    let a = Object::read(args, "", &[("path", &[])], &mut p);
+    let requested = a.text("path", 4096, &mut p);
+    checked(p)?;
+    let Some(requested) = requested else {
+        return Err(failure("path is required"));
+    };
+    let Some(root) = s.import_root.as_ref() else {
+        return Err(failure(
+            "Importing a copy is off. Start the service with --import-root <folder> to allow one folder.",
+        ));
+    };
+    let _guard = s
+        .canvas_lock
+        .lock()
+        .map_err(|_| failure("Drawing unavailable"))?;
+    let source = canvas_api::copy_import::locate(root, &requested).map_err(failure)?;
+    let bytes = canvas_api::copy_import::read_file(&source).map_err(failure)?;
+    let folder = crate::assets::folder_for(&source);
+    let plan = canvas_api::copy_import::plan(&bytes, &folder).map_err(failure)?;
+    let id = Uuid::new_v4().simple().to_string();
+    let dir = s.root.join(&id);
+    private_dir(&dir).map_err(failure)?;
+    match write_copy(s, &id, &dir, plan) {
+        Ok(value) => Ok(ToolResult::ok(value).to_mcp()),
+        Err(e) => {
+            // This folder was made for this copy alone, so removing it touches nothing else.
+            let _ = fs::remove_dir_all(&dir);
+            Err(failure(e))
+        }
+    }
+}
+
+/// Stores the checked images and writes the copy as a finished job in its own folder.
+fn write_copy(
+    s: &Service,
+    id: &str,
+    dir: &Path,
+    plan: canvas_api::copy_import::Plan,
+) -> Result<Value, String> {
+    let folder = asset_dir(dir);
+    for (name, bytes) in &plan.images {
+        crate::assets::keep_embedded(&folder, name, bytes)?;
+    }
+    let images = plan.images.len();
+    let mut draft = Draft::new(plan.document, 0, Profile::Headless, Mode::Draw);
+    draft.canvas = [0.0, 0.0, 1200.0, 800.0];
+    draft.paper = draft.document.meta.paper.clone();
+    draft.assets.push(folder);
+    save(&draft, dir)?;
+    let path = dir.join("drawing.rune-canvas.json");
+    let job = Job {
+        id: id.to_owned(),
+        owner_pid: std::process::id(),
+        owner_start: super::process_start(std::process::id()).unwrap_or(0),
+        status: "succeeded".into(),
+        stage: "ready".into(),
+        error: None,
+        document: Some(format!("/v1/jobs/{id}/files/drawing.rune-canvas.json")),
+        png: None,
+        mp4: None,
+        gif: None,
+        gif_path: None,
+        document_path: Some(path.to_string_lossy().into_owned()),
+        png_path: None,
+        mp4_path: None,
+    };
+    write_job(s, &job)?;
+    Ok(
+        json!({"id":id,"revision":0,"title":draft.document.meta.title,"canvas":geometry::report(draft.canvas),"document_path":path,"source":"copy","elements":draft.document.elements.len(),"images":images}),
+    )
 }
 
 fn split_id(args: &Value) -> Result<(String, Value), Value> {
