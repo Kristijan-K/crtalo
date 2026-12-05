@@ -22,6 +22,8 @@ The source is plain text, one statement per line. `//` starts a comment line, an
 | `<t> end <track> [label]` | The track ends with a short bar. |
 | `<t> join <track> <other> [label]` | The track walks beside `other` from `t`, on the side it came from, and goes on moving with it. |
 | `<t> leave <track> [<lane>] [label]` | The track stops walking and goes its own way: to its own slot in the lane of the track it walked with, or to `lane`. |
+| `<t> milestone <track> [@id] [label]` | A diamond on the track at `t`, labelled. Milestones are for a moment that matters, such as a first job. |
+| `<t> milestone * [@id] [label]` | A line across the whole drawing at `t`, labelled, for an event that touches every lane, such as a pandemic. |
 
 Rules:
 
@@ -31,6 +33,7 @@ Rules:
 - A time can be a range `t1-t2`, for `move`, `join`, `leave` and `merge` only. The event happens at `t2`, and its curve runs exactly from `t1` to `t2`. A single negative time is written `-5`; `-10--5` is a range.
 - Labels are the rest of the line, up to 120 characters.
 - Limits: 30 lanes, 100 tracks, 1000 events, 100,000 characters.
+- A milestone's track must be alive at its time. `milestone *` needs no track.
 
 An error names its line, for example `line 7: track ana has not started`. Fix that line and send the call again. Nothing is placed when the source does not parse.
 
@@ -52,6 +55,32 @@ track ivo #1971c2 Ivo
 2025 event ana Promotion
 ```
 
+## Milestones
+
+A milestone marks a moment with a label. On a track it is a diamond on that track's line. With `*` it is a dashed line across the whole timeline, labelled at its right end, and its time appears on the axis.
+
+```
+2008 milestone ana @job First job
+2016 milestone ana @lead Team lead
+2020 milestone * @covid Pandemic
+```
+
+The id after `@` names the milestone. It must be unique in the timeline, and a repeated id is an error that names both lines. Without one, the id is a slug of the label (`First job` becomes `first-job`), and a repeat gets `-2`, `-3` and so on. With no label either, it is `m` followed by the milestone's number in time order: `m1`, `m2` and so on. Ids are 1 to 40 letters, digits, `_` or `-`.
+
+### Arrows to a milestone
+
+An arrow can start or end on a milestone. Give the end the timeline's id and the milestone's id as `mark`:
+
+```json
+{"arrows":[{"from":{"id":"life","mark":"job"},"to":"shot1"}]}
+```
+
+The arrow meets the milestone exactly. A milestone the replay has not reached yet, or one that has scrolled out of a threads timeline, is not drawn, so its arrow is not either. An unknown `mark` is an error that lists the timeline's milestones.
+
+### The replay pauses at a milestone
+
+An arrow that ends on a milestone brings in its other end, the note or picture there, and that element's children. In the replay the clock runs to the milestone, the arrow is traced and the element is drawn, then the clock holds for a moment before it goes on. The timeline stays at the milestone's time during the pause. The final frame is the finished drawing.
+
 ## Placing it
 
 Use `place` with `timeline` set to the source. Use `at` for the top-left corner and optionally `box` to scale it:
@@ -65,6 +94,21 @@ A timeline is 760 by 520 units. A timeline with many distinct times is taller. T
 ## In the app
 
 Insert ▾ > Timeline places one at the centre of the view and opens its source. Double-click any timeline to edit its source. Ctrl+Enter saves. A source error keeps the editor open and shows its message. Pasting text whose first line is `timeline` makes a timeline.
+
+The same timeline with milestones, and an arrow that appears at the first job:
+
+```
+timeline
+lane home Home
+lane work Work
+track ana #e03131 Ana
+1990 start ana home Born
+2008 move ana work First job
+2008 milestone ana @job First job
+2016 milestone ana @lead Team lead
+2020 milestone * @covid Pandemic
+2025 event ana Today
+```
 
 ## Threads style
 
@@ -88,7 +132,7 @@ track grandpa #e6e9f2 Grandpa
 80 event mom Retires
 ```
 
-In a replay the heads stay near a fixed height and the threads scroll down behind them. Ended tracks keep a dim head. Only ends and explicit events show their labels in this style.
+In a replay the heads stay near a fixed height and the threads scroll down behind them. Ended tracks keep a dim head. Only ends and explicit events show their labels in this style, and milestones: a track milestone is a lighter diamond with its label always up, and a drawing-wide one is a faint dashed line.
 
 ## Moving, sharing a lane and walking together
 
@@ -125,4 +169,4 @@ track kid #ffd166 Kid
 
 ## Replay
 
-A timeline replays as a clock. The now line sweeps up the time axis, and each frame shows the timeline as it stands at that time, so every track grows together and the tracks stop at the now line. MP4 export works as for any drawing (see `export-and-replay.md`).
+A timeline replays as a clock. Linked milestones (see Milestones) pause it. The now line sweeps up the time axis, and each frame shows the timeline as it stands at that time, so every track grows together and the tracks stop at the now line. MP4 export works as for any drawing (see `export-and-replay.md`).
