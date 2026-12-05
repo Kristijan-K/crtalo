@@ -1,5 +1,5 @@
 //! Unit tests for the chart source, its layout and its expansion into elements.
-use super::layout::{self, axis_scale, format_number, nice_ticks};
+use super::layout::{self, Grow, Reveal, axis_scale, format_number, nice_ticks};
 use super::*;
 use crate::chart_source::{Op, apply};
 use crate::scene::{ChartData, Hand};
@@ -655,4 +655,42 @@ fn markers_pop_as_the_trace_reaches_each_point() {
             "the head at {at} is {head:?}, not the point {centre:?}"
         );
     }
+}
+
+/// The direction each bar of a source grows in, in the order the plan draws them.
+fn bar_grows(text: &str) -> Vec<Grow> {
+    let chart = parse(text).expect("a bar chart");
+    layout::plan(&chart, 640.0, 420.0)
+        .parts
+        .iter()
+        .filter_map(|p| match p.reveal {
+            Reveal::Rise(grow) => Some(grow),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn bars_grow_from_zero_up_or_down_and_right_or_left_by_their_sign() {
+    assert_eq!(
+        bar_grows("chart bar\ndata\nQ,A\nq1,-10\nq2,5\n"),
+        [Grow::Down, Grow::Up]
+    );
+    assert_eq!(
+        bar_grows("chart bar\nhorizontal\ndata\nQ,A\nq1,4\nq2,-3\n"),
+        [Grow::Right, Grow::Left]
+    );
+}
+
+#[test]
+fn a_chart_summary_lists_at_most_200_data_points_and_says_how_many_there_are() {
+    let mut text = String::from("chart bar\ndata\nQ,A\n");
+    for k in 0..250 {
+        text.push_str(&format!("c{k},{}\n", k + 1));
+    }
+    let e = element(&text);
+    let value = summary(&parse(&text).expect("a bar chart"), &e);
+    assert_eq!(value["datum_count"], 250);
+    assert_eq!(value["datums"].as_array().map(Vec::len), Some(200));
+    assert_eq!(value["datums_truncated"], true);
 }

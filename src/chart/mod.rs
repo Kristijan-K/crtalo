@@ -1341,7 +1341,11 @@ pub fn hit(e: &Element, world: [f32; 2]) -> Option<String> {
         .map(|d| d.id)
 }
 
+/// Most data point ids a chart summary lists. `datum_count` gives the full number.
+const MAX_LISTED_DATUMS: usize = 200;
+
 /// A summary of a parsed chart for `get_state`: the type, categories, series, axes and data points.
+/// Its `datums` are the first ids only; `datum_count` and `datums_truncated` say whether there are more.
 pub fn summary(chart: &Chart, e: &Element) -> Value {
     let series: Vec<Value> = chart
         .series
@@ -1361,6 +1365,7 @@ pub fn summary(chart: &Chart, e: &Element) -> Value {
         .collect();
     let axis = |a: &Axis| json!({"title": a.title, "min": a.min, "max": a.max, "log": a.log, "from": a.from, "to": a.to, "step": a.step});
     let ids = datum_ids(source(e), e.w, e.h);
+    let count = ids.len();
     json!({
         "type": chart.kind.name(),
         "title": chart.title,
@@ -1370,7 +1375,9 @@ pub fn summary(chart: &Chart, e: &Element) -> Value {
         "functions": chart.functions.iter().map(|f| f.source.clone()).collect::<Vec<_>>(),
         "points": chart.points.len(),
         "data_from": chart.data_from,
-        "datums": ids.into_iter().take(200).collect::<Vec<_>>(),
+        "datum_count": count,
+        "datums": ids.into_iter().take(MAX_LISTED_DATUMS).collect::<Vec<_>>(),
+        "datums_truncated": count > MAX_LISTED_DATUMS,
     })
 }
 

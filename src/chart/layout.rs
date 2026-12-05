@@ -1087,7 +1087,13 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                     } else {
                         points.clone()
                     };
-                    let marker_shares = arc_shares(&sampled, &points);
+                    // Markers are placed along the line only when they are drawn: the pen reaches each one.
+                    let draws_markers = chart.markers || chart.kind == Kind::Line && run.len() == 1;
+                    let marker_shares = match (draws_markers, chart.smooth) {
+                        (false, _) => Vec::new(),
+                        (true, true) => arc_shares(&sampled, &points),
+                        (true, false) => vertex_shares(&sampled),
+                    };
                     if chart.kind == Kind::Area && run.len() > 1 {
                         let mut outline = sampled.clone();
                         for (c, _, _) in run.iter().rev() {
@@ -1127,7 +1133,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                             },
                         );
                     }
-                    if chart.markers || chart.kind == Kind::Line && run.len() == 1 {
+                    if draws_markers {
                         // A marker pops as the head passes it, so it waits until the trace reaches its place.
                         for (share, (_, p, _)) in marker_shares.iter().zip(run.iter()) {
                             let at = from + (to - from) * share;
@@ -1178,6 +1184,21 @@ fn arc_shares(line: &[Point], points: &[Point]) -> Vec<f32> {
             latest = latest.max(share);
             latest
         })
+        .collect()
+}
+
+/// Where each vertex of an unsmoothed polyline lies along it, as a share of its length. The vertices are
+/// the line itself, so no nearest point needs looking for.
+fn vertex_shares(line: &[Point]) -> Vec<f32> {
+    let mut cumulative = vec![0.0_f32];
+    for pair in line.windows(2) {
+        let last = cumulative.last().copied().unwrap_or(0.0);
+        cumulative.push(last + (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]));
+    }
+    let total = cumulative.last().copied().unwrap_or(0.0);
+    cumulative
+        .iter()
+        .map(|&d| if total > 0.0 { d / total } else { 0.0 })
         .collect()
 }
 
@@ -1835,4 +1856,18 @@ fn arc_point(centre: Point, radius: f32, angle: f64) -> Point {
         centre[0] + radius * angle.cos() as f32,
         centre[1] + radius * angle.sin() as f32,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vertex_sits_at_its_share_of_the_length() {
+        assert_eq!(
+            vertex_shares(&[[0.0, 0.0], [3.0, 0.0], [3.0, 4.0]]),
+            vec![0.0, 3.0 / 7.0, 1.0]
+        );
+        assert_eq!(vertex_shares(&[[1.0, 1.0]]), vec![0.0]);
+    }
 }
