@@ -294,7 +294,10 @@ fn patch_locked(document: &Document, deletes: &[String], upserts: &[Element]) ->
                 .iter()
                 .find(|current| current.id == next.id)
                 .is_some_and(|current| {
-                    current.locked && current != *next && !unlocks_only(current, next)
+                    current.locked
+                        && current != *next
+                        && !unlocks_only(current, next)
+                        && !untraces(current, upserts, &current.id)
                 })
         })
         .map(|e| e.id.clone())
