@@ -669,7 +669,15 @@ fn legend_items(chart: &Chart) -> Vec<(String, String)> {
     chart
         .visible()
         .into_iter()
-        .map(|s| (chart.series[s].name.clone(), chart.series_colour(s)))
+        .map(|s| {
+            let name = chart.series[s].name.clone();
+            let label = if chart.style(&name).is_some_and(|st| st.right) {
+                format!("{name} (right)")
+            } else {
+                name
+            };
+            (label, chart.series_colour(s))
+        })
         .collect()
 }
 
@@ -796,7 +804,38 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     };
     let visible = chart.visible();
     let rows = chart.categories.len();
-    let columns = plotted(chart, &visible);
+    // A series with its own `trace` word draws as a different kind than the chart's; one on `axis
+    // right` (vertical charts only) is scaled on y2 instead of y. Either makes it an overlay, drawn
+    // after the main group once it has settled. A plain series keeps the old, single-group behaviour.
+    let right_of = |s: usize| -> bool {
+        !horizontal
+            && chart
+                .style(&chart.series[s].name)
+                .is_some_and(|st| st.right)
+    };
+    let trace_of = |s: usize| -> Kind {
+        match chart
+            .style(&chart.series[s].name)
+            .and_then(|st| st.trace.as_deref())
+        {
+            Some("bar") => Kind::Bar,
+            Some("line") => Kind::Line,
+            Some("area") => Kind::Area,
+            _ => chart.kind,
+        }
+    };
+    let main: Vec<usize> = visible
+        .iter()
+        .copied()
+        .filter(|&s| trace_of(s) == chart.kind && !right_of(s))
+        .collect();
+    let overlay: Vec<(usize, Kind, bool)> = visible
+        .iter()
+        .copied()
+        .filter(|&s| !(trace_of(s) == chart.kind && !right_of(s)))
+        .map(|s| (s, trace_of(s), right_of(s)))
+        .collect();
+    let columns = plotted(chart, &main);
     let include_zero = matches!(chart.kind, Kind::Bar | Kind::Area);
     let (mut lo, mut hi) = if include_zero {
         (0.0, 0.0)
@@ -836,6 +875,35 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     let cat_names = chart.categories.clone();
     let cat_w = widest(&cat_names, TEXT_SIZE);
 
+    // The right axis (y2): the series that read it, their range, and its ticks. Only a vertical chart
+    // draws one, since `right_of` is always false for a horizontal bar.
+    let right_idxs: Vec<usize> = overlay
+        .iter()
+        .filter(|(_, _, right)| *right)
+        .map(|&(s, _, _)| s)
+        .collect();
+    let right_axis_active = !right_idxs.is_empty();
+    let right_zero = overlay
+        .iter()
+        .any(|(_, kind, right)| *right && matches!(kind, Kind::Bar | Kind::Area));
+    let (mut rlo, mut rhi) = if right_zero {
+        (0.0, 0.0)
+    } else {
+        (f64::MAX, f64::MIN)
+    };
+    for &s in &right_idxs {
+        for v in chart.series[s].values.iter().flatten() {
+            rlo = rlo.min(*v);
+            rhi = rhi.max(*v);
+        }
+    }
+    if rlo > rhi || !rlo.is_finite() || !rhi.is_finite() {
+        (rlo, rhi) = (0.0, 1.0);
+    }
+    let (right_scale, right_values, right_step) = axis_scale(&chart.y2, rlo, rhi);
+    let right_labels = tick_labels(&right_values, chart.y2.format.as_deref(), right_step);
+    let right_tick_w = widest(&right_labels, TICK_SIZE);
+
     // The band above the plot holds the axis title that sits at the top (the y title, or the category title of a
     // horizontal chart). It is reserved when a title, a subtitle or that axis title is there, so the top tick
     // label never reaches the title. Untitled charts keep the whole box for the plot.
@@ -845,7 +913,11 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     } else {
         &value_axis.title
     };
-    if chart.title.is_some() || chart.subtitle.is_some() || top_title.is_some() {
+    if chart.title.is_some()
+        || chart.subtitle.is_some()
+        || top_title.is_some()
+        || (right_axis_active && chart.y2.title.is_some())
+    {
         frame.t += ROW_H;
     }
     // Room for the tick labels, the category labels and the axis titles.
@@ -871,6 +943,9 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
             below += ROW_H;
         }
     }
+    if right_axis_active {
+        frame.r -= right_tick_w + 8.0;
+    }
     frame.b -= below + 4.0;
     let value_row = frame.b + 4.0;
     let cat_row = frame.b + 4.0;
@@ -895,12 +970,47 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
 
     // A log axis has no zero: a bar or area that starts at zero starts at the axis floor instead.
     let floor = |v: f64| if scale.log && v <= 0.0 { scale.lo } else { v };
+    let right_at = |v: f64| -> f32 { frame.b - frame.h() * right_scale.share(v) as f32 };
+    let right_floor = |v: f64| {
+        if right_scale.log && v <= 0.0 {
+            right_scale.lo
+        } else {
+            v
+        }
+    };
+    // The share of a category's width one bar (plain or an overlaid combo bar) takes.
+    let band = (if horizontal { frame.h() } else { frame.w() }) / n;
     let mut lines = gridlines(chart, frame, &values, &value_at, horizontal);
     lines.extend(axes(frame));
+    if right_axis_active {
+        lines.push(Line {
+            points: vec![[frame.r, frame.t], [frame.r, frame.b]],
+            colour: AXIS,
+            width: 1.2,
+        });
+    }
     plan.trace_axes(lines);
     tick_texts(
         plan, frame, &values, &labels, &value_at, horizontal, tick_w, value_row,
     );
+    if right_axis_active {
+        let at_end = plan.when(Phase::Axes, 1.0);
+        for (v, text) in right_values.iter().zip(&right_labels) {
+            let at = right_at(*v);
+            plan.text(
+                at_end,
+                [
+                    frame.r + 6.0,
+                    at - 8.0,
+                    frame.r + 6.0 + right_tick_w,
+                    at + 8.0,
+                ],
+                text,
+                TICK_SIZE,
+                Align::Left,
+            );
+        }
+    }
     category_texts(
         plan,
         frame,
@@ -944,23 +1054,41 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         let at = plan.when(Phase::Labels, 0.0);
         plan.text(at, rect, title, TEXT_SIZE, align);
     }
+    if right_axis_active {
+        if let Some(title) = &chart.y2.title {
+            let at = plan.when(Phase::Labels, 0.0);
+            plan.text(
+                at,
+                [frame.l, title_top, frame.r, title_top + ROW_H],
+                title,
+                TEXT_SIZE,
+                Align::Right,
+            );
+        }
+    }
 
     let stacked = chart.stack != Stack::Off;
     let totals_now = totals(&columns, rows);
+    // The main group shares the data phase with the overlay series; it alone when there are none, so
+    // existing charts time exactly as before.
+    let main_frac = if overlay.is_empty() {
+        1.0
+    } else {
+        main.len() as f32 / (main.len() + overlay.len()) as f32
+    };
     // The series take turns within each category's share of the data, so the bars rise one at a time.
-    let series = visible.len().max(1) as f32;
+    let series = main.len().max(1) as f32;
     match chart.kind {
         Kind::Bar => {
             let mut cum_pos = vec![0.0f64; rows];
             let mut cum_neg = vec![0.0f64; rows];
-            let band = if horizontal { frame.h() } else { frame.w() } / n;
             let group = band * if stacked { 0.6 } else { 0.8 };
             let width = if stacked {
                 group
             } else {
-                group / visible.len().max(1) as f32
+                group / main.len().max(1) as f32
             };
-            for (i, &s) in visible.iter().enumerate() {
+            for (i, &s) in main.iter().enumerate() {
                 let colour = chart.series_colour(s);
                 let fill = chart.series_fill(s);
                 for c in 0..rows {
@@ -1006,8 +1134,8 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                     }
                     let (from, to) = plan.span(
                         Phase::Data,
-                        (c as f32 + i as f32 / series) / n,
-                        (c as f32 + (i as f32 + 1.0) / series) / n,
+                        main_frac * (c as f32 + i as f32 / series) / n,
+                        main_frac * (c as f32 + (i as f32 + 1.0) / series) / n,
                     );
                     // A bar rises from the zero line: up or right when positive, down or left when not.
                     let grow = match (horizontal, v >= 0.0) {
@@ -1127,7 +1255,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         }
         Kind::Line | Kind::Area => {
             let mut prev = vec![0.0f64; rows];
-            for (i, &s) in visible.iter().enumerate() {
+            for (i, &s) in main.iter().enumerate() {
                 let colour = chart.series_colour(s);
                 let mut runs: Vec<Vec<(usize, Point, f64)>> = Vec::new();
                 let mut run: Vec<(usize, Point, f64)> = Vec::new();
@@ -1163,7 +1291,11 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                     let share = |count: usize| {
                         (i as f32 + count as f32 / points_of_series.max(1) as f32) / series
                     };
-                    let (from, to) = plan.span(Phase::Data, share(drawn), share(drawn + run.len()));
+                    let (from, to) = plan.span(
+                        Phase::Data,
+                        main_frac * share(drawn),
+                        main_frac * share(drawn + run.len()),
+                    );
                     drawn += run.len();
                     let points: Vec<Point> = run.iter().map(|(_, p, _)| *p).collect();
                     let sampled = if chart.smooth {
@@ -1231,19 +1363,26 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                             );
                         }
                     }
-                    for (c, p, _) in run {
+                    for (idx, (c, p, _)) in run.iter().enumerate() {
                         if let (Labels::Values | Labels::Percent, Some(v)) =
                             (chart.labels, columns[i][*c])
                         {
-                            // Above each point, its own value (or share) written when the line reaches it.
+                            // Its own value (or share) written when the line reaches it, above the point
+                            // at a peak, below at a trough, and otherwise on whichever side has more room
+                            // clear of the segments leaving it.
                             let text = value_text_label(chart.labels, v, totals_now[*c]);
                             let half = (frame.w() / n / 2.0).clamp(10.0, 30.0);
-                            // Above the point, unless that would rise into the title band: then below it.
-                            let rect = if p[1] - ROW_H - 4.0 < frame.t {
-                                [p[0] - half, p[1] + 4.0, p[0] + half, p[1] + 4.0 + ROW_H]
-                            } else {
-                                [p[0] - half, p[1] - ROW_H - 4.0, p[0] + half, p[1] - 4.0]
-                            };
+                            let prev = idx
+                                .checked_sub(1)
+                                .and_then(|j| run.get(j))
+                                .map(|(_, pp, _)| *pp);
+                            let next = run.get(idx + 1).map(|(_, pp, _)| *pp);
+                            let rect =
+                                if label_above(prev, *p, next) && p[1] - ROW_H - 4.0 >= frame.t {
+                                    [p[0] - half, p[1] - ROW_H - 4.0, p[0] + half, p[1] - 4.0]
+                                } else {
+                                    [p[0] - half, p[1] + 4.0, p[0] + half, p[1] + 4.0 + ROW_H]
+                                };
                             plan.text(to, rect, &text, TICK_SIZE, Align::Center);
                         }
                         let id = datum_id(chart, &visible, s, *c);
@@ -1258,6 +1397,241 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
             }
         }
         _ => {}
+    }
+    if !overlay.is_empty() {
+        overlay_series(
+            chart,
+            plan,
+            frame,
+            &overlay,
+            &cat_centre,
+            &value_at,
+            &right_at,
+            &floor,
+            &right_floor,
+            horizontal,
+            rows,
+            band,
+            main_frac,
+            &totals_now,
+            &visible,
+        );
+    }
+}
+
+/// Whether a line's value label at `p` goes above it: true unless the point is a trough, or sits on a
+/// slope whose nearer neighbour leaves it less room there. A peak (both neighbours lower on the page)
+/// always labels above; a trough (both higher) always labels below, since that keeps the label off the
+/// line that meets the point from both sides. On a slope, the label goes on whichever side its one or
+/// two neighbours leave more room: away from whichever neighbour sits closer to the point's own height.
+fn label_above(prev: Option<Point>, p: Point, next: Option<Point>) -> bool {
+    match (prev, next) {
+        (Some(a), Some(b)) => {
+            let (lo, hi) = (a[1].min(b[1]), a[1].max(b[1]));
+            if p[1] < lo {
+                true
+            } else if p[1] > hi {
+                false
+            } else {
+                (p[1] - lo) >= (hi - p[1])
+            }
+        }
+        (Some(n), None) | (None, Some(n)) => n[1] > p[1],
+        (None, None) => true,
+    }
+}
+
+/// A combo series' points, drawn after the main group so bars settle before an overlaid line traces over
+/// them (or an overlaid bar rises after a main line is drawn). `overlay` holds, for each such series, its
+/// index into `chart.series`, the kind it is actually drawn as, and whether it reads the right axis.
+/// Overlay series are never stacked, whatever the chart's `stack` setting.
+#[allow(clippy::too_many_arguments)]
+fn overlay_series(
+    chart: &Chart,
+    plan: &mut Plan,
+    frame: Frame,
+    overlay: &[(usize, Kind, bool)],
+    cat_centre: &dyn Fn(usize) -> f32,
+    value_at: &dyn Fn(f64) -> f32,
+    right_at: &dyn Fn(f64) -> f32,
+    floor: &dyn Fn(f64) -> f64,
+    right_floor: &dyn Fn(f64) -> f64,
+    horizontal: bool,
+    rows: usize,
+    band: f32,
+    main_frac: f32,
+    totals_now: &[f64],
+    visible: &[usize],
+) {
+    let n = rows.max(1) as f32;
+    let series = overlay.len().max(1) as f32;
+    // The overlay's whole share of the data phase starts once the main group's share ends: when there
+    // is no main group (every series is an overlay), that is the start of the data phase itself.
+    let data_span = |from: f32, to: f32| -> (f32, f32) {
+        (
+            main_frac + (1.0 - main_frac) * from,
+            main_frac + (1.0 - main_frac) * to,
+        )
+    };
+    for (k, &(s, kind, right)) in overlay.iter().enumerate() {
+        let colour = chart.series_colour(s);
+        let at = |v: f64| if right { right_at(v) } else { value_at(v) };
+        let fl = |v: f64| if right { right_floor(v) } else { floor(v) };
+        match kind {
+            Kind::Bar => {
+                let width = band * 0.35;
+                for c in 0..rows {
+                    let Some(v) = chart.series[s].values[c] else {
+                        continue;
+                    };
+                    let (a, b) = (at(fl(0.0)), at(v));
+                    let centre = cat_centre(c);
+                    let base = centre - width / 2.0;
+                    let rect = if horizontal {
+                        [a.min(b), base, a.max(b), base + width]
+                    } else {
+                        [base, a.min(b), base + width, a.max(b)]
+                    };
+                    let rect = clip_bar(rect, &frame, horizontal);
+                    if !rect.iter().all(|x| x.is_finite()) {
+                        continue;
+                    }
+                    if (rect[2] - rect[0]).abs() < 0.05 || (rect[3] - rect[1]).abs() < 0.05 {
+                        continue;
+                    }
+                    let (local_from, local_to) = (
+                        (c as f32 + k as f32 / series) / n,
+                        (c as f32 + (k as f32 + 1.0) / series) / n,
+                    );
+                    let (share_from, share_to) = data_span(local_from, local_to);
+                    let (from, to) = plan.span(Phase::Data, share_from, share_to);
+                    let grow = match (horizontal, v >= 0.0) {
+                        (false, true) => Grow::Up,
+                        (false, false) => Grow::Down,
+                        (true, true) => Grow::Right,
+                        (true, false) => Grow::Left,
+                    };
+                    plan.grow(
+                        from,
+                        to,
+                        Reveal::Rise(grow),
+                        Shape::Box {
+                            rect,
+                            colour: colour.clone(),
+                            fill: chart.series_fill(s),
+                        },
+                    );
+                    let id = datum_id(chart, visible, s, c);
+                    let point = if horizontal {
+                        [rect[2], (rect[1] + rect[3]) / 2.0]
+                    } else {
+                        [(rect[0] + rect[2]) / 2.0, rect[1]]
+                    };
+                    plan.datums.push(Datum {
+                        id,
+                        value: value_text(chart.series[s].values[c]),
+                        point,
+                        rect,
+                    });
+                }
+            }
+            Kind::Line | Kind::Area => {
+                let mut runs: Vec<Vec<(usize, Point)>> = Vec::new();
+                let mut run: Vec<(usize, Point)> = Vec::new();
+                for c in 0..rows {
+                    let point = chart.series[s].values[c].and_then(|v| {
+                        let p = [cat_centre(c), at(v)];
+                        (finite_point(p) && inside(p, &frame)).then_some(p)
+                    });
+                    match point {
+                        Some(p) => run.push((c, p)),
+                        None => {
+                            if !run.is_empty() {
+                                runs.push(std::mem::take(&mut run));
+                            }
+                        }
+                    }
+                }
+                if !run.is_empty() {
+                    runs.push(run);
+                }
+                let dash = chart.series_dash(s);
+                let points_of_series: usize = runs.iter().map(Vec::len).sum();
+                let mut drawn = 0;
+                for run in &runs {
+                    let share = |count: usize| {
+                        (k as f32 + count as f32 / points_of_series.max(1) as f32) / series
+                    };
+                    let (local_from, local_to) = (share(drawn), share(drawn + run.len()));
+                    drawn += run.len();
+                    let (share_from, share_to) = data_span(local_from, local_to);
+                    let (from, to) = plan.span(Phase::Data, share_from, share_to);
+                    let points: Vec<Point> = run.iter().map(|(_, p)| *p).collect();
+                    if kind == Kind::Area && points.len() > 1 {
+                        let mut outline = points.clone();
+                        for (c, _) in run.iter().rev() {
+                            outline.push([cat_centre(*c), at(fl(0.0))]);
+                        }
+                        plan.grow(
+                            from,
+                            to,
+                            Reveal::Sweep(points.clone()),
+                            Shape::Poly {
+                                points: outline,
+                                closed: true,
+                                stroke: colour.clone(),
+                                width: 1.0,
+                                dash: Dash::Solid,
+                                fill: Some((colour.clone(), chart.series_fill(s))),
+                            },
+                        );
+                    }
+                    if kind == Kind::Line || points.len() == 1 {
+                        plan.grow(
+                            from,
+                            to,
+                            Reveal::Trace,
+                            Shape::Poly {
+                                points: points.clone(),
+                                closed: false,
+                                stroke: colour.clone(),
+                                width: 2.5,
+                                dash,
+                                fill: None,
+                            },
+                        );
+                    }
+                    for (idx, (c, p)) in run.iter().enumerate() {
+                        if let (Labels::Values | Labels::Percent, Some(v)) =
+                            (chart.labels, chart.series[s].values[*c])
+                        {
+                            let text = value_text_label(chart.labels, v, totals_now[*c]);
+                            let half = (band / 2.0).clamp(10.0, 30.0);
+                            let prev = idx
+                                .checked_sub(1)
+                                .and_then(|j| run.get(j))
+                                .map(|(_, pp)| *pp);
+                            let next = run.get(idx + 1).map(|(_, pp)| *pp);
+                            let rect =
+                                if label_above(prev, *p, next) && p[1] - ROW_H - 4.0 >= frame.t {
+                                    [p[0] - half, p[1] - ROW_H - 4.0, p[0] + half, p[1] - 4.0]
+                                } else {
+                                    [p[0] - half, p[1] + 4.0, p[0] + half, p[1] + 4.0 + ROW_H]
+                                };
+                            plan.text(to, rect, &text, TICK_SIZE, Align::Center);
+                        }
+                        let id = datum_id(chart, visible, s, *c);
+                        plan.datums.push(Datum {
+                            id,
+                            value: value_text(chart.series[s].values[*c]),
+                            point: *p,
+                            rect: [p[0] - 6.0, p[1] - 6.0, p[0] + 6.0, p[1] + 6.0],
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
     }
 }
 
