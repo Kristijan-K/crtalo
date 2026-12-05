@@ -681,6 +681,60 @@ fn legend_items(chart: &Chart) -> Vec<(String, String)> {
         .collect()
 }
 
+/// The series a legend entry under `world` (local to the chart's box) names: None outside every
+/// entry, or on a chart whose legend does not list series (a pie or a plot). Reuses the exact
+/// shapes `plan` draws, so a hit always matches what is on screen.
+pub fn legend_hit(chart: &Chart, w: f32, h: f32, world: [f32; 2]) -> Option<String> {
+    if chart.kind.is_pie() || chart.kind == Kind::Plot {
+        return None;
+    }
+    let names: BTreeSet<String> = chart
+        .visible()
+        .into_iter()
+        .map(|s| chart.series[s].name.clone())
+        .collect();
+    plan(chart, w, h)
+        .parts
+        .into_iter()
+        .find_map(|part| match part.shape {
+            Shape::Text { rect, text, .. } if names.contains(&text) => (world[0] >= rect[0]
+                && world[0] <= rect[2]
+                && world[1] >= rect[1]
+                && world[1] <= rect[3])
+                .then_some(text),
+            _ => None,
+        })
+}
+
+/// Which axis's title text a world point (local to the chart's box) lands on, and the box it
+/// draws in: `"x_title"` or `"y_title"`, the same keys `chart_source`'s `SetOption` takes.
+/// None if neither axis has a title there, or the point misses both.
+pub fn axis_title_hit(
+    chart: &Chart,
+    w: f32,
+    h: f32,
+    world: [f32; 2],
+) -> Option<(&'static str, [f32; 4])> {
+    let inside = |rect: [f32; 4]| {
+        world[0] >= rect[0] && world[0] <= rect[2] && world[1] >= rect[1] && world[1] <= rect[3]
+    };
+    plan(chart, w, h)
+        .parts
+        .into_iter()
+        .find_map(|part| match part.shape {
+            Shape::Text { rect, text, .. } if inside(rect) => {
+                if chart.y.title.as_deref() == Some(text.as_str()) {
+                    Some(("y_title", rect))
+                } else if chart.x.title.as_deref() == Some(text.as_str()) {
+                    Some(("x_title", rect))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        })
+}
+
 /// Reserves room for the legend at its position and says where its entries go.
 fn reserve_legend(chart: &Chart, items: &[(String, String)], frame: &mut Frame) -> Option<Placed> {
     let mode = match chart.legend {

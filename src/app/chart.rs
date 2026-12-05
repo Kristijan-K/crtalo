@@ -38,6 +38,14 @@ pub enum GridEdit {
 /// Rows a chart's grid builds at once; the rest are shown a page at a time, so a large grid stays quick.
 pub const GRID_ROWS: usize = 200;
 
+/// What an inline text box open on the canvas edits: the chart's own title, or one axis's
+/// title, by its `chart_source` option key and the box its text draws in (world coordinates).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum InlineBox {
+    Title,
+    Axis { key: &'static str, rect: [f32; 4] },
+}
+
 /// The chart editor's form and the grid cell being typed in. Window state only: never saved or undone.
 pub struct ChartEditor {
     pub tab: Tab,
@@ -54,6 +62,11 @@ pub struct ChartEditor {
     pub y_min: TextEdit,
     pub y_max: TextEdit,
     pub y_format: TextEdit,
+    /// The inline text box open on the canvas, if any (a double-click on the title or an axis
+    /// title), instead of the Axes panel.
+    pub inline: Option<InlineBox>,
+    /// The inline box's text, while `inline` is set.
+    pub inline_text: TextEdit,
     /// Why the last change was refused, shown in the editor.
     pub error: Option<String>,
     /// What the last change did, shown in the editor.
@@ -77,6 +90,8 @@ impl Default for ChartEditor {
             y_min: TextEdit::new(""),
             y_max: TextEdit::new(""),
             y_format: TextEdit::new(""),
+            inline: None,
+            inline_text: TextEdit::new(""),
             error: None,
             message: None,
             rows_shown: GRID_ROWS,
@@ -96,6 +111,7 @@ impl ChartEditor {
             &mut self.y_min,
             &mut self.y_max,
             &mut self.y_format,
+            &mut self.inline_text,
         ] {
             field.focused = false;
         }
@@ -123,6 +139,61 @@ pub fn parse_value(text: &str) -> Result<Option<f64>, String> {
         .filter(|v| v.is_finite())
         .map(Some)
         .ok_or_else(|| format!("{text} is not a number"))
+}
+
+/// Splits pasted text into a grid of cells: rows on newlines, cells on tabs if any line holds
+/// one, else on commas. A single cell with no delimiter at all is not a range: None lets the
+/// field paste the text as typed.
+fn parse_paste(text: &str) -> Option<Vec<Vec<String>>> {
+    let mut lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
+    if lines.len() > 1 && lines.last() == Some(&"") {
+        lines.pop();
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let tabbed = lines.iter().any(|l| l.contains('\t'));
+    if lines.len() == 1 && !tabbed && !lines[0].contains(',') {
+        return None;
+    }
+    Some(
+        lines
+            .iter()
+            .map(|line| {
+                if tabbed {
+                    line.split('\t').map(str::to_owned).collect()
+                } else {
+                    line.split(',').map(str::to_owned).collect()
+                }
+            })
+            .collect(),
+    )
+}
+
+/// The cell after `(row, column)` in reading order (left to right, top to bottom), or the one
+/// before it when `backward`. None past either edge of the grid.
+fn next_cell(
+    rows: &[Vec<String>],
+    row: usize,
+    column: usize,
+    backward: bool,
+) -> Option<(usize, usize)> {
+    let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+    if backward {
+        if column > 0 {
+            Some((row, column - 1))
+        } else if row > 0 {
+            Some((row - 1, width.saturating_sub(1)))
+        } else {
+            None
+        }
+    } else if column + 1 < width {
+        Some((row, column + 1))
+    } else if row + 1 < rows.len() {
+        Some((row + 1, 0))
+    } else {
+        None
+    }
 }
 
 /// A name no other item of \`taken\` has: the base word, then the first free number after it.
@@ -355,21 +426,89 @@ impl AppState {
         self.modal = Modal::Text;
     }
 
-    /// The chart editor's title field, opened for a double-click on the chart's title.
+    /// Opens an inline text box over the chart's title, for a double-click there: like the
+    /// inline text a shape's label opens. Enter saves through the source as one undo step;
+    /// Escape (the chart editor's own, in `app::keys`) cancels and the source is untouched.
     pub fn edit_chart_title(&mut self, id: &str) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
         let Some(e) = self.store.document.elements.iter().find(|e| e.id == id) else {
             return;
         };
+        if e.locked {
+            return;
+        }
         let title = self
             .chart_model(e)
             .ok()
             .and_then(|c| c.title)
             .unwrap_or_default();
         self.selected = vec![id.to_owned()];
-        self.open_chart_edit(Tab::Axes);
-        if self.modal == Modal::Chart {
-            self.chart_edit.title = TextEdit::new(title);
-            self.chart_edit.title.focused = true;
+        self.chart_edit = ChartEditor {
+            inline: Some(InlineBox::Title),
+            inline_text: TextEdit::new(title),
+            ..ChartEditor::default()
+        };
+        self.chart_edit.inline_text.focused = true;
+        self.modal = Modal::Chart;
+    }
+
+    /// Opens an inline text box over an axis title, for a double-click there: the same box as
+    /// `edit_chart_title`, placed over `rect` (world coordinates) and saving to `key` instead
+    /// (`"x_title"` or `"y_title"`).
+    pub fn edit_axis_title(&mut self, id: &str, key: &'static str, rect: [f32; 4]) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let Some(e) = self.store.document.elements.iter().find(|e| e.id == id) else {
+            return;
+        };
+        if e.locked {
+            return;
+        }
+        let chart = self.chart_model(e).ok();
+        let title = match key {
+            "y_title" => chart.and_then(|c| c.y.title),
+            _ => chart.and_then(|c| c.x.title),
+        }
+        .unwrap_or_default();
+        self.selected = vec![id.to_owned()];
+        self.chart_edit = ChartEditor {
+            inline: Some(InlineBox::Axis { key, rect }),
+            inline_text: TextEdit::new(title),
+            ..ChartEditor::default()
+        };
+        self.chart_edit.inline_text.focused = true;
+        self.modal = Modal::Chart;
+    }
+
+    /// Saves the open inline box (the title, or an axis title) through the chart's source, as
+    /// one undo step. A blank value clears it, as the Axes panel's "Save labels" does.
+    pub fn chart_inline_save(&mut self) {
+        let Some(target) = self.chart_edit.inline else {
+            return;
+        };
+        let Ok((id, text)) = self.chart_source_text() else {
+            self.close_chart_edit();
+            return;
+        };
+        let key = match target {
+            InlineBox::Title => "title",
+            InlineBox::Axis { key, .. } => key,
+        };
+        let value = self.chart_edit.inline_text.text.trim().to_owned();
+        let result = chart_source::apply(
+            &text,
+            &[Op::SetOption {
+                key: key.into(),
+                value,
+            }],
+        )
+        .and_then(|next| self.set_chart_text(&id, next));
+        match result {
+            Ok(()) => self.close_chart_edit(),
+            Err(error) => self.error = Some(error),
         }
     }
 
@@ -442,6 +581,242 @@ impl AppState {
             }
             Err(error) => self.chart_edit.refused(error),
         }
+    }
+
+    /// Cancels the cell being typed in (Escape): it closes without saving, and the grid keeps
+    /// its old value.
+    pub fn chart_cell_cancel(&mut self) {
+        self.chart_edit.cell_text.focused = false;
+        self.chart_edit.cell = None;
+        self.chart_edit.error = None;
+    }
+
+    /// Saves the cell being typed in and opens the next one (Tab) or the previous one
+    /// (Shift+Tab), in reading order. A refused value keeps the cell open with the reason, and
+    /// the cursor does not move. Each save is still one undo step.
+    pub fn chart_cell_tab(&mut self, backward: bool) {
+        let Some((row, column)) = self.chart_edit.cell else {
+            return;
+        };
+        let text = self.chart_edit.cell_text.text.trim().to_owned();
+        if let Err(error) = self.write_cell(row, column, &text) {
+            self.chart_edit.refused(error);
+            return;
+        }
+        self.chart_edit.applied("Saved the cell.");
+        let Ok((_, grid)) = self.selected_grid() else {
+            self.chart_edit.cell = None;
+            return;
+        };
+        match next_cell(&grid.rows, row, column, backward) {
+            Some((r, c)) => self.chart_edit_cell(r, c),
+            None => self.chart_edit.cell = None,
+        }
+    }
+
+    /// Saves the cell being typed in and opens the cell below it (Enter). At the grid's last row
+    /// it just closes. A refused value keeps the cell open with the reason.
+    pub fn chart_cell_enter(&mut self) {
+        let Some((row, column)) = self.chart_edit.cell else {
+            return;
+        };
+        let text = self.chart_edit.cell_text.text.trim().to_owned();
+        if let Err(error) = self.write_cell(row, column, &text) {
+            self.chart_edit.refused(error);
+            return;
+        }
+        self.chart_edit.applied("Saved the cell.");
+        let Ok((_, grid)) = self.selected_grid() else {
+            self.chart_edit.cell = None;
+            return;
+        };
+        if row + 1 < grid.rows.len() {
+            self.chart_edit_cell(row + 1, column);
+        } else {
+            self.chart_edit.cell = None;
+        }
+    }
+
+    /// Fills cells with a pasted tab- or comma-separated range, from the open cell rightwards and
+    /// downwards, adding rows and series (or the linked table's rows and columns) as needed, as
+    /// one undo step. Returns false for a plain value with no delimiter, which the field pastes
+    /// as typed; true for a range, whether it is refused or not.
+    pub fn chart_paste_range(&mut self, text: &str) -> bool {
+        let Some((row, column)) = self.chart_edit.cell else {
+            return false;
+        };
+        let Some(pasted) = parse_paste(text) else {
+            return false;
+        };
+        match self.run_paste_range(row, column, &pasted) {
+            Ok(()) => {
+                self.chart_edit.cell = None;
+                self.chart_edit.cell_text.focused = false;
+                self.chart_edit.applied("Pasted the range.");
+            }
+            Err(error) => self.chart_edit.refused(error),
+        }
+        true
+    }
+
+    /// Fills `pasted` into the grid from `(row, column)`. A value cell (outside the header row
+    /// and the category column) that is not a number refuses the whole paste before anything is
+    /// written.
+    fn run_paste_range(
+        &mut self,
+        row: usize,
+        column: usize,
+        pasted: &[Vec<String>],
+    ) -> Result<(), String> {
+        let (_, grid) = self.selected_grid()?;
+        let height = pasted.len();
+        let width = pasted.iter().map(Vec::len).max().unwrap_or(0);
+        for (i, line) in pasted.iter().enumerate() {
+            for (j, text) in line.iter().enumerate() {
+                if row + i >= 1 && column + j >= 1 {
+                    parse_value(text)?;
+                }
+            }
+        }
+        match grid.table.clone() {
+            Some(table) => {
+                self.paste_into_table(&table, &grid.rows, row, column, pasted, height, width)
+            }
+            None => self.paste_into_chart(&grid.rows, row, column, pasted, height, width),
+        }
+    }
+
+    /// `run_paste_range` for a chart linked to a table: grows and fills the table by its cells'
+    /// plain row and column indices.
+    fn paste_into_table(
+        &mut self,
+        table: &str,
+        rows: &[Vec<String>],
+        row: usize,
+        column: usize,
+        pasted: &[Vec<String>],
+        height: usize,
+        width: usize,
+    ) -> Result<(), String> {
+        let current_width = rows.iter().map(Vec::len).max().unwrap_or(0);
+        let needed_width = current_width.max(column + width);
+        let needed_rows = rows.len().max(row + height);
+        let mut steps = Vec::new();
+        for at in current_width..needed_width {
+            steps.push(TableEdit::InsertColumn { at });
+        }
+        for at in rows.len()..needed_rows {
+            steps.push(TableEdit::InsertRow {
+                at,
+                cells: vec![String::new(); needed_width],
+            });
+        }
+        for (i, line) in pasted.iter().enumerate() {
+            for (j, text) in line.iter().enumerate() {
+                steps.push(TableEdit::Cell {
+                    row: row + i,
+                    column: column + j,
+                    text: text.clone(),
+                });
+            }
+        }
+        self.apply_table_edits(table, &steps)
+    }
+
+    /// `run_paste_range` for a chart's own data: grows the series and categories needed by name,
+    /// renames the header row and category column pasted into, and sets every value cell.
+    fn paste_into_chart(
+        &mut self,
+        rows: &[Vec<String>],
+        row: usize,
+        column: usize,
+        pasted: &[Vec<String>],
+        height: usize,
+        width: usize,
+    ) -> Result<(), String> {
+        let header = rows.first().cloned().unwrap_or_default();
+        let mut series: Vec<String> = header.iter().skip(1).cloned().collect();
+        let mut categories: Vec<String> = rows
+            .iter()
+            .skip(1)
+            .map(|r| r.first().cloned().unwrap_or_default())
+            .collect();
+        let mut ops = Vec::new();
+        let target_width = (series.len() + 1).max(column + width);
+        while series.len() + 1 < target_width {
+            let name = free_name("Series", series.iter());
+            ops.push(Op::AddSeries {
+                name: name.clone(),
+                values: Vec::new(),
+                colour: None,
+            });
+            series.push(name);
+        }
+        let target_rows = categories.len().max(row + height - 1);
+        while categories.len() < target_rows {
+            let name = free_name("Item", categories.iter());
+            ops.push(Op::AddCategory {
+                category: name.clone(),
+                values: Vec::new(),
+            });
+            categories.push(name);
+        }
+        if row == 0 {
+            if let Some(line) = pasted.first() {
+                for (j, text) in line.iter().enumerate() {
+                    let c = column + j;
+                    if c == 0 {
+                        continue;
+                    }
+                    let index = c - 1;
+                    let to = text.trim().to_owned();
+                    if !to.is_empty() && series.get(index).is_some_and(|s| s != &to) {
+                        ops.push(Op::RenameSeries {
+                            from: series[index].clone(),
+                            to: to.clone(),
+                        });
+                        series[index] = to;
+                    }
+                }
+            }
+        }
+        if column == 0 {
+            for (i, line) in pasted.iter().enumerate() {
+                let r = row + i;
+                if r == 0 {
+                    continue;
+                }
+                let Some(text) = line.first() else { continue };
+                let index = r - 1;
+                let to = text.trim().to_owned();
+                if !to.is_empty() && categories.get(index).is_some_and(|c| c != &to) {
+                    ops.push(Op::RenameCategory {
+                        from: categories[index].clone(),
+                        to: to.clone(),
+                    });
+                    categories[index] = to;
+                }
+            }
+        }
+        for (i, line) in pasted.iter().enumerate() {
+            let r = row + i;
+            if r == 0 {
+                continue;
+            }
+            for (j, text) in line.iter().enumerate() {
+                let c = column + j;
+                if c == 0 {
+                    continue;
+                }
+                let value = parse_value(text)?;
+                ops.push(Op::SetValue {
+                    series: series[c - 1].clone(),
+                    category: categories[r - 1].clone(),
+                    value,
+                });
+            }
+        }
+        self.apply_chart_ops(ops)
     }
 
     /// Writes one cell: a value, a series name in the header, a category name, or the corner's name.
@@ -708,6 +1083,27 @@ impl AppState {
             .collect();
         let result = self.apply_chart_ops(ops);
         self.chart_result(result, "Saved the labels and axes.");
+    }
+
+    /// Sets a donut's hole, as a share of its outer radius (0.1 to 0.9).
+    pub fn chart_set_donut(&mut self, hole: f32) {
+        let result = self.apply_chart_ops(vec![Op::SetOption {
+            key: "donut".into(),
+            value: hole.to_string(),
+        }]);
+        self.chart_result(result, &format!("Donut hole is {hole}."));
+    }
+
+    /// Opens the Series panel on the series a legend entry names, for a double-click on it.
+    pub fn chart_open_series(&mut self, id: &str, name: &str) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        self.selected = vec![id.to_owned()];
+        self.open_chart_edit(Tab::Series);
+        if self.modal == Modal::Chart {
+            self.chart_select_series(name);
+        }
     }
 
     /// Sets one option from a control: legend, labels, stack, grid, and the other header switches.
@@ -1078,15 +1474,230 @@ mod tests {
     }
 
     #[test]
-    fn the_title_band_opens_the_title_editor_and_nothing_else_does() {
+    fn the_title_band_opens_an_inline_box_and_nothing_else_does() {
         let mut s = with_chart(crate::chart::EXAMPLE);
         let e = s.store.document.elements[0].clone();
         assert!(crate::chart::in_title_band(&e, [e.x + 10.0, e.y + 10.0]));
         assert!(!crate::chart::in_title_band(&e, [e.x + 10.0, e.y + 200.0]));
         s.edit_chart_title("c1");
         assert_eq!(s.modal, Modal::Chart);
-        assert_eq!(s.chart_edit.tab, Tab::Axes);
-        assert_eq!(s.chart_edit.title.text, "Sales by quarter");
+        assert_eq!(s.chart_edit.inline, Some(InlineBox::Title));
+        assert_eq!(s.chart_edit.inline_text.text, "Sales by quarter");
+        assert!(s.chart_edit.inline_text.focused);
+    }
+
+    #[test]
+    fn the_inline_title_saves_as_one_undo_step_and_closing_without_saving_cancels() {
+        let mut s = with_chart(crate::chart::EXAMPLE);
+        s.edit_chart_title("c1");
+        let revision = s.store.revision;
+        s.chart_edit.inline_text = rune::TextEdit::new("New title");
+        s.chart_inline_save();
+        assert_eq!(s.modal, Modal::None);
+        assert_eq!(s.store.revision, revision + 1);
+        let chart = crate::chart::parse(&chart_text(&s, "c1")).unwrap();
+        assert_eq!(chart.title.as_deref(), Some("New title"));
+
+        s.edit_chart_title("c1");
+        let revision = s.store.revision;
+        s.chart_edit.inline_text = rune::TextEdit::new("Never saved");
+        s.close_chart_edit();
+        assert_eq!(s.store.revision, revision, "cancelling makes no undo step");
+        let chart = crate::chart::parse(&chart_text(&s, "c1")).unwrap();
+        assert_eq!(chart.title.as_deref(), Some("New title"), "unchanged");
+    }
+
+    #[test]
+    fn an_axis_title_opens_an_inline_box_over_its_rect_and_saves_to_its_own_key() {
+        let mut s = with_chart(crate::chart::EXAMPLE);
+        let e = s.store.document.elements[0].clone();
+        let rect = [e.x + 10.0, e.y + 10.0, e.x + 100.0, e.y + 30.0];
+        s.edit_axis_title("c1", "y_title", rect);
+        assert_eq!(s.modal, Modal::Chart);
+        assert_eq!(
+            s.chart_edit.inline,
+            Some(InlineBox::Axis {
+                key: "y_title",
+                rect
+            })
+        );
+        assert_eq!(s.chart_edit.inline_text.text, "Sales");
+
+        let revision = s.store.revision;
+        s.chart_edit.inline_text = rune::TextEdit::new("Revenue");
+        s.chart_inline_save();
+        assert_eq!(s.modal, Modal::None);
+        assert_eq!(s.store.revision, revision + 1);
+        let chart = crate::chart::parse(&chart_text(&s, "c1")).unwrap();
+        assert_eq!(chart.y.title.as_deref(), Some("Revenue"));
+        assert_eq!(
+            chart.title.as_deref(),
+            Some("Sales by quarter"),
+            "the chart's own title is untouched"
+        );
+    }
+
+    #[test]
+    fn tab_and_enter_move_the_open_cell_and_each_save_is_still_one_step() {
+        let mut s = with_chart(crate::chart::EXAMPLE);
+        let revision = s.store.revision;
+        s.chart_edit_cell(1, 0);
+        s.chart_edit.cell_text = rune::TextEdit::new("Jan");
+        s.chart_cell_tab(false);
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert_eq!(s.chart_edit.cell, Some((1, 1)), "tab moves right");
+        assert_eq!(s.store.revision, revision + 1);
+        assert!(chart_text(&s, "c1").contains("Jan,120,140"));
+
+        s.chart_edit.cell_text = rune::TextEdit::new("150");
+        s.chart_cell_enter();
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert_eq!(s.chart_edit.cell, Some((2, 1)), "enter moves down");
+        assert_eq!(s.store.revision, revision + 2);
+
+        s.chart_cell_tab(true);
+        assert_eq!(s.chart_edit.cell, Some((2, 0)), "shift+tab moves left");
+
+        let before = chart_text(&s, "c1");
+        s.chart_edit.cell_text = rune::TextEdit::new("Jan");
+        s.chart_cell_tab(false);
+        assert!(
+            s.chart_edit.error.is_some(),
+            "a category name that clashes refuses the move"
+        );
+        assert_eq!(s.chart_edit.cell, Some((2, 0)), "the cursor stays put");
+        assert_eq!(
+            chart_text(&s, "c1"),
+            before,
+            "the refused save changes nothing"
+        );
+    }
+
+    #[test]
+    fn escape_cancels_the_open_cell_without_saving() {
+        let mut s = with_chart(crate::chart::EXAMPLE);
+        let revision = s.store.revision;
+        s.chart_edit_cell(1, 1);
+        s.chart_edit.cell_text = rune::TextEdit::new("changed");
+        s.chart_cell_cancel();
+        assert_eq!(s.chart_edit.cell, None);
+        assert_eq!(s.store.revision, revision);
+        assert_eq!(chart_text(&s, "c1"), crate::chart::EXAMPLE);
+    }
+
+    #[test]
+    fn pasting_a_range_fills_cells_rightwards_and_downwards_in_one_step() {
+        let mut s = with_chart("chart bar\ndata\nQuarter,2025\nQ1,120\nQ2,135\n");
+        let revision = s.store.revision;
+        s.chart_edit_cell(1, 1);
+        assert!(s.chart_paste_range("121,141\n136,161\n137,162"));
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert_eq!(s.store.revision, revision + 1, "one undo step");
+        let chart = crate::chart::parse(&chart_text(&s, "c1")).unwrap();
+        assert_eq!(
+            chart
+                .series
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["2025", "Series 1"],
+            "a new series is added for the pasted width"
+        );
+        assert_eq!(
+            chart.categories,
+            vec!["Q1", "Q2", "Item 1"],
+            "a new row is added for the pasted height"
+        );
+        assert_eq!(
+            chart.series[0].values,
+            vec![Some(121.0), Some(136.0), Some(137.0)]
+        );
+        assert_eq!(
+            chart.series[1].values,
+            vec![Some(141.0), Some(161.0), Some(162.0)]
+        );
+    }
+
+    #[test]
+    fn pasting_a_range_at_the_header_renames_and_adds_series() {
+        let mut s = with_chart("chart bar\ndata\nQuarter,2025\nQ1,120\nQ2,135\n");
+        s.chart_edit_cell(0, 1);
+        assert!(s.chart_paste_range("2025,2026"));
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        let chart = crate::chart::parse(&chart_text(&s, "c1")).unwrap();
+        assert_eq!(
+            chart
+                .series
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["2025", "2026"],
+            "the growth default name is renamed to the pasted header"
+        );
+    }
+
+    #[test]
+    fn pasting_a_range_with_a_bad_value_refuses_the_whole_paste() {
+        let mut s = with_chart(crate::chart::EXAMPLE);
+        let before = chart_text(&s, "c1");
+        let revision = s.store.revision;
+        s.chart_edit_cell(1, 1);
+        assert!(s.chart_paste_range("130,lots"));
+        assert!(
+            s.chart_edit.error.is_some(),
+            "a non-number value refuses it"
+        );
+        assert_eq!(s.store.revision, revision);
+        assert_eq!(chart_text(&s, "c1"), before);
+    }
+
+    #[test]
+    fn a_plain_value_pasted_into_one_cell_is_not_a_range() {
+        let mut s = with_chart(crate::chart::EXAMPLE);
+        s.chart_edit_cell(1, 1);
+        assert!(!s.chart_paste_range("175"), "a single cell is not a range");
+        assert_eq!(
+            s.chart_edit.cell,
+            Some((1, 1)),
+            "the cell stays open for the field to paste into"
+        );
+    }
+
+    #[test]
+    fn pasting_a_range_into_a_linked_chart_grows_and_fills_the_table() {
+        let mut s = with_chart(LINKED);
+        add_table(&mut s);
+        let revision = s.store.revision;
+        s.chart_edit_cell(1, 1);
+        assert!(s.chart_paste_range("12,2026\n16,55"));
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert_eq!(s.store.revision, revision + 1, "one undo step");
+        let rows = table_rows(&s, "t1");
+        assert_eq!(rows[0], ["Month", "Sales", ""]);
+        assert_eq!(rows[1], ["Jan", "12", "2026"]);
+        assert_eq!(rows[2], ["Feb", "16", "55"]);
+    }
+
+    #[test]
+    fn the_donut_hole_is_set_in_one_step() {
+        let mut s = with_chart("chart donut\ndata\nSource,Visits\nSearch,4\nDirect,2\n");
+        let revision = s.store.revision;
+        s.chart_set_donut(0.65);
+        assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert_eq!(s.store.revision, revision + 1);
+        assert_eq!(
+            crate::chart::parse(&chart_text(&s, "c1")).unwrap().hole,
+            0.65
+        );
+    }
+
+    #[test]
+    fn double_clicking_a_legend_entry_opens_its_series_in_the_panel() {
+        let mut s = with_chart(crate::chart::EXAMPLE);
+        s.chart_open_series("c1", "2026");
+        assert_eq!(s.modal, Modal::Chart);
+        assert_eq!(s.chart_edit.tab, Tab::Series);
+        assert_eq!(s.chart_edit.series.as_deref(), Some("2026"));
     }
 
     #[test]

@@ -183,9 +183,9 @@ does), with a type switcher and buttons for *Data*, *Series*, *Axes & labels* an
 
 - Hovering a bar, slice or point shows its id and value. Clicking it sub-selects it, and the data
   grid scrolls to its cell. `chart::hit(e, world) -> Option<DatumId>` comes from the same layout.
-- Double-clicking the title opens the chart editor's title field (the Axes panel). Double-clicking an
-  axis title does nothing yet, and the title is not edited inline; both are follow-ups. Double-clicking
-  a legend entry opens that series in the series panel.
+- Double-clicking the title or an axis title opens an inline text box over it on the canvas; Enter
+  saves through the source as one undo step, Escape cancels. Double-clicking a legend entry opens
+  that series in the series panel.
 - *Phase 3:* drag a bar's top or a line point vertically to change its value. Values snap to the
   axis tick step, and Shift turns snapping off. One drag is one undo step.
 - Resizing the element relays out (ticks, label rotation, legend wrap). Nothing is stretched.
@@ -354,12 +354,16 @@ readings, "Chart this", Mermaid `pie` and `xychart` import, `chart_edit ops`, an
 would stop a linked chart reading is refused (in the app and over MCP), and a repair that makes it read
 again goes through. Deleting a table is refused when its linked chart could not keep the rows, in the
 app, over MCP patches and in `revise`.
-The data grid builds 200 rows at a time, with a button for the next page.
+The data grid builds 200 rows at a time, with a button for the next page. Tab/Shift+Tab/Enter move the
+open cell and Escape cancels it; pasting a tab- or comma-separated range fills cells from the open one
+rightwards and downwards, growing rows and series (or a linked table) as needed, as one undo step. A
+double-click on a legend entry opens that series in the Series panel, and a pie or donut with more than
+one series names the series it uses. The title and each axis title open an inline text box on a
+double-click, saving through the source as one undo step; Escape cancels. The donut hole has a control
+in the Axes panel.
 
-Not done yet, to follow up: paste a range into the data grid and Tab/Enter to move between cells; a click
-on a mark selecting it and scrolling the grid to its cell; a double-click on a legend entry opening its
-series; a pie with several series showing which series it uses; dropping a `.json` file (only `.csv` and
-`.tsv` are read as tables); inline editing of the chart title, and double-clicking an axis title to edit it.
+Not done yet, to follow up: a click on a mark selecting it and scrolling the grid to its cell; dropping a
+`.json` file (only `.csv` and `.tsv` are read as tables).
 
 ## 10. Open questions
 

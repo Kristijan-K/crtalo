@@ -298,6 +298,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = export::dialog(root, s, w, h, &p);
     } else if s.modal == Modal::Timeline {
         root = timeline_panel::editor(root, s, w, h, &p);
+    } else if s.modal == Modal::Chart && s.chart_edit.inline.is_some() {
+        root = chart_panel::inline_title(root, s, w, h, &p);
     } else if s.modal == Modal::Chart {
         root = chart_panel::editor(root, s, w, h, &p);
     } else if s.modal != Modal::None {
