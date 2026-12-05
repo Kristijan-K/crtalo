@@ -79,6 +79,8 @@ Marks drawn over a picture belong to it. They move, scale and delete with it. Ct
 
 Pins are numbered markers on anything: a picture, code card, table, shape, lane or the blank canvas. Press **N** (the Pin tool) and click. Pins on a picture count on their own, 1, 2, 3 for that picture. All other pins, on the canvas, a box, a code card or any other element, count 1, 2, 3 across the drawing, so a walkthrough reads in one sequence. A pin belongs to what it is on and moves and deletes with it. Escape returns to the pointer. **Renumber pins** in the right-click menu puts a series back in order: the series of the selected pins, or every series when none is selected. A pin placed with the MCP `pins` tool can carry a note.
 
+The Callout tool (**K**) works on anything too: drag from a spot on a picture, a code line, a table row, a shape or the canvas to a note, which opens for typing, or release on another element such as a screenshot to point at it.
+
 To mark up a screenshot straight from the command line, use `opendraw annotate`. On Omarchy you can bind a region capture to it:
 
 ```bash

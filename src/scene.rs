@@ -478,6 +478,8 @@ pub enum Anchor {
     Line(u32),
     /// A row of a table, counted from 0.
     Row(u32),
+    /// A point of a picture as fractions of the whole, uncropped picture, so it stays on the same pixel through crops.
+    Spot([f32; 2]),
 }
 
 impl Element {

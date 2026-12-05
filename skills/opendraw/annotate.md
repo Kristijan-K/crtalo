@@ -31,7 +31,7 @@ The `note` returned with each `look` says where a picture pixel is on the canvas
 
 - To zoom into a detail, call `look` with `crop` set to `[x, y, w, h]` in world units, or to an element id.
 - For numbered steps, use `pins` (see Pins below). Each pin is numbered on its own host and moves with the picture.
-- A callout is a note box with an arrow to the spot, as in the example.
+- A callout is a note box with an arrow to the spot, as in the example. Use the `callouts` tool for several at once: it places each note beside its spot without covering anything.
 
 ## Pins
 
@@ -41,6 +41,15 @@ A pin is a numbered circle on anything: a picture, code card, table, shape, lane
 - Add a `note` for the words beside the pin. The note is text on the same element, in the pin's colour.
 - Pass `renumber` (picture ids, or `"canvas"` for the drawing) to put that series back in order after adding more.
 - `pins` works in annotate, draw and diagram modes.
+
+## Callouts on anything
+
+A callout is an arrow from a spot to a note. The start can be on anything: a spot on a picture, a code line, a table row, a shape, a lane or the blank canvas. The arrow is bound to what it starts on, so it moves with it.
+
+- Use `callouts`, not a `letter` and an arrow. Give `on` and one of `at` (a fraction of the element's box), `line` (code cards), `row` (tables), or `point` (a world point, which finds what is under it). Give exactly one of `note` (text in a new box) or `to` (an existing element, such as a screenshot).
+- The note goes where it covers nothing: beside the start first, then just outside a large picture or box. Notes from one call keep clear of each other, so send a picture's callouts together in one call.
+- A spot on a picture is a fraction of the whole, uncropped picture. An arrow to it stays on the same pixel after the picture is cropped. If a crop cuts the spot away, the arrow meets the nearest visible edge.
+- Callouts belong to their start: moving or deleting it moves or deletes the arrow and the note. A picture the arrow points at (`to`) stays.
 
 ## Redaction and hiding content
 
