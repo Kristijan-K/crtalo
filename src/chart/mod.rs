@@ -426,6 +426,7 @@ impl Chart {
         }
         let mut names: Vec<String> = Vec::new();
         for (i, name) in header.iter().skip(1).enumerate() {
+            one_line("a column name", name)?;
             let name = name.trim();
             let name = if name.is_empty() {
                 format!("Series {}", i + 1)
@@ -441,6 +442,11 @@ impl Chart {
         let mut xs = Vec::new();
         let mut values: Vec<Vec<Option<f64>>> = vec![Vec::new(); columns];
         for (line, row) in &rows[1..] {
+            if row.iter().skip(header.len()).any(|c| !c.trim().is_empty()) {
+                return Err(format!(
+                    "line {line}: the row has more cells than the header"
+                ));
+            }
             let label = row.first().map_or(String::new(), |c| c.trim().to_owned());
             if self.kind == Kind::Scatter {
                 let x = parse_cell(row.first().map_or("", String::as_str), *line, &header[0])?;
@@ -707,9 +713,30 @@ fn non_empty(text: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
+/// A text value that goes on one source line. A line break or control character would write extra
+/// lines, so it is refused, and the error names the key it was given for. Tabs are kept.
+pub(crate) fn one_line<'a>(key: &str, value: &'a str) -> Result<&'a str, String> {
+    if value.chars().any(|c| c.is_control() && c != '\t') {
+        Err(format!(
+            "{key} cannot contain a line break or control character"
+        ))
+    } else {
+        Ok(value)
+    }
+}
+
+/// `one_line` for an optional value.
+fn one_line_opt(key: &str, value: Option<String>) -> Result<Option<String>, String> {
+    if let Some(text) = &value {
+        one_line(key, text)?;
+    }
+    Ok(value)
+}
+
 /// Applies one header line to a chart. Used by the parser and by `chart_edit set_option`.
 pub(crate) fn header_line(chart: &mut Chart, text: &str, line: usize) -> Result<(), String> {
     let (word, rest) = split_first(text);
+    one_line(word, text)?;
     let words: Vec<&str> = rest.split_whitespace().collect();
     match word {
         "title" => chart.title = non_empty(rest),
@@ -880,6 +907,11 @@ fn axis(rest: &str) -> Result<Axis, String> {
     if let (Some(a), Some(b)) = (axis.min, axis.max) {
         if a >= b {
             return Err("min must be less than max".into());
+        }
+    }
+    if let (Some(a), Some(b)) = (axis.from, axis.to) {
+        if a >= b {
+            return Err("from must be less than to".into());
         }
     }
     Ok(axis)
@@ -1196,8 +1228,8 @@ pub fn from_json(value: &Value) -> Result<String, String> {
     let mut chart = Chart::new(kind);
     let text = |key: &str| object.get(key).and_then(Value::as_str).map(str::to_owned);
     let flag = |key: &str| object.get(key).and_then(Value::as_bool).unwrap_or(false);
-    chart.title = text("title");
-    chart.subtitle = text("subtitle");
+    chart.title = one_line_opt("title", text("title"))?;
+    chart.subtitle = one_line_opt("subtitle", text("subtitle"))?;
     chart.x = json_axis(object.get("x"), "x")?;
     chart.y = json_axis(object.get("y"), "y")?;
     chart.stack = match object.get("stack") {
@@ -1225,6 +1257,7 @@ pub fn from_json(value: &Value) -> Result<String, String> {
         header_line(&mut chart, &format!("palette {}", words.join(" ")), 0)?;
     }
     if let Some(id) = text("data_from") {
+        one_line("data_from", &id)?;
         chart.data_from = Some(id);
     }
     if kind == Kind::Plot {
@@ -1267,10 +1300,29 @@ pub fn from_json(value: &Value) -> Result<String, String> {
                 .get("name")
                 .and_then(Value::as_str)
                 .ok_or("each series needs a name")?;
-            let values: Vec<Option<f64>> = json_list(s.get("values").or(Some(&Value::Null)))?
-                .iter()
-                .map(|v| v.as_f64())
-                .collect();
+            one_line("series name", name)?;
+            let raw = json_list(s.get("values").or(Some(&Value::Null)))?;
+            if !raw.is_empty() && chart.categories.is_empty() {
+                return Err(format!(
+                    "series {name} has values, but the chart has no categories"
+                ));
+            }
+            if raw.len() > chart.categories.len() {
+                return Err(format!(
+                    "series {name} has {} values, but there are {} categories",
+                    raw.len(),
+                    chart.categories.len()
+                ));
+            }
+            let values =
+                raw.iter()
+                    .map(|v| match v {
+                        Value::Null => Ok(None),
+                        other => other.as_f64().map(Some).ok_or_else(|| {
+                            format!("series {name} has {other}, which is not a number")
+                        }),
+                    })
+                    .collect::<Result<Vec<Option<f64>>, String>>()?;
             chart.series.push(Series {
                 name: name.to_owned(),
                 values: pad(values, chart.categories.len()),
@@ -1357,6 +1409,8 @@ fn json_axis(value: Option<&Value>, which: &str) -> Result<Axis, String> {
             .map(str::to_owned),
         ..Axis::default()
     };
+    one_line_opt(&format!("{which} title"), axis.title.clone())?;
+    one_line_opt(&format!("{which} format"), axis.format.clone())?;
     if let (Some(a), Some(b)) = (axis.min, axis.max) {
         if a >= b {
             return Err(format!("{which}: min must be less than max"));

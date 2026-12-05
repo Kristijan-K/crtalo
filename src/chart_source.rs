@@ -131,7 +131,11 @@ fn step(chart: &mut Chart, op: &Op) -> Result<(), String> {
             if chart.kind == Kind::Plot {
                 return Err("a plot takes fn and point lines, not a data block".into());
             }
-            chart.data_from = None;
+            if let Some(id) = &chart.data_from {
+                return Err(format!(
+                    "the chart is linked to table {id}; edit the table, or replace the chart's source to unlink it"
+                ));
+            }
             chart.set_data(csv)
         }
     }
@@ -235,7 +239,7 @@ fn add_series(
     if chart.kind == Kind::Plot {
         return Err("a plot has no series; add fn or point lines".into());
     }
-    let name = name.trim().to_owned();
+    let name = chart::one_line("series name", name.trim())?.to_owned();
     if name.is_empty() {
         return Err("the series needs a name".into());
     }
@@ -283,6 +287,7 @@ fn set_series(
     axis_right: Option<bool>,
     hidden: Option<bool>,
 ) -> Result<(), String> {
+    chart::one_line("series name", name)?;
     if chart.has_data && chart.series.iter().all(|s| s.name != name) {
         return Err(format!("no series named {name}"));
     }
@@ -335,6 +340,7 @@ fn set_series(
 /// booleans have their own keys. An empty value clears a text option.
 fn set_option(chart: &mut Chart, key: &str, value: &str) -> Result<(), String> {
     let value = value.trim();
+    chart::one_line(key, value)?;
     let flag = |v: &str| -> Result<bool, String> {
         match v {
             "true" | "on" | "yes" | "1" | "" => Ok(true),
@@ -372,11 +378,8 @@ fn set_option(chart: &mut Chart, key: &str, value: &str) -> Result<(), String> {
             let number = if value.is_empty() {
                 None
             } else {
-                Some(
-                    value
-                        .parse::<f64>()
-                        .map_err(|_| format!("{key} takes a number, not {value}"))?,
-                )
+                let number = value.parse::<f64>().ok().filter(|n| n.is_finite());
+                Some(number.ok_or_else(|| format!("{key} takes a number, not {value}"))?)
             };
             let axis = if key.starts_with('x') {
                 &mut chart.x
@@ -388,7 +391,12 @@ fn set_option(chart: &mut Chart, key: &str, value: &str) -> Result<(), String> {
             } else {
                 axis.max = number;
             }
-            if let (Some(a), Some(b)) = (chart.y.min, chart.y.max) {
+            let (min, max) = if key.starts_with('x') {
+                (chart.x.min, chart.x.max)
+            } else {
+                (chart.y.min, chart.y.max)
+            };
+            if let (Some(a), Some(b)) = (min, max) {
                 if a >= b {
                     return Err("min must be less than max".into());
                 }

@@ -136,7 +136,12 @@ fn read_op(item: &Value, path: &str, problems: &mut Problems) -> Option<Op> {
                 fill,
                 trace,
                 dash,
-                axis_right: axis.map(|a| a == "right"),
+                axis_right: match axis.as_deref() {
+                    None => None,
+                    Some("right") => Some(true),
+                    Some("left") => Some(false),
+                    Some(_) => return missing(problems, path, "set_series", "axis right or left"),
+                },
                 hidden,
             }),
             None => missing(problems, path, &name, "a name"),
@@ -332,6 +337,18 @@ mod tests {
             json!({"id": "c1", "revision": 3, "ops": [{"op":"remove_category","category":"Q1"}]}),
         );
         assert!(error.contains("a1") && error.contains("Q1"), "{error}");
+    }
+
+    #[test]
+    fn set_series_takes_only_right_or_left_for_its_axis() {
+        let mut d = draft();
+        let error = fails(
+            &mut d,
+            "chart_edit",
+            json!({"id": "c1", "revision": 3, "ops": [{"op":"set_series","name":"Sales","axis":"up"}]}),
+        );
+        assert!(error.contains("axis right or left"), "{error}");
+        assert_eq!(source(&d), SRC);
     }
 
     #[test]
