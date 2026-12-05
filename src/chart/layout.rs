@@ -836,10 +836,18 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     let cat_names = chart.categories.clone();
     let cat_w = widest(&cat_names, TEXT_SIZE);
 
-    // The band under the chart's title is always reserved, whether or not an axis title sits in it, so the
-    // top tick label never reaches the title. An axis title is written in that band, above the plot.
+    // The band above the plot holds the axis title that sits at the top (the y title, or the category title of a
+    // horizontal chart). It is reserved when a title, a subtitle or that axis title is there, so the top tick
+    // label never reaches the title. Untitled charts keep the whole box for the plot.
     let title_top = frame.t;
-    frame.t += ROW_H;
+    let top_title = if horizontal {
+        &cat_axis.title
+    } else {
+        &value_axis.title
+    };
+    if chart.title.is_some() || chart.subtitle.is_some() || top_title.is_some() {
+        frame.t += ROW_H;
+    }
     // Room for the tick labels, the category labels and the axis titles.
     let mut below = 0.0;
     if horizontal {
@@ -1034,6 +1042,8 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                         let text = value_text_label(chart.labels, v, totals_now[c]);
                         // A label sits at the bar's top: above a bar that rises, below one that falls. Inside a
                         // stacked segment it is written only when the segment has room for it.
+                        // Set when a label at the top of the plot is written inside its bar, so it stays clear of the title band.
+                        let mut inside = false;
                         let placed = if stacked {
                             let (along, across) = if horizontal {
                                 (rect[2] - rect[0], rect[3] - rect[1])
@@ -1065,10 +1075,31 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                         } else {
                             let mid = (rect[0] + rect[2]) / 2.0;
                             Some(if v >= 0.0 {
-                                (
-                                    [mid - 30.0, rect[1] - ROW_H - 2.0, mid + 30.0, rect[1] - 2.0],
-                                    Align::Center,
-                                )
+                                let above = rect[1] - ROW_H - 2.0;
+                                if above >= frame.t {
+                                    (
+                                        [mid - 30.0, above, mid + 30.0, rect[1] - 2.0],
+                                        Align::Center,
+                                    )
+                                } else if rect[3] - rect[1] >= ROW_H + 4.0 {
+                                    // Just inside the top of the bar, in white.
+                                    inside = true;
+                                    (
+                                        [
+                                            mid - 30.0,
+                                            rect[1] + 2.0,
+                                            mid + 30.0,
+                                            rect[1] + 2.0 + ROW_H,
+                                        ],
+                                        Align::Center,
+                                    )
+                                } else {
+                                    // A bar too short to hold its label is labelled at the top of the plot, clear of the title.
+                                    (
+                                        [mid - 30.0, frame.t, mid + 30.0, frame.t + ROW_H],
+                                        Align::Center,
+                                    )
+                                }
                             } else {
                                 (
                                     [mid - 30.0, rect[3] + 2.0, mid + 30.0, rect[3] + 2.0 + ROW_H],
@@ -1078,7 +1109,17 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                         };
                         // A value label is written when its bar is finished.
                         if let Some((label_rect, align)) = placed {
-                            plan.text(to, label_rect, &text, TICK_SIZE, align);
+                            let colour = inside.then(|| WHITE.to_owned());
+                            plan.push(
+                                to,
+                                Shape::Text {
+                                    rect: label_rect,
+                                    text: text.clone(),
+                                    size: TICK_SIZE,
+                                    align,
+                                    colour,
+                                },
+                            );
                         }
                     }
                 }
@@ -1197,13 +1238,13 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                             // Above each point, its own value (or share) written when the line reaches it.
                             let text = value_text_label(chart.labels, v, totals_now[*c]);
                             let half = (frame.w() / n / 2.0).clamp(10.0, 30.0);
-                            plan.text(
-                                to,
-                                [p[0] - half, p[1] - ROW_H - 4.0, p[0] + half, p[1] - 4.0],
-                                &text,
-                                TICK_SIZE,
-                                Align::Center,
-                            );
+                            // Above the point, unless that would rise into the title band: then below it.
+                            let rect = if p[1] - ROW_H - 4.0 < frame.t {
+                                [p[0] - half, p[1] + 4.0, p[0] + half, p[1] + 4.0 + ROW_H]
+                            } else {
+                                [p[0] - half, p[1] - ROW_H - 4.0, p[0] + half, p[1] - 4.0]
+                            };
+                            plan.text(to, rect, &text, TICK_SIZE, Align::Center);
                         }
                         let id = datum_id(chart, &visible, s, *c);
                         plan.datums.push(Datum {
@@ -1507,7 +1548,13 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
             .flat_map(|&s| chart.series[s].values.iter().flatten().copied())
             .collect();
         let (y_lo, y_hi) = extent(&ys).unwrap_or((0.0, 1.0));
-        (x_lo, x_hi, y_lo, y_hi)
+        if chart.kind == Kind::Scatter {
+            let (x_lo, x_hi) = margin(&chart.x, x_lo, x_hi);
+            let (y_lo, y_hi) = margin(&chart.y, y_lo, y_hi);
+            (x_lo, x_hi, y_lo, y_hi)
+        } else {
+            (x_lo, x_hi, y_lo, y_hi)
+        }
     };
     // A plot's x range is exactly its from and to, so its ticks sit inside it: at its step, or at nice steps.
     let (x_scale, x_values, x_step) = if is_plot {
@@ -1542,9 +1589,12 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     let tick_w = widest(&y_labels, TICK_SIZE);
 
     frame.l += tick_w + 8.0;
-    // The band under the title, as for the bars: the y title (if any) sits in it, above the plot.
+    // The band above the plot holds the y title, as for the bars. It is reserved only when a title, a subtitle
+    // or the y title is written there.
     let title_top = frame.t;
-    frame.t += ROW_H;
+    if chart.title.is_some() || chart.subtitle.is_some() || chart.y.title.is_some() {
+        frame.t += ROW_H;
+    }
     let below = ROW_H + if chart.x.title.is_some() { ROW_H } else { 0.0 } + 4.0;
     frame.b -= below;
     let x_at = |v: f64| -> f32 { frame.l + frame.w() * x_scale.share(v) as f32 };
@@ -1731,6 +1781,23 @@ fn plot_x_range(chart: &Chart) -> (f64, f64) {
 
 fn sample_x(lo: f64, hi: f64, i: usize, samples: usize) -> f64 {
     lo + (hi - lo) * i as f64 / (samples - 1).max(1) as f64
+}
+
+/// The share of a scatter's span that its range gives on each side of its points. A side the axis bounds itself
+/// keeps its bound. A flat range gets a tenth of its size, at least one, so its points sit inside the frame.
+const SCATTER_MARGIN: f64 = 0.05;
+
+fn margin(axis: &Axis, lo: f64, hi: f64) -> (f64, f64) {
+    let span = hi - lo;
+    let pad = if span > 0.0 {
+        span * SCATTER_MARGIN
+    } else {
+        (lo.abs() * 0.1).max(1.0)
+    };
+    (
+        if axis.min.is_some() { lo } else { lo - pad },
+        if axis.max.is_some() { hi } else { hi + pad },
+    )
 }
 
 /// The smallest and largest finite values, or None when there are none.

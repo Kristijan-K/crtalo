@@ -818,23 +818,24 @@ fn text_boxes(children: &[Element]) -> Vec<(String, f32)> {
 #[test]
 fn value_labels_show_on_bars_lines_and_areas_and_fit_their_boxes() {
     // A text box shorter than one line of its text is dropped by the renderer, so every label box must hold one.
+    // The values are not tick values of their axes, so only their value labels can match them.
     let line_height = 11.0 * 1.3;
     for (source, expected) in [
         (
-            "chart bar\nlabels values\ndata\nQ,2025,2026\nQ1,120,140\nQ2,135,160\n",
-            ["120", "140", "135", "160"],
+            "chart bar\nlabels values\ndata\nQ,2025,2026\nQ1,1234,140.5\nQ2,135.25,160.75\n",
+            ["1234", "140.5", "135.25", "160.75"],
         ),
         (
-            "chart line\nlabels values\ndata\nQ,A\nq1,3.5\nq2,7\n",
-            ["3.5", "7", "", ""],
+            "chart line\nlabels values\ndata\nQ,A\nq1,3.5\nq2,7.25\n",
+            ["3.5", "7.25", "", ""],
         ),
         (
-            "chart area\nlabels values\ndata\nQ,A,B\nq1,1,2\nq2,3,4\n",
-            ["1", "2", "3", "4"],
+            "chart area\nlabels values\ndata\nQ,A,B\nq1,1.5,2.25\nq2,3.5,4.75\n",
+            ["1.5", "2.25", "3.5", "4.75"],
         ),
         (
-            "chart bar\nstack\nlabels values\ndata\nQ,A,B\nq1,40,60\n",
-            ["40", "60", "", ""],
+            "chart bar\nstack\nlabels values\ndata\nQ,A,B\nq1,37.5,61.25\n",
+            ["37.5", "61.25", "", ""],
         ),
     ] {
         let children = expand(&element(source), None);
@@ -857,11 +858,11 @@ fn value_labels_show_on_bars_lines_and_areas_and_fit_their_boxes() {
     assert!(text_boxes(&percent).iter().any(|(t, _)| t == "75%"));
     // A stacked segment too short for its label writes none.
     let thin = expand(
-        &element("chart bar\nstack\nlabels values\ndata\nQ,A,B\nq1,1000,1\n"),
+        &element("chart bar\nstack\nlabels values\ndata\nQ,A,B\nq1,1234,1\n"),
         None,
     );
     let texts = text_boxes(&thin);
-    assert!(texts.iter().any(|(t, _)| t == "1000"), "{texts:?}");
+    assert!(texts.iter().any(|(t, _)| t == "1234"), "{texts:?}");
     assert!(!texts.iter().any(|(t, _)| t == "1"), "{texts:?}");
 }
 
@@ -878,15 +879,14 @@ fn automatic_series_colours_skip_the_colours_a_series_names() {
     assert_eq!(colours[2], "#e03131");
     assert_eq!(colours[0], "#1971c2");
     assert_eq!(colours[1], "#2f9e44", "{colours:?}");
-    // Each series' own colour, given to any column, is never shared by another series.
-    let chart = parse("chart line\nseries 2025 #2f9e44\nseries 2027 #1971c2\ndata\nQ,2025,2026,2027,2028\nq1,1,2,3,4\n").unwrap();
+    // 2027 is the third series, so its place would give the palette's third colour, which 2026 names. Index-based
+    // colours would share #2f9e44 between 2026 and 2027; the automatic colour moves on to a free one.
+    let chart =
+        parse("chart line\nseries 2026 #2f9e44\ndata\nQ,2025,2026,2027\nq1,1,2,3\n").unwrap();
     let colours: Vec<String> = (0..chart.series.len())
         .map(|s| chart.series_colour(s))
         .collect();
-    let mut unique = colours.clone();
-    unique.sort();
-    unique.dedup();
-    assert_eq!(unique.len(), colours.len(), "{colours:?}");
+    assert_eq!(colours, ["#1971c2", "#2f9e44", "#f08c00"]);
     // The drawn bars carry those colours.
     let bars = expand(
         &element(
@@ -901,6 +901,155 @@ fn automatic_series_colours_skip_the_colours_a_series_names() {
         .map(|c| c.style.fill.as_str())
         .collect();
     assert_eq!(fills[..3], ["#1971c2", "#2f9e44", "#e03131"], "{fills:?}");
+}
+
+/// The plot's edges, from its two axis lines: left, right, top and bottom.
+fn plot_edges(plan: &layout::Plan) -> (f32, f32, f32, f32) {
+    let lines: Vec<&Vec<[f32; 2]>> = plan
+        .parts
+        .iter()
+        .filter_map(|p| match &p.shape {
+            layout::Shape::Poly { points, stroke, .. }
+                if stroke == "#495057" && points.len() == 2 =>
+            {
+                Some(points)
+            }
+            _ => None,
+        })
+        .collect();
+    let vertical = lines.iter().find(|p| p[0][0] == p[1][0]).expect("a y axis");
+    let horizontal = lines
+        .iter()
+        .find(|p| p[0][1] == p[1][1])
+        .expect("an x axis");
+    let top = vertical[0][1].min(vertical[1][1]);
+    let bottom = vertical[0][1].max(vertical[1][1]);
+    let right = horizontal[0][0].max(horizontal[1][0]);
+    (vertical[0][0], right, top, bottom)
+}
+
+/// The boxes and texts of a plan's labels, by text.
+fn text_rects(plan: &layout::Plan) -> Vec<([f32; 4], String)> {
+    plan.parts
+        .iter()
+        .filter_map(|p| match &p.shape {
+            layout::Shape::Text { rect, text, .. } => Some((*rect, text.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_hand_drawn_bar_is_outlined_in_its_series_colour_and_a_clean_one_is_not() {
+    let mut hand =
+        element("chart bar\nlook hand\nseries A #1971c2 hatch\ndata\nTeam,A\nRed,3\nBlue,6\n");
+    hand.hand = Some(Hand::Sketch);
+    let bars: Vec<Element> = expand(&hand, None)
+        .into_iter()
+        .filter(|c| c.kind == "rect")
+        .collect();
+    assert_eq!(bars.len(), 2);
+    for bar in &bars {
+        assert_eq!(bar.style.stroke, "#1971c2");
+        assert!(bar.style.stroke_width > 0.0);
+        assert_eq!(bar.style.fill, "#1971c2");
+    }
+    let mut clean =
+        element("chart bar\nlook clean\nseries A #1971c2 hatch\ndata\nTeam,A\nRed,3\nBlue,6\n");
+    clean.hand = Some(Hand::Sketch);
+    for bar in expand(&clean, None).iter().filter(|c| c.kind == "rect") {
+        assert_eq!(bar.style.stroke, "transparent");
+    }
+}
+
+#[test]
+fn a_scatter_keeps_its_points_off_the_frame_unless_its_axis_is_bounded() {
+    let chart = parse("chart scatter\ndata\nX,Y\n160,55\n185,84\n").unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    let (left, right, top, bottom) = plot_edges(&plan);
+    let dots: Vec<[f32; 2]> = plan
+        .parts
+        .iter()
+        .filter_map(|p| match &p.shape {
+            layout::Shape::Dot { centre, .. } => Some(*centre),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(dots.len(), 2);
+    for d in &dots {
+        assert!(
+            d[0] > left + 1.0 && d[0] < right - 1.0 && d[1] > top + 1.0 && d[1] < bottom - 1.0,
+            "{d:?} on the frame {left} {right} {top} {bottom}"
+        );
+    }
+    // A bound the user sets is kept: the axis starts at 55, so the point at 55 sits on the bottom edge.
+    let bounded = parse("chart scatter\ny min 55\ndata\nX,Y\n160,55\n185,84\n").unwrap();
+    let plan = layout::plan(&bounded, 640.0, 420.0);
+    let (_, _, _, bottom) = plot_edges(&plan);
+    assert!(
+        plan.parts.iter().any(|p| matches!(
+            &p.shape,
+            layout::Shape::Dot { centre, .. } if (centre[1] - bottom).abs() < 1e-3
+        )),
+        "the bounded axis keeps its bottom"
+    );
+}
+
+#[test]
+fn an_untitled_chart_gives_its_whole_box_to_the_plot_and_a_titled_one_keeps_a_band() {
+    for source in [
+        "chart bar\ndata\nTeam,A\nRed,8\nBlue,6\n",
+        "chart line\ndata\nTeam,A\nRed,8\nBlue,6\n",
+        "chart scatter\ndata\nX,Y\n1,2\n3,4\n",
+    ] {
+        let plan = layout::plan(&parse(source).unwrap(), 640.0, 420.0);
+        let (_, _, top, _) = plot_edges(&plan);
+        assert_eq!(top, layout::PAD, "{source}");
+    }
+    // A title takes its own line, and the band under it (one row) stays clear of the top tick label.
+    let titled = layout::plan(
+        &parse("chart bar\ntitle Sketch\ndata\nTeam,A\nRed,8\nBlue,6\n").unwrap(),
+        640.0,
+        420.0,
+    );
+    let (_, _, top, _) = plot_edges(&titled);
+    assert!(
+        top >= layout::PAD + 22.0 + layout::ROW_H,
+        "the plot starts at {top}"
+    );
+}
+
+#[test]
+fn a_value_label_at_the_top_of_the_plot_stays_clear_of_the_axis_title() {
+    // The leftmost bar is the highest, so it sits at the top of the scale, where its label would meet the title.
+    let chart =
+        parse("chart bar\nlabels values\ny Revenue\ndata\nQ,A,B\nQ1,250,120\nQ2,100,80\n").unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    let (left, _, top, _) = plot_edges(&plan);
+    let texts = text_rects(&plan);
+    let title = texts
+        .iter()
+        .find(|(_, t)| t == "Revenue")
+        .expect("the y title")
+        .0;
+    // Two boxes read 250: the tick at the top of the scale, and the bar's value label inside the plot.
+    let value = texts
+        .iter()
+        .find(|(r, t)| t == "250" && r[0] > left)
+        .expect("the value label")
+        .0;
+    assert!(
+        value[1] >= top - 1e-3,
+        "the label {value:?} rises above the plot top {top}"
+    );
+    for (rect, text) in texts.iter().filter(|(r, t)| t == "250" && *r != title) {
+        let overlap_x = title[2].min(rect[2]) - title[0].max(rect[0]);
+        let overlap_y = title[3].min(rect[3]) - title[1].max(rect[1]);
+        assert!(
+            !(overlap_x > 0.5 && overlap_y > 0.5),
+            "{text:?} {rect:?} meets the axis title {title:?}"
+        );
+    }
 }
 
 #[test]
