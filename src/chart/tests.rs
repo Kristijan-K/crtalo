@@ -1186,3 +1186,303 @@ fn the_plot_keeps_a_gap_under_its_title_and_no_label_meets_the_title() {
         }
     }
 }
+
+#[test]
+fn a_right_axis_series_gets_its_own_scale_ticks_title_and_legend_mark() {
+    let chart = parse(
+        "chart bar\ny Revenue\ny2 Margin % max 40\nseries Margin axis right\ndata\nQ,Revenue,Margin\nQ1,100,10\nQ2,200,35\n",
+    )
+    .unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    // Two vertical axis lines: the usual left one, and a second for the right axis.
+    let verticals: Vec<f32> = plan
+        .parts
+        .iter()
+        .filter_map(|p| match &p.shape {
+            layout::Shape::Poly { points, stroke, .. }
+                if stroke == "#495057" && points.len() == 2 && points[0][0] == points[1][0] =>
+            {
+                Some(points[0][0])
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(verticals.len(), 2, "{verticals:?}");
+    assert_ne!(
+        verticals[0], verticals[1],
+        "the right axis is not the left one"
+    );
+    let texts = text_rects(&plan);
+    // The right axis's own title, and a tick at its own max (40), which the left axis never reaches.
+    assert!(texts.iter().any(|(_, t)| t == "Margin %"), "{texts:?}");
+    assert!(texts.iter().any(|(_, t)| t == "40"), "{texts:?}");
+    // The legend marks the right-axis series, so it is not read as sharing Revenue's scale.
+    assert!(
+        texts.iter().any(|(_, t)| t == "Margin (right)"),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn a_right_axis_tick_label_gets_as_much_width_as_the_left_ones_so_it_is_never_cut() {
+    // Both axes run 0..50 in steps of 10, so every tick label is the same text on either side:
+    // whatever width budget the left axis gives "50", the right axis must give it too, or the
+    // real (slightly wider than estimated) glyphs get cut with an ellipsis.
+    let chart = parse(
+        "chart bar\ny Revenue min 0 max 50\ny2 Share min 0 max 50\nseries Share axis right\ndata\nQ,Revenue,Share\nQ1,10,50\n",
+    )
+    .unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    let mut fifties: Vec<[f32; 4]> = text_rects(&plan)
+        .into_iter()
+        .filter(|(_, t)| t == "50")
+        .map(|(r, _)| r)
+        .collect();
+    assert_eq!(
+        fifties.len(),
+        2,
+        "one \"50\" tick on each axis: {fifties:?}"
+    );
+    fifties.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap());
+    let (left_w, right_w) = (fifties[0][2] - fifties[0][0], fifties[1][2] - fifties[1][0]);
+    assert!(
+        right_w >= left_w - 0.01,
+        "the right axis's \"50\" got {right_w} wide, less than the left axis's {left_w}"
+    );
+}
+
+#[test]
+fn a_right_axis_datum_is_placed_by_its_own_scale_not_the_left_one() {
+    // Share sits at 90% of its own axis (0..10, value 9), near the top of the plot. Read on Revenue's
+    // axis instead (0..200), the same value would sit at the bottom, barely off the baseline: reading
+    // the wrong scale would move it by most of the plot's height.
+    let chart = parse(
+        "chart bar\ny Revenue min 0 max 200\ny2 Share min 0 max 10\nseries Share axis right\ndata\nQ,Revenue,Share\nQ1,120,9\n",
+    )
+    .unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    let (_, _, top, bottom) = plot_edges(&plan);
+    let share = plan
+        .datums
+        .iter()
+        .find(|d| d.id == "Share/Q1")
+        .expect("the right-axis datum")
+        .point;
+    let height = bottom - top;
+    assert!(
+        share[1] <= top + height * 0.3,
+        "Share's bar reaches {:?}, which is not near the top of a 0..10 axis at 9 \
+         (plot top {top}, bottom {bottom}); it looks like it read Revenue's 0..200 axis instead",
+        share
+    );
+}
+
+#[test]
+fn a_series_trace_override_draws_a_different_shape_than_the_chart() {
+    // In a bar chart, a series with `line` is drawn as a line centred on each category, not more bars.
+    let bar_with_line =
+        element("chart bar\nseries Target line\ndata\nQ,Sales,Target\nQ1,100,120\nQ2,150,120\n");
+    let children = expand(&bar_with_line, None);
+    // Exclude the legend's colour swatches, which are rects too but a fixed 10x10.
+    let bars: Vec<&Element> = children
+        .iter()
+        .filter(|c| c.kind == "rect" && !(c.w == 10.0 && c.h == 10.0))
+        .collect();
+    assert_eq!(bars.len(), 2, "only Sales drew bars: {bars:?}");
+    assert!(
+        children.iter().any(|c| c.kind == "line"),
+        "Target drew a line over the bars"
+    );
+
+    // In a line chart, a series with `bar` is drawn as bars over the lines.
+    let line_with_bar =
+        element("chart line\nseries Budget bar\ndata\nQ,Sales,Budget\nQ1,100,120\nQ2,150,120\n");
+    let children = expand(&line_with_bar, None);
+    assert!(
+        children.iter().any(|c| c.kind == "rect"),
+        "Budget drew bars over the lines"
+    );
+    assert!(
+        children.iter().any(|c| c.kind == "line"),
+        "Sales kept its line"
+    );
+}
+
+#[test]
+fn a_combo_overlay_grows_only_after_its_main_group_has_settled() {
+    let e =
+        element("chart bar\nseries Target line\ndata\nQ,Sales,Target\nQ1,100,120\nQ2,150,110\n");
+    let chart = parse(&e.chart.as_ref().unwrap().text).unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    let last_bar = plan
+        .parts
+        .iter()
+        .filter_map(|p| match (&p.reveal, &p.shape) {
+            (Reveal::Rise(_), layout::Shape::Box { .. }) => Some(p.end),
+            _ => None,
+        })
+        .fold(0.0_f32, f32::max);
+    let first_line = plan
+        .parts
+        .iter()
+        .filter_map(|p| match (&p.reveal, &p.shape) {
+            (Reveal::Trace, layout::Shape::Poly { width, .. }) if *width == 2.5 => Some(p.start),
+            _ => None,
+        })
+        .fold(f32::MAX, f32::min);
+    assert!(
+        last_bar > 0.0 && first_line < f32::MAX,
+        "{last_bar} {first_line}"
+    );
+    assert!(
+        first_line >= last_bar - 1e-4,
+        "the bars end at {last_bar} but the overlaid line starts at {first_line}"
+    );
+}
+
+#[test]
+fn a_json_series_fill_trace_and_axis_are_accepted_and_a_bad_one_is_named() {
+    let text = from_json(&json!({
+        "type": "bar",
+        "categories": ["q1"],
+        "series": [{"name": "A", "values": [1], "fill": "hatch", "trace": "line", "axis": "right"}]
+    }))
+    .unwrap();
+    assert!(text.contains("hatch"), "{text}");
+    assert!(text.contains("line"), "{text}");
+    assert!(text.contains("axis right"), "{text}");
+    assert!(parse(&text).is_ok(), "{text}");
+
+    let left = from_json(&json!({
+        "type": "bar",
+        "categories": ["q1"],
+        "series": [{"name": "A", "values": [1], "axis": "left"}]
+    }))
+    .unwrap();
+    assert!(!left.contains("axis"), "{left}");
+
+    let bad_fill = from_json(&json!({
+        "type": "bar", "categories": ["q1"],
+        "series": [{"name": "A", "values": [1], "fill": "glitter"}]
+    }))
+    .unwrap_err();
+    assert!(bad_fill.contains("fill"), "{bad_fill}");
+
+    let bad_trace = from_json(&json!({
+        "type": "bar", "categories": ["q1"],
+        "series": [{"name": "A", "values": [1], "trace": "wiggle"}]
+    }))
+    .unwrap_err();
+    assert!(bad_trace.contains("trace"), "{bad_trace}");
+
+    let bad_axis = from_json(&json!({
+        "type": "bar", "categories": ["q1"],
+        "series": [{"name": "A", "values": [1], "axis": "up"}]
+    }))
+    .unwrap_err();
+    assert!(bad_axis.contains("axis"), "{bad_axis}");
+}
+
+#[test]
+fn a_trough_labels_below_and_a_peak_labels_above_clear_of_the_line() {
+    let trough = element("chart line\nlabels values\ndata\nQ,A\nQ1,10\nQ2,1\nQ3,10\n");
+    let children = expand(&trough, None);
+    let label = children
+        .iter()
+        .filter(|c| c.kind == "text" && c.label.as_deref() == Some("1"))
+        .max_by(|a, b| a.x.partial_cmp(&b.x).unwrap())
+        .expect("the trough's label");
+    let trough_y = marks(&trough)
+        .into_iter()
+        .map(|m| m.point[1])
+        .fold(f32::MIN, f32::max);
+    assert!(
+        label.y > trough_y,
+        "the trough's label sits at {} but its point is at {trough_y}: it should sit below, clear of the two segments that meet above it",
+        label.y
+    );
+
+    let peak = element("chart line\nlabels values\ny y max 15\ndata\nQ,A\nQ1,1\nQ2,10\nQ3,1\n");
+    let children = expand(&peak, None);
+    let label = children
+        .iter()
+        .filter(|c| c.kind == "text" && c.label.as_deref() == Some("10"))
+        .max_by(|a, b| a.x.partial_cmp(&b.x).unwrap())
+        .expect("the peak's label");
+    let peak_y = marks(&peak)
+        .into_iter()
+        .map(|m| m.point[1])
+        .fold(f32::MAX, f32::min);
+    assert!(
+        label.y + label.h < peak_y,
+        "the peak's label sits at {} but its point is at {peak_y}: it should sit above",
+        label.y
+    );
+}
+
+/// Whether a point lies strictly inside a rect [l, t, r, b].
+fn inside_rect(p: [f32; 2], rect: [f32; 4]) -> bool {
+    p[0] > rect[0] && p[0] < rect[2] && p[1] > rect[1] && p[1] < rect[3]
+}
+
+/// Whether the straight segment from `a` to `b` ever enters `rect`, sampled finely enough for a
+/// label-sized box.
+fn segment_enters(a: [f32; 2], b: [f32; 2], rect: [f32; 4]) -> bool {
+    (0..=200).any(|i| {
+        let t = i as f32 / 200.0;
+        let p = [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+        inside_rect(p, rect)
+    })
+}
+
+#[test]
+fn a_peak_at_the_axis_top_with_no_headroom_dodges_its_label_round_the_line() {
+    // Q3's value equals the chart's auto-scaled max exactly, since no `y max` gives it headroom: the
+    // point sits right on frame.t, so the usual "label above the peak" spot has no room at all, and
+    // falling back to "below, centred" would run the label straight through both segments that meet
+    // at the peak.
+    let el = element("chart line\nlabels values\ndata\nQ,A\nQ1,10\nQ2,1\nQ3,10\nQ4,2\nQ5,9\n");
+    let points: Vec<[f32; 2]> = marks(&el).into_iter().map(|m| m.point).collect();
+    let (q2, q3, q4) = (points[1], points[2], points[3]);
+    let children = expand(&el, None);
+    let label = children
+        .iter()
+        .find(|c| {
+            c.kind == "text" && c.label.as_deref() == Some("10") && (c.x - q3[0]).abs() < 80.0
+        })
+        .expect("the peak's own label");
+    let rect = [label.x, label.y, label.x + label.w, label.y + label.h];
+    assert!(
+        !segment_enters(q2, q3, rect),
+        "the peak's label {rect:?} crosses its segment from Q2 {q2:?}"
+    );
+    assert!(
+        !segment_enters(q3, q4, rect),
+        "the peak's label {rect:?} crosses its segment to Q4 {q4:?}"
+    );
+}
+
+#[test]
+fn a_trough_at_the_axis_bottom_with_no_headroom_dodges_its_label_round_the_line() {
+    // Q3 sits exactly at the axis minimum, so "below the trough" has no room either: the symmetric
+    // case to the peak above.
+    let el = element(
+        "chart line\nlabels values\ny min 0 max 10\ndata\nQ,A\nQ1,1\nQ2,9\nQ3,0\nQ4,8\nQ5,2\n",
+    );
+    let points: Vec<[f32; 2]> = marks(&el).into_iter().map(|m| m.point).collect();
+    let (q2, q3, q4) = (points[1], points[2], points[3]);
+    let children = expand(&el, None);
+    let label = children
+        .iter()
+        .find(|c| c.kind == "text" && c.label.as_deref() == Some("0") && (c.x - q3[0]).abs() < 80.0)
+        .expect("the trough's own label");
+    let rect = [label.x, label.y, label.x + label.w, label.y + label.h];
+    assert!(
+        !segment_enters(q2, q3, rect),
+        "the trough's label {rect:?} crosses its segment from Q2 {q2:?}"
+    );
+    assert!(
+        !segment_enters(q3, q4, rect),
+        "the trough's label {rect:?} crosses its segment to Q4 {q4:?}"
+    );
+}

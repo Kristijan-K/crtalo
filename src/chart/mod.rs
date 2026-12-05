@@ -1687,16 +1687,43 @@ pub fn from_json(value: &Value) -> Result<String, String> {
                 values: pad(values, chart.categories.len()),
             });
             let options = json_look(&s, "series", &["colour", "dash"])?;
-            let axis = match s.get("axis").and_then(Value::as_str) {
-                Some("right") => " axis right",
-                _ => "",
+            let fill = match s.get("fill") {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(word)) => {
+                    let style = FillStyle::parse(word)
+                        .filter(|_| word != "none")
+                        .ok_or_else(|| {
+                            format!("series fill takes solid, hatch or marker, not {word}")
+                        })?;
+                    format!(" {}", style.name())
+                }
+                Some(_) => return Err("series fill must be text".into()),
+            };
+            let trace = match s.get("trace") {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(word)) if matches!(word.as_str(), "line" | "bar" | "area") => {
+                    format!(" {word}")
+                }
+                Some(Value::String(word)) => {
+                    return Err(format!("series trace takes line, bar or area, not {word}"));
+                }
+                Some(_) => return Err("series trace must be text".into()),
+            };
+            let axis = match s.get("axis") {
+                None | Some(Value::Null) => "",
+                Some(Value::String(word)) if word == "right" => " axis right",
+                Some(Value::String(word)) if word == "left" => "",
+                Some(Value::String(word)) => {
+                    return Err(format!("series axis takes right or left, not {word}"));
+                }
+                Some(_) => return Err("series axis must be text".into()),
             };
             let hidden = if s.get("hidden").and_then(Value::as_bool) == Some(true) {
                 " hidden"
             } else {
                 ""
             };
-            let extra = format!("{options}{axis}{hidden}");
+            let extra = format!("{options}{fill}{trace}{axis}{hidden}");
             if !extra.is_empty() {
                 header_line(&mut chart, &format!("series \"{name}\"{extra}"), 0)?;
             }
