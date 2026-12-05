@@ -76,6 +76,7 @@ pub(crate) fn state() -> AppState {
         waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
         gesture: None,
         space_held: false,
+        space_pan: None,
         pending_connector: None,
         snap_guides: Vec::new(),
         laser_trail: Vec::new(),
@@ -2355,8 +2356,12 @@ fn a_reading_that_does_not_fit_leaves_the_paste_in_place() {
         .expect("the chooser opens after a paste");
     assert_eq!(rt.state.store.document.elements.len(), 10_000);
 
-    // The chooser's source is swapped for a diagram that needs more room than is left.
-    rt.state.paste_choice.as_mut().unwrap().text = "flowchart LR\n  A[Start] --> B[End]".into();
+    // The chooser's source is swapped for a diagram that needs more room than is left. Building
+    // 10,000 elements can outlast the chooser's 8 second lifetime on a busy machine, so the clock
+    // is restarted: this test is about room, not time.
+    let live = rt.state.paste_choice.as_mut().unwrap();
+    live.text = "flowchart LR\n  A[Start] --> B[End]".into();
+    live.shown = std::time::Instant::now();
     rt.state.choose_paste(crate::import::Format::Mermaid);
     rt.frame(0.04);
 
@@ -3478,7 +3483,7 @@ fn insert_markdown_makes_one_card_in_the_middle_and_opens_its_source() {
         (cx - 400.0).abs() < 0.01 && (cy - 300.0).abs() < 0.01,
         "{cx} {cy}"
     );
-    assert_eq!(s.selected, [card.id.clone()]);
+    assert_eq!(s.selected, std::slice::from_ref(&card.id));
     assert_eq!(s.edit_id.as_deref(), Some(card.id.as_str()));
     assert!(matches!(s.modal, Modal::Text));
     assert_eq!(s.edit.text, source);
@@ -3916,4 +3921,39 @@ fn a_drag_with_a_connector_tool_still_binds_and_drops_a_waiting_click() {
         1,
         "one drag, one connector"
     );
+}
+
+/// On a native window Rune ends a held drag when a held key repeats, and a held Space repeats.
+/// Escape ends a drag the same way in the test runtime. The pan goes on while Space and the
+/// button stay down, and stops when the button comes up.
+#[test]
+fn a_space_pan_goes_on_after_the_toolkit_ends_its_drag() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    let mut rt = rt_for(s);
+    rt.key(space());
+    rt.frame(0.016);
+    rt.pointer_down(600.0, 600.0);
+    rt.pointer_move(580.0, 590.0);
+    rt.frame(0.016);
+    rt.key(key(Key::Escape));
+    rt.frame(0.016);
+    assert!(rt.state.gesture.is_none(), "the drag was ended");
+    rt.pointer_move(500.0, 550.0);
+    rt.frame(0.016);
+    rt.pointer_move(350.0, 450.0);
+    rt.frame(0.016);
+    let viewport = &rt.state.store.document.viewport;
+    assert_eq!((viewport.pan_x, viewport.pan_y), (-250.0, -150.0));
+    rt.pointer_up(350.0, 450.0);
+    rt.frame(0.016);
+    rt.pointer_move(300.0, 400.0);
+    rt.frame(0.016);
+    let viewport = &rt.state.store.document.viewport;
+    assert_eq!(
+        (viewport.pan_x, viewport.pan_y),
+        (-250.0, -150.0),
+        "moving with the button up does not pan"
+    );
+    assert!(rt.state.space_pan.is_none());
 }

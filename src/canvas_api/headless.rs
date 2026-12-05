@@ -107,9 +107,8 @@ fn read_stored(dir: &Path) -> Result<Option<Stored>, String> {
     if data.len() > 64_000_000 {
         return Err("Drawing record is too large; both files have been preserved".into());
     }
-    let mut stored: Stored = serde_json::from_slice(&data)
+    let stored: Stored = serde_json::from_slice(&data)
         .map_err(|_| "Invalid drawing record; both files have been preserved")?;
-    crate::scene::retire_default_fills(&mut stored.document);
     stored.document.validate()?;
     Ok(Some(stored))
 }
@@ -132,31 +131,44 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), String>
     let dir = dir(s, id)?;
     let job = read_job(s, id)?;
     let path = dir.join("drawing.rune-canvas.json");
-    let (stored, bytes) = if let Some(stored) = read_stored(&dir).map_err(|e| format!("{e}. Open the editable file in the editor and Save As; keep the entire job folder for recovery."))? {
+    let (stored, bytes) = if let Some(mut stored) = read_stored(&dir).map_err(|e| format!("{e}. Open the editable file in the editor and Save As; keep the entire job folder for recovery."))? {
         let bytes = crate::persistence::read_bytes(&path)
             .map_err(|e| conflict(id, stored.revision, &e))?
             .ok_or_else(|| conflict(id, stored.revision, "the editable file is missing"))?;
-        let expected = match &stored.artifact_sha256 {
-            Some(hash) => hash.clone(),
+        let actual = checksum(&bytes);
+        let matches = match &stored.artifact_sha256 {
+            Some(hash) => *hash == actual,
             // Legacy records did not keep a digest. Reconstruct exactly what their save wrote;
             // if it cannot be reconstructed, refuse rather than guessing which copy is newer.
             None => {
-                let document = crate::persistence::embedded(
+                let mut document = crate::persistence::embedded(
                     &stored.document,
                     &[asset_dir(&dir), crate::assets::embedded_folder()],
                 )
                 .map_err(|e| conflict(id, stored.revision, &e))?;
                 let expected = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
-                checksum(&expected)
+                if checksum(&expected) == actual {
+                    true
+                } else if document.embed_assets && document.version != stored.document.version {
+                    // Before embedded format v3, the same writer retained the in-memory version.
+                    // Both candidates are fully reconstructed, never an unchecked file match.
+                    document.version = stored.document.version;
+                    let old = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
+                    checksum(&old) == actual
+                } else {
+                    false
+                }
             }
         };
-        if checksum(&bytes) != expected {
+        if !matches {
             return Err(conflict(
                 id,
                 stored.revision,
                 "the editable file differs from its record or a save was interrupted",
             ));
         }
+        // Check the legacy bytes first, then apply the same load migration to both copies.
+        crate::scene::retire_default_fills(&mut stored.document);
         // A valid but damaged or independently edited record must not be trusted merely because
         // its stored digest still names the file. Compare the actual document as well.
         let mut file_doc = crate::persistence::read_document(&bytes)
@@ -1441,6 +1453,45 @@ mod tests {
         assert!(f.shape(0, "not-written").is_err());
         assert_eq!(fs::read(&f.path).unwrap(), bytes);
         assert!(!f.record().exists());
+    }
+
+    #[test]
+    fn legacy_record_accepts_both_v2_and_v3_embedded_files_without_rewriting() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let f = JobFixture::new();
+        let image = format!("legacy-image-{}", Uuid::new_v4());
+        let name = crate::assets::name_for(image.as_bytes(), "png");
+        let folder = asset_dir(f.path.parent().unwrap());
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join(&name), image.as_bytes()).unwrap();
+        let mut document = Document::default();
+        document.embed_assets = true;
+        let mut picture = crate::scene::Element::new("image", 10.0, 10.0);
+        picture.id = "legacy-picture".into();
+        picture.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [2.0, 2.0],
+            ..Default::default()
+        });
+        document.elements.push(picture);
+        let mut stored = read_stored(f.path.parent().unwrap()).unwrap().unwrap();
+        stored.document = document.clone();
+        stored.revision = 7;
+        stored.artifact_sha256 = None;
+        let record = serde_json::to_vec(&stored).unwrap();
+        fs::write(f.record(), &record).unwrap();
+        let mut artifact = document;
+        artifact
+            .embedded_assets
+            .insert(name, STANDARD.encode(image));
+        for version in [crate::scene::VERSION, crate::scene::EMBEDDED_VERSION] {
+            artifact.version = version;
+            let bytes = serde_json::to_vec_pretty(&artifact).unwrap();
+            fs::write(&f.path, &bytes).unwrap();
+            assert_eq!(f.call("get_state", json!({})).unwrap()["revision"], 7);
+            assert_eq!(fs::read(&f.path).unwrap(), bytes);
+            assert_eq!(fs::read(f.record()).unwrap(), record);
+        }
     }
 
     #[test]
