@@ -722,7 +722,7 @@ impl<'a> Object<'a> {
     }
 }
 
-/// Where a connector attaches: an element ID, a point, or {id, line|row|at}.
+/// Where a connector attaches: an element ID, a point, or {id, line|row|at|mark}.
 pub enum End {
     Point([f32; 2]),
     Element(String, Option<Anchor>),
@@ -751,6 +751,7 @@ pub fn end(value: &Value, path: &str, problems: &mut Problems) -> Option<End> {
                     ("line", &[]),
                     ("row", &[]),
                     ("at", &["anchor"]),
+                    ("mark", &[]),
                 ],
                 problems,
             );
@@ -762,7 +763,8 @@ pub fn end(value: &Value, path: &str, problems: &mut Problems) -> Option<End> {
                 .or(object
                     .integer("row", 0..=1_000_000, problems)
                     .map(|n| Anchor::Row(n as u32)))
-                .or(object.pair("at", 0.0..=1.0, problems).map(Anchor::At));
+                .or(object.pair("at", 0.0..=1.0, problems).map(Anchor::At))
+                .or(object.id("mark", problems).map(Anchor::Mark));
             Some(End::Element(id, anchor))
         }
         other => {

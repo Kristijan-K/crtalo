@@ -191,7 +191,7 @@ fn revise() -> Tool {
 }
 
 fn shapes() -> Tool {
-    let end = json!({"description":"id, [x,y], or {id, line|row|field|at}; field is a stable ERD field id","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point()}}]});
+    let end = json!({"description":"id, [x,y], or {id, line|row|field|at|mark}; field is a stable ERD field id; mark is a timeline milestone id","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point(),"mark":{"type":"string"}}}]});
     Tool {
         name: "shapes",
         title: "Draw shapes and arrows",
@@ -815,9 +815,9 @@ mod tests {
         }
         // The typed architecture editor adds a tool and a nested field schema.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 20_900, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 21_100, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 26_400,
+            size(Profile::Headless) <= 26_600,
             "{}",
             size(Profile::Headless)
         );

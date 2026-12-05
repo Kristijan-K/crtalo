@@ -371,6 +371,9 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
                     .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
                 problems.add(object.path(name), format!("no element {id:?}{hint}"));
             }
+            if let Some(End::Element(id, Some(anchor))) = &end {
+                check_mark(&made, draft, object.path(name), id, anchor, &mut problems);
+            }
             ends.extend(end);
         }
         let label = object.text("label", 2_000, &mut problems);
@@ -406,10 +409,10 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         points.extend(via);
         points.push(place(to));
         if let End::Element(id, anchor) = from {
-            (binding.start_id, binding.start_anchor) = (Some(id.clone()), *anchor);
+            (binding.start_id, binding.start_anchor) = (Some(id.clone()), anchor.clone());
         }
         if let End::Element(id, anchor) = to {
-            (binding.end_id, binding.end_anchor) = (Some(id.clone()), *anchor);
+            (binding.end_id, binding.end_anchor) = (Some(id.clone()), anchor.clone());
         }
         if binding.start_id.is_some() && binding.start_id == binding.end_id {
             problems.add(&path, "an arrow cannot start and end at the same element");
@@ -589,6 +592,43 @@ pub(super) fn layout_align(
     Ok(receipt(draft, &all, review::off_canvas(draft, &all)))
 }
 
+/// Fails when an arrow end names a milestone its timeline does not have. The message lists the
+/// milestones the timeline does have.
+fn check_mark(
+    made: &[Element],
+    draft: &Draft,
+    path: String,
+    id: &str,
+    anchor: &crate::scene::Anchor,
+    problems: &mut Problems,
+) {
+    let crate::scene::Anchor::Mark(mark) = anchor else {
+        return;
+    };
+    let target = made
+        .iter()
+        .find(|e| e.id == id)
+        .or_else(|| draft.element(id));
+    let Some(target) = target else {
+        return;
+    };
+    let ids: Vec<String> = crate::timeline::marks(target)
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    if !ids.contains(mark) {
+        let have = if ids.is_empty() {
+            "none".to_owned()
+        } else {
+            ids.join(", ")
+        };
+        problems.add(
+            path,
+            format!("no milestone {mark:?} on {id:?}; its milestones are: {have}"),
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testing::{fails, run};
@@ -750,5 +790,52 @@ mod tests {
         );
         assert_eq!(d.document, before, "the legacy tool only proposes");
         assert_eq!(value["upsert_elements"].as_array().unwrap().len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod mark_tests {
+    use super::super::testing::{fails, run};
+    use super::super::{Draft, Mode, Profile};
+    use super::*;
+    use crate::scene::{Anchor, TimelineData};
+
+    fn diagram_with_timeline() -> Draft {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        let mut tl = Element::new("timeline", 100.0, 50.0);
+        tl.id = "life".into();
+        tl.timeline = Some(TimelineData {
+            text: crate::timeline::MILESTONE_EXAMPLE.into(),
+            until: None,
+        });
+        d.document.elements.push(tl);
+        d
+    }
+
+    #[test]
+    fn an_arrow_can_start_on_a_milestone() {
+        let mut d = diagram_with_timeline();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[{"id":"shot","kind":"rect","at":[820,120],"box":[300,180]}],
+            "arrows":[{"id":"a","from":{"id":"life","mark":"job"},"to":"shot"}]}),
+        );
+        let b = d.element("a").unwrap().bindings.clone().unwrap();
+        assert_eq!(b.start_anchor, Some(Anchor::Mark("job".into())));
+        assert_eq!(b.start_id.as_deref(), Some("life"));
+    }
+
+    #[test]
+    fn an_unknown_milestone_lists_the_ones_the_timeline_has() {
+        let mut d = diagram_with_timeline();
+        let error = fails(
+            &mut d,
+            "shapes",
+            json!({"shapes":[{"id":"shot","kind":"rect","at":[820,120]}],
+            "arrows":[{"from":{"id":"life","mark":"nope"},"to":"shot"}]}),
+        );
+        assert!(error.contains("nope"), "{error}");
+        assert!(error.contains("job, lead, covid"), "{error}");
     }
 }

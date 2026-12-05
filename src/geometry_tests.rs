@@ -820,7 +820,7 @@ fn a_spot_on_a_picture_stays_on_its_pixel_through_a_crop() {
     });
     let spot = Some(Anchor::Spot([0.5, 0.5]));
     assert!(close(
-        anchor_point(&pic, spot, None).unwrap(),
+        anchor_point(&pic, spot.clone(), None).unwrap(),
         [200.0, 200.0]
     ));
     // The crop a Crop leaves: the box keeps the middle half of the picture.
@@ -831,7 +831,10 @@ fn a_spot_on_a_picture_stays_on_its_pixel_through_a_crop() {
         data.crop = Some([0.25, 0.25, 0.5, 0.5]);
     }
     assert!(
-        close(anchor_point(&pic, spot, None).unwrap(), [200.0, 200.0]),
+        close(
+            anchor_point(&pic, spot.clone(), None).unwrap(),
+            [200.0, 200.0]
+        ),
         "the same pixel after the crop"
     );
     // A spot the crop has cut away sits on the nearest visible edge.

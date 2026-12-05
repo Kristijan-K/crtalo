@@ -322,7 +322,7 @@ fn resolve_start(
         Start::Point(p) => p,
         _ => [0.0, 0.0],
     };
-    let at = geometry::anchor_point(host, anchor, None).unwrap_or(point);
+    let at = geometry::anchor_point(host, anchor.clone(), None).unwrap_or(point);
     (Some(host.id.clone()), anchor, at)
 }
 
@@ -361,7 +361,7 @@ fn add_callout(
     arrow.id = draft.new_id();
     arrow.bindings = Some(Bindings {
         start_id: callout.host.clone(),
-        start_anchor: callout.anchor,
+        start_anchor: callout.anchor.clone(),
         end_id: Some(end_id),
         end_anchor: None,
     });
@@ -703,7 +703,7 @@ mod tests {
         assert_eq!(value["callouts"][1]["anchor"], json!({"row": 1}));
         let starts: Vec<Option<Anchor>> = arrows(&d)
             .iter()
-            .map(|a| a.bindings.as_ref().unwrap().start_anchor)
+            .map(|a| a.bindings.as_ref().unwrap().start_anchor.clone())
             .collect();
         assert_eq!(starts, [Some(Anchor::Line(2)), Some(Anchor::Row(1))]);
     }

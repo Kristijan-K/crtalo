@@ -4,13 +4,15 @@
 //! export and replay share their drawing code with every other kind. Timelines ignore rotation.
 use crate::geometry::Point;
 use crate::scene::{Align, Dash, Element, Style};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 pub const MAX_LANES: usize = 30;
 pub const MAX_TRACKS: usize = 100;
 pub const MAX_EVENTS: usize = 1_000;
 pub const MAX_CHARS: usize = 100_000;
 const MAX_LABEL: usize = 120;
+/// The longest id a milestone can have.
+const MAX_ID: usize = 40;
 const PALETTE: [&str; 8] = [
     "#e03131", "#1971c2", "#2f9e44", "#f08c00", "#7048e8", "#0c8599", "#c2255c", "#5c940d",
 ];
@@ -108,6 +110,21 @@ const LABEL_HEIGHT: f32 = 18.0;
 const LABEL_GAP: f32 = 10.0;
 /// The least distance between two tick labels, in local units.
 const TICK_GAP: f32 = 16.0;
+/// Milestones: a chart diamond's half-width and white outline, a threads diamond's half-width, the
+/// colour and width of a drawing-wide line in the chart, and the threads style's line and label colours.
+const DIAMOND: f32 = 8.0;
+const DIAMOND_OUTLINE: f32 = 2.0;
+const DIAMOND_THREADS: f32 = 6.0;
+const WIDE_COLOUR: &str = "#868e96";
+const WIDE_LINE: f32 = 1.5;
+const WIDE_THREADS_LINE: f32 = 1.0;
+const MARK_LABEL: &str = "#e6e9f2";
+const MARK_TEXT: f32 = 12.0;
+/// A drawing-wide milestone's label sits this far above its line, centred.
+const WIDE_LABEL_RISE: f32 = 11.0;
+/// A chart milestone's label box is this tall. Its text is TITLE_TEXT, which needs more than a
+/// label's 18 units, or the renderer draws nothing.
+const MILESTONE_BOX: f32 = 22.0;
 
 /// Which way later times lie on the page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -193,12 +210,16 @@ pub enum Action {
     End {
         track: usize,
     },
+    /// A milestone: a diamond on its track, or a line across the whole plot when there is no track.
+    Milestone {
+        track: Option<usize>,
+    },
 }
 
 impl Action {
     /// The track an event is about: the one that moves, splits, merges, joins, leaves or ends, or
-    /// the one that starts or is seen.
-    fn track(&self) -> usize {
+    /// the one that starts or is seen. A milestone that spans every lane has none.
+    fn track(&self) -> Option<usize> {
         match *self {
             Action::Start { track, .. }
             | Action::Event { track }
@@ -207,7 +228,8 @@ impl Action {
             | Action::Merge { track, .. }
             | Action::Join { track, .. }
             | Action::Leave { track, .. }
-            | Action::End { track } => track,
+            | Action::End { track } => Some(track),
+            Action::Milestone { track } => track,
         }
     }
 }
@@ -221,6 +243,8 @@ pub struct Event {
     pub from: Option<f32>,
     pub action: Action,
     pub label: String,
+    /// A milestone's id: the one written after '@', or the one the parser gives it. None otherwise.
+    pub id: Option<String>,
 }
 
 /// A parsed timeline. Events are sorted by time; equal times keep their source order.
@@ -248,6 +272,7 @@ enum Verb {
     End,
     Join,
     Leave,
+    Milestone,
 }
 
 impl Verb {
@@ -261,6 +286,7 @@ impl Verb {
             "end" => Verb::End,
             "join" => Verb::Join,
             "leave" => Verb::Leave,
+            "milestone" => Verb::Milestone,
             _ => return None,
         })
     }
@@ -275,6 +301,7 @@ impl Verb {
             Verb::End => "end",
             Verb::Join => "join",
             Verb::Leave => "leave",
+            Verb::Milestone => "milestone",
         }
     }
 
@@ -402,6 +429,17 @@ fn label_or(line: usize, label: &str, default: &str) -> Result<String, String> {
     } else {
         Ok(label.to_owned())
     }
+}
+
+/// Takes an optional '@id' from the front of a milestone's text. The id must be a valid id.
+fn take_mark_id(line: usize, rest: &mut &str) -> Result<Option<String>, String> {
+    let (word, after) = split_word(*rest);
+    let Some(id) = word.strip_prefix('@') else {
+        return Ok(None);
+    };
+    check_id(line, "milestone", id)?;
+    *rest = after;
+    Ok(Some(id.to_owned()))
 }
 
 fn is_colour(word: &str) -> bool {
@@ -542,6 +580,7 @@ impl Draft {
     fn resolve(&self, step: &Step, implicit: bool) -> Result<Event, String> {
         let (line, verb) = (step.line, step.verb.name());
         let mut rest = step.args.as_str();
+        let mut id: Option<String> = None;
         let action = match step.verb {
             Verb::Start if implicit => {
                 let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
@@ -580,6 +619,14 @@ impl Draft {
                 let into = self.track_ref(line, take(&mut rest, line, verb, "track to join")?)?;
                 Action::Merge { track, into }
             }
+            Verb::Milestone => {
+                let track = match take(&mut rest, line, verb, "track or *")? {
+                    "*" => None,
+                    name => Some(self.track_ref(line, name)?),
+                };
+                id = take_mark_id(line, &mut rest)?;
+                Action::Milestone { track }
+            }
             Verb::End => {
                 let track = self.track_ref(line, take(&mut rest, line, verb, "track")?)?;
                 Action::End { track }
@@ -610,6 +657,7 @@ impl Draft {
             from: step.from,
             action,
             label: label_or(line, rest, "")?,
+            id,
         })
     }
 
@@ -623,6 +671,7 @@ impl Draft {
         // A stable sort: events at the same time keep the order they were written in.
         events.sort_by(|a, b| a.1.t.total_cmp(&b.1.t));
         check_order(&mut events, &self.tracks)?;
+        name_milestones(&mut events)?;
         let events: Vec<Event> = events.into_iter().map(|(_, e)| e).collect();
         let (t_min, t_max) = events
             .iter()
@@ -666,8 +715,7 @@ fn check_order(events: &mut [(usize, Event)], tracks: &[Track]) -> Result<(), St
     let mut last: Vec<Option<f32>> = vec![None; tracks.len()];
     for (line, event) in events.iter_mut() {
         let line = *line;
-        if let Some(from) = event.from {
-            let track = event.action.track();
+        if let (Some(from), Some(track)) = (event.from, event.action.track()) {
             if let Some(prev) = last[track] {
                 if from < prev {
                     return Err(format!(
@@ -684,7 +732,12 @@ fn check_order(events: &mut [(usize, Event)], tracks: &[Track]) -> Result<(), St
                 last[*track] = Some(event.t);
                 last[*new] = Some(event.t);
             }
-            action => last[action.track()] = Some(event.t),
+            Action::Milestone { .. } => {}
+            action => {
+                if let Some(track) = action.track() {
+                    last[track] = Some(event.t);
+                }
+            }
         }
     }
     Ok(())
@@ -779,6 +832,11 @@ fn check_action(
                 ));
             };
             *with = other;
+        }
+        Action::Milestone { track } => {
+            if let Some(track) = *track {
+                alive(state, tracks, line, track)?;
+            }
         }
         Action::End { track } => {
             alive(state, tracks, line, *track)?;
@@ -916,6 +974,25 @@ pub struct Label {
     pub lead: bool,
 }
 
+/// A milestone, placed: a diamond on its track, or the right end of a line across the plot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Milestone {
+    pub id: String,
+    pub t: f32,
+    /// The track it sits on, or None for a milestone across every lane.
+    pub track: Option<usize>,
+    /// A track milestone's diamond centre, or the right end of a drawing-wide one's line.
+    pub at: Point,
+    pub label: String,
+    /// The track's colour; empty for a drawing-wide milestone.
+    pub colour: String,
+    /// Where the label's box is, and whether its text is right aligned.
+    pub rect: [f32; 4],
+    pub align_right: bool,
+    /// Where the label's text is, for its background.
+    pub ink: [f32; 4],
+}
+
 /// Everything a timeline draws, in local coordinates with the element's top left at the origin.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layout {
@@ -930,6 +1007,7 @@ pub struct Layout {
     pub runs: Vec<Run>,
     pub marks: Vec<Mark>,
     pub labels: Vec<Label>,
+    pub milestones: Vec<Milestone>,
     pub look: Look,
     pub lanes_declared: bool,
     /// Per track, the y spans where its lines bend. The threads style keeps its waves off them.
@@ -1020,6 +1098,8 @@ fn settle(tl: &Timeline) -> (Vec<usize>, Slots) {
             Action::Event { track } | Action::Merge { track, .. } | Action::End { track } => {
                 now[track]
             }
+            Action::Milestone { track: Some(track) } => now[track],
+            Action::Milestone { track: None } => 0,
         };
         lanes.push(lane);
     }
@@ -1072,6 +1152,11 @@ fn curve_to(path: &mut Vec<Point>, to: Point) {
 
 /// The label box beside an anchor, kept inside the element. Returns the box and whether the
 /// label sits left of its anchor, which puts its text right aligned against the dot.
+/// The same box, as tall as `height` and centred on `y`.
+fn tall([l, _, r, _]: [f32; 4], y: f32, height: f32) -> [f32; 4] {
+    [l, y - height / 2.0, r, y + height / 2.0]
+}
+
 fn label_box(w: f32, [x, y]: Point) -> ([f32; 4], bool) {
     let width = LABEL_WIDTH.min(w.max(1.0));
     let right_side = x <= w * 2.0 / 3.0;
@@ -1098,6 +1183,7 @@ struct Notes {
     colours: Vec<String>,
     marks: Vec<Mark>,
     labels: Vec<Label>,
+    milestones: Vec<Milestone>,
 }
 
 impl Notes {
@@ -1153,6 +1239,7 @@ fn neighbours(tl: &Timeline) -> Vec<(Option<f32>, Option<f32>)> {
                 last[new] = Some(event.t);
             }
             Action::End { track } => last[track] = None,
+            Action::Milestone { .. } => {}
         }
     }
     let mut next: Vec<Option<f32>> = vec![None; tl.tracks.len()];
@@ -1168,6 +1255,7 @@ fn neighbours(tl: &Timeline) -> Vec<(Option<f32>, Option<f32>)> {
                 out[i].1 = next[track];
                 next[track] = Some(event.t);
             }
+            Action::Milestone { .. } => {}
             Action::Split { track, new, .. } => {
                 out[i].1 = next[new];
                 next[new] = Some(event.t);
@@ -1202,7 +1290,10 @@ fn transition_heights(tl: &Timeline, scale: &Scale) -> Vec<f32> {
                 | Action::Join { .. }
                 | Action::Leave { .. } => (y - scale.y(before.unwrap_or(tl.t_min))).abs(),
                 Action::Split { .. } => (scale.y(after.unwrap_or(tl.t_max)) - y).abs(),
-                Action::Start { .. } | Action::Event { .. } | Action::End { .. } => return 0.0,
+                Action::Start { .. }
+                | Action::Event { .. }
+                | Action::End { .. }
+                | Action::Milestone { .. } => return 0.0,
             };
             (ROOM_SHARE * gap).clamp(least, most).min(FREE_SHARE * gap)
         })
@@ -1227,6 +1318,7 @@ struct Frame<'a> {
     lane_of: Vec<usize>,
     heights: Vec<f32>,
     left: f32,
+    right: f32,
     lane_w: f32,
     slots: Slots,
 }
@@ -1247,6 +1339,16 @@ struct Built {
     walks: Vec<Vec<Walk>>,
     marks: Vec<Mark>,
     labels: Vec<Label>,
+    milestones: Vec<Milestone>,
+}
+
+/// A milestone as the pass meets it. A track's diamond is placed once every line is known.
+struct Pending {
+    track: Option<usize>,
+    t: f32,
+    y: f32,
+    id: String,
+    label: String,
 }
 
 /// One pass over the events. A walk copies its partner's line, so prev holds the lines the last
@@ -1263,6 +1365,8 @@ struct Pass<'a> {
     /// Event dots on walking tracks, placed once every line is known: the track, the time, the
     /// height and the label.
     dots: Vec<(usize, f32, f32, String)>,
+    /// The milestones of the pass, placed when its lines are finished.
+    milestones: Vec<Pending>,
 }
 
 impl<'a> Pass<'a> {
@@ -1281,8 +1385,10 @@ impl<'a> Pass<'a> {
                 colours: frame.tl.tracks.iter().map(|t| t.colour.clone()).collect(),
                 marks: Vec::new(),
                 labels: Vec::new(),
+                milestones: Vec::new(),
             },
             dots: Vec::new(),
+            milestones: Vec::new(),
         }
     }
 
@@ -1447,6 +1553,13 @@ impl<'a> Pass<'a> {
                     self.retire(track, y);
                 }
             }
+            Action::Milestone { track } => self.milestones.push(Pending {
+                track,
+                t,
+                y,
+                id: event.id.clone().unwrap_or_default(),
+                label: label.to_owned(),
+            }),
             Action::End { track } => {
                 let Some(at) = self.hold(track, y) else {
                     return;
@@ -1477,6 +1590,49 @@ impl<'a> Pass<'a> {
             let x = x_at(&self.paths[track], y).unwrap_or_default();
             self.notes.note(track, t, [x, y], false, &label, true);
         }
+        let pending = std::mem::take(&mut self.milestones);
+        let placed: Vec<Milestone> = pending
+            .into_iter()
+            .filter_map(|p| self.place_milestone(p))
+            .collect();
+        self.notes.milestones.extend(placed);
+    }
+
+    /// Places a milestone. A track's diamond sits on its line at the milestone's height; a
+    /// drawing-wide one ends at the right of the plot. None when its track has no line there.
+    fn place_milestone(&self, p: Pending) -> Option<Milestone> {
+        let right = self.frame.right;
+        let (at, colour) = match p.track {
+            Some(track) => {
+                let x = x_at(&self.paths[track], p.y).or(self.alive[track])?;
+                ([x, p.y], self.frame.tl.tracks[track].colour.clone())
+            }
+            None => ([right, p.y], String::new()),
+        };
+        let width = text_width(&p.label, TITLE_TEXT).min(LABEL_WIDTH);
+        let (rect, align_right, centre) = match p.track {
+            Some(_) => {
+                let (rect, align_right) = label_box(self.frame.w, at);
+                (rect, align_right, at[1])
+            }
+            None => {
+                let rise = at[1] - WIDE_LABEL_RISE;
+                let rect = [right - LABEL_WIDTH, rise, right, rise];
+                (rect, true, rise)
+            }
+        };
+        let rect = tall(rect, centre, MILESTONE_BOX);
+        Some(Milestone {
+            id: p.id,
+            t: p.t,
+            track: p.track,
+            at,
+            label: p.label,
+            colour,
+            rect,
+            align_right,
+            ink: ink_box(rect, width, align_right, centre, TITLE_TEXT),
+        })
     }
 
     fn into_built(self) -> Built {
@@ -1486,6 +1642,7 @@ impl<'a> Pass<'a> {
             walks: self.walks,
             marks: self.notes.marks,
             labels: self.notes.labels,
+            milestones: self.notes.milestones,
         }
     }
 }
@@ -1539,6 +1696,7 @@ pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
         lane_of,
         heights: transition_heights(tl, &scale),
         left,
+        right,
         lane_w,
         slots,
     };
@@ -1557,6 +1715,7 @@ pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
         walks,
         marks,
         labels,
+        milestones,
     } = built;
     let lane_left = |lane: usize| left + lane as f32 * lane_w;
     let runs = paths
@@ -1621,6 +1780,7 @@ pub fn layout(tl: &Timeline, w: f32, h: f32) -> Layout {
         runs,
         marks,
         labels,
+        milestones,
         look: tl.look,
         lanes_declared: tl.lanes_declared,
         bends,
@@ -1838,6 +1998,33 @@ fn draw(parts: &mut Parts, lay: &Layout, until: Option<f32>) {
             parts.boxed("ellipse", rect, None, dot_style(&mark.colour));
         }
     }
+    for m in lay.milestones.iter().filter(|m| keep(m.t)) {
+        if m.track.is_none() {
+            let y = m.at[1];
+            parts.path(
+                "line",
+                &[[left, y], [right, y]],
+                dashed_style(WIDE_COLOUR, WIDE_LINE),
+            );
+        } else {
+            diamond_at(parts, m.at, DIAMOND, &m.colour, "#ffffff", DIAMOND_OUTLINE);
+        }
+    }
+    for m in lay
+        .milestones
+        .iter()
+        .filter(|m| keep(m.t) && !m.label.is_empty())
+    {
+        let fill = band_at(&lay.bands, (m.ink[0] + m.ink[2]) / 2.0);
+        parts.boxed("rect", pad(m.ink), None, backing_style(fill));
+        let align = if m.align_right {
+            Align::Right
+        } else {
+            Align::Left
+        };
+        let style = text_style(TITLE_TEXT, align, None);
+        parts.boxed("text", m.rect, Some(m.label.clone()), style);
+    }
     for label in lay.labels.iter().filter(|label| keep(label.t)) {
         let align = if label.align_right {
             Align::Right
@@ -2014,6 +2201,41 @@ fn head_style(fill: &str, stroke: &str) -> Style {
     }
 }
 
+/// A diamond centred on a point, filled and outlined: a milestone's mark.
+fn diamond_at(parts: &mut Parts, [x, y]: Point, half: f32, fill: &str, stroke: &str, width: f32) {
+    let rect = [x - half, y - half, x + half, y + half];
+    parts.boxed("diamond", rect, None, outline_style(fill, stroke, width));
+}
+
+fn outline_style(fill: &str, stroke: &str, width: f32) -> Style {
+    Style {
+        stroke: stroke.into(),
+        fill: fill.into(),
+        stroke_width: width,
+        corner_radius: 0.0,
+        ..Style::default()
+    }
+}
+
+fn dashed_style(colour: &str, width: f32) -> Style {
+    Style {
+        dash: Dash::Dashed,
+        ..line_style(colour, width)
+    }
+}
+
+/// How far a milestone's point moves in the element's own units when drawn: in the threads style,
+/// its track's sway and the scroll of the replay. Nothing moves in the chart style.
+fn offset(lay: &Layout, tl: &Timeline, m: &Milestone, until: Option<f32>) -> Point {
+    match lay.look {
+        Look::Chart => [0.0, 0.0],
+        Look::Threads => {
+            let wave = m.track.map_or(0.0, |track| sway(lay, tl, track, m.at[1]));
+            [wave, follow(lay, until)]
+        }
+    }
+}
+
 /// The threads style: each track a glowing thread rising through time on a night sky, with a bright
 /// head at its tip and its name riding above the head. Every part is opaque.
 fn draw_threads(parts: &mut Parts, tl: &Timeline, lay: &Layout, until: Option<f32>) {
@@ -2037,6 +2259,19 @@ fn draw_threads(parts: &mut Parts, tl: &Timeline, lay: &Layout, until: Option<f3
             let rect = [0.0, y - 8.0, AXIS_X - 4.0, y + 8.0];
             let style = text_style(11.0, Align::Right, Some(THREAD_TEXT));
             parts.boxed("text", rect, Some(tick.text.clone()), style);
+        }
+    }
+
+    for m in lay
+        .milestones
+        .iter()
+        .filter(|m| keep(m.t) && m.track.is_none())
+    {
+        let [_, dy] = offset(lay, tl, m, until);
+        let y = m.at[1] + dy;
+        if inside(y) {
+            let line = [[lay.plot[0], y], [lay.plot[2], y]];
+            parts.path("line", &line, dashed_style(THREAD_AXIS, WIDE_THREADS_LINE));
         }
     }
 
@@ -2087,6 +2322,53 @@ fn draw_threads(parts: &mut Parts, tl: &Timeline, lay: &Layout, until: Option<f3
         }
     }
 
+    for m in lay
+        .milestones
+        .iter()
+        .filter(|m| keep(m.t) && m.track.is_some())
+    {
+        let [dx, dy] = offset(lay, tl, m, until);
+        let at = [m.at[0] + dx, m.at[1] + dy];
+        if inside(at[1]) {
+            diamond_at(
+                parts,
+                at,
+                DIAMOND_THREADS,
+                &lighten(&m.colour, 0.35),
+                "#ffffff",
+                WIDE_LINE,
+            );
+        }
+    }
+    // A milestone's label stays up once the head has passed it, so it is kept, not only shown.
+    for m in lay
+        .milestones
+        .iter()
+        .filter(|m| keep(m.t) && !m.label.is_empty())
+    {
+        let [dx, dy] = offset(lay, tl, m, until);
+        let [l, t, r, b] = m.rect;
+        let y = (t + b) / 2.0 + dy;
+        if inside(y) {
+            let align = if m.align_right {
+                Align::Right
+            } else {
+                Align::Left
+            };
+            let colour = if m.track.is_some() {
+                MARK_LABEL
+            } else {
+                THREAD_LABEL
+            };
+            let style = text_style(MARK_TEXT, align, Some(colour));
+            parts.boxed(
+                "text",
+                [l + dx, y - 9.0, r + dx, y + 9.0],
+                Some(m.label.clone()),
+                style,
+            );
+        }
+    }
     for label in lay.labels.iter().filter(|l| l.lead && keep(l.t)) {
         let [l, t, r, b] = label.rect;
         let y = (t + b) / 2.0 + shift;
@@ -2323,6 +2605,129 @@ pub fn clock(e: &Element) -> Option<Clock> {
         t_max: tl.t_max,
         times: times.len(),
     })
+}
+
+/// A milestone of a timeline element, with where it is now, in world coordinates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MarkSpot {
+    pub id: String,
+    pub t: f32,
+    pub track: Option<usize>,
+    pub label: String,
+    pub point: [f32; 2],
+    /// False before the replay reaches it, or when it has scrolled or been clipped outside the box.
+    pub shown: bool,
+}
+
+/// Every milestone of a timeline element. Points honour the element's replay time and the threads
+/// style's scroll. An element that does not parse has none.
+pub fn marks(e: &Element) -> Vec<MarkSpot> {
+    let Some(data) = e.timeline.as_ref() else {
+        return Vec::new();
+    };
+    let Ok(tl) = parse(&data.text) else {
+        return Vec::new();
+    };
+    let lay = layout(&tl, e.w, e.h);
+    lay.milestones
+        .iter()
+        .map(|m| {
+            let [dx, dy] = offset(&lay, &tl, m, data.until);
+            let local = [m.at[0] + dx, m.at[1] + dy];
+            let reached = data.until.is_none_or(|cut| m.t <= cut);
+            let inside = (0.0..=e.w).contains(&local[0]) && (0.0..=e.h).contains(&local[1]);
+            MarkSpot {
+                id: m.id.clone(),
+                t: m.t,
+                track: m.track,
+                label: m.label.clone(),
+                point: [e.x + local[0], e.y + local[1]],
+                shown: reached && inside,
+            }
+        })
+        .collect()
+}
+
+/// Where a milestone is, in world coordinates, when it is shown. None for an unknown id, or one
+/// the replay has not reached or has scrolled out of view.
+pub fn mark_point(e: &Element, id: &str) -> Option<[f32; 2]> {
+    marks(e)
+        .into_iter()
+        .find(|m| m.id == id && m.shown)
+        .map(|m| m.point)
+}
+
+/// The id of the shown milestone nearest a world point, if it is within `within` world units.
+pub fn nearest_mark(e: &Element, world: [f32; 2], within: f32) -> Option<String> {
+    marks(e)
+        .into_iter()
+        .filter(|m| m.shown)
+        .map(|m| ((m.point[0] - world[0]).hypot(m.point[1] - world[1]), m.id))
+        .filter(|(distance, _)| *distance <= within)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id)| id)
+}
+
+/// Gives each milestone its id. An id written after '@' must be unique in the timeline, and one
+/// that repeats is an error. Other milestones take a slug of their label, or m<N> (N counts the
+/// milestones in time order) when the label leaves nothing, with -2, -3 and so on added if taken.
+fn name_milestones(events: &mut [(usize, Event)]) -> Result<(), String> {
+    let mut written: HashMap<String, usize> = HashMap::new();
+    for (line, event) in events.iter() {
+        let Some(id) = event.id.as_ref() else {
+            continue;
+        };
+        if let Some(first) = written.insert(id.clone(), *line) {
+            return Err(format!(
+                "line {line}: milestone @{id} is already used on line {first}"
+            ));
+        }
+    }
+    let mut taken: HashSet<String> = written.into_keys().collect();
+    let mut count = 0;
+    for (_, event) in events.iter_mut() {
+        if !matches!(event.action, Action::Milestone { .. }) {
+            continue;
+        }
+        count += 1;
+        if event.id.is_some() {
+            continue;
+        }
+        let base = slug(&event.label).unwrap_or_else(|| format!("m{count}"));
+        let id = unused_id(&base, &taken);
+        taken.insert(id.clone());
+        event.id = Some(id);
+    }
+    Ok(())
+}
+
+/// A label as an id: lowercase letters and digits, every other character a '-', trimmed at the
+/// ends and at most MAX_ID characters long. None when nothing is left.
+fn slug(label: &str) -> Option<String> {
+    let mapped: String = label
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let short: String = mapped.trim_matches('-').chars().take(MAX_ID).collect();
+    let short = short.trim_end_matches('-').to_owned();
+    (!short.is_empty()).then_some(short)
+}
+
+/// The base itself when nobody has it, otherwise the first of base-2, base-3 and so on that is free.
+/// The base is ASCII, so cutting it to fit is safe.
+fn unused_id(base: &str, taken: &HashSet<String>) -> String {
+    if !taken.contains(base) {
+        return base.to_owned();
+    }
+    (2..=MAX_EVENTS + 1)
+        .map(|n| {
+            let suffix = format!("-{n}");
+            let keep = base.len().min(MAX_ID - suffix.len());
+            format!("{}{suffix}", &base[..keep])
+        })
+        .find(|id| !taken.contains(id))
+        .unwrap_or_else(|| base.to_owned())
 }
 
 #[cfg(test)]
@@ -3457,7 +3862,11 @@ mod text_box_tests {
     #[test]
     fn every_text_child_is_tall_enough_to_draw_a_line() {
         let threads = "timeline\nstyle threads\ntrack a A\ntrack b B\n0 start a\n30 start b\n62 end a\n80 event b Retires\n";
-        for (text, w, h) in [(EXAMPLE, 760.0, 520.0), (threads, 540.0, 960.0)] {
+        for (text, w, h) in [
+            (EXAMPLE, 760.0, 520.0),
+            (threads, 540.0, 960.0),
+            (MILESTONE_EXAMPLE, 700.0, 479.0),
+        ] {
             for until in [None, Some(40.0)] {
                 let mut e = Element::new("timeline", 0.0, 0.0);
                 (e.x, e.y, e.w, e.h) = (0.0, 0.0, w, h);
@@ -3476,5 +3885,228 @@ mod text_box_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+pub const MILESTONE_EXAMPLE: &str = "timeline
+lane home Home
+lane work Work
+track ana #e03131 Ana
+1990 start ana home Born
+2008 move ana work First job
+2008 milestone ana @job First job
+2016 milestone ana @lead Team lead
+2020 milestone * @covid Pandemic
+2025 event ana Today
+";
+
+#[cfg(test)]
+mod milestone_tests {
+    use super::*;
+    use crate::scene::{Dash, TimelineData};
+
+    fn element(text: &str, until: Option<f32>) -> Element {
+        let mut e = Element::new("timeline", 100.0, 50.0);
+        e.x = 100.0;
+        e.y = 50.0;
+        e.w = 700.0;
+        e.h = 600.0;
+        e.timeline = Some(TimelineData {
+            text: text.into(),
+            until,
+        });
+        e
+    }
+
+    fn milestones(tl: &Timeline) -> Vec<&Event> {
+        tl.events
+            .iter()
+            .filter(|e| matches!(e.action, Action::Milestone { .. }))
+            .collect()
+    }
+
+    fn ids_of(text: &str) -> Vec<String> {
+        let tl = parse(text).expect("parses");
+        milestones(&tl)
+            .iter()
+            .map(|e| e.id.clone().unwrap_or_default())
+            .collect()
+    }
+
+    fn error_of(text: &str) -> String {
+        parse(text).expect_err("refused")
+    }
+
+    #[test]
+    fn both_milestone_forms_read_their_track_id_and_label() {
+        let tl = parse(MILESTONE_EXAMPLE).unwrap();
+        let marks = milestones(&tl);
+        assert_eq!(marks.len(), 3);
+        assert_eq!(marks[0].action, Action::Milestone { track: Some(0) });
+        assert_eq!(marks[0].id.as_deref(), Some("job"));
+        assert_eq!(marks[0].label, "First job");
+        assert_eq!(marks[2].action, Action::Milestone { track: None });
+        assert_eq!(marks[2].id.as_deref(), Some("covid"));
+        assert_eq!(marks[2].label, "Pandemic");
+    }
+
+    #[test]
+    fn implicit_ids_are_slugs_and_repeats_get_a_suffix() {
+        let text = "timeline
+lane home Home
+track ana Ana
+1 start ana home
+2 milestone ana Job Two
+3 milestone ana Job Two
+4 milestone ana @job
+5 milestone ana Job
+6 milestone ana
+";
+        assert_eq!(ids_of(text), ["job-two", "job-two-2", "job", "job-2", "m5"]);
+    }
+
+    #[test]
+    fn a_repeated_explicit_id_is_an_error_naming_both_lines() {
+        let text = "timeline
+lane home Home
+track ana Ana
+1 start ana home
+2 milestone ana @x
+3 milestone ana @x
+";
+        let error = error_of(text);
+        assert!(error.contains("line 6"), "{error}");
+        assert!(error.contains("line 5"), "{error}");
+    }
+
+    #[test]
+    fn a_milestone_needs_a_live_track_and_a_valid_id() {
+        let ended = "timeline
+lane home Home
+track ana Ana
+1 start ana home
+2 end ana
+3 milestone ana @x
+";
+        assert!(error_of(ended).contains("line 6: track ana has ended"));
+        let early = "timeline
+track ana Ana
+1 milestone ana @x
+";
+        assert!(error_of(early).contains("line 3: track ana has not started"));
+        let bad = "timeline
+lane home Home
+track ana Ana
+1 start ana home
+2 milestone ana @
+";
+        assert!(error_of(bad).starts_with("line 5:"), "{}", error_of(bad));
+    }
+
+    #[test]
+    fn the_example_has_its_three_milestones_and_no_more() {
+        assert_eq!(ids_of(MILESTONE_EXAMPLE), ["job", "lead", "covid"]);
+    }
+
+    #[test]
+    fn marks_carry_their_ids_and_points_in_the_chart() {
+        let e = element(MILESTONE_EXAMPLE, None);
+        let spots = marks(&e);
+        let ids: Vec<&str> = spots.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["job", "lead", "covid"]);
+        assert!(spots.iter().all(|m| m.shown));
+        let tl = parse(MILESTONE_EXAMPLE).unwrap();
+        let lay = layout(&tl, e.w, e.h);
+        let job = lay.milestones.iter().find(|m| m.id == "job").unwrap();
+        assert_eq!(spots[0].point, [e.x + job.at[0], e.y + job.at[1]]);
+        assert_eq!(mark_point(&e, "job"), Some(spots[0].point));
+        assert_eq!(mark_point(&e, "nope"), None);
+    }
+
+    #[test]
+    fn a_mark_is_not_shown_before_the_replay_reaches_it() {
+        let e = element(MILESTONE_EXAMPLE, Some(2010.0));
+        assert!(mark_point(&e, "job").is_some());
+        assert_eq!(mark_point(&e, "lead"), None, "2016 is after 2010");
+        assert!(!marks(&e).iter().find(|m| m.id == "covid").unwrap().shown);
+        let early = element(MILESTONE_EXAMPLE, Some(2007.0));
+        assert_eq!(mark_point(&early, "job"), None);
+    }
+
+    #[test]
+    fn the_threads_style_moves_a_mark_with_the_scroll_of_its_replay() {
+        let text = MILESTONE_EXAMPLE.replacen("timeline\n", "timeline\nstyle threads\n", 1);
+        let e = element(&text, None);
+        let tl = parse(&text).unwrap();
+        let lay = layout(&tl, e.w, e.h);
+        let job = lay.milestones.iter().find(|m| m.id == "job").unwrap();
+        let still = mark_point(&e, "job").expect("shown when still");
+        let wave = sway(&lay, &tl, 0, job.at[1]);
+        assert!((still[0] - (e.x + job.at[0] + wave)).abs() < 1e-3);
+        let moved = element(&text, Some(2025.0));
+        let shift = follow(&lay, Some(2025.0));
+        assert!(shift != 0.0, "the replay has scrolled by 2025");
+        let spot = marks(&moved).into_iter().find(|m| m.id == "job").unwrap();
+        assert!((spot.point[1] - (e.y + job.at[1] + shift)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn nearest_mark_takes_the_closest_shown_mark_within_its_radius() {
+        let e = element(MILESTONE_EXAMPLE, None);
+        let p = mark_point(&e, "job").unwrap();
+        assert_eq!(
+            nearest_mark(&e, [p[0] + 3.0, p[1]], 14.0),
+            Some("job".into())
+        );
+        assert_eq!(nearest_mark(&e, [e.x + 5.0, e.y + 5.0], 14.0), None);
+        let early = element(MILESTONE_EXAMPLE, Some(2007.0));
+        assert_eq!(
+            nearest_mark(&early, p, 14.0),
+            None,
+            "unshown marks are never chosen"
+        );
+    }
+
+    #[test]
+    fn a_drawing_wide_mark_points_at_the_right_end_of_its_line() {
+        let e = element(MILESTONE_EXAMPLE, None);
+        let tl = parse(MILESTONE_EXAMPLE).unwrap();
+        let lay = layout(&tl, e.w, e.h);
+        let point = mark_point(&e, "covid").unwrap();
+        assert!((point[0] - (e.x + lay.plot[2])).abs() < 1e-3);
+        assert!((point[1] - (e.y + lay.milestones[2].at[1])).abs() < 1e-3);
+    }
+
+    #[test]
+    fn the_expanded_chart_has_diamonds_a_dashed_line_and_every_label() {
+        let e = element(MILESTONE_EXAMPLE, None);
+        let parts = expand(&e, None);
+        let diamonds = parts.iter().filter(|p| p.kind == "diamond").count();
+        assert_eq!(diamonds, 2, "one per track milestone");
+        let dashed: Vec<&Element> = parts
+            .iter()
+            .filter(|p| p.kind == "line" && p.style.dash == Dash::Dashed)
+            .collect();
+        assert_eq!(dashed.len(), 1, "one drawing-wide line");
+        assert_eq!(dashed[0].style.stroke, WIDE_COLOUR);
+        for label in ["First job", "Team lead", "Pandemic"] {
+            assert!(
+                parts.iter().any(|p| p.label.as_deref() == Some(label)),
+                "no label {label}"
+            );
+        }
+    }
+
+    #[test]
+    fn threads_labels_stay_up_once_the_head_has_passed() {
+        let text = MILESTONE_EXAMPLE.replacen("timeline\n", "timeline\nstyle threads\n", 1);
+        let passed = expand(&element(&text, Some(2010.0)), Some(2010.0));
+        let labels = |parts: &[Element]| -> Vec<String> {
+            parts.iter().filter_map(|p| p.label.clone()).collect()
+        };
+        let seen = labels(&passed);
+        assert!(seen.iter().any(|l| l == "First job"), "{seen:?}");
+        assert!(!seen.iter().any(|l| l == "Team lead"), "{seen:?}");
     }
 }
