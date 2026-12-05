@@ -45,6 +45,55 @@ impl AppState {
         self.tool = Tool::Select;
     }
 
+    /// Insert a swimlane directly above or below (left or right of) the selected lane, in its stack,
+    /// as one undo step. The lanes after it move along with their contents. The new lane is selected.
+    pub fn insert_lane_beside(&mut self, after: bool) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let [id] = self.selected.as_slice() else {
+            return;
+        };
+        let id = id.clone();
+        let mut next = self.store.document.clone();
+        match crate::architecture::insert_lane(&mut next, &id, after, Author::User) {
+            Ok(new_id) => {
+                self.commit(next);
+                self.selected = vec![new_id];
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
+    /// Move the selected swimlane one place up or left (`later` false) or down or right, as one
+    /// undo step. Its contents and the lane it passes over move with it.
+    pub fn move_lane(&mut self, later: bool) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let [id] = self.selected.as_slice() else {
+            return;
+        };
+        let id = id.clone();
+        let index = match crate::architecture::stack_position(&self.store.document, &id) {
+            Ok((index, _)) => index,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
+        let target = if later { index + 1 } else { index.saturating_sub(1) };
+        let mut next = self.store.document.clone();
+        match crate::architecture::reorder_lane(&mut next, &id, target) {
+            Ok(()) => {
+                if next != self.store.document {
+                    self.commit(next);
+                }
+            }
+            Err(error) => self.error = Some(error),
+        }
+    }
+
     /// Inserts a timeline at the centre of the view, selects it and opens its source to edit.
     pub fn insert_timeline(&mut self) {
         if self.gesture.is_some() || self.modal != Modal::None {
@@ -267,4 +316,69 @@ impl AppState {
 
     // set_fill lives in app/style.rs (falls back to Defaults with nothing selected, syncs the
     // hex field, and tracks it in Recent colours).
+}
+
+
+#[cfg(test)]
+mod lane_tests {
+    use crate::app::tests::state;
+    use crate::scene::{Element, LaneOrientation};
+
+    fn band(id: &str, x: f32, y: f32) -> Element {
+        let mut e = crate::architecture::lane(x, y, LaneOrientation::Horizontal, id);
+        (e.id, e.x, e.y, e.w, e.h) = (id.into(), x, y, 400.0, 100.0);
+        e
+    }
+
+    fn y_of(s: &crate::app::AppState, id: &str) -> f32 {
+        s.store.document.elements.iter().find(|e| e.id == id).unwrap().y
+    }
+
+    #[test]
+    fn moving_and_inserting_lanes_are_one_undo_step_each_and_carry_contents() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements.push(band("a", 0.0, 0.0));
+        doc.elements.push(band("b", 0.0, 110.0));
+        let mut kid = Element::new("rect", 20.0, 120.0);
+        (kid.x, kid.y, kid.id) = (20.0, 120.0, "b_kid".into());
+        kid.parent = Some("b".into());
+        doc.elements.push(kid);
+        s.store.document = doc;
+        let start = s.store.revision;
+
+        s.selected = vec!["b".into()];
+        s.move_lane(false);
+        assert_eq!(y_of(&s, "b"), 0.0);
+        assert_eq!(y_of(&s, "a"), 110.0);
+        assert_eq!(y_of(&s, "b_kid"), 10.0, "the child moved with its lane");
+        assert_eq!(s.store.revision, start + 1);
+        s.undo(false);
+        assert_eq!(y_of(&s, "b"), 110.0, "one undo restores the order");
+        assert_eq!(y_of(&s, "b_kid"), 120.0);
+
+        s.selected = vec!["a".into()];
+        s.insert_lane_beside(true);
+        assert_eq!(s.store.document.elements.iter().filter(|e| e.kind == "lane").count(), 3);
+        assert_eq!(s.selected.len(), 1, "the new lane is selected");
+        assert_eq!(s.store.revision, start + 3, "move, undo, insert: undo also advances the revision");
+        s.undo(false);
+        assert_eq!(s.store.document.elements.iter().filter(|e| e.kind == "lane").count(), 2);
+    }
+
+    #[test]
+    fn lane_commands_do_nothing_for_a_locked_stack_and_say_why() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements.push(band("a", 0.0, 0.0));
+        let mut b = band("b", 0.0, 110.0);
+        b.locked = true;
+        doc.elements.push(b);
+        s.store.document = doc;
+        let before = s.store.document.clone();
+        s.selected = vec!["a".into()];
+        s.move_lane(true);
+        assert_eq!(s.store.document, before);
+        assert!(s.error.is_some());
+    }
 }

@@ -6,7 +6,8 @@ use super::args::{self, Field, Object, Problems};
 use super::draw::{receipt, wrap};
 use super::{Draft, Host, Outcome, review};
 use crate::app::annotate::{
-    can_host, is_image, make_pin, next_pin, pin_host, renumber_pins, series_for_host,
+    LINE_HEIGHT, NOTE_OFFSET, NOTE_SIZE, NOTE_WIDTH, can_host, is_image, make_pin, next_pin,
+    pin_host, renumber_pins, series_for_host,
 };
 use crate::scene::{Align, Author, Element, Font};
 use serde_json::{Value, json};
@@ -19,12 +20,6 @@ const MAX_RENUMBER: usize = 50;
 pub const PIN_COLOUR: &str = "#e03131";
 /// Longest note, in characters.
 const MAX_NOTE: usize = 500;
-/// Size and width of a note's text, and the height of one line as a multiple of the size.
-const NOTE_SIZE: f32 = 16.0;
-const NOTE_WIDTH: f32 = 240.0;
-const LINE_HEIGHT: f32 = 1.4;
-/// Where a note's top left corner sits, from its pin's centre.
-const NOTE_OFFSET: [f32; 2] = [22.0, -12.0];
 
 const FIELDS: &[Field] = &[("pins", &[]), ("renumber", &[])];
 const PIN_FIELDS: &[Field] = &[
@@ -46,14 +41,15 @@ pub(super) fn pins(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
     let mut problems = Problems::default();
     let call = Object::read(arguments, "", FIELDS, &mut problems);
     let items = call.list("pins", MAX_PINS, &mut problems);
-    if items.is_empty() && problems.is_empty() {
-        problems.add("pins", "give at least one pin");
+    // A call may only renumber: no pins, and the series to renumber named in `renumber`.
+    let renumber = renumber_series(draft, &call, &mut problems);
+    if items.is_empty() && renumber.is_empty() && problems.is_empty() {
+        problems.add("pins", "give at least one pin, or a series to renumber");
     }
     let mut wanted = Vec::new();
     for (i, item) in items.iter().enumerate() {
         wanted.extend(read_pin(draft, item, i, &mut problems));
     }
-    let renumber = renumber_series(draft, &call, &mut problems);
     problems.check()?;
 
     let mut next = draft.document.clone();
@@ -483,5 +479,56 @@ mod tests {
             d.document.elements.is_empty(),
             "a refused call changes nothing"
         );
+    }
+}
+
+
+#[cfg(test)]
+mod renumber_tests {
+    use super::super::testing::{fails, run};
+    use super::super::{Draft, Mode, Profile};
+    use super::*;
+    use crate::scene::Document;
+    use serde_json::json;
+
+    fn pin_at(id: &str, n: u32, x: f32) -> Element {
+        let mut e = make_pin([x, 100.0], n, "#e03131");
+        e.id = id.into();
+        e
+    }
+
+    #[test]
+    fn renumber_only_renumbers_existing_pins_keeps_groups_and_adds_none() {
+        let mut doc = Document::default();
+        let mut p7 = pin_at("p7", 7, 100.0);
+        p7.group = Some("g".into());
+        doc.elements.push(p7);
+        doc.elements.push(pin_at("p3", 3, 200.0));
+        let mut note = Element::new("text", 122.0, 88.0);
+        note.id = "note".into();
+        note.label = Some("hi".into());
+        note.group = Some("g".into());
+        doc.elements.push(note);
+        let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Annotate);
+        run(&mut d, "pins", json!({"renumber": ["canvas"]}));
+        let labels: Vec<String> = d
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.pin)
+            .map(|e| e.label.clone().unwrap())
+            .collect();
+        assert_eq!(labels, ["1", "2"]);
+        let p7 = d.document.elements.iter().find(|e| e.id == "p7").unwrap();
+        assert_eq!(p7.group.as_deref(), Some("g"));
+        assert!(d.document.elements.iter().any(|e| e.id == "note" && e.group.as_deref() == Some("g")));
+    }
+
+    #[test]
+    fn an_empty_pins_call_still_asks_for_a_pin_or_a_series() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Annotate);
+        let before = d.document.clone();
+        assert!(fails(&mut d, "pins", json!({})).contains("give at least one pin"));
+        assert_eq!(d.document, before);
     }
 }
