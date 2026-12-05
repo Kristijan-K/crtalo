@@ -1,7 +1,9 @@
 //! Unit tests for the chart source, its layout and its expansion into elements.
-use super::layout::{format_number, nice_ticks};
+use super::layout::{self, axis_scale, format_number, nice_ticks};
 use super::*;
+use crate::chart_source::{Op, apply};
 use crate::scene::{ChartData, Hand};
+use serde_json::json;
 
 fn element(text: &str) -> Element {
     let mut e = Element::new("chart", 0.0, 0.0);
@@ -218,4 +220,234 @@ fn the_summary_reports_series_and_points() {
 fn a_source_writes_back_to_itself() {
     let chart = parse("chart line\ntitle Latency\nx Day\ny ms min 0\nsmooth\nmarkers\nseries p99 #e03131 dashed\ndata\nDay,p50,p99\nMon,12,80\nTue,14,\n").unwrap();
     assert_eq!(parse(&chart.to_source()).unwrap(), chart);
+}
+
+/// The text of every label a plan draws.
+fn labels(plan: &layout::Plan) -> Vec<String> {
+    plan.parts
+        .iter()
+        .filter_map(|p| match &p.shape {
+            layout::Shape::Text { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The plan as text, so a NaN or infinite coordinate anywhere shows up.
+fn is_finite_plan(plan: &layout::Plan) -> bool {
+    let text = format!("{:?}", plan.parts);
+    !text.contains("NaN") && !text.contains("inf")
+}
+
+#[test]
+fn a_huge_plot_step_draws_no_ticks_and_does_not_panic() {
+    let chart =
+        parse("chart plot\nx x from 10000000000 to 10000000001 step 0.000000001\nfn x\n").unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    assert!(plan.parts.len() < 5_000);
+    assert!(is_finite_plan(&plan));
+    let ticks = nice_ticks(0.0, 1e300, 5);
+    assert!(ticks.values.len() <= 1_001);
+    assert!(ticks.values.iter().all(|v| v.is_finite()));
+}
+
+#[test]
+fn nice_ticks_survive_a_denormal_or_huge_range() {
+    let tiny = nice_ticks(0.0, 5e-324, 5);
+    assert!(tiny.values.len() <= 10, "{:?}", tiny.values);
+    assert!(tiny.values.iter().all(|v| v.is_finite()));
+    let huge = nice_ticks(-f64::MAX / 2.0, f64::MAX / 2.0, 5);
+    assert!(huge.values.len() <= 1_001);
+    let far = nice_ticks(1e20, 1e20 + 1e4, 5);
+    assert!(far.values.len() <= 1_001);
+}
+
+#[test]
+fn a_log_axis_range_is_bounded() {
+    let axis = Axis {
+        log: true,
+        ..Axis::default()
+    };
+    let (_, values, _) = axis_scale(
+        &Axis {
+            max: Some(1e308),
+            ..axis.clone()
+        },
+        1.0,
+        10.0,
+    );
+    assert!(values.len() <= 320);
+    let (_, values, _) = axis_scale(
+        &Axis {
+            min: Some(1.8e307),
+            ..axis
+        },
+        1.0,
+        10.0,
+    );
+    assert!(values.len() <= 320);
+}
+
+#[test]
+fn a_plot_y_axis_uses_its_from_and_to() {
+    // The x labels here are 0.5 apart, so no x label reads 5 or -5.
+    let chart =
+        parse("chart plot\nx x from -1 to 1 step 0.5\ny y from -2 to 2\nfn 5*sin(x)\n").unwrap();
+    let text = labels(&layout::plan(&chart, 640.0, 420.0));
+    assert!(
+        text.contains(&"-2".to_owned()) && text.contains(&"2".to_owned()),
+        "{text:?}"
+    );
+    assert!(!text.iter().any(|t| t == "5" || t == "-5"), "{text:?}");
+}
+
+#[test]
+fn a_log_axis_with_zeros_and_negatives_draws_only_finite_shapes() {
+    for kind in ["bar", "line", "area"] {
+        let chart = parse(&format!(
+            "chart {kind}\ny log\ndata\nQ,A\nq1,0\nq2,10\nq3,100\nq4,-5\n"
+        ))
+        .unwrap();
+        let plan = layout::plan(&chart, 640.0, 420.0);
+        assert!(is_finite_plan(&plan), "{kind} has a non-finite shape");
+        assert!(!plan.datums.is_empty(), "{kind} keeps the positive points");
+    }
+}
+
+#[test]
+fn huge_stacks_draw_only_finite_shapes() {
+    let chart = parse("chart bar\nstack\ndata\nQ,A,B\nq1,1e308,1e308\nq2,1e308,-1e308\n").unwrap();
+    assert!(is_finite_plan(&layout::plan(&chart, 640.0, 420.0)));
+    let line = parse("chart line\ny log\ndata\nQ,A\nq1,1e308\nq2,1e-308\n").unwrap();
+    assert!(is_finite_plan(&layout::plan(&line, 640.0, 420.0)));
+}
+
+#[test]
+fn a_zero_height_or_tiny_box_draws_nothing() {
+    let chart = parse(EXAMPLE).unwrap();
+    assert!(layout::plan(&chart, 30.0, 30.0).parts.is_empty());
+    assert!(layout::plan(&chart, 0.0, 0.0).parts.is_empty());
+}
+
+#[test]
+fn a_line_break_in_a_header_value_is_refused_and_names_the_key() {
+    let text = "chart bar\ndata\nQ,A\nq1,1\n";
+    let err = apply(
+        text,
+        &[Op::SetOption {
+            key: "title".into(),
+            value: "x\nlabels values".into(),
+        }],
+    )
+    .unwrap_err();
+    assert!(err.contains("title"), "{err}");
+    assert!(parse("chart bar\ntitle a\u{7}b\ndata\nQ,A\nq1,1\n").is_err());
+    let json_err = from_json(&json!({
+        "type": "bar",
+        "title": "a\nlabels values",
+        "categories": ["q1"],
+        "series": [{"name": "A", "values": [1]}]
+    }))
+    .unwrap_err();
+    assert!(json_err.contains("title"), "{json_err}");
+    assert!(
+        from_json(
+            &json!({"type":"bar","categories":["q1"],"series":[{"name":"A\nB","values":[1]}]})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn a_non_finite_or_misplaced_axis_option_is_refused() {
+    let text = "chart bar\ndata\nQ,A\nq1,1\n";
+    for value in ["NaN", "inf"] {
+        let op = Op::SetOption {
+            key: "x_min".into(),
+            value: value.into(),
+        };
+        assert!(apply(text, &[op]).is_err(), "{value}");
+    }
+    let range = [
+        Op::SetOption {
+            key: "x_min".into(),
+            value: "5".into(),
+        },
+        Op::SetOption {
+            key: "x_max".into(),
+            value: "2".into(),
+        },
+    ];
+    assert!(apply(text, &range).is_err());
+}
+
+#[test]
+fn a_linked_chart_refuses_set_data() {
+    let linked = "chart bar\ndata_from t3\n";
+    let op = Op::SetData {
+        csv: "Q,A\nq1,1\n".into(),
+    };
+    let err = apply(linked, &[op]).unwrap_err();
+    assert!(err.contains("t3"), "{err}");
+}
+
+#[test]
+fn a_row_with_more_cells_than_the_header_is_refused_with_its_line() {
+    let err = error_of("chart bar\ndata\nQ,A,B\nq1,1,2,3,4\n");
+    assert!(err.contains("line 4"), "{err}");
+    assert!(parse("chart bar\ndata\nQ,A,B\nq1,1,2,\n").is_ok());
+}
+
+#[test]
+fn a_row_wider_than_the_reader_allows_is_an_error_not_a_cut() {
+    let wide = vec!["1"; 161].join(",");
+    assert!(crate::import::table::delimited_upto(&format!("{wide}\nx\n"), ',', 10).is_err());
+}
+
+#[test]
+fn a_series_with_values_and_no_categories_is_refused() {
+    let err = from_json(&json!({"type": "bar", "series": [{"name": "A", "values": [1, 2, 3]}]}))
+        .unwrap_err();
+    assert!(err.contains("no categories"), "{err}");
+    let err = from_json(&json!({"type": "bar", "categories": ["q1"], "series": [{"name": "A", "values": [1, 2, 3]}]}))
+        .unwrap_err();
+    assert!(err.contains("3 values"), "{err}");
+}
+
+#[test]
+fn repeated_categories_get_their_own_ids() {
+    let chart = parse("chart bar\ndata\nQ,A\na b,1\na-b,2\na b,3\n").unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    let ids: Vec<&str> = plan.datums.iter().map(|d| d.id.as_str()).collect();
+    assert_eq!(ids, ["a-b", "a-b-2", "a-b-3"]);
+}
+
+#[test]
+fn a_format_with_many_decimals_is_capped() {
+    let pattern = format!("0.{}", "0".repeat(2000));
+    assert!(format_number(1.0, Some(&pattern), 1.0).len() <= 20);
+}
+
+#[test]
+fn a_scatter_line_percent_and_horizontal_bar_draw_their_points() {
+    let scatter = parse("chart scatter\ndata\nX,Y\n1,2\n3,4\n").unwrap();
+    let ids: Vec<String> = layout::plan(&scatter, 640.0, 420.0)
+        .datums
+        .into_iter()
+        .map(|d| d.id)
+        .collect();
+    assert_eq!(ids, ["#1", "#2"]);
+    let line = parse("chart line\nmarkers\ndata\nQ,A,B\nq1,1,2\nq2,3,4\nq3,5,6\n").unwrap();
+    assert_eq!(layout::plan(&line, 640.0, 420.0).datums.len(), 6);
+    let area = parse("chart area\ndata\nQ,A,B\nq1,1,2\nq2,3,4\n").unwrap();
+    assert!(is_finite_plan(&layout::plan(&area, 640.0, 420.0)));
+    let percent = parse("chart bar\nstack 100\nlabels percent\ndata\nQ,A,B\nq1,1,1\n").unwrap();
+    assert!(labels(&layout::plan(&percent, 640.0, 420.0)).contains(&"50%".to_owned()));
+    let horizontal = parse("chart bar\nhorizontal\ndata\nQ,A\nq1,4\n").unwrap();
+    let ids: Vec<String> = layout::plan(&horizontal, 640.0, 420.0)
+        .datums
+        .into_iter()
+        .map(|d| d.id)
+        .collect();
+    assert_eq!(ids, ["q1"]);
 }

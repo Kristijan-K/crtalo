@@ -117,8 +117,10 @@ Rules:
 - **Errors** name the line, as `timeline::parse` does. A chart that does not parse draws an
   error card in its box (the timeline's `error_parts`) and keeps its source.
 
-Limits (checked in `scene.rs` validation, as for timelines): 100,000 characters, 50 series,
-2,000 categories, 20,000 data cells, 20 functions, 512 samples per function.
+Limits: 100,000 characters (checked in `scene.rs` validation, as for timelines), then 50 series,
+2,000 categories, 20,000 data cells, 20 functions, 512 samples per function. The parser enforces
+the count limits, so a chart over them keeps its source and shows the error card, as any other
+parse error does.
 
 ## 4. Code layout
 
@@ -251,7 +253,9 @@ diffs and the UI all agree.
 …or `{"element_id":"c1","source":"…"}` to replace the whole source. As with `timeline_edit`, steps
 run in order and a failing step changes nothing. The element keeps its id, box, style, group and
 the arrows bound to its data points. A step that would remove a datum with an arrow bound to it is
-refused and names the arrow (`timeline::attached_arrow`).
+refused and names the arrow (`timeline::attached_arrow`). `set_data` refuses a linked chart: edit
+the table, or replace the source to unlink it. Text values (title, labels, series names) may not hold a
+line break or control character; the error names the key.
 
 > The `timeline_edit` headless schema conflict noted in the first draft is fixed on `main` (c5e9225). `chart_edit` follows the same convention: the drawing is `id`, the chart is `element_id`.
 

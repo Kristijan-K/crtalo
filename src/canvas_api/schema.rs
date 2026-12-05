@@ -1282,3 +1282,23 @@ mod tests {
         assert!(guide().contains("15–60 strokes") && guide().len() < 9_000);
     }
 }
+
+#[cfg(test)]
+mod chart_edit_schema_tests {
+    use super::*;
+
+    #[test]
+    fn chart_edit_requires_each_field_once() {
+        let tool = tools(Profile::Headless)
+            .into_iter()
+            .find(|t| t["name"] == "chart_edit")
+            .expect("chart_edit is a headless tool");
+        let required = tool["inputSchema"]["required"].as_array().unwrap();
+        for (i, name) in required.iter().enumerate() {
+            assert!(
+                !required[i + 1..].contains(name),
+                "{name} is required twice"
+            );
+        }
+    }
+}

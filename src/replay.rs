@@ -689,9 +689,29 @@ fn plan(
             parts.extend(timeline_parts(document, i, &groups, mine, theme));
             continue;
         }
+        if document.elements[i].kind == "chart" {
+            parts.extend(chart_parts(document, &index, i, mine, theme));
+            continue;
+        }
         parts.extend(element_parts(document, &index, i, mine, theme));
     }
     parts
+}
+
+/// A chart's parts: each ordinary element it expands to, drawn as that element would be, so a
+/// chart is replayed stroke by stroke like the rest of the document rather than as a box.
+fn chart_parts(
+    document: &Document,
+    index: &Index,
+    i: usize,
+    mine: Option<&HandProfile>,
+    theme: &Theme,
+) -> Vec<Part> {
+    let e = &document.elements[i];
+    crate::chart::expand(e, None)
+        .iter()
+        .flat_map(|child| element_parts_of(child, index, i, mine, theme))
+        .collect()
 }
 
 /// The parts of one element that is not a timeline, in the order a hand would draw them.
@@ -702,8 +722,18 @@ fn element_parts(
     mine: Option<&HandProfile>,
     theme: &Theme,
 ) -> Vec<Part> {
+    element_parts_of(&document.elements[i], index, i, mine, theme)
+}
+
+/// The parts of one element, drawn as `source` in the plan. Expanded children use the chart's index.
+fn element_parts_of(
+    e: &Element,
+    index: &Index,
+    i: usize,
+    mine: Option<&HandProfile>,
+    theme: &Theme,
+) -> Vec<Part> {
     let mut parts = Vec::new();
-    let e = &document.elements[i];
     let width = e.style.stroke_width.max(0.05);
     let brush = e.brush.unwrap_or(Brush::Ink);
     let hand = match e.hand.unwrap_or(Hand::Clean) {
@@ -2539,6 +2569,36 @@ mod tests {
 mod timeline_replay_tests {
     use super::*;
     use crate::scene::TimelineData;
+
+    #[test]
+    fn a_chart_replays_its_expanded_parts_not_just_its_box() {
+        let mut chart = Element::new("chart", 0.0, 0.0);
+        (chart.w, chart.h) = (640.0, 420.0);
+        chart.chart = Some(crate::scene::ChartData {
+            text: crate::chart::EXAMPLE.into(),
+            reveal: None,
+        });
+        let mut boxed = Element::new("rect", 0.0, 0.0);
+        (boxed.w, boxed.h) = (640.0, 420.0);
+        let theme = Theme::on_paper(None, false);
+        let whole_doc = Document {
+            elements: vec![chart],
+            ..Document::default()
+        };
+        let outline_doc = Document {
+            elements: vec![boxed],
+            ..Document::default()
+        };
+        let whole = plan(&whole_doc, None, None, &theme);
+        let outline = plan(&outline_doc, None, None, &theme);
+        assert!(
+            whole.len() > outline.len(),
+            "{} vs {}",
+            whole.len(),
+            outline.len()
+        );
+        assert!(whole.iter().all(|p| p.source == 0));
+    }
 
     fn timeline_document(text: &str) -> Document {
         let mut e = Element::new("timeline", 380.0, 260.0);

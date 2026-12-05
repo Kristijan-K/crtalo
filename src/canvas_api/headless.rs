@@ -2282,6 +2282,38 @@ mod tests {
     }
 
     #[test]
+    fn headless_routes_chart_edit_by_element_id() {
+        let f = JobFixture::new();
+        let placed = f
+            .call(
+                "place",
+                json!({"revision":0,"chart":"chart bar\ntitle Sales\ndata\nQuarter,Sales\nQ1,120\nQ2,135\n","at":[40,40],"element_id":"c1"}),
+            )
+            .unwrap();
+        let edited = f
+            .call(
+                "chart_edit",
+                json!({"revision":placed["revision"],"element_id":"c1","ops":[{"op":"set_type","type":"line"}]}),
+            )
+            .unwrap();
+        assert_eq!(edited["revision"], placed["revision"].as_u64().unwrap() + 1);
+        let (doc, _) = crate::persistence::load(&f.path).unwrap();
+        let chart = doc.elements.iter().find(|e| e.id == "c1").unwrap();
+        let source = &chart.chart.as_ref().unwrap().text;
+        assert!(source.starts_with("chart line"), "{source}");
+        // Without element_id there is no chart to edit, so the call fails and changes nothing.
+        let before = fs::read(&f.path).unwrap();
+        assert!(
+            f.call(
+                "chart_edit",
+                json!({"revision":edited["revision"],"ops":[{"op":"set_type","type":"pie"}]}),
+            )
+            .is_err()
+        );
+        assert_eq!(fs::read(&f.path).unwrap(), before);
+    }
+
+    #[test]
     fn headless_routes_picture_to_the_picture_it_names() {
         let f = JobFixture::new();
         let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
