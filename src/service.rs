@@ -973,6 +973,7 @@ mod tests {
         )));
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_symbolic_link_is_not_a_served_file() {
         let dir = scratch("symlink");
