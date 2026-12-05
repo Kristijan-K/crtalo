@@ -104,6 +104,9 @@ replacing it. Ask the owner which version to keep; `open_in_editor` and Save As 
 Keep the associated `drawing.assets` folder and `canvas.json` as well. If the owner chooses the
 editable file, use `accept_external` as above, then use the new revision. This is explicit conflict
 recovery, not live two-way synchronization. Invalid or missing files/assets cannot be accepted.
+An interrupted headless save can also leave `drawing-before-save-<id>.rune-canvas.json` in the job
+folder: that is the exact previous file, including any embedded images. To open a non-embedded
+backup, first copy `drawing.assets` to `drawing-before-save-<id>.assets` beside it.
 
 ### `get_state`
 

@@ -115,7 +115,7 @@ fn read_stored(dir: &Path) -> Result<Option<Stored>, String> {
 
 fn conflict(id: &str, revision: u64, reason: &str) -> String {
     format!(
-        "Drawing conflict at recorded revision {revision}: {reason}. The editable file and canvas.json have not been overwritten. Use open_in_editor and Save As to preserve the file; also keep canvas.json and drawing.assets as backups. After the owner confirms the file should replace the recorded version, call canvas_open with id {id}, accept_external:true and revision:{revision}. This validates the file, backs up the old record and advances the revision; it does not merge changes."
+        "Drawing conflict at recorded revision {revision}: {reason}. The editable file and canvas.json have not been overwritten. Use open_in_editor and Save As to preserve the file; also keep canvas.json, drawing.assets and any drawing-before-save-* files as backups. After the owner confirms the file should replace the recorded version, call canvas_open with id {id}, accept_external:true and revision:{revision}. This validates the file, backs up the old record and advances the revision; it does not merge changes."
     )
 }
 
@@ -224,8 +224,38 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), String>
     Ok((draft, job, dir, bytes))
 }
 
+/// Preserve the exact old file until the new file and record are both durable. In particular,
+/// canvas.json does not itself contain embedded image bytes. A hard link is constant-space and
+/// survives our atomic replacement; OpenDraw writers cooperate through the document lock.
+fn preserve_before_save(path: &Path, before: &[u8]) -> Result<PathBuf, String> {
+    if !fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()) {
+        return Err("The editable file is not a regular file; nothing was overwritten".into());
+    }
+    let dir = path.parent().ok_or("Missing drawing directory")?;
+    let backup = dir.join(format!(
+        "drawing-before-save-{}.rune-canvas.json",
+        Uuid::new_v4().simple()
+    ));
+    if fs::hard_link(path, &backup).is_err() {
+        // Some filesystems do not support hard links. Copy the already-checked bytes instead;
+        // create_new ensures even a name collision cannot replace someone else's file.
+        render::write_private(&backup, before).map_err(|e| {
+            format!("Cannot preserve the previous drawing; nothing was overwritten: {e}")
+        })?;
+    }
+    crate::persistence::sync_recovery_directory(dir)
+        .map_err(|e| format!("Cannot sync previous drawing at {}: {e}", backup.display()))?;
+    if crate::persistence::read_bytes(path)?.as_deref() != Some(before) {
+        return Err(format!(
+            "The editable file changed during this call; it was not overwritten. The previous-file backup is {}",
+            backup.display()
+        ));
+    }
+    Ok(backup)
+}
+
 /// Caller holds the document lock. The file is committed first, then its revision record. An
-/// interruption between the two leaves a detectable conflict, never an old record overwriting it.
+/// interruption between the two leaves a detectable conflict and the previous exact file.
 fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(), String> {
     let path = dir.join("drawing.rune-canvas.json");
     let document = crate::persistence::embedded(&draft.document, &draft.assets)?;
@@ -233,17 +263,43 @@ fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(), String> 
     let mut stored = Stored::from_draft(draft);
     stored.artifact_sha256 = Some(checksum(&bytes));
     let record = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
-    if let Some(before) = before {
+    let backup = if let Some(before) = before {
         if crate::persistence::read_bytes(&path)?.as_deref() != Some(before) {
             return Err("The editable file changed during this call; nothing was overwritten. Retry after resolving the conflict.".into());
         }
-        crate::persistence::atomic_write(&path, &bytes)?;
-    } else if crate::persistence::create_new(&path, &document)?.is_none() {
-        return Err("The editable file already exists; nothing was overwritten".into());
+        let backup = preserve_before_save(&path, before)?;
+        crate::persistence::atomic_write(&path, &bytes).map_err(|e| {
+            format!(
+                "Cannot save the editable file: {e}. The previous file is at {}",
+                backup.display()
+            )
+        })?;
+        Some(backup)
+    } else {
+        if crate::persistence::create_new(&path, &document)?.is_none() {
+            return Err("The editable file already exists; nothing was overwritten".into());
+        }
+        None
+    };
+    let commit = crate::persistence::atomic_write(&dir.join("canvas.json"), &record)
+        .and_then(|()| crate::persistence::sync_recovery_directory(dir));
+    if let Err(e) = commit {
+        let where_old = backup.as_ref().map_or_else(String::new, |p| {
+            format!(" The exact previous file is at {}.", p.display())
+        });
+        return Err(format!(
+            "The editable file may be saved but its revision record could not be committed: {e}.{where_old} Resolve the conflict before continuing."
+        ));
     }
-    crate::persistence::atomic_write(&dir.join("canvas.json"), &record).map_err(|e| {
-        format!("The editable file was saved but its revision record could not be saved: {e}. Both versions are preserved; resolve the conflict before continuing.")
-    })
+    if let Some(backup) = backup
+        && let Err(e) = fs::remove_file(&backup)
+    {
+        eprintln!(
+            "OpenDraw: previous-file backup remains at {}: {e}",
+            backup.display()
+        );
+    }
+    Ok(())
 }
 fn failure(e: impl Into<String>) -> Value {
     ToolResult::error(e).to_mcp()
@@ -1286,6 +1342,15 @@ mod tests {
     fn reads_do_not_rewrite_either_drawing_or_revision_record() {
         let f = JobFixture::new();
         f.shape(0, "box").unwrap();
+        assert!(
+            fs::read_dir(f.path.parent().unwrap())
+                .unwrap()
+                .filter_map(Result::ok)
+                .all(|entry| !entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("drawing-before-save-"))
+        );
         let file = fs::read(&f.path).unwrap();
         let record = fs::read(f.record()).unwrap();
         for name in ["get_state", "finish", "canvas_open"] {
@@ -1346,6 +1411,63 @@ mod tests {
             assert_eq!(fs::read(&f.path).unwrap(), drawing);
             assert_eq!(fs::read(f.record()).unwrap(), b"{broken record");
         }
+    }
+
+    #[test]
+    fn interrupted_record_write_preserves_the_exact_file_and_embedded_assets() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let f = JobFixture::new();
+        let image = format!("interrupted-image-{}", Uuid::new_v4());
+        let name = crate::assets::name_for(image.as_bytes(), "png");
+        let mut document = Document::default();
+        document.embed_assets = true;
+        let mut picture = crate::scene::Element::new("image", 10.0, 10.0);
+        picture.id = "prior-picture".into();
+        picture.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [2.0, 2.0],
+            ..Default::default()
+        });
+        document.elements.push(picture);
+        let mut artifact = document.clone();
+        artifact.version = crate::scene::EMBEDDED_VERSION;
+        artifact
+            .embedded_assets
+            .insert(name.clone(), STANDARD.encode(image));
+        let original = serde_json::to_vec_pretty(&artifact).unwrap();
+        fs::write(&f.path, &original).unwrap();
+        let mut stored = read_stored(f.path.parent().unwrap()).unwrap().unwrap();
+        stored.document = document;
+        stored.revision = 7;
+        stored.artifact_sha256 = Some(checksum(&original));
+        let old_record = serde_json::to_vec(&stored).unwrap();
+        fs::write(f.record(), &old_record).unwrap();
+        let (mut draft, _, dir, before) = load(&f.service, &f.id).unwrap();
+        draft.document.elements.clear();
+        draft.revision = 8;
+        // Make the second rename fail after the new editable file is written.
+        let prior_record = dir.join("prior-record.json");
+        fs::rename(f.record(), &prior_record).unwrap();
+        fs::create_dir(f.record()).unwrap();
+        let error = save(&draft, &dir, Some(&before)).unwrap_err();
+        assert!(error.contains("previous file"), "{error}");
+        assert_eq!(fs::read(prior_record).unwrap(), old_record);
+        let backups: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_string_lossy()
+                    .starts_with("drawing-before-save-")
+            })
+            .collect();
+        assert_eq!(backups.len(), 1);
+        let backup = fs::read(backups[0].path()).unwrap();
+        assert_eq!(backup, original);
+        let restored: Document = serde_json::from_slice(&backup).unwrap();
+        assert!(restored.embedded_assets.contains_key(&name));
+        assert_ne!(fs::read(&f.path).unwrap(), original);
     }
 
     #[test]
