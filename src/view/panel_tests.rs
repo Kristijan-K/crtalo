@@ -741,3 +741,54 @@ fn a_long_layer_name_is_cut_before_the_row_buttons() {
         nx + nw
     );
 }
+
+fn inside(inner: [f32; 4], outer: [f32; 4]) -> bool {
+    inner[0] >= outer[0]
+        && inner[1] >= outer[1]
+        && inner[0] + inner[2] <= outer[0] + outer[2]
+        && inner[1] + inner[3] <= outer[1] + outer[3]
+}
+
+#[test]
+fn the_shortcuts_card_keeps_every_row_and_its_close_button_inside() {
+    for (w, h) in [(1440.0, 900.0), (1000.0, 640.0)] {
+        let mut s = state();
+        s.modal = Modal::Help;
+        let rt = rt_sized(s, w, h);
+        let card = rect_of(&rt, "help-dialog");
+        let close = rect_of(&rt, "help-close");
+        let rows = rect_of(&rt, "help-scroll");
+        assert!(inside(card, [0.0, 0.0, w, h]), "card {card:?} in {w}x{h}");
+        assert!(
+            inside(close, card),
+            "Close {close:?} outside card {card:?} at {w}x{h}"
+        );
+        assert!(
+            inside(rows, card),
+            "rows {rows:?} outside card {card:?} at {w}x{h}"
+        );
+        assert!(
+            rows[1] + rows[3] <= close[1],
+            "rows overlap Close at {w}x{h}"
+        );
+    }
+}
+
+#[test]
+fn the_export_card_ends_just_below_its_buttons() {
+    for (w, h) in [(1440.0, 900.0), (1000.0, 640.0)] {
+        let mut rt = rt_sized(state(), w, h);
+        rt.state.open_export(crate::app::ExportFormat::Png);
+        rt.frame(0.02);
+        let card = rect_of(&rt, "export-dialog");
+        let start = rect_of(&rt, "export-start");
+        let cancel = rect_of(&rt, "export-cancel");
+        assert!(inside(card, [0.0, 0.0, w, h]), "card {card:?} in {w}x{h}");
+        assert!(inside(start, card) && inside(cancel, card));
+        let gap = card[1] + card[3] - (start[1] + start[3]);
+        assert!(
+            gap <= 24.0,
+            "{gap} px of empty space under the buttons at {w}x{h}"
+        );
+    }
+}

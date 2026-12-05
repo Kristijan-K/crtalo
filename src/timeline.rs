@@ -1052,6 +1052,15 @@ impl Slots {
         }
     }
 
+    /// Gives the track the slot of another track in the lane, without taking a slot of its own.
+    fn share(&mut self, track: usize, with: usize, lane: usize) {
+        if self.of.contains_key(&(track, lane)) {
+            return;
+        }
+        let slot = self.slot(with, lane);
+        self.of.insert((track, lane), slot);
+    }
+
     fn slot(&self, track: usize, lane: usize) -> usize {
         self.of.get(&(track, lane)).copied().unwrap_or(0)
     }
@@ -1071,7 +1080,7 @@ fn settle(tl: &Timeline) -> (Vec<usize>, Slots) {
         counts: vec![0; tl.lanes.len().max(1)],
     };
     let mut lanes = Vec::with_capacity(tl.events.len());
-    for event in &tl.events {
+    for (i, event) in tl.events.iter().enumerate() {
         let lane = match event.action {
             Action::Start { track, lane } | Action::Move { track, lane } => {
                 slots.enter(track, lane);
@@ -1080,7 +1089,11 @@ fn settle(tl: &Timeline) -> (Vec<usize>, Slots) {
             }
             Action::Split { track, new, lane } => {
                 let lane = lane.unwrap_or(now[track]);
-                slots.enter(new, lane);
+                if leaves_lane_later(tl, i, new, lane) {
+                    slots.share(new, track, lane);
+                } else {
+                    slots.enter(new, lane);
+                }
                 now[new] = lane;
                 lane
             }
@@ -1103,6 +1116,27 @@ fn settle(tl: &Timeline) -> (Vec<usize>, Slots) {
         lanes.push(lane);
     }
     (lanes, slots)
+}
+
+/// Whether a track's next move or lane leave, after event `after`, takes it out of the lane. A split
+/// that stays in its parent's lane until then shares the parent's slot, so it branches off the
+/// parent's line rather than sitting beside it.
+fn leaves_lane_later(tl: &Timeline, after: usize, track: usize, lane: usize) -> bool {
+    tl.events[after + 1..]
+        .iter()
+        .find_map(|event| match event.action {
+            Action::Move {
+                track: moved,
+                lane: to,
+            } if moved == track => Some(to != lane),
+            Action::Leave {
+                track: moved,
+                lane: Some(to),
+                ..
+            } if moved == track => Some(to != lane),
+            _ => None,
+        })
+        .unwrap_or(false)
 }
 
 /// Appends straight points from the end of the path, every STEP units, to the given point.
@@ -1275,6 +1309,9 @@ fn transition_heights(tl: &Timeline, scale: &Scale) -> Vec<f32> {
         Look::Chart => (MIN_SHIFT, MAX_SHIFT),
         Look::Threads => (THREAD_MIN_SHIFT, THREAD_MAX_SHIFT),
     };
+    // Per track, the time and height of the curve its split leaves for it, which runs forward
+    // through the gap to its next event.
+    let mut forward: Vec<Option<(f32, f32)>> = vec![None; tl.tracks.len()];
     neighbours(tl)
         .into_iter()
         .zip(&tl.events)
@@ -1283,18 +1320,32 @@ fn transition_heights(tl: &Timeline, scale: &Scale) -> Vec<f32> {
             if let Some(from) = event.from {
                 return scale.sign() * (y - scale.y(from));
             }
-            let gap = match event.action {
-                Action::Move { .. }
-                | Action::Merge { .. }
-                | Action::Join { .. }
-                | Action::Leave { .. } => (y - scale.y(before.unwrap_or(tl.t_min))).abs(),
-                Action::Split { .. } => (scale.y(after.unwrap_or(tl.t_max)) - y).abs(),
+            let (gap, arriving) = match event.action {
+                Action::Move { track, .. }
+                | Action::Merge { track, .. }
+                | Action::Join { track, .. }
+                | Action::Leave { track, .. } => {
+                    ((y - scale.y(before.unwrap_or(tl.t_min))).abs(), Some(track))
+                }
+                Action::Split { .. } => ((scale.y(after.unwrap_or(tl.t_max)) - y).abs(), None),
                 Action::Start { .. }
                 | Action::Event { .. }
                 | Action::End { .. }
                 | Action::Milestone { .. } => return 0.0,
             };
-            (ROOM_SHARE * gap).clamp(least, most).min(FREE_SHARE * gap)
+            let mut height = (ROOM_SHARE * gap).clamp(least, most).min(FREE_SHARE * gap);
+            if let Action::Split { new, .. } = event.action {
+                forward[new] = Some((event.t, height));
+            }
+            // A split's curve has already taken part of the gap its track arrives across, so the
+            // arriving curve takes what is left. Otherwise the two would overlap and fold back.
+            if let (Some(track), Some(before)) = (arriving, before)
+                && let Some((at, taken)) = forward[track]
+                && at == before
+            {
+                height = height.min(FREE_SHARE * gap - taken).max(0.0);
+            }
+            height
         })
         .collect()
 }
@@ -3218,6 +3269,37 @@ track x X
             "{height} for a gap of {gap}"
         );
         assert!((to[1] - (y + s * height)).abs() < 1e-3, "{to:?}");
+    }
+
+    #[test]
+    fn a_split_then_a_move_stays_between_the_lane_centres_and_never_folds_back() {
+        // Ivo splits off Ana in Work and then moves to Home, which is to the left of Work.
+        for (direction, sign) in [("", -1.0), ("direction down\n", 1.0)] {
+            let text = format!(
+                "{direction}lane home Home\nlane school School\nlane work Work\ntrack ana X Ana\ntrack ivo Y Ivo\n1990 start ana home Born\n2008 move ana work First job\n2012 split ana ivo work Ivo joins\n2019 move ivo home Leaves\n2024 end ivo Retires\n2025 event ana Promotion"
+            );
+            let lay = layout(&parse(&text).expect("parses"), 760.0, 520.0);
+            let home = mark_at(&lay, 1990.0).at[0];
+            let work = mark_at(&lay, 2008.0).at[0];
+            let line = line_of(&lay, 1);
+            let tol = 1e-3;
+            let (lo, hi) = (home.min(work) - tol, home.max(work) + tol);
+            assert!(
+                line.iter().all(|p| p[0] >= lo && p[0] <= hi),
+                "a point is outside the span from {home} to {work}"
+            );
+            let step_x: Vec<f32> = line.windows(2).map(|w| w[1][0] - w[0][0]).collect();
+            let towards_home = (home - work).signum();
+            assert!(
+                step_x.iter().all(|dx| dx * towards_home >= -tol),
+                "the line reverses in x"
+            );
+            let step_y: Vec<f32> = line.windows(2).map(|w| w[1][1] - w[0][1]).collect();
+            assert!(
+                step_y.iter().all(|dy| dy * sign >= -tol),
+                "the line folds back in time"
+            );
+        }
     }
 
     #[test]
