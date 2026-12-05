@@ -168,6 +168,24 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             &mut problems,
         );
         let ids = target(draft, &object, &mut problems);
+        // A pin directly named here is being moved on purpose, not just carried along by its
+        // host, so it comes free of the mark it was bound to, drawn from where that left it.
+        let index = crate::geometry::Index::new(&next);
+        let detaching: Vec<Element> = ids
+            .iter()
+            .filter_map(|id| {
+                next.elements
+                    .iter()
+                    .find(|e| &e.id == id)
+                    .and_then(|e| crate::geometry::detach_pin(&index, e))
+            })
+            .collect();
+        drop(index);
+        for e in detaching {
+            if let Some(slot) = next.elements.iter_mut().find(|el| el.id == e.id) {
+                *slot = e;
+            }
+        }
         let by = match (
             object.point("by", &mut problems),
             object.point("to", &mut problems),

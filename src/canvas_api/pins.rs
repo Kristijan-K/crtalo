@@ -700,6 +700,86 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_bound_pin_with_revise_detaches_it_from_its_mark() {
+        let mut d = draft(Document {
+            elements: vec![sales()],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "pins",
+            json!({"pins": [{"on": "sales", "mark": "q2"}]}),
+        );
+        let pin_id = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.pin)
+            .unwrap()
+            .id
+            .clone();
+        let spot = {
+            let index = crate::geometry::Index::new(&d.document);
+            let pin = d.document.elements.iter().find(|e| e.id == pin_id).unwrap();
+            let resolved = crate::geometry::resolved_pin(&index, pin);
+            [resolved.x, resolved.y]
+        };
+        let revision = d.revision;
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":[pin_id.clone()],"by":[30.0,-20.0]}]}),
+        );
+        assert!(d.revision > revision, "the move is committed");
+        let pin = d.document.elements.iter().find(|e| e.id == pin_id).unwrap();
+        assert!(pin.bindings.is_none(), "the pin is free of its mark");
+        assert_eq!([pin.x, pin.y], [spot[0] + 30.0, spot[1] - 20.0]);
+        // The chart moving now leaves the detached pin exactly where it is.
+        if let Some(chart) = d.document.elements.iter_mut().find(|e| e.id == "sales") {
+            chart.x += 1000.0;
+        }
+        let pin = d.document.elements.iter().find(|e| e.id == pin_id).unwrap();
+        assert_eq!([pin.x, pin.y], [spot[0] + 30.0, spot[1] - 20.0]);
+    }
+
+    #[test]
+    fn moving_the_chart_with_revise_keeps_a_bound_pin_on_its_mark() {
+        let mut d = draft(Document {
+            elements: vec![sales()],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "pins",
+            json!({"pins": [{"on": "sales", "mark": "q2"}]}),
+        );
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":["sales"],"by":[70.0,40.0]}]}),
+        );
+        let pin = d.document.elements.iter().find(|e| e.pin).unwrap();
+        assert!(
+            pin.bindings.is_some(),
+            "moving the host does not detach the pin"
+        );
+        let index = crate::geometry::Index::new(&d.document);
+        let resolved = crate::geometry::resolved_pin(&index, pin);
+        let chart = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "sales")
+            .unwrap();
+        let spot = crate::chart::shown_mark_point(chart, &no_links, "q2").expect("q2 is shown");
+        let centre = [resolved.x + resolved.w / 2.0, resolved.y + resolved.h / 2.0];
+        assert!(
+            (centre[0] - spot[0]).hypot(centre[1] - spot[1]) < 0.01,
+            "{centre:?} is not on {spot:?}"
+        );
+    }
+
+    #[test]
     fn a_pin_on_a_mark_needs_its_host_one_place_and_a_known_mark() {
         let mut d = draft(Document {
             elements: vec![sales()],

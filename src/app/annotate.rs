@@ -1701,6 +1701,70 @@ q2,80
     }
 
     #[test]
+    fn dragging_a_bound_pin_frees_it_from_its_mark_and_moves_it() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        // Centred well inside the test window, clear of the toolbars.
+        doc.elements.push(chart("sales", 600.0, 450.0));
+        s.store.document = doc;
+        let spot =
+            crate::chart::mark_point(&s.store.document.elements[0], "q2").expect("q2 is shown");
+        s.finish_pin(spot, spot);
+        let pin_id = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.pin)
+            .unwrap()
+            .id
+            .clone();
+        s.selected = vec![pin_id.clone()];
+        let mut rt = rt_for(s);
+        let to = [spot[0] + 40.0, spot[1] + 25.0];
+        drag(&mut rt, spot, to);
+        let doc = rt.state.store.document.clone();
+        let pin = doc.elements.iter().find(|e| e.id == pin_id).unwrap();
+        assert!(
+            pin.bindings.is_none(),
+            "dragging the pin itself frees it from the mark"
+        );
+        let centre = [pin.x + pin.w / 2.0, pin.y + pin.h / 2.0];
+        assert!(
+            (centre[0] - to[0]).hypot(centre[1] - to[1]) < 0.5,
+            "{centre:?} is not at {to:?}"
+        );
+    }
+
+    #[test]
+    fn dragging_the_chart_keeps_a_bound_pin_on_its_mark() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements.push(chart("sales", 600.0, 450.0));
+        s.store.document = doc;
+        let spot =
+            crate::chart::mark_point(&s.store.document.elements[0], "q2").expect("q2 is shown");
+        s.finish_pin(spot, spot);
+        s.selected = vec!["sales".into()];
+        let mut rt = rt_for(s);
+        // A click well inside the chart's box but clear of any bar or the pin.
+        drag(&mut rt, [900.0, 620.0], [940.0, 650.0]);
+        let doc = rt.state.store.document.clone();
+        let pin = doc.elements.iter().find(|e| e.pin).unwrap();
+        assert!(
+            pin.bindings.is_some(),
+            "moving the chart is not moving the pin itself"
+        );
+        let chart = doc.elements.iter().find(|e| e.id == "sales").unwrap();
+        let moved_spot = crate::chart::mark_point(chart, "q2").expect("q2 is shown");
+        let centre = [pin.x + pin.w / 2.0, pin.y + pin.h / 2.0];
+        assert!(
+            (centre[0] - moved_spot[0]).hypot(centre[1] - moved_spot[1]) < 0.01,
+            "{centre:?} is not on {moved_spot:?}"
+        );
+    }
+
+    #[test]
     fn pins_on_two_pictures_count_separately_from_the_drawing() {
         let mut s = state();
         let mut doc = s.store.document.clone();

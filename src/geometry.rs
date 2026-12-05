@@ -394,6 +394,18 @@ pub fn resolved_pin<'a>(index: &Index<'a>, e: &'a Element) -> Cow<'a, Element> {
     Cow::Owned(owned)
 }
 
+/// A pin pulled free of the mark it is bound to: its stored position becomes the one it is
+/// actually drawn at, and the binding is gone, so a later move starts from there instead of
+/// snapping back. A pin with nothing to detach (no binding, or a mark that does not resolve) gets
+/// back `None`, the same cases `resolved_pin` leaves as stored.
+pub fn detach_pin(index: &Index, e: &Element) -> Option<Element> {
+    let Cow::Owned(mut owned) = resolved_pin(index, e) else {
+        return None;
+    };
+    owned.bindings = None;
+    Some(owned)
+}
+
 fn connector(index: &Index, e: &Element) -> Vec<Point> {
     if lost_mark(index, e) {
         return Vec::new();
@@ -1831,5 +1843,23 @@ mod pin_mark_tests {
         let index = Index::new(&doc);
         let resolved = resolved_pin(&index, &doc.elements[1]);
         assert_eq!((resolved.x, resolved.y), (11.0, 13.0));
+    }
+
+    #[test]
+    fn detaching_a_bound_pin_leaves_it_where_it_was_drawn_with_no_binding() {
+        let doc = pin_on(chart_host(), "q2");
+        let index = Index::new(&doc);
+        let drawn = centre(&resolved_pin(&index, &doc.elements[1]));
+        let detached = detach_pin(&index, &doc.elements[1]).expect("a binding to detach");
+        assert_eq!(centre(&detached), drawn);
+        assert!(detached.bindings.is_none());
+    }
+
+    #[test]
+    fn a_pin_with_nothing_to_detach_gets_back_none() {
+        let mut doc = pin_on(chart_host(), "q2");
+        doc.elements[1].bindings = None;
+        let index = Index::new(&doc);
+        assert!(detach_pin(&index, &doc.elements[1]).is_none());
     }
 }

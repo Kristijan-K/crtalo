@@ -486,13 +486,14 @@ fn pins() -> Tool {
         title: "Pin numbered markers",
         read_only: false,
         destructive: false,
-        description: r##"Numbered pins on anything: a picture, code card, table, shape or the canvas. A pin belongs to what it is on and moves with it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing. To renumber a series without adding a pin, give only renumber (pins keep their hosts, groups and notes; only numbers change, in document order). Example: {"pins":[{"at":[420,180],"note":"Login fails here"},{"at":[600,240]}]} or {"renumber":["canvas"]}"##,
+        description: r##"Numbered pins on anything: a picture, code card, table, shape or the canvas. A pin belongs to what it is on and moves with it; one placed on a timeline milestone or chart data point with mark keeps that mark as its own anchor and follows it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing. To renumber a series without adding a pin, give only renumber (pins keep their hosts, groups and notes; only numbers change, in document order). Example: {"pins":[{"at":[420,180],"note":"Login fails here"},{"at":[600,240]}]} or {"renumber":["canvas"]}"##,
         schema: object(
             &[],
             json!({
                 "pins": {"type":"array","maxItems":50,"items": object(&["at"], json!({
                     "at": point(),
                     "on": text("Element id to pin to; default is what is under at"),
+                    "mark": text("Milestone id of the timeline, or data point id of the chart, named by on; the pin keeps that mark as its own anchor and follows it. Moving the pin with revise frees it from the mark"),
                     "note": text("Text beside the pin, up to 500 characters"),
                     "color": text("#rrggbb, default #e03131"),
                 }))},
