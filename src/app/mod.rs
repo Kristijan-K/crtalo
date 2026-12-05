@@ -199,6 +199,9 @@ pub struct AppState {
     gesture: Option<Gesture>,
     /// Space is held: a drag pans the view whatever the tool. See keys.rs.
     space_held: bool,
+    /// A Space pan that outlived its drag: the toolkit can end a drag when a held key repeats, so
+    /// the pan goes on from pointer moves while Space and a button stay down. See gesture.rs.
+    space_pan: Option<crate::geometry::Point>,
     /// A connector whose first click was made and whose second is awaited. See gesture.rs.
     pending_connector: Option<gesture::PendingConnector>,
     /// World-space neighbour-snap guide lines to draw while a selection is being dragged.
@@ -358,6 +361,7 @@ impl AppState {
             waker,
             gesture: None,
             space_held: false,
+            space_pan: None,
             pending_connector: None,
             snap_guides: Vec::new(),
             laser_trail: Vec::new(),

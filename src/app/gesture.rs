@@ -385,6 +385,7 @@ impl AppState {
     }
 
     fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point) {
+        self.space_pan = None;
         // Space held: a drag pans the view whatever the tool. An AI run pauses, as for any gesture.
         if self.space_held {
             if let (Some(id), Some(client)) = (&self.active_session, &self.client) {
@@ -801,6 +802,14 @@ impl AppState {
         self.resume_ai();
         self.snap_guides.clear();
         let gesture = self.gesture.take();
+        // Rune ends a held drag early when a key repeats on a native window, and holding Space
+        // repeats it. A Space pan that ends that way goes on from pointer moves instead.
+        if let Some(Gesture::Pan { last }) = &gesture
+            && drag.cancelled()
+            && self.space_held
+        {
+            self.space_pan = Some(*last);
+        }
         match gesture {
             Some(Gesture::Move { before, ids, .. }) => {
                 let mut after = std::mem::replace(&mut self.store.document, before);
@@ -1242,6 +1251,23 @@ impl AppState {
         }
     }
 
+    /// Moves a Space pan whose drag ended early to the pointer at window point (x, y), while Space
+    /// and a mouse button (`pressing`) are still down; otherwise ends it. Returns whether the view
+    /// moved.
+    pub fn continue_space_pan(&mut self, x: f32, y: f32, pressing: bool) -> bool {
+        let Some(last) = self.space_pan else {
+            return false;
+        };
+        if !(self.space_held && pressing) {
+            self.space_pan = None;
+            return false;
+        }
+        self.store.document.viewport.pan_x += x - last[0];
+        self.store.document.viewport.pan_y += y - last[1];
+        self.space_pan = Some([x, y]);
+        true
+    }
+
     /// Whether a connector's first click is waiting for its second.
     pub fn connector_pending(&self) -> bool {
         self.pending_connector.is_some()
@@ -1258,7 +1284,7 @@ impl AppState {
         if !self.space_held {
             return None;
         }
-        let panning = matches!(self.gesture, Some(Gesture::Pan { .. }));
+        let panning = matches!(self.gesture, Some(Gesture::Pan { .. })) || self.space_pan.is_some();
         Some(if panning {
             Cursor::Grabbing
         } else {
