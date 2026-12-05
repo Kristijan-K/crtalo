@@ -318,6 +318,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::SelectTool(Tool::Pin), tx);
             true
         }
+        Key::Text(c) if c == "k" && !ev.mods.cmd && !ev.mods.ctrl => {
+            s.run(Command::SelectTool(Tool::Callout), tx);
+            true
+        }
         Key::Text(c) if c == "z" && !ev.mods.cmd && !ev.mods.ctrl => {
             s.run(Command::SelectTool(Tool::Region), tx);
             true

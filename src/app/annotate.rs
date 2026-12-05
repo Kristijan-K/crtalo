@@ -3,7 +3,7 @@
 use super::command::Tool;
 use super::{AppState, Modal};
 use crate::geometry;
-use crate::scene::{Author, Bindings, Document, Element, ImageData, Trace};
+use crate::scene::{Anchor, Author, Bindings, Document, Element, ImageData, Trace};
 use rune::{ClipboardContent, ClipboardImage, TextEdit, Tx};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -127,7 +127,7 @@ pub fn with_marks(document: &Document, ids: &[String]) -> Vec<String> {
     }
 }
 
-/// The ids given, plus every pin whose host is among them (recursively), and the note of each pin
+/// The ids given, plus every pin and callout whose host is among them (recursively), and the note of each pin
 /// that goes with it: the text in the pin's group on the same host. A host's pins go with it when
 /// it is deleted, and a pin's note goes with the pin.
 pub fn with_pins(document: &Document, ids: &[String]) -> Vec<String> {
@@ -149,7 +149,16 @@ pub fn with_pins(document: &Document, ids: &[String]) -> Vec<String> {
                     && document.elements.iter().any(|p| {
                         p.pin && all.contains(&p.id) && p.group == e.group && p.parent == e.parent
                     });
-                pin_of_gone_host || note_of_pin
+                let callout_of_gone_host = starts_on_gone_host(e, &all);
+                let note_of_callout = e.group.is_some()
+                    && document.elements.iter().any(|a| {
+                        all.contains(&a.id)
+                            && a.kind == "arrow"
+                            && a.group == e.group
+                            && a.parent == e.parent
+                            && a.bindings.as_ref().and_then(|b| b.end_id.as_ref()) == Some(&e.id)
+                    });
+                pin_of_gone_host || note_of_pin || callout_of_gone_host || note_of_callout
             })
             .map(|e| e.id.clone())
             .collect();
@@ -392,6 +401,112 @@ pub fn make_pin(at: [f32; 2], number: u32, colour: &str) -> Element {
     e.pin = true;
     author(&mut e);
     e
+}
+
+/// Where a callout that starts on `host` at `world` attaches: the picture's spot, the code line or
+/// table row under the point, or a fraction of the box. This is the one place callout starts are
+/// decided, for the editor and the MCP tool alike.
+pub fn callout_anchor(_document: &Document, host: &Element, world: [f32; 2]) -> Option<Anchor> {
+    let local = geometry::rotate(world, geometry::centre(host), -host.rotation);
+    if is_image(host) {
+        let [x, y, _, _] = to_original(host, [local[0], local[1], local[0], local[1]]);
+        return Some(Anchor::Spot([x, y]));
+    }
+    match host.kind.as_str() {
+        "code" => code_line_at(host, local).map(Anchor::Line),
+        "table" => table_row_at(host, local).map(Anchor::Row),
+        // Milestones: snap with crate::timeline::nearest_mark once it exists.
+        "timeline" => Some(fraction_of(host, local)),
+        _ => Some(fraction_of(host, local)),
+    }
+}
+
+/// The code line under a point in the element's own (unturned) frame, counted from 1 and kept
+/// within the card's text.
+fn code_line_at(host: &Element, local: [f32; 2]) -> Option<u32> {
+    let layout = geometry::code_layout(host)?;
+    let total = host
+        .code
+        .as_ref()
+        .map_or(1, |code| code.text.split('\n').count().max(1));
+    let index = ((local[1] - layout.top) / layout.line_height.max(f32::EPSILON)).floor();
+    let line = (index.max(0.0) as usize).min(total - 1);
+    Some(line as u32 + 1)
+}
+
+/// The table row under a point in the element's own frame, counted from 0 (the header included).
+fn table_row_at(host: &Element, local: [f32; 2]) -> Option<u32> {
+    let rows = &geometry::table_layout(host)?.rows;
+    let count = rows.len().checked_sub(1).filter(|n| *n > 0)?;
+    let row = rows
+        .windows(2)
+        .position(|edge| local[1] < edge[1])
+        .unwrap_or(count - 1);
+    Some(row as u32)
+}
+
+/// A point as fractions of the element's box, clamped to the box.
+fn fraction_of(e: &Element, local: [f32; 2]) -> Anchor {
+    let fraction = |v: f32, lo: f32, size: f32| ((v - lo) / size.max(f32::EPSILON)).clamp(0.0, 1.0);
+    Anchor::At([fraction(local[0], e.x, e.w), fraction(local[1], e.y, e.h)])
+}
+
+/// Where a callout's arrow starts: bound to `host` at the anchor `callout_anchor` picks, or loose on
+/// the blank canvas (no host, no binding).
+pub fn callout_start(
+    document: &Document,
+    host: Option<&str>,
+    at: [f32; 2],
+) -> (Option<String>, Option<Anchor>) {
+    let found = host.and_then(|id| document.elements.iter().find(|e| e.id == id));
+    match found {
+        Some(h) => (Some(h.id.clone()), callout_anchor(document, h, at)),
+        None => (None, None),
+    }
+}
+
+/// The element a callout's arrow ends on when its release lands on something that can hold a mark
+/// other than the host. None when the release lands on nothing that can.
+pub fn callout_target(document: &Document, point: [f32; 2], host: Option<&str>) -> Option<String> {
+    let pictures = picture_ids(document);
+    geometry::hit_where(document, point[0], point[1], |e| {
+        can_hold_kind(e) && !is_pin(&pictures, e) && Some(e.id.as_str()) != host
+    })
+}
+
+/// Whether `e` is the arrow of a callout that starts on one of `ids`: an arrow parented to that
+/// host and bound at its start to it. A plain arrow drawn from a shape has no parent and stays.
+fn starts_on_gone_host(e: &Element, ids: &[String]) -> bool {
+    e.kind == "arrow"
+        && e.parent.as_ref().is_some_and(|p| ids.contains(p))
+        && e.bindings.as_ref().and_then(|b| b.start_id.as_ref()) == e.parent.as_ref()
+}
+
+/// An arrow from `from` to `to`, its points held in its own box. It has no bindings yet.
+pub fn arrow_between(from: [f32; 2], to: [f32; 2]) -> Element {
+    // `Element::new` centres on its point, so the box is placed by hand.
+    let mut arrow = Element::new("arrow", 0.0, 0.0);
+    (arrow.x, arrow.y) = (from[0].min(to[0]), from[1].min(to[1]));
+    arrow.w = (from[0] - to[0]).abs();
+    arrow.h = (from[1] - to[1]).abs();
+    arrow.points = vec![
+        [from[0] - arrow.x, from[1] - arrow.y],
+        [to[0] - arrow.x, to[1] - arrow.y],
+    ];
+    arrow
+}
+
+/// An empty rounded note box of `CALLOUT_SIZE`, centred on `at`, outlined in `stroke`.
+pub fn note_box(at: [f32; 2], stroke: &str) -> Element {
+    let [bw, bh] = CALLOUT_SIZE;
+    let mut boxed = Element::new("rect", 0.0, 0.0);
+    (boxed.x, boxed.y) = (at[0] - bw / 2.0, at[1] - bh / 2.0);
+    (boxed.w, boxed.h) = (bw, bh);
+    boxed.style.corner_radius = 12.0;
+    boxed.style.stroke = stroke.into();
+    boxed.style.fill = "#ffffff".into();
+    author(&mut boxed);
+    boxed
 }
 
 /// Read the picture for `opendraw annotate FILE` (or `-` for stdin), at most 32 MB.
@@ -721,23 +836,9 @@ impl AppState {
 
     /// An arrow from a point on the picture to a rounded box, and inline editing in the box.
     fn add_callout(&mut self, image: &str, from: [f32; 2], to: [f32; 2]) {
-        let [bw, bh] = CALLOUT_SIZE;
-        let mut boxed = Element::new("rect", to[0] - bw / 2.0, to[1] - bh / 2.0);
-        boxed.w = bw;
-        boxed.h = bh;
-        boxed.style.corner_radius = 12.0;
-        boxed.style.stroke = self.defaults.stroke.clone();
-        boxed.style.fill = "#ffffff".into();
+        let mut boxed = note_box(to, &self.defaults.stroke);
         boxed.parent = Some(image.to_owned());
-        author(&mut boxed);
-        let centre = [to[0], to[1]];
-        let mut arrow = Element::new("arrow", from[0].min(centre[0]), from[1].min(centre[1]));
-        arrow.w = (from[0] - centre[0]).abs();
-        arrow.h = (from[1] - centre[1]).abs();
-        arrow.points = vec![
-            [from[0] - arrow.x, from[1] - arrow.y],
-            [centre[0] - arrow.x, centre[1] - arrow.y],
-        ];
+        let mut arrow = arrow_between(from, to);
         arrow.bindings = Some(Bindings {
             end_id: Some(boxed.id.clone()),
             ..Bindings::default()
@@ -752,8 +853,66 @@ impl AppState {
         next.elements.push(arrow);
         next.elements.push(boxed);
         self.commit(next);
-        // The note is typed straight into its box.
         self.image_tool = ImageTool::default();
+        self.edit_note(box_id);
+    }
+
+    /// The release of a Callout drag: an arrow from the press, bound to whatever it is on, to the
+    /// release. A release on another element that can hold a mark points at that element and opens
+    /// no box; otherwise a note box opens at the release and is typed into at once. The tool stays
+    /// Callout. A click without a drag does nothing.
+    pub(super) fn finish_callout(&mut self, start: [f32; 2], end: [f32; 2]) {
+        let moved = (end[0] - start[0]).abs().max((end[1] - start[1]).abs());
+        let zoom = self.store.document.viewport.zoom.max(0.0001);
+        if moved * zoom < MIN_DRAG {
+            return;
+        }
+        let document = &self.store.document;
+        let host = pin_host(document, start);
+        let (start_id, start_anchor) = callout_start(document, host.as_deref(), start);
+        let target = callout_target(document, end, host.as_deref());
+        let note = target
+            .is_none()
+            .then(|| note_box(end, &self.defaults.stroke));
+        let end_id = match (&target, &note) {
+            (Some(id), _) => Some(id.clone()),
+            (None, Some(boxed)) => Some(boxed.id.clone()),
+            (None, None) => None,
+        };
+        let mut arrow = arrow_between(start, end);
+        arrow.bindings = Some(Bindings {
+            start_id,
+            start_anchor,
+            end_id,
+            end_anchor: None,
+        });
+        arrow.style.stroke = self.defaults.stroke.clone();
+        arrow.style.stroke_width = self.defaults.width;
+        arrow.style.arrow_end = self.defaults.arrow_end;
+        arrow.parent = host.clone();
+        author(&mut arrow);
+        // The arrow and its note share a group, so the note goes with the arrow and the pair
+        // moves, selects and deletes as one.
+        let group = format!("grp_{}", arrow.id);
+        arrow.group = Some(group.clone());
+        let arrow_id = arrow.id.clone();
+        let box_id = note.as_ref().map(|boxed| boxed.id.clone());
+        let mut next = self.store.document.clone();
+        next.elements.push(arrow);
+        if let Some(mut boxed) = note {
+            boxed.parent = host;
+            boxed.group = Some(group);
+            next.elements.push(boxed);
+        }
+        self.commit(next);
+        match box_id {
+            Some(id) => self.edit_note(id),
+            None => self.selected = vec![arrow_id],
+        }
+    }
+
+    /// Select a note box and open the inline editor in it, so the note is typed straight away.
+    fn edit_note(&mut self, box_id: String) {
         self.selected = vec![box_id.clone()];
         self.edit_id = Some(box_id);
         self.draft_text = None;
@@ -1632,6 +1791,210 @@ mod tests {
             exported.get_pixel(90, 50).0,
             [200, 30, 30, 255],
             "the rest is kept"
+        );
+    }
+
+    /// A callout drag from `from` to `to` with the Callout tool.
+    fn callout_drag(rt: &mut rune::Runtime<crate::app::AppState>, from: [f32; 2], to: [f32; 2]) {
+        rt.state.set_tool(Tool::Callout);
+        drag(rt, from, to);
+        rt.state.modal = Modal::None;
+    }
+
+    /// The rectangle `box` at 400,400 of 160x100, and a picture `shot` at 500,100 of 200x200.
+    fn box_and_shot() -> crate::app::AppState {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements
+            .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
+        doc.elements
+            .push(picture("shot", 500.0, 100.0, 200.0, 200.0));
+        s.store.document = doc;
+        s
+    }
+
+    #[test]
+    fn a_callout_from_a_shape_binds_its_start_and_makes_a_note_beside_it_in_one_step() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements
+            .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
+        s.store.document = doc;
+        let revision = s.store.revision;
+        let mut rt = rt_for(s);
+        callout_drag(&mut rt, [420.0, 420.0], [720.0, 300.0]);
+        let doc = rt.state.store.document.clone();
+        let arrow = doc.elements.iter().find(|e| e.kind == "arrow").unwrap();
+        let note = doc
+            .elements
+            .iter()
+            .find(|e| e.kind == "rect" && e.id != "box")
+            .unwrap();
+        let bindings = arrow.bindings.clone().unwrap();
+        assert_eq!(bindings.start_id.as_deref(), Some("box"));
+        assert_eq!(bindings.start_anchor, Some(Anchor::At([0.125, 0.2])));
+        assert_eq!(bindings.end_id.as_deref(), Some(note.id.as_str()));
+        assert_eq!(arrow.parent.as_deref(), Some("box"));
+        assert_eq!(note.parent.as_deref(), Some("box"));
+        assert!(arrow.group.is_some() && arrow.group == note.group);
+        assert_eq!(rt.state.store.revision, revision + 1, "one undo step");
+        assert_eq!(
+            rt.state.tool,
+            Tool::Callout,
+            "the tool stays for the next callout"
+        );
+    }
+
+    #[test]
+    fn a_callout_released_on_another_picture_binds_to_it_and_opens_no_note() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements
+            .push(picture("img", 100.0, 100.0, 200.0, 200.0));
+        doc.elements
+            .push(picture("shot", 400.0, 100.0, 200.0, 200.0));
+        s.store.document = doc;
+        let before = s.store.document.elements.len();
+        let mut rt = rt_for(s);
+        callout_drag(&mut rt, [150.0, 150.0], [450.0, 200.0]);
+        let doc = rt.state.store.document.clone();
+        assert_eq!(doc.elements.len(), before + 1, "only the arrow is new");
+        let arrow = doc.elements.iter().find(|e| e.kind == "arrow").unwrap();
+        let bindings = arrow.bindings.clone().unwrap();
+        assert_eq!(bindings.end_id.as_deref(), Some("shot"));
+        assert_eq!(bindings.start_id.as_deref(), Some("img"));
+        assert_eq!(bindings.start_anchor, Some(Anchor::Spot([0.25, 0.25])));
+        assert!(rt.state.modal != Modal::Text, "no note is typed");
+    }
+
+    #[test]
+    fn a_callout_from_the_blank_canvas_starts_loose_and_has_no_parent() {
+        let mut rt = rt_for(state());
+        callout_drag(&mut rt, [50.0, 50.0], [300.0, 250.0]);
+        let doc = rt.state.store.document.clone();
+        let arrow = doc.elements.iter().find(|e| e.kind == "arrow").unwrap();
+        let bindings = arrow.bindings.clone().unwrap();
+        assert!(bindings.start_id.is_none() && bindings.start_anchor.is_none());
+        assert!(arrow.parent.is_none());
+        let note = doc.elements.iter().find(|e| e.kind == "rect").unwrap();
+        assert!(note.parent.is_none());
+        assert_eq!(bindings.end_id.as_deref(), Some(note.id.as_str()));
+    }
+
+    /// The top left corner of the first note box (a rectangle that is not `box`).
+    fn s_note_at(s: &crate::app::AppState) -> [f32; 2] {
+        let note = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "rect" && e.id != "box")
+            .unwrap();
+        [note.x, note.y]
+    }
+
+    #[test]
+    fn moving_the_host_moves_its_callout_start_and_note_with_it() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements
+            .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
+        s.store.document = doc;
+        s.finish_callout([420.0, 420.0], [720.0, 300.0]);
+        s.modal = Modal::None;
+        s.selected = vec!["box".into()];
+        assert_eq!(s_note_at(&s), [630.0, 272.0], "the note before the move");
+        let mut rt = rt_for(s);
+        drag(&mut rt, [470.0, 460.0], [530.0, 490.0]);
+        let doc = rt.state.store.document.clone();
+        let host = doc.elements.iter().find(|e| e.id == "box").unwrap();
+        assert_eq!([host.x, host.y], [460.0, 430.0], "the box moved");
+        let note = doc
+            .elements
+            .iter()
+            .find(|e| e.kind == "rect" && e.id != "box")
+            .unwrap();
+        assert_eq!(
+            [note.x, note.y],
+            [690.0, 302.0],
+            "the note moved with the box"
+        );
+        let arrow = doc.elements.iter().find(|e| e.kind == "arrow").unwrap();
+        let start = geometry::arrow_points(&doc, arrow)[0];
+        assert!(
+            (start[0] - 480.0).abs() < 0.01 && (start[1] - 450.0).abs() < 0.01,
+            "the arrow starts where it did on the box"
+        );
+    }
+
+    #[test]
+    fn deleting_a_host_deletes_its_callouts_and_notes_but_not_what_they_point_at() {
+        let mut s = box_and_shot();
+        s.finish_callout([420.0, 420.0], [720.0, 300.0]);
+        s.finish_callout([420.0, 420.0], [600.0, 200.0]);
+        s.modal = Modal::None;
+        assert_eq!(
+            s.store.document.elements.len(),
+            5,
+            "box, shot, two arrows, one note"
+        );
+        s.selected = vec!["box".into()];
+        s.delete_selected();
+        let ids: Vec<&str> = s
+            .store
+            .document
+            .elements
+            .iter()
+            .map(|e| e.id.as_str())
+            .collect();
+        assert_eq!(
+            ids,
+            ["shot"],
+            "the picture the second callout pointed at stays"
+        );
+    }
+
+    #[test]
+    fn callout_anchor_picks_a_spot_line_row_or_fraction_for_each_kind_of_host() {
+        use crate::scene::{CodeData, TableData};
+        let doc = Document::default();
+        let img = picture("img", 100.0, 100.0, 200.0, 200.0);
+        assert_eq!(
+            callout_anchor(&doc, &img, [200.0, 300.0]),
+            Some(Anchor::Spot([0.5, 1.0]))
+        );
+        let mut code = block("code", "code", 100.0, 100.0, 300.0, 200.0);
+        code.code = Some(CodeData {
+            text: "a\nb\nc\nd".into(),
+            ..CodeData::default()
+        });
+        let layout = geometry::code_layout(&code).unwrap();
+        let on_line_two = [150.0, layout.top + 1.5 * layout.line_height];
+        assert_eq!(
+            callout_anchor(&doc, &code, on_line_two),
+            Some(Anchor::Line(2))
+        );
+        let mut table = block("table", "table", 100.0, 400.0, 300.0, 120.0);
+        table.table = Some(TableData {
+            rows: vec![vec!["h".into()], vec!["one".into()], vec!["two".into()]],
+            header: true,
+            row_ids: Vec::new(),
+        });
+        let rows = geometry::table_layout(&table).unwrap().rows;
+        let in_row_two = [150.0, (rows[2] + rows[3]) / 2.0];
+        assert_eq!(
+            callout_anchor(&doc, &table, in_row_two),
+            Some(Anchor::Row(2))
+        );
+        let rect = block("box", "rect", 400.0, 400.0, 160.0, 100.0);
+        assert_eq!(
+            callout_anchor(&doc, &rect, [480.0, 450.0]),
+            Some(Anchor::At([0.5, 0.5]))
+        );
+        let timeline = block("tl", "timeline", 100.0, 100.0, 400.0, 200.0);
+        assert_eq!(
+            callout_anchor(&doc, &timeline, [300.0, 200.0]),
+            Some(Anchor::At([0.5, 0.5]))
         );
     }
 }

@@ -85,6 +85,10 @@ pub(super) enum Gesture {
     Pin {
         start: Point,
     },
+    /// A press with the Callout tool. A release that moved places a callout from the press to it.
+    Callout {
+        start: Point,
+    },
     /// A drag with the image tool over the selected picture.
     Image {
         mode: super::annotate::Mode,
@@ -472,6 +476,10 @@ impl AppState {
             self.gesture = Some(Gesture::Pin { start: point });
             return;
         }
+        if self.tool == Tool::Callout {
+            self.gesture = Some(Gesture::Callout { start: point });
+            return;
+        }
         if let Some(kind) = self.tool.shape_kind() {
             let before = self.store.document.clone();
             let element = self.defaults.element(kind, point[0], point[1]);
@@ -650,6 +658,7 @@ impl AppState {
             Some(Gesture::Region { current, .. }) => *current = point,
             Some(Gesture::Image { current, .. }) => *current = point,
             Some(Gesture::Pin { .. }) => {}
+            Some(Gesture::Callout { .. }) => {}
             Some(Gesture::Resize {
                 before,
                 ids,
@@ -860,6 +869,9 @@ impl AppState {
                 self.finish_image_gesture(mode, image, start, point);
             }
             Some(Gesture::Pin { start }) if !drag.cancelled() => self.finish_pin(start, point),
+            Some(Gesture::Callout { start }) if !drag.cancelled() => {
+                self.finish_callout(start, point)
+            }
             Some(Gesture::Stroke(mut pen)) if !drag.cancelled() => {
                 // A release can be the first event at its final position.
                 pen.move_to(point);

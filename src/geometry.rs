@@ -381,9 +381,27 @@ fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>) -> 
             let row = (row as usize).min(layout.rows.len().saturating_sub(2));
             Some(side((layout.rows[row] + layout.rows[row + 1]) / 2.0))
         }
+        Anchor::Spot(spot) => Some(spot_point(e, spot)),
     }
 }
 
+/// Where a spot on the whole picture is on the picture as it is now. A spot that a crop has cut
+/// away sits on the nearest visible edge. On anything but a picture the spot is a fraction of the box.
+fn spot_point(e: &Element, [sx, sy]: [f32; 2]) -> Point {
+    let [cx, cy, cw, ch] = e
+        .image
+        .as_ref()
+        .and_then(|data| data.crop)
+        .unwrap_or([0.0, 0.0, 1.0, 1.0]);
+    let visible = |s: f32, c: f32, size: f32| ((s - c) / size.max(f32::EPSILON)).clamp(0.0, 1.0);
+    turned(
+        e,
+        [
+            e.x + e.w * visible(sx, cx, cw),
+            e.y + e.h * visible(sy, cy, ch),
+        ],
+    )
+}
 fn attach(
     target: &Element,
     anchor: Option<Anchor>,

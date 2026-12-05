@@ -21,6 +21,8 @@ pub enum Tool {
     Sticky,
     Frame,
     Pin,
+    /// Drag from a spot to a note: an arrow bound to what it starts on, ending in a note box or on another element.
+    Callout,
     Image,
     Code,
     Ui,
