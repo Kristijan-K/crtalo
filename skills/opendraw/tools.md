@@ -309,12 +309,17 @@ Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas.
 | `sql` | CREATE TABLE statements: one ERD table per statement, with its keys, and a bound arrow for each reference. |
 | `table` | CSV or Markdown: an editable table. |
 | `timeline` | Timeline source: a first line `timeline`, then lane, track and event lines. A bad line is refused with its number. See `timeline.md`. |
+| `compose` | Docker Compose YAML (alias `docker_compose`): services and their dependencies, as editable shapes and arrows. |
+| `openapi` | OpenAPI or Swagger, JSON or YAML: the HTTP operations, grouped by their first tag. |
+| `excalidraw` | Excalidraw scene JSON: its shapes, text and arrows, translated into OpenDraw elements. External images are not loaded. |
 | `at` | The top-left corner, for every source. Without `at`, the content is centred on the page. |
 | `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. A Markdown card defaults to 520 wide, and as tall as its text up to 640. |
+| `alt` | Alt text for a picture. |
+| `group` | A group name for the placed element or elements, so they move together. |
 | `hand` | The hand the element is drawn with (see `hand-drawing.md`). |
-| `element_id` | An id for the new element, for an image or a code card. |
+| `element_id` | An id for the placed element. A picture, code card, Markdown card, timeline or an import of one element keeps it; otherwise the ids are generated and listed in `ids`. |
 
-Answer: as for `draw`, plus `placed` (the kind of source) and `bounds` (`[x, y, w, h]` of the new content). An import may add an `import` warning.
+Answer: as for `draw`, plus `placed` (the kind of source), `ids` (the id of each placed element, up to 200; `ids_omitted` counts any more) and `bounds` (`[x, y, w, h]` of the new content). An import may add an `import` warning; an `element_id` warning says the id was not kept because several elements were placed.
 
 ### `stamps`
 

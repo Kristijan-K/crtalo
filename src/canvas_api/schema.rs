@@ -288,38 +288,48 @@ fn stamps() -> Tool {
 }
 
 fn place(profile: Profile) -> Tool {
-    let description = if profile == Profile::Headless {
-        r##"Put an image (absolute path or base64), code card, markdown card (a card that scrolls in the window; exports and replay show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; timeline (lanes, tracks and events over time; replays as a clock). They are editable. at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+    let headless = profile == Profile::Headless;
+    let description = if headless {
+        r##"Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock). at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     } else {
-        r##"Put an image (base64), code card, markdown card (a card that scrolls in the window; exports and replay show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; timeline (lanes, tracks and events over time; replays as a clock). They are editable. at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock). at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     };
+    // Headless calls take the drawing id as id, so the element id is element_id there; editor calls use id.
+    let element_key = if headless { "element_id" } else { "id" };
+    let mut schema = object(
+        &[],
+        json!({
+            "image": {"anyOf":[{"type":"string"},{"type":"object","properties":{"path":{"type":"string"},"data":{"type":"string"},"id":{"type":"string"}}}]},
+            "code": {"type":"string"},
+            "markdown": text("Markdown source, at most 200,000 characters"),
+            "plain": {"type":"boolean"},
+            "stamp": text("Saved stamp name (see stamps)"),
+            "mermaid": {"type":"string"},
+            "svg": {"type":"string"},
+            "sql": {"type":"string"},
+            "table": text("CSV or Markdown table"),
+            "timeline": {"type":"string"},
+            "compose": {"type":"string"},
+            "openapi": {"type":"string"},
+            "excalidraw": {"type":"string"},
+            "at": point(),
+            "box": {"description":"Width, or [w,h]","anyOf":[{"type":"number"},{"type":"array","items":{"type":"number"}}]},
+            "lang": {"type":"string"},
+            "title": {"type":"string"},
+            "highlight": {"type":"array","items":{"type":"integer"}},
+            "alt": {"type":"string"},
+            "group": {"type":"string"},
+            "hand": choice(Hand::NAMES),
+        }),
+    );
+    schema["properties"][element_key] = text("Element id; see ids");
     Tool {
         name: "place",
         title: "Place content",
         read_only: false,
         destructive: false,
         description,
-        schema: object(
-            &[],
-            json!({
-                "image": {"anyOf":[{"type":"string"},{"type":"object","properties":{"path":{"type":"string"},"data":{"type":"string"},"id":{"type":"string"}}}]},
-                "code": {"type":"string"},
-                "markdown": text("Markdown source, at most 200,000 characters"),
-                "plain": {"type":"boolean"},
-                "stamp": text("Name of a saved stamp (see stamps), placed whole"),
-                "mermaid": {"type":"string"},
-                "svg": {"type":"string"},
-                "sql": {"type":"string"},
-                "table": text("CSV or Markdown table"),
-                "timeline": {"type":"string"},
-                "at": point(),
-                "box": {"description":"Width, or [width,height]","anyOf":[{"type":"number"},{"type":"array","items":{"type":"number"}}]},
-                "lang": {"type":"string"},
-                "title": {"type":"string"},
-                "highlight": {"type":"array","items":{"type":"integer"}},
-                "hand": choice(Hand::NAMES),
-            }),
-        ),
+        schema,
     }
 }
 
@@ -636,7 +646,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
         .map(|mut tool| {
             if profile == Profile::Headless && !own.contains(&tool.name) {
                 tool.schema["properties"]["id"] = text("Drawing id");
-                if matches!(tool.name, "place" | "letter") {
+                if tool.name == "letter" {
                     tool.schema["properties"]["element_id"] = text("Optional element id");
                 }
                 if !tool.read_only {
