@@ -1456,7 +1456,7 @@ pub fn content_bounds(document: &Document, keep: impl Fn(&Element) -> bool) -> O
     document
         .elements
         .iter()
-        .filter(|e| !e.hidden && keep(e))
+        .filter(|e| !e.hidden && e.kind != "scene" && keep(e))
         .map(|e| {
             let strokes = if is_path(e) {
                 paths(&index, e)

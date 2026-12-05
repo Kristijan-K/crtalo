@@ -42,6 +42,7 @@ pub const KINDS: &[&str] = &[
     "ui_modal",
     "ui_navbar",
     "timeline",
+    "scene",
 ];
 
 /// Declares a snake_case document enum with the list of names used in tool schemas and errors.
@@ -98,6 +99,31 @@ names!(
     /// The drawing stage, in the order a person works.
     Stage { Construct = "construct", Contour = "contour", Detail = "detail", Colour = "colour", Shade = "shade", Finish = "finish" }
 );
+
+/// The replay settings of a scene element. A scene is never painted; it only tells the replay
+/// where the camera goes, in what order and for how long.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SceneSettings {
+    /// The scene's number. Scenes replay in ascending order; equal numbers keep document order.
+    pub order: u32,
+    /// Seconds the camera holds on the scene after its ink is drawn. Absent means the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hold: Option<f32>,
+    /// How the camera reaches this scene from the previous one.
+    #[serde(default)]
+    pub transition: Transition,
+}
+
+/// How the replay camera moves to a scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Transition {
+    /// An eased move, zooming out on the way when the scene is far away.
+    #[default]
+    Glide,
+    /// An instant change of view.
+    Cut,
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Document {
@@ -204,6 +230,9 @@ pub struct Element {
     pub author: Option<Author>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<Stage>,
+    /// Replay settings of a scene: a numbered area the replay camera visits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scene: Option<SceneSettings>,
 
     /// Stroke elements. An absent brush is a uniform version 1 line.
     #[serde(default, skip_serializing_if = "Option::is_none")]

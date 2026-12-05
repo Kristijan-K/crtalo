@@ -937,7 +937,7 @@ pub fn svg(document: &Document, options: &Options) -> String {
     let index = Index::new(document);
     for i in crate::render::paint_order(document) {
         let e = &document.elements[i];
-        if e.hidden || options.only.is_some_and(|only| !only.contains(&e.id)) {
+        if e.hidden || e.kind == "scene" || options.only.is_some_and(|only| !only.contains(&e.id)) {
             continue;
         }
         let _ = writeln!(out, "<g opacity='{:.3}'>", e.style.opacity);
