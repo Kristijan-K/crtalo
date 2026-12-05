@@ -134,6 +134,7 @@ fn replay(drawn: &[Drawn], target: Option<f32>) -> Timeline {
             colour: d.color.bytes().map(usize::from).sum(),
             stage: d.stage,
             group: &d.group,
+            gesture: false,
         })
         .collect();
     timeline(&timed, target, "replay")
@@ -203,6 +204,7 @@ fn the_old_fox_becomes_smooth() {
             colour: 0,
             stage: Stage::Contour,
             group: "fox",
+            gesture: false,
         })
         .collect();
     let m = metrics(&strokes, &timeline(&timed, None, "old"));

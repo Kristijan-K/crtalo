@@ -23,6 +23,9 @@ pub struct Timed<'a> {
     pub stage: Stage,
     /// Strokes of one object share a group.
     pub group: &'a str,
+    /// Strokes that belong to one gesture, such as a callout and the parts it links. Between two of
+    /// them the pen does not reach for another group, stage, brush or colour.
+    pub gesture: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -210,16 +213,18 @@ fn gap(a: &Timed, b: &Timed, to: [f32; 2], rng: &mut Rng) -> (f64, f64, f64) {
     let distance = f64::from(to[0] - from[0]).hypot(f64::from(to[1] - from[1]));
     // Some pauses are longer than others even when nothing changes.
     let mut think = (-rng.unit().max(1e-6).ln() * 0.11).min(0.6);
-    if a.stage != b.stage {
-        think += rng.range(0.45, 0.85);
-    } else if a.group != b.group {
-        think += rng.range(0.14, 0.4);
-    }
-    // Reaching for another pen.
-    if a.brush != b.brush {
-        think += rng.range(0.25, 0.45);
-    } else if a.colour != b.colour {
-        think += rng.range(0.1, 0.25);
+    if !(a.gesture && b.gesture) {
+        if a.stage != b.stage {
+            think += rng.range(0.45, 0.85);
+        } else if a.group != b.group {
+            think += rng.range(0.14, 0.4);
+        }
+        // Reaching for another pen.
+        if a.brush != b.brush {
+            think += rng.range(0.25, 0.45);
+        } else if a.colour != b.colour {
+            think += rng.range(0.1, 0.25);
+        }
     }
     let height = (0.16 + distance / 260.0 + think * 0.8).min(1.0);
     (
@@ -452,6 +457,7 @@ mod tests {
                 colour: i / 8,
                 stage: if i < 8 { Stage::Contour } else { Stage::Colour },
                 group: if i % 4 < 2 { "a" } else { "b" },
+                gesture: false,
             })
             .collect()
     }

@@ -345,6 +345,7 @@ fn callouts() -> Tool {
                     "point": point(),
                     "line": {"type":"integer","minimum":1,"description":"Code line to start on, counted from 1"},
                     "row": {"type":"integer","minimum":0,"description":"Table row to start on, counted from 0"},
+                    "mark": text("Milestone id of the timeline named by on to start on; the note goes beside it"),
                     "note": text("Text of the note box, up to 300 characters"),
                     "to": text("Element id the arrow ends on instead of a note box"),
                     "color": text("#rrggbb, default #1971c2"),
