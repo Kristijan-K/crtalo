@@ -96,17 +96,21 @@ impl AppState {
 
     /// Insert independent lanes as one undoable operation. Each lane can subsequently be
     /// renamed, resized, moved or duplicated, with its own content.
-    pub fn insert_lanes(&mut self, orientation: crate::scene::LaneOrientation) {
+    pub fn insert_lanes(&mut self, orientation: crate::scene::LaneOrientation, count: usize) {
         if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        if !(1..=50).contains(&count) {
             return;
         }
         let [x, y] = self.cursor_world();
         let mut next = self.store.document.clone();
         let mut ids = Vec::new();
-        for i in 0..3 {
+        for i in 0..count {
+            let offset = i as f32 - (count - 1) as f32 / 2.0;
             let (cx, cy) = match orientation {
-                crate::scene::LaneOrientation::Horizontal => (x, y + (i as f32 - 1.0) * 150.0),
-                crate::scene::LaneOrientation::Vertical => (x + (i as f32 - 1.0) * 200.0, y),
+                crate::scene::LaneOrientation::Horizontal => (x, y + offset * 150.0),
+                crate::scene::LaneOrientation::Vertical => (x + offset * 200.0, y),
             };
             let mut lane =
                 crate::architecture::lane(cx, cy, orientation, &format!("Lane {}", i + 1));
@@ -114,9 +118,10 @@ impl AppState {
             ids.push(lane.id.clone());
             next.elements.push(lane);
         }
-        self.commit(next);
-        self.selected = ids;
-        self.tool = Tool::Select;
+        if self.commit(next) {
+            self.selected = ids;
+            self.tool = Tool::Select;
+        }
     }
 
     /// Insert a swimlane directly above or below (left or right of) the selected lane, in its stack,
@@ -174,11 +179,42 @@ impl AppState {
 
     /// Inserts a timeline at the centre of the view, selects it and opens its source to edit.
     pub fn insert_timeline(&mut self) {
+        self.insert_timeline_with_counts(3, 2);
+    }
+
+    /// The familiar example is kept for the default; custom counts start an editable template.
+    pub fn insert_timeline_with_counts(&mut self, lanes: usize, tracks: usize) {
         if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        if !(1..=crate::timeline::MAX_LANES).contains(&lanes)
+            || !(1..=crate::timeline::MAX_TRACKS).contains(&tracks)
+        {
             return;
         }
         let [x, y] = self.screen_to_world(self.canvas_size[0] * 0.5, self.canvas_size[1] * 0.5);
         let mut e = crate::scene::Element::new("timeline", x, y);
+        if (lanes, tracks) != (3, 2) {
+            let mut source = String::from("timeline\n");
+            for i in 1..=lanes {
+                source.push_str(&format!("lane lane{i} Lane {i}\n"));
+            }
+            let colours = ["#e03131", "#1971c2", "#2f9e44", "#f08c00", "#7048e8"];
+            for i in 1..=tracks {
+                source.push_str(&format!(
+                    "track track{i} {} Track {i}\n",
+                    colours[(i - 1) % colours.len()]
+                ));
+            }
+            for i in 1..=tracks {
+                source.push_str(&format!(
+                    "2000 start track{i} lane{} Start\n",
+                    (i - 1) % lanes + 1
+                ));
+            }
+            source.push_str("2020 event track1 Milestone\n");
+            e.timeline.as_mut().expect("timeline data").text = source;
+        }
         e.author = Some(Author::User);
         let id = e.id.clone();
         let source = e
@@ -188,34 +224,48 @@ impl AppState {
             .unwrap_or_default();
         let mut next = self.store.document.clone();
         next.elements.push(e);
-        self.commit(next);
-        self.selected = vec![id.clone()];
-        self.tool = Tool::Select;
-        self.edit_id = Some(id);
-        self.draft_text = None;
-        self.edit = TextEdit::new(source);
-        self.edit.focused = true;
-        self.modal = Modal::Text;
+        if self.commit(next) {
+            self.selected = vec![id.clone()];
+            self.tool = Tool::Select;
+            self.edit_id = Some(id);
+            self.draft_text = None;
+            self.edit = TextEdit::new(source);
+            self.edit.focused = true;
+            self.modal = Modal::Text;
+        }
     }
 
     pub fn insert_erd(&mut self) {
+        self.insert_erd_with_fields(2);
+    }
+
+    pub fn insert_erd_with_fields(&mut self, count: usize) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        if count > 199 {
+            return;
+        }
         let [x, y] = self.cursor_world();
-        let fields = vec![
-            crate::architecture::Field {
-                name: "id".into(),
-                field_type: "uuid".into(),
-                key: "PK".into(),
-                ..Default::default()
-            },
-            crate::architecture::Field {
-                name: "name".into(),
-                field_type: "text".into(),
-                ..Default::default()
-            },
-        ];
+        let fields: Vec<_> = (0..count)
+            .map(|i| match i {
+                0 => crate::architecture::Field {
+                    name: "id".into(),
+                    field_type: "uuid".into(),
+                    key: "PK".into(),
+                    ..Default::default()
+                },
+                1 => crate::architecture::Field {
+                    name: "name".into(),
+                    field_type: "text".into(),
+                    ..Default::default()
+                },
+                _ => crate::architecture::Field {
+                    name: format!("field_{}", i + 1),
+                    ..Default::default()
+                },
+            })
+            .collect();
         let Ok(mut e) = crate::architecture::erd("Entity", &fields, x, y) else {
             return;
         };
@@ -224,9 +274,41 @@ impl AppState {
         let mut next = self.store.document.clone();
         next.elements.push(e);
         crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
-        self.commit(next);
-        self.selected = vec![id];
-        self.tool = Tool::Select;
+        if self.commit(next) {
+            self.selected = vec![id];
+            self.tool = Tool::Select;
+        }
+    }
+
+    /// An ordinary editable grid; the first of `rows` rows is its header.
+    pub fn insert_table(&mut self, rows: usize, columns: usize) {
+        if self.gesture.is_some()
+            || self.modal != Modal::None
+            || !(1..=100).contains(&rows)
+            || !(1..=20).contains(&columns)
+        {
+            return;
+        }
+        let [x, y] = self.cursor_world();
+        let mut e = self.defaults.element("table", x, y);
+        e.w = (columns as f32 * 120.0).max(360.0);
+        e.h = (rows as f32 * 34.0).max(160.0);
+        e.x = x - e.w / 2.0;
+        e.y = y - e.h / 2.0;
+        let mut cells = vec![vec![String::new(); columns]; rows];
+        for (i, header) in cells[0].iter_mut().enumerate() {
+            *header = format!("Column {}", i + 1);
+        }
+        e.table.as_mut().expect("table data").rows = cells;
+        e.author = Some(Author::User);
+        let id = e.id.clone();
+        let mut next = self.store.document.clone();
+        next.elements.push(e);
+        crate::architecture::adopt(&mut next, std::slice::from_ref(&id));
+        if self.commit(next) {
+            self.selected = vec![id];
+            self.tool = Tool::Select;
+        }
     }
 
     /// Inserts a Markdown note in the middle of the window and opens its source for editing.

@@ -259,6 +259,8 @@ fn insert_diagram_menu_creates_editable_shapes() {
     click(&mut rt, "diagram-menu-trigger");
     assert!(has(&rt, "insert-horizontal-lanes"));
     click(&mut rt, "insert-horizontal-lanes");
+    assert_eq!(rt.state.insert_options.as_ref().unwrap().primary.text, "3");
+    click(&mut rt, "insert-options-confirm");
     assert_eq!(
         rt.state
             .store
@@ -281,6 +283,7 @@ fn insert_diagram_menu_creates_editable_shapes() {
     );
     click(&mut rt, "diagram-menu-trigger");
     click(&mut rt, "insert-erd");
+    click(&mut rt, "insert-options-confirm");
     assert!(
         rt.state
             .store
@@ -291,6 +294,7 @@ fn insert_diagram_menu_creates_editable_shapes() {
     );
     click(&mut rt, "diagram-menu-trigger");
     click(&mut rt, "insert-timeline");
+    click(&mut rt, "insert-options-confirm");
     assert!(
         rt.state
             .store
@@ -300,6 +304,232 @@ fn insert_diagram_menu_creates_editable_shapes() {
             .any(|e| e.kind == "timeline")
     );
     assert!(rt.state.modal == crate::app::Modal::Text);
+}
+
+#[test]
+fn structured_insert_counts_are_editable_and_the_result_is_one_undo_step() {
+    use crate::app::InsertKind;
+    use crate::scene::LaneOrientation;
+    let mut s = state();
+    s.cursor = Some([500.0, 350.0]);
+    s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal));
+    let mut rt = rt_sized(s, 900.0, 600.0);
+    click(&mut rt, "insert-count-primary-more");
+    click(&mut rt, "insert-count-primary-more");
+    click(&mut rt, "insert-options-confirm");
+    let lanes = &rt.state.store.document.elements;
+    assert_eq!(lanes.len(), 5);
+    assert_eq!(rt.state.selected.len(), 5);
+    assert_eq!(lanes[0].label.as_deref(), Some("Lane 1"));
+    assert_eq!(lanes[4].label.as_deref(), Some("Lane 5"));
+    assert!(((lanes[0].y + lanes[4].y + lanes[4].h) / 2.0 - 350.0).abs() < 0.01);
+    assert!(rt.state.store.undo());
+    assert!(rt.state.store.document.elements.is_empty());
+
+    rt.state
+        .configure_insert(InsertKind::Lanes(LaneOrientation::Vertical));
+    rt.state.insert_options.as_mut().unwrap().primary = rune::TextEdit::new("2");
+    rt.state.confirm_insert_options();
+    let lanes = &rt.state.store.document.elements;
+    assert_eq!(lanes.len(), 2);
+    assert!(((lanes[0].x + lanes[1].x + lanes[1].w) / 2.0 - 500.0).abs() < 0.01);
+    assert_eq!(lanes[1].x - lanes[0].x, 200.0);
+}
+
+#[test]
+fn invalid_insert_counts_and_cancel_never_change_the_document() {
+    use crate::app::InsertKind;
+    use crate::scene::LaneOrientation;
+    let mut s = state();
+    s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal));
+    let mut rt = rt_sized(s, 900.0, 600.0);
+    for invalid in ["0", "51", "-1", "abc", ""] {
+        rt.state.insert_options.as_mut().unwrap().primary = rune::TextEdit::new(invalid);
+        click(&mut rt, "insert-options-confirm");
+        assert_eq!(rt.state.modal, Modal::InsertOptions);
+        assert!(rt.state.insert_options.as_ref().unwrap().error.is_some());
+        assert!(rt.state.store.document.elements.is_empty());
+    }
+    click(&mut rt, "insert-options-cancel");
+    assert_eq!(rt.state.modal, Modal::None);
+    assert!(rt.state.insert_options.is_none());
+    assert!(rt.state.store.document.elements.is_empty());
+}
+
+#[test]
+fn a_count_can_be_typed_and_submitted_with_enter() {
+    use crate::app::InsertKind;
+    use crate::scene::LaneOrientation;
+    let mut s = state();
+    s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal));
+    let mut rt = rt_sized(s, 900.0, 600.0);
+    click(&mut rt, "insert-count-primary");
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Command('a'),
+        mods: rune::Mods {
+            cmd: true,
+            ..Default::default()
+        },
+    });
+    rt.key(key(rune::Key::Text("7".into())));
+    rt.frame(0.02);
+    assert_eq!(rt.state.insert_options.as_ref().unwrap().primary.text, "7");
+    rt.key(key(rune::Key::Enter));
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document.elements.len(), 7);
+    assert_eq!(rt.state.modal, Modal::None);
+}
+
+#[test]
+fn small_window_menus_scroll_to_every_item() {
+    let mut rt = rt_sized(state(), 420.0, 350.0);
+    click(&mut rt, "diagram-menu-trigger");
+    let [x, y, w, h] = rect_of(&rt, "diagram-menu-scroll");
+    rt.wheel(x + w / 2.0, y + h / 2.0, -1000.0);
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(inside(
+        rect_of(&rt, "insert-ui"),
+        rect_of(&rt, "diagram-menu")
+    ));
+    click(&mut rt, "insert-ui");
+    assert_eq!(rt.state.modal, Modal::Picker);
+    click(&mut rt, "ui-picker-cancel");
+
+    click(&mut rt, "tool-more");
+    let [x, y, w, h] = rect_of(&rt, "more-tools-scroll");
+    rt.wheel(x + w / 2.0, y + h / 2.0, -1500.0);
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(inside(
+        rect_of(&rt, "more-tool-scene"),
+        rect_of(&rt, "more-tools")
+    ));
+    click(&mut rt, "more-tool-scene");
+    assert_eq!(rt.state.tool, Tool::Scene);
+}
+
+#[test]
+fn navigating_insert_preserves_the_last_canvas_pointer_position() {
+    let mut rt = rt_sized(state(), 900.0, 600.0);
+    rt.pointer_move(500.0, 400.0);
+    rt.frame(0.02);
+    assert_eq!(rt.state.cursor, Some([500.0, 400.0]), "canvas move");
+    click(&mut rt, "diagram-menu-trigger");
+    assert_eq!(rt.state.cursor, Some([500.0, 400.0]), "opening menu");
+    let [x, y, w, h] = rect_of(&rt, "insert-horizontal-lanes");
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    assert_eq!(rt.state.cursor, Some([500.0, 400.0]), "moving over menu");
+    click(&mut rt, "insert-horizontal-lanes");
+    assert_eq!(rt.state.cursor, Some([500.0, 400.0]), "choosing menu item");
+    click(&mut rt, "insert-options-confirm");
+    let lanes = &rt.state.store.document.elements;
+    assert_eq!(lanes.len(), 3);
+    assert!((lanes[1].x + lanes[1].w / 2.0 - 500.0).abs() < 0.01);
+    assert!((lanes[1].y + lanes[1].h / 2.0 - 400.0).abs() < 0.01);
+}
+
+#[test]
+fn tables_erd_and_timeline_use_the_requested_starting_counts() {
+    use crate::app::InsertKind;
+    let mut s = state();
+    s.configure_insert(InsertKind::Table);
+    s.insert_options.as_mut().unwrap().primary = rune::TextEdit::new("6");
+    s.insert_options.as_mut().unwrap().secondary = rune::TextEdit::new("5");
+    s.confirm_insert_options();
+    let table = s
+        .store
+        .document
+        .elements
+        .last()
+        .unwrap()
+        .table
+        .as_ref()
+        .unwrap();
+    assert_eq!(table.rows.len(), 6);
+    assert!(table.rows.iter().all(|row| row.len() == 5));
+    assert_eq!(table.rows[0][0], "Column 1");
+    assert!(table.row_ids.is_empty());
+    assert!(s.store.undo());
+
+    s.configure_insert(InsertKind::Erd);
+    s.insert_options.as_mut().unwrap().primary = rune::TextEdit::new("5");
+    s.confirm_insert_options();
+    let table = s
+        .store
+        .document
+        .elements
+        .last()
+        .unwrap()
+        .table
+        .as_ref()
+        .unwrap();
+    assert_eq!(table.rows.len(), 6); // title plus five fields
+    assert_eq!(table.row_ids.len(), 6);
+    assert_eq!(table.rows[5][0], "field_5");
+    assert!(s.store.undo());
+
+    s.configure_insert(InsertKind::Timeline);
+    s.insert_options.as_mut().unwrap().primary = rune::TextEdit::new("4");
+    s.insert_options.as_mut().unwrap().secondary = rune::TextEdit::new("3");
+    s.confirm_insert_options();
+    assert_eq!(s.modal, Modal::Text);
+    let timeline = crate::timeline::parse(&s.edit.text).unwrap();
+    assert_eq!((timeline.lanes.len(), timeline.tracks.len()), (4, 3));
+}
+
+#[test]
+fn insert_and_component_picker_fit_and_remain_separate_from_file() {
+    for (w, h) in [
+        (420.0, 350.0),
+        (700.0, 500.0),
+        (900.0, 600.0),
+        (1440.0, 900.0),
+    ] {
+        let mut rt = rt_sized(state(), w, h);
+        let toolbar = rect_of(&rt, "chrome-toolbar");
+        let insert = rect_of(&rt, "diagram-menu-trigger");
+        assert!(
+            inside(insert, toolbar),
+            "Insert {insert:?} not in {toolbar:?}"
+        );
+        assert!(inside(toolbar, [0.0, 0.0, w, h]), "toolbar {toolbar:?}");
+        for other in ["chrome-brand", "chrome-settings"] {
+            assert!(
+                !overlaps(toolbar, rect_of(&rt, other)),
+                "{w}x{h}: {toolbar:?} overlaps {other}"
+            );
+        }
+        click(&mut rt, "diagram-menu-trigger");
+        let menu = rect_of(&rt, "diagram-menu");
+        assert!(inside(menu, [0.0, 0.0, w, h]), "menu {menu:?}");
+        assert!(!has(&rt, "file-menu"));
+        if h >= 600.0 {
+            click(&mut rt, "insert-ui");
+            assert_eq!(rt.state.modal, Modal::Picker);
+        } else {
+            let mut s = state();
+            s.modal = Modal::Picker;
+            rt = rt_sized(s, w, h);
+        }
+        let picker = rect_of(&rt, "ui-picker");
+        assert!(inside(picker, [0.0, 0.0, w, h]), "picker {picker:?}");
+        assert!(inside(rect_of(&rt, "ui-picker-cancel"), picker));
+        assert!(!overlaps(
+            rect_of(&rt, "ui-button"),
+            rect_of(&rt, "ui-input")
+        ));
+        click(&mut rt, "ui-modal");
+        assert_eq!(rt.state.modal, Modal::None);
+        assert!(
+            rt.state
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.kind == "ui_modal")
+        );
+    }
 }
 
 fn markdown_state(text: &str) -> (AppState, String) {

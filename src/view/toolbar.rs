@@ -505,212 +505,197 @@ fn divider(p: &Palette) -> El {
     el().w(1.0).h(22.0).fill(p.border)
 }
 
-/// The toolbar's width in points, from its fixed buttons: `collapsed` drops the five rarely
-/// used tools into the More flyout and adds its button.
-fn width_of(collapsed: bool, gap: f32) -> f32 {
-    let (tools, dividers, children) = if collapsed {
-        (526.0, 3.0, 21.0)
-    } else {
-        // The wide toolbar shows every More tool as a button, the Scene tool among them.
-        (696.0, 4.0, 27.0)
-    };
-    tools + dividers + (children - 1.0) * gap + 12.0
+/// A responsive toolbar: tools that do not fit remain available in More.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToolbarMode {
+    Wide,
+    Normal,
+    Compact,
 }
 
-/// Where the toolbar goes: centred in the room between the title box and the AI box, so it
-/// never overlaps either. Returns `(x, width, collapsed)`.
-pub(super) fn placement(w: f32) -> (f32, f32, bool) {
-    let gap = gap_for(w);
-    let room = (w - 290.0).max(0.0);
-    let collapsed = width_of(false, gap) > room;
-    let width = width_of(collapsed, gap);
-    let centre = (180.0 + (w - 110.0).max(180.0)) / 2.0;
-    let x = (centre - width / 2.0).max(180.0);
-    (x, width, collapsed)
+#[derive(Clone, Copy)]
+pub(super) struct ToolbarLayout {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    mode: ToolbarMode,
+}
+
+fn primary_visible(mode: ToolbarMode, key: &str) -> bool {
+    match mode {
+        ToolbarMode::Wide => true,
+        ToolbarMode::Normal => !matches!(key, "tool-pin" | "tool-callout"),
+        ToolbarMode::Compact => matches!(
+            key,
+            "tool-select" | "tool-hand" | "tool-pen" | "tool-rect" | "tool-arrow" | "tool-text"
+        ),
+    }
 }
 
 fn gap_for(w: f32) -> f32 {
     if w < 1100.0 { 2.0 } else { 4.0 }
 }
 
-/// The icon toolbar under the title: tools grouped as in the design, a brush flyout on Pen,
-/// and the rarely used tools behind a More flyout when the window is narrow.
-pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
-    let (_, _, collapsed) = placement(w);
-    let pen_group = row()
-        .key("tool-pen-group")
-        .gap(0.0)
-        .items_center()
-        .child(
-            tool(p, "tool-pen", "pen", "Pen", "P", s.tool == Tool::Pen)
-                .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Pen), tx)),
-        )
-        .child(
-            col()
-                .key("tool-pen-flyout")
-                .center()
-                .w(16.0)
-                .h(34.0)
-                .role("button")
-                .label("Brush")
-                .focusable(true)
-                .help("Choose a brush")
-                .child(icon("chevron-down", p.muted))
-                .on_press(|s: &mut AppState| {
-                    s.popover = if s.popover == Some(Popover::BrushFlyout) {
-                        None
-                    } else {
-                        Some(Popover::BrushFlyout)
-                    };
-                }),
-        );
-    let mut row = row()
-        .key("toolbar-row")
-        .gap(gap_for(w))
-        .padding(5.0)
-        .items_center()
-        .child(
-            tool(
-                p,
-                "tool-select",
-                "select",
-                "Select",
-                "V",
-                s.tool == Tool::Select,
-            )
-            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Select), tx)),
-        )
-        .child(
-            tool(p, "tool-hand", "hand", "Hand", "H", s.tool == Tool::Hand)
-                .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Hand), tx)),
-        )
-        .child(pen_group)
-        .child(
-            tool(
-                p,
-                "tool-highlighter",
-                "highlighter",
-                "Highlighter",
-                "M",
-                s.tool == Tool::Highlighter,
-            )
-            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Highlighter), tx)),
-        )
-        .child(
-            tool(
-                p,
-                "tool-eraser",
-                "eraser",
-                "Eraser",
-                "E",
-                s.tool == Tool::Eraser,
-            )
-            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Eraser), tx)),
-        )
-        .child(divider(p))
-        .child(
-            tool(p, "tool-rect", "rect", "Rectangle", "R", false)
-                .on_press(|s: &mut AppState| s.insert("rect")),
-        )
-        .child(
-            tool(p, "tool-ellipse", "ellipse", "Ellipse", "O", false)
-                .on_press(|s: &mut AppState| s.insert("ellipse")),
-        )
-        .child(
-            tool(p, "tool-diamond", "diamond", "Diamond", "G", false)
-                .on_press(|s: &mut AppState| s.insert("diamond")),
-        )
-        .child(
-            tool(p, "tool-line", "line", "Line", "L", false)
-                .on_press(|s: &mut AppState| s.insert("line")),
-        )
-        .child(
-            tool(
-                p,
-                "tool-arrow",
-                "arrow",
-                "Arrow",
-                "A",
-                s.tool == Tool::Arrow,
-            )
-            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Arrow), tx)),
-        )
-        .child(divider(p))
-        .child(
-            tool(p, "tool-text", "text", "Text", "T", false)
-                .on_press_tx(|s: &mut AppState, tx| s.run(Command::OpenText, tx)),
-        )
-        .child(
-            tool(p, "tool-sticky", "sticky", "Sticky note", "S", false)
-                .on_press(|s: &mut AppState| s.insert("sticky")),
-        )
-        .child(
-            tool(p, "tool-frame", "frame", "Frame", "F", false)
-                .on_press(|s: &mut AppState| s.insert("frame")),
-        )
-        .child(
-            tool(
-                p,
-                "tool-pin",
-                "pin",
-                "Pin (numbered marker)",
-                "N",
-                s.tool == Tool::Pin,
-            )
-            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Pin), tx)),
-        )
-        .child(
-            tool(
-                p,
-                "tool-callout",
-                "callout",
-                "Callout (arrow to a note)",
-                "K",
-                s.tool == Tool::Callout,
-            )
-            .on_press_tx(|s: &mut AppState, tx| s.run(Command::SelectTool(Tool::Callout), tx)),
-        )
-        .child(divider(p));
-    if collapsed {
-        row = row.child(
-            tool(
-                p,
-                "tool-more",
-                "more",
-                "More tools",
-                "",
-                s.popover == Some(Popover::MoreTools),
-            )
-            .label("More tools")
-            .help("More tools — image, code card, UI primitive, laser, eyedropper, region")
-            .on_press(|s: &mut AppState| {
-                s.popover = if s.popover == Some(Popover::MoreTools) {
-                    None
-                } else {
-                    Some(Popover::MoreTools)
-                };
-            }),
-        );
+fn width_of(mode: ToolbarMode, gap: f32) -> f32 {
+    let primary = PRIMARY_TOOLS
+        .iter()
+        .filter(|item| primary_visible(mode, item.0))
+        .count();
+    let extra = if mode == ToolbarMode::Wide {
+        MORE_TOOLS.len()
     } else {
-        for item in MORE_TOOLS {
-            row = row.child(more_tool_button(p, s, item));
-        }
-    }
-    row
+        1
+    };
+    // Three groups of primary tools, the More group, and Insert, separated by four rules.
+    let children = primary + extra + 1 + 4;
+    primary as f32 * 34.0
+        + 16.0
+        + extra as f32 * 34.0
+        + 66.0
+        + 4.0
+        + (children - 1) as f32 * gap
+        + 10.0
 }
 
-/// The tools the narrow toolbar keeps in its More flyout: key, glyph, name, shortcut, and what
-/// pressing does.
+pub(super) fn placement(w: f32) -> ToolbarLayout {
+    let gap = gap_for(w);
+    let room = (w - 290.0).max(0.0);
+    let mode = if width_of(ToolbarMode::Wide, gap) <= room {
+        ToolbarMode::Wide
+    } else if width_of(ToolbarMode::Normal, gap) <= room {
+        ToolbarMode::Normal
+    } else {
+        ToolbarMode::Compact
+    };
+    let width = width_of(mode, gap);
+    // In a small window use a second row, rather than covering the title or settings.
+    if width > room {
+        ToolbarLayout {
+            x: ((w - width) / 2.0).max(8.0),
+            y: 82.0,
+            width,
+            mode,
+        }
+    } else {
+        let centre = (180.0 + (w - 110.0).max(180.0)) / 2.0;
+        ToolbarLayout {
+            x: (centre - width / 2.0).max(180.0),
+            y: 22.0,
+            width,
+            mode,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum MoreAction {
     Tool(Tool),
+    Insert(&'static str),
+    Text,
     Image,
     Stamps,
     Code,
     Ui,
 }
+type ToolSpec = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static str,
+    MoreAction,
+);
 
-const MORE_TOOLS: &[(&str, &str, &str, &str, MoreAction)] = &[
+const PRIMARY_TOOLS: &[ToolSpec] = &[
+    (
+        "tool-select",
+        "select",
+        "Select",
+        "V",
+        MoreAction::Tool(Tool::Select),
+    ),
+    (
+        "tool-hand",
+        "hand",
+        "Hand",
+        "H",
+        MoreAction::Tool(Tool::Hand),
+    ),
+    ("tool-pen", "pen", "Pen", "P", MoreAction::Tool(Tool::Pen)),
+    (
+        "tool-highlighter",
+        "highlighter",
+        "Highlighter",
+        "M",
+        MoreAction::Tool(Tool::Highlighter),
+    ),
+    (
+        "tool-eraser",
+        "eraser",
+        "Eraser",
+        "E",
+        MoreAction::Tool(Tool::Eraser),
+    ),
+    (
+        "tool-rect",
+        "rect",
+        "Rectangle",
+        "R",
+        MoreAction::Insert("rect"),
+    ),
+    (
+        "tool-ellipse",
+        "ellipse",
+        "Ellipse",
+        "O",
+        MoreAction::Insert("ellipse"),
+    ),
+    (
+        "tool-diamond",
+        "diamond",
+        "Diamond",
+        "G",
+        MoreAction::Insert("diamond"),
+    ),
+    ("tool-line", "line", "Line", "L", MoreAction::Insert("line")),
+    (
+        "tool-arrow",
+        "arrow",
+        "Arrow",
+        "A",
+        MoreAction::Tool(Tool::Arrow),
+    ),
+    ("tool-text", "text", "Text", "T", MoreAction::Text),
+    (
+        "tool-sticky",
+        "sticky",
+        "Sticky note",
+        "S",
+        MoreAction::Insert("sticky"),
+    ),
+    (
+        "tool-frame",
+        "frame",
+        "Frame",
+        "F",
+        MoreAction::Insert("frame"),
+    ),
+    (
+        "tool-pin",
+        "pin",
+        "Pin (numbered marker)",
+        "N",
+        MoreAction::Tool(Tool::Pin),
+    ),
+    (
+        "tool-callout",
+        "callout",
+        "Callout (arrow to a note)",
+        "K",
+        MoreAction::Tool(Tool::Callout),
+    ),
+];
+
+const MORE_TOOLS: &[ToolSpec] = &[
     ("tool-image", "image", "Image", "I", MoreAction::Image),
     ("tool-code", "code", "Code card", "`", MoreAction::Code),
     ("tool-stamps", "stamps", "Stamps", "", MoreAction::Stamps),
@@ -745,15 +730,16 @@ const MORE_TOOLS: &[(&str, &str, &str, &str, MoreAction)] = &[
     ),
 ];
 
-/// The Scene tool's help text, as the toolbar and the More flyout show it.
 const SCENE_HELP: &str = "Scene: mark an area for the replay camera";
 
 fn run_more(s: &mut AppState, action: MoreAction, tx: &mut rune::Tx) {
     s.popover = None;
     match action {
+        MoreAction::Tool(tool) => s.run(Command::SelectTool(tool), tx),
+        MoreAction::Insert(kind) => s.insert(kind),
+        MoreAction::Text => s.run(Command::OpenText, tx),
         MoreAction::Image => s.run(Command::ImportImage, tx),
         MoreAction::Stamps => s.open_stamps(),
-        MoreAction::Tool(tool) => s.run(Command::SelectTool(tool), tx),
         MoreAction::Code => s.insert("code"),
         MoreAction::Ui => {
             if s.modal == Modal::None {
@@ -763,32 +749,134 @@ fn run_more(s: &mut AppState, action: MoreAction, tx: &mut rune::Tx) {
     }
 }
 
-/// One of the rarely used tools, as a toolbar button (wide toolbar) or a flyout row (narrow).
-fn more_tool_button(p: &Palette, s: &AppState, item: &(&str, &str, &str, &str, MoreAction)) -> El {
-    let (key, glyph, name, shortcut, action) = *item;
-    let on = match action {
+fn action_active(s: &AppState, action: MoreAction) -> bool {
+    match action {
         MoreAction::Tool(tool) => s.tool == tool,
         MoreAction::Ui => s.modal == Modal::Picker,
-        MoreAction::Image | MoreAction::Code | MoreAction::Stamps => false,
-    };
-    let button = tool(p, key, glyph, name, shortcut, on);
-    let button = match action {
-        MoreAction::Tool(Tool::Scene) => button.label(SCENE_HELP).help(SCENE_HELP),
-        _ => button,
+        _ => false,
+    }
+}
+
+fn more_tool_button(p: &Palette, s: &AppState, item: &ToolSpec) -> El {
+    let (key, glyph, name, shortcut, action) = *item;
+    let button = tool(p, key, glyph, name, shortcut, action_active(s, action));
+    let button = if matches!(action, MoreAction::Tool(Tool::Scene)) {
+        button.label(SCENE_HELP).help(SCENE_HELP)
+    } else {
+        button
     };
     button.on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx))
 }
 
-/// The More flyout under the toolbar, for the narrow layout.
-pub(super) fn more_flyout(s: &AppState, p: &Palette, x: f32) -> El {
+pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
+    let layout = placement(w);
+    let mut bar = row()
+        .key("toolbar-row")
+        .gap(gap_for(w))
+        .padding(5.0)
+        .items_center();
+    for (i, item) in PRIMARY_TOOLS.iter().enumerate() {
+        if !primary_visible(layout.mode, item.0) {
+            continue;
+        }
+        if i == 5 || i == 10 {
+            bar = bar.child(divider(p));
+        }
+        if item.0 == "tool-pen" {
+            bar = bar.child(
+                row()
+                    .key("tool-pen-group")
+                    .gap(0.0)
+                    .items_center()
+                    .child(more_tool_button(p, s, item))
+                    .child(
+                        col()
+                            .key("tool-pen-flyout")
+                            .center()
+                            .w(16.0)
+                            .h(34.0)
+                            .role("button")
+                            .label("Brush")
+                            .focusable(true)
+                            .help("Choose a brush")
+                            .child(icon("chevron-down", p.muted))
+                            .on_press(|s: &mut AppState| {
+                                s.popover = if s.popover == Some(Popover::BrushFlyout) {
+                                    None
+                                } else {
+                                    Some(Popover::BrushFlyout)
+                                };
+                            }),
+                    ),
+            );
+        } else {
+            bar = bar.child(more_tool_button(p, s, item));
+        }
+    }
+    bar = bar.child(divider(p));
+    if layout.mode == ToolbarMode::Wide {
+        for item in MORE_TOOLS {
+            bar = bar.child(more_tool_button(p, s, item));
+        }
+    } else {
+        bar = bar.child(
+            tool(
+                p,
+                "tool-more",
+                "more",
+                "More tools",
+                "",
+                s.popover == Some(Popover::MoreTools),
+            )
+            .label("More tools")
+            .help("More drawing tools")
+            .on_press(|s: &mut AppState| {
+                s.popover = if s.popover == Some(Popover::MoreTools) {
+                    None
+                } else {
+                    Some(Popover::MoreTools)
+                };
+            }),
+        );
+    }
+    bar.child(divider(p)).child(
+        row()
+            .key("diagram-menu-trigger")
+            .w(66.0)
+            .h(34.0)
+            .center()
+            .radius(7.0)
+            .fill(if s.popover == Some(Popover::DiagramMenu) {
+                p.wash
+            } else {
+                Color::TRANSPARENT
+            })
+            .role("button")
+            .label("Insert")
+            .focusable(true)
+            .help("Insert diagrams, tables, notes and UI components")
+            .child(text("Insert ▾").font(type_::LABEL).color(p.ink))
+            .on_press(|s: &mut AppState| {
+                s.popover = if s.popover == Some(Popover::DiagramMenu) {
+                    None
+                } else {
+                    Some(Popover::DiagramMenu)
+                };
+            }),
+    )
+}
+
+/// The overflow is scrollable in short windows and includes every hidden primary tool.
+pub(super) fn more_flyout(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+    let layout = placement(w);
     let mut body = col().key("more-tools-list").padding(6.0).gap(2.0);
-    for item in MORE_TOOLS {
+    for item in PRIMARY_TOOLS
+        .iter()
+        .filter(|item| !primary_visible(layout.mode, item.0))
+        .chain(MORE_TOOLS.iter())
+    {
         let (key, glyph, name, shortcut, action) = *item;
-        let on = match action {
-            MoreAction::Tool(tool) => s.tool == tool,
-            MoreAction::Ui => s.modal == Modal::Picker,
-            MoreAction::Image | MoreAction::Code | MoreAction::Stamps => false,
-        };
+        let on = action_active(s, action);
         body = body.child(
             row()
                 .key(format!("more-{key}"))
@@ -808,11 +896,24 @@ pub(super) fn more_flyout(s: &AppState, p: &Palette, x: f32) -> El {
                 .on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx)),
         );
     }
+    let y = layout.y + 48.0;
+    let x = (layout.x + layout.width - 190.0).clamp(8.0, (w - 198.0).max(8.0));
     panel(p)
         .key("more-tools")
-        .child(body)
-        .absolute(x, 62.0)
+        .absolute(x, y)
         .w(190.0)
+        .max_h((h - y - 10.0).max(40.0))
+        .child(
+            col()
+                .key("more-tools-scroll")
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(body),
+        )
 }
 
 const BRUSHES: &[(crate::scene::Brush, &str, &str)] = &[
@@ -828,7 +929,7 @@ const BRUSHES: &[(crate::scene::Brush, &str, &str)] = &[
 ];
 
 /// The brush flyout under the Pen button.
-pub(super) fn brush_flyout(s: &AppState, p: &Palette) -> El {
+pub(super) fn brush_flyout(s: &AppState, p: &Palette, w: f32) -> El {
     let current = match s.brush_value() {
         Mixed::Value(b) => Some(b),
         Mixed::Mixed => None,
@@ -860,17 +961,22 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette) -> El {
     panel(p)
         .key("brush-flyout")
         .child(body)
-        .absolute(90.0, 62.0)
+        .absolute(
+            (placement(w).x + 72.0).min((w - 178.0).max(8.0)),
+            placement(w).y + 48.0,
+        )
         .w(170.0)
 }
 
-/// The Insert menu under the document title.
-pub(super) fn diagram_menu(p: &Palette) -> El {
+/// Insert is anchored to the end of the toolbar, independently of the File menu.
+pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
+    use crate::app::InsertKind;
+    use crate::scene::LaneOrientation;
     let item = |key: &'static str, label: &'static str| {
         row()
             .key(key)
             .px(10.0)
-            .py(8.0)
+            .py(7.0)
             .radius(6.0)
             .role("menuitem")
             .label(label)
@@ -882,20 +988,16 @@ pub(super) fn diagram_menu(p: &Palette) -> El {
         .padding(6.0)
         .gap(1.0)
         .child(
-            item("insert-horizontal-lanes", "Swimlanes · left to right").on_press(
+            item("insert-horizontal-lanes", "Horizontal swimlanes…").on_press(
                 |s: &mut AppState| {
-                    s.popover = None;
-                    s.insert_lanes(crate::scene::LaneOrientation::Horizontal);
+                    s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal))
                 },
             ),
         )
         .child(
-            item("insert-vertical-lanes", "Swimlanes · top to bottom").on_press(
-                |s: &mut AppState| {
-                    s.popover = None;
-                    s.insert_lanes(crate::scene::LaneOrientation::Vertical);
-                },
-            ),
+            item("insert-vertical-lanes", "Vertical swimlanes…").on_press(|s: &mut AppState| {
+                s.configure_insert(InsertKind::Lanes(LaneOrientation::Vertical))
+            }),
         )
         .child(
             item("insert-database", "Database cylinder").on_press(|s: &mut AppState| {
@@ -904,28 +1006,62 @@ pub(super) fn diagram_menu(p: &Palette) -> El {
             }),
         )
         .child(
-            item("insert-erd", "ERD table").on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.insert_erd();
-            }),
+            item("insert-erd", "ERD table…")
+                .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Erd)),
         )
         .child(
-            item("insert-timeline", "Timeline").on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.insert_timeline();
-            }),
+            item("insert-table", "Table…")
+                .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Table)),
+        )
+        .child(
+            item("insert-timeline", "Timeline…")
+                .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Timeline)),
         )
         .child(
             item("insert-markdown", "Markdown note").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert_markdown();
             }),
+        )
+        .child(
+            item("insert-code", "Code card").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.insert("code");
+            }),
+        )
+        .child(
+            item("insert-ui", "UI components…").on_press(|s: &mut AppState| {
+                s.popover = None;
+                if s.modal == Modal::None {
+                    s.modal = Modal::Picker;
+                }
+            }),
+        )
+        .child(
+            item("insert-image", "Image…").on_press_tx(|s: &mut AppState, tx| {
+                s.popover = None;
+                s.run(Command::ImportImage, tx);
+            }),
         );
+    let layout = placement(w);
+    let y = layout.y + 48.0;
+    let x = (layout.x + layout.width - 240.0).clamp(8.0, (w - 248.0).max(8.0));
     panel(p)
         .key("diagram-menu")
-        .child(body)
-        .absolute(20.0, 110.0)
-        .w(230.0)
+        .absolute(x, y)
+        .w(240.0)
+        .max_h((h - y - 10.0).max(40.0))
+        .child(
+            col()
+                .key("diagram-menu-scroll")
+                .w_full()
+                .shrink()
+                .min_h(0.0)
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(body),
+        )
 }
 
 /// The compact file menu under the title: New, Open, Save, Save as, the image setting, and Export.

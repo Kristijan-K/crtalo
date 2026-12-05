@@ -5,6 +5,12 @@ use rune::tok::type_;
 use rune::{Color, El, col, el, row, text, text_input};
 
 pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+    if s.modal == Modal::Picker {
+        return component_picker(w, h, p);
+    }
+    if s.modal == Modal::InsertOptions {
+        return insert_options_dialog(s, w, h, p);
+    }
     let mut shade = el()
         .key("modal-shade")
         .absolute(0.0, 0.0)
@@ -80,46 +86,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             .on_press(|s: &mut AppState| s.confirm_stamp_name()),
                     ),
             ),
-        Modal::Picker => body
-            .child(small(p, "UI PRIMITIVES"))
-            .child(title(p, "Add a component"))
-            .child(small(p, "Placed under your pointer"))
-            .child(
-                row()
-                    .gap(8.0)
-                    .child(button(p, "Button  B", false).key("ui-button").on_press(
-                        |s: &mut AppState| {
-                            s.modal = Modal::None;
-                            s.insert("ui_button");
-                        },
-                    ))
-                    .child(button(p, "Input  I", false).key("ui-input").on_press(
-                        |s: &mut AppState| {
-                            s.modal = Modal::None;
-                            s.insert("ui_input");
-                        },
-                    ))
-                    .child(button(p, "Card  K", false).key("ui-card").on_press(
-                        |s: &mut AppState| {
-                            s.modal = Modal::None;
-                            s.insert("ui_card");
-                        },
-                    ))
-                    .child(button(p, "Navbar  N", false).key("ui-navbar").on_press(
-                        |s: &mut AppState| {
-                            s.modal = Modal::None;
-                            s.insert("ui_navbar");
-                        },
-                    )),
-            )
-            .child(
-                button(p, "Modal", false)
-                    .key("ui-modal")
-                    .on_press(|s: &mut AppState| {
-                        s.modal = Modal::None;
-                        s.insert("ui_modal");
-                    }),
-            ),
+        Modal::Picker | Modal::InsertOptions => body,
         Modal::Settings => {
             body.child(small(p, "SETTINGS"))
                 .child(title(p, "OpenCode connection"))
@@ -328,4 +295,206 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     };
     shade = shade.child(if help { centred(w, h, body) } else { body });
     shade
+}
+
+/// A compact, consistently sized picker with all component choices and an obvious way out.
+fn component_picker(w: f32, h: f32, p: &Palette) -> El {
+    let width = 500.0_f32.min((w - 24.0).max(0.0));
+    let item_width = (width - 52.0) / 2.0;
+    let item =
+        |key: &'static str, name: &'static str, shortcut: &'static str, kind: &'static str| {
+            row()
+                .key(key)
+                .w(item_width)
+                .h(44.0)
+                .px(12.0)
+                .items_center()
+                .radius(7.0)
+                .fill(p.wash)
+                .role("button")
+                .label(format!("{name} ({shortcut})"))
+                .focusable(true)
+                .help(format!("Insert {name}"))
+                .child(text(name).font(type_::BODY).color(p.ink))
+                .child(el().grow(1.0))
+                .child(small(p, shortcut))
+                .on_press(move |s: &mut AppState| {
+                    s.modal = Modal::None;
+                    s.insert(kind);
+                })
+        };
+    let content = col()
+        .gap(8.0)
+        .w_full()
+        .child(
+            row()
+                .gap(8.0)
+                .child(item("ui-button", "Button", "B", "ui_button"))
+                .child(item("ui-input", "Input", "I", "ui_input")),
+        )
+        .child(
+            row()
+                .gap(8.0)
+                .child(item("ui-card", "Card", "K", "ui_card"))
+                .child(item("ui-navbar", "Navigation bar", "N", "ui_navbar")),
+        )
+        .child(
+            row()
+                .gap(8.0)
+                .child(item("ui-modal", "Modal", "M", "ui_modal")),
+        );
+    let card = panel(p)
+        .key("ui-picker")
+        .w(width)
+        .max_h((h - 24.0).max(0.0))
+        .padding(18.0)
+        .gap(8.0)
+        .child(title(p, "Insert UI component"))
+        .child(
+            small(p, "Choose a component or press its shortcut.")
+                .w_full()
+                .wrap(),
+        )
+        .child(scroll_body("ui-picker-scroll", content))
+        .child(
+            row().child(el().grow(1.0)).child(
+                button(p, "Cancel", false)
+                    .key("ui-picker-cancel")
+                    .on_press(|s: &mut AppState| s.modal = Modal::None),
+            ),
+        );
+    el().key("modal-shade")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .fill(Color::BLACK.alpha(0.30))
+        .on_press(|_: &mut AppState| {})
+        .child(centred(w, h, card))
+}
+
+fn insert_count_row(
+    p: &Palette,
+    label: &'static str,
+    edit: &rune::TextEdit,
+    secondary: bool,
+) -> El {
+    let (less, field, more) = if secondary {
+        (
+            "insert-count-secondary-less",
+            "insert-count-secondary",
+            "insert-count-secondary-more",
+        )
+    } else {
+        (
+            "insert-count-primary-less",
+            "insert-count-primary",
+            "insert-count-primary-more",
+        )
+    };
+    row()
+        .gap(7.0)
+        .items_center()
+        .w_full()
+        .child(small(p, label).grow(1.0))
+        .child(
+            button(p, "−", false)
+                .key(less)
+                .label(format!("Fewer {label}"))
+                .on_press(move |s: &mut AppState| s.step_insert_count(secondary, -1)),
+        )
+        .child(
+            text_input(edit, type_::BODY)
+                .key(field)
+                .label(label)
+                .single_line()
+                .on_edit(move |s: &mut AppState| {
+                    let options = s.insert_options.as_mut().expect("insert dialog is open");
+                    if secondary {
+                        &mut options.secondary
+                    } else {
+                        &mut options.primary
+                    }
+                })
+                .on_submit(|s: &mut AppState, _| s.confirm_insert_options())
+                .caret(p.accent, p.wash)
+                .color(p.ink)
+                .w(58.0)
+                .h(34.0)
+                .padding(7.0)
+                .radius(6.0)
+                .fill(p.wash),
+        )
+        .child(
+            button(p, "+", false)
+                .key(more)
+                .label(format!("More {label}"))
+                .on_press(move |s: &mut AppState| s.step_insert_count(secondary, 1)),
+        )
+}
+
+fn insert_options_dialog(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+    let Some(options) = &s.insert_options else {
+        return el();
+    };
+    let (first, _, min, max, second) = options.kind.counts();
+    let width = 450.0_f32.min((w - 24.0).max(0.0));
+    let mut content =
+        col()
+            .gap(8.0)
+            .w_full()
+            .child(insert_count_row(p, first, &options.primary, false));
+    if let Some((label, _, _, _)) = second {
+        content = content.child(insert_count_row(p, label, &options.secondary, true));
+    }
+    let hint = match options.kind {
+        crate::app::InsertKind::Lanes(_) => "Each lane is editable and can contain shapes.",
+        crate::app::InsertKind::Erd => "Fields can be renamed, added or removed later.",
+        crate::app::InsertKind::Table => "The first row is the header. Edit the cells afterwards.",
+        crate::app::InsertKind::Timeline => "The timeline source opens after inserting.",
+    };
+    content = content.child(small(p, hint).w_full().wrap());
+    if let Some(error) = &options.error {
+        content = content.child(
+            text(error.clone())
+                .font(type_::LABEL)
+                .color(p.accent)
+                .w_full()
+                .wrap(),
+        );
+    } else {
+        let limits = if let Some((label, _, low, high)) = second {
+            format!("{first}: {min}–{max} · {label}: {low}–{high}")
+        } else {
+            format!("{first}: {min}–{max}")
+        };
+        content = content.child(small(p, limits));
+    }
+    let card = panel(p)
+        .key("insert-options-dialog")
+        .w(width)
+        .max_h((h - 24.0).max(0.0))
+        .padding(18.0)
+        .gap(9.0)
+        .child(title(p, options.kind.title()))
+        .child(scroll_body("insert-options-scroll", content))
+        .child(
+            row()
+                .gap(8.0)
+                .child(el().grow(1.0))
+                .child(
+                    button(p, "Cancel", false)
+                        .key("insert-options-cancel")
+                        .on_press(|s: &mut AppState| s.cancel_insert_options()),
+                )
+                .child(
+                    button(p, "Insert", true)
+                        .key("insert-options-confirm")
+                        .on_press(|s: &mut AppState| s.confirm_insert_options()),
+                ),
+        );
+    el().key("modal-shade")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .fill(Color::BLACK.alpha(0.30))
+        .on_press(|_: &mut AppState| {})
+        .child(centred(w, h, card))
 }

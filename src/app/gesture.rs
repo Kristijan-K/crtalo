@@ -285,7 +285,15 @@ fn shoelace(points: &[Point]) -> f32 {
 
 impl AppState {
     pub fn track_canvas_cursor(&mut self, x: f32, y: f32) {
-        if self.modal != Modal::None {
+        if self.modal != Modal::None || self.popover.is_some() {
+            return;
+        }
+        if self
+            .chrome
+            .borrow()
+            .iter()
+            .any(|r| x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3])
+        {
             return;
         }
         let [w, h] = self.canvas_size;

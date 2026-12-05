@@ -14,6 +14,7 @@ pub(crate) fn state() -> AppState {
         tool: Tool::Select,
         defaults: Defaults::default(),
         modal: Modal::None,
+        insert_options: None,
         prompt: TextEdit::new(""),
         edit: TextEdit::new(""),
         edit_id: None,
@@ -94,7 +95,7 @@ pub(crate) fn state() -> AppState {
 #[test]
 fn architecture_editor_insert_edit_and_undo() {
     let mut s = state();
-    s.insert_lanes(crate::scene::LaneOrientation::Horizontal);
+    s.insert_lanes(crate::scene::LaneOrientation::Horizontal, 3);
     assert_eq!(s.store.document.elements.len(), 3);
     assert!(s.store.document.elements.iter().all(|e| e.kind == "lane"));
     s.undo(false);
