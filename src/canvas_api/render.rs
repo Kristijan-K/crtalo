@@ -3,6 +3,7 @@
 use super::geometry;
 use super::look::Frame;
 use super::{Host, ImageSource, LookRequest, look};
+use crate::export::spec::Motion;
 use crate::scene::{Document, arrow_points, valid_asset};
 use sha2::{Digest, Sha256};
 use std::ffi::OsString;
@@ -250,8 +251,22 @@ pub fn export(
         ExportFormat::Png => replace_private(out, &picture(shot, directory)?),
         ExportFormat::Svg => svg(shot, out, directory),
         ExportFormat::Pdf => pdf(shot, out, directory),
-        ExportFormat::Mp4 => video(shot, request.seconds, request.show_tip, out, directory),
-        ExportFormat::Gif => gif(shot, request.seconds, request.show_tip, out, directory),
+        ExportFormat::Mp4 => video(
+            shot,
+            request.seconds,
+            request.show_tip,
+            request.motion,
+            out,
+            directory,
+        ),
+        ExportFormat::Gif => gif(
+            shot,
+            request.seconds,
+            request.show_tip,
+            request.motion,
+            out,
+            directory,
+        ),
     }
 }
 
@@ -273,6 +288,7 @@ fn export_window(
             shot,
             request.seconds,
             request.show_tip,
+            request.motion,
             &request.script,
             out,
             directory,
@@ -285,6 +301,7 @@ fn export_window(
                 shot,
                 request.seconds,
                 request.show_tip,
+                request.motion,
                 &request.script,
                 &video,
                 directory,
@@ -322,6 +339,7 @@ pub fn video(
     shot: &Shot,
     seconds: f64,
     show_tip: bool,
+    motion: Motion,
     out: &Path,
     directory: &Path,
 ) -> Result<(), String> {
@@ -337,7 +355,8 @@ pub fn video(
         .arg((seconds - 0.5).max(1.0).to_string())
         .arg("--video")
         .arg(&part)
-        .args(["--fps", &FPS.to_string(), "--frames", &frames.to_string()]);
+        .args(["--fps", &FPS.to_string(), "--frames", &frames.to_string()])
+        .args(motion.arguments());
     if show_tip {
         command.arg("--replay-tip");
     }
@@ -357,13 +376,14 @@ pub fn gif(
     shot: &Shot,
     seconds: f64,
     show_tip: bool,
+    motion: Motion,
     out: &Path,
     directory: &Path,
 ) -> Result<(), String> {
     let name = Uuid::new_v4().simple().to_string();
     let video_path = directory.join(format!("render-{name}.mp4"));
     let part = directory.join(format!("render-{name}.gif"));
-    let result = video(shot, seconds, show_tip, &video_path, directory)
+    let result = video(shot, seconds, show_tip, motion, &video_path, directory)
         .and_then(|()| mp4_to_gif(&video_path, &part, out));
     let _ = fs::remove_file(&video_path);
     let _ = fs::remove_file(&part);
@@ -723,6 +743,7 @@ mod tests {
             show_tip: false,
             chrome: true,
             script: Vec::new(),
+            motion: Default::default(),
         };
         let root = scratch("chrome-svg");
         let error = export(&shot, &request, &root.join("out.svg"), &root).unwrap_err();

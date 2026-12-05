@@ -26,6 +26,7 @@ pub(crate) mod tests;
 pub mod text;
 pub mod timeline;
 
+use crate::scene_frame::{self, SceneReplay};
 pub use assist::{AiPanel, RunView};
 pub use clipboard::PasteIntent;
 pub use replay_bar::{ReplayBar, Speed};
@@ -197,7 +198,12 @@ pub struct AppState {
     /// The panels drawn over the canvas, as `[left, top, right, bottom]` window points, from the
     /// last view. A file dropped over one is placed beside it.
     pub chrome: std::cell::RefCell<Vec<[f32; 4]>>,
-    replay: Option<(Document, bool, crate::replay::ReplayPlan)>,
+    replay: Option<(
+        Document,
+        bool,
+        crate::replay::ReplayPlan,
+        Option<SceneReplay>,
+    )>,
     pub client: Option<Client>,
     pub active_session: Option<String>,
     pub preview: Option<Document>,
@@ -269,6 +275,7 @@ impl AppState {
                 std::process::exit(2);
             });
         let mine_hand = headless.hand.or_else(hand::saved);
+        let canvas = headless.size.unwrap_or([1200.0, 800.0]);
         let replay = replay_settings.map(|(document, target, tip)| {
             let prepared = crate::replay::ReplayPlan::only_themed(
                 &document,
@@ -277,7 +284,27 @@ impl AppState {
                 headless.only.as_ref(),
                 headless.dark,
             );
-            (document, tip, prepared)
+            // A scene replay needs scenes or frames; without them the replay is as it always was.
+            let scenes = headless
+                .replay_scenes
+                .then(|| {
+                    crate::scene_plan::ScenePlan::new(
+                        &document,
+                        target,
+                        mine_hand.as_ref(),
+                        headless.dark,
+                        canvas[0] / canvas[1],
+                        canvas[0],
+                        headless.replay_rest,
+                    )
+                })
+                .flatten()
+                .map(|plan| SceneReplay {
+                    plan,
+                    captions: headless.replay_captions,
+                    dark: headless.dark,
+                });
+            (document, tip, prepared, scenes)
         });
         let mut assets = match (&headless.assets, &file) {
             (Some(folder), _) => Assets::at(folder.clone()),
@@ -405,12 +432,35 @@ impl AppState {
         self.screen_to_world(c[0], c[1])
     }
 
+    /// The size the replay's camera fits: the export's size when drawing headless, else the canvas.
+    fn replay_canvas(&self) -> [f32; 2] {
+        match (self.canvas_only, self.headless.size) {
+            (true, Some(size)) => size,
+            _ => self.canvas_size,
+        }
+    }
+
     /// The viewport to draw with: the window's, or what headless flags ask for.
     pub fn drawn_viewport(&self, size: [f32; 2]) -> Viewport {
         if let Some(viewport) = self.presented_viewport(size, Instant::now()) {
             return viewport;
         }
+        if let Some(viewport) = self
+            .replay_bar
+            .as_ref()
+            .and_then(|bar| bar.followed_viewport(size))
+        {
+            return viewport;
+        }
         if !self.canvas_only {
+            return self.store.document.viewport.clone();
+        }
+        // A scene replay puts its camera in the document it draws.
+        if self
+            .replay
+            .as_ref()
+            .is_some_and(|replay| replay.3.is_some())
+        {
             return self.store.document.viewport.clone();
         }
         // A replay fits the finished drawing, not the part drawn so far.
@@ -501,10 +551,12 @@ const SEGMENT_SLACK: f32 = 1e-4;
 /// those frames are not written, so drawing them would only cost time.
 pub fn replay_frame(
     plan: &crate::replay::ReplayPlan,
+    scenes: Option<&SceneReplay>,
     document: &Document,
     seconds: f32,
     tip: bool,
     from: Option<f32>,
+    canvas: [f32; 2],
 ) -> Document {
     if from.is_some_and(|from| seconds + SEGMENT_SLACK < from) {
         return Document {
@@ -516,14 +568,33 @@ pub fn replay_frame(
             embedded_assets: Default::default(),
         };
     }
-    plan.moment(document, seconds, tip)
+    match scenes {
+        Some(scenes) => scene_frame::frame(
+            &scenes.plan,
+            document,
+            seconds,
+            canvas,
+            tip,
+            scenes.captions.then_some(scenes.dark),
+        ),
+        None => plan.moment(document, seconds, tip),
+    }
 }
 
 pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let expired = s.prune_paste_choice();
-    if let Some((document, tip, plan)) = &s.replay {
+    if let Some((document, tip, plan, scenes)) = &s.replay {
         let seconds = s.headless.until.unwrap_or(clock as f32);
-        s.store.document = replay_frame(plan, document, seconds, *tip, s.headless.replay_from);
+        let canvas = s.replay_canvas();
+        s.store.document = replay_frame(
+            plan,
+            scenes.as_ref(),
+            document,
+            seconds,
+            *tip,
+            s.headless.replay_from,
+            canvas,
+        );
         return true;
     }
     let now = Instant::now();

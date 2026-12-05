@@ -132,6 +132,7 @@ pub fn video(
     shot: &Shot,
     seconds: f64,
     show_tip: bool,
+    motion: crate::export::spec::Motion,
     events: &[Value],
     out: &Path,
     directory: &Path,
@@ -148,7 +149,8 @@ pub fn video(
             .arg((seconds - 0.5).max(1.0).to_string())
             .arg("--video")
             .arg(&part)
-            .args(["--fps", &FPS.to_string(), "--frames", &frames.to_string()]);
+            .args(["--fps", &FPS.to_string(), "--frames", &frames.to_string()])
+            .args(motion.arguments());
         if show_tip {
             command.arg("--replay-tip");
         }

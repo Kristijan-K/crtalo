@@ -331,6 +331,8 @@ pub struct ExportRequest {
     pub chrome: bool,
     /// Checked synthetic events replayed on a copy of the app: clicks, drags and keys.
     pub script: Vec<Value>,
+    /// How a replay's camera moves: scenes, captions and what happens to unassigned elements.
+    pub motion: crate::export::spec::Motion,
 }
 
 /// Where an image comes from.

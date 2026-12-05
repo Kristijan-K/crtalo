@@ -7,8 +7,9 @@
 use super::{AppState, Modal};
 use crate::ai::{self, Event};
 use crate::canvas_api::{ExportFormat, ExportRequest, plan, render};
-use crate::export::spec::{self, Crop, Orientation, Theme};
+use crate::export::spec::{self, Camera, Crop, Motion, Orientation, Theme};
 use crate::scene::Document;
+use crate::scene_plan::Rest;
 use rune::{FileDialogOptions, TextEdit, Tx};
 use std::path::PathBuf;
 
@@ -32,6 +33,10 @@ pub struct ExportState {
     pub seconds: TextEdit,
     pub show_tip: bool,
     pub chrome: bool,
+    /// Whether a replay of a drawing with scenes moves the camera between them.
+    pub camera: Camera,
+    /// Whether each scene is named while it is on screen.
+    pub captions: bool,
     /// The drawing shown by the replay bar, rather than the current editable document.
     pub from_replay: bool,
     /// Why the last attempt did not start; shown in the dialog.
@@ -60,6 +65,8 @@ impl ExportState {
             seconds: TextEdit::new(spec::DEFAULT_SECONDS.to_string()),
             show_tip: true,
             chrome: false,
+            camera: Camera::Scenes,
+            captions: false,
             from_replay: false,
             error: None,
         }
@@ -76,8 +83,8 @@ fn parse_side(edit: &TextEdit) -> Option<u32> {
     Some(value)
 }
 
-fn seconds_text(seconds: f64) -> String {
-    let seconds = seconds.clamp(spec::MIN_SECONDS, spec::MAX_SECONDS);
+fn seconds_text(seconds: f64, longest: f64) -> String {
+    let seconds = seconds.clamp(spec::MIN_SECONDS, longest);
     if (seconds - seconds.round()).abs() < 0.05 {
         format!("{:.0}", seconds)
     } else {
@@ -102,13 +109,20 @@ impl AppState {
         let mut state = ExportState::new(format, theme);
         state.from_replay = from_replay;
         if let Some(bar) = self.replay_bar.as_ref().filter(|_| from_replay) {
-            let seconds = bar
-                .speed
-                .target()
+            let scene_count = bar.scene_plan.as_ref().map(|plan| plan.scenes().len());
+            let longest = if scene_count.is_some() {
+                spec::MAX_SCENE_SECONDS
+            } else {
+                spec::MAX_SECONDS
+            };
+            let wanted = scene_count
+                .and_then(|count| bar.speed.scene_target(count))
+                .or(bar.speed.target());
+            let seconds = wanted
                 .unwrap_or(bar.duration)
                 .max(spec::MIN_SECONDS as f32)
-                .min(spec::MAX_SECONDS as f32);
-            state.seconds = TextEdit::new(seconds_text(seconds as f64));
+                .min(longest as f32);
+            state.seconds = TextEdit::new(seconds_text(seconds as f64, longest));
             state.size = ExportSizeMode::Fixed;
             state.width = TextEdit::new("1280");
             state.height = TextEdit::new("800");
@@ -172,6 +186,42 @@ impl AppState {
         self.export.error = None;
     }
 
+    /// Whether the drawing this export draws has scenes or frames for the camera to follow. A
+    /// replay of one slide has none, so its camera is fixed.
+    pub fn export_has_scenes(&self) -> bool {
+        if self.export.from_replay {
+            return self
+                .replay_bar
+                .as_ref()
+                .is_some_and(|bar| bar.scene_plan.is_some());
+        }
+        !crate::scenes::scenes(&self.store.document).is_empty()
+    }
+
+    /// Whether the dialog offers the camera and caption choices: an MP4 or GIF of scenes.
+    pub fn export_offers_scenes(&self) -> bool {
+        self.export.format.is_video() && self.export_has_scenes()
+    }
+
+    /// The longest replay the dialog accepts: longer when the camera moves between scenes.
+    pub fn export_longest(&self) -> f64 {
+        if self.export_offers_scenes() && self.export.camera == Camera::Scenes {
+            spec::MAX_SCENE_SECONDS
+        } else {
+            spec::MAX_SECONDS
+        }
+    }
+
+    pub fn set_export_camera(&mut self, camera: Camera) {
+        self.export.camera = camera;
+        self.export.error = None;
+    }
+
+    pub fn toggle_export_captions(&mut self) {
+        self.export.captions = !self.export.captions;
+        self.export.error = None;
+    }
+
     pub fn toggle_export_tip(&mut self) {
         self.export.show_tip = !self.export.show_tip;
     }
@@ -225,12 +275,28 @@ impl AppState {
         } else {
             spec::DEFAULT_SECONDS
         };
+        // The camera and captions apply only where the dialog offers them.
+        let offered = self.export_offers_scenes();
+        let camera = if offered {
+            self.export.camera
+        } else {
+            Camera::Fixed
+        };
+        let scenes = offered && camera == Camera::Scenes;
+        let motion = Motion {
+            scenes,
+            captions: scenes && self.export.captions,
+            rest: Rest::Overview,
+        };
         let checks = spec::Checks {
             format,
             size,
             scale: None,
             seconds,
             chrome: self.export.chrome,
+            camera,
+            has_scenes: self.export_has_scenes(),
+            captions: motion.captions,
         };
         if let Err(problem) = spec::validate(&checks) {
             self.export.error = Some(problem.message);
@@ -307,6 +373,7 @@ impl AppState {
                         seconds,
                         show_tip,
                         chrome,
+                        motion,
                     };
                     let tx = s.tx.clone();
                     let waker = s.waker.clone();
@@ -338,6 +405,7 @@ struct ExportJob {
     seconds: f64,
     show_tip: bool,
     chrome: bool,
+    motion: Motion,
 }
 
 impl ExportJob {
@@ -351,6 +419,7 @@ impl ExportJob {
             show_tip: self.show_tip,
             chrome: self.chrome,
             script: Vec::new(),
+            motion: self.motion,
         }
     }
 
@@ -491,6 +560,47 @@ mod tests {
             Some("Replay length must be 2 to 60 seconds.")
         );
         assert!(s.error.is_none());
+    }
+
+    /// A drawing with one frame, which the camera follows as a scene.
+    fn framed() -> crate::scene::Document {
+        let mut frame = crate::scene::Element::new("frame", 0.0, 0.0);
+        frame.id = "f".into();
+        frame.w = 300.0;
+        frame.h = 200.0;
+        crate::scene::Document {
+            elements: vec![frame],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn camera_controls_are_offered_only_for_video_with_scenes() {
+        let mut s = state();
+        s.open_export(ExportFormat::Mp4);
+        assert!(!s.export_offers_scenes(), "no scenes");
+        s.store.document = framed();
+        assert!(s.export_offers_scenes());
+        s.set_export_format(ExportFormat::Png);
+        assert!(!s.export_offers_scenes(), "a picture has no camera");
+    }
+
+    #[test]
+    fn a_scene_replay_of_three_minutes_is_accepted_and_a_plain_one_is_not() {
+        let mut s = state();
+        s.store.document = framed();
+        s.open_export(ExportFormat::Mp4);
+        assert_eq!(s.export_longest(), spec::MAX_SCENE_SECONDS);
+        s.export.seconds = TextEdit::new("180");
+        s.start_export(&mut Tx::default());
+        assert_eq!(s.export.error, None);
+        s.set_export_camera(Camera::Fixed);
+        assert_eq!(s.export_longest(), spec::MAX_SECONDS);
+        s.start_export(&mut Tx::default());
+        assert_eq!(
+            s.export.error.as_deref(),
+            Some("Replay length must be 2 to 60 seconds.")
+        );
     }
 
     #[test]
