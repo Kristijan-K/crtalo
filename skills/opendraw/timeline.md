@@ -93,7 +93,7 @@ A timeline is 760 by 520 units. A timeline with many distinct times is taller. T
 
 ## In the app
 
-Insert ▾ > Timeline places one at the centre of the view and opens its source. Double-click any timeline to edit its source. Ctrl+Enter saves. A source error keeps the editor open and shows its message. Pasting text whose first line is `timeline` makes a timeline.
+Insert ▾ > Timeline places one at the centre of the view and opens its source. Double-click any timeline to edit its source; you can also select it and choose Edit text in the style panel, or press Ctrl+E. Ctrl+Enter saves. A source error keeps the editor open and shows its message. Pasting text whose first line is `timeline` makes a timeline.
 
 The same timeline with milestones, and an arrow that appears at the first job:
 

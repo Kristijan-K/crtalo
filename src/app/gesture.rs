@@ -6,7 +6,7 @@ use super::selection::{self, HANDLES, Handle};
 use super::{AppState, Modal};
 use crate::geometry::{self, Point};
 use crate::scene::{Author, Bindings, Brush, Document, Element};
-use rune::{Cursor, Drag, Phase, TextEdit, WheelEvent};
+use rune::{Cursor, Drag, Phase, WheelEvent};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
@@ -562,18 +562,9 @@ impl AppState {
                     .elements
                     .iter()
                     .find(|e| e.id == id)
-                    .and_then(|e| {
-                        crate::architecture::editor_text(e)
-                            .or_else(|| e.timeline.as_ref().map(|t| t.text.clone()))
-                            .or_else(|| e.markdown.as_ref().map(|m| m.text.clone()))
-                            .or_else(|| e.label.clone())
-                    })
+                    .and_then(|e| super::edit::source_of(e).or_else(|| e.label.clone()))
                     .unwrap_or_default();
-                self.edit_id = Some(id);
-                self.draft_text = None;
-                self.edit = TextEdit::new(value);
-                self.edit.focused = true;
-                self.modal = Modal::Text;
+                self.begin_source_edit(id, value);
                 return;
             }
             if !self.selected.contains(&id) {

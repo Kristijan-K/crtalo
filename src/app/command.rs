@@ -23,7 +23,6 @@ pub enum Tool {
     Pin,
     /// Drag from a spot to a note: an arrow bound to what it starts on, ending in a note box or on another element.
     Callout,
-    Image,
     Code,
     Ui,
     Laser,
@@ -163,6 +162,10 @@ pub enum Command {
     /// Insert a default-size element of this tool's shape kind at the pointer.
     Insert,
     OpenText,
+    /// Choose a picture file with the desktop portal and place it at the pointer.
+    ImportImage,
+    /// Open the selected timeline's, ERD table's or Markdown card's source, as a double-click does.
+    EditSource,
     Undo,
     Redo,
     Delete,
@@ -225,7 +228,8 @@ impl AppState {
         };
         match command {
             Command::SelectTool(_) | Command::Deselect => !busy,
-            Command::Insert | Command::OpenText => !busy,
+            Command::Insert | Command::OpenText | Command::ImportImage => !busy,
+            Command::EditSource => !busy && self.can_edit_source(),
             Command::RenumberPins => {
                 !busy
                     && !super::annotate::series_to_renumber(&self.store.document, &self.selected)
@@ -311,6 +315,10 @@ impl AppState {
             Command::SelectTool(tool) => self.set_tool(tool),
             Command::Insert => self.insert_with_tool(),
             Command::OpenText => self.open_text(),
+            Command::ImportImage => self.choose_image(tx),
+            Command::EditSource => {
+                self.edit_selected_source();
+            }
             Command::Undo => self.undo(false),
             Command::Redo => self.undo(true),
             Command::Delete => self.delete_selected(),

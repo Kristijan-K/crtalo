@@ -39,11 +39,11 @@ Rectangles, ellipses, diamonds, lines, arrows, text, sticky notes, frames and UI
 
 The **Insert ▾** menu under the document title offers *Swimlanes · left to right* (horizontal rows), *Swimlanes · top to bottom* (vertical columns), *Database cylinder*, *ERD table* and *Timeline*. The three lanes are separate editable elements: double-click a name, resize with handles, duplicate a lane to add one, or drag it to reorder. Dropping a shape in a lane makes it a member; moving the lane moves its members, and rotating it turns its unlocked members about its centre. Drag a member out to detach it or into another lane to move it. Cross-lane arrows stay bound to the shapes rather than either lane.
 
-Double-click a newly inserted ERD table to edit it. The first line is its title (a multiline title appears as a JSON-quoted string). Existing fields appear as `#1 name | type | PK/FK`; keep each `#number` with its field when renaming or moving it. Add a field on a new line as `+ name | type | PK/FK`. The numbers are edit-session markers, regenerated when the editor opens; they identify the original rows rather than their position after a reorder. Ctrl+Enter saves; Esc cancels. Drag an arrow to a table row to bind it. Deleting a referenced field is refused until its relationship is detached or deleted; a `+` replacement is a new field, never an implicit rename. Existing imported tables remain unchanged and use the same renderer.
+Double-click a newly inserted ERD table to edit it, or select it and choose **Edit text** in the style panel (Ctrl+E). The first line is its title (a multiline title appears as a JSON-quoted string). Existing fields appear as `#1 name | type | PK/FK`; keep each `#number` with its field when renaming or moving it. Add a field on a new line as `+ name | type | PK/FK`. The numbers are edit-session markers, regenerated when the editor opens; they identify the original rows rather than their position after a reorder. Ctrl+Enter saves; Esc cancels. Drag an arrow to a table row to bind it. Deleting a referenced field is refused until its relationship is detached or deleted; a `+` replacement is a new field, never an implicit rename. Existing imported tables remain unchanged and use the same renderer.
 
 Select a connector and open **More** in the style panel to set each end to **0..1** (circle and bar), **1** (two bars), **0..*** (circle and crow's foot) or **1..*** (bar and crow's foot). The older **one** and **many** styles retain their previous appearance. Mermaid ER import and export preserve the four optionalities.
 
-A **Timeline** is a life or project story on a time axis. Its lanes are columns such as Home, School and Work. Its tracks are people or systems, drawn as coloured lines that can move between lanes, split, merge or end, and its events are labelled dots. The source is plain text (`timeline`, then `lane` and `track` lines, then lines such as `2008 move ana work First job`), so you can double-click to edit it, paste it, or send it with the `place` tool. A source error is shown in the box with its line number. See `skills/opendraw/timeline.md` for the full format.
+A **Timeline** is a life or project story on a time axis. Its lanes are columns such as Home, School and Work. Its tracks are people or systems, drawn as coloured lines that can move between lanes, split, merge or end, and its events are labelled dots. The source is plain text (`timeline`, then `lane` and `track` lines, then lines such as `2008 move ana work First job`), so you can double-click to edit it, select it and choose **Edit text** (Ctrl+E), paste it, or send it with the `place` tool. A source error is shown in the box with its line number. See `skills/opendraw/timeline.md` for the full format.
 
 ### Paste anything
 
@@ -64,6 +64,8 @@ Files work the same way. A `.md` or `.markdown` file becomes a Markdown note, a 
 Files dragged in from a file manager do not reach native Wayland windows yet (see [Current limitations](#current-limitations)).
 
 ### Images and annotation
+
+Press **I** (or choose **Image** in the toolbar's More menu) to pick a picture file with the desktop's file chooser; PNG, JPEG, WebP and SVG are offered, and the picture is placed centred on the pointer. The same checks as paste and drop apply: it must be a regular file of at most 32 MB whose contents decode as a picture, and it is copied into the drawing's assets.
 
 Select a picture to show the image toolbar:
 
@@ -97,7 +99,7 @@ Code cards show syntax-coloured code with line numbers and highlighted lines. Ar
 
 ### Markdown notes
 
-A Markdown note renders its source as formatted text: headings, emphasis, inline code, code blocks, lists, quotes, tables and links (shown as their text, since a note cannot be clicked on the canvas). Insert one from the Insert menu, or paste or drop Markdown. Double-click a note to edit its source; Ctrl+Enter saves and Escape cancels.
+A Markdown note renders its source as formatted text: headings, emphasis, inline code, code blocks, lists, quotes, tables and links (shown as their text, since a note cannot be clicked on the canvas). Insert one from the Insert menu, or paste or drop Markdown. Double-click a note to edit its source, or select it and choose **Edit text** in the style panel (Ctrl+E); Ctrl+Enter saves and Escape cancels.
 
 A note whose text is taller than it is scrolls with the mouse wheel in the window. Scrolling is not saved, not undoable and not part of the drawing: exports (PNG, SVG and PDF), Copy as PNG, replay, presentation and the version preview always show the top of the note. Ctrl+wheel still zooms.
 
@@ -248,7 +250,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `F` | Frame at the pointer |
 | `N` | Pin (numbered marker): click to drop one on the element under the pointer, or on the canvas |
 | ```` | Code card at the pointer (the backtick key) |
-| `I` | Image tool |
+| `I` | Image from a file: choose a PNG, JPEG, WebP or SVG and it lands centred on the pointer |
 | `U`, then `B` / `I` / `K` / `N` | UI button, input, card or navbar |
 | `Y` | Eyedropper |
 | `Q` | Laser pointer |
@@ -265,6 +267,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+Alt+C / Ctrl+Alt+V | Copy style / paste style |
 | Ctrl+Shift+C | Copy the selection (or the whole drawing) as PNG |
 | Ctrl+D | Duplicate |
+| Ctrl+E | Edit the selected ERD table's fields, timeline source or Markdown source (same as double-click) |
 | Delete or Backspace | Delete the selection |
 | Ctrl+G / Ctrl+Shift+G | Group / ungroup |
 | Ctrl+] / Ctrl+[ | Bring forward / send backward |

@@ -194,6 +194,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::Duplicate, tx);
             true
         }
+        Key::Command('e') => {
+            s.run(Command::EditSource, tx);
+            true
+        }
         Key::Command('a') => {
             s.run(Command::SelectAll, tx);
             true
@@ -311,7 +315,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Text(c) if c == "i" => {
-            s.run(Command::SelectTool(Tool::Image), tx);
+            s.run(Command::ImportImage, tx);
             true
         }
         Key::Text(c) if c == "n" => {

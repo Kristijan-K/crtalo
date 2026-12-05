@@ -261,6 +261,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
 
 /// The commands that apply to the current selection, via `AppState::can`.
 const MENU: &[(&str, Command)] = &[
+    ("Edit text…", Command::EditSource),
     ("Delete", Command::Delete),
     ("Duplicate", Command::Duplicate),
     ("Copy", Command::Copy),

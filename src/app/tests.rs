@@ -3870,6 +3870,179 @@ fn switching_tools_cancels_a_waiting_connector() {
 }
 
 #[test]
+fn q_selects_the_laser_and_y_the_eyedropper_as_the_toolbar_says() {
+    let mut rt = rt_for(state());
+    rt.key(key(Key::Text("q".into())));
+    rt.frame(0.016);
+    assert_eq!(rt.state.tool, Tool::Laser);
+    rt.key(key(Key::Text("y".into())));
+    rt.frame(0.016);
+    assert_eq!(rt.state.tool, Tool::Eyedropper);
+    rt.key(key(Key::Text("q".into())));
+    rt.frame(0.016);
+    assert_eq!(rt.state.tool, Tool::Laser, "Q is still the laser");
+}
+
+#[test]
+fn the_image_tool_opens_the_portal_chooser_and_places_the_file_at_the_pointer() {
+    let dir = test_directory("image-import");
+    std::fs::create_dir_all(&dir).unwrap();
+    let picture = dir.join("shot.png");
+    std::fs::write(&picture, png(40)).unwrap();
+
+    let mut rt = rt_for(state());
+    rt.pointer_move(300.0, 250.0);
+    rt.frame(0.016);
+    rt.key(key(Key::Text("i".into())));
+    rt.frame(0.016);
+    let (kind, options) = rt.file_dialog().expect("I asks for an image file");
+    assert_eq!(kind, rune::FileDialogKind::Open);
+    assert_eq!(options.filters[0].0, "Images");
+    assert!(
+        options.filters[0].1.iter().any(|e| e == "png"),
+        "the chooser offers picture files"
+    );
+    rt.resolve_file_dialog(Some(picture)).unwrap();
+    rt.frame(0.02);
+
+    let placed = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.kind == "image")
+        .expect("the chosen picture is placed")
+        .clone();
+    assert!((placed.x + placed.w / 2.0 - 300.0).abs() < 0.01);
+    assert!((placed.y + placed.h / 2.0 - 250.0).abs() < 0.01);
+    assert_eq!(rt.state.selected, [placed.id.clone()]);
+    assert_eq!(rt.state.tool, Tool::Select);
+    let asset = placed.image.as_ref().unwrap().asset.clone();
+    assert!(
+        rt.state.assets.folder().join(asset).is_file(),
+        "the picture is stored as a document asset"
+    );
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_image_chooser_refuses_a_file_that_is_not_a_picture() {
+    let dir = test_directory("image-import-bad");
+    std::fs::create_dir_all(&dir).unwrap();
+    let fake = dir.join("fake.png");
+    std::fs::write(&fake, b"this is text, not a picture").unwrap();
+
+    let mut rt = rt_for(state());
+    rt.key(key(Key::Text("i".into())));
+    rt.frame(0.016);
+    rt.resolve_file_dialog(Some(fake.clone())).unwrap();
+    rt.frame(0.02);
+    assert!(
+        rt.state.store.document.elements.is_empty(),
+        "a file named .png is still checked"
+    );
+    assert!(
+        rt.state
+            .error
+            .as_deref()
+            .is_some_and(|e| e.contains("fake.png") && e.contains("Not a PNG")),
+        "the error names the file and the real problem: {:?}",
+        rt.state.error
+    );
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_edit_command_opens_timeline_erd_and_markdown_sources() {
+    let mut s = state();
+    let mut tx = Tx::default();
+    s.store.document.elements.push(rect_at("box", 300.0, 300.0));
+    s.selected = vec!["box".into()];
+    assert!(!s.can(&Command::EditSource));
+    s.run(Command::EditSource, &mut tx);
+    assert!(s.modal == Modal::None, "a plain rectangle has no source");
+
+    s.insert_erd();
+    let erd = s.selected[0].clone();
+    let erd_source = s
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == erd)
+        .and_then(crate::architecture::editor_text)
+        .unwrap();
+    assert!(s.can(&Command::EditSource));
+    s.run(Command::EditSource, &mut tx);
+    assert!(s.modal == Modal::Text);
+    assert_eq!(s.edit_id.as_deref(), Some(erd.as_str()));
+    assert_eq!(s.edit.text, erd_source);
+    s.finish_text(true);
+
+    s.insert_timeline();
+    s.finish_text(true);
+    let timeline = s.selected[0].clone();
+    s.run(Command::EditSource, &mut tx);
+    assert!(s.modal == Modal::Text);
+    assert_eq!(s.edit_id.as_deref(), Some(timeline.as_str()));
+    assert_eq!(s.edit.text, crate::timeline::EXAMPLE);
+    s.finish_text(true);
+
+    let mut card = Element::new("markdown", 400.0, 300.0);
+    card.markdown.as_mut().unwrap().text = "# Note".into();
+    let markdown = card.id.clone();
+    s.store.document.elements.push(card);
+    s.selected = vec![markdown.clone()];
+    s.run(Command::EditSource, &mut tx);
+    assert!(s.modal == Modal::Text);
+    assert_eq!(s.edit_id.as_deref(), Some(markdown.as_str()));
+    assert_eq!(s.edit.text, "# Note");
+    s.finish_text(true);
+
+    s.store
+        .document
+        .elements
+        .iter_mut()
+        .find(|e| e.id == markdown)
+        .unwrap()
+        .locked = true;
+    s.selected = vec![markdown];
+    assert!(!s.can(&Command::EditSource), "a locked element stays shut");
+}
+
+#[test]
+fn ctrl_e_opens_the_selected_markdown_source_and_double_click_still_does() {
+    let mut s = state();
+    let mut card = Element::new("markdown", 0.0, 0.0);
+    card.id = "md".into();
+    (card.x, card.y, card.w, card.h) = (100.0, 100.0, 420.0, 200.0);
+    card.markdown.as_mut().unwrap().text = "# Old".into();
+    s.store.document.elements.push(card);
+    s.selected = vec!["md".into()];
+    let mut rt = rt_for(s);
+    rt.key(cmd('e', Mods::default()));
+    rt.frame(0.016);
+    assert!(matches!(rt.state.modal, Modal::Text));
+    assert_eq!(rt.state.edit.text, "# Old");
+    rt.update(|s, _| s.finish_text(true));
+    rt.frame(0.02);
+
+    rt.pointer_down(300.0, 160.0);
+    rt.pointer_up(300.0, 160.0);
+    rt.frame(0.02);
+    rt.pointer_down(300.0, 160.0);
+    rt.pointer_up(300.0, 160.0);
+    rt.frame(0.05);
+    assert!(
+        matches!(rt.state.modal, Modal::Text),
+        "double-click still opens the source"
+    );
+}
+
+#[test]
 fn a_drag_with_a_connector_tool_still_binds_and_drops_a_waiting_click() {
     let mut s = state();
     s.store.document.elements.push(rect_at("a", 300.0, 300.0));

@@ -677,19 +677,14 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
 #[derive(Clone, Copy)]
 enum MoreAction {
     Tool(Tool),
+    Image,
     Stamps,
     Code,
     Ui,
 }
 
 const MORE_TOOLS: &[(&str, &str, &str, &str, MoreAction)] = &[
-    (
-        "tool-image",
-        "image",
-        "Image",
-        "I",
-        MoreAction::Tool(Tool::Image),
-    ),
+    ("tool-image", "image", "Image", "I", MoreAction::Image),
     ("tool-code", "code", "Code card", "`", MoreAction::Code),
     ("tool-stamps", "image", "Stamps", "", MoreAction::Stamps),
     ("tool-ui", "ui", "UI primitive", "U", MoreAction::Ui),
@@ -697,14 +692,14 @@ const MORE_TOOLS: &[(&str, &str, &str, &str, MoreAction)] = &[
         "tool-laser",
         "laser",
         "Laser pointer",
-        "Y",
+        "Q",
         MoreAction::Tool(Tool::Laser),
     ),
     (
         "tool-eyedropper",
         "eyedropper",
         "Eyedropper",
-        "Q",
+        "Y",
         MoreAction::Tool(Tool::Eyedropper),
     ),
     (
@@ -719,6 +714,7 @@ const MORE_TOOLS: &[(&str, &str, &str, &str, MoreAction)] = &[
 fn run_more(s: &mut AppState, action: MoreAction, tx: &mut rune::Tx) {
     s.popover = None;
     match action {
+        MoreAction::Image => s.run(Command::ImportImage, tx),
         MoreAction::Stamps => s.open_stamps(),
         MoreAction::Tool(tool) => s.run(Command::SelectTool(tool), tx),
         MoreAction::Code => s.insert("code"),
@@ -736,7 +732,7 @@ fn more_tool_button(p: &Palette, s: &AppState, item: &(&str, &str, &str, &str, M
     let on = match action {
         MoreAction::Tool(tool) => s.tool == tool,
         MoreAction::Ui => s.modal == Modal::Picker,
-        MoreAction::Code | MoreAction::Stamps => false,
+        MoreAction::Image | MoreAction::Code | MoreAction::Stamps => false,
     };
     tool(p, key, glyph, name, shortcut, on)
         .on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx))
@@ -750,7 +746,7 @@ pub(super) fn more_flyout(s: &AppState, p: &Palette, x: f32) -> El {
         let on = match action {
             MoreAction::Tool(tool) => s.tool == tool,
             MoreAction::Ui => s.modal == Modal::Picker,
-            MoreAction::Code | MoreAction::Stamps => false,
+            MoreAction::Image | MoreAction::Code | MoreAction::Stamps => false,
         };
         body = body.child(
             row()
@@ -994,4 +990,24 @@ pub(super) fn file_menu(p: &Palette, embed: bool) -> El {
         .child(body)
         .absolute(20.0, 76.0)
         .w(190.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shortcut(name: &str) -> &'static str {
+        MORE_TOOLS
+            .iter()
+            .find(|item| item.2 == name)
+            .unwrap_or_else(|| panic!("{name} is in the toolbar"))
+            .3
+    }
+
+    #[test]
+    fn the_toolbar_keycaps_match_the_keys_that_select_laser_and_eyedropper() {
+        assert_eq!(shortcut("Laser pointer"), "Q");
+        assert_eq!(shortcut("Eyedropper"), "Y");
+        assert_eq!(shortcut("Image"), "I");
+    }
 }
