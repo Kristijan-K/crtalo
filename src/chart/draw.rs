@@ -1,14 +1,16 @@
 //! Turns a chart's plan into ordinary elements. Each part becomes the element it would be drawn as on
 //! its own, placed in the chart's own coordinates. Charts ignore rotation, as timelines do.
 use super::layout::{Plan, Shape};
+use super::reveal;
 use super::{Chart, Look};
 use crate::geometry::Point;
 use crate::scene::{Align, Dash, Element, FillStyle, Style};
 
 const ERROR: &str = "#e03131";
 
-/// The elements a chart's plan draws. A part whose replay order is after `reveal` is left out, so a
-/// replay that has not reached it shows nothing of it yet. None draws every part.
+/// The elements a chart's plan draws. `reveal` (0 to 1) is how far through its replay the chart is: a
+/// part is drawn as far as the replay has got with it, and a part not yet reached is left out. None draws
+/// every part whole. A plan with no time at all is drawn whole whatever the reveal.
 pub(super) fn children(
     owner: &Element,
     chart: &Chart,
@@ -16,13 +18,22 @@ pub(super) fn children(
     reveal: Option<f32>,
 ) -> Vec<Element> {
     let look = chart.look.unwrap_or(Look::Clean);
+    let seconds = plan.seconds();
+    let now = match reveal {
+        Some(p) if seconds > 0.0 => Some(p.clamp(0.0, 1.0) * seconds),
+        Some(_) => Some(f32::MAX),
+        None => None,
+    };
     let mut out: Vec<Element> = Vec::new();
-    for part in &plan.parts {
-        if reveal.is_some_and(|p| part.order > p) {
+    for (n, part) in plan.parts.iter().enumerate() {
+        let drawn = match now {
+            Some(t) => reveal::shape_at(part, t),
+            None => Some(part.shape.clone()),
+        };
+        let Some(shape) = drawn else {
             continue;
-        }
-        let n = out.len();
-        let made = match &part.shape {
+        };
+        let made = match &shape {
             Shape::Box { rect, colour, fill } => Some(base(
                 owner,
                 n,

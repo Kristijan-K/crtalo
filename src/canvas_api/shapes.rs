@@ -704,10 +704,17 @@ fn check_mark(
     let Some(target) = target else {
         return;
     };
-    let ids: Vec<String> = crate::timeline::marks(target)
-        .into_iter()
-        .map(|m| m.id)
-        .collect();
+    let ids: Vec<String> = if target.kind == "chart" {
+        crate::chart::shown_marks(target, &|name| draft.element(name))
+            .into_iter()
+            .map(|m| m.id)
+            .collect()
+    } else {
+        crate::timeline::marks(target)
+            .into_iter()
+            .map(|m| m.id)
+            .collect()
+    };
     if !ids.contains(mark) {
         let have = if ids.is_empty() {
             "none".to_owned()

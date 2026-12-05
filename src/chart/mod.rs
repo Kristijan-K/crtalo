@@ -8,6 +8,9 @@
 mod draw;
 mod expr;
 mod layout;
+mod reveal;
+
+pub use reveal::Stretch;
 
 use crate::scene::{Dash, Element, FillStyle, valid_color};
 use expr::Expr;
@@ -1150,8 +1153,8 @@ pub fn expand_linked<'a>(
     }
 }
 
-/// The ordinary elements a chart is drawn as. `reveal` (0 to 1) draws the replay's state; None
-/// draws the whole chart. A source that does not parse draws an error card, as a timeline does.
+/// The ordinary elements a chart is drawn as. `reveal` (0 to 1) draws the replay's state, each part as far
+/// as the replay has got with it; None draws the whole chart. A source that does not parse draws an error card, as a timeline does.
 pub fn expand(e: &Element, reveal: Option<f32>) -> Vec<Element> {
     match parse(source(e)) {
         Ok(chart) if chart.data_from.is_some() => {
@@ -1219,6 +1222,92 @@ pub fn mark_point(e: &Element, id: &str) -> Option<[f32; 2]> {
         .into_iter()
         .find(|m| m.id == id && m.shown)
         .map(|m| m.point)
+}
+
+/// The data points of a chart as they are drawn: a chart linked to a table reads the table's rows first. A
+/// link that does not resolve has none.
+pub fn shown_marks<'a>(e: &Element, find: &dyn Fn(&str) -> Option<&'a Element>) -> Vec<MarkSpot> {
+    match linked(e, find) {
+        Ok(Some(resolved)) => marks(&resolved),
+        Ok(None) => marks(e),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Where a data point is, in world coordinates, as the chart is drawn (its link resolved first). A chart's
+/// marks never move during a replay, so this is the final place of the point.
+pub fn shown_mark_point<'a>(
+    e: &Element,
+    find: &dyn Fn(&str) -> Option<&'a Element>,
+    id: &str,
+) -> Option<[f32; 2]> {
+    shown_marks(e, find)
+        .into_iter()
+        .find(|m| m.id == id && m.shown)
+        .map(|m| m.point)
+}
+
+/// The id of the data point nearest a world point, if it is within `within` world units.
+pub fn nearest_mark<'a>(
+    e: &Element,
+    find: &dyn Fn(&str) -> Option<&'a Element>,
+    world: [f32; 2],
+    within: f32,
+) -> Option<String> {
+    shown_marks(e, find)
+        .into_iter()
+        .map(|m| ((m.point[0] - world[0]).hypot(m.point[1] - world[1]), m.id))
+        .filter(|(distance, _)| *distance <= within)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id)| id)
+}
+
+/// How a chart replays. `Grow` draws its axes, then its data growing out of them, then its labels.
+/// `Pen` draws each ordinary element it expands to, in turn. `Whole` pops it in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replay {
+    Grow,
+    Pen,
+    Whole,
+}
+
+/// The replay a chart's source asks for: its `replay` word, or else its look (a clean chart grows, a
+/// hand-drawn one is drawn with the pen). None when the source does not parse.
+pub fn replay_mode(e: &Element) -> Option<Replay> {
+    let chart = parse(source(e)).ok()?;
+    Some(match chart.replay.as_deref() {
+        Some("pen") => Replay::Pen,
+        Some("none") => Replay::Whole,
+        Some(_) => Replay::Grow,
+        None => match chart.look.unwrap_or_default() {
+            Look::Clean => Replay::Grow,
+            Look::Hand => Replay::Pen,
+        },
+    })
+}
+
+/// A chart's replay as it grows: how many seconds it takes, and the stretches the pen travels over it in
+/// turn. The stretches are in element coordinates and cover the replay from its first second to its last.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Timing {
+    pub seconds: f32,
+    pub stretches: Vec<Stretch>,
+}
+
+/// The growing replay of a chart, with its table's rows resolved first. None when the source does not
+/// parse or its link does not resolve, in which case the chart is shown whole.
+pub fn timing<'a>(e: &Element, find: &dyn Fn(&str) -> Option<&'a Element>) -> Option<Timing> {
+    let resolved = linked(e, find).ok()?;
+    let shown = resolved.as_ref().unwrap_or(e);
+    let chart = parse(source(shown)).ok()?;
+    if chart.data_from.is_some() {
+        return None;
+    }
+    let plan = layout::plan(&chart, shown.w, shown.h);
+    Some(Timing {
+        seconds: plan.seconds(),
+        stretches: reveal::stretches(&plan),
+    })
 }
 
 /// The id of the data point under a world point. The chart editor's hover uses it (phase 2), so it

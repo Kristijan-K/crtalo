@@ -1428,6 +1428,11 @@ fn anchor_at(document: &Document, id: &str, point: Point) -> Option<crate::scene
     if e.timeline.is_some() {
         return crate::timeline::nearest_mark(e, point, MARK_SNAP).map(crate::scene::Anchor::Mark);
     }
+    if e.chart.is_some() {
+        let find = |name: &str| document.elements.iter().find(|d| d.id == name);
+        return crate::chart::nearest_mark(e, &find, point, MARK_SNAP)
+            .map(crate::scene::Anchor::Mark);
+    }
     table_row_at(document, id, point)
 }
 
