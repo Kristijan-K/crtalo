@@ -875,3 +875,313 @@ fn a_scene_replay_numbers_each_scene_on_the_scrubber_and_offers_follow_after_a_p
     assert!(rt.state.replay_bar.as_ref().expect("a replay").following);
     assert!(!has(&rt, "replay-follow"));
 }
+
+// Scenes in the editor: the Scenes layer, the Scene tool, the Scenes panel and Suggest. See
+// scene_edit.rs for the rules these tests check.
+
+fn scene_at(id: &str, order: u32, x: f32, y: f32, w: f32, h: f32) -> crate::scene::Element {
+    let mut e = crate::scene::Element::new("scene", x, y);
+    e.id = id.into();
+    e.x = x;
+    e.y = y;
+    e.w = w;
+    e.h = h;
+    e.label = Some(format!("Scene {order}"));
+    e.scene = Some(crate::scene::SceneSettings {
+        order,
+        hold: None,
+        transition: crate::scene::Transition::Glide,
+    });
+    e
+}
+
+fn scene_ids_of(rt: &Runtime<AppState>) -> Vec<String> {
+    rt.state.scene_ids()
+}
+
+fn scene_element<'a>(rt: &'a Runtime<AppState>, id: &str) -> &'a crate::scene::Element {
+    rt.state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == id)
+        .unwrap()
+}
+
+fn history_len(rt: &Runtime<AppState>) -> usize {
+    rt.state.store.history().count()
+}
+
+fn escape(rt: &mut Runtime<AppState>) {
+    rt.key(rune::KeyEvent {
+        key: rune::Key::Escape,
+        mods: rune::Mods::default(),
+    });
+    rt.frame(0.02);
+}
+
+#[test]
+fn the_scene_tool_sits_by_region_and_choosing_it_shows_the_layer() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    assert!(!rt.state.scenes_layer, "the layer starts hidden");
+    assert!(
+        has(&rt, "tool-scene"),
+        "the Scene tool has a toolbar button"
+    );
+    click(&mut rt, "tool-scene");
+    assert_eq!(rt.state.tool, Tool::Scene);
+    assert!(rt.state.scenes_layer);
+}
+
+#[test]
+fn a_drag_with_the_scene_tool_makes_a_sixteen_by_ten_scene_that_one_undo_removes() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    click(&mut rt, "tool-scene");
+    let before = rt.state.store.document.clone();
+    drag(&mut rt, [300.0, 200.0], [620.0, 300.0]);
+    let ids = scene_ids_of(&rt);
+    assert_eq!(ids.len(), 1, "one scene was made");
+    let e = scene_element(&rt, &ids[0]);
+    assert!((e.w / e.h - 1.6).abs() < 0.001, "16:10 by default: {e:?}");
+    assert_eq!(e.scene.as_ref().unwrap().order, 1);
+    assert_eq!(e.label.as_deref(), Some("Scene 1"));
+    assert_eq!(rt.state.selected, ids, "the new scene is selected");
+    assert_eq!(rt.state.tool, Tool::Select, "the tool returns to Select");
+    rt.state.undo(false);
+    assert_eq!(rt.state.store.document, before, "one undo removes it");
+}
+
+#[test]
+fn holding_shift_while_dragging_with_the_scene_tool_keeps_a_free_rectangle() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    click(&mut rt, "tool-scene");
+    rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods {
+        shift: true,
+        ..rune::Mods::default()
+    }));
+    drag(&mut rt, [300.0, 200.0], [620.0, 300.0]);
+    rt.physical_input(rune::PhysicalInput::Modifiers(rune::Mods::default()));
+    let id = scene_ids_of(&rt).remove(0);
+    let e = scene_element(&rt, &id);
+    assert_eq!((e.w, e.h), (320.0, 100.0), "the drag's own size");
+}
+
+#[test]
+fn with_the_layer_hidden_a_click_on_a_scene_picks_the_shape_under_it() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("box", 300.0, 200.0));
+    s.store
+        .document
+        .elements
+        .push(scene_at("s", 1, 300.0, 200.0, 160.0, 100.0));
+    s.store
+        .document
+        .elements
+        .push(scene_at("empty", 2, 700.0, 200.0, 160.0, 100.0));
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    let at = |rt: &Runtime<AppState>, x: f32, y: f32| rt.state.world_to_screen(x, y);
+
+    let [x, y] = at(&rt, 380.0, 250.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.selected,
+        ["box"],
+        "the scene is not there to click"
+    );
+
+    let [x, y] = at(&rt, 780.0, 250.0);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.02);
+    assert!(rt.state.selected.is_empty(), "a scene alone is not picked");
+
+    rt.state.select_all();
+    assert_eq!(rt.state.selected, ["box"], "select-all leaves scenes out");
+}
+
+#[test]
+fn with_the_layer_shown_a_click_selects_a_scene_and_a_drag_moves_it() {
+    let mut s = state();
+    s.layers_panel = true;
+    s.store
+        .document
+        .elements
+        .push(scene_at("s", 1, 300.0, 200.0, 160.0, 100.0));
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    click(&mut rt, "scenes-layer-toggle");
+    assert!(rt.state.scenes_layer);
+    let [x, y] = rt.state.world_to_screen(380.0, 250.0);
+    drag(&mut rt, [x, y], [x + 50.0, y + 20.0]);
+    assert_eq!(rt.state.selected, ["s"]);
+    let e = scene_element(&rt, "s");
+    assert_eq!((e.x, e.y), (350.0, 220.0), "the scene moved with the drag");
+}
+
+#[test]
+fn the_file_menu_shows_and_hides_the_scenes() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    click(&mut rt, "file-menu-trigger");
+    click(&mut rt, "menu-show-scenes");
+    assert!(rt.state.scenes_layer);
+    click(&mut rt, "file-menu-trigger");
+    click(&mut rt, "menu-show-scenes");
+    assert!(!rt.state.scenes_layer);
+}
+
+#[test]
+fn the_scenes_panel_lists_scenes_and_moves_them_in_one_step_each() {
+    let mut s = state();
+    s.layers_panel = true;
+    s.scenes_layer = true;
+    for (id, order, x) in [("a", 1, 0.0), ("b", 2, 400.0), ("c", 3, 800.0)] {
+        s.store
+            .document
+            .elements
+            .push(scene_at(id, order, x, 0.0, 300.0, 188.0));
+    }
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    for n in 1..=3 {
+        assert!(has(&rt, &format!("scene-row-{n}")), "row {n} is listed");
+    }
+    let steps = history_len(&rt);
+    click(&mut rt, "scene-up-2");
+    assert_eq!(scene_ids_of(&rt), ["b", "a", "c"]);
+    assert_eq!(history_len(&rt), steps + 1, "one undo step");
+    assert_eq!(scene_element(&rt, "b").scene.as_ref().unwrap().order, 1);
+}
+
+#[test]
+fn the_scenes_panel_changes_transition_and_hold_and_delete_renumbers() {
+    let mut s = state();
+    s.layers_panel = true;
+    s.scenes_layer = true;
+    for (id, order, x) in [("a", 1, 0.0), ("b", 2, 400.0), ("c", 3, 800.0)] {
+        s.store
+            .document
+            .elements
+            .push(scene_at(id, order, x, 0.0, 300.0, 188.0));
+    }
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+
+    let steps = history_len(&rt);
+    click(&mut rt, "scene-transition-1");
+    assert_eq!(
+        scene_element(&rt, "a").scene.as_ref().unwrap().transition,
+        crate::scene::Transition::Cut
+    );
+    assert_eq!(history_len(&rt), steps + 1);
+
+    click(&mut rt, "scene-hold-more-1");
+    let hold = scene_element(&rt, "a").scene.as_ref().unwrap().hold;
+    assert!(hold.is_some_and(|h| (h - 0.8).abs() < 1e-6), "{hold:?}");
+    assert!(has(&rt, "scene-hold-1"));
+
+    click(&mut rt, "scene-delete-2");
+    assert_eq!(scene_ids_of(&rt), ["a", "c"]);
+    let orders: Vec<u32> = ["a", "c"]
+        .iter()
+        .map(|id| scene_element(&rt, id).scene.as_ref().unwrap().order)
+        .collect();
+    assert_eq!(orders, [1, 2], "the scene after the deleted one moves up");
+    assert!(!has(&rt, "scene-row-3"));
+}
+
+#[test]
+fn suggest_scenes_shows_ghosts_that_change_nothing_until_applied_or_discarded() {
+    let mut s = two_clusters();
+    s.layers_panel = true;
+    s.scenes_layer = true;
+    let before = s.store.document.clone();
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+
+    click(&mut rt, "scenes-suggest");
+    assert!(has(&rt, "scene-ghost-1") && has(&rt, "scene-ghost-2"));
+    assert_eq!(
+        rt.state.store.document, before,
+        "suggesting changes nothing"
+    );
+
+    click(&mut rt, "scenes-suggest-discard");
+    assert!(!has(&rt, "scene-ghost-1"));
+    assert_eq!(
+        rt.state.store.document, before,
+        "discard leaves the drawing"
+    );
+
+    click(&mut rt, "scenes-suggest");
+    let steps = history_len(&rt);
+    click(&mut rt, "scenes-suggest-apply");
+    assert_eq!(scene_ids_of(&rt).len(), 2, "apply adds one scene per ghost");
+    assert_eq!(history_len(&rt), steps + 1, "apply is one undo step");
+    assert!(!has(&rt, "scene-ghost-1"), "the ghosts go once applied");
+    rt.state.undo(false);
+    assert_eq!(rt.state.store.document, before);
+}
+
+#[test]
+fn escape_discards_suggested_scenes_and_leaves_the_drawing() {
+    let mut s = two_clusters();
+    s.layers_panel = true;
+    s.scenes_layer = true;
+    let before = s.store.document.clone();
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    click(&mut rt, "scenes-suggest");
+    assert!(has(&rt, "scene-ghost-1"));
+    escape(&mut rt);
+    assert!(!has(&rt, "scene-ghost-1"), "Escape removes the ghosts");
+    assert_eq!(rt.state.store.document, before);
+}
+
+#[test]
+fn make_scene_turns_the_marked_region_into_the_next_scene() {
+    let mut rt = rt_sized(two_clusters(), 1440.0, 900.0);
+    click(&mut rt, "tool-region");
+    drag(&mut rt, [180.0, 270.0], [520.0, 400.0]);
+    let [l, t, r, b] = rt.state.region.expect("a region is marked");
+    click(&mut rt, "region-make-scene");
+    assert!(rt.state.scenes_layer, "making a scene shows the layer");
+    let ids = scene_ids_of(&rt);
+    assert_eq!(ids.len(), 1);
+    let e = scene_element(&rt, &ids[0]);
+    let close = |a: f32, b: f32| (a - b).abs() < 0.001;
+    assert!(close(e.x, l) && close(e.y, t), "{e:?}");
+    assert!(close(e.x + e.w, r) && close(e.y + e.h, b), "{e:?}");
+}
+
+#[test]
+fn the_picture_of_a_drawing_never_shows_the_scenes_or_their_badges() {
+    let with_layer = || {
+        let mut s = state();
+        s.store
+            .document
+            .elements
+            .push(scene_at("s", 1, 100.0, 100.0, 300.0, 188.0));
+        s.scenes_layer = true;
+        s
+    };
+    let shown = rt_sized(with_layer(), 1440.0, 900.0);
+    assert!(has(&shown, "scene-overlay") && has(&shown, "scene-badge-1"));
+
+    let mut s = with_layer();
+    s.canvas_only = true;
+    let picture = rt_sized(s, 1440.0, 900.0);
+    assert!(!has(&picture, "scene-overlay"), "no outline in a picture");
+    assert!(!has(&picture, "scene-badge-1"), "no badge in a picture");
+}
+
+#[test]
+fn a_presentation_never_shows_the_scenes_layer_even_when_it_is_on() {
+    let mut s = state();
+    s.store
+        .document
+        .elements
+        .push(scene_at("s", 1, 100.0, 100.0, 300.0, 188.0));
+    s.scenes_layer = true;
+    s.start_presenting();
+    let rt = rt_sized(s, 1440.0, 900.0);
+    assert!(!has(&rt, "scene-overlay"));
+    assert!(!has(&rt, "scene-badge-1"));
+}

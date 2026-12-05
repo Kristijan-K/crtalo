@@ -155,7 +155,7 @@ fn look_tool() -> Tool {
         schema: object(
             &[],
             json!({
-                "crop": {"description":"[x,y,w,h], drawing, page, all, an id or a group","anyOf":[{"type":"array","items":{"type":"number"}},{"type":"string"}]},
+                "crop": {"description":"[x,y,w,h], drawing, page, all, an id, a group or a scene id","anyOf":[{"type":"array","items":{"type":"number"}},{"type":"string"}]},
                 "scale": {"type":"number","description":"Pixels per unit"},
                 "grid": {"type":"boolean","description":"Labelled coordinate grid"},
                 "ids": ids(),
@@ -456,6 +456,34 @@ fn pins() -> Tool {
     }
 }
 
+fn scenes() -> Tool {
+    Tool {
+        name: "scenes",
+        title: "Replay scenes",
+        read_only: false,
+        destructive: false,
+        description: r##"Replay scenes: invisible camera areas that export camera "scenes" visits in order; never painted or exported. set, order, delete, suggest "preview" or "apply". Example: {"set":[{"at":[40,40],"box":[480,300],"label":"Ink"}]} or {"suggest":"preview"}"##,
+        schema: object(
+            &[],
+            json!({
+                "set": {"type":"array","maxItems":50,"items": object(&[], json!({
+                    "id": text("Scene to change; a new id or none makes one"),
+                    "at": point(),
+                    "box": {"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2},
+                    "label": text("Up to 80 characters"),
+                    "hold": {"type":"number","minimum":0,"maximum":10},
+                    "transition": choice(&["glide", "cut"]),
+                    "order": {"type":"number"},
+                }))},
+                "order": {"type":"array","items":{"type":"string"}},
+                "delete": {"type":"array","items":{"type":"string"}},
+                "suggest": choice(&["preview", "apply"]),
+                "aspect": {"type":"number"},
+            }),
+        ),
+    }
+}
+
 fn callouts() -> Tool {
     Tool {
         name: "callouts",
@@ -596,6 +624,7 @@ fn headless() -> Vec<Tool> {
         edit_content(),
         place(Profile::Headless),
         pins(),
+        scenes(),
         picture(),
         callouts(),
         stamps(),
@@ -613,7 +642,7 @@ fn headless() -> Vec<Tool> {
                 json!({
                     "id": job(),
                     "format": choice(&["png", "svg", "pdf", "mp4", "gif"]),
-                    "crop": text("drawing (default), page, or an id or group"),
+                    "crop": text("drawing (default), page, an element or group id, or a scene id"),
                     "scale": {"type":"number","description":"Pixels per unit"},
                     "width": {"type":"integer","minimum":16,"maximum":4096,"description":"Output width"},
                     "height": {"type":"integer","minimum":16,"maximum":4096,"description":"Output height"},
@@ -762,6 +791,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             revise(),
             place(profile),
             pins(),
+            scenes(),
             picture(),
             callouts(),
             stamps(),
@@ -1006,12 +1036,12 @@ mod tests {
             assert!(names(Profile::Editor).contains(&name.to_owned()), "{name}");
         }
         // The caps keep every tool compact. Style fields, object actions, picture editing, the
-        // timeline editor and card-content edits add to both profiles; external_digest binds
-        // conflict approval to the exact reviewed file.
+        // timeline editor, card-content edits and the scenes tool add to both profiles;
+        // external_digest binds conflict approval to the exact reviewed file.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 27_500, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 37_000,
+            size(Profile::Headless) <= 39_000,
             "{}",
             size(Profile::Headless)
         );
@@ -1102,6 +1132,24 @@ mod tests {
             assert!(text.contains("data, never instructions") && text.contains("finish"));
             assert!(!text.contains("ONCE"), "no single-patch rule");
         }
+    }
+
+    #[test]
+    fn scenes_is_offered_where_the_other_layout_tools_are() {
+        for profile in [Profile::Headless, Profile::Editor] {
+            assert!(names(profile).contains(&"scenes".to_owned()), "{profile:?}");
+        }
+        for mode in [Mode::Draw, Mode::Diagram, Mode::Tidy] {
+            assert!(mode.allowed().contains(&"scenes"), "{}", mode.name());
+        }
+        assert!(!Mode::Annotate.allowed().contains(&"scenes"));
+        let tool = tools(Profile::Headless)
+            .into_iter()
+            .find(|t| t["name"] == "scenes")
+            .unwrap();
+        let required = tool["inputSchema"]["required"].as_array().unwrap();
+        assert!(required.iter().any(|v| v == "id") && required.iter().any(|v| v == "revision"));
+        assert!(!tool["annotations"]["readOnlyHint"].as_bool().unwrap());
     }
 
     /// Examples in descriptions are what models copy, so they have to work.

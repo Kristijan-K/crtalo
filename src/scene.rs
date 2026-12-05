@@ -703,7 +703,8 @@ impl Document {
         Ok(())
     }
 
-    /// The topmost visible element under a world point.
+    /// The topmost visible element under a world point. Tests use it; the editor uses `hit_where`.
+    #[cfg(test)]
     pub fn hit(&self, x: f32, y: f32) -> Option<String> {
         geometry::hit(self, x, y)
     }

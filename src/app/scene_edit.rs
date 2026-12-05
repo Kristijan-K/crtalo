@@ -1,0 +1,573 @@
+//! Scenes in the editor: the Scenes layer, the Scene tool, the Scenes panel's actions, Make scene
+//! from a region and Suggest scenes. A scene is a `scene` element (see scenes.rs). It is never
+//! painted and never counted as content. This file decides when the editor shows and picks scenes,
+//! and it keeps their numbers in order when one is added, moved or removed.
+//!
+//! The Scenes layer is a window setting: it is never saved or undone. While it is off a scene is
+//! not drawn, cannot be hit, selected, marqueed, snapped to or erased, so it never gets in the way
+//! of drawing.
+use super::command::Tool;
+use super::{AppState, Modal};
+use crate::canvas_api::tidy::ids_in;
+use crate::geometry::Point;
+use crate::scene::{Document, Element, SceneSettings, Transition};
+use crate::scenes::{self, DEFAULT_HOLD};
+use std::collections::HashSet;
+
+/// The shape of a new scene: 16:10, the default export size of 1280 by 800.
+pub const ASPECT: f32 = 1.6;
+/// The longest hold a scene can be given, in seconds.
+pub const MAX_HOLD: f32 = 5.0;
+/// The step of the hold stepper, in seconds.
+pub const HOLD_STEP: f32 = 0.2;
+/// A drag shorter than this many screen points is a click, which makes no scene.
+const MIN_DRAG: f32 = 8.0;
+
+/// Whether an element can be hit, selected, marqueed, snapped to or erased: every element, except
+/// a scene while the Scenes layer is off.
+pub fn can_pick_with(scenes_layer: bool, e: &Element) -> bool {
+    scenes_layer || e.kind != "scene"
+}
+
+/// The number a new scene takes: one more than the largest in use, or 1 for the first.
+pub fn next_order(document: &Document) -> u32 {
+    document
+        .elements
+        .iter()
+        .filter(|e| e.kind == "scene")
+        .map(|e| e.scene.as_ref().map_or(0, |s| s.order))
+        .max()
+        .map_or(1, |max| max + 1)
+}
+
+/// A new scene over `rect` (`[left, top, right, bottom]`), numbered `order` and named after it.
+pub fn new_scene(order: u32, rect: [f32; 4]) -> Element {
+    let mut e = Element::new("scene", rect[0], rect[1]);
+    e.x = rect[0];
+    e.y = rect[1];
+    e.w = rect[2] - rect[0];
+    e.h = rect[3] - rect[1];
+    e.label = Some(format!("Scene {order}"));
+    e.scene = Some(SceneSettings {
+        order,
+        hold: None,
+        transition: Transition::Glide,
+    });
+    e
+}
+
+/// The rectangle a drag from `start` to `end` marks: the drag's size, grown along one side to the
+/// 16:10 aspect unless `free`, and drawn toward the side the drag went. `start` stays a corner.
+pub fn scene_rect(start: Point, end: Point, free: bool) -> [f32; 4] {
+    let (mut w, mut h) = ((end[0] - start[0]).abs(), (end[1] - start[1]).abs());
+    if !free {
+        w = w.max(h * ASPECT);
+        h = w / ASPECT;
+    }
+    let x = if end[0] < start[0] {
+        start[0] - w
+    } else {
+        start[0]
+    };
+    let y = if end[1] < start[1] {
+        start[1] - h
+    } else {
+        start[1]
+    };
+    [x, y, x + w, y + h]
+}
+
+/// Keeps scene numbers right across one edit. `AppState::commit` calls this. A scene that is new to
+/// the document takes the next number. When a scene was added or removed the numbers are made 1 to
+/// n again. Any other edit leaves the numbers as they are.
+pub(super) fn settle(before: &Document, after: &mut Document) {
+    let known: HashSet<&str> = before.elements.iter().map(|e| e.id.as_str()).collect();
+    let scene_count = |d: &Document| d.elements.iter().filter(|e| e.kind == "scene").count();
+    let added: Vec<usize> = after
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| e.kind == "scene" && !known.contains(e.id.as_str()))
+        .map(|(i, _)| i)
+        .collect();
+    if added.is_empty() && scene_count(before) == scene_count(after) {
+        return;
+    }
+    let first = after
+        .elements
+        .iter()
+        .filter(|e| e.kind == "scene" && known.contains(e.id.as_str()))
+        .map(|e| e.scene.as_ref().map_or(0, |s| s.order))
+        .max()
+        .map_or(1, |max| max + 1);
+    for (n, i) in added.into_iter().enumerate() {
+        after.elements[i]
+            .scene
+            .get_or_insert_with(SceneSettings::default)
+            .order = first + n as u32;
+    }
+    scenes::renumber(after);
+}
+
+impl AppState {
+    /// Whether this element can be picked right now. See `can_pick_with`.
+    pub fn can_pick(&self, e: &Element) -> bool {
+        can_pick_with(self.scenes_layer, e)
+    }
+
+    /// The ids a region holds, leaving out scenes while the Scenes layer is off.
+    pub fn pickable_ids_in(&self, document: &Document, rect: [f32; 4]) -> Vec<String> {
+        ids_in(document, rect)
+            .into_iter()
+            .filter(|id| {
+                document
+                    .elements
+                    .iter()
+                    .find(|e| &e.id == id)
+                    .is_some_and(|e| self.can_pick(e))
+            })
+            .collect()
+    }
+
+    /// The scene elements' ids in replay order: by number, then by document order.
+    pub fn scene_ids(&self) -> Vec<String> {
+        let mut found: Vec<(u32, usize, &str)> = self
+            .store
+            .document
+            .elements
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| e.kind == "scene")
+            .map(|(i, e)| (e.scene.as_ref().map_or(0, |s| s.order), i, e.id.as_str()))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, _, id)| id.to_owned()).collect()
+    }
+
+    /// The number the next scene takes. See `next_order`.
+    pub fn next_scene_order(&self) -> u32 {
+        next_order(&self.store.document)
+    }
+
+    /// Shows or hides the Scenes layer. Hiding it drops scenes from the selection, ends a rename of
+    /// one and clears the suggestions. Nothing in the drawing changes.
+    pub fn set_scenes_layer(&mut self, on: bool) {
+        if self.scenes_layer == on {
+            return;
+        }
+        self.scenes_layer = on;
+        if on {
+            self.status = "Scenes shown".into();
+            return;
+        }
+        let scenes: HashSet<String> = self.scene_ids().into_iter().collect();
+        self.selected.retain(|id| !scenes.contains(id));
+        if self
+            .renaming
+            .as_ref()
+            .is_some_and(|(id, _)| scenes.contains(id))
+        {
+            self.renaming = None;
+        }
+        self.scene_suggestions = None;
+        if self.tool == Tool::Scene {
+            self.tool = Tool::Select;
+        }
+        self.status = "Scenes hidden".into();
+    }
+
+    pub fn toggle_scenes_layer(&mut self) {
+        let on = !self.scenes_layer;
+        self.set_scenes_layer(on);
+    }
+
+    /// Ends a Scene-tool drag. A real drag adds a scene, a click adds nothing.
+    pub(super) fn finish_scene(&mut self, start: Point, end: Point, free: bool) {
+        self.tool = Tool::Select;
+        let zoom = self.store.document.viewport.zoom;
+        let dragged = (end[0] - start[0]).abs().max((end[1] - start[1]).abs()) * zoom;
+        if dragged < MIN_DRAG {
+            return;
+        }
+        self.add_scene(scene_rect(start, end, free));
+    }
+
+    /// Adds a scene over `rect` as one undo step, numbered after the others, selected, with the
+    /// Scenes layer shown. Returns the new scene's id, or None when the edit was refused.
+    pub fn add_scene(&mut self, rect: [f32; 4]) -> Option<String> {
+        if self.modal != Modal::None {
+            return None;
+        }
+        let order = next_order(&self.store.document);
+        let element = new_scene(order, rect);
+        let id = element.id.clone();
+        let mut next = self.store.document.clone();
+        next.elements.push(element);
+        if !self.commit(next) {
+            return None;
+        }
+        self.scenes_layer = true;
+        self.selected = vec![id.clone()];
+        self.status = format!("Scene {order} added");
+        Some(id)
+    }
+
+    /// Make scene: the marked region becomes the next scene, exactly as marked. The region clears.
+    pub fn make_scene_from_region(&mut self) {
+        if self.gesture.is_some() {
+            return;
+        }
+        let Some(rect) = self.region else {
+            return;
+        };
+        if self.add_scene(rect).is_some() {
+            self.region = None;
+        }
+    }
+
+    /// Suggest scenes: groups the content and shows each group as a ghost. Nothing changes until
+    /// Apply.
+    pub fn suggest_scenes(&mut self) {
+        if self.modal != Modal::None || self.gesture.is_some() {
+            return;
+        }
+        let boxes = scenes::suggest(&self.store.document, ASPECT);
+        if boxes.is_empty() {
+            self.scene_suggestions = None;
+            self.status = "Nothing to suggest yet".into();
+            return;
+        }
+        self.status = format!("{} suggested scenes · Apply or Discard", boxes.len());
+        self.scene_suggestions = Some(boxes);
+    }
+
+    /// Apply: the suggested scenes are appended, numbered after the others, as one undo step.
+    pub fn apply_scene_suggestions(&mut self) {
+        let Some(boxes) = self.scene_suggestions.take() else {
+            return;
+        };
+        let first = next_order(&self.store.document);
+        let mut next = self.store.document.clone();
+        for (i, rect) in boxes.iter().enumerate() {
+            next.elements.push(new_scene(first + i as u32, *rect));
+        }
+        if self.commit(next) {
+            self.selected.clear();
+            self.status = format!("Added {} scenes", boxes.len());
+        } else {
+            self.scene_suggestions = Some(boxes);
+        }
+    }
+
+    /// Discard, or Escape: the suggested scenes go. Returns whether there were any to drop.
+    pub fn discard_scene_suggestions(&mut self) -> bool {
+        self.scene_suggestions.take().is_some()
+    }
+
+    /// Selects a scene and pans the canvas so it is in the middle. The zoom stays as it is.
+    pub fn select_scene(&mut self, id: &str) {
+        if self.modal != Modal::None || self.gesture.is_some() {
+            return;
+        }
+        self.selected = vec![id.to_owned()];
+        let Some((cx, cy)) = self
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .map(|e| (e.x + e.w / 2.0, e.y + e.h / 2.0))
+        else {
+            return;
+        };
+        let zoom = self.store.document.viewport.zoom;
+        let [w, h] = self.canvas_size;
+        let viewport = &mut self.store.document.viewport;
+        viewport.pan_x = w / 2.0 - cx * zoom;
+        viewport.pan_y = h / 2.0 - cy * zoom;
+        self.queue_save();
+    }
+
+    /// Moves a scene one place up (-1) or down (+1) in the replay order. The numbers stay 1 to n.
+    pub fn move_scene(&mut self, id: &str, by: isize) {
+        let mut order = self.scene_ids();
+        let Some(at) = order.iter().position(|x| x == id) else {
+            return;
+        };
+        let to = at as isize + by;
+        if to < 0 || to >= order.len() as isize {
+            return;
+        }
+        order.swap(at, to as usize);
+        let mut next = self.store.document.clone();
+        for (rank, sid) in order.iter().enumerate() {
+            if let Some(e) = next.elements.iter_mut().find(|e| &e.id == sid) {
+                e.scene.get_or_insert_with(SceneSettings::default).order = rank as u32 + 1;
+            }
+        }
+        scenes::renumber(&mut next);
+        if self.commit(next) {
+            self.status = format!("Scene moved to {}", to + 1);
+        }
+    }
+
+    /// Switches a scene's transition between Glide and Cut.
+    pub fn toggle_scene_transition(&mut self, id: &str) {
+        let mut next = self.store.document.clone();
+        let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
+            return;
+        };
+        let settings = e.scene.get_or_insert_with(SceneSettings::default);
+        settings.transition = match settings.transition {
+            Transition::Glide => Transition::Cut,
+            Transition::Cut => Transition::Glide,
+        };
+        self.commit(next);
+    }
+
+    /// Lengthens (`steps` +1) or shortens (-1) a scene's hold by one step, between 0 and 5 seconds.
+    pub fn step_scene_hold(&mut self, id: &str, steps: i32) {
+        let mut next = self.store.document.clone();
+        let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
+            return;
+        };
+        let current = e
+            .scene
+            .as_ref()
+            .and_then(|s| s.hold)
+            .unwrap_or(DEFAULT_HOLD);
+        let top = (MAX_HOLD / HOLD_STEP).round() as i32;
+        let index = ((current / HOLD_STEP).round() as i32 + steps).clamp(0, top);
+        let hold = (index as f32 * HOLD_STEP * 10.0).round() / 10.0;
+        if (hold - current).abs() < 1e-6 {
+            return;
+        }
+        e.scene.get_or_insert_with(SceneSettings::default).hold = Some(hold);
+        self.commit(next);
+    }
+
+    /// Deletes a scene. The scenes after it move up one number.
+    pub fn delete_scene(&mut self, id: &str) {
+        if self.modal != Modal::None || self.gesture.is_some() {
+            return;
+        }
+        self.selected = vec![id.to_owned()];
+        self.delete_selected();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{rect_at, state};
+
+    fn scene(id: &str, order: u32, x: f32, y: f32) -> Element {
+        let mut e = new_scene(order, [x, y, x + 160.0, y + 100.0]);
+        e.id = id.into();
+        e
+    }
+
+    fn orders(d: &Document) -> Vec<(String, u32)> {
+        let mut out: Vec<(String, u32)> = d
+            .elements
+            .iter()
+            .filter(|e| e.kind == "scene")
+            .map(|e| (e.id.clone(), e.scene.as_ref().unwrap().order))
+            .collect();
+        out.sort_by_key(|(_, order)| *order);
+        out
+    }
+
+    #[test]
+    fn a_drag_snaps_to_sixteen_by_ten_unless_it_is_free() {
+        let snapped = scene_rect([100.0, 100.0], [400.0, 130.0], false);
+        // 300 wide, so 187.5 tall at 16:10.
+        assert_eq!(snapped, [100.0, 100.0, 400.0, 287.5]);
+        let free = scene_rect([100.0, 100.0], [400.0, 130.0], true);
+        assert_eq!(free, [100.0, 100.0, 400.0, 130.0]);
+    }
+
+    #[test]
+    fn a_drag_up_and_left_keeps_its_starting_corner() {
+        let r = scene_rect([400.0, 350.0], [100.0, 300.0], false);
+        // Dragged left and up, the start corner (400, 350) stays put; 300 wide, 187.5 tall.
+        assert_eq!(r, [100.0, 162.5, 400.0, 350.0]);
+    }
+
+    #[test]
+    fn settle_gives_a_new_scene_the_next_number_and_renumbers_after_a_delete() {
+        let before = Document {
+            elements: vec![scene("a", 1, 0.0, 0.0), scene("b", 2, 300.0, 0.0)],
+            ..Document::default()
+        };
+        let mut added = before.clone();
+        added.elements.push(scene("c", 9, 600.0, 0.0));
+        settle(&before, &mut added);
+        assert_eq!(
+            orders(&added),
+            [("a".into(), 1), ("b".into(), 2), ("c".into(), 3)]
+        );
+
+        let mut deleted = before.clone();
+        deleted.elements.remove(0);
+        settle(&before, &mut deleted);
+        assert_eq!(orders(&deleted), [("b".into(), 1)]);
+    }
+
+    #[test]
+    fn settle_leaves_numbers_alone_when_no_scene_came_or_went() {
+        let before = Document {
+            elements: vec![scene("a", 4, 0.0, 0.0), scene("b", 7, 300.0, 0.0)],
+            ..Document::default()
+        };
+        let mut edited = before.clone();
+        edited.elements[0].x = 50.0;
+        settle(&before, &mut edited);
+        assert_eq!(orders(&edited), [("a".into(), 4), ("b".into(), 7)]);
+    }
+
+    #[test]
+    fn a_scene_is_pickable_only_while_the_layer_is_shown() {
+        let mut s = state();
+        s.store.document.elements.push(scene("s", 1, 0.0, 0.0));
+        assert!(!s.can_pick(&s.store.document.elements[0].clone()));
+        s.scenes_layer = true;
+        assert!(s.can_pick(&s.store.document.elements[0].clone()));
+    }
+
+    #[test]
+    fn hiding_the_layer_drops_scenes_from_the_selection_but_keeps_shapes() {
+        let mut s = state();
+        s.scenes_layer = true;
+        s.store.document.elements.push(rect_at("box", 0.0, 0.0));
+        s.store.document.elements.push(scene("s", 1, 0.0, 0.0));
+        s.selected = vec!["box".into(), "s".into()];
+        s.set_scenes_layer(false);
+        assert_eq!(s.selected, ["box"]);
+    }
+
+    #[test]
+    fn a_new_scene_takes_the_next_number_and_is_one_undo_step() {
+        let mut s = state();
+        s.store.document.elements.push(scene("a", 1, 0.0, 0.0));
+        let before = s.store.document.clone();
+        let id = s.add_scene([400.0, 0.0, 800.0, 250.0]).expect("added");
+        assert!(s.scenes_layer, "adding a scene shows the layer");
+        assert_eq!(s.selected, std::slice::from_ref(&id));
+        assert_eq!(
+            orders(&s.store.document),
+            [("a".into(), 1), (id.clone(), 2)]
+        );
+        s.undo(false);
+        assert_eq!(s.store.document, before, "one undo removes it");
+    }
+
+    #[test]
+    fn delete_scene_renumbers_the_scenes_after_it() {
+        let mut s = state();
+        for (id, order, x) in [("a", 1, 0.0), ("b", 2, 300.0), ("c", 3, 600.0)] {
+            s.store.document.elements.push(scene(id, order, x, 0.0));
+        }
+        s.delete_scene("b");
+        assert_eq!(
+            orders(&s.store.document),
+            [("a".into(), 1), ("c".into(), 2)]
+        );
+    }
+
+    #[test]
+    fn moving_a_scene_swaps_its_number_with_the_neighbour() {
+        let mut s = state();
+        for (id, order, x) in [("a", 1, 0.0), ("b", 2, 300.0), ("c", 3, 600.0)] {
+            s.store.document.elements.push(scene(id, order, x, 0.0));
+        }
+        s.move_scene("c", -1);
+        assert_eq!(s.scene_ids(), ["a", "c", "b"]);
+        assert_eq!(
+            orders(&s.store.document),
+            [("a".into(), 1), ("c".into(), 2), ("b".into(), 3)]
+        );
+        s.move_scene("a", -1);
+        assert_eq!(s.scene_ids(), ["a", "c", "b"], "the first cannot move up");
+    }
+
+    #[test]
+    fn hold_steps_in_fifths_of_a_second_within_zero_and_five() {
+        let mut s = state();
+        s.store.document.elements.push(scene("a", 1, 0.0, 0.0));
+        s.step_scene_hold("a", 1);
+        let hold = |s: &AppState| s.store.document.elements[0].scene.as_ref().unwrap().hold;
+        assert_eq!(hold(&s), Some(0.8));
+        for _ in 0..40 {
+            s.step_scene_hold("a", 1);
+        }
+        assert_eq!(hold(&s), Some(5.0));
+        for _ in 0..60 {
+            s.step_scene_hold("a", -1);
+        }
+        assert_eq!(hold(&s), Some(0.0));
+    }
+
+    #[test]
+    fn transition_switches_between_glide_and_cut() {
+        let mut s = state();
+        s.store.document.elements.push(scene("a", 1, 0.0, 0.0));
+        s.toggle_scene_transition("a");
+        assert_eq!(
+            s.store.document.elements[0]
+                .scene
+                .as_ref()
+                .unwrap()
+                .transition,
+            Transition::Cut
+        );
+    }
+
+    #[test]
+    fn a_duplicated_scene_gets_the_next_number() {
+        let mut s = state();
+        s.store.document.elements.push(scene("a", 1, 0.0, 0.0));
+        s.selected = vec!["a".into()];
+        s.duplicate_selected();
+        let order = orders(&s.store.document);
+        assert_eq!(order.len(), 2);
+        assert_eq!(order[0], ("a".into(), 1));
+        assert_eq!(order[1].1, 2);
+    }
+
+    #[test]
+    fn suggestions_change_nothing_until_applied_and_discard_leaves_the_document() {
+        let mut s = state();
+        s.store.document.elements.push(rect_at("a", 0.0, 0.0));
+        s.store.document.elements.push(rect_at("b", 900.0, 0.0));
+        let before = s.store.document.clone();
+        s.suggest_scenes();
+        assert_eq!(
+            s.store.document, before,
+            "suggesting does not change the drawing"
+        );
+        assert_eq!(s.scene_suggestions.as_ref().map(Vec::len), Some(2));
+        assert!(s.discard_scene_suggestions());
+        assert_eq!(
+            s.store.document, before,
+            "discarding leaves the drawing as it was"
+        );
+
+        s.suggest_scenes();
+        s.apply_scene_suggestions();
+        assert_eq!(orders(&s.store.document).len(), 2);
+        s.undo(false);
+        assert_eq!(s.store.document, before, "applying is one undo step");
+    }
+
+    #[test]
+    fn make_scene_uses_the_marked_region_exactly_and_clears_it() {
+        let mut s = state();
+        s.region = Some([10.0, 20.0, 330.0, 220.0]);
+        s.make_scene_from_region();
+        let e = &s.store.document.elements[0];
+        assert_eq!([e.x, e.y, e.x + e.w, e.y + e.h], [10.0, 20.0, 330.0, 220.0]);
+        assert!(s.region.is_none());
+        assert!(s.scenes_layer);
+    }
+}

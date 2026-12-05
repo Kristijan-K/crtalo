@@ -19,6 +19,7 @@ mod present;
 mod recovery;
 pub mod region;
 mod replay_bar;
+mod scene_edit;
 mod selection;
 pub mod style;
 #[cfg(test)]
@@ -136,6 +137,11 @@ pub struct AppState {
     pub renaming: Option<(String, TextEdit)>,
     /// Whether the layers/object list panel is open.
     pub layers_panel: bool,
+    /// Whether the Scenes layer is shown: scenes are drawn, picked and listed. A window setting,
+    /// never saved or undone. See scene_edit.rs.
+    pub scenes_layer: bool,
+    /// The scenes Suggest scenes proposes, shown as ghosts until they are applied or discarded.
+    pub scene_suggestions: Option<Vec<[f32; 4]>>,
     /// Whether the style panel's "More" group is open.
     pub style_more: bool,
     paste_intent: PasteIntent,
@@ -352,6 +358,8 @@ impl AppState {
             style_drag: None,
             renaming: None,
             layers_panel: false,
+            scenes_layer: false,
+            scene_suggestions: None,
             style_more: false,
             paste_intent: PasteIntent::default(),
             copied: Vec::new(),
@@ -510,12 +518,14 @@ impl AppState {
     }
 
     /// Commit `document` as one step. Returns whether it is now the current document.
-    pub fn commit(&mut self, document: Document) -> bool {
+    pub fn commit(&mut self, mut document: Document) -> bool {
         // A version being previewed is read-only until the preview is closed.
         if self.versions.preview.is_some() {
             self.status = "Close the version preview to edit".into();
             return false;
         }
+        // Scenes that are added or removed keep their numbers in order. See scene_edit.rs.
+        scene_edit::settle(&self.store.document, &mut document);
         // A change to elements the run was drawing against ends the run once it is applied.
         let ends_run = self.active_session.is_some()
             && assist::touches_existing(&self.store.document, &document);

@@ -2,7 +2,7 @@
 
 These are the tools of the `opendraw-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `timeline_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`.
 
 
 ## Rules for every call
@@ -253,7 +253,7 @@ Returns a picture of the drawing (or part of it), so you can see what is there.
 | Argument | Meaning |
 |---|---|
 | `id` | The drawing. |
-| `crop` | `drawing` (default: the ink), `page`, `all`, an element id or group name, or `[x, y, w, h]`. |
+| `crop` | `drawing` (default: the ink), `page`, `all`, an element id or group name, a scene id (the scene's rectangle exactly), or `[x, y, w, h]`. |
 | `scale` | Pixels per world unit. |
 | `grid` | `true` draws a labelled coordinate grid. |
 | `ids` | Draw only these elements. |
@@ -322,6 +322,21 @@ Callouts on anything: an arrow from a spot on a picture, code line, table row, s
 | `color` | `#rrggbb` for the arrow and the note's outline. Default `#1971c2`. |
 
 Answer: as for `draw`, plus `callouts`: one `{"arrow", "note", "host", "anchor"}` per callout. `note` is null for `to`; `host` is null on the canvas; `anchor` is the start, such as `{"spot":[fx,fy]}`, `{"line":2}`, `{"row":1}` or `{"at":[fx,fy]}`.
+
+### `scenes`
+
+Numbered scenes: invisible camera areas that a replay visits in order (`export` with `camera: "scenes"`), and that a presentation follows. A scene is never painted, exported or counted as content. It only tells the camera where to go, in what order and for how long. Example: `{"set":[{"at":[40,40],"box":[480,300],"label":"Ink"}]}`
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `set` | Up to 50 scenes, each `{"id", "at", "box", "label", "hold", "transition", "order"}`. Without `id`, or with a new one, it creates a scene; with the id of an existing scene it changes the fields given. `at` (top left) and `box` (`[w,h]`, both above 0) are required for a new scene. `label` is up to 80 characters, default `Scene N`. `hold` is 0 to 10 seconds, default 0.6. `transition` is `glide` (default) or `cut`. `order` sets the number before the scenes are renumbered. An id that names something other than a scene is an error. |
+| `order` | Scene ids in replay order. They get 1 to k; the other scenes follow in their current order. |
+| `delete` | Scene ids to remove. The rest are renumbered. Other elements are not deleted here; use `revise`. |
+| `suggest` | `preview` proposes areas from the content and changes nothing. `apply` adds them after the existing scenes. |
+| `aspect` | Width over height of suggested areas. Default 1.6 (1280 by 800). |
+
+Answer: `revision`, and `scenes`, one `{"n", "id", "label", "at", "box", "hold", "transition", "members"}` per scene. `members` is how many elements the scene holds. `preview` adds `proposals`, each `{"n", "at", "box"}`. `warnings` has `camera_only` for a scene with no members, and `outside_scenes` when elements lie outside every scene. A replay draws those in the closing overview. Each call is one revision and one undo step.
 
 ### `timeline_edit`
 
@@ -448,12 +463,15 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 |---|---|
 | `id` | The drawing. |
 | `format` | `png`, `svg`, `pdf`, `mp4` or `gif`. |
-| `crop` | `drawing` (default), `page`, `all`, an element id, or a group name. |
+| `crop` | `drawing` (default), `page`, `all`, an element id, a group name, or a scene id (the scene's rectangle exactly). |
 | `scale` | Pixels per world unit (0.05 to 8). Default: the longer side is 1600 pixels. Not with `width`/`height` or `chrome`. |
 | `width`, `height` | An exact output size in pixels, 16 to 4096 on each side; give both. The target is fitted into it, never distorted. |
 | `theme` | `light` or `dark`. |
 | `paper` | A colour, or `none` for a transparent background. |
-| `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`. |
+| `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`; up to 180 when the drawing has scenes. |
+| `camera` | `mp4` and `gif`. `auto` (default): scenes when the drawing has scenes or frames, otherwise `fixed`. `scenes`: the camera glides from scene to scene, and needs scenes or frames; `crop` does not frame it. `fixed`: the whole drawing or `crop` in one frame. |
+| `captions` | `true` labels each scene on screen while the camera is on it. Needs `camera` `scenes` (or `auto` with scenes). Off by default. |
+| `rest` | With scenes: `overview` (default), `first` or `skip`, for elements that no scene holds. |
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
 | `chrome` | Off by default. `true` draws the app window frame with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. Not with a crop other than `drawing`, or with `scale`/`width`/`height`. A drawn frame, not a screen recording. |
 | `ui_script` | With `chrome`: up to 300 synthetic clicks, drags and keys replayed on a copy of the app, not recorded from a person. See `export-and-replay.md`. |

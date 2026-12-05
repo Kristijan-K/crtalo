@@ -438,6 +438,9 @@ fn target(draft: &Draft, call: &Object, ids: &[String], problems: &mut Problems)
                 "all" | "everything" => padded(all.unwrap_or(draft.canvas)),
                 "drawing" => padded(drawn.or(all).unwrap_or(draft.canvas)),
                 name => {
+                    if let Some(scene) = super::scenes::frame_of(&draft.document, name) {
+                        return scene;
+                    }
                     let mut missing = Problems::default();
                     let found = draft.resolve(&[name.to_owned()], "crop", &mut missing);
                     if found.is_empty() {
