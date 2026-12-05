@@ -357,8 +357,9 @@ fn vertices(index: &Index, e: &Element) -> Vec<Point> {
     }
 }
 
-/// Where an anchor is on its target. `towards` picks the side for line and row anchors.
-fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>) -> Option<Point> {
+/// Where an anchor is on its target, or None when it does not fit the target. `towards` picks the
+/// side for line and row anchors.
+pub fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>) -> Option<Point> {
     let side = |y: f32| {
         let right = towards.is_none_or(|t| rotate(t, centre(e), -e.rotation)[0] >= centre(e)[0]);
         turned(e, [if right { e.x + e.w } else { e.x }, y])

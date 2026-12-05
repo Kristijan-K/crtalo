@@ -329,6 +329,31 @@ fn pins() -> Tool {
     }
 }
 
+fn callouts() -> Tool {
+    Tool {
+        name: "callouts",
+        title: "Callouts on anything",
+        read_only: false,
+        destructive: false,
+        description: r##"Callouts on anything: an arrow from a spot on a picture, code line, table row, shape or the canvas to a note box placed beside it automatically, or to another element such as a screenshot. Callouts move with what they start on. Example: {"callouts":[{"on":"shot1","at":[0.3,0.6],"note":"Error appears here"},{"on":"code1","line":2,"to":"shot1"}]}"##,
+        schema: object(
+            &["callouts"],
+            json!({
+                "callouts": {"type":"array","maxItems":30,"items": object(&[], json!({
+                    "on": text("Element id the arrow starts on; default is what is under point"),
+                    "at": {"type":"array","items":{"type":"number"},"minItems":2,"maxItems":2,"description":"[fx,fy] as fractions of the on element's box, 0 to 1"},
+                    "point": point(),
+                    "line": {"type":"integer","minimum":1,"description":"Code line to start on, counted from 1"},
+                    "row": {"type":"integer","minimum":0,"description":"Table row to start on, counted from 0"},
+                    "note": text("Text of the note box, up to 300 characters"),
+                    "to": text("Element id the arrow ends on instead of a note box"),
+                    "color": text("#rrggbb, default #1971c2"),
+                }))},
+            }),
+        ),
+    }
+}
+
 fn finish(profile: Profile) -> Tool {
     Tool {
         name: "finish",
@@ -411,6 +436,7 @@ fn headless() -> Vec<Tool> {
         revise(),
         place(Profile::Headless),
         pins(),
+        callouts(),
         stamps(),
         layout_align(),
         finish(Profile::Headless),
@@ -565,6 +591,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             revise(),
             place(profile),
             pins(),
+            callouts(),
             stamps(),
             layout_align(),
             finish(profile),
@@ -788,9 +815,9 @@ mod tests {
         }
         // The typed architecture editor adds a tool and a nested field schema.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 19_800, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 20_900, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 25_700,
+            size(Profile::Headless) <= 26_400,
             "{}",
             size(Profile::Headless)
         );
@@ -889,6 +916,20 @@ mod tests {
                         json!({"group":"tail","strokes":[{"points":[[10,10],[90,20]]}]}),
                     ] {
                         assert!(!call(&mut draft, "draw", &setup, &mut host).error);
+                    }
+                    if name == "callouts" {
+                        call(
+                            &mut draft,
+                            "shapes",
+                            &json!({"shapes":[{"id":"shot1","kind":"rect","at":[0,0]}]}),
+                            &mut host,
+                        );
+                        call(
+                            &mut draft,
+                            "place",
+                            &json!({"code":"a\nb\nc","lang":"rust","at":[400,40],"element_id":"code1"}),
+                            &mut host,
+                        );
                     }
                     if matches!(name, "layout_align" | "canvas_layout_align") {
                         call(
