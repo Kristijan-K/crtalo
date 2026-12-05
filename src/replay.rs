@@ -3473,13 +3473,36 @@ mod chart_replay_tests {
                 .iter()
                 .all(|p| p.source == 0 && p.clock.is_none())
         );
-        let expanded = chart::expand(&doc.elements[0], None).len();
+        // Pen mode is the ordinary element replay of each expanded child, one child after another.
+        let index = Index::new(&doc);
+        let theme = Theme::on_paper(None, false);
+        let find = |id: &str| index.get(id);
+        let expected: Vec<Part> = chart::expand_linked(&doc.elements[0], &find, None)
+            .iter()
+            .flat_map(|child| element_parts_of(child, &index, 0, None, &theme))
+            .collect();
         assert_eq!(plan.by_source[0].len(), plan.parts.len());
-        assert!(
-            plan.parts.len() >= expanded / 2,
-            "{} parts",
-            plan.parts.len()
-        );
+        assert_eq!(plan.parts.len(), expected.len());
+        let actual = chart_parts(&doc, &index, 0, None, &theme);
+        assert_eq!(actual.len(), expected.len());
+        for (got, want) in actual.iter().zip(&expected) {
+            assert_eq!(
+                (
+                    got.colour.as_str(),
+                    got.width,
+                    got.opacity,
+                    got.is_fill,
+                    got.brush
+                ),
+                (
+                    want.colour.as_str(),
+                    want.width,
+                    want.opacity,
+                    want.is_fill,
+                    want.brush
+                ),
+            );
+        }
         let (duration, _) = plan.schedule().expect("a replay");
         let mid = moment(&doc, duration / 2.0, None, false);
         assert!(

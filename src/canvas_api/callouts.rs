@@ -949,6 +949,49 @@ mod tests {
     }
 
     #[test]
+    fn a_callout_on_a_linked_chart_starts_on_the_data_point_shown() {
+        let mut table = block("t3", "table", 700.0, 20.0, 200.0, 120.0);
+        table.table = Some(crate::scene::TableData {
+            rows: vec![
+                vec!["Q".into(), "A".into()],
+                vec!["q1".into(), "50".into()],
+                vec!["q2".into(), "80".into()],
+            ],
+            header: true,
+            row_ids: Vec::new(),
+        });
+        let mut linked = chart("sales", 20.0, 20.0);
+        linked.chart = Some(crate::scene::ChartData {
+            text: "chart bar\ndata_from t3\n".into(),
+            reveal: None,
+        });
+        let mut d = draft(Document {
+            elements: vec![linked, table],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "sales", "mark": "q2", "note": "Best quarter"}]}),
+        );
+        let found = arrows(&d);
+        assert_eq!(found.len(), 1);
+        let host = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "sales")
+            .expect("the chart");
+        let find = |id: &str| d.document.elements.iter().find(|e| e.id == id);
+        let shown = crate::chart::shown_mark_point(host, &find, "q2").expect("q2 is shown");
+        assert!(
+            same(start_of(found[0]), shown),
+            "the arrow starts at {:?}, not on the shown point {shown:?}",
+            start_of(found[0])
+        );
+    }
+
+    #[test]
     fn a_callout_marks_a_data_point_of_a_chart_and_refuses_an_unknown_one() {
         let mut d = draft(Document {
             elements: vec![chart("sales", 20.0, 20.0)],
