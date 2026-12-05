@@ -529,8 +529,10 @@ fn a_timeline_draws_its_lanes_tracks_and_events_and_its_errors() {
     if let Some(timeline) = bad.timeline.as_mut() {
         timeline.text = "lane a A\nnonsense".into();
     }
-    let mut doc = Document::default();
-    doc.elements = vec![good, bad];
+    let doc = Document {
+        elements: vec![good, bad],
+        ..Default::default()
+    };
     let drawn = shown(&Canvas::new(doc).runtime());
     assert!(drawn.contains(&"life".to_string()), "{drawn:?}");
     assert!(drawn.contains(&"broken".to_string()), "{drawn:?}");
@@ -580,16 +582,20 @@ fn assert_visible_text(drawn: &[(String, Option<Color>)], words: &[&str]) {
 
 #[test]
 fn the_children_of_a_timeline_draw_their_text_when_they_stand_alone() {
-    let mut doc = Document::default();
-    doc.elements = crate::timeline::expand(&timeline_at_origin(), None);
+    let doc = Document {
+        elements: crate::timeline::expand(&timeline_at_origin(), None),
+        ..Default::default()
+    };
     let drawn = texts(&Canvas::new(doc).runtime());
     assert_visible_text(&drawn, &["Home", "Born", "Retires", "1990"]);
 }
 
 #[test]
 fn a_timeline_draws_its_lane_titles_event_labels_and_ticks_in_visible_ink() {
-    let mut doc = Document::default();
-    doc.elements = vec![timeline_at_origin()];
+    let doc = Document {
+        elements: vec![timeline_at_origin()],
+        ..Default::default()
+    };
     let drawn = texts(&Canvas::new(doc).runtime());
     assert_visible_text(&drawn, &["Home", "Born", "Retires", "1990"]);
 }

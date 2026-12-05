@@ -763,12 +763,11 @@ async fn get_file(
     if !authorized(&s, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    if !valid_id(&id)
-        || !matches!(
-            name.as_str(),
-            "drawing.rune-canvas.json" | "preview.png" | "replay.mp4" | "replay.gif"
-        )
-    {
+    let fixed = matches!(
+        name.as_str(),
+        "drawing.rune-canvas.json" | "preview.png" | "replay.mp4" | "replay.gif"
+    );
+    if !valid_id(&id) || !(fixed || is_export_name(&name)) {
         return StatusCode::NOT_FOUND.into_response();
     }
     let Ok(job) = read_job(&s, &id) else {
@@ -778,13 +777,15 @@ async fn get_file(
         "drawing.rune-canvas.json" => job.document.is_some(),
         "preview.png" => job.png.is_some(),
         "replay.gif" => job.gif.is_some(),
-        _ => job.mp4.is_some(),
+        "replay.mp4" => job.mp4.is_some(),
+        // An export file exists once export() wrote it; the file check below covers that.
+        _ => true,
     };
     if !available {
         return StatusCode::NOT_FOUND.into_response();
     }
     let path = s.root.join(id).join(&name);
-    if !fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_file()) {
+    if !regular_file(&path) {
         return StatusCode::NOT_FOUND.into_response();
     }
     match fs::read(path) {
@@ -798,6 +799,33 @@ async fn get_file(
             .into_response(),
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
+}
+/// Whether a name is one `export_file` makes: `export-<label>-<nnn>.<ext>`, where the label is
+/// lowercase letters, digits and dashes (at most 32), the counter has at least three digits and the
+/// extension is an export format. Anything else, including a path, is not an export name.
+fn is_export_name(name: &str) -> bool {
+    let Some(rest) = name.strip_prefix("export-") else {
+        return false;
+    };
+    let Some((stem, extension)) = rest.rsplit_once('.') else {
+        return false;
+    };
+    if !matches!(extension, "png" | "svg" | "pdf" | "mp4" | "gif") {
+        return false;
+    }
+    let Some((label, counter)) = stem.rsplit_once('-') else {
+        return false;
+    };
+    (1..=32).contains(&label.len())
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && counter.len() >= 3
+        && counter.bytes().all(|b| b.is_ascii_digit())
+}
+/// Whether a path is a regular file; a symbolic link, even to a file, is not.
+fn regular_file(path: &FsPath) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file())
 }
 /// The content type of a file the service serves, from its extension.
 fn content_type(name: &str) -> &'static str {
@@ -893,6 +921,70 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
 
 #[cfg(test)]
 mod tests {
+    use std::{fs, path::PathBuf};
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "opendraw-service-{name}-{}",
+            Uuid::new_v4().simple()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn export_names_are_the_names_export_file_makes() {
+        use super::is_export_name;
+        assert!(is_export_name("export-drawing-001.png"));
+        assert!(is_export_name("export-page-012.svg"));
+        assert!(is_export_name("export-drawing-1000.pdf"));
+        assert!(is_export_name("export-a-b-2-001.mp4"));
+        assert!(is_export_name("export--x-001.gif"));
+        assert!(is_export_name(&format!(
+            "export-{}-001.png",
+            "a".repeat(32)
+        )));
+    }
+
+    #[test]
+    fn export_names_reject_paths_other_extensions_and_odd_labels() {
+        use super::is_export_name;
+        assert!(!is_export_name("../export-drawing-001.png"));
+        assert!(!is_export_name("export-../x-001.png"));
+        assert!(!is_export_name("export-drawing/../../x-001.png"));
+        assert!(!is_export_name("export-drawing\\x-001.png"));
+        assert!(!is_export_name("/export-drawing-001.png"));
+        assert!(!is_export_name("export-drawing-001.exe"));
+        assert!(!is_export_name("export-drawing-001.png.exe"));
+        assert!(!is_export_name("export-drawing-001.json"));
+        assert!(!is_export_name("export-drawing-001.PNG"));
+        assert!(!is_export_name("export-Drawing-001.png"));
+        assert!(!is_export_name("export-drawing-01.png"));
+        assert!(!is_export_name("export-drawing-abc.png"));
+        assert!(!is_export_name("export-drawing.png"));
+        assert!(!is_export_name("export-drawing_x-001.png"));
+        assert!(!is_export_name("export--001.png"));
+        assert!(!is_export_name("export-drawing-001"));
+        assert!(!is_export_name("job.json"));
+        assert!(!is_export_name("preview.png"));
+        assert!(!is_export_name(&format!(
+            "export-{}-001.png",
+            "a".repeat(33)
+        )));
+    }
+
+    #[test]
+    fn a_symbolic_link_is_not_a_served_file() {
+        let dir = scratch("symlink");
+        let target = dir.join("secret.txt");
+        fs::write(&target, b"outside").unwrap();
+        let link = dir.join("export-drawing-001.png");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(!super::regular_file(&link));
+        assert!(super::regular_file(&target));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn served_files_have_the_content_type_of_their_format() {
         use super::content_type;

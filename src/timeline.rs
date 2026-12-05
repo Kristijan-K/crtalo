@@ -369,7 +369,7 @@ fn range_time(line: usize, word: &str) -> Result<f32, String> {
 
 /// Takes the next word of the rest of a line, or says what was missing.
 fn take<'a>(rest: &mut &'a str, line: usize, verb: &str, what: &str) -> Result<&'a str, String> {
-    let (word, after) = split_word(*rest);
+    let (word, after) = split_word(rest);
     if word.is_empty() {
         return Err(format!("line {line}: {verb} needs a {what}"));
     }
@@ -668,14 +668,14 @@ fn check_order(events: &mut [(usize, Event)], tracks: &[Track]) -> Result<(), St
         let line = *line;
         if let Some(from) = event.from {
             let track = event.action.track();
-            if let Some(prev) = last[track] {
-                if from < prev {
-                    return Err(format!(
-                        "line {line}: the range starts before {}'s previous event at {}",
-                        tracks[track].id,
-                        format_time(prev)
-                    ));
-                }
+            if let Some(prev) = last[track]
+                && from < prev
+            {
+                return Err(format!(
+                    "line {line}: the range starts before {}'s previous event at {}",
+                    tracks[track].id,
+                    format_time(prev)
+                ));
             }
         }
         check_action(line, &mut event.action, &mut state, &mut walking, tracks)?;
@@ -1302,10 +1302,10 @@ impl<'a> Pass<'a> {
             Some(prev) => prev[track].clone(),
             None => self.paths[track].clone(),
         };
-        if let (Some(x), Some(last)) = (self.alive[track], line.last().copied()) {
-            if (y - last[1]) * self.sign() > 0.0 {
-                line_to(&mut line, [x, y]);
-            }
+        if let (Some(x), Some(last)) = (self.alive[track], line.last().copied())
+            && (y - last[1]) * self.sign() > 0.0
+        {
+            line_to(&mut line, [x, y]);
         }
         line
     }

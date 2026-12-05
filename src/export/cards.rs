@@ -369,12 +369,12 @@ fn strip_inline(line: &str) -> String {
     let mut i = 0;
     while i < chars.len() {
         let c = chars[i];
-        if c == '[' {
-            if let Some((label, end)) = link_at(&chars, i) {
-                out.push_str(&strip_inline(&label));
-                i = end;
-                continue;
-            }
+        if c == '['
+            && let Some((label, end)) = link_at(&chars, i)
+        {
+            out.push_str(&strip_inline(&label));
+            i = end;
+            continue;
         }
         let inside_word = i > 0
             && i + 1 < chars.len()
