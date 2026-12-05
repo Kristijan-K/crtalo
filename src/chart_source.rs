@@ -88,7 +88,7 @@ fn step(chart: &mut Chart, op: &Op) -> Result<(), String> {
             no_link(chart)?;
             let row = row_index(chart, category)?;
             chart.categories.remove(row);
-            if !chart.xs.is_empty() {
+            if row < chart.xs.len() {
                 chart.xs.remove(row);
             }
             for s in &mut chart.series {
@@ -153,11 +153,32 @@ fn set_type(chart: &mut Chart, word: &str) -> Result<(), String> {
             return Err("remove the fn and point lines before leaving plot".into());
         }
     }
+    // A scatter's x values are its categories, so they are read again whenever the kind changes.
+    let xs = if kind == Kind::Scatter {
+        chart
+            .categories
+            .iter()
+            .map(|c| scatter_x(c).map(Some))
+            .collect::<Result<Vec<_>, _>>()?
+    } else {
+        Vec::new()
+    };
     chart.kind = kind;
+    chart.xs = xs;
     if kind == Kind::Donut && chart.hole == 0.0 {
         chart.hole = 0.5;
     }
     Ok(())
+}
+
+/// A scatter chart's category, read as its x value. It must be a finite number.
+fn scatter_x(category: &str) -> Result<f64, String> {
+    category
+        .trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|x| x.is_finite())
+        .ok_or_else(|| format!("{category} is not a number; scatter categories are x values"))
 }
 
 fn no_link(chart: &Chart) -> Result<(), String> {
@@ -211,10 +232,7 @@ fn add_category(chart: &mut Chart, category: &str, values: &[Option<f64>]) -> Re
         return Err(format!("more than {MAX_CELLS} cells of data"));
     }
     if chart.kind == Kind::Scatter {
-        let x: f64 = category
-            .parse()
-            .map_err(|_| format!("{category} is not a number; scatter categories are x values"))?;
-        chart.xs.push(Some(x));
+        chart.xs.push(Some(scatter_x(&category)?));
     }
     for (s, series) in chart.series.iter_mut().enumerate() {
         series.values.push(values.get(s).copied().flatten());
@@ -645,6 +663,64 @@ mod tests {
         )
         .unwrap();
         assert!(text.contains("data_from t3"));
+    }
+
+    #[test]
+    fn a_scatter_switch_keeps_x_values_in_step_with_categories() {
+        const NUMERIC: &str = "chart bar\ndata\nX,Y\n1,2\n2,3\n3,4\n";
+        let text = apply(
+            NUMERIC,
+            &[
+                Op::SetType("scatter".into()),
+                Op::AddCategory {
+                    category: "4".into(),
+                    values: vec![Some(5.0)],
+                },
+                Op::RemoveCategory {
+                    category: "2".into(),
+                },
+            ],
+        )
+        .unwrap();
+        let chart = sample(&text);
+        assert_eq!(chart.xs, vec![Some(1.0), Some(3.0), Some(4.0)]);
+        let back = apply(&text, &[Op::SetType("bar".into())]).unwrap();
+        assert!(sample(&back).xs.is_empty(), "a bar has no x values");
+    }
+
+    #[test]
+    fn a_scatter_switch_refuses_text_categories_and_never_panics() {
+        let error = apply(
+            chart::EXAMPLE,
+            &[
+                Op::SetType("scatter".into()),
+                Op::AddCategory {
+                    category: "5".into(),
+                    values: vec![],
+                },
+                Op::RemoveCategory {
+                    category: "5".into(),
+                },
+            ],
+        )
+        .unwrap_err();
+        assert!(error.starts_with("step 1:"), "{error}");
+        assert!(error.contains("scatter categories are x values"), "{error}");
+    }
+
+    #[test]
+    fn removing_a_category_keeps_scatter_x_values_aligned() {
+        const NUMERIC: &str = "chart scatter\ndata\nX,Y\n1,2\n2,3\n";
+        let text = apply(
+            NUMERIC,
+            &[Op::RemoveCategory {
+                category: "1".into(),
+            }],
+        )
+        .unwrap();
+        let chart = sample(&text);
+        assert_eq!(chart.xs, vec![Some(2.0)]);
+        assert_eq!(chart.categories, vec!["2"]);
     }
 
     #[test]
