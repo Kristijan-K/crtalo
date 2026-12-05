@@ -5,8 +5,12 @@
 use super::layout::{Grow, Part, Plan, Reveal, Shape};
 use crate::geometry::Point;
 
-/// Points along one stretch of the replay, less one. The pen follows the edge at this many steps.
+/// Points along a box's edge as it grows, less one. The pen follows the edge at this many steps.
 const STEPS: usize = 24;
+
+/// The longest chord the pen may cut across a line, in document units. Between two points the pen moves
+/// in a straight line, so a short chord stays on the edge it follows, corners included.
+const CHORD: f32 = 2.0;
 
 /// One stretch of a chart's replay: the pen travels along `path` (in the element's coordinates) from
 /// `from` to `to` seconds of the replay.
@@ -14,7 +18,11 @@ const STEPS: usize = 24;
 pub struct Stretch {
     pub from: f32,
     pub to: f32,
+    /// Where the pen is at each point, in the element's coordinates.
     pub path: Vec<Point>,
+    /// The share of the stretch's duration at which the pen is at each point of `path`. Ascending,
+    /// from 0 to 1.
+    pub shares: Vec<f32>,
 }
 
 /// The stretches of a plan's replay, in order. A part with a window of its own is a stretch, unless an
@@ -29,31 +37,34 @@ pub fn stretches(plan: &Plan) -> Vec<Stretch> {
         if part.start < covered {
             continue;
         }
-        let path = path(part);
+        let (path, shares) = path(part);
         if part.start > covered {
             let at = rest_point(&out, &path);
-            out.push(Stretch {
-                from: covered,
-                to: part.start,
-                path: vec![at, at],
-            });
+            out.push(rest(covered, part.start, at));
         }
         covered = part.end;
         out.push(Stretch {
             from: part.start,
             to: part.end,
             path,
+            shares,
         });
     }
     if !out.is_empty() && covered < plan.seconds() {
         let at = rest_point(&out, &[]);
-        out.push(Stretch {
-            from: covered,
-            to: plan.seconds(),
-            path: vec![at, at],
-        });
+        out.push(rest(covered, plan.seconds(), at));
     }
     out
+}
+
+/// A stretch in which the pen rests at `at`.
+fn rest(from: f32, to: f32, at: Point) -> Stretch {
+    Stretch {
+        from,
+        to,
+        path: vec![at, at],
+        shares: vec![0.0, 1.0],
+    }
 }
 
 /// Where the pen rests between stretches: where the last one ended, or where the next one starts.
@@ -96,11 +107,51 @@ fn share(part: &Part, t: f32) -> Option<f32> {
     Some((t - part.start) / (part.end - part.start))
 }
 
-/// Where the pen is over a part's window, from its start to its end.
-fn path(part: &Part) -> Vec<Point> {
-    (0..=STEPS)
-        .map(|k| head_at(part, k as f32 / STEPS as f32))
-        .collect()
+/// Where the pen is over a part's window, and the share of the window at each point. A line is followed
+/// along its own vertices; a box's edge is sampled at even shares of its growth.
+fn path(part: &Part) -> (Vec<Point>, Vec<f32>) {
+    match (&part.reveal, &part.shape) {
+        (Reveal::Trace, Shape::Poly { points, .. }) => along(points),
+        (Reveal::Sweep(top), _) => along(top),
+        _ => (0..=STEPS)
+            .map(|k| {
+                let u = k as f32 / STEPS as f32;
+                (head_at(part, u), u)
+            })
+            .unzip(),
+    }
+}
+
+/// The pen's path along a line: its vertices, with points between them so no chord is longer than
+/// `CHORD`. A point's share is its place along the length, so the pen keeps a steady pace.
+fn along(points: &[Point]) -> (Vec<Point>, Vec<f32>) {
+    let first = points.first().copied().unwrap_or([0.0, 0.0]);
+    let total = length(points);
+    if total <= 0.0 {
+        return (vec![first, first], vec![0.0, 1.0]);
+    }
+    let mut path = vec![first];
+    let mut shares = vec![0.0];
+    let mut walked = 0.0;
+    for pair in points.windows(2) {
+        let (a, b) = (pair[0], pair[1]);
+        let seg = distance(a, b);
+        let pieces = (seg / CHORD).ceil().max(1.0) as usize;
+        for k in 1..=pieces {
+            let f = k as f32 / pieces as f32;
+            path.push(if k == pieces {
+                b
+            } else {
+                [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]
+            });
+            shares.push((walked + seg * f) / total);
+        }
+        walked += seg;
+    }
+    if let Some(last) = shares.last_mut() {
+        *last = 1.0;
+    }
+    (path, shares)
 }
 
 /// The head of a part a share `u` of the way through its window.
@@ -344,5 +395,72 @@ mod tests {
         }
         // The rest between 0.6 s and 1 s holds the pen where the line ended.
         assert_eq!(out[1].path, vec![[10.0, 10.0], [10.0, 10.0]]);
+    }
+
+    /// The pen is drawn by the ink engine, which moves in straight lines between the samples it is
+    /// given. Along a zigzag, its nib must stay on the end of the line `shape_at` draws, at every moment
+    /// of the replay, not merely near the stroke's own samples.
+    #[test]
+    fn the_pen_stays_on_the_end_of_a_zigzag_line_at_every_moment() {
+        use crate::ink;
+        let zigzag = vec![
+            [0.0, 0.0],
+            [300.0, 400.0],
+            [40.0, 380.0],
+            [520.0, 60.0],
+            [90.0, 300.0],
+            [600.0, 20.0],
+        ];
+        let p = part(
+            0.0,
+            5.0,
+            Reveal::Trace,
+            Shape::Poly {
+                points: zigzag,
+                closed: false,
+                stroke: "#000000".into(),
+                width: 1.0,
+                dash: crate::scene::Dash::Solid,
+                fill: None,
+            },
+        );
+        let plan = Plan {
+            parts: vec![p.clone()],
+            datums: Vec::new(),
+            axes: 0.0,
+            data: 5.0,
+            labels: 0.0,
+        };
+        let out = stretches(&plan);
+        assert_eq!(out.len(), 1, "one stretch for the one line");
+        let stretch = &out[0];
+        let duration = stretch.to - stretch.from;
+        let stroke = ink::InkStroke {
+            samples: stretch
+                .path
+                .iter()
+                .zip(&stretch.shares)
+                .map(|(q, share)| ink::Sample {
+                    x: q[0],
+                    y: q[1],
+                    width: 2.0,
+                    t: duration * share,
+                })
+                .collect(),
+            duration,
+            corners: Vec::new(),
+        };
+        let frames = 2000;
+        let mut worst = 0.0_f32;
+        for k in 0..=frames {
+            let local = duration * k as f32 / frames as f32;
+            let nib = stroke.at(local).expect("the pen is down");
+            let Some(Shape::Poly { points, .. }) = shape_at(&p, stretch.from + local) else {
+                panic!("a traced line");
+            };
+            let head = points.last().copied().expect("a head");
+            worst = worst.max((nib.x - head[0]).hypot(nib.y - head[1]));
+        }
+        assert!(worst < 0.5, "the nib is {worst} units from the line's end");
     }
 }

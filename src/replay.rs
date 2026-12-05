@@ -731,16 +731,15 @@ fn grown_parts(e: &Element, source: usize, timing: &crate::chart::Timing) -> Vec
         .iter()
         .map(|stretch| {
             let duration = stretch.to - stretch.from;
-            let steps = (stretch.path.len().max(2) - 1) as f32;
             let samples = stretch
                 .path
                 .iter()
-                .enumerate()
-                .map(|(k, p)| ink::Sample {
+                .zip(&stretch.shares)
+                .map(|(p, share)| ink::Sample {
                     x: e.x + p[0],
                     y: e.y + p[1],
                     width: 2.0,
-                    t: duration * k as f32 / steps,
+                    t: duration * share,
                 })
                 .collect();
             Part {
