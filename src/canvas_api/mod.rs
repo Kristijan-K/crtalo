@@ -17,6 +17,7 @@ pub mod geometry;
 pub mod legacy;
 pub mod live;
 pub mod look;
+mod marks;
 mod objects;
 mod picture;
 mod pins;

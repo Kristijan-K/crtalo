@@ -3,7 +3,7 @@
 //! bound to what it starts on, so the callout moves with it. A note goes where it covers nothing.
 use super::args::{self, Field, Object, Problems};
 use super::draw::{receipt, text_width, wrap};
-use super::{Draft, Host, Outcome, Profile, review};
+use super::{Draft, Host, Outcome, Profile, marks, review};
 use crate::app::annotate::{arrow_between, callout_anchor, can_host, is_image, pin_host};
 use crate::geometry::{self, Index};
 use crate::scene::{Align, Anchor, Arrowhead, Author, Bindings, Document, Element, Font};
@@ -204,8 +204,8 @@ fn read_start(
     check_start_kind(draft, object, on, &start, problems).then_some(start)
 }
 
-/// Whether `id` names a milestone of the timeline `on`, or a data point of the chart `on`, that is shown in
-/// its box. A problem names the marks the host has.
+/// Whether `id` names a mark of the host `on` that is shown in its box: a milestone of a timeline or
+/// a data point of a chart. A problem names the marks the host has.
 fn check_mark(
     draft: &Draft,
     object: &Object,
@@ -217,57 +217,12 @@ fn check_mark(
         problems.add(object.path("mark"), "mark needs on, a timeline or a chart");
         return false;
     };
-    // Each mark is named by its noun in messages, and says whether it is shown in the box.
-    let (noun, marks): (&str, Vec<(String, bool)>) = match host.kind.as_str() {
-        "timeline" => (
-            "milestone",
-            crate::timeline::final_marks(host)
-                .into_iter()
-                .map(|m| (m.id, m.shown))
-                .collect(),
-        ),
-        "chart" => (
-            "data point",
-            crate::chart::shown_marks(host, &|id| draft.element(id))
-                .into_iter()
-                .map(|m| (m.id, m.shown))
-                .collect(),
-        ),
-        other => {
-            problems.add(
-                object.path("on"),
-                format!(
-                    "mark needs a timeline or a chart, and {:?} is a {other}",
-                    host.id
-                ),
-            );
-            return false;
-        }
-    };
-    let ids: Vec<&str> = marks.iter().map(|(name, _)| name.as_str()).collect();
-    match marks.iter().find(|(name, _)| name == id) {
-        None => {
-            let listed = if ids.is_empty() {
-                format!("the {} has no {noun}s", host.kind)
-            } else {
-                format!("its {noun}s are {}", ids.join(", "))
-            };
-            let hint = args::closest(id, ids.iter().copied())
-                .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
-            problems.add(
-                object.path("mark"),
-                format!("no {noun} {id:?} on {:?}; {listed}{hint}", host.id),
-            );
+    match marks::check(host, &|name| draft.element(name), id) {
+        Ok(_) => true,
+        Err(message) => {
+            problems.add(object.path("mark"), message);
             false
         }
-        Some((_, false)) => {
-            problems.add(
-                object.path("mark"),
-                format!("{noun} {id:?} lies outside the {}'s box", host.kind),
-            );
-            false
-        }
-        Some(_) => true,
     }
 }
 
@@ -403,15 +358,12 @@ fn resolve_start(
         Start::Mark(id) => Some(Anchor::Mark(id.clone())),
     };
     let at = match &start {
-        Start::Mark(id) => crate::timeline::final_mark_point(host, id)
-            .or_else(|| {
-                crate::chart::shown_mark_point(
-                    host,
-                    &|name| document.elements.iter().find(|e| e.id == name),
-                    id,
-                )
-            })
-            .unwrap_or([host.x, host.y]),
+        Start::Mark(id) => marks::point(
+            host,
+            &|name| document.elements.iter().find(|e| e.id == name),
+            id,
+        )
+        .unwrap_or([host.x, host.y]),
         _ => geometry::anchor_point(host, anchor.clone(), None).unwrap_or(match &start {
             Start::Point(p) => *p,
             _ => [0.0, 0.0],

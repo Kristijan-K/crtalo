@@ -1,7 +1,7 @@
 //! Diagram shapes with bound connectors, and alignment.
 use super::args::{self, End, Field, Object, Problems, at};
 use super::draw::{Look, check_id, fields, parent, receipt, text_width};
-use super::{Draft, Host, Mode, Outcome, ToolResult, geometry, review};
+use super::{Draft, Host, Mode, Outcome, ToolResult, geometry, marks, review};
 use crate::scene::{
     Author, Bindings, Document, Element, FillStyle, Font, Hand, Route, arrow_points,
 };
@@ -684,8 +684,8 @@ pub(super) fn layout_align(
     Ok(receipt(draft, &all, review::off_canvas(draft, &all)))
 }
 
-/// Fails when an arrow end names a milestone its timeline does not have. The message lists the
-/// milestones the timeline does have.
+/// Fails when an arrow end names a mark its host does not have, or one that is not shown. The message
+/// lists the marks the host does have.
 fn check_mark(
     made: &[Element],
     draft: &Draft,
@@ -697,34 +697,16 @@ fn check_mark(
     let crate::scene::Anchor::Mark(mark) = anchor else {
         return;
     };
-    let target = made
-        .iter()
-        .find(|e| e.id == id)
-        .or_else(|| draft.element(id));
-    let Some(target) = target else {
+    let find = |name: &str| {
+        made.iter()
+            .find(|e| e.id == name)
+            .or_else(|| draft.element(name))
+    };
+    let Some(target) = find(id) else {
         return;
     };
-    let ids: Vec<String> = if target.kind == "chart" {
-        crate::chart::shown_marks(target, &|name| draft.element(name))
-            .into_iter()
-            .map(|m| m.id)
-            .collect()
-    } else {
-        crate::timeline::marks(target)
-            .into_iter()
-            .map(|m| m.id)
-            .collect()
-    };
-    if !ids.contains(mark) {
-        let have = if ids.is_empty() {
-            "none".to_owned()
-        } else {
-            ids.join(", ")
-        };
-        problems.add(
-            path,
-            format!("no milestone {mark:?} on {id:?}; its milestones are: {have}"),
-        );
+    if let Err(message) = marks::check(target, &find, mark) {
+        problems.add(path, message);
     }
 }
 
@@ -1016,6 +998,48 @@ mod mark_tests {
         let b = d.element("a").unwrap().bindings.clone().unwrap();
         assert_eq!(b.start_anchor, Some(Anchor::Mark("job".into())));
         assert_eq!(b.start_id.as_deref(), Some("life"));
+    }
+
+    fn diagram_with_chart() -> Draft {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        let mut c = Element::new("chart", 100.0, 50.0);
+        c.id = "sales".into();
+        c.w = 640.0;
+        c.h = 420.0;
+        c.chart = Some(crate::scene::ChartData {
+            text: "chart bar\ndata\nQ,A\nq1,50\nq2,80\n".into(),
+            reveal: None,
+        });
+        d.document.elements.push(c);
+        d
+    }
+
+    #[test]
+    fn an_arrow_can_end_on_a_data_point_of_a_chart_and_an_unknown_one_is_refused() {
+        let mut d = diagram_with_chart();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[{"id":"note","kind":"rect","at":[820,120]}],
+            "arrows":[{"id":"a","from":"note","to":{"id":"sales","mark":"q2"}}]}),
+        );
+        let bindings = d
+            .element("a")
+            .and_then(|a| a.bindings.clone())
+            .expect("bound");
+        assert_eq!(bindings.end_id.as_deref(), Some("sales"));
+        assert!(
+            matches!(&bindings.end_anchor, Some(Anchor::Mark(m)) if m == "q2"),
+            "{bindings:?}"
+        );
+        let error = fails(
+            &mut d,
+            "shapes",
+            json!({"arrows":[{"from":"note","to":{"id":"sales","mark":"q9"}}]}),
+        );
+        assert!(error.contains("data point"), "{error}");
+        assert!(error.contains("q9"), "{error}");
+        assert!(error.contains("its data points are q1, q2"), "{error}");
     }
 
     #[test]
