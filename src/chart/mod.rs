@@ -8,8 +8,11 @@
 mod draw;
 mod expr;
 mod layout;
+mod reveal;
 
-use crate::scene::{Dash, Element, FillStyle, valid_color};
+pub use reveal::Stretch;
+
+use crate::scene::{Dash, Element, FillStyle, Hand, valid_color};
 use expr::Expr;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
@@ -1182,8 +1185,8 @@ pub fn expand_linked<'a>(
     }
 }
 
-/// The ordinary elements a chart is drawn as. `reveal` (0 to 1) draws the replay's state; None
-/// draws the whole chart. A source that does not parse draws an error card, as a timeline does.
+/// The ordinary elements a chart is drawn as. `reveal` (0 to 1) draws the replay's state, each part as far
+/// as the replay has got with it; None draws the whole chart. A source that does not parse draws an error card, as a timeline does.
 pub fn expand(e: &Element, reveal: Option<f32>) -> Vec<Element> {
     match parse(source(e)) {
         Ok(chart) if chart.data_from.is_some() => {
@@ -1284,6 +1287,101 @@ pub fn hit(e: &Element, world: [f32; 2]) -> Option<Hover> {
         })
 }
 
+/// The data points of a chart as they are drawn: a chart linked to a table reads the table's rows first. A
+/// link that does not resolve has none.
+pub fn shown_marks<'a>(e: &Element, find: &dyn Fn(&str) -> Option<&'a Element>) -> Vec<MarkSpot> {
+    match linked(e, find) {
+        Ok(Some(resolved)) => marks(&resolved),
+        Ok(None) => marks(e),
+        Err(_) => Vec::new(),
+    }
+}
+
+/// Where a data point is, in world coordinates, as the chart is drawn (its link resolved first). A chart's
+/// marks never move during a replay, so this is the final place of the point.
+pub fn shown_mark_point<'a>(
+    e: &Element,
+    find: &dyn Fn(&str) -> Option<&'a Element>,
+    id: &str,
+) -> Option<[f32; 2]> {
+    shown_marks(e, find)
+        .into_iter()
+        .find(|m| m.id == id && m.shown)
+        .map(|m| m.point)
+}
+
+/// The id of the data point nearest a world point, if it is within `within` world units.
+pub fn nearest_mark<'a>(
+    e: &Element,
+    find: &dyn Fn(&str) -> Option<&'a Element>,
+    world: [f32; 2],
+    within: f32,
+) -> Option<String> {
+    shown_marks(e, find)
+        .into_iter()
+        .map(|m| ((m.point[0] - world[0]).hypot(m.point[1] - world[1]), m.id))
+        .filter(|(distance, _)| *distance <= within)
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .map(|(_, id)| id)
+}
+
+/// How a chart replays. `Grow` draws its axes, then its data growing out of them, then its labels.
+/// `Pen` draws each ordinary element it expands to, in turn. `Whole` pops it in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Replay {
+    Grow,
+    Pen,
+    Whole,
+}
+
+/// The look a chart is drawn with: its `look` word, or else the element's hand. An element with no hand,
+/// or a clean one, is drawn clean; any other hand is drawn by the ink engine.
+pub(super) fn effective_look(e: &Element, chart: &Chart) -> Look {
+    chart.look.unwrap_or(match e.hand {
+        None | Some(Hand::Clean) => Look::Clean,
+        Some(_) => Look::Hand,
+    })
+}
+
+/// The replay a chart's source asks for: its `replay` word, or else its look (a clean chart grows, a
+/// hand-drawn one is drawn with the pen). None when the source does not parse.
+pub fn replay_mode(e: &Element) -> Option<Replay> {
+    let chart = parse(source(e)).ok()?;
+    Some(match chart.replay.as_deref() {
+        Some("pen") => Replay::Pen,
+        Some("none") => Replay::Whole,
+        Some(_) => Replay::Grow,
+        None => match effective_look(e, &chart) {
+            Look::Clean => Replay::Grow,
+            Look::Hand => Replay::Pen,
+        },
+    })
+}
+
+/// A chart's replay as it grows: how many seconds it takes, and the stretches the pen travels over it in
+/// turn. The stretches are in element coordinates and cover the replay from its first second to its last.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Timing {
+    pub seconds: f32,
+    pub stretches: Vec<Stretch>,
+}
+
+/// The growing replay of a chart, with its table's rows resolved first. None when the source does not
+/// parse or its link does not resolve, in which case the chart is shown whole.
+pub fn timing<'a>(e: &Element, find: &dyn Fn(&str) -> Option<&'a Element>) -> Option<Timing> {
+    let resolved = linked(e, find).ok()?;
+    let shown = resolved.as_ref().unwrap_or(e);
+    let chart = parse(source(shown)).ok()?;
+    if chart.data_from.is_some() {
+        return None;
+    }
+    let plan = layout::plan(&chart, shown.w, shown.h);
+    Some(Timing {
+        seconds: plan.seconds(),
+        stretches: reveal::stretches(&plan),
+    })
+}
+
 /// The data point under `world`, with a linked table's rows resolved first, as `marks_linked` does.
 pub fn hit_linked<'a>(
     e: &Element,
@@ -1303,7 +1401,11 @@ pub fn in_title_band(e: &Element, world: [f32; 2]) -> bool {
     (0.0..=TITLE_BAND.min(e.h * 0.2)).contains(&local_y) && world[0] >= e.x && world[0] <= e.x + e.w
 }
 
+/// Most data point ids a chart summary lists. `datum_count` gives the full number.
+const MAX_LISTED_DATUMS: usize = 200;
+
 /// A summary of a parsed chart for `get_state`: the type, categories, series, axes and data points.
+/// Its `datums` are the first ids only; `datum_count` and `datums_truncated` say whether there are more.
 pub fn summary(chart: &Chart, e: &Element) -> Value {
     let series: Vec<Value> = chart
         .series
@@ -1323,6 +1425,7 @@ pub fn summary(chart: &Chart, e: &Element) -> Value {
         .collect();
     let axis = |a: &Axis| json!({"title": a.title, "min": a.min, "max": a.max, "log": a.log, "from": a.from, "to": a.to, "step": a.step});
     let ids = datum_ids(source(e), e.w, e.h);
+    let count = ids.len();
     json!({
         "type": chart.kind.name(),
         "title": chart.title,
@@ -1332,7 +1435,9 @@ pub fn summary(chart: &Chart, e: &Element) -> Value {
         "functions": chart.functions.iter().map(|f| f.source.clone()).collect::<Vec<_>>(),
         "points": chart.points.len(),
         "data_from": chart.data_from,
-        "datums": ids.into_iter().take(200).collect::<Vec<_>>(),
+        "datum_count": count,
+        "datums": ids.into_iter().take(MAX_LISTED_DATUMS).collect::<Vec<_>>(),
+        "datums_truncated": count > MAX_LISTED_DATUMS,
     })
 }
 

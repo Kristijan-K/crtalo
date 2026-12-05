@@ -476,7 +476,7 @@ pub fn make_pin(at: [f32; 2], number: u32, colour: &str) -> Element {
 /// Where a callout that starts on `host` at `world` attaches: the picture's spot, the code line or
 /// table row under the point, or a fraction of the box. This is the one place callout starts are
 /// decided, for the editor and the MCP tool alike.
-pub fn callout_anchor(_document: &Document, host: &Element, world: [f32; 2]) -> Option<Anchor> {
+pub fn callout_anchor(document: &Document, host: &Element, world: [f32; 2]) -> Option<Anchor> {
     let local = geometry::rotate(world, geometry::centre(host), -host.rotation);
     if is_image(host) {
         let [x, y, _, _] = to_original(host, [local[0], local[1], local[0], local[1]]);
@@ -489,6 +489,13 @@ pub fn callout_anchor(_document: &Document, host: &Element, world: [f32; 2]) -> 
             crate::timeline::nearest_mark(host, world, MARK_SNAP)
                 .map_or_else(|| fraction_of(host, local), Anchor::Mark),
         ),
+        "chart" => {
+            let find = |id: &str| document.elements.iter().find(|e| e.id == id);
+            Some(
+                crate::chart::nearest_mark(host, &find, world, MARK_SNAP)
+                    .map_or_else(|| fraction_of(host, local), Anchor::Mark),
+            )
+        }
         _ => Some(fraction_of(host, local)),
     }
 }

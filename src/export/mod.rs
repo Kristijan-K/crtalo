@@ -893,7 +893,8 @@ fn element_svg(
         }
         // A chart's data is read from its linked table first, so the export matches the screen.
         "chart" => {
-            for child in crate::chart::expand_linked(e, &|id| index.get(id), None) {
+            let reveal = e.chart.as_ref().and_then(|c| c.reveal);
+            for child in crate::chart::expand_linked(e, &|id| index.get(id), reveal) {
                 element_svg(out, index, &child, theme, assets, mine);
             }
         }

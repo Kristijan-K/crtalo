@@ -313,11 +313,44 @@ impl Frame {
     }
 }
 
-/// One thing to draw, in the element's own coordinates. `order` says where in a replay it appears (0 to 1).
+/// One thing to draw, in the element's own coordinates. The replay draws it from `start` to `end`
+/// seconds (see `Reveal`). A part with `end == start` is complete the moment it starts.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Part {
-    pub order: f32,
+    pub start: f32,
+    pub end: f32,
+    pub reveal: Reveal,
     pub shape: Shape,
+}
+
+/// How a part is drawn while its window is open.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reveal {
+    /// Whole from its start. With a window of its own, the pen rests on its place meanwhile.
+    Pop,
+    /// Traced along its points, by their length.
+    Trace,
+    /// A filled area, cut off at the head of its top edge, which is the points given here.
+    Sweep(Vec<Point>),
+    /// A filled box that grows out of one of its edges.
+    Rise(Grow),
+}
+
+/// The edge a box grows out of: a bar rises from its baseline, or falls from the zero line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Grow {
+    Up,
+    Down,
+    Right,
+    Left,
+}
+
+/// The phases of a replay, in order: the axes, the data, then the titles and the legend.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
+    Axes,
+    Data,
+    Labels,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -363,22 +396,94 @@ pub struct Datum {
     pub value: String,
 }
 
+/// Seconds the axes take to draw, before the data. A pie has no axes.
+const AXES_SECONDS: f32 = 0.6;
+/// Seconds the data takes for each category, and at most `DATA_MAX_SECONDS` in all.
+const CATEGORY_SECONDS: f32 = 0.25;
+const DATA_MAX_SECONDS: f32 = 4.0;
+/// Seconds a scatter takes to pop its points in, whatever their number.
+const SCATTER_SECONDS: f32 = 1.5;
+/// The share of a plot's time that one of its points takes. A function takes one whole share.
+const POINT_WEIGHT: f32 = 0.25;
+/// Seconds the titles, the axis titles and the legend take to appear, after the data.
+const LABELS_SECONDS: f32 = 0.4;
+
+/// A chart laid out in its own coordinates, with the data points it has and how long each phase of
+/// its replay takes.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Plan {
     pub parts: Vec<Part>,
     pub datums: Vec<Datum>,
+    pub(super) axes: f32,
+    pub(super) data: f32,
+    pub(super) labels: f32,
+}
+
+/// Seconds the data takes to draw: a quarter second for each category, four at most. A scatter takes
+/// 1.5 s whatever its size. A plot's time is shared by its functions and points.
+fn data_seconds(chart: &Chart) -> f32 {
+    match chart.kind {
+        Kind::Scatter if chart.xs.is_empty() => 0.0,
+        Kind::Scatter => SCATTER_SECONDS,
+        Kind::Plot => plot_weight(chart).min(DATA_MAX_SECONDS),
+        _ => (CATEGORY_SECONDS * chart.categories.len() as f32).min(DATA_MAX_SECONDS),
+    }
+}
+
+/// A plot's whole share of time: each function is one share, and each point is `POINT_WEIGHT` of one.
+fn plot_weight(chart: &Chart) -> f32 {
+    chart.functions.len() as f32 + POINT_WEIGHT * chart.points.len() as f32
+}
+
+/// A straight run of the axes or gridlines, traced in turn during the axes phase.
+struct Line {
+    points: Vec<Point>,
+    colour: &'static str,
+    width: f32,
 }
 
 impl Plan {
-    fn push(&mut self, order: f32, shape: Shape) {
+    /// How long the whole replay of the chart takes, in seconds.
+    pub fn seconds(&self) -> f32 {
+        self.axes + self.data + self.labels
+    }
+
+    /// The time, in seconds, at which a share (0 to 1) of a phase is reached.
+    fn when(&self, phase: Phase, share: f32) -> f32 {
+        let (start, len) = match phase {
+            Phase::Axes => (0.0, self.axes),
+            Phase::Data => (self.axes, self.data),
+            Phase::Labels => (self.axes + self.data, self.labels),
+        };
+        start + len * share.clamp(0.0, 1.0)
+    }
+
+    /// The window of a span of a phase, from one share to another, in seconds.
+    fn span(&self, phase: Phase, from: f32, to: f32) -> (f32, f32) {
+        (self.when(phase, from), self.when(phase, to))
+    }
+
+    /// A part that appears whole at `at` seconds.
+    fn push(&mut self, at: f32, shape: Shape) {
+        self.grow(at, at, Reveal::Pop, shape);
+    }
+
+    /// A part drawn from `start` to `end` seconds, as `reveal` says.
+    fn grow(&mut self, start: f32, end: f32, reveal: Reveal, shape: Shape) {
         if finite_shape(&shape) {
-            self.parts.push(Part { order, shape });
+            self.parts.push(Part {
+                start,
+                end,
+                reveal,
+                shape,
+            });
         }
     }
 
-    fn text(&mut self, order: f32, rect: [f32; 4], text: &str, size: f32, align: Align) {
+    /// One line of text that appears at `at` seconds.
+    fn text(&mut self, at: f32, rect: [f32; 4], text: &str, size: f32, align: Align) {
         self.push(
-            order,
+            at,
             Shape::Text {
                 rect,
                 text: text.to_owned(),
@@ -389,18 +494,25 @@ impl Plan {
         );
     }
 
-    fn line(&mut self, order: f32, points: Vec<Point>, colour: &str, width: f32) {
-        self.push(
-            order,
-            Shape::Poly {
-                points,
-                closed: false,
-                stroke: colour.to_owned(),
-                width,
-                dash: Dash::Solid,
-                fill: None,
-            },
-        );
+    /// The axes and gridlines, each traced in turn through the axes phase.
+    fn trace_axes(&mut self, lines: Vec<Line>) {
+        let total = lines.len().max(1) as f32;
+        for (k, line) in lines.into_iter().enumerate() {
+            let (start, end) = self.span(Phase::Axes, k as f32 / total, (k + 1) as f32 / total);
+            self.grow(
+                start,
+                end,
+                Reveal::Trace,
+                Shape::Poly {
+                    points: line.points,
+                    closed: false,
+                    stroke: line.colour.to_owned(),
+                    width: line.width,
+                    dash: Dash::Solid,
+                    fill: None,
+                },
+            );
+        }
     }
 }
 
@@ -410,7 +522,6 @@ struct Placed {
     offsets: Vec<Point>,
 }
 
-/// Lays out a chart in a box of `w` by `h`. A box too small to read draws nothing.
 pub fn plan(chart: &Chart, w: f32, h: f32) -> Plan {
     let mut plan = Plan::default();
     let mut frame = Frame {
@@ -422,6 +533,13 @@ pub fn plan(chart: &Chart, w: f32, h: f32) -> Plan {
     if frame.w() < 40.0 || frame.h() < 40.0 {
         return plan;
     }
+    plan.axes = if chart.kind.is_pie() {
+        0.0
+    } else {
+        AXES_SECONDS
+    };
+    plan.data = data_seconds(chart);
+    plan.labels = LABELS_SECONDS;
     title_block(chart, &mut plan, &mut frame);
     let items = legend_items(chart);
     let placed = reserve_legend(chart, &items, &mut frame);
@@ -437,8 +555,10 @@ pub fn plan(chart: &Chart, w: f32, h: f32) -> Plan {
     if let Some(placed) = placed {
         for ((name, colour), offset) in items.iter().zip(&placed.offsets) {
             let (x, y) = (placed.at[0] + offset[0], placed.at[1] + offset[1]);
+            // The legend appears in the middle of the labels phase.
+            let at = plan.when(Phase::Labels, 0.5);
             plan.push(
-                1.0,
+                at,
                 Shape::Box {
                     rect: [x, y + 4.0, x + SWATCH, y + 4.0 + SWATCH],
                     colour: colour.clone(),
@@ -447,7 +567,7 @@ pub fn plan(chart: &Chart, w: f32, h: f32) -> Plan {
             );
             let width = text_width(name, TEXT_SIZE) + 8.0;
             plan.text(
-                1.0,
+                at,
                 [x + SWATCH + 6.0, y, x + SWATCH + 6.0 + width, y + ROW_H],
                 name,
                 TEXT_SIZE,
@@ -494,14 +614,15 @@ fn unique_ids(datums: &mut [Datum]) {
 }
 
 fn title_block(chart: &Chart, plan: &mut Plan, frame: &mut Frame) {
+    let at = plan.when(Phase::Labels, 0.0);
     if let Some(title) = &chart.title {
         let rect = [frame.l, frame.t, frame.r, frame.t + TITLE_H];
-        plan.text(0.0, rect, title, TITLE_SIZE, Align::Left);
+        plan.text(at, rect, title, TITLE_SIZE, Align::Left);
         frame.t += TITLE_H;
     }
     if let Some(subtitle) = &chart.subtitle {
         let rect = [frame.l, frame.t, frame.r, frame.t + SUBTITLE_H];
-        plan.text(0.0, rect, subtitle, SUBTITLE_SIZE, Align::Left);
+        plan.text(at, rect, subtitle, SUBTITLE_SIZE, Align::Left);
         frame.t += SUBTITLE_H;
     }
 }
@@ -744,8 +865,9 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
 
     // A log axis has no zero: a bar or area that starts at zero starts at the axis floor instead.
     let floor = |v: f64| if scale.log && v <= 0.0 { scale.lo } else { v };
-    gridlines(chart, plan, frame, &values, &value_at, horizontal);
-    axes(plan, frame);
+    let mut lines = gridlines(chart, frame, &values, &value_at, horizontal);
+    lines.extend(axes(frame));
+    plan.trace_axes(lines);
     tick_texts(
         plan, frame, &values, &labels, &value_at, horizontal, tick_w, value_row,
     );
@@ -776,7 +898,8 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                 Align::Left,
             )
         };
-        plan.text(1.0, rect, title, TEXT_SIZE, align);
+        let at = plan.when(Phase::Labels, 0.0);
+        plan.text(at, rect, title, TEXT_SIZE, align);
     }
     if let Some(title) = &cat_axis.title {
         let (rect, align) = if horizontal {
@@ -788,11 +911,14 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
             let top = frame.b + 4.0 + if rows > 0 { ROW_H } else { 0.0 };
             ([frame.l, top, frame.r, top + ROW_H], Align::Center)
         };
-        plan.text(1.0, rect, title, TEXT_SIZE, align);
+        let at = plan.when(Phase::Labels, 0.0);
+        plan.text(at, rect, title, TEXT_SIZE, align);
     }
 
     let stacked = chart.stack != Stack::Off;
     let totals_now = totals(&columns, rows);
+    // The series take turns within each category's share of the data, so the bars rise one at a time.
+    let series = visible.len().max(1) as f32;
     match chart.kind {
         Kind::Bar => {
             let mut cum_pos = vec![0.0f64; rows];
@@ -848,9 +974,22 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                     if (rect[2] - rect[0]).abs() < 0.05 || (rect[3] - rect[1]).abs() < 0.05 {
                         continue;
                     }
-                    let order = (c as f32 + 0.5) / n;
-                    plan.push(
-                        order,
+                    let (from, to) = plan.span(
+                        Phase::Data,
+                        (c as f32 + i as f32 / series) / n,
+                        (c as f32 + (i as f32 + 1.0) / series) / n,
+                    );
+                    // A bar rises from the zero line: up or right when positive, down or left when not.
+                    let grow = match (horizontal, v >= 0.0) {
+                        (false, true) => Grow::Up,
+                        (false, false) => Grow::Down,
+                        (true, true) => Grow::Right,
+                        (true, false) => Grow::Left,
+                    };
+                    plan.grow(
+                        from,
+                        to,
+                        Reveal::Rise(grow),
                         Shape::Box {
                             rect,
                             colour: colour.clone(),
@@ -904,7 +1043,8 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                         } else {
                             Align::Center
                         };
-                        plan.text(order, label_rect, &text, TICK_SIZE, align);
+                        // A value label is written when its bar is finished.
+                        plan.text(to, label_rect, &text, TICK_SIZE, align);
                     }
                 }
             }
@@ -940,14 +1080,28 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                     runs.push(run);
                 }
                 let dash = chart.series_dash(s);
+                // A series takes its turn in the data, and its runs share that turn by their points.
+                let points_of_series: usize = runs.iter().map(Vec::len).sum();
+                let mut drawn = 0;
                 for run in &runs {
+                    let share = |count: usize| {
+                        (i as f32 + count as f32 / points_of_series.max(1) as f32) / series
+                    };
+                    let (from, to) = plan.span(Phase::Data, share(drawn), share(drawn + run.len()));
+                    drawn += run.len();
                     let points: Vec<Point> = run.iter().map(|(_, p, _)| *p).collect();
                     let sampled = if chart.smooth {
                         smooth(&points)
                     } else {
                         points.clone()
                     };
-                    let order = run[0].0 as f32 / n;
+                    // Markers are placed along the line only when they are drawn: the pen reaches each one.
+                    let draws_markers = chart.markers || chart.kind == Kind::Line && run.len() == 1;
+                    let marker_shares = match (draws_markers, chart.smooth) {
+                        (false, _) => Vec::new(),
+                        (true, true) => arc_shares(&sampled, &points),
+                        (true, false) => vertex_shares(&sampled),
+                    };
                     if chart.kind == Kind::Area && run.len() > 1 {
                         let mut outline = sampled.clone();
                         for (c, _, _) in run.iter().rev() {
@@ -958,8 +1112,10 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                             };
                             outline.push([cat_centre(*c), value_at(floor(base))]);
                         }
-                        plan.push(
-                            order,
+                        plan.grow(
+                            from,
+                            to,
+                            Reveal::Sweep(sampled.clone()),
                             Shape::Poly {
                                 points: outline,
                                 closed: true,
@@ -971,8 +1127,10 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                         );
                     }
                     if chart.kind == Kind::Line || run.len() == 1 {
-                        plan.push(
-                            order,
+                        plan.grow(
+                            from,
+                            to,
+                            Reveal::Trace,
                             Shape::Poly {
                                 points: sampled,
                                 closed: false,
@@ -983,10 +1141,12 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                             },
                         );
                     }
-                    if chart.markers || chart.kind == Kind::Line && run.len() == 1 {
-                        for (_, p, _) in run {
+                    if draws_markers {
+                        // A marker pops as the head passes it, so it waits until the trace reaches its place.
+                        for (share, (_, p, _)) in marker_shares.iter().zip(run.iter()) {
+                            let at = from + (to - from) * share;
                             plan.push(
-                                order,
+                                at,
                                 Shape::Dot {
                                     centre: *p,
                                     radius: 3.5,
@@ -1009,6 +1169,67 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         }
         _ => {}
     }
+}
+
+/// Where each point lies along a polyline, as a share of the line's length. A point sits at its nearest
+/// place on the line, which is where the pen head is when it passes the point. Shares never go back,
+/// so markers pop in the order the line is traced.
+fn arc_shares(line: &[Point], points: &[Point]) -> Vec<f32> {
+    let mut cumulative = vec![0.0_f32];
+    for pair in line.windows(2) {
+        let last = cumulative.last().copied().unwrap_or(0.0);
+        cumulative.push(last + (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]));
+    }
+    let total = cumulative.last().copied().unwrap_or(0.0);
+    let mut latest = 0.0_f32;
+    points
+        .iter()
+        .map(|&p| {
+            let share = if total > 0.0 {
+                nearest_along(line, &cumulative, p) / total
+            } else {
+                0.0
+            };
+            latest = latest.max(share);
+            latest
+        })
+        .collect()
+}
+
+/// Where each vertex of an unsmoothed polyline lies along it, as a share of its length. The vertices are
+/// the line itself, so no nearest point needs looking for.
+fn vertex_shares(line: &[Point]) -> Vec<f32> {
+    let mut cumulative = vec![0.0_f32];
+    for pair in line.windows(2) {
+        let last = cumulative.last().copied().unwrap_or(0.0);
+        cumulative.push(last + (pair[1][0] - pair[0][0]).hypot(pair[1][1] - pair[0][1]));
+    }
+    let total = cumulative.last().copied().unwrap_or(0.0);
+    cumulative
+        .iter()
+        .map(|&d| if total > 0.0 { d / total } else { 0.0 })
+        .collect()
+}
+
+/// The distance along a polyline to the point on it nearest `p`. `cumulative` holds the distance to
+/// the start of each segment.
+fn nearest_along(line: &[Point], cumulative: &[f32], p: Point) -> f32 {
+    let mut best = (f32::INFINITY, 0.0_f32);
+    for (i, pair) in line.windows(2).enumerate() {
+        let (a, b) = (pair[0], pair[1]);
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length_sq = dx * dx + dy * dy;
+        let f = if length_sq > 0.0 {
+            (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length_sq).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let miss = (p[0] - (a[0] + dx * f)).hypot(p[1] - (a[1] + dy * f));
+        if miss < best.0 {
+            best = (miss, cumulative[i] + f * length_sq.sqrt());
+        }
+    }
+    best.1
 }
 
 /// Whether a point is inside the frame, with half a unit of slack for rounding at the edges.
@@ -1086,31 +1307,49 @@ fn datum_id(chart: &Chart, visible: &[usize], series: usize, category: usize) ->
     }
 }
 
+/// The gridlines of the value axis: one line across the frame for each tick.
 fn gridlines(
     chart: &Chart,
-    plan: &mut Plan,
     frame: Frame,
     values: &[f64],
     value_at: &dyn Fn(f64) -> f32,
     horizontal: bool,
-) {
+) -> Vec<Line> {
     if !chart.grid {
-        return;
+        return Vec::new();
     }
-    for v in values {
-        let at = value_at(*v);
-        let line = if horizontal {
-            vec![[at, frame.t], [at, frame.b]]
-        } else {
-            vec![[frame.l, at], [frame.r, at]]
-        };
-        plan.line(0.0, line, GRID, 0.75);
-    }
+    values
+        .iter()
+        .map(|v| {
+            let at = value_at(*v);
+            let points = if horizontal {
+                vec![[at, frame.t], [at, frame.b]]
+            } else {
+                vec![[frame.l, at], [frame.r, at]]
+            };
+            Line {
+                points,
+                colour: GRID,
+                width: 0.75,
+            }
+        })
+        .collect()
 }
 
-fn axes(plan: &mut Plan, frame: Frame) {
-    plan.line(0.0, vec![[frame.l, frame.t], [frame.l, frame.b]], AXIS, 1.2);
-    plan.line(0.0, vec![[frame.l, frame.b], [frame.r, frame.b]], AXIS, 1.2);
+/// The two axis lines, along the left and the bottom of the frame.
+fn axes(frame: Frame) -> Vec<Line> {
+    vec![
+        Line {
+            points: vec![[frame.l, frame.t], [frame.l, frame.b]],
+            colour: AXIS,
+            width: 1.2,
+        },
+        Line {
+            points: vec![[frame.l, frame.b], [frame.r, frame.b]],
+            colour: AXIS,
+            width: 1.2,
+        },
+    ]
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1124,11 +1363,13 @@ fn tick_texts(
     tick_w: f32,
     row: f32,
 ) {
+    // The tick labels appear once the axes are drawn.
+    let at_end = plan.when(Phase::Axes, 1.0);
     for (v, text) in values.iter().zip(labels) {
         let at = value_at(*v);
         if horizontal {
             plan.text(
-                0.0,
+                at_end,
                 [at - 40.0, row, at + 40.0, row + ROW_H],
                 text,
                 TICK_SIZE,
@@ -1136,7 +1377,7 @@ fn tick_texts(
             );
         } else {
             plan.text(
-                0.0,
+                at_end,
                 [frame.l - tick_w - 8.0, at - 8.0, frame.l - 6.0, at + 8.0],
                 text,
                 TICK_SIZE,
@@ -1160,6 +1401,7 @@ fn category_texts(
     if names.is_empty() {
         return;
     }
+    let at_end = plan.when(Phase::Axes, 1.0);
     let band = if horizontal { frame.h() } else { frame.w() } / n;
     let needed = if horizontal {
         ROW_H
@@ -1174,7 +1416,7 @@ fn category_texts(
         let at = centre(c);
         if horizontal {
             plan.text(
-                0.0,
+                at_end,
                 [frame.l - cat_w - 8.0, at - 8.0, frame.l - 6.0, at + 8.0],
                 name,
                 TEXT_SIZE,
@@ -1182,7 +1424,7 @@ fn category_texts(
             );
         } else {
             plan.text(
-                0.0,
+                at_end,
                 [at - band / 2.0, row, at + band / 2.0, row + ROW_H],
                 name,
                 TEXT_SIZE,
@@ -1192,7 +1434,6 @@ fn category_texts(
     }
 }
 
-/// Scatter and plot charts: two numeric axes. A plot draws its axes through the origin.
 fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     let visible = chart.visible();
     let is_plot = chart.kind == Kind::Plot;
@@ -1247,23 +1488,21 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     frame.b -= below;
     let x_at = |v: f64| -> f32 { frame.l + frame.w() * x_scale.share(v) as f32 };
     let y_at = |v: f64| -> f32 { frame.b - frame.h() * y_scale.share(v) as f32 };
-
+    let mut lines = Vec::new();
     if chart.grid {
         for v in &y_values {
-            plan.line(
-                0.0,
-                vec![[frame.l, y_at(*v)], [frame.r, y_at(*v)]],
-                GRID,
-                0.75,
-            );
+            lines.push(Line {
+                points: vec![[frame.l, y_at(*v)], [frame.r, y_at(*v)]],
+                colour: GRID,
+                width: 0.75,
+            });
         }
         for v in &x_values {
-            plan.line(
-                0.0,
-                vec![[x_at(*v), frame.t], [x_at(*v), frame.b]],
-                GRID,
-                0.75,
-            );
+            lines.push(Line {
+                points: vec![[x_at(*v), frame.t], [x_at(*v), frame.b]],
+                colour: GRID,
+                width: 0.75,
+            });
         }
     }
     if is_plot {
@@ -1277,25 +1516,26 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         } else {
             frame.l
         };
-        plan.line(
-            0.0,
-            vec![[frame.l, origin_y], [frame.r, origin_y]],
-            AXIS,
-            1.2,
-        );
-        plan.line(
-            0.0,
-            vec![[origin_x, frame.t], [origin_x, frame.b]],
-            AXIS,
-            1.2,
-        );
+        lines.push(Line {
+            points: vec![[frame.l, origin_y], [frame.r, origin_y]],
+            colour: AXIS,
+            width: 1.2,
+        });
+        lines.push(Line {
+            points: vec![[origin_x, frame.t], [origin_x, frame.b]],
+            colour: AXIS,
+            width: 1.2,
+        });
     } else {
-        axes(plan, frame);
+        lines.extend(axes(frame));
     }
+    plan.trace_axes(lines);
+    // The tick labels appear once the axes are drawn, and the titles with the labels.
+    let ticks = plan.when(Phase::Axes, 1.0);
     for (v, text) in y_values.iter().zip(&y_labels) {
         let at = y_at(*v);
         plan.text(
-            0.0,
+            ticks,
             [frame.l - tick_w - 8.0, at - 8.0, frame.l - 6.0, at + 8.0],
             text,
             TICK_SIZE,
@@ -1305,16 +1545,17 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     for (v, text) in x_values.iter().zip(&x_labels) {
         let at = x_at(*v);
         plan.text(
-            0.0,
+            ticks,
             [at - 30.0, frame.b + 4.0, at + 30.0, frame.b + 4.0 + ROW_H],
             text,
             TICK_SIZE,
             Align::Center,
         );
     }
+    let titles = plan.when(Phase::Labels, 0.0);
     if let Some(title) = &chart.y.title {
         plan.text(
-            1.0,
+            titles,
             [frame.l, title_top, frame.r, title_top + ROW_H],
             title,
             TEXT_SIZE,
@@ -1324,24 +1565,33 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
     if let Some(title) = &chart.x.title {
         let top = frame.b + 4.0 + ROW_H;
         plan.text(
-            1.0,
+            titles,
             [frame.l, top, frame.r, top + ROW_H],
             title,
             TEXT_SIZE,
             Align::Center,
         );
     }
-
     if is_plot {
         plot_functions(chart, plan, frame, &x_at, &y_at, (x_lo, x_hi), &y_scale);
+        // The points pop in after the functions, one share of the plot's time each.
+        let weight = plot_weight(chart).max(f32::EPSILON);
+        let functions = chart.functions.len() as f32;
         for (i, spot) in chart.points.iter().enumerate() {
             let p = [x_at(spot.x), y_at(spot.y)];
             if !inside(p, &frame) {
                 continue;
             }
+            let (from, to) = plan.span(
+                Phase::Data,
+                (functions + POINT_WEIGHT * i as f32) / weight,
+                (functions + POINT_WEIGHT * (i as f32 + 1.0)) / weight,
+            );
             let colour = spot.colour.clone().unwrap_or_else(|| chart.colour(i));
-            plan.push(
-                1.0,
+            plan.grow(
+                from,
+                to,
+                Reveal::Pop,
                 Shape::Dot {
                     centre: p,
                     radius: 4.0,
@@ -1354,7 +1604,7 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
             };
             if let Some(label) = &spot.label {
                 plan.text(
-                    1.0,
+                    to,
                     [p[0] + 8.0, p[1] - 18.0, p[0] + 160.0, p[1] - 2.0],
                     label,
                     TEXT_SIZE,
@@ -1369,7 +1619,10 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
             });
         }
     } else {
-        for &s in &visible {
+        // Points pop in row by row, the series taking turns within a row, so the data takes 1.5 s.
+        let series = visible.len().max(1) as f32;
+        let rows = chart.xs.len().max(1) as f32;
+        for (k, &s) in visible.iter().enumerate() {
             let colour = chart.series_colour(s);
             for (r, (x, y)) in chart.xs.iter().zip(&chart.series[s].values).enumerate() {
                 let (Some(x), Some(y)) = (x, y) else { continue };
@@ -1377,9 +1630,15 @@ fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                 if !inside(p, &frame) {
                     continue;
                 }
-                let order = r as f32 / chart.xs.len().max(1) as f32;
-                plan.push(
-                    order,
+                let (from, to) = plan.span(
+                    Phase::Data,
+                    (r as f32 + k as f32 / series) / rows,
+                    (r as f32 + (k as f32 + 1.0) / series) / rows,
+                );
+                plan.grow(
+                    from,
+                    to,
+                    Reveal::Pop,
                     Shape::Dot {
                         centre: p,
                         radius: 4.0,
@@ -1421,6 +1680,7 @@ fn extent(values: &[f64]) -> Option<(f64, f64)> {
 }
 
 /// Draws each function as runs of pen strokes, breaking where the function is undefined or leaves the view.
+/// Each function takes one share of a plot's time, and its runs take turns within it.
 #[allow(clippy::too_many_arguments)]
 fn plot_functions(
     chart: &Chart,
@@ -1433,6 +1693,7 @@ fn plot_functions(
 ) {
     let count = (frame.w() / 2.0) as usize;
     let count = count.clamp(MIN_SAMPLES, MAX_SAMPLES);
+    let weight = plot_weight(chart).max(f32::EPSILON);
     for (k, f) in chart.functions.iter().enumerate() {
         let colour = f.colour.clone().unwrap_or_else(|| chart.colour(k));
         let dash = f.dash.unwrap_or(Dash::Solid);
@@ -1454,10 +1715,15 @@ fn plot_functions(
         if run.len() > 1 {
             runs.push(run);
         }
+        let runs_of_function = runs.len().max(1) as f32;
         for (r, points) in runs.iter().enumerate() {
-            let order = r as f32 / runs.len().max(1) as f32;
-            plan.push(
-                order,
+            let from = (k as f32 + r as f32 / runs_of_function) / weight;
+            let to = (k as f32 + (r as f32 + 1.0) / runs_of_function) / weight;
+            let (start, end) = plan.span(Phase::Data, from, to);
+            plan.grow(
+                start,
+                end,
+                Reveal::Trace,
                 Shape::Poly {
                     points: points.clone(),
                     closed: false,
@@ -1484,8 +1750,10 @@ fn plot_functions(
         });
         if let Some(label) = &f.label {
             if let Some(last) = runs.last().and_then(|r| r.last()) {
+                // A function's label is written when its curve is finished.
+                let done = plan.when(Phase::Data, (k as f32 + 1.0) / weight);
                 plan.text(
-                    1.0,
+                    done,
                     [last[0] - 60.0, last[1] - 20.0, last[0] + 4.0, last[1] - 4.0],
                     label,
                     TEXT_SIZE,
@@ -1496,7 +1764,8 @@ fn plot_functions(
     }
 }
 
-/// A pie or donut: slices from 12 o'clock, clockwise, in the order of the categories.
+/// A pie or donut: slices from 12 o'clock, clockwise, in the order of the categories. Each slice
+/// sweeps in turn through the data, and its percentage is written when it closes.
 fn pie(chart: &Chart, plan: &mut Plan, frame: Frame) {
     let Some(first) = chart.series.first() else {
         return;
@@ -1539,9 +1808,11 @@ fn pie(chart: &Chart, plan: &mut Plan, frame: Frame) {
             outline.push(centre);
         }
         let colour = chart.colour(c);
-        let order = done;
-        plan.push(
-            order,
+        let (from, to) = plan.span(Phase::Data, done, done + share as f32);
+        plan.grow(
+            from,
+            to,
+            Reveal::Trace,
             Shape::Poly {
                 points: outline.clone(),
                 closed: true,
@@ -1562,7 +1833,7 @@ fn pie(chart: &Chart, plan: &mut Plan, frame: Frame) {
         if let Some(text) = text {
             let white = Some(WHITE.to_owned());
             plan.push(
-                1.0,
+                to,
                 Shape::Text {
                     rect: [
                         label_at[0] - 30.0,
@@ -1601,4 +1872,18 @@ fn arc_point(centre: Point, radius: f32, angle: f64) -> Point {
         centre[0] + radius * angle.cos() as f32,
         centre[1] + radius * angle.sin() as f32,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_vertex_sits_at_its_share_of_the_length() {
+        assert_eq!(
+            vertex_shares(&[[0.0, 0.0], [3.0, 0.0], [3.0, 4.0]]),
+            vec![0.0, 3.0 / 7.0, 1.0]
+        );
+        assert_eq!(vertex_shares(&[[1.0, 1.0]]), vec![0.0]);
+    }
 }
