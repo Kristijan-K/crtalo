@@ -274,6 +274,11 @@ impl AppState {
     pub fn finish_text(&mut self, cancel: bool) {
         let id = self.edit_id.clone();
         let draft = self.draft_text.clone();
+        // The charts linked to the edited element that read now; an edit must not stop them reading.
+        let reading = id
+            .as_deref()
+            .map(|id| crate::chart_source::reading_links(&self.store.document, id))
+            .unwrap_or_default();
         let mut next = self.store.document.clone();
         if !cancel {
             let value = self.edit.text.trim().to_owned();
@@ -383,6 +388,13 @@ impl AppState {
                 self.error = Some(format!("Text could not be saved: {e}"));
                 return;
             }
+            // An ordinary table's edit that would stop a linked chart reading is refused, as a grid edit is.
+            if let Some(table) = self.edit_id.as_deref() {
+                if let Err(error) = crate::chart_source::check_links(&next, table, &reading) {
+                    self.error = Some(error);
+                    return;
+                }
+            }
             if let Some(e) = self
                 .draft_text
                 .as_ref()
@@ -432,7 +444,10 @@ impl AppState {
         }
         next.elements.retain(|e| !ids.contains(&e.id));
         for e in &mut next.elements {
-            crate::scene::detach_deleted(&self.store.document, e, &deleted);
+            if let Err(error) = crate::scene::detach_deleted(&self.store.document, e, &deleted) {
+                self.error = Some(error);
+                return;
+            }
         }
         self.commit(next);
         self.selected.clear();

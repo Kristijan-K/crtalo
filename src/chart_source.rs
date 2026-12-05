@@ -233,7 +233,10 @@ fn rename_category(chart: &mut Chart, from: &str, to: &str) -> Result<(), String
         return Err(format!("the category {to} already exists"));
     }
     if chart.kind == Kind::Scatter {
-        chart.xs[row] = Some(scatter_x(&to)?);
+        let x = scatter_x(&to)?;
+        // Keep one x value per category, even if the chart's x list is shorter than its categories.
+        chart.xs.resize(chart.categories.len(), None);
+        chart.xs[row] = Some(x);
     }
     chart.categories[row] = to;
     Ok(())
@@ -292,17 +295,23 @@ pub fn relink(text: &str, table: &str) -> String {
 
 /// Ends the link of a chart whose table is being deleted, so the chart keeps the table's last rows.
 /// `document` is the drawing before the delete; `deleted` holds the ids going away. A chart that
-/// is not linked to one of them, or whose source does not read, is left as it is.
-pub fn unlink_deleted(document: &Document, chart: &mut Element, deleted: &HashSet<&str>) {
+/// is not linked to one of them, or whose table is not in `document`, is left as it is. A chart
+/// linked to one of them whose source cannot take the rows is an error, and the caller refuses the
+/// delete (see `check_unlinks`, which runs the same check first).
+pub fn unlink_deleted(
+    document: &Document,
+    chart: &mut Element,
+    deleted: &HashSet<&str>,
+) -> Result<(), String> {
     let Some(data) = chart.chart.as_ref() else {
-        return;
+        return Ok(());
     };
     let Some(id) = chart::parse(&data.text)
         .ok()
         .and_then(|c| c.data_from)
         .filter(|id| deleted.contains(id.as_str()))
     else {
-        return;
+        return Ok(());
     };
     let Some(table) = document
         .elements
@@ -310,13 +319,13 @@ pub fn unlink_deleted(document: &Document, chart: &mut Element, deleted: &HashSe
         .find(|t| t.id == id)
         .and_then(|t| t.table.as_ref())
     else {
-        return;
+        return Ok(());
     };
-    if let Ok(text) = unlink_text(&data.text, &table.rows) {
-        if let Some(data) = chart.chart.as_mut() {
-            data.text = text;
-        }
+    let text = unlink_text(&data.text, &table.rows)?;
+    if let Some(data) = chart.chart.as_mut() {
+        data.text = text;
     }
+    Ok(())
 }
 
 /// The ids of the charts in `document` that are linked to `table` and read now.
@@ -905,6 +914,15 @@ mod tests {
                 "{to} must be refused"
             );
         }
+    }
+
+    #[test]
+    fn renaming_a_scatter_category_with_no_x_values_fills_them_in() {
+        let mut chart = sample("chart scatter\ndata\nX,Y\n1,2\n2,3\n");
+        chart.xs.clear();
+        rename_category(&mut chart, "2", "7").unwrap();
+        assert_eq!(chart.categories[1], "7");
+        assert_eq!(chart.xs, vec![None, Some(7.0)]);
     }
 
     #[test]

@@ -707,8 +707,9 @@ impl AppState {
     }
 
     /// The copies of elements that a copy or duplicate makes. A chart whose table is not among them is
-    /// unlinked in its copy, so the copy keeps the table's rows; the table itself is untouched.
-    pub(crate) fn detach_copies(&self, mut elements: Vec<Element>) -> Vec<Element> {
+    /// unlinked in its copy, so the copy keeps the table's rows; the table itself is untouched. A chart
+    /// that cannot keep the rows refuses the copy.
+    pub(crate) fn detach_copies(&self, mut elements: Vec<Element>) -> Result<Vec<Element>, String> {
         let copied: std::collections::HashSet<String> =
             elements.iter().map(|e| e.id.clone()).collect();
         for e in &mut elements {
@@ -717,10 +718,10 @@ impl AppState {
             };
             if !copied.contains(&table) {
                 let gone: std::collections::HashSet<&str> = [table.as_str()].into_iter().collect();
-                chart_source::unlink_deleted(&self.store.document, e, &gone);
+                chart_source::unlink_deleted(&self.store.document, e, &gone)?;
             }
         }
-        elements
+        Ok(elements)
     }
 
     /// Inserts a bar chart at the centre of the view, selects it and opens its editor on the data.
@@ -1006,10 +1007,10 @@ mod tests {
         add_table(&mut s);
         let chart = s.store.document.elements[0].clone();
         let table = s.store.document.elements[1].clone();
-        let alone = s.detach_copies(vec![chart.clone()]);
+        let alone = s.detach_copies(vec![chart.clone()]).unwrap();
         assert!(!alone[0].chart.as_ref().unwrap().text.contains("data_from"));
         assert!(alone[0].chart.as_ref().unwrap().text.contains("Feb,14"));
-        let together = s.detach_copies(vec![chart.clone(), table.clone()]);
+        let together = s.detach_copies(vec![chart.clone(), table.clone()]).unwrap();
         assert!(
             together[0]
                 .chart
@@ -1169,6 +1170,37 @@ mod tests {
         s.chart_edit.cell_text = rune::TextEdit::new("Returns");
         s.chart_cell_save();
         assert!(s.chart_edit.error.is_none(), "{:?}", s.chart_edit.error);
+        assert_eq!(table_rows(&s, "t1")[0][2], "Returns");
+        assert!(reads(&s, "c1"));
+    }
+
+    #[test]
+    fn a_text_edit_of_a_linked_table_that_breaks_the_chart_is_refused_and_a_repair_goes_through() {
+        let mut s = with_chart(LINKED);
+        add_table(&mut s);
+        s.chart_grid_edit(GridEdit::AddColumn);
+        assert!(reads(&s, "c1"), "the chart reads before the edit");
+        let revision = s.store.revision;
+        s.edit_id = Some("t1".into());
+        s.edit =
+            rune::TextEdit::new("| Month | Sales | Sales |\n| --- | --- | --- |\n| Jan | 10 | 4 |");
+        s.modal = Modal::Text;
+        s.finish_text(false);
+        let error = s.error.clone().unwrap_or_default();
+        assert!(error.contains("would not read"), "{error}");
+        assert_eq!(
+            s.store.revision, revision,
+            "the refused text changes nothing"
+        );
+        assert_eq!(table_rows(&s, "t1")[0], ["Month", "Sales", ""]);
+        assert!(reads(&s, "c1"));
+
+        s.edit = rune::TextEdit::new(
+            "| Month | Sales | Returns |\n| --- | --- | --- |\n| Jan | 10 | 4 |",
+        );
+        s.modal = Modal::Text;
+        s.finish_text(false);
+        assert!(s.error.is_none(), "{:?}", s.error);
         assert_eq!(table_rows(&s, "t1")[0][2], "Returns");
         assert!(reads(&s, "c1"));
     }

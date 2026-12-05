@@ -54,7 +54,13 @@ impl AppState {
     }
 
     pub fn copy(&mut self, tx: &mut Tx) {
-        let elements = self.detach_copies(self.selected_elements_owned());
+        let elements = match self.detach_copies(self.selected_elements_owned()) {
+            Ok(elements) => elements,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
         if elements.is_empty() || elements.len() > MAX_CLIPBOARD_ELEMENTS {
             return;
         }
@@ -111,7 +117,13 @@ impl AppState {
     }
 
     pub fn duplicate_selected(&mut self) {
-        let elements = self.detach_copies(self.selected_elements_owned());
+        let elements = match self.detach_copies(self.selected_elements_owned()) {
+            Ok(elements) => elements,
+            Err(error) => {
+                self.error = Some(error);
+                return;
+            }
+        };
         if elements.is_empty() {
             return;
         }

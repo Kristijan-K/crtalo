@@ -545,7 +545,7 @@ fn deleting_a_target_keeps_the_drawn_route() {
         ]);
         let before = arrow_points(&d, &d.elements[2]);
         let mut left = d.elements[2].clone();
-        detach_deleted(&d, &mut left, &["a", "b"].into());
+        detach_deleted(&d, &mut left, &["a", "b"].into()).unwrap();
         let after = arrow_points(&document([left.clone()]), &left);
         assert!(
             close(before[0], after[0]) && close(before[before.len() - 1], after[after.len() - 1])

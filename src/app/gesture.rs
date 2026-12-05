@@ -1004,7 +1004,10 @@ impl AppState {
         let removed_refs: std::collections::HashSet<&str> =
             removed.iter().map(String::as_str).collect();
         for e in &mut next.elements {
-            crate::scene::detach_deleted(&before, e, &removed_refs);
+            if let Err(error) = crate::scene::detach_deleted(&before, e, &removed_refs) {
+                self.error = Some(error);
+                return;
+            }
         }
         self.commit(next);
         self.selected.retain(|id| !removed.contains(id));

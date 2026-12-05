@@ -995,6 +995,17 @@ pub fn apply_patch(
         }
     }
     let deletes: HashSet<&str> = patch.delete_ids.iter().map(String::as_str).collect();
+    // A patch that deletes a table its chart cannot do without is refused, as an edit of a table is.
+    crate::chart_source::check_unlinks(document, &deletes)?;
+    // The charts that read each edited id before the patch, so a chart that already reads must still read.
+    let reading: Vec<(&str, Vec<String>)> = patch
+        .upsert_elements
+        .iter()
+        .map(|e| {
+            let before = crate::chart_source::reading_links(document, &e.id);
+            (e.id.as_str(), before)
+        })
+        .collect();
     let replacements: HashMap<&str, &Element> = patch
         .upsert_elements
         .iter()
@@ -1006,25 +1017,35 @@ pub fn apply_patch(
         if let Some(replacement) = replacements.get(e.id.as_str()) {
             *e = (*replacement).clone();
         }
-        detach_deleted(document, e, &deletes);
+        detach_deleted(document, e, &deletes)?;
     }
     for e in &patch.upsert_elements {
         if !old.contains_key(e.id.as_str()) {
             next.elements.push(e.clone());
         }
     }
+    for (id, before) in &reading {
+        crate::chart_source::check_links(&next, id, before)?;
+    }
     next.validate()?;
     Ok(next)
 }
 
-/// Keep an arrow's visible endpoint in place when its bound shape is deleted.
-pub fn detach_deleted(document: &Document, e: &mut Element, deleted: &HashSet<&str>) {
+/// Keep an arrow's visible endpoint in place when its bound shape is deleted. A chart linked to a
+/// table that is going keeps the table's rows as its own data; an error means it could not, and the
+/// delete must be refused.
+pub fn detach_deleted(
+    document: &Document,
+    e: &mut Element,
+    deleted: &HashSet<&str>,
+) -> Result<(), String> {
     if e.parent.as_deref().is_some_and(|id| deleted.contains(id)) {
         e.parent = None;
     }
-    // A chart linked to a table that is going keeps the table's rows as its own data.
-    crate::chart_source::unlink_deleted(document, e, deleted);
-    let Some(bindings) = &e.bindings else { return };
+    crate::chart_source::unlink_deleted(document, e, deleted)?;
+    let Some(bindings) = &e.bindings else {
+        return Ok(());
+    };
     let start = bindings
         .start_id
         .as_ref()
@@ -1034,7 +1055,7 @@ pub fn detach_deleted(document: &Document, e: &mut Element, deleted: &HashSet<&s
         .as_ref()
         .is_some_and(|id| deleted.contains(id.as_str()));
     if !start && !end {
-        return;
+        return Ok(());
     }
     let points = if e.style.route == Route::Elbow {
         geometry::connector_vertices(document, e)
@@ -1074,6 +1095,7 @@ pub fn detach_deleted(document: &Document, e: &mut Element, deleted: &HashSet<&s
             bindings.end_id = None;
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
