@@ -24,6 +24,7 @@ mod toolbar;
 
 use crate::app::{Align2, AppState, Command, Modal, Popover};
 use crate::render::{Theme, overlay};
+use crate::themes::Chrome;
 use rune::tok::{self, type_};
 use rune::{Color, Cx, El, col, el, row, text};
 
@@ -39,19 +40,17 @@ pub(super) struct Palette {
     pub(super) dark: bool,
 }
 impl Palette {
-    pub(super) fn new(dark: bool) -> Self {
-        let c = |light: &str, dark_color: &str| {
-            rune::color::hex(if dark { dark_color } else { light }).unwrap()
-        };
+    /// The window's chrome colours for a theme.
+    pub(super) fn from_chrome(c: &Chrome) -> Self {
         Self {
-            ink: c("#282839", "#f0eef8"),
-            muted: c("#656378", "#b8b2ca"),
-            accent: c("#5541bf", "#bda9ff"),
-            border: c("#e2dfef", "#494358"),
-            wash: c("#eeebff", "#40345d"),
-            panel: c("#ffffff", "#282530"),
-            shadow: c("#c8c1df", "#000000").alpha(if dark { 0.4 } else { 0.25 }),
-            dark,
+            ink: c.ink.color(),
+            muted: c.muted.color(),
+            accent: c.accent.color(),
+            border: c.border.color(),
+            wash: c.wash.color(),
+            panel: c.panel.color(),
+            shadow: c.shadow.color().alpha(c.shadow_alpha),
+            dark: c.dark,
         }
     }
 }
@@ -133,7 +132,11 @@ const CHROME_KEYS: &[&str] = &[
 ];
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
-    let p = Palette::new(cx.env().system_dark);
+    // The window's theme: Auto, System or a named one. Headless snapshots keep OpenDraw's palette.
+    let system_dark = cx.env().system_dark;
+    s.system_dark.set(system_dark);
+    let resolved = s.resolved_theme(system_dark);
+    let p = Palette::from_chrome(&resolved.chrome);
     // Where the panels were laid out last, so a drop over them can be placed on the canvas.
     let chrome: Vec<[f32; 4]> = CHROME_KEYS
         .iter()
@@ -152,7 +155,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let h = layout[3].max(least[1]);
     s.dark.set(p.dark);
     let viewport = s.drawn_viewport([w, h]);
-    let context = s.render_context(&viewport, [w, h], p.dark);
+    let mut context = s.render_context(&viewport, [w, h], p.dark);
+    if s.themed() {
+        context.canvas = Some(resolved.chrome);
+    }
     let theme = Theme::new(s.drawn_document(), &context);
     let mut root = el()
         .key("root")
@@ -198,7 +204,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.cursor(cursor);
     }
     // The canvas follows its paper, which need not match the app's theme.
-    let canvas_palette = Palette::new(theme.dark);
+    let canvas_palette = if context.follows_theme(s.drawn_document()) {
+        p
+    } else {
+        Palette::from_chrome(&Chrome::opendraw(theme.dark))
+    };
     if !(s.canvas_only && s.headless.plain) && !s.presenting() {
         root = root.child(canvas::grid(&context, &canvas_palette));
     }
@@ -377,4 +387,38 @@ fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
         .absolute(x, y)
         .w(width)
         .child(body)
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::*;
+    use crate::themes::Chrome;
+
+    fn hex(text: &str) -> Color {
+        rune::color::hex(text).expect("a colour")
+    }
+
+    /// The window's chrome for OpenDraw's own palettes is exactly what it was before themes.
+    #[test]
+    fn opendraw_palettes_are_todays_palette() {
+        let light = Palette::from_chrome(&Chrome::opendraw(false));
+        assert_eq!(light.ink, hex("#282839"));
+        assert_eq!(light.muted, hex("#656378"));
+        assert_eq!(light.accent, hex("#5541bf"));
+        assert_eq!(light.border, hex("#e2dfef"));
+        assert_eq!(light.wash, hex("#eeebff"));
+        assert_eq!(light.panel, hex("#ffffff"));
+        assert_eq!(light.shadow, hex("#c8c1df").alpha(0.25));
+        assert!(!light.dark);
+
+        let dark = Palette::from_chrome(&Chrome::opendraw(true));
+        assert_eq!(dark.ink, hex("#f0eef8"));
+        assert_eq!(dark.muted, hex("#b8b2ca"));
+        assert_eq!(dark.accent, hex("#bda9ff"));
+        assert_eq!(dark.border, hex("#494358"));
+        assert_eq!(dark.wash, hex("#40345d"));
+        assert_eq!(dark.panel, hex("#282530"));
+        assert_eq!(dark.shadow, hex("#000000").alpha(0.4));
+        assert!(dark.dark);
+    }
 }

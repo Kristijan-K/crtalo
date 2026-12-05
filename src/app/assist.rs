@@ -458,6 +458,8 @@ impl AppState {
         }
         self.settings_model = TextEdit::new(self.settings.model.clone());
         self.settings_server = TextEdit::new(self.settings.server.clone());
+        // New themes installed since the window started are listed when Settings opens.
+        self.themes.reload();
         self.modal = Modal::Settings;
         self.refresh_models();
     }

@@ -11,6 +11,7 @@ pub(crate) mod text;
 use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
 use crate::scene::{Brush, Document, Element, FillStyle, Hand, Meta, Stage, Style, Viewport};
+use crate::themes::Chrome;
 use rune::{Color, El, el};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -30,6 +31,9 @@ pub struct RenderContext<'a> {
     /// How far each Markdown card is scrolled, by element ID. Only the live window sets it, so
     /// exports, replay and headless renders always show the top of a card.
     pub scroll: Option<&'a HashMap<String, f32>>,
+    /// The window's theme. Only the interactive window sets it, and the canvas uses it only when
+    /// the paper is unset or `auto`. Exports and headless renders leave it None.
+    pub canvas: Option<Chrome>,
 }
 
 impl<'a> RenderContext<'a> {
@@ -43,7 +47,17 @@ impl<'a> RenderContext<'a> {
             only: None,
             mine: None,
             scroll: None,
+            canvas: None,
         }
+    }
+
+    /// Whether the canvas takes its colours from the window's theme rather than from its paper.
+    pub fn follows_theme(&self, document: &Document) -> bool {
+        self.canvas.is_some() && Self::unset(self.paper.or(document.meta.paper.as_deref()))
+    }
+
+    fn unset(paper: Option<&str>) -> bool {
+        matches!(paper, None | Some("auto"))
     }
 
     fn to_screen(&self, p: Point) -> Point {
@@ -69,10 +83,22 @@ fn hex(text: &str) -> Color {
 
 impl Theme {
     pub fn new(document: &Document, context: &RenderContext) -> Self {
-        Self::on_paper(
-            context.paper.or(document.meta.paper.as_deref()),
-            context.dark,
-        )
+        let paper = context.paper.or(document.meta.paper.as_deref());
+        match context.canvas {
+            Some(chrome) if RenderContext::unset(paper) => Self::from_chrome(&chrome),
+            _ => Self::on_paper(paper, context.dark),
+        }
+    }
+
+    /// The canvas colours of the window's theme.
+    fn from_chrome(chrome: &Chrome) -> Self {
+        Self {
+            dark: chrome.dark,
+            ink: chrome.ink.color(),
+            muted: chrome.muted.color(),
+            paper: chrome.paper.color(),
+            panel: chrome.panel.color(),
+        }
     }
 
     pub fn on_paper(paper: Option<&str>, app_dark: bool) -> Self {

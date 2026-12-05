@@ -1,6 +1,7 @@
 //! Dialogs.
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::{AppState, Modal};
+use crate::themes::Row as ThemeRow;
 use rune::tok::type_;
 use rune::{Color, El, col, el, row, text, text_input};
 
@@ -19,17 +20,14 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .on_press(|_: &mut AppState| {});
     let width = 560.0_f32.min(w - 32.0);
     let left = (w - width) / 2.0;
-    let height = if s.modal == Modal::Settings {
-        530.0
-    } else {
-        300.0
-    };
+    let height = 300.0_f32;
     let top = (h - height) / 2.0;
-    // The shortcuts card sizes to its rows, and never taller than the window.
+    // The shortcuts and settings cards size to their content, and never taller than the window.
     let help = s.modal == Modal::Help;
-    let mut body = if help {
+    let settings = s.modal == Modal::Settings;
+    let mut body = if help || settings {
         panel(p)
-            .key("help-dialog")
+            .key(if help { "help-dialog" } else { "settings-dialog" })
             .w(width)
             .max_h((h - 32.0).max(0.0))
             .padding(22.0)
@@ -88,7 +86,10 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             ),
         Modal::Picker | Modal::InsertOptions => body,
         Modal::Settings => {
-            body.child(small(p, "SETTINGS"))
+            let content = col()
+                .gap(11.0)
+                .child(theme_section(s, p))
+                .child(small(p, "SETTINGS"))
                 .child(title(p, "OpenCode connection"))
                 .child(
                     row()
@@ -200,19 +201,21 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                                 .on_press(|s: &mut AppState| s.next_variant()),
                         ),
                 )
+            ;
+            // The fields scroll; the buttons stay in view below them.
+            let buttons = row()
+                .gap(8.0)
                 .child(
-                    row()
-                        .gap(8.0)
-                        .child(
-                            button(p, "Cancel", false)
-                                .on_press(|s: &mut AppState| s.modal = Modal::None),
-                        )
-                        .child(
-                            button(p, "Save settings", true)
-                                .key("settings-save")
-                                .on_press(|s: &mut AppState| s.apply_settings()),
-                        ),
+                    button(p, "Cancel", false)
+                        .on_press(|s: &mut AppState| s.modal = Modal::None),
                 )
+                .child(
+                    button(p, "Save settings", true)
+                        .key("settings-save")
+                        .on_press(|s: &mut AppState| s.apply_settings()),
+                );
+            body.child(scroll_body("settings-scroll", content))
+                .child(buttons)
         }
         Modal::Help => body
             .child(scroll_body(
@@ -293,7 +296,11 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         }
         Modal::None => body,
     };
-    shade = shade.child(if help { centred(w, h, body) } else { body });
+    shade = shade.child(if help || settings {
+        centred(w, h, body)
+    } else {
+        body
+    });
     shade
 }
 
@@ -497,4 +504,71 @@ fn insert_options_dialog(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .fill(Color::BLACK.alpha(0.30))
         .on_press(|_: &mut AppState| {})
         .child(centred(w, h, card))
+}
+
+/// The height of the theme list. It scrolls, so long lists fit beside the other settings.
+const THEME_LIST_HEIGHT: f32 = 200.0;
+
+/// The colour theme list: Auto, System, then every catalogued theme. Each row shows the theme's
+/// name and a few of its colours; the chosen one is marked.
+fn theme_section(s: &AppState, p: &Palette) -> El {
+    let mut list = col()
+        .key("theme-list")
+        .role("list")
+        .label("Colour themes")
+        .w_full()
+        .h(THEME_LIST_HEIGHT)
+        .gap(3.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        });
+    for theme in s.themes.rows(s.system_dark.get()) {
+        let active = *s.themes.choice() == theme.choice;
+        list = list.child(theme_row(p, &theme, active));
+    }
+    col()
+        .gap(6.0)
+        .w_full()
+        .child(small(p, "THEME  ·  Auto follows Omarchy when installed, else system light or dark"))
+        .child(list)
+}
+
+fn theme_row(p: &Palette, theme: &ThemeRow, active: bool) -> El {
+    let colors = theme.colors;
+    let choice = theme.choice.clone();
+    let mut swatches = row().gap(3.0);
+    for color in [
+        colors.background,
+        colors.foreground,
+        colors.accent,
+        colors.red,
+        colors.green,
+        colors.blue,
+    ] {
+        swatches = swatches.child(
+            col()
+                .size(14.0, 14.0)
+                .radius(3.0)
+                .fill(color.color())
+                .border(1.0, p.border),
+        );
+    }
+    row()
+        .key(format!("theme-{}", choice.to_setting()))
+        .gap(10.0)
+        .px(10.0)
+        .py(6.0)
+        .radius(7.0)
+        .fill(if active { p.wash } else { p.panel })
+        .role("button")
+        .label(theme.label.clone())
+        .checked(active)
+        .focusable(true)
+        .on_press_tx(move |s: &mut AppState, tx| s.choose_theme(choice.clone(), tx))
+        .child(swatches)
+        .child(
+            text(theme.label.clone())
+                .font(type_::BODY)
+                .color(if active { p.accent } else { p.ink }),
+        )
 }

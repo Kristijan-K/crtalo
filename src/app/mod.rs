@@ -26,6 +26,7 @@ pub mod style;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod text;
+mod theme;
 pub mod timeline;
 
 use crate::scene_frame::{self, SceneReplay};
@@ -47,6 +48,7 @@ use crate::ai::{self, Client, Event, Settings};
 use crate::assets::Assets;
 use crate::persistence::Persistence;
 use crate::render::RenderContext;
+use crate::themes::{Roots, ThemeChoice, Themes};
 use crate::scene::{Document, Element, Store, Viewport};
 use document::startup_document;
 use gesture::Gesture;
@@ -207,6 +209,12 @@ pub struct AppState {
     pub assets: Assets,
     /// The theme last drawn, for work that happens outside the view.
     pub dark: Cell<bool>,
+    /// The system's dark setting as the window last saw it. Settings lists its colours with it.
+    pub system_dark: Cell<bool>,
+    /// The colour themes, and the Omarchy theme they follow. See `theme.rs`.
+    pub themes: Themes,
+    /// When the window last checked Omarchy's theme.
+    theme_checked: Option<Instant>,
     /// The panels drawn over the canvas, as `[left, top, right, bottom]` window points, from the
     /// last view. A file dropped over one is placed beside it.
     pub chrome: std::cell::RefCell<Vec<[f32; 4]>>,
@@ -332,6 +340,7 @@ impl AppState {
             UNSAVED_STATUS
         };
         let settings = Settings::load();
+        let themes = Themes::load(Roots::from_env(), ThemeChoice::from_setting(&settings.theme));
         let client_result = if snapshot_only {
             None
         } else {
@@ -406,6 +415,9 @@ impl AppState {
             headless,
             assets,
             dark: Cell::new(false),
+            system_dark: Cell::new(false),
+            themes,
+            theme_checked: None,
             chrome: std::cell::RefCell::new(Vec::new()),
             replay,
             client,
@@ -617,12 +629,21 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let now = Instant::now();
     let presenting = s.presentation_busy(now);
     s.tick_recovery(now);
-    s.poll(tx) || expired || presenting
+    let theme_changed = s.theme_tick(now, tx);
+    s.poll(tx) || expired || presenting || theme_changed
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());
     s.find_recovery_offer();
     if let Ok(mut slot) = s.waker.lock() {
         *slot = Some(waker);
+    }
+    // The first Omarchy check comes from a poll; this one wakes the window for it, as poll re-arms itself.
+    if s.themed() && s.themes.watches_omarchy() {
+        let shared = s.waker.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(theme::CHECK_EVERY);
+            ai::wake(&shared);
+        });
     }
 }
