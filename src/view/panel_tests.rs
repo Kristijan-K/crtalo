@@ -110,6 +110,26 @@ fn a_selected_rectangle_gets_label_colour_and_no_brush_or_route() {
 }
 
 #[test]
+fn the_timeline_editor_fits_a_short_window() {
+    let mut s = state();
+    let mut timeline = crate::scene::Element::new("timeline", 100.0, 100.0);
+    timeline.id = "tl".into();
+    timeline.timeline = Some(crate::scene::TimelineData {
+        text: "timeline\nlane home Home\ntrack ana Ana\n1990 start ana home Born\n".into(),
+        until: None,
+    });
+    s.store.document.elements.push(timeline);
+    s.selected = vec!["tl".into()];
+    s.open_timeline_edit();
+    let rt = rt_sized(s, 500.0, 350.0);
+    let [x, y, w, h] = rect_of(&rt, "timeline-editor");
+    assert!(
+        x >= 0.0 && y >= 0.0 && x + w <= 500.0 && y + h <= 350.0,
+        "{x} {y} {w} {h}"
+    );
+}
+
+#[test]
 fn the_panel_never_runs_past_the_bottom_of_a_short_window() {
     let mut s = state();
     s.tool = Tool::Rect;

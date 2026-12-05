@@ -104,9 +104,10 @@ pub(super) fn bar(s: &AppState, w: f32, p: &Palette) -> Option<El> {
 /// The structured editor, shown while `Modal::Timeline` is open.
 pub(super) fn editor(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let width = 680.0_f32.min((w - 32.0).max(320.0));
-    let height = (h - 100.0).clamp(340.0, 760.0);
+    // A short window shrinks the panel rather than running its last controls off the bottom.
+    let height = (h - 100.0).clamp(340.0, 760.0).min((h - 24.0).max(240.0));
     let x = (w - width) / 2.0;
-    let y = ((h - height) / 2.0).max(56.0);
+    let y = ((h - height) / 2.0).max(12.0);
     let scrim = el()
         .key("timeline-editor-scrim")
         .absolute(0.0, 0.0)
