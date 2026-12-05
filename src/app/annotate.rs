@@ -3,7 +3,9 @@
 use super::command::Tool;
 use super::{AppState, Modal};
 use crate::geometry;
-use crate::scene::{Align, Anchor, Arrowhead, Author, Bindings, Document, Element, ImageData, Trace};
+use crate::scene::{
+    Align, Anchor, Arrowhead, Author, Bindings, Document, Element, ImageData, Trace,
+};
 use rune::{ClipboardContent, ClipboardImage, TextEdit, Tx};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -2125,12 +2127,11 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod pin_note_tests {
     use super::*;
-    use crate::app::Modal;
     use crate::app::AppState;
+    use crate::app::Modal;
     use crate::app::command::Command;
     use crate::app::tests::state;
     use rune::TextEdit;
@@ -2173,7 +2174,13 @@ mod pin_note_tests {
         assert_eq!(note.group.as_deref(), Some("grp_pin"));
         assert_eq!(note.parent.as_deref(), Some("box"), "same host as the pin");
         assert_eq!(s.edit_id.as_deref(), Some(note.id.as_str()));
-        let pin = s.store.document.elements.iter().find(|e| e.id == "pin").unwrap();
+        let pin = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "pin")
+            .unwrap();
         assert_eq!(pin.label.as_deref(), Some("2"), "number kept");
         assert_eq!(pin.parent.as_deref(), Some("box"), "host kept");
         assert_eq!(pin.group.as_deref(), Some("grp_pin"));
@@ -2203,7 +2210,13 @@ mod pin_note_tests {
         assert_eq!(notes(&s).len(), 1, "the note exists, still empty");
         s.undo(false);
         assert!(notes(&s).is_empty());
-        let pin = s.store.document.elements.iter().find(|e| e.id == "pin").unwrap();
+        let pin = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "pin")
+            .unwrap();
         assert_eq!(pin.group, None);
     }
 

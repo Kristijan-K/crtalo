@@ -369,11 +369,19 @@ fn lane_stack(document: &Document, id: &str) -> Result<(LaneOrientation, Vec<Str
         .collect();
     if lanes.iter().any(|e| e.locked || e.rotation != 0.0) {
         return Err(
-            "Unlock the swimlanes and turn them back to 0° before moving them in their stack".into(),
+            "Unlock the swimlanes and turn them back to 0° before moving them in their stack"
+                .into(),
         );
     }
-    lanes.sort_by(|a, b| axis_span(a, orientation).0.total_cmp(&axis_span(b, orientation).0));
-    Ok((orientation, lanes.into_iter().map(|e| e.id.clone()).collect()))
+    lanes.sort_by(|a, b| {
+        axis_span(a, orientation)
+            .0
+            .total_cmp(&axis_span(b, orientation).0)
+    });
+    Ok((
+        orientation,
+        lanes.into_iter().map(|e| e.id.clone()).collect(),
+    ))
 }
 
 /// The start and size of an element along a lane stack's axis.
@@ -396,7 +404,11 @@ pub fn stack_position(document: &Document, id: &str) -> Result<(usize, usize), S
 
 /// The first start and the gap between lanes of a stack, from its current layout. The gap is the
 /// median gap, so a stack that touches stays touching and a spaced stack keeps its spacing.
-fn stack_geometry(document: &Document, orientation: LaneOrientation, stack: &[String]) -> (f32, f32) {
+fn stack_geometry(
+    document: &Document,
+    orientation: LaneOrientation,
+    stack: &[String],
+) -> (f32, f32) {
     let spans: Vec<(f32, f32)> = stack
         .iter()
         .filter_map(|id| document.elements.iter().find(|e| &e.id == id))
@@ -413,7 +425,13 @@ fn stack_geometry(document: &Document, orientation: LaneOrientation, stack: &[St
 
 /// Lay the stack out in `order` from `first`, with `gap` between lanes. Each lane moves with its
 /// contents; nothing else moves and no membership changes.
-fn relayout(document: &mut Document, orientation: LaneOrientation, order: &[String], first: f32, gap: f32) {
+fn relayout(
+    document: &mut Document,
+    orientation: LaneOrientation,
+    order: &[String],
+    first: f32,
+    gap: f32,
+) {
     let mut cursor = first;
     let mut moves = HashMap::new();
     for id in order {
@@ -978,7 +996,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod lane_stack_tests {
     use super::*;
@@ -1003,7 +1020,12 @@ mod lane_stack_tests {
     }
 
     fn parent_of(d: &Document, id: &str) -> Option<String> {
-        d.elements.iter().find(|e| e.id == id).unwrap().parent.clone()
+        d.elements
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .parent
+            .clone()
     }
 
     /// Three stacked 100-high lanes with a 10 gap, each holding one child.
@@ -1011,7 +1033,8 @@ mod lane_stack_tests {
         let mut d = Document::default();
         for (i, id) in ["a", "b", "c"].iter().enumerate() {
             let y = i as f32 * 110.0;
-            d.elements.push(band(id, LaneOrientation::Horizontal, 0.0, y, 400.0, 100.0));
+            d.elements
+                .push(band(id, LaneOrientation::Horizontal, 0.0, y, 400.0, 100.0));
         }
         d.elements.push(kid("a_kid", "a", 20.0, 10.0));
         d.elements.push(kid("b_kid", "b", 20.0, 120.0));
@@ -1077,8 +1100,16 @@ mod lane_stack_tests {
     #[test]
     fn vertical_stacks_move_along_x() {
         let mut d = Document::default();
-        d.elements.push(band("a", LaneOrientation::Vertical, 0.0, 0.0, 200.0, 480.0));
-        d.elements.push(band("b", LaneOrientation::Vertical, 210.0, 0.0, 200.0, 480.0));
+        d.elements
+            .push(band("a", LaneOrientation::Vertical, 0.0, 0.0, 200.0, 480.0));
+        d.elements.push(band(
+            "b",
+            LaneOrientation::Vertical,
+            210.0,
+            0.0,
+            200.0,
+            480.0,
+        ));
         d.elements.push(kid("b_kid", "b", 230.0, 20.0));
         reorder_lane(&mut d, "b", 0).unwrap();
         assert_eq!(at(&d, "b"), (0.0, 0.0));

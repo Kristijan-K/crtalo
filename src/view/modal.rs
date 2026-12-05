@@ -24,93 +24,93 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .size(width, height)
         .padding(22.0)
         .gap(11.0);
-    body =
-        match s.modal {
-            // These are drawn over the canvas by their own view, not as a dialog.
-            Modal::Text | Modal::Replay | Modal::Calibrate | Modal::Export | Modal::Timeline => body,
-            Modal::StampName => body
-                .child(small(p, "STAMP"))
-                .child(title(
-                    p,
-                    if s.stamp_target.is_some() {
-                        "Rename stamp"
-                    } else {
-                        "Save as stamp"
-                    },
-                ))
-                .child(small(
-                    p,
-                    "Stamps are kept on this computer and listed under More → Stamps.",
-                ))
-                .child(
-                    text_input(&s.stamp_name, type_::BODY)
-                        .key("stamp-name")
-                        .label("Name")
-                        .single_line()
-                        .on_edit(|s: &mut AppState| &mut s.stamp_name)
-                        .caret(p.accent, p.wash)
-                        .color(p.ink)
-                        .w_full()
-                        .h(36.0)
-                        .padding(8.0)
-                        .radius(6.0)
-                        .fill(p.wash),
-                )
-                .child(
-                    row()
-                        .gap(8.0)
-                        .child(
-                            button(p, "Cancel", false)
-                                .key("stamp-cancel")
-                                .on_press(|s: &mut AppState| s.close_stamp_name()),
-                        )
-                        .child(
-                            button(p, "Save stamp", true)
-                                .key("stamp-save")
-                                .on_press(|s: &mut AppState| s.confirm_stamp_name()),
-                        ),
-                ),
-            Modal::Picker => {
-                body.child(small(p, "UI PRIMITIVES"))
-                    .child(title(p, "Add a component"))
-                    .child(small(p, "Placed under your pointer"))
+    body = match s.modal {
+        // These are drawn over the canvas by their own view, not as a dialog.
+        Modal::Text | Modal::Replay | Modal::Calibrate | Modal::Export | Modal::Timeline => body,
+        Modal::StampName => body
+            .child(small(p, "STAMP"))
+            .child(title(
+                p,
+                if s.stamp_target.is_some() {
+                    "Rename stamp"
+                } else {
+                    "Save as stamp"
+                },
+            ))
+            .child(small(
+                p,
+                "Stamps are kept on this computer and listed under More → Stamps.",
+            ))
+            .child(
+                text_input(&s.stamp_name, type_::BODY)
+                    .key("stamp-name")
+                    .label("Name")
+                    .single_line()
+                    .on_edit(|s: &mut AppState| &mut s.stamp_name)
+                    .caret(p.accent, p.wash)
+                    .color(p.ink)
+                    .w_full()
+                    .h(36.0)
+                    .padding(8.0)
+                    .radius(6.0)
+                    .fill(p.wash),
+            )
+            .child(
+                row()
+                    .gap(8.0)
                     .child(
-                        row()
-                            .gap(8.0)
-                            .child(button(p, "Button  B", false).key("ui-button").on_press(
-                                |s: &mut AppState| {
-                                    s.modal = Modal::None;
-                                    s.insert("ui_button");
-                                },
-                            ))
-                            .child(button(p, "Input  I", false).key("ui-input").on_press(
-                                |s: &mut AppState| {
-                                    s.modal = Modal::None;
-                                    s.insert("ui_input");
-                                },
-                            ))
-                            .child(button(p, "Card  K", false).key("ui-card").on_press(
-                                |s: &mut AppState| {
-                                    s.modal = Modal::None;
-                                    s.insert("ui_card");
-                                },
-                            ))
-                            .child(button(p, "Navbar  N", false).key("ui-navbar").on_press(
-                                |s: &mut AppState| {
-                                    s.modal = Modal::None;
-                                    s.insert("ui_navbar");
-                                },
-                            )),
+                        button(p, "Cancel", false)
+                            .key("stamp-cancel")
+                            .on_press(|s: &mut AppState| s.close_stamp_name()),
                     )
-                    .child(button(p, "Modal", false).key("ui-modal").on_press(
+                    .child(
+                        button(p, "Save stamp", true)
+                            .key("stamp-save")
+                            .on_press(|s: &mut AppState| s.confirm_stamp_name()),
+                    ),
+            ),
+        Modal::Picker => body
+            .child(small(p, "UI PRIMITIVES"))
+            .child(title(p, "Add a component"))
+            .child(small(p, "Placed under your pointer"))
+            .child(
+                row()
+                    .gap(8.0)
+                    .child(button(p, "Button  B", false).key("ui-button").on_press(
                         |s: &mut AppState| {
                             s.modal = Modal::None;
-                            s.insert("ui_modal");
+                            s.insert("ui_button");
                         },
                     ))
-            }
-            Modal::Settings => body
-                .child(small(p, "SETTINGS"))
+                    .child(button(p, "Input  I", false).key("ui-input").on_press(
+                        |s: &mut AppState| {
+                            s.modal = Modal::None;
+                            s.insert("ui_input");
+                        },
+                    ))
+                    .child(button(p, "Card  K", false).key("ui-card").on_press(
+                        |s: &mut AppState| {
+                            s.modal = Modal::None;
+                            s.insert("ui_card");
+                        },
+                    ))
+                    .child(button(p, "Navbar  N", false).key("ui-navbar").on_press(
+                        |s: &mut AppState| {
+                            s.modal = Modal::None;
+                            s.insert("ui_navbar");
+                        },
+                    )),
+            )
+            .child(
+                button(p, "Modal", false)
+                    .key("ui-modal")
+                    .on_press(|s: &mut AppState| {
+                        s.modal = Modal::None;
+                        s.insert("ui_modal");
+                    }),
+            ),
+        Modal::Settings => {
+            body.child(small(p, "SETTINGS"))
                 .child(title(p, "OpenCode connection"))
                 .child(
                     row()
@@ -234,77 +234,78 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                                 .key("settings-save")
                                 .on_press(|s: &mut AppState| s.apply_settings()),
                         ),
-                ),
-            Modal::Help => body
-                .child(small(p, "SHORTCUTS"))
-                .child(title(p, "Draw without breaking flow"))
-                .child(small(
-                    p,
-                    "R  Rectangle      O  Ellipse       D / P  Pen       A  Arrow",
-                ))
-                .child(small(
-                    p,
-                    "T  Text                 U  UI primitive                 V  Select",
-                ))
-                .child(small(
-                    p,
-                    "Ctrl+K  Generate              Ctrl+Enter / Shift+C  Beautify",
-                ))
-                .child(small(
-                    p,
-                    "Ctrl+Z  Undo                     Ctrl+Shift+Z  Redo",
-                ))
-                .child(small(
-                    p,
-                    "Ctrl+E  Edit the selected ERD, timeline or Markdown source",
-                ))
-                .child(small(
-                    p,
-                    "Ctrl+N  New          Ctrl+O  Open          Ctrl+S  Save",
-                ))
-                .child(small(
-                    p,
-                    "Z  Region: mark part of the canvas, then Tidy it or Ask AI",
-                ))
-                .child(small(
-                    p,
-                    "Space+drag  Pan          A / L  click, click: connector between two points",
-                ))
-                .child(small(p, "Ctrl+Shift+S  Save as"))
-                .child(button(p, "Close", true).on_press(|s: &mut AppState| s.modal = Modal::None)),
-            Modal::ConfirmDiscard => {
-                let mut body = body
-                    .child(small(p, "UNSAVED DRAWING"))
-                    .child(title(p, "Save your drawing first?"))
-                    .child(small(
-                        p,
-                        "Your unsaved drawing will be lost if you continue without saving.",
-                    ));
-                if let Some(error) = &s.error {
-                    body = body.child(text(error.clone()).wrap().font(type_::LABEL).color(p.ink));
-                }
-                body.child(
-                    row()
-                        .gap(8.0)
-                        .child(
-                            button(p, "Cancel", false)
-                                .key("discard-cancel")
-                                .on_press(|s: &mut AppState| s.cancel_document_action()),
-                        )
-                        .child(
-                            button(p, "Discard", false)
-                                .key("discard-confirm")
-                                .on_press(|s: &mut AppState| s.confirm_document_action(false)),
-                        )
-                        .child(
-                            button(p, "Save & continue", true)
-                                .key("discard-save")
-                                .on_press(|s: &mut AppState| s.confirm_document_action(true)),
-                        ),
                 )
+        }
+        Modal::Help => body
+            .child(small(p, "SHORTCUTS"))
+            .child(title(p, "Draw without breaking flow"))
+            .child(small(
+                p,
+                "R  Rectangle      O  Ellipse       D / P  Pen       A  Arrow",
+            ))
+            .child(small(
+                p,
+                "T  Text                 U  UI primitive                 V  Select",
+            ))
+            .child(small(
+                p,
+                "Ctrl+K  Generate              Ctrl+Enter / Shift+C  Beautify",
+            ))
+            .child(small(
+                p,
+                "Ctrl+Z  Undo                     Ctrl+Shift+Z  Redo",
+            ))
+            .child(small(
+                p,
+                "Ctrl+E  Edit the selected ERD, timeline or Markdown source",
+            ))
+            .child(small(
+                p,
+                "Ctrl+N  New          Ctrl+O  Open          Ctrl+S  Save",
+            ))
+            .child(small(
+                p,
+                "Z  Region: mark part of the canvas, then Tidy it or Ask AI",
+            ))
+            .child(small(
+                p,
+                "Space+drag  Pan          A / L  click, click: connector between two points",
+            ))
+            .child(small(p, "Ctrl+Shift+S  Save as"))
+            .child(button(p, "Close", true).on_press(|s: &mut AppState| s.modal = Modal::None)),
+        Modal::ConfirmDiscard => {
+            let mut body = body
+                .child(small(p, "UNSAVED DRAWING"))
+                .child(title(p, "Save your drawing first?"))
+                .child(small(
+                    p,
+                    "Your unsaved drawing will be lost if you continue without saving.",
+                ));
+            if let Some(error) = &s.error {
+                body = body.child(text(error.clone()).wrap().font(type_::LABEL).color(p.ink));
             }
-            Modal::None => body,
-        };
+            body.child(
+                row()
+                    .gap(8.0)
+                    .child(
+                        button(p, "Cancel", false)
+                            .key("discard-cancel")
+                            .on_press(|s: &mut AppState| s.cancel_document_action()),
+                    )
+                    .child(
+                        button(p, "Discard", false)
+                            .key("discard-confirm")
+                            .on_press(|s: &mut AppState| s.confirm_document_action(false)),
+                    )
+                    .child(
+                        button(p, "Save & continue", true)
+                            .key("discard-save")
+                            .on_press(|s: &mut AppState| s.confirm_document_action(true)),
+                    ),
+            )
+        }
+        Modal::None => body,
+    };
     shade = shade.child(body);
     shade
 }

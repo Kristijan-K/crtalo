@@ -156,7 +156,11 @@ impl AppState {
                 return;
             }
         };
-        let target = if later { index + 1 } else { index.saturating_sub(1) };
+        let target = if later {
+            index + 1
+        } else {
+            index.saturating_sub(1)
+        };
         let mut next = self.store.document.clone();
         match crate::architecture::reorder_lane(&mut next, &id, target) {
             Ok(()) => {
@@ -412,7 +416,6 @@ impl AppState {
     // hex field, and tracks it in Recent colours).
 }
 
-
 #[cfg(test)]
 mod lane_tests {
     use crate::app::tests::state;
@@ -425,7 +428,13 @@ mod lane_tests {
     }
 
     fn y_of(s: &crate::app::AppState, id: &str) -> f32 {
-        s.store.document.elements.iter().find(|e| e.id == id).unwrap().y
+        s.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .unwrap()
+            .y
     }
 
     #[test]
@@ -453,11 +462,31 @@ mod lane_tests {
 
         s.selected = vec!["a".into()];
         s.insert_lane_beside(true);
-        assert_eq!(s.store.document.elements.iter().filter(|e| e.kind == "lane").count(), 3);
+        assert_eq!(
+            s.store
+                .document
+                .elements
+                .iter()
+                .filter(|e| e.kind == "lane")
+                .count(),
+            3
+        );
         assert_eq!(s.selected.len(), 1, "the new lane is selected");
-        assert_eq!(s.store.revision, start + 3, "move, undo, insert: undo also advances the revision");
+        assert_eq!(
+            s.store.revision,
+            start + 3,
+            "move, undo, insert: undo also advances the revision"
+        );
         s.undo(false);
-        assert_eq!(s.store.document.elements.iter().filter(|e| e.kind == "lane").count(), 2);
+        assert_eq!(
+            s.store
+                .document
+                .elements
+                .iter()
+                .filter(|e| e.kind == "lane")
+                .count(),
+            2
+        );
     }
 
     #[test]

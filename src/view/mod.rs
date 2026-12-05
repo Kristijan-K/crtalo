@@ -309,8 +309,14 @@ const MENU: &[(&str, Command)] = &[
     ("Save as stamp", Command::SaveStamp),
     ("Renumber pins", Command::RenumberPins),
     ("Edit pin note", Command::EditPinNote),
-    ("Insert lane above or left", Command::InsertLane { after: false }),
-    ("Insert lane below or right", Command::InsertLane { after: true }),
+    (
+        "Insert lane above or left",
+        Command::InsertLane { after: false },
+    ),
+    (
+        "Insert lane below or right",
+        Command::InsertLane { after: true },
+    ),
     ("Move lane up or left", Command::MoveLane { later: false }),
     ("Move lane down or right", Command::MoveLane { later: true }),
 ];

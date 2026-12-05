@@ -482,7 +482,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod renumber_tests {
     use super::super::testing::{fails, run};
@@ -521,7 +520,12 @@ mod renumber_tests {
         assert_eq!(labels, ["1", "2"]);
         let p7 = d.document.elements.iter().find(|e| e.id == "p7").unwrap();
         assert_eq!(p7.group.as_deref(), Some("g"));
-        assert!(d.document.elements.iter().any(|e| e.id == "note" && e.group.as_deref() == Some("g")));
+        assert!(
+            d.document
+                .elements
+                .iter()
+                .any(|e| e.id == "note" && e.group.as_deref() == Some("g"))
+        );
     }
 
     #[test]

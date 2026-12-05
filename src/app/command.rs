@@ -162,9 +162,13 @@ pub enum Command {
     /// Edit the note of the selected pin, adding one beside it when it has none.
     EditPinNote,
     /// Insert a swimlane directly before or after the selected lane in its stack.
-    InsertLane { after: bool },
+    InsertLane {
+        after: bool,
+    },
     /// Move the selected lane one place earlier (up or left) or later (down or right) in its stack.
-    MoveLane { later: bool },
+    MoveLane {
+        later: bool,
+    },
     /// Insert a default-size element of this tool's shape kind at the pointer.
     Insert,
     OpenText,
@@ -242,7 +246,8 @@ impl AppState {
                         .is_empty()
             }
             Command::EditPinNote => {
-                !busy && super::annotate::selected_pin(&self.store.document, &self.selected).is_some()
+                !busy
+                    && super::annotate::selected_pin(&self.store.document, &self.selected).is_some()
             }
             Command::InsertLane { .. } => !busy && self.single_lane_position().is_some(),
             Command::MoveLane { later } => {

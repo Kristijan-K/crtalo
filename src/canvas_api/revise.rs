@@ -526,10 +526,10 @@ fn target(draft: &Draft, object: &Object, problems: &mut Problems) -> Vec<String
 
 #[cfg(test)]
 mod tests {
-    use crate::scene::Align;
     use super::super::testing::{fails, run};
     use super::super::{Draft, Mode, Profile};
     use super::*;
+    use crate::scene::Align;
 
     fn diagram() -> Draft {
         let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);

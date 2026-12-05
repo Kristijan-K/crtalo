@@ -8,7 +8,12 @@ use std::collections::HashSet;
 
 pub(super) fn diagram(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
     let mut p = Problems::default();
-    let call = Object::read(arguments, "", &[("tables", &[]), ("parents", &[]), ("lanes", &[])], &mut p);
+    let call = Object::read(
+        arguments,
+        "",
+        &[("tables", &[]), ("parents", &[]), ("lanes", &[])],
+        &mut p,
+    );
     let tables = call.list("tables", 100, &mut p);
     let parents = call.list("parents", 500, &mut p);
     let lanes = call.list("lanes", 100, &mut p);
@@ -97,8 +102,14 @@ pub(super) fn diagram(draft: &mut Draft, arguments: &Value, host: &mut dyn Host)
         let path = at("lanes", i);
         let o = Object::read(item, &path, &[("id", &[]), ("position", &[])], &mut p);
         o.require("id", "swimlane id", &mut p);
-        o.require("position", "index in the lane stack, 0 for the top or left", &mut p);
-        let (Some(id), Some(position)) = (o.id("id", &mut p), o.integer("position", 0..=1_000, &mut p)) else {
+        o.require(
+            "position",
+            "index in the lane stack, 0 for the top or left",
+            &mut p,
+        );
+        let (Some(id), Some(position)) =
+            (o.id("id", &mut p), o.integer("position", 0..=1_000, &mut p))
+        else {
             continue;
         };
         match architecture::reorder_lane(&mut next, &id, position as usize) {
@@ -304,7 +315,6 @@ mod tests {
     }
 }
 
-
 #[cfg(test)]
 mod lane_order_tests {
     use super::super::testing::{fails, run};
@@ -338,13 +348,22 @@ mod lane_order_tests {
         doc.elements.push(kid("a_kid", "a", 10.0));
         doc.elements.push(kid("c_kid", "c", 230.0));
         let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Diagram);
-        run(&mut d, "diagram", json!({"lanes": [{"id": "c", "position": 0}]}));
+        run(
+            &mut d,
+            "diagram",
+            json!({"lanes": [{"id": "c", "position": 0}]}),
+        );
         assert_eq!(y_of(&d, "c"), 0.0);
         assert_eq!(y_of(&d, "a"), 110.0);
         assert_eq!(y_of(&d, "b"), 220.0);
         assert_eq!(y_of(&d, "c_kid"), 10.0);
         assert_eq!(y_of(&d, "a_kid"), 120.0);
-        let kid = d.document.elements.iter().find(|e| e.id == "a_kid").unwrap();
+        let kid = d
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a_kid")
+            .unwrap();
         assert_eq!(kid.parent.as_deref(), Some("a"));
     }
 
@@ -355,10 +374,23 @@ mod lane_order_tests {
         doc.elements.push(band("b", 110.0));
         let mut d = Draft::new(doc, 0, Profile::Headless, Mode::Diagram);
         let before = d.document.clone();
-        let out = fails(&mut d, "diagram", json!({"lanes": [{"id": "a", "position": 5}]}));
+        let out = fails(
+            &mut d,
+            "diagram",
+            json!({"lanes": [{"id": "a", "position": 5}]}),
+        );
         assert!(out.contains("out of range"), "{out}");
-        let out = fails(&mut d, "diagram", json!({"lanes": [{"id": "nope", "position": 0}]}));
-        assert!(out.contains("no element") || out.contains("not a swimlane") || out.contains("swimlane"), "{out}");
+        let out = fails(
+            &mut d,
+            "diagram",
+            json!({"lanes": [{"id": "nope", "position": 0}]}),
+        );
+        assert!(
+            out.contains("no element")
+                || out.contains("not a swimlane")
+                || out.contains("swimlane"),
+            "{out}"
+        );
         assert_eq!(d.document, before);
     }
 }
