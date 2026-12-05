@@ -529,3 +529,34 @@ fn a_redacted_picture_is_drawn_black_in_the_png_export() {
     );
     let _ = fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_redacted_picture_is_black_in_the_replay_video() {
+    let root = workspace();
+    let document = redacted_picture_document(&root);
+    let mp4 = root.join("redacted.mp4");
+    let output = render_document(
+        &root,
+        &document,
+        &replay_args(&["--video", mp4.to_str().unwrap(), "--frames", "45"]),
+    );
+    assert_succeeded(&output);
+    let frames = decoded_frames(&mp4, 320, 240);
+    let last = frames.last().expect("the replay has a frame");
+    let (mut black, mut green) = (0usize, 0usize);
+    for pixel in last.chunks_exact(3) {
+        let [r, g, b] = [pixel[0], pixel[1], pixel[2]];
+        if r < 60 && g < 60 && b < 60 {
+            black += 1;
+        } else if r.abs_diff(18) < 60 && g.abs_diff(200) < 60 && b.abs_diff(40) < 60 {
+            green += 1;
+        }
+    }
+    assert!(green > 0, "the picture is not in the video");
+    let share = black as f64 / (black + green) as f64;
+    assert!(
+        (0.40..=0.60).contains(&share),
+        "the redaction is {share:.3} of the picture in the video, not its left half ({black} black, {green} green)"
+    );
+    let _ = fs::remove_dir_all(&root);
+}

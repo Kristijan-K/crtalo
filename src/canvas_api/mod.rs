@@ -14,6 +14,7 @@ pub mod geometry;
 pub mod legacy;
 pub mod live;
 pub mod look;
+mod picture;
 mod pins;
 mod place;
 pub mod render;
@@ -151,6 +152,7 @@ impl Mode {
                 "pins",
                 "callouts",
                 "stamps",
+                "picture",
                 "finish",
             ],
             Mode::Annotate => &[
@@ -405,6 +407,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "layout_align" => shapes::layout_align(draft, &arguments, host, true),
         "place" => place::place(draft, &arguments, host),
         "pins" => pins::pins(draft, &arguments, host),
+        "picture" => picture::picture(draft, &arguments, host),
         "callouts" => callouts::callouts(draft, &arguments, host),
         "stamps" => stamp::list(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),

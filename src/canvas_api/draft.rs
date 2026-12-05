@@ -43,6 +43,39 @@ impl Default for Scope {
 /// How far an element may stick out of the region before it counts as outside: strokes have width.
 const REGION_SLACK: f32 = 2.0;
 
+/// Whether an edit to a locked element only takes its picture out of trace: the opacity and lock it
+/// had before come back and nothing else changes. Tracing is what locks a picture, so this is the
+/// one edit a traced picture allows.
+///
+/// The exception is deliberately narrow. It applies only to a picture, needs exactly one upsert of
+/// that same id (a patch with a second upsert can otherwise smuggle in a change after the first one
+/// matched), and the resulting element must equal the picture with its saved trace state restored,
+/// field for field. Scope, region and deletion checks still run, and every other edit in the patch
+/// is checked on its own.
+fn untraces(base: &Element, upserts: &[Element], id: &str) -> bool {
+    if base.kind != "image" {
+        return false;
+    }
+    let Some(trace) = base.image.as_ref().and_then(|data| data.trace.as_ref()) else {
+        return false;
+    };
+    // Only one upsert of the element itself counts; a delete is never an untrace.
+    let mut matches = upserts.iter().filter(|e| e.id == id);
+    let Some(next) = matches.next() else {
+        return false;
+    };
+    if matches.next().is_some() {
+        return false;
+    }
+    let mut restored = base.clone();
+    restored.style.opacity = trace.opacity;
+    restored.locked = trace.locked;
+    if let Some(data) = restored.image.as_mut() {
+        data.trace = None;
+    }
+    restored == *next
+}
+
 impl Scope {
     pub fn everything() -> Self {
         Self {
@@ -93,7 +126,13 @@ impl Scope {
                         self.describe()
                     ));
                 }
-                Some(e) if e.locked => return Err(format!("{} is locked", e.id)),
+                Some(e)
+                    if e.locked
+                        && (patch.delete_ids.iter().any(|d| d == id)
+                            || !untraces(e, &patch.upsert_elements, id)) =>
+                {
+                    return Err(format!("{} is locked", e.id));
+                }
                 Some(_) => {}
                 None if !self.add => {
                     return Err(format!(

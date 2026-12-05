@@ -51,8 +51,20 @@ A callout is an arrow from a spot to a note. The start can be on anything: a spo
 - A spot on a picture is a fraction of the whole, uncropped picture. An arrow to it stays on the same pixel after the picture is cropped. If a crop cuts the spot away, the arrow meets the nearest visible edge.
 - Callouts belong to their start: moving or deleting it moves or deletes the arrow and the note. A picture the arrow points at (`to`) stays.
 
-## Redaction and hiding content
+## Crop, redaction and hiding content
 
-The MCP tools have no redact. In the app, the image toolbar's **Redact** adds solid blocks, and export destroys the pixels under them.
+Redaction changes the picture itself, so it is only in draw mode: open the drawing with `mode` `draw` when the request includes a crop, redaction, spotlight, trace or reset. In draw mode, `picture` changes one picture. It takes the picture id and one action:
 
-A box drawn over a picture hides the picture on the canvas and in a PNG export, but the picture's pixels stay in the drawing's image file. If the person needs pixels removed, say so, and tell them to use **Redact** in the app. Do not report content as redacted when only a box covers it.
+| Action | What it does |
+|---|---|
+| `crop` | Keeps a rectangle; the picture's box becomes that rectangle and the other pixels stop being shown. |
+| `redact` | Draws a rectangle black in SVG, PDF, PNG and MP4 exports of this drawing. |
+| `spotlight` | Dims everything outside a rectangle. It does not hide pixels. |
+| `trace` | Makes the picture faint and locked so marks can be drawn over it. `on: false` restores it. |
+| `reset` | Removes the crop, redactions and spotlight and shows the whole picture again. |
+
+Give `rect` as `[x, y, w, h]` in world units, inside the visible picture, for `crop`, `redact` and `spotlight`. A locked picture refuses every action except restoring its own trace.
+
+Redaction protects the export, not the source. OpenDraw leaves the original image file unchanged, and `reset` can bring the area back, so do not call a redaction secure deletion or promise that the content is gone from the drawing, its assets or its history. If the person needs the original destroyed, say that the source picture must be edited outside OpenDraw.
+
+A box drawn with `draw` over a picture covers it in the drawing but is not a redaction: it does not change the image data. Do not report content as redacted when only a box covers it.

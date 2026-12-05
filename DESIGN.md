@@ -18,7 +18,7 @@ Checked against the code on branch `feat/next-docs`, based on `main` at `b06fa7a
 **Changed from the plan.**
 
 - Pressure is not read from the Rune drag. It is an opt-in XInput2 path (`OPENDRAW_PRESSURE=1`, through XWayland) that also reads tilt and the eraser end. None of it has been tested on hardware.
-- Redaction destroys pixels on export, as planned, for raster and SVG pictures alike (an edited SVG picture is exported as pixels). Trace locks the picture at 35% opacity.
+- Redaction destroys pixels on export, as planned, for raster and SVG pictures alike (an edited SVG picture is exported as pixels). The source picture file and the drawing's undo history are not changed, so Reset brings the area back; a redaction is export protection, not secure deletion. Trace locks the picture at 35% opacity.
 - Live drawing from OpenCode chats is an opt-in switch per window, as decision 2 recommended.
 
 **Left or not verified.**
