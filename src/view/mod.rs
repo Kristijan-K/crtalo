@@ -16,6 +16,7 @@ mod present;
 mod recovery;
 mod region_bar;
 mod replay_bar;
+mod scenes;
 mod stamps;
 mod style_panel;
 mod timeline_panel;
@@ -257,7 +258,11 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     match s.popover {
         Some(Popover::FileMenu) => {
-            root = root.child(toolbar::file_menu(&p, s.store.document.embed_assets))
+            root = root.child(toolbar::file_menu(
+                &p,
+                s.store.document.embed_assets,
+                s.scenes_layer,
+            ))
         }
         Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p)),
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p)),

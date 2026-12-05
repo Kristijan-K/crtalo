@@ -330,6 +330,20 @@ pub(super) fn icon(name: &str, color: Color) -> El {
                 vec![[5.4, 18.6], [7.0, 17.0], [8.0, 18.0], [6.4, 19.6]],
                 color,
             ),
+        // A dashed box with a numbered corner: a scene for the replay camera.
+        "scene" => shape()
+            .stroke(
+                vec![
+                    [4.0, 6.0],
+                    [20.0, 6.0],
+                    [20.0, 18.0],
+                    [4.0, 18.0],
+                    [4.0, 6.0],
+                ],
+                STROKE,
+                color,
+            )
+            .fill(circle_points(7.0, 6.0, 2.6), color),
         // A dashed marquee with a corner handle: mark part of the canvas.
         "region" => shape()
             .stroke(vec![[5.0, 8.0], [5.0, 5.0], [8.0, 5.0]], STROKE, color)
@@ -497,7 +511,8 @@ fn width_of(collapsed: bool, gap: f32) -> f32 {
     let (tools, dividers, children) = if collapsed {
         (526.0, 3.0, 21.0)
     } else {
-        (662.0, 4.0, 26.0)
+        // The wide toolbar shows every More tool as a button, the Scene tool among them.
+        (696.0, 4.0, 27.0)
     };
     tools + dividers + (children - 1.0) * gap + 12.0
 }
@@ -721,7 +736,17 @@ const MORE_TOOLS: &[(&str, &str, &str, &str, MoreAction)] = &[
         "Z",
         MoreAction::Tool(Tool::Region),
     ),
+    (
+        "tool-scene",
+        "scene",
+        "Scene",
+        "",
+        MoreAction::Tool(Tool::Scene),
+    ),
 ];
+
+/// The Scene tool's help text, as the toolbar and the More flyout show it.
+const SCENE_HELP: &str = "Scene: mark an area for the replay camera";
 
 fn run_more(s: &mut AppState, action: MoreAction, tx: &mut rune::Tx) {
     s.popover = None;
@@ -746,8 +771,12 @@ fn more_tool_button(p: &Palette, s: &AppState, item: &(&str, &str, &str, &str, M
         MoreAction::Ui => s.modal == Modal::Picker,
         MoreAction::Image | MoreAction::Code | MoreAction::Stamps => false,
     };
-    tool(p, key, glyph, name, shortcut, on)
-        .on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx))
+    let button = tool(p, key, glyph, name, shortcut, on);
+    let button = match action {
+        MoreAction::Tool(Tool::Scene) => button.label(SCENE_HELP).help(SCENE_HELP),
+        _ => button,
+    };
+    button.on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx))
 }
 
 /// The More flyout under the toolbar, for the narrow layout.
@@ -901,7 +930,7 @@ pub(super) fn diagram_menu(p: &Palette) -> El {
 
 /// The compact file menu under the title: New, Open, Save, Save as, the image setting, and Export.
 /// `embed` is whether the drawing keeps its images in its file, shown as a check.
-pub(super) fn file_menu(p: &Palette, embed: bool) -> El {
+pub(super) fn file_menu(p: &Palette, embed: bool, scenes: bool) -> El {
     let item = |key: &'static str, label: &'static str| {
         row()
             .key(key)
@@ -957,6 +986,20 @@ pub(super) fn file_menu(p: &Palette, embed: bool) -> El {
             .on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.toggle_embed_images();
+            }),
+        )
+        .child(
+            item(
+                "menu-show-scenes",
+                if scenes {
+                    "✓ Show scenes"
+                } else {
+                    "Show scenes"
+                },
+            )
+            .on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.toggle_scenes_layer();
             }),
         )
         .child(el().h(1.0).fill(p.border))
