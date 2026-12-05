@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use std::collections::BTreeSet;
 
 const FIELDS: &[Field] = &[
-    ("id", &["element_id", "chart"]),
+    ("id", &["element_id"]),
     ("source", &["text"]),
     ("ops", &["steps", "edits"]),
 ];
@@ -429,6 +429,18 @@ mod tests {
             json!({"id": "c1", "revision": 3, "ops": [{"op":"set_series","name":"Sales","axis":"up"}]}),
         );
         assert!(error.contains("axis right or left"), "{error}");
+        assert_eq!(source(&d), SRC);
+    }
+
+    #[test]
+    fn chart_is_not_a_name_for_the_id() {
+        let mut d = draft();
+        let error = fails(
+            &mut d,
+            "chart_edit",
+            json!({"chart": "c1", "revision": 3, "ops": [{"op":"set_option","key":"grid","value":true}]}),
+        );
+        assert!(error.contains("unknown field"), "{error}");
         assert_eq!(source(&d), SRC);
     }
 

@@ -1284,21 +1284,41 @@ mod tests {
 }
 
 #[cfg(test)]
-mod chart_edit_schema_tests {
+mod required_schema_tests {
     use super::*;
 
+    /// Checks every `required` list in a schema, at any depth, for a name given twice.
+    fn assert_no_repeats(schema: &Value, path: &str) {
+        match schema {
+            Value::Object(map) => {
+                if let Some(Value::Array(required)) = map.get("required") {
+                    for (i, name) in required.iter().enumerate() {
+                        assert!(
+                            !required[i + 1..].contains(name),
+                            "{path} requires {name} twice"
+                        );
+                    }
+                }
+                for (key, value) in map {
+                    assert_no_repeats(value, &format!("{path}.{key}"));
+                }
+            }
+            Value::Array(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    assert_no_repeats(item, &format!("{path}[{i}]"));
+                }
+            }
+            _ => {}
+        }
+    }
+
     #[test]
-    fn chart_edit_requires_each_field_once() {
-        let tool = tools(Profile::Headless)
-            .into_iter()
-            .find(|t| t["name"] == "chart_edit")
-            .expect("chart_edit is a headless tool");
-        let required = tool["inputSchema"]["required"].as_array().unwrap();
-        for (i, name) in required.iter().enumerate() {
-            assert!(
-                !required[i + 1..].contains(name),
-                "{name} is required twice"
-            );
+    fn no_tool_in_any_profile_requires_a_field_twice() {
+        for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
+            for tool in tools(profile) {
+                let name = tool["name"].to_string();
+                assert_no_repeats(&tool["inputSchema"], &name);
+            }
         }
     }
 }

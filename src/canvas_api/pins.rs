@@ -134,7 +134,10 @@ fn read_pin(draft: &Draft, item: &Value, i: usize, problems: &mut Problems) -> O
         (Some(at), None) => Some(at),
         (None, Some(id)) => marked_point(draft, &object, on.as_deref(), id, problems),
         (None, None) => {
-            object.require("at", "[x,y] of the pin, or mark with on", problems);
+            // A bad at has already been reported by object.point, so only a missing one is named here.
+            if item.get("at").is_none() {
+                object.require("at", "[x,y] of the pin, or mark with on", problems);
+            }
             None
         }
         (Some(_), Some(_)) => {
@@ -630,6 +633,15 @@ mod renumber_tests {
                 .iter()
                 .any(|e| e.id == "note" && e.group.as_deref() == Some("g"))
         );
+    }
+
+    #[test]
+    fn a_bad_at_is_named_once_and_a_missing_one_is_asked_for() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Annotate);
+        let bad = fails(&mut d, "pins", json!({"pins": [{"at": "here"}]}));
+        assert!(bad.contains("[x,y]") && !bad.contains("required"), "{bad}");
+        let missing = fails(&mut d, "pins", json!({"pins": [{"note": "hi"}]}));
+        assert!(missing.contains("required"), "{missing}");
     }
 
     #[test]
