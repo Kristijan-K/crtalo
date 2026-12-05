@@ -771,6 +771,53 @@ mod tests {
     }
 
     #[test]
+    fn escape_cancels_a_version_rename_and_keeps_the_name() {
+        let dir = temp("rename-escape");
+        let mut s = saved(&dir);
+        s.save_version_now();
+        s.open_history();
+        let path = s.versions.list[0].path.clone();
+        let before = s.versions.list[0].name.clone();
+        s.begin_rename_version(path.clone(), "Version 1");
+        let mut rt = rune::Runtime::new(
+            s,
+            crate::view::view,
+            (900.0, 600.0),
+            rune::Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(&format!("history-rename-{}", path.display())))
+            .unwrap()
+            .rect;
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(0.02);
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Text("x".into()),
+            mods: rune::Mods::default(),
+        });
+        rt.frame(0.02);
+        assert_eq!(rt.state.versions.rename_edit.text, "Version 1x");
+        rt.key(rune::KeyEvent {
+            key: rune::Key::Escape,
+            mods: rune::Mods::default(),
+        });
+        rt.frame(0.02);
+        assert!(
+            rt.state.versions.renaming.is_none(),
+            "Escape closes the version rename"
+        );
+        assert_eq!(rt.state.versions.list[0].name, before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn the_history_folder_is_private() {
         #[cfg(unix)]
         {

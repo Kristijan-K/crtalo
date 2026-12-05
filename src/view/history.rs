@@ -126,7 +126,7 @@ fn version_row(s: &AppState, version: &crate::app::history::Version, p: &Palette
             .h(20.0)
             .on_edit(|s: &mut AppState| &mut s.versions.rename_edit)
             .on_submit(|s: &mut AppState, _| s.finish_rename_version())
-            .on_key(|s: &mut AppState, key, _tx| {
+            .on_input_key(|s: &mut AppState, key, _tx| {
                 if matches!(key.key, rune::Key::Escape) {
                     s.versions.renaming = None;
                     true
