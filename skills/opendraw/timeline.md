@@ -79,7 +79,17 @@ The arrow meets the milestone exactly. A milestone the replay has not reached ye
 
 ### The replay pauses at a milestone
 
-An arrow that ends on a milestone brings in its other end, the note or picture there, and that element's children. In the replay the clock runs to the milestone, the arrow is traced and the element is drawn, then the clock holds for a moment before it goes on. The timeline stays at the milestone's time during the pause. The final frame is the finished drawing.
+An arrow that ends on a milestone brings in its other end, the note or picture there, and that element's children. In the replay the clock runs to the milestone and the arrow is traced first, at twice the hand's pace. Then the other end pops in whole over about a third of a second, with the pen gliding along its top edge, and the clock holds for a moment before it goes on. The timeline stays at the milestone's time during the pause. The pause is longer than the arrow alone, because the pen travels between these parts. The final frame is the finished drawing. Drawings without milestone arrows replay as before.
+
+### Callouts from milestones
+
+A callout can start on a milestone. In the editor, drag a Callout from near a milestone (within about 24 units): it starts on that milestone instead of at a fraction of the box. Over MCP, give `on` the timeline and `mark` the milestone's id, instead of `at`, `line`, `row` or `point`:
+
+```json
+{"callouts":[{"on":"life","mark":"job","to":"shot1"},{"on":"life","mark":"lead","note":"Promoted to team lead"}]}
+```
+
+The arrow starts on the milestone in the final picture, and its note is placed beside that spot without covering anything, sliding along the nearest edge of the timeline when that edge is blocked. `to` binds the arrow to an existing element such as a screenshot. An unknown `mark` is an error that lists the timeline's milestones. `mark` needs `on` to be a timeline, and cannot be combined with `at`, `line`, `row` or `point`.
 
 ## Placing it
 
