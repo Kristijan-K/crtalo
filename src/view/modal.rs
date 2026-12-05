@@ -1,8 +1,8 @@
 //! Dialogs.
-use super::{Palette, button, panel, small, title};
+use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::{AppState, Modal};
 use rune::tok::type_;
-use rune::{Color, El, el, row, text, text_input};
+use rune::{Color, El, col, el, row, text, text_input};
 
 pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let mut shade = el()
@@ -19,11 +19,22 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         300.0
     };
     let top = (h - height) / 2.0;
-    let mut body = panel(p)
-        .absolute(left, top)
-        .size(width, height)
-        .padding(22.0)
-        .gap(11.0);
+    // The shortcuts card sizes to its rows, and never taller than the window.
+    let help = s.modal == Modal::Help;
+    let mut body = if help {
+        panel(p)
+            .key("help-dialog")
+            .w(width)
+            .max_h((h - 32.0).max(0.0))
+            .padding(22.0)
+            .gap(11.0)
+    } else {
+        panel(p)
+            .absolute(left, top)
+            .size(width, height)
+            .padding(22.0)
+            .gap(11.0)
+    };
     body = match s.modal {
         // These are drawn over the canvas by their own view, not as a dialog.
         Modal::Text | Modal::Replay | Modal::Calibrate | Modal::Export | Modal::Timeline => body,
@@ -237,42 +248,51 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 )
         }
         Modal::Help => body
-            .child(small(p, "SHORTCUTS"))
-            .child(title(p, "Draw without breaking flow"))
-            .child(small(
-                p,
-                "R  Rectangle      O  Ellipse       D / P  Pen       A  Arrow",
+            .child(scroll_body(
+                "help-scroll",
+                col()
+                    .gap(11.0)
+                    .child(small(p, "SHORTCUTS"))
+                    .child(title(p, "Draw without breaking flow"))
+                    .child(small(
+                        p,
+                        "R  Rectangle      O  Ellipse       D / P  Pen       A  Arrow",
+                    ))
+                    .child(small(
+                        p,
+                        "T  Text                 U  UI primitive                 V  Select",
+                    ))
+                    .child(small(
+                        p,
+                        "Ctrl+K  Generate              Ctrl+Enter / Shift+C  Beautify",
+                    ))
+                    .child(small(
+                        p,
+                        "Ctrl+Z  Undo                     Ctrl+Shift+Z  Redo",
+                    ))
+                    .child(small(
+                        p,
+                        "Ctrl+E  Edit the selected ERD, timeline or Markdown source",
+                    ))
+                    .child(small(
+                        p,
+                        "Ctrl+N  New          Ctrl+O  Open          Ctrl+S  Save",
+                    ))
+                    .child(small(
+                        p,
+                        "Z  Region: mark part of the canvas, then Tidy it or Ask AI",
+                    ))
+                    .child(small(
+                        p,
+                        "Space+drag  Pan          A / L  click, click: connector between two points",
+                    ))
+                    .child(small(p, "Ctrl+Shift+S  Save as")),
             ))
-            .child(small(
-                p,
-                "T  Text                 U  UI primitive                 V  Select",
-            ))
-            .child(small(
-                p,
-                "Ctrl+K  Generate              Ctrl+Enter / Shift+C  Beautify",
-            ))
-            .child(small(
-                p,
-                "Ctrl+Z  Undo                     Ctrl+Shift+Z  Redo",
-            ))
-            .child(small(
-                p,
-                "Ctrl+E  Edit the selected ERD, timeline or Markdown source",
-            ))
-            .child(small(
-                p,
-                "Ctrl+N  New          Ctrl+O  Open          Ctrl+S  Save",
-            ))
-            .child(small(
-                p,
-                "Z  Region: mark part of the canvas, then Tidy it or Ask AI",
-            ))
-            .child(small(
-                p,
-                "Space+drag  Pan          A / L  click, click: connector between two points",
-            ))
-            .child(small(p, "Ctrl+Shift+S  Save as"))
-            .child(button(p, "Close", true).on_press(|s: &mut AppState| s.modal = Modal::None)),
+            .child(
+                button(p, "Close", true)
+                    .key("help-close")
+                    .on_press(|s: &mut AppState| s.modal = Modal::None),
+            ),
         Modal::ConfirmDiscard => {
             let mut body = body
                 .child(small(p, "UNSAVED DRAWING"))
@@ -306,6 +326,6 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         }
         Modal::None => body,
     };
-    shade = shade.child(body);
+    shade = shade.child(if help { centred(w, h, body) } else { body });
     shade
 }

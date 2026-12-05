@@ -2,17 +2,16 @@
 //!
 //! Controls that a format cannot use are not shown rather than accepted and thrown away. The app
 //! window option renders a window around the drawing; it is not a recording of UI activity.
-use super::{Palette, button, panel, small, title};
+use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::{AppState, ExportSizeMode};
 use crate::export::spec::{self, Crop, Format, Orientation, Theme};
 use rune::tok::type_;
-use rune::{Color, El, el, row, text, text_input};
+use rune::{Color, El, col, el, row, text, text_input};
 
 pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let width = 640.0_f32.min(w - 32.0);
-    let height = 540.0_f32.min(h - 32.0);
-    let left = (w - width) / 2.0;
-    let top = (h - height) / 2.0;
+    // The card sizes to its content, up to 540 px and the window. Long content scrolls.
+    let max_height = 540.0_f32.min(h - 32.0);
     let shade = el()
         .key("export-shade")
         .absolute(0.0, 0.0)
@@ -20,21 +19,14 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
         .fill(Color::BLACK.alpha(0.30))
         .on_press(|_: &mut AppState| {});
 
-    let mut body = panel(p)
-        .key("export-dialog")
-        .absolute(left, top)
-        .size(width, height)
-        .padding(20.0)
-        .gap(7.0)
-        .child(small(p, "EXPORT"))
-        .child(title(
-            p,
-            if s.export.from_replay {
-                "Export replay"
-            } else {
-                "Export drawing"
-            },
-        ));
+    let mut body = col().gap(7.0).child(small(p, "EXPORT")).child(title(
+        p,
+        if s.export.from_replay {
+            "Export replay"
+        } else {
+            "Export drawing"
+        },
+    ));
 
     let mut formats = row().gap(6.0);
     for format in Format::ALL {
@@ -161,23 +153,29 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
         );
     }
 
-    body = body.child(
-        row()
-            .gap(8.0)
-            .child(
-                button(p, "Cancel", false)
-                    .key("export-cancel")
-                    .on_press(|s: &mut AppState| s.close_export()),
-            )
-            .child(
-                button(p, "Export…", true)
-                    .key("export-start")
-                    .label("Choose a file and export")
-                    .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.start_export(tx)),
-            ),
-    );
+    let actions = row()
+        .gap(8.0)
+        .child(
+            button(p, "Cancel", false)
+                .key("export-cancel")
+                .on_press(|s: &mut AppState| s.close_export()),
+        )
+        .child(
+            button(p, "Export…", true)
+                .key("export-start")
+                .label("Choose a file and export")
+                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.start_export(tx)),
+        );
+    let card = panel(p)
+        .key("export-dialog")
+        .w(width)
+        .max_h(max_height)
+        .padding(20.0)
+        .gap(7.0)
+        .child(scroll_body("export-scroll", body))
+        .child(actions);
 
-    root.child(shade).child(body)
+    root.child(shade).child(centred(w, h, card))
 }
 
 fn crop_key(crop: Crop) -> &'static str {
