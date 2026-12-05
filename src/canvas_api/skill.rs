@@ -35,6 +35,10 @@ pub const FILES: &[File] = &[
         text: include_str!("../../skills/opendraw/timeline.md"),
     },
     File {
+        path: "charts.md",
+        text: include_str!("../../skills/opendraw/charts.md"),
+    },
+    File {
         path: "annotate.md",
         text: include_str!("../../skills/opendraw/annotate.md"),
     },

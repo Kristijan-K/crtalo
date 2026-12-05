@@ -3,6 +3,7 @@
 //! Rendering, hit-testing, bounds and replay all read this one description, so what is drawn,
 //! what is clickable and where connectors attach cannot drift apart. No Rune types.
 use crate::scene::{Align, Anchor, Arrowhead, Document, Element, Font, Route};
+use std::borrow::Cow;
 use std::collections::HashMap;
 
 pub type Point = [f32; 2];
@@ -335,12 +336,74 @@ fn lost_mark(index: &Index, e: &Element) -> bool {
     ]
     .into_iter()
     .any(|(id, anchor)| match anchor {
-        Some(Anchor::Mark(mark)) => !id
-            .as_deref()
-            .and_then(|id| index.get(id))
-            .is_some_and(|target| crate::timeline::mark_point(target, mark).is_some()),
+        Some(Anchor::Mark(mark)) => {
+            !id.as_deref()
+                .and_then(|id| index.get(id))
+                .is_some_and(|target| {
+                    let target = shown(index, target);
+                    crate::timeline::mark_point(&target, mark)
+                        .or_else(|| crate::chart::mark_point(&target, mark))
+                        .is_some()
+                })
+        }
         _ => false,
     })
+}
+
+/// The element as it is drawn. A chart linked to a table is read with the table's rows in its source,
+/// so its data points (marks) resolve; every other element is borrowed as it is.
+fn shown<'a>(index: &Index<'a>, e: &'a Element) -> Cow<'a, Element> {
+    if e.kind != "chart" {
+        return Cow::Borrowed(e);
+    }
+    match crate::chart::linked(e, &|id| index.get(id)) {
+        Ok(Some(resolved)) => Cow::Owned(resolved),
+        _ => Cow::Borrowed(e),
+    }
+}
+
+/// The host and mark a pin sits on, when it is one: a pin keeps that one anchor on its own
+/// `bindings.start_anchor`, since it has no second end to bind. `start_id` is its host and
+/// `end_id`/`end_anchor` are unused.
+fn pin_mark(e: &Element) -> Option<(&str, &str)> {
+    let binding = e.pin.then(|| e.bindings.as_ref()).flatten()?;
+    let host = binding.start_id.as_deref()?;
+    match &binding.start_anchor {
+        Some(Anchor::Mark(mark)) => Some((host, mark.as_str())),
+        _ => None,
+    }
+}
+
+/// A pin as it is actually drawn: centred on the mark it is bound to, as long as that mark still
+/// resolves (its host is there, and a linked chart still reads). A pin with no such binding, or
+/// whose mark has gone, is drawn exactly as stored, the same way a lost connector end falls back.
+pub fn resolved_pin<'a>(index: &Index<'a>, e: &'a Element) -> Cow<'a, Element> {
+    let Some((host_id, _)) = pin_mark(e) else {
+        return Cow::Borrowed(e);
+    };
+    let Some(host) = index.get(host_id) else {
+        return Cow::Borrowed(e);
+    };
+    let host = shown(index, host);
+    let anchor = e.bindings.as_ref().and_then(|b| b.start_anchor.clone());
+    let Some([cx, cy]) = anchor_point(&host, anchor, None) else {
+        return Cow::Borrowed(e);
+    };
+    let mut owned = e.clone();
+    (owned.x, owned.y) = (cx - e.w / 2.0, cy - e.h / 2.0);
+    Cow::Owned(owned)
+}
+
+/// A pin pulled free of the mark it is bound to: its stored position becomes the one it is
+/// actually drawn at, and the binding is gone, so a later move starts from there instead of
+/// snapping back. A pin with nothing to detach (no binding, or a mark that does not resolve) gets
+/// back `None`, the same cases `resolved_pin` leaves as stored.
+pub fn detach_pin(index: &Index, e: &Element) -> Option<Element> {
+    let Cow::Owned(mut owned) = resolved_pin(index, e) else {
+        return None;
+    };
+    owned.bindings = None;
+    Some(owned)
 }
 
 fn connector(index: &Index, e: &Element) -> Vec<Point> {
@@ -372,11 +435,12 @@ fn vertices(index: &Index, e: &Element) -> Vec<Point> {
             id.as_deref()
                 .filter(|id| *id != e.id)
                 .and_then(|id| index.get(id))
+                .map(|target| shown(index, target))
         };
         let targets = [find(&binding.start_id), find(&binding.end_id)];
         let anchors = [binding.start_anchor.clone(), binding.end_anchor.clone()];
         // Where the other end roughly is, before its own edge is known.
-        let rough = |i: usize, points: &[Point]| match targets[i] {
+        let rough = |i: usize, points: &[Point]| match &targets[i] {
             Some(t) => anchor_point(t, anchors[i].clone(), None).unwrap_or_else(|| centre(t)),
             None => points[if i == 0 { 0 } else { last }],
         };
@@ -386,8 +450,12 @@ fn vertices(index: &Index, e: &Element) -> Vec<Point> {
             [rough(1, &points), rough(0, &points)]
         };
         for i in 0..2 {
-            let Some(target) = targets[i] else { continue };
-            let other = if last >= 2 { None } else { targets[1 - i] };
+            let Some(target) = &targets[i] else { continue };
+            let other = if last >= 2 {
+                None
+            } else {
+                targets[1 - i].as_deref()
+            };
             let end = attach(target, anchors[i].clone(), towards[i], other, route);
             points[if i == 0 { 0 } else { last }] = end.at;
             outs[i] = end.out;
@@ -427,7 +495,9 @@ pub fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>)
             let row = (row as usize).min(layout.rows.len().saturating_sub(2));
             Some(side((layout.rows[row] + layout.rows[row + 1]) / 2.0))
         }
-        Anchor::Mark(id) => crate::timeline::mark_point(e, &id),
+        Anchor::Mark(id) => {
+            crate::timeline::mark_point(e, &id).or_else(|| crate::chart::mark_point(e, &id))
+        }
         Anchor::Spot(spot) => Some(spot_point(e, spot)),
     }
 }
@@ -1212,10 +1282,11 @@ pub fn union(a: [f32; 4], b: [f32; 4]) -> [f32; 4] {
 
 /// The world rectangle `[left, top, right, bottom]` around an element's own geometry.
 pub fn bounds(index: &Index, e: &Element) -> [f32; 4] {
-    if is_path(e) {
-        bounds_with(e, &paths(index, e))
+    let e = resolved_pin(index, e);
+    if is_path(&e) {
+        bounds_with(&e, &paths(index, &e))
     } else {
-        bounds_with(e, &[])
+        bounds_with(&e, &[])
     }
 }
 
@@ -1252,7 +1323,7 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
         // How far their shadows reach (see `CARD_SHADOW` and the sticky's).
         "sticky" | "code" | "markdown" | "table" | "ui_card" | "ui_modal" => 14.0,
         // A timeline paints exactly its box: its lines and labels are kept inside it.
-        "timeline" => 0.0,
+        "timeline" | "chart" => 0.0,
         "diamond" => width,
         "text" => e.style.font_size.unwrap_or(14.0),
         _ => 1.0,
@@ -1458,12 +1529,13 @@ pub fn content_bounds(document: &Document, keep: impl Fn(&Element) -> bool) -> O
         .iter()
         .filter(|e| !e.hidden && e.kind != "scene" && keep(e))
         .map(|e| {
-            let strokes = if is_path(e) {
-                paths(&index, e)
+            let e = resolved_pin(&index, e);
+            let strokes = if is_path(&e) {
+                paths(&index, &e)
             } else {
                 Vec::new()
             };
-            painted_bounds(e, &strokes)
+            painted_bounds(&e, &strokes)
         })
         .reduce(union)
 }
@@ -1498,6 +1570,8 @@ pub fn inside(p: Point, polygon: &[Point]) -> bool {
 
 /// Whether a point is on an element, with `slack` world units of tolerance.
 pub fn touches(index: &Index, e: &Element, p: Point, slack: f32) -> bool {
+    let bound = resolved_pin(index, e);
+    let e = bound.as_ref();
     if is_path(e) {
         let reach = slack.max(e.style.stroke_width / 2.0);
         let strokes = paths(index, e);
@@ -1672,5 +1746,123 @@ mod milestone_arrow_tests {
         let mut doc = document("lead");
         doc.elements[0].timeline.as_mut().unwrap().until = Some(2010.0);
         assert!(arrow_points(&doc, &doc.elements[2]).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod pin_mark_tests {
+    use super::*;
+    use crate::scene::{Anchor, Bindings, ChartData, Document, Element, TimelineData};
+
+    fn close(a: Point, b: Point) -> bool {
+        (a[0] - b[0]).hypot(a[1] - b[1]) < 0.01
+    }
+
+    fn pin_on(host: Element, mark: &str) -> Document {
+        let mut pin = Element::new("ellipse", 0.0, 0.0);
+        pin.id = "pin".into();
+        pin.pin = true;
+        pin.w = 32.0;
+        pin.h = 32.0;
+        pin.parent = Some(host.id.clone());
+        pin.bindings = Some(Bindings {
+            start_id: Some(host.id.clone()),
+            start_anchor: Some(Anchor::Mark(mark.into())),
+            end_id: None,
+            end_anchor: None,
+        });
+        Document {
+            elements: vec![host, pin],
+            ..Document::default()
+        }
+    }
+
+    fn timeline_host() -> Element {
+        let mut tl = Element::new("timeline", 100.0, 50.0);
+        tl.id = "life".into();
+        tl.w = 700.0;
+        tl.h = 600.0;
+        tl.timeline = Some(TimelineData {
+            text: crate::timeline::MILESTONE_EXAMPLE.into(),
+            until: None,
+        });
+        tl
+    }
+
+    fn chart_host() -> Element {
+        let mut c = Element::new("chart", 100.0, 100.0);
+        c.id = "sales".into();
+        c.w = 640.0;
+        c.h = 420.0;
+        c.chart = Some(ChartData {
+            text: "chart bar\ndata\nQ,A\nq1,50\nq2,80\n".into(),
+            reveal: None,
+        });
+        c
+    }
+
+    #[test]
+    fn a_pin_on_a_milestone_is_drawn_exactly_on_it() {
+        let doc = pin_on(timeline_host(), "job");
+        let job = crate::timeline::mark_point(&doc.elements[0], "job").expect("shown");
+        let index = Index::new(&doc);
+        let resolved = resolved_pin(&index, &doc.elements[1]);
+        let centre = centre(&resolved);
+        assert!(close(centre, job), "{centre:?} is not on {job:?}");
+    }
+
+    #[test]
+    fn a_pin_on_a_data_point_moves_when_the_chart_moves() {
+        let mut doc = pin_on(chart_host(), "q2");
+        let before = {
+            let index = Index::new(&doc);
+            centre(&resolved_pin(&index, &doc.elements[1]))
+        };
+        doc.elements[0].x += 50.0;
+        doc.elements[0].y += 30.0;
+        let after = {
+            let index = Index::new(&doc);
+            centre(&resolved_pin(&index, &doc.elements[1]))
+        };
+        assert_eq!(after, [before[0] + 50.0, before[1] + 30.0]);
+    }
+
+    #[test]
+    fn a_pin_with_no_binding_is_drawn_exactly_as_stored() {
+        let mut doc = pin_on(chart_host(), "q2");
+        doc.elements[1].bindings = None;
+        doc.elements[1].x = 5.0;
+        doc.elements[1].y = 7.0;
+        let index = Index::new(&doc);
+        let resolved = resolved_pin(&index, &doc.elements[1]);
+        assert_eq!((resolved.x, resolved.y), (5.0, 7.0));
+    }
+
+    #[test]
+    fn a_pin_on_an_unknown_mark_falls_back_to_where_it_is_stored() {
+        let mut doc = pin_on(chart_host(), "q9");
+        doc.elements[1].x = 11.0;
+        doc.elements[1].y = 13.0;
+        let index = Index::new(&doc);
+        let resolved = resolved_pin(&index, &doc.elements[1]);
+        assert_eq!((resolved.x, resolved.y), (11.0, 13.0));
+    }
+
+    #[test]
+    fn detaching_a_bound_pin_leaves_it_where_it_was_drawn_with_no_binding() {
+        let doc = pin_on(chart_host(), "q2");
+        let index = Index::new(&doc);
+        let drawn = centre(&resolved_pin(&index, &doc.elements[1]));
+        let detached = detach_pin(&index, &doc.elements[1]).expect("a binding to detach");
+        assert_eq!(centre(&detached), drawn);
+        assert!(detached.bindings.is_none());
+    }
+
+    #[test]
+    fn a_pin_with_nothing_to_detach_gets_back_none() {
+        let mut doc = pin_on(chart_host(), "q2");
+        doc.elements[1].bindings = None;
+        let index = Index::new(&doc);
+        assert!(detach_pin(&index, &doc.elements[1]).is_none());
     }
 }

@@ -42,6 +42,7 @@ pub const KINDS: &[&str] = &[
     "ui_modal",
     "ui_navbar",
     "timeline",
+    "chart",
     "scene",
 ];
 
@@ -274,6 +275,9 @@ pub struct Element {
     /// A timeline's lanes, tracks and events, as source text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<TimelineData>,
+    /// A chart's source, in the format `crate::chart` parses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<ChartData>,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -399,6 +403,14 @@ pub struct TimelineData {
     /// The time the replay has reached. Only ever set while a replay is drawn, never saved.
     #[serde(skip)]
     pub until: Option<f32>,
+}
+
+/// A chart's source. The replay sets `reveal` (0 to 1) only while it draws, never saved.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ChartData {
+    pub text: String,
+    #[serde(skip)]
+    pub reveal: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -529,6 +541,7 @@ impl Element {
             "code" => (440.0, 200.0),
             "table" => (360.0, 160.0),
             "timeline" => (760.0, 520.0),
+            "chart" => (640.0, 420.0),
             "markdown" => (420.0, 320.0),
             _ => (160.0, 100.0),
         };
@@ -575,7 +588,7 @@ impl Element {
                 style.stroke = "transparent".into();
                 style.corner_radius = 0.0;
             }
-            "timeline" => {
+            "timeline" | "chart" => {
                 style.stroke = "auto".into();
                 style.fill = "transparent".into();
                 style.corner_radius = 0.0;
@@ -611,6 +624,10 @@ impl Element {
             timeline: (kind == "timeline").then(|| TimelineData {
                 text: crate::timeline::EXAMPLE.into(),
                 until: None,
+            }),
+            chart: (kind == "chart").then(|| ChartData {
+                text: crate::chart::EXAMPLE.into(),
+                reveal: None,
             }),
             ..Self::default()
         }
@@ -753,6 +770,7 @@ fn valid_content(e: &Element) -> bool {
         "markdown" => e.markdown.is_some(),
         "lane" => e.lane.is_some(),
         "timeline" => e.timeline.is_some(),
+        "chart" => e.chart.is_some(),
         _ => true,
     };
     content
@@ -795,6 +813,9 @@ fn valid_content(e: &Element) -> bool {
         && e.timeline
             .as_ref()
             .is_none_or(|t| t.text.chars().count() <= crate::timeline::MAX_CHARS)
+        && e.chart
+            .as_ref()
+            .is_none_or(|c| c.text.chars().count() <= crate::chart::MAX_CHARS)
 }
 
 pub fn valid_color(s: &str) -> bool {
@@ -1004,6 +1025,17 @@ pub fn apply_patch(
         }
     }
     let deletes: HashSet<&str> = patch.delete_ids.iter().map(String::as_str).collect();
+    // A patch that deletes a table its chart cannot do without is refused, as an edit of a table is.
+    crate::chart_source::check_unlinks(document, &deletes)?;
+    // The charts that read each edited id before the patch, so a chart that already reads must still read.
+    let reading: Vec<(&str, Vec<String>)> = patch
+        .upsert_elements
+        .iter()
+        .map(|e| {
+            let before = crate::chart_source::reading_links(document, &e.id);
+            (e.id.as_str(), before)
+        })
+        .collect();
     let replacements: HashMap<&str, &Element> = patch
         .upsert_elements
         .iter()
@@ -1015,23 +1047,35 @@ pub fn apply_patch(
         if let Some(replacement) = replacements.get(e.id.as_str()) {
             *e = (*replacement).clone();
         }
-        detach_deleted(document, e, &deletes);
+        detach_deleted(document, e, &deletes)?;
     }
     for e in &patch.upsert_elements {
         if !old.contains_key(e.id.as_str()) {
             next.elements.push(e.clone());
         }
     }
+    for (id, before) in &reading {
+        crate::chart_source::check_links(&next, id, before)?;
+    }
     next.validate()?;
     Ok(next)
 }
 
-/// Keep an arrow's visible endpoint in place when its bound shape is deleted.
-pub fn detach_deleted(document: &Document, e: &mut Element, deleted: &HashSet<&str>) {
+/// Keep an arrow's visible endpoint in place when its bound shape is deleted. A chart linked to a
+/// table that is going keeps the table's rows as its own data; an error means it could not, and the
+/// delete must be refused.
+pub fn detach_deleted(
+    document: &Document,
+    e: &mut Element,
+    deleted: &HashSet<&str>,
+) -> Result<(), String> {
     if e.parent.as_deref().is_some_and(|id| deleted.contains(id)) {
         e.parent = None;
     }
-    let Some(bindings) = &e.bindings else { return };
+    crate::chart_source::unlink_deleted(document, e, deleted)?;
+    let Some(bindings) = &e.bindings else {
+        return Ok(());
+    };
     let start = bindings
         .start_id
         .as_ref()
@@ -1041,7 +1085,7 @@ pub fn detach_deleted(document: &Document, e: &mut Element, deleted: &HashSet<&s
         .as_ref()
         .is_some_and(|id| deleted.contains(id.as_str()));
     if !start && !end {
-        return;
+        return Ok(());
     }
     let points = if e.style.route == Route::Elbow {
         geometry::connector_vertices(document, e)
@@ -1081,6 +1125,7 @@ pub fn detach_deleted(document: &Document, e: &mut Element, deleted: &HashSet<&s
             bindings.end_id = None;
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1342,6 +1387,28 @@ mod tests {
         assert!(text.contains("\"pin\":true"), "{text}");
         let back: Element = serde_json::from_str(&text).unwrap();
         assert!(back.pin);
+    }
+
+    #[test]
+    fn a_pin_bound_to_a_mark_round_trips_and_older_pins_without_it_still_load() {
+        let mut pin = Element::new("ellipse", 0.0, 0.0);
+        pin.pin = true;
+        pin.bindings = Some(Bindings {
+            start_id: Some("sales".into()),
+            start_anchor: Some(Anchor::Mark("q2".into())),
+            end_id: None,
+            end_anchor: None,
+        });
+        let text = serde_json::to_string(&pin).unwrap();
+        let back: Element = serde_json::from_str(&text).unwrap();
+        assert_eq!(back.bindings, pin.bindings);
+
+        let mut old = Element::new("ellipse", 0.0, 0.0);
+        old.pin = true;
+        let text = serde_json::to_string(&old).unwrap();
+        assert!(!text.contains("bindings"), "{text}");
+        let loaded: Element = serde_json::from_str(&text).unwrap();
+        assert!(loaded.bindings.is_none());
     }
 }
 

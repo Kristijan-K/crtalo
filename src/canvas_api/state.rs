@@ -180,6 +180,18 @@ pub(super) fn get_state(draft: &mut Draft, arguments: &Value) -> Outcome {
             if !ids.is_empty() {
                 json["world"] = world_lines(&draft.document, e);
             }
+            if e.kind == "chart" {
+                // The parsed chart, with its linked table's rows, so a model need not read the CSV.
+                let resolved = crate::chart::linked(e, &|id| {
+                    draft.document.elements.iter().find(|x| x.id == id)
+                });
+                let shown = resolved.as_ref().ok().and_then(Option::as_ref).unwrap_or(e);
+                if let Some(data) = shown.chart.as_ref() {
+                    if let Ok(chart) = crate::chart::parse(&data.text) {
+                        json["chart_summary"] = crate::chart::summary(&chart, shown);
+                    }
+                }
+            }
             bytes += json.to_string().len();
             if bytes > FULL_BYTES {
                 left += 1;
@@ -461,6 +473,57 @@ mod tests {
         let again = run(&mut d, "canvas_apply_patch", patch);
         assert_eq!(again["replayed"], true);
         assert_eq!(d.document, before);
+    }
+
+    #[test]
+    fn a_patch_that_breaks_a_linked_chart_or_deletes_its_table_is_refused() {
+        use super::super::testing::{linked_chart, reads};
+        let mut d = linked_chart();
+        let before = d.document.clone();
+        let mut broken = d.element("t1").unwrap().clone();
+        broken.table.as_mut().unwrap().rows[0][1] = "Returns".into();
+        let refused = fails(
+            &mut d,
+            "canvas_apply_patch",
+            json!({"base_revision": 0, "operation_id": "break", "summary": "Break the header",
+                "delete_ids": [], "upsert_elements": [broken]}),
+        );
+        assert!(refused.contains("would not read"), "{refused}");
+        assert_eq!(d.document, before, "the refused row edit changes nothing");
+
+        // A table whose rows the chart cannot keep is not deleted alone.
+        d.document
+            .elements
+            .iter_mut()
+            .find(|e| e.id == "t1")
+            .and_then(|e| e.table.as_mut())
+            .unwrap()
+            .rows[1][1] = "lots".into();
+        let before = d.document.clone();
+        let refused = fails(
+            &mut d,
+            "canvas_apply_patch",
+            json!({"base_revision": 0, "operation_id": "drop", "summary": "Drop the table",
+                "delete_ids": ["t1"], "upsert_elements": []}),
+        );
+        assert!(refused.contains("cannot keep the rows"), "{refused}");
+        assert_eq!(d.document, before, "the refused delete changes nothing");
+        let refused = fails(&mut d, "revise", json!({"delete": ["t1"]}));
+        assert!(refused.contains("cannot keep the rows"), "{refused}");
+        assert_eq!(
+            d.document, before,
+            "a refused revise delete changes nothing"
+        );
+
+        // Deleting the chart with its table needs no rows, so it goes through.
+        run(
+            &mut d,
+            "canvas_apply_patch",
+            json!({"base_revision": 0, "operation_id": "drop-both", "summary": "Drop both",
+                "delete_ids": ["t1", "c1"], "upsert_elements": []}),
+        );
+        assert!(d.element("t1").is_none() && d.element("c1").is_none());
+        assert!(!reads(&d, "c1"));
     }
 
     #[test]

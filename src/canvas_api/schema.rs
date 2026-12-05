@@ -288,7 +288,7 @@ fn edit_content() -> Tool {
 }
 
 fn shapes() -> Tool {
-    let end = json!({"description":"id, [x,y], or {id, line|row|field|at|mark}; field is a stable ERD field id; mark is a timeline milestone id","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point(),"mark":{"type":"string"}}}]});
+    let end = json!({"description":"id, [x,y], or {id, line|row|field|at|mark}; field is a stable ERD field id; mark is a timeline milestone or chart data point id (get_state lists them)","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point(),"mark":{"type":"string"}}}]});
     Tool {
         name: "shapes",
         title: "Draw shapes and arrows",
@@ -369,12 +369,57 @@ fn stamps() -> Tool {
     }
 }
 
+fn chart_edit() -> Tool {
+    let op = choice(&[
+        "set_type",
+        "set_value",
+        "add_category",
+        "remove_category",
+        "add_series",
+        "set_series",
+        "remove_series",
+        "set_option",
+        "set_data",
+    ]);
+    Tool {
+        name: "chart_edit",
+        title: "Edit a chart in place",
+        read_only: false,
+        destructive: false,
+        description: r##"Edit a chart's type, data, series and options in place; keeps its id, box and arrows. Give ops (applied in order; a failing step changes nothing) or source (whole new source). Headless calls take the drawing as id and the chart as element_id. Example: {"id":"<drawing id>","revision":3,"element_id":"c1","ops":[{"op":"set_value","series":"Sales","category":"Q2","value":150}]}"##,
+        schema: object(
+            &["element_id"],
+            json!({
+                "element_id": text("Chart id"),
+                "source": text("Whole new source; instead of ops"),
+                "ops": list(object(&["op"], json!({
+                    "op": op,
+                    "type": text("bar, line, area, pie, donut, scatter or plot"),
+                    "series": text("Series (column) name"),
+                    "name": text("Series name"),
+                    "category": text("Category (row) name"),
+                    "value": json!({"description":"A number, or null for an empty cell"}),
+                    "values": json!({"type":"array","items":{"type":["number","null"]}}),
+                    "colour": text("#rrggbb"),
+                    "fill": text("solid, hatch or marker"),
+                    "trace": text("line, bar or area"),
+                    "dash": text("dashed, dotted or solid"),
+                    "axis": text("right or left"),
+                    "hidden": json!({"type":"boolean"}),
+                    "key": text("Option: title, subtitle, x_title, y_title, x_min, x_max, y_min, y_max, x_format, y_format, x_log, y_log, stack, horizontal, legend, labels, palette, grid, smooth, markers, donut, replay or look"),
+                    "csv": text("Whole data block as CSV"),
+                }))),
+            }),
+        ),
+    }
+}
+
 fn place(profile: Profile) -> Tool {
     let headless = profile == Profile::Headless;
     let description = if headless {
-        r##"Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock). at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (absolute path or base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"image":"/home/me/shot.png","at":[60,60],"box":700} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     } else {
-        r##"Put an image (base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock). at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
+        r##"Put an image (base64), code card, markdown card (scrolls in the window; exports show its top), saved stamp or import on the canvas. Imports: Mermaid flowchart, sequence, state, class or ER; SQL CREATE TABLE; SVG; CSV or Markdown table; Compose; OpenAPI; Excalidraw; timeline (lanes, tracks, events; replays as a clock); chart (bar, line, area, pie, donut, scatter, plot; source text or JSON; replays growing). at is the top-left corner. Example: {"code":"fn main() {}","lang":"rust","at":[80,80]} or {"mermaid":"flowchart LR\nA-->B","at":[80,80]}"##
     };
     // Headless calls take the drawing id as id, so the element id is element_id there; editor calls use id.
     let element_key = if headless { "element_id" } else { "id" };
@@ -391,6 +436,7 @@ fn place(profile: Profile) -> Tool {
             "sql": {"type":"string"},
             "table": text("CSV or Markdown table"),
             "timeline": {"type":"string"},
+            "chart": {"anyOf":[{"type":"string"},{"type":"object"}],"description":"Chart source text, or a JSON object: type, title, x and y ({title,min,max,log,format}), categories, series ([{name,values,colour,dash,fill,trace,axis,hidden}]), stack, legend, labels, palette, grid, data_from; for plot, functions ([{expr,colour,dash,label}]) and points ([{x,y,label,colour}])"},
             "compose": {"type":"string"},
             "openapi": {"type":"string"},
             "excalidraw": {"type":"string"},
@@ -440,13 +486,14 @@ fn pins() -> Tool {
         title: "Pin numbered markers",
         read_only: false,
         destructive: false,
-        description: r##"Numbered pins on anything: a picture, code card, table, shape or the canvas. A pin belongs to what it is on and moves with it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing. To renumber a series without adding a pin, give only renumber (pins keep their hosts, groups and notes; only numbers change, in document order). Example: {"pins":[{"at":[420,180],"note":"Login fails here"},{"at":[600,240]}]} or {"renumber":["canvas"]}"##,
+        description: r##"Numbered pins on anything: a picture, code card, table, shape or the canvas. A pin belongs to what it is on and moves with it; one placed on a timeline milestone or chart data point with mark keeps that mark as its own anchor and follows it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing. To renumber a series without adding a pin, give only renumber (pins keep their hosts, groups and notes; only numbers change, in document order). Example: {"pins":[{"at":[420,180],"note":"Login fails here"},{"at":[600,240]}]} or {"renumber":["canvas"]}"##,
         schema: object(
             &[],
             json!({
                 "pins": {"type":"array","maxItems":50,"items": object(&["at"], json!({
                     "at": point(),
                     "on": text("Element id to pin to; default is what is under at"),
+                    "mark": text("Milestone id of the timeline, or data point id of the chart, named by on; the pin keeps that mark as its own anchor and follows it. Moving the pin with revise frees it from the mark"),
                     "note": text("Text beside the pin, up to 500 characters"),
                     "color": text("#rrggbb, default #e03131"),
                 }))},
@@ -500,7 +547,7 @@ fn callouts() -> Tool {
                     "point": point(),
                     "line": {"type":"integer","minimum":1,"description":"Code line to start on, counted from 1"},
                     "row": {"type":"integer","minimum":0,"description":"Table row to start on, counted from 0"},
-                    "mark": text("Milestone id of the timeline named by on to start on; the note goes beside it"),
+                    "mark": text("Milestone id of the timeline, or data point id of the chart, named by on to start on (get_state lists them); the note goes beside it"),
                     "note": text("Text of the note box, up to 300 characters"),
                     "to": text("Element id the arrow ends on instead of a note box"),
                     "color": text("#rrggbb, default #1971c2"),
@@ -778,6 +825,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
         Profile::Headless => {
             let mut list = headless();
             list.push(timeline_edit());
+            list.push(chart_edit());
             list
         }
         Profile::Editor | Profile::Live => vec![
@@ -1036,12 +1084,13 @@ mod tests {
             assert!(names(Profile::Editor).contains(&name.to_owned()), "{name}");
         }
         // The caps keep every tool compact. Style fields, object actions, picture editing, the
-        // timeline editor, card-content edits and the scenes tool add to both profiles;
-        // external_digest binds conflict approval to the exact reviewed file.
+        // timeline editor, card-content edits and the scenes tool add to both profiles, and
+        // chart_edit with the chart source (headless only, as timeline_edit is); external_digest
+        // binds conflict approval to the exact reviewed file.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 27_500, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 28_500, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 39_000,
+            size(Profile::Headless) <= 42_000,
             "{}",
             size(Profile::Headless)
         );
@@ -1186,7 +1235,9 @@ mod tests {
                 for example in description[start..].split(" or ") {
                     let mut args: Value = serde_json::from_str(example.trim())
                         .unwrap_or_else(|e| panic!("{name}: {e}: {example}"));
-                    if profile == Profile::Headless && name == "timeline_edit" {
+                    if profile == Profile::Headless
+                        && matches!(name, "timeline_edit" | "chart_edit")
+                    {
                         // The headless service takes the drawing id and revision and passes the rest on.
                         args.as_object_mut()
                             .unwrap()
@@ -1245,6 +1296,14 @@ mod tests {
                             "timeline\nlane home Home\nlane work Work\ntrack ana #e03131 Ana\n1990 start ana home Born\n".into();
                         draft.document.elements.push(timeline);
                     }
+                    if name == "chart_edit" {
+                        // The example edits a chart, so the drawing it runs against has c1.
+                        let mut chart = crate::scene::Element::new("chart", 0.0, 0.0);
+                        chart.id = "c1".into();
+                        chart.chart.as_mut().unwrap().text =
+                            "chart bar\ndata\nQuarter,Sales\nQ1,120\nQ2,135\n".into();
+                        draft.document.elements.push(chart);
+                    }
                     if name == "diagram" && args.get("lanes").is_some() {
                         // The lane-order example edits swimlanes, so this drawing has two.
                         for lane in ["lane_a", "lane_b"] {
@@ -1272,6 +1331,46 @@ mod tests {
         );
         assert!(prompt("draw_like_a_person", &json!({})).is_err());
         assert!(prompt("nope", &json!({})).is_err());
-        assert!(guide().contains("15–60 strokes") && guide().len() < 8_600);
+        assert!(guide().contains("15–60 strokes") && guide().len() < 9_000);
+    }
+}
+
+#[cfg(test)]
+mod required_schema_tests {
+    use super::*;
+
+    /// Checks every `required` list in a schema, at any depth, for a name given twice.
+    fn assert_no_repeats(schema: &Value, path: &str) {
+        match schema {
+            Value::Object(map) => {
+                if let Some(Value::Array(required)) = map.get("required") {
+                    for (i, name) in required.iter().enumerate() {
+                        assert!(
+                            !required[i + 1..].contains(name),
+                            "{path} requires {name} twice"
+                        );
+                    }
+                }
+                for (key, value) in map {
+                    assert_no_repeats(value, &format!("{path}.{key}"));
+                }
+            }
+            Value::Array(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    assert_no_repeats(item, &format!("{path}[{i}]"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    #[test]
+    fn no_tool_in_any_profile_requires_a_field_twice() {
+        for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
+            for tool in tools(profile) {
+                let name = tool["name"].to_string();
+                assert_no_repeats(&tool["inputSchema"], &name);
+            }
+        }
     }
 }

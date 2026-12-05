@@ -2,6 +2,7 @@
 mod ai_panel;
 mod calibrate;
 mod canvas;
+mod chart_panel;
 mod chrome;
 mod export;
 mod files;
@@ -244,6 +245,16 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     {
         root = root.child(bar);
     }
+    if s.modal == Modal::None
+        && let Some(bar) = chart_panel::bar(s, w, &p)
+    {
+        root = root.child(bar);
+    }
+    if s.modal == Modal::None
+        && let Some(tip) = chart_panel::hover(s, &p)
+    {
+        root = root.child(tip);
+    }
     // A cramped view may leave no content-clear position outside the chrome. Keep the chooser
     // usable in that case, while placement normally slides it away from the editor's panels.
     if let Some(chooser) = chooser {
@@ -295,6 +306,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = files::dialog(root, s, w, h, &p);
     } else if s.modal == Modal::Timeline {
         root = timeline_panel::editor(root, s, w, h, &p);
+    } else if s.modal == Modal::Chart && s.chart_edit.inline.is_some() {
+        root = chart_panel::inline_title(root, s, w, h, &p);
+    } else if s.modal == Modal::Chart {
+        root = chart_panel::editor(root, s, w, h, &p);
     } else if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }
@@ -306,6 +321,7 @@ const MENU: &[(&str, Command)] = &[
     ("Edit text…", Command::EditSource),
     ("Delete", Command::Delete),
     ("Duplicate", Command::Duplicate),
+    ("Chart this", Command::ChartThis),
     ("Copy", Command::Copy),
     ("Cut", Command::Cut),
     ("Paste", Command::Paste),

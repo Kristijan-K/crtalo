@@ -129,10 +129,18 @@ impl AppState {
         let before = timeline::mark_ids(&current);
         let after = timeline::mark_ids(&next_source);
         for mark in before.difference(&after) {
-            if let Some(arrow) = timeline::attached_arrow(&self.store.document, &id, mark) {
-                return Err(format!(
-                    "milestone @{mark} is the end of arrow {arrow}; keep that milestone, or detach the arrow first"
-                ));
+            match timeline::attached_to(&self.store.document, &id, mark) {
+                Some(timeline::Attachment::Arrow(arrow)) => {
+                    return Err(format!(
+                        "milestone @{mark} is the end of arrow {arrow}; keep that milestone, or detach the arrow first"
+                    ));
+                }
+                Some(timeline::Attachment::Pin(pin)) => {
+                    return Err(format!(
+                        "milestone @{mark} has pin {pin} on it; keep that milestone, or move the pin first"
+                    ));
+                }
+                None => {}
             }
         }
         let mut next = self.store.document.clone();
@@ -523,6 +531,30 @@ mod tests {
         s.timeline_event_remove(6);
         let error = s.timeline_edit.error.clone().unwrap();
         assert!(error.contains("@job") && error.contains("a1"), "{error}");
+        assert_eq!(source(&s), before);
+    }
+
+    #[test]
+    fn a_milestone_with_a_pin_on_it_cannot_be_removed() {
+        let mut s = with_timeline();
+        s.store.document.elements.retain(|e| e.id != "a1");
+        let mut pin = Element::new("ellipse", 0.0, 0.0);
+        pin.id = "p1".into();
+        pin.pin = true;
+        (pin.w, pin.h) = (32.0, 32.0);
+        pin.parent = Some("tl1".into());
+        pin.bindings = Some(Bindings {
+            start_id: Some("tl1".into()),
+            start_anchor: Some(crate::scene::Anchor::Mark("job".into())),
+            end_id: None,
+            end_anchor: None,
+        });
+        s.store.document.elements.push(pin);
+        let before = source(&s);
+        s.open_timeline_edit();
+        s.timeline_event_remove(6);
+        let error = s.timeline_edit.error.clone().unwrap();
+        assert!(error.contains("@job") && error.contains("p1"), "{error}");
         assert_eq!(source(&s), before);
     }
 

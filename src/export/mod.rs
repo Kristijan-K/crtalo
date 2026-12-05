@@ -891,6 +891,13 @@ fn element_svg(
                 element_svg(out, index, &child, theme, assets, mine);
             }
         }
+        // A chart's data is read from its linked table first, so the export matches the screen.
+        "chart" => {
+            let reveal = e.chart.as_ref().and_then(|c| c.reveal);
+            for child in crate::chart::expand_linked(e, &|id| index.get(id), reveal) {
+                element_svg(out, index, &child, theme, assets, mine);
+            }
+        }
         "markdown" => cards::markdown(out, e, theme),
         "frame" => {
             let mut r = e.clone();
@@ -936,10 +943,15 @@ pub fn svg(document: &Document, options: &Options) -> String {
     }
     let index = Index::new(document);
     for i in crate::render::paint_order(document) {
-        let e = &document.elements[i];
-        if e.hidden || e.kind == "scene" || options.only.is_some_and(|only| !only.contains(&e.id)) {
+        let stored = &document.elements[i];
+        if stored.hidden
+            || stored.kind == "scene"
+            || options.only.is_some_and(|only| !only.contains(&stored.id))
+        {
             continue;
         }
+        let resolved = crate::geometry::resolved_pin(&index, stored);
+        let e = resolved.as_ref();
         let _ = writeln!(out, "<g opacity='{:.3}'>", e.style.opacity);
         element_svg(&mut out, &index, e, &theme, options.assets, options.mine);
         out.push_str("</g>\n");
@@ -1114,6 +1126,57 @@ mod tests {
         assert!(
             paths.iter().any(|p| geometry::inside([102.5, 120.5], p)),
             "wash reaches outline"
+        );
+    }
+
+    #[test]
+    fn a_pin_bound_to_a_data_point_exports_resolved_not_stale() {
+        let mut chart = Element::new("chart", 100.0, 100.0);
+        chart.id = "sales".into();
+        (chart.w, chart.h) = (640.0, 420.0);
+        chart.chart = Some(crate::scene::ChartData {
+            text: "chart bar\ndata\nQ,A\nq1,50\nq2,80\n".into(),
+            reveal: None,
+        });
+        let spot = crate::chart::mark_point(&chart, "q2").expect("q2 is shown");
+        let mut pin = crate::app::annotate::make_pin(spot, 1, "#e03131");
+        pin.id = "p1".into();
+        pin.parent = Some("sales".into());
+        pin.bindings = Some(crate::scene::Bindings {
+            start_id: Some("sales".into()),
+            start_anchor: Some(crate::scene::Anchor::Mark("q2".into())),
+            end_id: None,
+            end_anchor: None,
+        });
+        // A stale stored place, as if the data had moved the mark since the pin was placed.
+        (pin.x, pin.y) = (0.0, 0.0);
+        let expected = geometry::outline(
+            &{
+                let mut resolved = pin.clone();
+                (resolved.x, resolved.y) = (spot[0] - pin.w / 2.0, spot[1] - pin.h / 2.0);
+                resolved
+            },
+            0.1,
+        );
+        let mut doc = Document::default();
+        doc.elements.push(chart);
+        doc.elements.push(pin);
+        let viewport = Viewport::default();
+        let result = svg(
+            &doc,
+            &Options {
+                viewport: &viewport,
+                size: [800.0, 600.0],
+                dark: false,
+                paper: None,
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        assert!(
+            result.contains(&path_d(&expected)),
+            "export drew the pin where it was stored, not on its data point: {result}"
         );
     }
 
@@ -1416,5 +1479,50 @@ mod timeline_export_tests {
         for word in ["Home", "School", "Work", "Born", "Retires", "Promotion"] {
             assert!(svg.contains(word), "{word} missing from {svg}");
         }
+    }
+}
+
+#[cfg(test)]
+mod chart_export_tests {
+    use super::*;
+    use crate::scene::{ChartData, Document, Element, Meta, Viewport};
+
+    #[test]
+    fn a_chart_exports_its_title_labels_and_bars() {
+        let mut e = Element::new("chart", 380.0, 260.0);
+        e.chart = Some(ChartData {
+            text: "chart bar\ntitle Sales by quarter\ndata\nQuarter,Sales\nQ1,120\nQ2,135\n".into(),
+            reveal: None,
+        });
+        let document = Document {
+            embed_assets: false,
+            embedded_assets: Default::default(),
+            version: crate::scene::VERSION,
+            meta: Meta {
+                title: "Sales".into(),
+                grid_size: 16.0,
+                paper: None,
+                palette: Vec::new(),
+            },
+            viewport: Viewport::default(),
+            elements: vec![e],
+        };
+        let viewport = Viewport::default();
+        let svg = svg(
+            &document,
+            &Options {
+                viewport: &viewport,
+                size: [800.0, 560.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        for word in ["Sales by quarter", "Q1", "Q2", "100"] {
+            assert!(svg.contains(word), "{word} missing from {svg}");
+        }
+        assert!(svg.contains("<rect"), "the bars are rectangles: {svg}");
     }
 }

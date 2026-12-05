@@ -3,6 +3,7 @@
 //! of the same text.
 use super::command::Tool;
 use super::{AppState, Modal};
+use crate::chart::Kind;
 use crate::export;
 use crate::import::{self, Format, Imported, Options};
 use crate::scene::{Author, Element, Hand, ImageData};
@@ -15,6 +16,15 @@ use std::time::{Duration, Instant};
 const MAX_PASTED_TEXT: usize = 20_000;
 /// Largest file read from a paste or a drop; pictures are checked again when stored.
 const MAX_FILE_BYTES: u64 = 32 * 1024 * 1024;
+/// The text of a delimited file that is dropped alone, so its chooser can read it again.
+fn table_file(path: &Path) -> Option<String> {
+    let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+    TABLE_EXTENSIONS
+        .contains(&extension.as_str())
+        .then(|| read_text(path, MAX_CODE_BYTES).ok())
+        .flatten()
+}
+
 /// Largest source file pasted as a code card.
 const MAX_CODE_BYTES: u64 = 500_000;
 const PICTURE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "webp", "svg"];
@@ -42,8 +52,10 @@ pub struct PasteChoice {
     pub text: String,
     /// Where the paste was centred, in world coordinates.
     pub at: [f32; 2],
-    /// The diagram reading, when the paste is one: offered as "Shapes".
+    /// The diagram reading, when the paste is one: offered as "Shapes", "Table", "Chart" or "Timeline".
     pub shapes: Option<Format>,
+    /// Whether the rows have a numeric column, so the chooser offers Bar, Line, Pie and Scatter.
+    pub chart: bool,
     /// Whether the text reads as Markdown or is a Markdown table: offered as "Markdown".
     pub markdown: bool,
     pub chosen: Format,
@@ -57,12 +69,12 @@ impl PasteChoice {
     pub fn alternatives(&self) -> Vec<(&'static str, Format)> {
         let mut rows = Vec::new();
         if let Some(shapes) = self.shapes {
-            let label = if shapes == Format::Timeline {
-                "Timeline"
-            } else {
-                "Shapes"
-            };
-            rows.push((label, shapes));
+            rows.push((self.shapes_label(), shapes));
+        }
+        if self.chart {
+            for kind in [Kind::Bar, Kind::Line, Kind::Pie, Kind::Scatter] {
+                rows.push((chart_row(kind), Format::Chart(Some(kind))));
+            }
         }
         if self.offers_picture() {
             rows.push(("Picture", Format::Picture));
@@ -75,6 +87,16 @@ impl PasteChoice {
         rows
     }
 
+    /// The label of the diagram row: a Mermaid pie or xychart is a chart, a table is a table.
+    fn shapes_label(&self) -> &'static str {
+        match self.shapes {
+            Some(Format::Timeline) => "Timeline",
+            Some(Format::Table) => "Table",
+            Some(Format::Mermaid) if is_mermaid_chart(&self.text) => "Chart",
+            _ => "Shapes",
+        }
+    }
+
     /// The row that a format belongs to, so Prose and Url show as Text.
     pub fn row_of(format: Format) -> &'static str {
         match format {
@@ -83,7 +105,18 @@ impl PasteChoice {
             Format::Markdown => "Markdown",
             Format::Code => "Code",
             Format::Text | Format::Prose | Format::Url => "Text",
+            Format::Chart(Some(kind)) => chart_row(kind),
+            Format::Chart(None) => "Chart",
             _ => "Shapes",
+        }
+    }
+
+    /// The row the chooser highlights for a format: the diagram row takes the label it is offered under.
+    pub fn current_row(&self, format: Format) -> &'static str {
+        if Some(format) == self.shapes {
+            self.shapes_label()
+        } else {
+            Self::row_of(format)
         }
     }
 
@@ -97,6 +130,22 @@ impl PasteChoice {
             && import::mermaid_kind(&self.text).is_some()
             && rune_kit::mermaid::supported(&self.text)
     }
+}
+
+/// The chooser's label for a chart type.
+fn chart_row(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Bar => "Bar",
+        Kind::Line => "Line",
+        Kind::Pie => "Pie",
+        Kind::Scatter => "Scatter",
+        _ => "Chart",
+    }
+}
+
+/// Whether a Mermaid text is a pie or an xychart, which become a native chart rather than shapes.
+fn is_mermaid_chart(text: &str) -> bool {
+    matches!(import::mermaid_kind(text), Some("pie chart" | "XY chart"))
 }
 
 /// Diagram formats: they become shapes, arrows and frames rather than text or code.
@@ -277,6 +326,7 @@ impl AppState {
         self.paste_choice = Some(PasteChoice {
             revision: self.store.revision,
             markdown: import::markdown_offered(&text),
+            chart: import::chart_offered(&text) && !is_mermaid_chart(&text),
             text,
             at,
             shapes,
@@ -444,7 +494,25 @@ impl AppState {
             return;
         }
         let elements = arrange(groups, at);
-        self.add_elements(elements, problems);
+        // A single dropped table keeps its table reading, and the chooser offers charts of it.
+        let table = files
+            .first()
+            .filter(|_| files.len() == 1)
+            .and_then(|path| table_file(path));
+        let ids = self.add_elements(elements, problems);
+        if let (Some(text), false) = (table, ids.is_empty()) {
+            self.paste_choice = Some(PasteChoice {
+                revision: self.store.revision,
+                text: text.clone(),
+                at,
+                shapes: Some(Format::Table),
+                chart: import::chart_offered(&text),
+                markdown: false,
+                chosen: Format::Table,
+                shown: Instant::now(),
+                ids,
+            });
+        }
     }
 
     /// Where files dropped at window point `window` go, in world coordinates. A drop over one of

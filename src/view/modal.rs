@@ -48,7 +48,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         | Modal::Calibrate
         | Modal::Export
         | Modal::Files
-        | Modal::Timeline => body,
+        | Modal::Timeline
+        | Modal::Chart => body,
         Modal::StampName => body
             .child(small(p, "STAMP"))
             .child(title(

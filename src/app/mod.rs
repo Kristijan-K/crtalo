@@ -2,6 +2,7 @@
 pub mod annotate;
 mod assist;
 mod changes;
+pub mod chart;
 mod clipboard;
 mod command;
 mod document;
@@ -87,6 +88,8 @@ pub enum Modal {
     StampName,
     /// The structured editor for a selected timeline's lanes, tracks and events.
     Timeline,
+    /// The chart editor: data, series, and axes and labels for a selected chart.
+    Chart,
     /// The "My hand" calibration view: the canvas is replaced by six prompts.
     Calibrate,
     Help,
@@ -125,6 +128,8 @@ pub struct AppState {
     pub edit_id: Option<String>,
     /// The structured timeline editor's form. Window state only: never saved or undone.
     pub timeline_edit: timeline::TimelineEditor,
+    /// The chart editor's panels and grid cell. Window state only: never saved or undone.
+    pub chart_edit: chart::ChartEditor,
     draft_text: Option<Element>,
     /// The one small dropdown open at a time (file menu, brush flyout, ...).
     pub popover: Option<Popover>,
@@ -369,6 +374,7 @@ impl AppState {
             edit: TextEdit::new(""),
             edit_id: None,
             timeline_edit: timeline::TimelineEditor::default(),
+            chart_edit: chart::ChartEditor::default(),
             draft_text: None,
             popover: None,
             context_menu: None,

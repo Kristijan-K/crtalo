@@ -41,6 +41,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::StampName => s.close_stamp_name(),
             Modal::InsertOptions => s.cancel_insert_options(),
             Modal::Timeline => s.close_timeline_edit(),
+            Modal::Chart => s.close_chart_edit(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
             Modal::None if s.presenting() => s.stop_presenting(),
