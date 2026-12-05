@@ -310,3 +310,52 @@ fn image_loading_is_backpressured_instead_of_spawning_unbounded_workers() {
     let assets = assets.blocking();
     assert!(matches!(assets.picture(&name), Picture::Ready(_)));
 }
+
+fn age(path: &Path, when: SystemTime) {
+    OpenOptions::new()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(when)
+        .unwrap();
+}
+
+/// Images unused for longer than the limit are deleted, an image touched when used is kept until
+/// it has been unused for the limit, and folders and images from the future are left alone.
+#[test]
+fn embedded_images_unused_for_thirty_days_are_pruned() {
+    let folder = Folder::new();
+    let now = SystemTime::now();
+    let day = Duration::from_secs(86_400);
+    let old = name_for(b"old", "png");
+    let used = name_for(b"used", "png");
+    let future = name_for(b"future", "png");
+    for name in [&old, &used, &future] {
+        fs::write(folder.0.join(name), name.as_bytes()).unwrap();
+    }
+    fs::create_dir(folder.0.join("subfolder")).unwrap();
+    age(&folder.0.join(&old), now - 40 * day);
+    age(&folder.0.join(&used), now - 40 * day);
+    age(&folder.0.join(&future), now + day);
+    touch(&folder.0, &used);
+    touch(&folder.0, "sha256-missing.png");
+    // In 20 days the touched image has been unused for 20 days, and the untouched one for 60.
+    assert_eq!(
+        prune_embedded(&folder.0, now + 20 * day, EMBEDDED_MAX_AGE),
+        1
+    );
+    assert!(!folder.0.join(&old).exists());
+    assert!(folder.0.join(&used).exists() && folder.0.join(&future).exists());
+    // In 31 days the touched image has been unused for longer than the limit.
+    assert_eq!(
+        prune_embedded(&folder.0, now + 31 * day, EMBEDDED_MAX_AGE),
+        1
+    );
+    assert!(!folder.0.join(&used).exists());
+    assert!(
+        folder.0.join("subfolder").is_dir(),
+        "folders are never removed"
+    );
+    let missing = folder.0.join("not-there");
+    assert_eq!(prune_embedded(&missing, now, EMBEDDED_MAX_AGE), 0);
+}

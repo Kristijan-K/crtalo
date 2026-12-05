@@ -14,7 +14,7 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 
 /// The largest image file, in bytes.
@@ -315,6 +315,50 @@ pub fn matches_name(name: &str, bytes: &[u8]) -> bool {
 pub fn keep_embedded(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     private_directory(folder)?;
     store(folder, name, bytes)
+}
+
+/// An embedded image not used for this long is deleted when the app starts. A drawing that uses it
+/// carries its own bytes, so the image is restored the next time that drawing opens.
+pub const EMBEDDED_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// Marks an image in `folder` as used now, by updating its modification time. Best effort: an
+/// image that cannot be touched is left as it is.
+pub fn touch(folder: &Path, name: &str) {
+    let Ok(path) = locate(folder, name) else {
+        return;
+    };
+    if let Ok(file) = OpenOptions::new().write(true).open(path) {
+        let _ = file.set_modified(SystemTime::now());
+    }
+}
+
+/// Deletes the regular files in `folder` last modified more than `max_age` before `now`, and
+/// returns how many it deleted. Subfolders and links are left alone, and a missing folder deletes
+/// nothing.
+pub fn prune_embedded(folder: &Path, now: SystemTime, max_age: Duration) -> usize {
+    if !is_real_directory(folder) {
+        return 0;
+    }
+    let Ok(entries) = fs::read_dir(folder) else {
+        return 0;
+    };
+    let mut deleted = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        if meta.is_file()
+            && now.duration_since(modified).unwrap_or_default() > max_age
+            && fs::remove_file(&path).is_ok()
+        {
+            deleted += 1;
+        }
+    }
+    deleted
 }
 
 fn hash_prefix(bytes: &[u8]) -> String {

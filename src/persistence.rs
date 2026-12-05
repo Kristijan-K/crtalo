@@ -1,12 +1,14 @@
 //! Debounced, conflict-aware atomic persistence. No worker holds Rune or scene locks.
 use crate::ai::{SharedWake, wake};
 use crate::assets::{self, Assets};
-use crate::scene::{Document, valid_asset};
+use crate::scene::{Document, EMBEDDED_VERSION, VERSION, valid_asset};
 use base64::{Engine, engine::general_purpose::STANDARD};
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -21,6 +23,56 @@ const fn base64_len(n: u64) -> u64 {
 }
 /// An embedded drawing is its images as base64, plus the ordinary allowance for the drawing.
 const MAX_EMBEDDED_DOCUMENT_BYTES: u64 = base64_len(MAX_EMBEDDED_TOTAL) + MAX_DOCUMENT_BYTES;
+/// The most base64 text the embedded-image cache keeps. A new image that would pass it empties the
+/// cache first, so the cache never holds more than this plus one image.
+const BASE64_CACHE_BYTES: u64 = 512 * MIB;
+
+/// Each embedded image's byte count and base64 text, by name. A name is the image's SHA-256 and
+/// its extension, so its bytes never change and neither does its text: a save reuses the text
+/// rather than encoding the image again.
+#[derive(Default)]
+struct Base64Cache {
+    texts: HashMap<String, (u64, Arc<str>)>,
+    bytes: u64,
+}
+
+static BASE64_CACHE: LazyLock<Mutex<Base64Cache>> = LazyLock::new(Mutex::default);
+
+#[cfg(test)]
+thread_local! {
+    /// How many images this thread encoded, so a test can see that a cached text is reused.
+    static ENCODED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+fn cached_base64(name: &str) -> Option<(u64, Arc<str>)> {
+    let cache = BASE64_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    cache.texts.get(name).cloned()
+}
+
+fn cache_base64(name: &str, entry: (u64, Arc<str>)) {
+    let mut cache = BASE64_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    remember(&mut cache, BASE64_CACHE_BYTES, name, entry);
+}
+
+/// Stores `entry` under `name`, emptying the cache first if that would take it past `limit`.
+fn remember(cache: &mut Base64Cache, limit: u64, name: &str, entry: (u64, Arc<str>)) {
+    let len = entry.1.len() as u64;
+    if cache.bytes + len > limit {
+        cache.texts.clear();
+        cache.bytes = 0;
+    }
+    if let Some(old) = cache.texts.insert(name.to_owned(), entry) {
+        cache.bytes -= old.1.len() as u64;
+    }
+    cache.bytes += len;
+}
+
+/// The base64 text of `bytes`.
+fn encode(bytes: &[u8]) -> Arc<str> {
+    #[cfg(test)]
+    ENCODED.with(|n| n.set(n.get() + 1));
+    Arc::from(STANDARD.encode(bytes))
+}
 
 #[derive(Debug)]
 pub enum Event {
@@ -145,6 +197,7 @@ fn materialise_with(
     }
     for (name, bytes) in &kept {
         assets::keep_embedded(cache, name, bytes)?;
+        assets::touch(cache, name);
     }
     Ok(())
 }
@@ -181,23 +234,36 @@ fn embedded_with(
     if !document.embed_assets {
         return Ok(copy);
     }
+    copy.version = EMBEDDED_VERSION;
     let mut search = folders.to_vec();
     search.push(assets::embedded_folder());
     let mut names: Vec<&str> = assets::referenced(document).into_iter().collect();
     names.sort_unstable();
     let mut sum = 0u64;
     for name in names {
-        let bytes = assets::load_from(&search, name)
-            .map_err(|e| format!("An image in this drawing cannot be saved: {e}"))?;
-        if bytes.len() as u64 > per_image {
+        let (size, text) = match cached_base64(name) {
+            Some(entry) => entry,
+            None => {
+                let bytes = assets::load_from(&search, name)
+                    .map_err(|e| format!("An image in this drawing cannot be saved: {e}"))?;
+                if bytes.len() as u64 > per_image {
+                    return Err(too_large(name, per_image));
+                }
+                let entry = (bytes.len() as u64, encode(&bytes));
+                cache_base64(name, entry.clone());
+                entry
+            }
+        };
+        if size > per_image {
             return Err(too_large(name, per_image));
         }
-        sum += bytes.len() as u64;
+        sum += size;
         if sum > total {
             return Err(too_much(total));
         }
+        assets::touch(&assets::embedded_folder(), name);
         copy.embedded_assets
-            .insert(name.to_owned(), STANDARD.encode(&bytes));
+            .insert(name.to_owned(), text.to_string());
     }
     Ok(copy)
 }
@@ -227,6 +293,10 @@ fn check_embedded(document: &Document) -> Result<(), String> {
 /// [`crate::scene::retire_default_fills`]).
 pub fn read_document(bytes: &[u8]) -> Result<Document, serde_json::Error> {
     let mut document: Document = serde_json::from_slice(bytes)?;
+    // A version 3 file is the same drawing as a version 2 one; only the file's own version differs.
+    if document.version == EMBEDDED_VERSION {
+        document.version = VERSION;
+    }
     crate::scene::retire_default_fills(&mut document);
     Ok(document)
 }
@@ -253,6 +323,14 @@ fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
 fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
     document.validate()?;
     check_embedded(document)?;
+    if document.embed_assets && document.version != EMBEDDED_VERSION {
+        // However it is held, an embedded drawing is written as the embedded version.
+        let copy = Document {
+            version: EMBEDDED_VERSION,
+            ..document.clone()
+        };
+        return document_bytes(&copy);
+    }
     let limit = if document.embed_assets {
         MAX_EMBEDDED_DOCUMENT_BYTES
     } else {
@@ -370,18 +448,41 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     result
 }
 
+/// Files larger than this are checked by their stamp before they are read; see `unchanged`.
+const STAMP_FIRST_BYTES: u64 = MIB;
+
+/// Writes `document` if the file still holds `last_seen`. `confirmed` is the stamp the file had
+/// when it was last found to hold `last_seen`, and is kept up to date with what this write leaves.
 fn save_if_unchanged(
     path: &Path,
     last_seen: &Option<Vec<u8>>,
     document: &Document,
+    confirmed: &mut Option<FileStamp>,
 ) -> Result<Vec<u8>, String> {
     let bytes = document_bytes(document)?;
-    if read_bytes(path)? != *last_seen {
+    if !unchanged(path, last_seen, *confirmed)? {
         return Err("File changed before save; autosave paused".into());
     }
     ensure_assets(path, document)?;
     atomic_write(path, &bytes)?;
+    *confirmed = file_stamp(path);
     Ok(bytes)
+}
+
+/// Whether the file still holds `last_seen`. A file over `STAMP_FIRST_BYTES` whose stamp is still
+/// `confirmed` is taken as unchanged without reading it. Any other file is read, as it always was.
+fn unchanged(
+    path: &Path,
+    last_seen: &Option<Vec<u8>>,
+    confirmed: Option<FileStamp>,
+) -> Result<bool, String> {
+    let large = last_seen
+        .as_ref()
+        .is_some_and(|bytes| bytes.len() as u64 > STAMP_FIRST_BYTES);
+    if large && confirmed.is_some() && file_stamp(path) == confirmed {
+        return Ok(true);
+    }
+    Ok(read_bytes(path)? == *last_seen)
 }
 
 /// A saved document must not introduce or retain references to missing assets. A drawing that
@@ -474,6 +575,7 @@ fn worker(
             }
             Ok(Command::AcceptExternal { revision }) => {
                 last_seen = external.take();
+                confirmed = None;
                 last_saved_revision = revision;
             }
             Ok(Command::RejectExternal) => {
@@ -491,7 +593,7 @@ fn worker(
                     continue;
                 }
                 if let Some((document, revision, _)) = pending.take() {
-                    match save_if_unchanged(&path, &last_seen, &document) {
+                    match save_if_unchanged(&path, &last_seen, &document, &mut confirmed) {
                         Ok(bytes) => {
                             last_seen = Some(bytes);
                             last_saved_revision = revision;
@@ -515,7 +617,7 @@ fn worker(
             Err(mpsc::RecvTimeoutError::Disconnected) => {
                 if let Some((doc, _, _)) = pending
                     && !paused
-                    && let Err(e) = save_if_unchanged(&path, &last_seen, &doc)
+                    && let Err(e) = save_if_unchanged(&path, &last_seen, &doc, &mut confirmed)
                 {
                     eprintln!("OpenDraw: could not save on worker shutdown: {e}");
                 }
@@ -591,7 +693,7 @@ fn worker(
             let Some((document, revision, _)) = pending.take() else {
                 continue;
             };
-            match save_if_unchanged(&path, &last_seen, &document) {
+            match save_if_unchanged(&path, &last_seen, &document, &mut confirmed) {
                 Ok(bytes) => {
                     last_seen = Some(bytes);
                     last_saved_revision = revision;
@@ -975,7 +1077,7 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
         let mut huge = original;
         huge.meta.title = "a".repeat(MAX_DOCUMENT_BYTES as usize + 1);
-        assert!(save_if_unchanged(&path, &Some(bytes.clone()), &huge).is_err());
+        assert!(save_if_unchanged(&path, &Some(bytes.clone()), &huge, &mut None).is_err());
         assert_eq!(fs::read(&path).unwrap(), bytes);
         let _ = fs::remove_file(path);
         let _ = fs::remove_dir(dir);
@@ -1048,6 +1150,154 @@ mod tests {
         let no_images = Assets::at(dir.join("no-images"));
         assert!(save_recovery(&recovery, &document, Some(&no_images)).is_err());
         assert_eq!(fs::read_dir(&recovery).unwrap().count(), 0);
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn a_second_save_reuses_the_base64_text_of_each_image() {
+        let (dir, _) = drawing_folder("embed-cache");
+        let folder = dir.join("drawing.assets");
+        // A picture no other test uses, so its text cannot be cached before this test runs.
+        let name = Assets::at(folder.clone())
+            .add_bytes(&picture(201))
+            .unwrap()
+            .name;
+        let document = embedding_drawing(std::slice::from_ref(&name));
+        let folders = std::slice::from_ref(&folder);
+        let before = ENCODED.with(std::cell::Cell::get);
+        let first = embedded(&document, folders).unwrap();
+        let once = ENCODED.with(std::cell::Cell::get);
+        let second = embedded(&document, folders).unwrap();
+        assert_eq!(once, before + 1, "the first save encodes the image");
+        assert_eq!(
+            ENCODED.with(std::cell::Cell::get),
+            once,
+            "the second save reuses the cached text"
+        );
+        assert_eq!(first, second);
+        assert_eq!(second.embedded_assets[&name], STANDARD.encode(picture(201)));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_base64_cache_is_emptied_before_it_passes_its_limit() {
+        let mut cache = Base64Cache::default();
+        remember(&mut cache, 10, "a", (1, Arc::from("abcdef")));
+        remember(&mut cache, 10, "b", (1, Arc::from("ghijkl")));
+        assert_eq!(cache.texts.len(), 1, "the first text was emptied out");
+        assert!(cache.texts.contains_key("b"));
+        assert_eq!(cache.bytes, 6);
+        // Replacing a name's text counts only the new text.
+        remember(&mut cache, 10, "b", (1, Arc::from("mn")));
+        assert_eq!(cache.bytes, 2);
+    }
+
+    /// A file over 1 MB is not read before a save while its stamp is the one it was last seen
+    /// with. Here it could not be read at all, and the save still goes through.
+    #[cfg(unix)]
+    #[test]
+    fn a_large_file_with_an_unchanged_stamp_is_not_read_before_a_save() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = private_test_dir("stamp-large");
+        let path = dir.join("large.rune-canvas.json");
+        let mut document = Document::default();
+        document.meta.title = "a".repeat(MIB as usize + 1);
+        let bytes = document_bytes(&document).unwrap();
+        atomic_write(&path, &bytes).unwrap();
+        let last_seen = Some(bytes.clone());
+        let mut confirmed = file_stamp(&path);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(read_bytes(&path).is_err(), "the file cannot be read");
+        document.meta.title = "b".repeat(MIB as usize + 1);
+        save_if_unchanged(&path, &last_seen, &document, &mut confirmed).unwrap();
+        assert_eq!(confirmed, file_stamp(&path), "the new stamp is recorded");
+        // Once the stamp differs the file is read, and a change made elsewhere is refused.
+        fs::write(
+            &path,
+            b"changed somewhere else, and longer than the drawing",
+        )
+        .unwrap();
+        let outside = fs::read(&path).unwrap();
+        document.meta.title = "c".repeat(MIB as usize + 1);
+        assert!(save_if_unchanged(&path, &last_seen, &document, &mut confirmed).is_err());
+        assert_eq!(fs::read(&path).unwrap(), outside);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A file of 1 MB or less is read before every save, as it always was, whatever its stamp.
+    #[cfg(unix)]
+    #[test]
+    fn a_small_file_is_read_before_every_save_whatever_its_stamp() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = private_test_dir("stamp-small");
+        let path = dir.join("small.rune-canvas.json");
+        let document = Document::default();
+        let bytes = document_bytes(&document).unwrap();
+        atomic_write(&path, &bytes).unwrap();
+        let mut confirmed = file_stamp(&path);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(save_if_unchanged(&path, &Some(bytes), &document, &mut confirmed).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn an_embedded_drawing_is_written_as_version_three_and_any_other_as_version_two() {
+        let (dir, _) = drawing_folder("version-write");
+        let folder = dir.join("drawing.assets");
+        let name = Assets::at(folder.clone())
+            .add_bytes(&picture(202))
+            .unwrap()
+            .name;
+        let mut document = embedding_drawing(std::slice::from_ref(&name));
+        let copy = embedded(&document, std::slice::from_ref(&folder)).unwrap();
+        assert_eq!(copy.version, EMBEDDED_VERSION);
+        let text = String::from_utf8(document_bytes(&copy).unwrap()).unwrap();
+        assert!(text.contains("\"version\": 3"));
+        // Held as version 2 in memory, an embedded drawing is still written as version 3.
+        let mut held = copy.clone();
+        held.version = VERSION;
+        let held = String::from_utf8(document_bytes(&held).unwrap()).unwrap();
+        assert!(held.contains("\"version\": 3"));
+        // A drawing that does not embed its images is written as version 2, as before.
+        document.embed_assets = false;
+        let plain = String::from_utf8(document_bytes(&document).unwrap()).unwrap();
+        assert!(plain.contains("\"version\": 2") && !plain.contains("\"version\": 3"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn version_three_loads_as_the_same_drawing_and_version_four_is_refused() {
+        let (dir, cache) = drawing_folder("version-load");
+        let path = dir.join("fox.rune-canvas.json");
+        let folder = dir.join("fox.assets");
+        let name = Assets::at(folder.clone())
+            .add_bytes(&picture(203))
+            .unwrap()
+            .name;
+        let document = embedding_drawing(std::slice::from_ref(&name));
+        let copy = embedded(&document, std::slice::from_ref(&folder)).unwrap();
+        write_private(&path, &copy).unwrap();
+        assert!(
+            fs::read_to_string(&path)
+                .unwrap()
+                .contains("\"version\": 3")
+        );
+        fs::remove_dir_all(&folder).unwrap();
+        let (loaded, _) = load(&path).unwrap();
+        assert_eq!(loaded.version, VERSION);
+        assert_eq!(loaded.elements, document.elements);
+        assert!(cache.join(&name).is_file());
+        // A version 3 file without embedded images is valid, and version 4 is not.
+        let plain = Document {
+            version: EMBEDDED_VERSION,
+            ..Document::default()
+        };
+        let plain = read_document(&serde_json::to_vec(&plain).unwrap()).unwrap();
+        assert_eq!(plain.version, VERSION);
+        plain.validate().unwrap();
+        let newer = Document {
+            version: EMBEDDED_VERSION + 1,
+            ..Document::default()
+        };
+        assert!(newer.validate().is_err());
         fs::remove_dir_all(dir).unwrap();
     }
 }
