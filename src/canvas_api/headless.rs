@@ -9,6 +9,7 @@ use crate::canvas_api::{
 use crate::scene::{Document, Stage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -29,6 +30,9 @@ struct Stored {
     looks: u32,
     strokes_since_look: u32,
     stage: Option<Stage>,
+    /// Exact bytes of the editable file paired with this record. Missing in older records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    artifact_sha256: Option<String>,
 }
 
 impl Stored {
@@ -60,6 +64,7 @@ impl Stored {
             looks: d.looks,
             strokes_since_look: d.strokes_since_look,
             stage: d.stage,
+            artifact_sha256: None,
         }
     }
 }
@@ -82,47 +87,151 @@ fn dir(s: &Service, id: &str) -> Result<PathBuf, String> {
 fn asset_dir(dir: &Path) -> PathBuf {
     crate::assets::folder_for(&dir.join("drawing.rune-canvas.json"))
 }
-fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf), String> {
+fn checksum(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn read_stored(dir: &Path) -> Result<Option<Stored>, String> {
+    let path = dir.join("canvas.json");
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(format!("Cannot read drawing record: {e}")),
+        Ok(m) if !m.file_type().is_file() || m.len() > 64_000_000 => {
+            return Err(
+                "Invalid or oversized drawing record; both files have been preserved".into(),
+            );
+        }
+        Ok(_) => {}
+    }
+    let data = fs::read(&path).map_err(|e| e.to_string())?;
+    if data.len() > 64_000_000 {
+        return Err("Drawing record is too large; both files have been preserved".into());
+    }
+    let mut stored: Stored = serde_json::from_slice(&data)
+        .map_err(|_| "Invalid drawing record; both files have been preserved")?;
+    crate::scene::retire_default_fills(&mut stored.document);
+    stored.document.validate()?;
+    Ok(Some(stored))
+}
+
+fn conflict(id: &str, revision: u64, reason: &str) -> String {
+    format!(
+        "Drawing conflict at recorded revision {revision}: {reason}. The editable file and canvas.json have not been overwritten. Use open_in_editor and Save As to preserve the file; also keep canvas.json and drawing.assets as backups. After the owner confirms the file should replace the recorded version, call canvas_open with id {id}, accept_external:true and revision:{revision}. This validates the file, backs up the old record and advances the revision; it does not merge changes."
+    )
+}
+
+#[derive(Serialize, Deserialize)]
+struct Review {
+    revision: u64,
+    looks: u32,
+    strokes_since_look: u32,
+}
+
+/// Caller holds the document lock. A mismatch is never silently reconciled.
+fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), String> {
     let dir = dir(s, id)?;
     let job = read_job(s, id)?;
-    let record = dir.join("canvas.json");
-    let stored = if record.is_file() {
-        let data = fs::read(&record).map_err(|e| e.to_string())?;
-        if data.len() > 64_000_000 {
-            return Err("Drawing record is too large".into());
+    let path = dir.join("drawing.rune-canvas.json");
+    let (stored, bytes) = if let Some(stored) = read_stored(&dir).map_err(|e| format!("{e}. Open the editable file in the editor and Save As; keep the entire job folder for recovery."))? {
+        let bytes = crate::persistence::read_bytes(&path)
+            .map_err(|e| conflict(id, stored.revision, &e))?
+            .ok_or_else(|| conflict(id, stored.revision, "the editable file is missing"))?;
+        let expected = match &stored.artifact_sha256 {
+            Some(hash) => hash.clone(),
+            // Legacy records did not keep a digest. Reconstruct exactly what their save wrote;
+            // if it cannot be reconstructed, refuse rather than guessing which copy is newer.
+            None => {
+                let document = crate::persistence::embedded(
+                    &stored.document,
+                    &[asset_dir(&dir), crate::assets::embedded_folder()],
+                )
+                .map_err(|e| conflict(id, stored.revision, &e))?;
+                let expected = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
+                checksum(&expected)
+            }
+        };
+        if checksum(&bytes) != expected {
+            return Err(conflict(
+                id,
+                stored.revision,
+                "the editable file differs from its record or a save was interrupted",
+            ));
         }
-        let mut stored =
-            serde_json::from_slice::<Stored>(&data).map_err(|_| "Invalid drawing record")?;
-        crate::scene::retire_default_fills(&mut stored.document);
-        stored
+        // A valid but damaged or independently edited record must not be trusted merely because
+        // its stored digest still names the file. Compare the actual document as well.
+        let mut file_doc = crate::persistence::read_document(&bytes)
+            .map_err(|e| conflict(id, stored.revision, &format!("invalid editable file: {e}")))?;
+        file_doc.embedded_assets.clear();
+        if file_doc != stored.document {
+            return Err(conflict(
+                id,
+                stored.revision,
+                "the document and revision record disagree",
+            ));
+        }
+        (stored, bytes)
     } else {
         if job.document.is_none() {
             return Err("The drawing is not ready yet".into());
         }
-        let (document, _) = crate::persistence::load(&dir.join("drawing.rune-canvas.json"))?;
-        Stored {
-            document,
-            revision: 0,
-            canvas: [0.0, 0.0, 1200.0, 800.0],
-            mode: "draw".into(),
-            dark: false,
-            brief: String::new(),
-            looks: 0,
-            strokes_since_look: 0,
-            stage: None,
-        }
+        // A legacy job has no trusted digest. Refuse damaged or missing assets rather than
+        // loading it permissively and later rewriting a stripped or incomplete document.
+        let (document, bytes) = crate::persistence::load_for_recovery(&path)?;
+        // Old create_drawing jobs have no record. Tie their first revision to the exact file,
+        // so an external edit between a read and the first mutation makes that revision stale.
+        let digest = Sha256::digest(&bytes);
+        let revision = u64::from_be_bytes(digest[..8].try_into().unwrap()) & ((1u64 << 52) - 1);
+        (
+            Stored {
+                document,
+                revision,
+                canvas: [0.0, 0.0, 1200.0, 800.0],
+                mode: "draw".into(),
+                dark: false,
+                brief: String::new(),
+                looks: 0,
+                strokes_since_look: 0,
+                stage: None,
+                artifact_sha256: None,
+            },
+            bytes,
+        )
     };
     stored.document.validate()?;
-    let draft = stored.draft(asset_dir(&dir));
-    Ok((draft, job, dir))
+    let mut draft = stored.draft(asset_dir(&dir));
+    let review_path = dir.join("review.json");
+    if fs::metadata(&review_path).is_ok_and(|m| m.is_file() && m.len() <= 1024)
+        && let Ok(data) = fs::read(review_path)
+        && data.len() <= 1024
+        && let Ok(review) = serde_json::from_slice::<Review>(&data)
+        && review.revision == draft.revision
+    {
+        draft.looks = review.looks;
+        draft.strokes_since_look = review.strokes_since_look;
+    }
+    Ok((draft, job, dir, bytes))
 }
-fn save(draft: &Draft, dir: &Path) -> Result<(), String> {
-    // canvas.json is the authoritative document and revision, replaced atomically together.
-    let bytes = serde_json::to_vec(&Stored::from_draft(draft)).map_err(|e| e.to_string())?;
-    render::replace_private(&dir.join("canvas.json"), &bytes)?;
+
+/// Caller holds the document lock. The file is committed first, then its revision record. An
+/// interruption between the two leaves a detectable conflict, never an old record overwriting it.
+fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(), String> {
+    let path = dir.join("drawing.rune-canvas.json");
     let document = crate::persistence::embedded(&draft.document, &draft.assets)?;
-    let bytes = serde_json::to_vec_pretty(&document).map_err(|e| e.to_string())?;
-    render::replace_private(&dir.join("drawing.rune-canvas.json"), &bytes)
+    let bytes = crate::persistence::checked_bytes(&path, &document)?;
+    let mut stored = Stored::from_draft(draft);
+    stored.artifact_sha256 = Some(checksum(&bytes));
+    let record = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
+    if let Some(before) = before {
+        if crate::persistence::read_bytes(&path)?.as_deref() != Some(before) {
+            return Err("The editable file changed during this call; nothing was overwritten. Retry after resolving the conflict.".into());
+        }
+        crate::persistence::atomic_write(&path, &bytes)?;
+    } else if crate::persistence::create_new(&path, &document)?.is_none() {
+        return Err("The editable file already exists; nothing was overwritten".into());
+    }
+    crate::persistence::atomic_write(&dir.join("canvas.json"), &record).map_err(|e| {
+        format!("The editable file was saved but its revision record could not be saved: {e}. Both versions are preserved; resolve the conflict before continuing.")
+    })
 }
 fn failure(e: impl Into<String>) -> Value {
     ToolResult::error(e).to_mcp()
@@ -132,6 +241,79 @@ fn checked(problems: Problems) -> Result<(), Value> {
 }
 fn result(r: Result<Value, Value>) -> Value {
     r.unwrap_or_else(|e| e)
+}
+
+/// Explicitly adopt the editable file, never replacing it. The prior record is retained so the
+/// choice is recoverable; callers must supply the revision from the conflict and owner consent.
+fn accept_external(s: &Service, id: &str, expected: u64) -> Result<Value, String> {
+    let dir = dir(s, id)?;
+    let mut job = read_job(s, id)?;
+    if matches!(job.status.as_str(), "queued" | "running") {
+        return Err("The drawing is busy; wait for its job to finish".into());
+    }
+    let mut stored = read_stored(&dir)?.ok_or("There is no recorded revision to reconcile")?;
+    if stored.revision != expected {
+        return Err(format!(
+            "The recorded revision is {}, not {expected}; inspect the conflict again",
+            stored.revision
+        ));
+    }
+    let path = dir.join("drawing.rune-canvas.json");
+    let (document, bytes) = crate::persistence::load_for_recovery(&path)?;
+    let revision = stored
+        .revision
+        .checked_add(1)
+        .ok_or("Revision limit reached")?;
+    let old_record = fs::read(dir.join("canvas.json")).map_err(|e| e.to_string())?;
+    let backup = dir.join(format!(
+        "canvas-before-external-{}.json",
+        Uuid::new_v4().simple()
+    ));
+    render::write_private(&backup, &old_record)?;
+    // Keep an ordinary reopenable copy too, including the previous version's images. A record
+    // backup alone is not a document and could otherwise strand image references.
+    let mut previous = stored.document.clone();
+    previous.embed_assets = true;
+    let previous = crate::persistence::embedded(
+        &previous,
+        &[asset_dir(&dir), crate::assets::embedded_folder()],
+    )
+    .map_err(|e| format!("Cannot back up the recorded drawing and its images: {e}. The editable file is unchanged; the old record is at {}", backup.display()))?;
+    let document_backup = dir.join(format!(
+        "drawing-before-external-{}.rune-canvas.json",
+        Uuid::new_v4().simple()
+    ));
+    if crate::persistence::create_new(&document_backup, &previous)?.is_none() {
+        return Err("The recovery document already exists; neither version was replaced".into());
+    }
+    crate::persistence::sync_recovery_directory(&dir)?;
+    if crate::persistence::read_bytes(&path)?.as_deref() != Some(bytes.as_slice()) {
+        return Err(format!(
+            "The editable file changed during recovery; it was not overwritten. The record backup is {}",
+            backup.display()
+        ));
+    }
+    stored.document = document;
+    stored.revision = revision;
+    stored.artifact_sha256 = Some(checksum(&bytes));
+    stored.looks = 0;
+    stored.strokes_since_look = 0;
+    stored.stage = None;
+    job.png = None;
+    job.png_path = None;
+    job.mp4 = None;
+    job.mp4_path = None;
+    job.gif = None;
+    job.gif_path = None;
+    job.status = "succeeded".into();
+    job.stage = "ready".into();
+    job.error = None;
+    write_job(s, &job)?;
+    let record = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
+    crate::persistence::atomic_write(&dir.join("canvas.json"), &record)?;
+    Ok(
+        json!({"id":id,"revision":revision,"title":stored.document.meta.title,"document_path":path,"canvas":geometry::report(stored.canvas),"accepted_external":true,"previous_record_backup":backup,"previous_document_backup":document_backup}),
+    )
 }
 
 pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
@@ -165,6 +347,8 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
             ("mode", &[]),
             ("live", &[]),
             ("window", &[]),
+            ("accept_external", &[]),
+            ("revision", &[]),
         ],
         &mut p,
     );
@@ -208,8 +392,19 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
         .unwrap_or(Mode::Draw);
     let is_live = a.flag("live", &mut p).unwrap_or(false);
     let window = a.text("window", 128, &mut p);
+    let accept = a.flag("accept_external", &mut p).unwrap_or(false);
+    let expected = a.integer("revision", 0..=u64::MAX - 1, &mut p);
     if id.is_some() && is_live {
         p.add("id", "choose a saved id or live:true, not both");
+    }
+    if accept && (id.is_none() || is_live || expected.is_none()) {
+        p.add(
+            "accept_external",
+            "requires a saved id and the recorded revision from the conflict",
+        );
+    }
+    if !accept && expected.is_some() {
+        p.add("revision", "only used with accept_external:true");
     }
     checked(p)?;
     if is_live {
@@ -242,12 +437,19 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
         .lock()
         .map_err(|_| failure("Drawing unavailable"))?;
     if let Some(id) = id {
-        let (draft, job, dir) = load(s, &id).map_err(failure)?;
+        let dir = dir(s, &id).map_err(failure)?;
+        let _file_lock = crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
+            .map_err(failure)?;
+        if accept {
+            return Ok(ToolResult::ok(
+                accept_external(s, &id, expected.unwrap()).map_err(failure)?,
+            )
+            .to_mcp());
+        }
+        let (draft, job, dir, _) = load(s, &id).map_err(failure)?;
         if matches!(job.status.as_str(), "queued" | "running") {
             return Err(failure("The drawing is still being prepared"));
         }
-        // Refresh the editable artifact from its atomic canonical record after a crash.
-        save(&draft, &dir).map_err(failure)?;
         return Ok(ToolResult::ok(json!({"id":id,"revision":draft.revision,"title":draft.document.meta.title,"document_path":dir.join("drawing.rune-canvas.json"),"canvas":geometry::report(draft.canvas)})).to_mcp());
     }
     let id = Uuid::new_v4().simple().to_string();
@@ -262,7 +464,9 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
     draft.paper = draft.document.meta.paper.clone();
     draft.brief = brief;
     draft.assets.push(asset_dir(&dir));
-    save(&draft, &dir).map_err(failure)?;
+    let _file_lock = crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
+        .map_err(failure)?;
+    save(&draft, &dir, None).map_err(failure)?;
     let path = dir.join("drawing.rune-canvas.json");
     let job = Job {
         id: id.clone(),
@@ -348,7 +552,10 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
         .canvas_lock
         .lock()
         .map_err(|_| failure("Drawing unavailable"))?;
-    let (mut draft, mut job, dir) = load(s, &id).map_err(failure)?;
+    let dir = dir(s, &id).map_err(failure)?;
+    let _file_lock = crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
+        .map_err(failure)?;
+    let (mut draft, mut job, dir, before) = load(s, &id).map_err(failure)?;
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err(failure("The drawing is busy; wait for its job to finish"));
     }
@@ -357,7 +564,6 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     host.files = true;
     let mut answer = canvas_api::call(&mut draft, name, &rest, &mut host);
     if !answer.error {
-        save(&draft, &dir).map_err(failure)?;
         if revision != draft.revision {
             job.png = None;
             job.png_path = None;
@@ -369,6 +575,16 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
             job.stage = "ready".into();
             job.error = None;
             write_job(s, &job).map_err(failure)?;
+            save(&draft, &dir, Some(&before)).map_err(failure)?;
+        }
+        if name == "look" {
+            let review = Review {
+                revision: draft.revision,
+                looks: draft.looks,
+                strokes_since_look: draft.strokes_since_look,
+            };
+            let bytes = serde_json::to_vec(&review).map_err(|e| failure(e.to_string()))?;
+            crate::persistence::atomic_write(&dir.join("review.json"), &bytes).map_err(failure)?;
         }
         if let Some(picture) = answer.pictures.first()
             && picture.mime == "image/png"
@@ -402,13 +618,31 @@ fn list(s: &Service, args: &Value) -> Result<Value, Value> {
             if !valid_id(&id) {
                 continue;
             }
-            if let Ok((draft, job, dir)) = load(s, &id)
-                && (query.is_empty() || draft.document.meta.title.to_lowercase().contains(&query))
-            {
-                let modified = fs::metadata(dir.join("drawing.rune-canvas.json"))
-                    .and_then(|m| m.modified())
-                    .ok();
-                drawings.push((modified, json!({"id":id,"title":draft.document.meta.title,"revision":draft.revision,"status":job.status})));
+            let Ok(dir) = dir(s, &id) else { continue };
+            let Ok(_file_lock) =
+                crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
+            else {
+                continue;
+            };
+            let modified = fs::metadata(dir.join("drawing.rune-canvas.json"))
+                .and_then(|m| m.modified())
+                .ok();
+            match load(s, &id) {
+                Ok((draft, job, _, _))
+                    if query.is_empty()
+                        || draft.document.meta.title.to_lowercase().contains(&query) =>
+                {
+                    drawings.push((modified, json!({"id":id,"title":draft.document.meta.title,"revision":draft.revision,"status":job.status})));
+                }
+                Err(error) if error.starts_with("Drawing conflict") => {
+                    if let Ok(Some(stored)) = read_stored(&dir)
+                        && (query.is_empty()
+                            || stored.document.meta.title.to_lowercase().contains(&query))
+                    {
+                        drawings.push((modified, json!({"id":id,"title":stored.document.meta.title,"revision":stored.revision,"status":"conflict","error":error})));
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -749,7 +983,10 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         .canvas_lock
         .lock()
         .map_err(|_| failure("Drawing unavailable"))?;
-    let (draft, mut job, dir) = load(s, &id).map_err(failure)?;
+    let dir = dir(s, &id).map_err(failure)?;
+    let _file_lock = crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
+        .map_err(failure)?;
+    let (draft, mut job, dir, _) = load(s, &id).map_err(failure)?;
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err(failure("The drawing is busy; wait first"));
     }
@@ -889,6 +1126,430 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Barrier, Mutex, atomic::AtomicUsize};
+
+    struct JobFixture {
+        root: PathBuf,
+        service: Service,
+        id: String,
+        path: PathBuf,
+    }
+
+    impl JobFixture {
+        fn new() -> Self {
+            let root =
+                std::env::temp_dir().join(format!("opendraw-p0-{}", Uuid::new_v4().simple()));
+            private_dir(&root).unwrap();
+            let root = fs::canonicalize(root).unwrap();
+            let service = Service {
+                token: Arc::new(String::new()),
+                root: Arc::new(root.clone()),
+                active: Arc::new(AtomicUsize::new(0)),
+                prompt_lock: Arc::new(Mutex::new(())),
+                prompt_client: Arc::new(Mutex::new(None)),
+                canvas_lock: Arc::new(Mutex::new(())),
+                live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            };
+            let opened = run(&service, "canvas_open", json!({"title":"Original"})).unwrap();
+            let id = opened["id"].as_str().unwrap().to_string();
+            let path = PathBuf::from(opened["document_path"].as_str().unwrap());
+            Self {
+                root,
+                service,
+                id,
+                path,
+            }
+        }
+        fn record(&self) -> PathBuf {
+            self.path.parent().unwrap().join("canvas.json")
+        }
+        fn call(&self, name: &str, mut args: Value) -> Result<Value, Value> {
+            args["id"] = json!(self.id);
+            run(&self.service, name, args)
+        }
+        fn shape(&self, revision: u64, id: &str) -> Result<Value, Value> {
+            self.call("shapes", json!({"revision":revision,"shapes":[{"id":id,"kind":"rect","at":[5,5],"box":[80,50]}]}))
+        }
+    }
+
+    impl Drop for JobFixture {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.root).unwrap();
+        }
+    }
+
+    fn run(service: &Service, name: &str, args: Value) -> Result<Value, Value> {
+        let response = tool(service, name, &args).unwrap();
+        let value = serde_json::from_str(response["content"][0]["text"].as_str().unwrap()).unwrap();
+        if response["isError"] == true {
+            Err(value)
+        } else {
+            Ok(value)
+        }
+    }
+
+    fn editor_save(path: &Path, document: Document, original: Vec<u8>) -> Result<(), String> {
+        let wake = Arc::new(Mutex::new(None));
+        let worker =
+            crate::persistence::Persistence::start(path.to_path_buf(), Some(original), wake);
+        worker.save(document, 1);
+        worker.flush()
+    }
+
+    #[test]
+    fn editor_save_cannot_be_overwritten_by_reads_open_edits_or_recovery() {
+        let f = JobFixture::new();
+        assert_eq!(f.shape(0, "headless").unwrap()["revision"], 1);
+        let before_record = fs::read(f.record()).unwrap();
+        let (mut editor, original) = crate::persistence::load(&f.path).unwrap();
+        let mut shape = crate::scene::Element::new("rect", 20.0, 30.0);
+        shape.id = "editor-change".into();
+        editor.elements.push(shape);
+        editor_save(&f.path, editor, original.unwrap()).unwrap();
+        let edited = fs::read(&f.path).unwrap();
+
+        for (name, args) in [
+            ("get_state", json!({})),
+            ("canvas_open", json!({})),
+            ("finish", json!({})),
+            (
+                "shapes",
+                json!({"revision":1,"shapes":[{"kind":"rect","at":[0,0],"box":[50,50]}]}),
+            ),
+            ("export", json!({"format":"svg"})),
+        ] {
+            let error = f.call(name, args).unwrap_err();
+            assert!(
+                error.to_string().contains("Drawing conflict"),
+                "{name}: {error}"
+            );
+            assert_eq!(
+                fs::read(&f.path).unwrap(),
+                edited,
+                "{name} overwrote the editor"
+            );
+            assert_eq!(fs::read(f.record()).unwrap(), before_record);
+        }
+        let listed = run(&f.service, "list", json!({"query":"Original"})).unwrap();
+        assert_eq!(listed["drawings"][0]["status"], "conflict");
+        assert!(
+            f.call("canvas_open", json!({"accept_external":true,"revision":0}))
+                .is_err()
+        );
+        assert_eq!(fs::read(&f.path).unwrap(), edited);
+        let accepted = f
+            .call("canvas_open", json!({"accept_external":true,"revision":1}))
+            .unwrap();
+        assert_eq!(accepted["revision"], 2);
+        assert_eq!(
+            fs::read(accepted["previous_record_backup"].as_str().unwrap()).unwrap(),
+            before_record
+        );
+        let previous: Document = serde_json::from_slice(
+            &fs::read(accepted["previous_document_backup"].as_str().unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert!(previous.elements.iter().any(|e| e.id == "headless"));
+        assert!(!previous.elements.iter().any(|e| e.id == "editor-change"));
+        assert_eq!(
+            fs::read(&f.path).unwrap(),
+            edited,
+            "recovery must not rewrite the editor file"
+        );
+        assert!(
+            f.call("get_state", json!({}))
+                .unwrap()
+                .to_string()
+                .contains("editor-change")
+        );
+        assert!(f.shape(1, "stale").is_err());
+        assert_eq!(f.shape(2, "after-recovery").unwrap()["revision"], 3);
+        let (doc, _) = crate::persistence::load(&f.path).unwrap();
+        for id in ["headless", "editor-change", "after-recovery"] {
+            assert!(doc.elements.iter().any(|e| e.id == id), "{id} was lost");
+        }
+    }
+
+    #[test]
+    fn reads_do_not_rewrite_either_drawing_or_revision_record() {
+        let f = JobFixture::new();
+        f.shape(0, "box").unwrap();
+        let file = fs::read(&f.path).unwrap();
+        let record = fs::read(f.record()).unwrap();
+        for name in ["get_state", "finish", "canvas_open"] {
+            f.call(name, json!({})).unwrap();
+            assert_eq!(fs::read(&f.path).unwrap(), file);
+            assert_eq!(fs::read(f.record()).unwrap(), record);
+        }
+    }
+
+    #[test]
+    fn invalid_missing_and_interrupted_files_are_preserved_and_cannot_be_adopted() {
+        let f = JobFixture::new();
+        f.shape(0, "first").unwrap();
+        let old_record = fs::read(f.record()).unwrap();
+        // Simulates a crash after the first rename: the new drawing exists, the old record does not match.
+        let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
+        doc.meta.title = "Interrupted save".into();
+        crate::persistence::write_private(&f.path, &doc).unwrap();
+        let interrupted = fs::read(&f.path).unwrap();
+        assert!(f.call("canvas_open", json!({})).is_err());
+        assert_eq!(fs::read(&f.path).unwrap(), interrupted);
+        assert_eq!(fs::read(f.record()).unwrap(), old_record);
+
+        fs::write(&f.path, b"{invalid").unwrap();
+        assert!(f.call("get_state", json!({})).is_err());
+        assert!(
+            f.call("canvas_open", json!({"accept_external":true,"revision":1}))
+                .is_err()
+        );
+        assert_eq!(fs::read(&f.path).unwrap(), b"{invalid");
+        assert_eq!(fs::read(f.record()).unwrap(), old_record);
+        fs::remove_file(&f.path).unwrap();
+        assert!(f.call("get_state", json!({})).is_err());
+        assert!(
+            f.call("canvas_open", json!({"accept_external":true,"revision":1}))
+                .is_err()
+        );
+        assert!(!f.path.exists());
+        assert_eq!(fs::read(f.record()).unwrap(), old_record);
+    }
+
+    #[test]
+    fn invalid_revision_record_never_falls_back_to_replacing_the_file() {
+        let f = JobFixture::new();
+        f.shape(0, "first").unwrap();
+        let drawing = fs::read(&f.path).unwrap();
+        fs::write(f.record(), b"{broken record").unwrap();
+        for (name, args) in [
+            ("get_state", json!({})),
+            ("canvas_open", json!({})),
+            ("canvas_open", json!({"accept_external":true,"revision":1})),
+            (
+                "shapes",
+                json!({"revision":1,"shapes":[{"kind":"rect","at":[0,0],"box":[50,50]}]}),
+            ),
+        ] {
+            assert!(f.call(name, args).is_err());
+            assert_eq!(fs::read(&f.path).unwrap(), drawing);
+            assert_eq!(fs::read(f.record()).unwrap(), b"{broken record");
+        }
+    }
+
+    #[test]
+    fn recovery_and_edits_reject_missing_or_corrupted_assets_before_writing() {
+        let f = JobFixture::new();
+        let record = fs::read(f.record()).unwrap();
+        let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
+        let bytes = b"an image by content hash";
+        let name = crate::assets::name_for(bytes, "png");
+        let mut picture = crate::scene::Element::new("image", 10.0, 10.0);
+        picture.id = "picture".into();
+        picture.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [2.0, 2.0],
+            ..Default::default()
+        });
+        doc.elements.push(picture);
+        fs::write(&f.path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+        let mut external = fs::read(&f.path).unwrap();
+        assert!(
+            f.call("canvas_open", json!({"accept_external":true,"revision":0}))
+                .is_err()
+        );
+        assert_eq!(fs::read(&f.path).unwrap(), external);
+        assert_eq!(fs::read(f.record()).unwrap(), record);
+        let folder = asset_dir(f.path.parent().unwrap());
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join(&name), bytes).unwrap();
+        assert_eq!(
+            f.call("canvas_open", json!({"accept_external":true,"revision":0}))
+                .unwrap()["revision"],
+            1
+        );
+        doc.meta.title = "Second external edit".into();
+        fs::write(&f.path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+        external = fs::read(&f.path).unwrap();
+        let accepted = f
+            .call("canvas_open", json!({"accept_external":true,"revision":1}))
+            .unwrap();
+        assert_eq!(accepted["revision"], 2);
+        let previous: Document = serde_json::from_slice(
+            &fs::read(accepted["previous_document_backup"].as_str().unwrap()).unwrap(),
+        )
+        .unwrap();
+        assert!(previous.embed_assets);
+        assert!(previous.embedded_assets.contains_key(&name));
+        fs::write(folder.join(&name), b"corrupt").unwrap();
+        let old_record = fs::read(f.record()).unwrap();
+        assert!(f.shape(2, "must-not-save").is_err());
+        assert_eq!(fs::read(&f.path).unwrap(), external);
+        assert_eq!(fs::read(f.record()).unwrap(), old_record);
+        assert_eq!(fs::read(folder.join(name)).unwrap(), b"corrupt");
+
+        // Bad embedded content must not be silently skipped during adoption.
+        doc.embed_assets = true;
+        doc.embedded_assets
+            .insert(crate::assets::name_for(bytes, "png"), "not-base64".into());
+        fs::write(&f.path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+        let invalid = fs::read(&f.path).unwrap();
+        assert!(
+            f.call("canvas_open", json!({"accept_external":true,"revision":2}))
+                .is_err()
+        );
+        assert_eq!(fs::read(&f.path).unwrap(), invalid);
+        assert_eq!(fs::read(f.record()).unwrap(), old_record);
+    }
+
+    #[test]
+    fn legacy_job_without_record_uses_file_bound_revision() {
+        let f = JobFixture::new();
+        fs::remove_file(f.record()).unwrap();
+        let revision = f.call("get_state", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let (mut doc, original) = crate::persistence::load(&f.path).unwrap();
+        doc.meta.title = "Changed legacy".into();
+        editor_save(&f.path, doc, original.unwrap()).unwrap();
+        let external = fs::read(&f.path).unwrap();
+        assert!(f.shape(revision, "stale").is_err());
+        assert_eq!(fs::read(&f.path).unwrap(), external);
+        let new_rev = f.call("canvas_open", json!({})).unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        assert_ne!(revision, new_rev);
+        assert_eq!(f.shape(new_rev, "fresh").unwrap()["revision"], new_rev + 1);
+        assert_eq!(
+            crate::persistence::load(&f.path).unwrap().0.meta.title,
+            "Changed legacy"
+        );
+    }
+
+    #[test]
+    fn legacy_job_with_invalid_embedded_assets_cannot_be_rewritten() {
+        let f = JobFixture::new();
+        fs::remove_file(f.record()).unwrap();
+        let mut document = Document::default();
+        document.embed_assets = true;
+        document.embedded_assets.insert(
+            crate::assets::name_for(b"image", "png"),
+            "not-base64".into(),
+        );
+        let bytes = serde_json::to_vec_pretty(&document).unwrap();
+        fs::write(&f.path, &bytes).unwrap();
+        assert!(f.call("get_state", json!({})).is_err());
+        assert!(f.shape(0, "not-written").is_err());
+        assert_eq!(fs::read(&f.path).unwrap(), bytes);
+        assert!(!f.record().exists());
+    }
+
+    #[test]
+    fn editor_and_independent_headless_writers_do_not_both_commit_same_base() {
+        for _ in 0..8 {
+            let f = JobFixture::new();
+            let (mut editor, original) = crate::persistence::load(&f.path).unwrap();
+            let mut element = crate::scene::Element::new("rect", 20.0, 20.0);
+            element.id = "editor".into();
+            editor.elements.push(element);
+            let original = original.unwrap();
+            let barrier = Arc::new(Barrier::new(3));
+            let path = f.path.clone();
+            let b = barrier.clone();
+            let a = std::thread::spawn(move || {
+                b.wait();
+                editor_save(&path, editor, original)
+            });
+            // A second service has no shared in-process canvas_lock.
+            let mut other = f.service.clone();
+            other.canvas_lock = Arc::new(Mutex::new(()));
+            let id = f.id.clone();
+            let b = barrier.clone();
+            let c = std::thread::spawn(move || {
+                b.wait();
+                run(
+                    &other,
+                    "shapes",
+                    json!({"id":id,"revision":0,"shapes":[{"id":"headless","kind":"rect","at":[0,0],"box":[50,50]}]}),
+                )
+            });
+            barrier.wait();
+            let editor_result = a.join().unwrap();
+            let headless_result = c.join().unwrap();
+            assert_ne!(
+                editor_result.is_ok(),
+                headless_result.is_ok(),
+                "editor {editor_result:?}, headless {headless_result:?}"
+            );
+            let (doc, _) = crate::persistence::load(&f.path).unwrap();
+            assert_eq!(
+                doc.elements.iter().any(|e| e.id == "editor"),
+                editor_result.is_ok()
+            );
+            assert_eq!(
+                doc.elements.iter().any(|e| e.id == "headless"),
+                headless_result.is_ok()
+            );
+        }
+    }
+
+    #[test]
+    fn independent_headless_services_serialize_revision_checks() {
+        for _ in 0..8 {
+            let f = JobFixture::new();
+            let barrier = Arc::new(Barrier::new(3));
+            let threads: Vec<_> = ["first", "second"].into_iter().map(|name| {
+                let mut other = f.service.clone();
+                other.canvas_lock = Arc::new(Mutex::new(()));
+                let id = f.id.clone();
+                let barrier = barrier.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    run(&other, "shapes", json!({"id":id,"revision":0,"shapes":[{"id":name,"kind":"rect","at":[0,0],"box":[50,50]}]}))
+                })
+            }).collect();
+            barrier.wait();
+            let results: Vec<_> = threads.into_iter().map(|t| t.join().unwrap()).collect();
+            assert_eq!(
+                results.iter().filter(|r| r.is_ok()).count(),
+                1,
+                "{results:?}"
+            );
+            assert_eq!(f.call("get_state", json!({})).unwrap()["revision"], 1);
+            assert_eq!(
+                crate::persistence::load(&f.path).unwrap().0.elements.len(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn live_commit_stays_in_editor_if_headless_saves_first() {
+        let f = JobFixture::new();
+        let (doc, original) = crate::persistence::load(&f.path).unwrap();
+        let mut store = crate::scene::Store::new(doc).unwrap();
+        let mut live = crate::scene::Element::new("rect", 20.0, 20.0);
+        live.id = "live".into();
+        let patch = crate::scene::Patch {
+            base_revision: store.revision,
+            operation_id: "live-test".into(),
+            summary: "live commit".into(),
+            delete_ids: vec![],
+            upsert_elements: vec![live],
+        };
+        assert!(
+            crate::canvas_api::Scope::everything()
+                .commit(&mut store, &patch)
+                .unwrap()
+        );
+        f.shape(0, "headless").unwrap();
+        let on_disk = fs::read(&f.path).unwrap();
+        assert!(editor_save(&f.path, store.document.clone(), original.unwrap()).is_err());
+        assert!(store.document.elements.iter().any(|e| e.id == "live"));
+        assert_eq!(fs::read(&f.path).unwrap(), on_disk);
+        let saved = crate::persistence::load(&f.path).unwrap().0;
+        assert!(saved.elements.iter().any(|e| e.id == "headless"));
+        assert!(!saved.elements.iter().any(|e| e.id == "live"));
+    }
 
     #[test]
     fn replay_drawing_crop_keeps_the_tool_and_its_shadow() {

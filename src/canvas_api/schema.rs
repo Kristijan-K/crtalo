@@ -423,6 +423,8 @@ fn headless() -> Vec<Tool> {
                     "mode": choice(&["draw", "annotate", "diagram", "tidy"]),
                     "live": {"type":"boolean"},
                     "window": text("Live window id from list"),
+                    "accept_external": {"type":"boolean","description":"Only after the owner confirms: adopt a conflicting saved file, preserving a backup; requires id and the recorded revision"},
+                    "revision": {"type":"integer","description":"Recorded revision from the conflict, required with accept_external"},
                 }),
             ),
         },

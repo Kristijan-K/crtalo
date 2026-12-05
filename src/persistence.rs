@@ -231,7 +231,7 @@ pub fn read_document(bytes: &[u8]) -> Result<Document, serde_json::Error> {
     Ok(document)
 }
 
-fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_bytes(path: &Path) -> Result<Option<Vec<u8>>, String> {
     match fs::File::open(path) {
         Ok(file) => {
             let mut bytes = Vec::new();
@@ -272,6 +272,74 @@ fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
         "Document exceeds the 20 MiB safety limit; cannot save a reopenable copy"
     }
     .into())
+}
+
+/// Prepare the exact bytes for a named document before changing either copy of it.
+pub(crate) fn checked_bytes(path: &Path, document: &Document) -> Result<Vec<u8>, String> {
+    let bytes = document_bytes(document)?;
+    ensure_assets(path, document)?;
+    Ok(bytes)
+}
+
+/// Strictly validate a file selected for conflict recovery. Normal opening tolerates broken
+/// embedded images with a warning; adopting such a file as the headless baseline must not.
+pub(crate) fn load_for_recovery(path: &Path) -> Result<(Document, Vec<u8>), String> {
+    let bytes = read_bytes(path)?.ok_or("The external drawing is missing")?;
+    let document = read_document(&bytes).map_err(|e| format!("Invalid external drawing: {e}"))?;
+    check_embedded(&document)?;
+    let mut total = 0u64;
+    for (name, text) in &document.embedded_assets {
+        if !valid_asset(name) || text.len() as u64 > base64_len(assets::MAX_BYTES) {
+            return Err(format!("Invalid or oversized embedded image {name}"));
+        }
+        let data = STANDARD
+            .decode(text)
+            .map_err(|_| format!("Invalid embedded image {name}"))?;
+        if data.len() as u64 > assets::MAX_BYTES || !assets::matches_name(name, &data) {
+            return Err(format!("Invalid or oversized embedded image {name}"));
+        }
+        total = total.saturating_add(data.len() as u64);
+        if total > MAX_EMBEDDED_TOTAL {
+            return Err(too_much(MAX_EMBEDDED_TOTAL));
+        }
+    }
+    ensure_assets(path, &document)?;
+    let document = checked(document, bytes.len() as u64, &assets::embedded_folder())?;
+    Ok((document, bytes))
+}
+
+/// Serialize cooperating writers of a document across processes. The stable lock file is never
+/// removed: removing it while another process has it open would create two independent locks.
+/// Closing the handle (including on a crash) releases the OS lock.
+pub(crate) fn lock_document(path: &Path) -> Result<fs::File, String> {
+    let parent = path.parent().ok_or("Document has no parent directory")?;
+    // Match atomic_write's existing behavior for a new file in a not-yet-created folder.
+    fs::create_dir_all(parent).map_err(|e| format!("Cannot create document directory: {e}"))?;
+    let name = path
+        .file_name()
+        .ok_or("Document has no filename")?
+        .to_string_lossy();
+    let lock = parent.join(format!(".{name}.opendraw-lock"));
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
+    }
+    #[cfg(not(unix))]
+    if fs::symlink_metadata(&lock).is_ok_and(|m| !m.file_type().is_file()) {
+        return Err("Document lock is not a regular file".into());
+    }
+    let file = options
+        .open(&lock)
+        .map_err(|e| format!("Cannot open document lock: {e}"))?;
+    if !file.metadata().map_err(|e| e.to_string())?.is_file() {
+        return Err("Document lock is not a regular file".into());
+    }
+    file.lock()
+        .map_err(|e| format!("Cannot lock document: {e}"))?;
+    Ok(file)
 }
 
 /// Create a new document without ever replacing an existing path, even if another
@@ -343,9 +411,23 @@ fn sync_directory(directory: &Path) {
     }
 }
 
+/// A recovery backup must be durable *before* its source is replaced. Unlike best-effort
+/// post-rename syncing, failure here prevents the replacement.
+pub(crate) fn sync_recovery_directory(directory: &Path) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        fs::File::open(directory)
+            .and_then(|handle| handle.sync_all())
+            .map_err(|e| format!("Cannot sync recovery backup directory: {e}"))?;
+    }
+    #[cfg(not(unix))]
+    let _ = directory;
+    Ok(())
+}
+
 /// Writes `bytes` to a temporary file in the same folder, syncs it, renames it over `path` and
 /// syncs the folder. A failure leaves `path` as it was and no temporary file behind.
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("Document has no parent directory")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let temp = parent.join(format!(".opendraw-{}.tmp", Uuid::new_v4().simple()));
@@ -376,6 +458,7 @@ fn save_if_unchanged(
     document: &Document,
 ) -> Result<Vec<u8>, String> {
     let bytes = document_bytes(document)?;
+    let _lock = lock_document(path)?;
     if read_bytes(path)? != *last_seen {
         return Err("File changed before save; autosave paused".into());
     }
@@ -387,11 +470,16 @@ fn save_if_unchanged(
 /// A saved document must not introduce or retain references to missing assets. A drawing that
 /// embeds its images has them checked by `check_embedded`.
 fn ensure_assets(path: &Path, document: &Document) -> Result<(), String> {
-    if document.embed_assets || assets::missing(document, &assets::folder_for(path)).is_empty() {
-        Ok(())
-    } else {
-        Err("An image in this drawing is missing; save paused".into())
+    if !document.embed_assets {
+        if !assets::missing(document, &assets::folder_for(path)).is_empty() {
+            return Err("An image in this drawing is missing; save paused".into());
+        }
+        for name in assets::referenced(document) {
+            assets::load_from(&[assets::folder_for(path)], name)
+                .map_err(|e| format!("An image in this drawing cannot be saved: {e}"))?;
+        }
     }
+    Ok(())
 }
 
 /// Write a recovery copy, copying images before the document.
