@@ -14,6 +14,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         return true;
     }
+    // The Open and Save As dialog keeps its own keys while it is open.
+    if s.modal == Modal::Files {
+        return s.files_key(ev, tx);
+    }
     if matches!(ev.key, Key::Escape) {
         if s.paste_choice.take().is_some() {
             return true;

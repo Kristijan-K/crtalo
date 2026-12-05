@@ -119,13 +119,23 @@ File > Replay drawing follows scenes (or frames) in order; the scrubber has numb
 
 ![The showcase drawing with its elements on one canvas, in the light theme](demo/showcase-light.png)
 
+### Open and Save As
+
+Ctrl+O (File > Open…) and Ctrl+Shift+S (File > Save as…) open OpenDraw's own file dialog. On the left are your recent folders (up to 8) and the usual places: the OpenDraw folder, Home, Desktop, Documents, Downloads and Pictures. **Other folder…** opens the desktop's folder chooser for anything else. The right side lists the current folder's subfolders and drawings, with each drawing's date and size (its images included). Hidden files and `name.assets` folders are left out.
+
+- **Open** shows up to 8 recent drawings as preview cards above the folder list. Type to filter both. Double-click a drawing, or select it and press Enter. A recent drawing that was moved or deleted is greyed out with a **Remove** button.
+- **Save As** starts in the current drawing's folder, else the newest recent folder, and suggests a name that is free there. Drawings already in the folder are dimmed. A taken name is flagged as you type, and saving under it is refused. You can make a **New folder**. **Single file** puts the images inside the file, and the dialog estimates the size the drawing will take. File > *Save as single file…* opens the same dialog with Single file ticked.
+- **Keys.** ↑/↓ move through the list, Enter opens or saves, Alt+↑ goes up a folder, Alt+← goes back, Backspace in an empty Open filter goes up, Ctrl+L types a path (`~` works), and Esc closes the dialog.
+
+The File menu also lists the 5 most recent drawings. Recents are kept in `~/.local/share/opendraw/recent.json` and are written only by the editor window. Snapshot, video and headless runs never read or change them; `OPENDRAW_RECENT_FILE` points a run at another list. A preview is drawn once in the background at 300×188 and kept in `~/.local/share/opendraw/thumbnails/` (about 10–30 KB each). A preview is drawn again when the drawing or the theme changes, and previews older than 30 days are deleted. Drawings over 4 MB get no preview.
+
 ### History and recovery
 
 Ctrl+Alt+S saves a named version of a saved drawing next to it, in `<name>.history/`. File > History lists the versions, newest first. You can preview one read-only, restore it (the current content is first saved as a "Before restore" version) or rename it. The list is paged, so every version is reachable. Versions are not pruned automatically, so the history folder grows until you delete old versions yourself.
 
 Autosave writes saved drawings to disk with an atomic replace, and it pauses if it detects an external change. An untitled drawing is never written as a document. While it has changes, OpenDraw keeps a recovery copy every 30 seconds and on close. Saves and copies are synced to disk before and after the atomic rename. If the recovery folder cannot take the close-time copy, it goes to `$XDG_RUNTIME_DIR/opendraw-recovery/` or a private folder in the system temp directory. If nothing can be kept, the window stays open and says why; closing it again closes it anyway. The next start offers to recover the newest copy left by a window that is no longer running, from any of these folders.
 
-**Single-file drawings.** File > *Save as single file…* writes a drawing that carries its images inside the JSON, so the file alone is the whole drawing. *Embed images in file* in the same menu turns this on or off for the open drawing; while it is on, every save, version and recovery copy embeds the images it uses. Each image is encoded once and its text is reused by later saves, up to 512 MB of text. On open, each embedded image is checked against its SHA-256 name (mismatches are skipped) and kept in `~/.local/share/opendraw/embedded-assets/`. An image may be at most 32 MB and a drawing's images 256 MB in total. An embedded drawing is written as document version 3, which older OpenDraw builds refuse to open, so open single-file drawings with this build or later. See [Files and folders](#files-and-folders).
+**Single-file drawings.** File > *Save as single file…* (or **Single file** in Save As) writes a drawing that carries its images inside the JSON, so the file alone is the whole drawing. *Embed images in file* in the same menu turns this on or off for the open drawing; while it is on, every save, version and recovery copy embeds the images it uses. Each image is encoded once and its text is reused by later saves, up to 512 MB of text. On open, each embedded image is checked against its SHA-256 name (mismatches are skipped) and kept in `~/.local/share/opendraw/embedded-assets/`. An image may be at most 32 MB and a drawing's images 256 MB in total. An embedded drawing is written as document version 3, which older OpenDraw builds refuse to open, so open single-file drawings with this build or later. See [Files and folders](#files-and-folders).
 
 ### Replay
 
@@ -391,9 +401,11 @@ The `--video`, `--script`, `--keys`, `--pointer` and `--duration` flags come fro
 | `name.rune-canvas.json` | A saved drawing (format version 2). Version 1 drawings open and upgrade on the first edit |
 | `name.assets/` | Images for that drawing, named by SHA-256. Move or copy it with the JSON file, or save a single-file drawing instead |
 | `name.history/` | Named versions of that drawing. Automatic "Before restore" versions end in `-auto` |
-| `~/Pictures/OpenDraw/` | Default folder for Save. Files are named with the date and an index, such as `2026-12-03-1.rune-canvas.json` |
+| `~/Pictures/OpenDraw/` | Default folder for Save, and the OpenDraw place in Open and Save As. Files are named with the date and an index, such as `2026-12-03-1.rune-canvas.json` |
 | `~/.local/share/opendraw/recovery/` | Recovery copies of unsaved drawings. `trash/` holds discarded copies and is emptied after seven days |
 | `~/.local/share/opendraw/embedded-assets/` | Images read from single-file drawings, named by SHA-256. A drawing that uses one marks it as used; at start, one unused for 30 days is deleted and restored from its drawing the next time that opens |
+| `~/.local/share/opendraw/recent.json` | Recent drawings and folders for Open, Save As and the File menu |
+| `~/.local/share/opendraw/thumbnails/` | Preview pictures of recent drawings. Safe to delete; they are drawn again |
 | `~/.local/share/opendraw/stamps/` | Saved stamps |
 | `~/.local/share/opendraw/jobs/` | Service jobs (default; set with `--data-dir`) |
 | `~/.config/opendraw/settings.json` | Settings: the OpenCode server, the model, and `mcp_port` (default 7331) |
