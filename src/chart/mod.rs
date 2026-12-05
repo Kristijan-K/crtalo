@@ -1484,6 +1484,45 @@ pub fn in_title_band(e: &Element, world: [f32; 2]) -> bool {
     (0.0..=TITLE_BAND.min(e.h * 0.2)).contains(&local_y) && world[0] >= e.x && world[0] <= e.x + e.w
 }
 
+/// The height of a chart's title band, clamped to its own box: the inline title editor's height.
+pub fn title_band_height(e: &Element) -> f32 {
+    TITLE_BAND.min(e.h * 0.2)
+}
+
+/// The series a legend entry under a world point names: None outside every entry, or on a chart
+/// whose legend does not list series (a pie or a plot). A linked chart without its table has none.
+pub fn legend_hit(e: &Element, world: [f32; 2]) -> Option<String> {
+    let chart = parse(source(e)).ok()?;
+    if chart.data_from.is_some() {
+        return None;
+    }
+    let local = [world[0] - e.x, world[1] - e.y];
+    layout::legend_hit(&chart, e.w, e.h, local)
+}
+
+/// `legend_hit`, with a linked chart's table rows resolved first.
+pub fn legend_hit_linked<'a>(
+    e: &Element,
+    find: &dyn Fn(&str) -> Option<&'a Element>,
+    world: [f32; 2],
+) -> Option<String> {
+    let resolved = linked(e, find).ok().flatten();
+    legend_hit(resolved.as_ref().unwrap_or(e), world)
+}
+
+/// Which axis's title a world point lands on, and its box in world coordinates: `"x_title"` or
+/// `"y_title"` (`chart_source`'s option keys). None off both axes, or on a chart that fails to
+/// parse.
+pub fn axis_title_hit(e: &Element, world: [f32; 2]) -> Option<(&'static str, [f32; 4])> {
+    let chart = parse(source(e)).ok()?;
+    let local = [world[0] - e.x, world[1] - e.y];
+    let (key, rect) = layout::axis_title_hit(&chart, e.w, e.h, local)?;
+    Some((
+        key,
+        [rect[0] + e.x, rect[1] + e.y, rect[2] + e.x, rect[3] + e.y],
+    ))
+}
+
 /// Most data point ids a chart summary lists. `datum_count` gives the full number.
 const MAX_LISTED_DATUMS: usize = 200;
 

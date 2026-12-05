@@ -120,6 +120,76 @@ fn a_hit_on_a_bar_names_the_bar() {
 }
 
 #[test]
+fn legend_hit_names_the_series_a_legend_entry_shows() {
+    let chart = parse(EXAMPLE).unwrap();
+    let (w, h) = (640.0, 420.0);
+    let rect = layout::plan(&chart, w, h)
+        .parts
+        .into_iter()
+        .find_map(|part| match part.shape {
+            layout::Shape::Text { rect, text, .. } if text == "2026" => Some(rect),
+            _ => None,
+        })
+        .expect("the legend draws the 2026 entry");
+    let point = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
+    assert_eq!(
+        layout::legend_hit(&chart, w, h, point).as_deref(),
+        Some("2026")
+    );
+    assert_eq!(layout::legend_hit(&chart, w, h, [-50.0, -50.0]), None);
+    let pie = parse(
+        "chart pie
+data
+A,1
+B,2
+",
+    )
+    .unwrap();
+    assert_eq!(
+        layout::legend_hit(&pie, w, h, point),
+        None,
+        "a pie's legend lists slices, not series"
+    );
+}
+
+#[test]
+fn axis_title_hit_names_the_axis_whose_title_text_a_point_lands_on() {
+    let chart = parse(EXAMPLE).unwrap();
+    let (w, h) = (640.0, 420.0);
+    let rect = layout::plan(&chart, w, h)
+        .parts
+        .into_iter()
+        .find_map(|part| match part.shape {
+            layout::Shape::Text { rect, text, .. } if text == "Sales" => Some(rect),
+            _ => None,
+        })
+        .expect("the y title draws as Sales");
+    let point = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
+    assert_eq!(
+        layout::axis_title_hit(&chart, w, h, point),
+        Some(("y_title", rect))
+    );
+    assert_eq!(
+        layout::axis_title_hit(&chart, w, h, [-50.0, -50.0]),
+        None,
+        "off the title's own box"
+    );
+
+    let mut e = element(EXAMPLE);
+    e.x = 50.0;
+    e.y = 30.0;
+    let world = [
+        rect[0] + e.x + (rect[2] - rect[0]) / 2.0,
+        rect[1] + e.y + (rect[3] - rect[1]) / 2.0,
+    ];
+    assert_eq!(
+        axis_title_hit(&e, world).map(|(key, _)| key),
+        Some("y_title"),
+        "the element's own position offsets the hit"
+    );
+}
+
+#[test]
 fn a_plot_draws_its_functions_and_names_its_points() {
     let e = element(
         "chart plot\nx x from -6.28 to 6.28 step pi/2\ny y from -2 to 2\ngrid\nfn sin(x) #1971c2 sin\nfn 0.25*x^2 - 1 #e03131 dashed\npoint 0 0 Origin\n",

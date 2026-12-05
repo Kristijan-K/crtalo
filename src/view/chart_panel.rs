@@ -4,10 +4,10 @@
 use super::timeline_panel::field;
 use super::{Palette, button, panel, small, title};
 use crate::app::AppState;
-use crate::app::chart::{GridEdit, SWITCH_KINDS, Tab};
+use crate::app::chart::{GridEdit, InlineBox, SWITCH_KINDS, Tab};
 use crate::chart::{self, Look};
 use rune::tok::type_;
-use rune::{Color, El, col, el, row, text};
+use rune::{Color, El, Key, col, el, row, text, text_input};
 
 const DANGER: &str = "#ae303c";
 /// Room the bar takes above the chart's top-left corner, in screen points.
@@ -267,6 +267,22 @@ fn data_panel(s: &AppState, e: &crate::scene::Element, p: &Palette) -> El {
             );
         }
     };
+    // A pie or donut only ever draws its first series; the rest are named here, since nothing on
+    // the chart itself shows them.
+    if let Ok(model) = s.chart_model(e) {
+        if model.kind.is_pie() && model.series.len() > 1 {
+            let used = model.series[0].name.clone();
+            let unused = model.series[1..]
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            col_body = col_body.child(small(
+                p,
+                format!("A pie or donut draws one series: {used}. Not shown: {unused}."),
+            ));
+        }
+    }
     if let Some(table) = &grid.table {
         col_body = col_body.child(
             row()
@@ -362,7 +378,22 @@ fn cell(s: &AppState, p: &Palette, r: usize, c: usize, value: &str) -> El {
                     p,
                     CELL_WIDTH - 40.0,
                 )
-                .on_edit(|s: &mut AppState| &mut s.chart_edit.cell_text),
+                .on_edit(|s: &mut AppState| &mut s.chart_edit.cell_text)
+                .on_submit(|s: &mut AppState, _| s.chart_cell_enter())
+                .on_input_paste(|s: &mut AppState, content, _tx| {
+                    s.chart_paste_range(content.text())
+                })
+                .on_key(|s: &mut AppState, key, _tx| match key.key {
+                    Key::Tab => {
+                        s.chart_cell_tab(key.mods.shift);
+                        true
+                    }
+                    Key::Escape => {
+                        s.chart_cell_cancel();
+                        true
+                    }
+                    _ => false,
+                }),
             )
             .child(
                 button(p, "OK", true)
@@ -644,6 +675,22 @@ fn axes_panel(s: &AppState, e: &crate::scene::Element, p: &Palette) -> El {
         );
     }
     body = body.child(label_row);
+    if model
+        .as_ref()
+        .is_some_and(|c| c.kind == crate::chart::Kind::Donut)
+    {
+        body = body.child(section_label(p, "Donut hole"));
+        let hole = model.as_ref().map(|c| c.hole).unwrap_or(0.5);
+        let mut hole_row = row().gap(4.0).items_center();
+        for value in [0.2_f32, 0.35, 0.5, 0.65, 0.8] {
+            hole_row = hole_row.child(
+                button(p, format!("{value}"), (hole - value).abs() < 0.001)
+                    .key(format!("chart-donut-{value}"))
+                    .on_press(move |s: &mut AppState| s.chart_set_donut(value)),
+            );
+        }
+        body = body.child(hole_row);
+    }
     body = body.child(section_label(p, "Stacking"));
     let mut stack_row = row().gap(4.0).items_center();
     for (word, value, on) in [
@@ -714,5 +761,65 @@ pub(super) fn hover(s: &AppState, p: &Palette) -> Option<El> {
             .absolute(cursor[0] + 14.0, cursor[1] + 14.0)
             .padding(6.0)
             .child(small(p, label).key("chart-hover-text")),
+    )
+}
+
+/// The inline text box over a chart's title or an axis title, for a double-click there: like a
+/// shape's inline label (`view/inline_text.rs`), but placed on the title's own band rather than
+/// the whole box. A press outside saves it, as the inline label does.
+pub(super) fn inline_title(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+    let Some(target) = s.selected_chart() else {
+        return root;
+    };
+    let Some(inline) = s.chart_edit.inline else {
+        return root;
+    };
+    let zoom = s.store.document.viewport.zoom;
+    let (origin, size, label) = match inline {
+        InlineBox::Title => (
+            [target.x, target.y],
+            [target.w, chart::title_band_height(target)],
+            "Chart title · Enter saves",
+        ),
+        InlineBox::Axis { key, rect } => (
+            [rect[0], rect[1]],
+            [rect[2] - rect[0], rect[3] - rect[1]],
+            if key == "y_title" {
+                "Y axis title · Enter saves"
+            } else {
+                "X axis title · Enter saves"
+            },
+        ),
+    };
+    let [x, y] = s.world_to_screen(origin[0], origin[1]);
+    let width = (size[0] * zoom).max(120.0);
+    let band = size[1] * zoom;
+
+    let scrim = el()
+        .key("chart-title-inline-scrim")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .on_press(|s: &mut AppState| s.chart_inline_save());
+
+    let field = text_input(
+        &s.chart_edit.inline_text,
+        rune::tok::TextStyle::new(16.0 * zoom.max(0.1), 600.0),
+    )
+    .key("chart-title-inline-input")
+    .label(label)
+    .align(rune::Align::Start)
+    .color(p.ink)
+    .caret(p.accent, p.accent.alpha(0.25))
+    .w(width - 16.0)
+    .min_h(band.max(24.0))
+    .on_edit(|s: &mut AppState| &mut s.chart_edit.inline_text)
+    .on_submit(|s: &mut AppState, _| s.chart_inline_save());
+
+    root.child(scrim).child(
+        el().key("chart-title-inline")
+            .absolute(x + 8.0, y + 4.0)
+            .fill(p.panel)
+            .padding(4.0)
+            .child(field),
     )
 }

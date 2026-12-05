@@ -29,6 +29,13 @@ const HOLD_MS: u32 = 420;
 /// How long a laser point stays visible before it has fully faded.
 pub(super) const LASER_LIFETIME: std::time::Duration = std::time::Duration::from_millis(650);
 
+/// What a chart's double-click lands on (`AppState::chart_double_click_at`).
+enum ChartDoubleClick {
+    Title,
+    AxisTitle(&'static str, [f32; 4]),
+    Legend(String),
+}
+
 pub(super) enum Gesture {
     Move {
         before: Document,
@@ -319,6 +326,25 @@ impl AppState {
         }
     }
 
+    /// What a chart's double-click lands on: its title band, an axis title, or a legend entry
+    /// naming a series.
+    fn chart_double_click_at(&self, id: &str, point: Point) -> Option<ChartDoubleClick> {
+        let e = self
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id && e.kind == "chart")?;
+        if crate::chart::in_title_band(e, point) {
+            return Some(ChartDoubleClick::Title);
+        }
+        if let Some((key, rect)) = crate::chart::axis_title_hit(e, point) {
+            return Some(ChartDoubleClick::AxisTitle(key, rect));
+        }
+        let find = |fid: &str| self.store.document.elements.iter().find(|x| x.id == fid);
+        crate::chart::legend_hit_linked(e, &find, point).map(ChartDoubleClick::Legend)
+    }
+
     fn unlocked_hit(&self, x: f32, y: f32) -> Option<String> {
         self.store.document.hit(x, y).filter(|id| {
             self.store
@@ -545,17 +571,22 @@ impl AppState {
                 return;
             }
             if drag.clicks >= 2 {
-                // A double-click on a chart's title edits the title.
-                let on_title = self
-                    .store
-                    .document
-                    .elements
-                    .iter()
-                    .find(|e| e.id == id)
-                    .is_some_and(|e| e.kind == "chart" && crate::chart::in_title_band(e, point));
-                if on_title {
-                    self.edit_chart_title(&id);
-                    return;
+                // A double-click on a chart's title or an axis title edits it inline; on a
+                // legend entry, it opens the series the entry names in the Series panel.
+                match self.chart_double_click_at(&id, point) {
+                    Some(ChartDoubleClick::Title) => {
+                        self.edit_chart_title(&id);
+                        return;
+                    }
+                    Some(ChartDoubleClick::AxisTitle(key, rect)) => {
+                        self.edit_axis_title(&id, key, rect);
+                        return;
+                    }
+                    Some(ChartDoubleClick::Legend(name)) => {
+                        self.chart_open_series(&id, &name);
+                        return;
+                    }
+                    None => {}
                 }
                 let entered = self.selected == [id.clone()];
                 let has_group = self
