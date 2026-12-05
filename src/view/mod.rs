@@ -140,10 +140,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .instant_changes()
         .on_layout(|s: &mut AppState, r| s.canvas_size = [r[2], r[3]])
         .on_pointer_move_local(|s: &mut AppState, p, tx| {
+            // A Space pan whose drag the toolkit ended goes on with the pointer.
+            let panned = s.continue_space_pan(p.window_x, p.window_y, p.pressing);
             // Cursor position affects the next command, but is not rendered.
             s.track_canvas_cursor(p.window_x, p.window_y);
             // A waiting connector's line follows the pointer, so its view is redrawn with it.
-            if !s.connector_pending() {
+            if !panned && !s.connector_pending() {
                 tx.live_only();
             }
         })
