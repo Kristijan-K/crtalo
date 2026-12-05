@@ -1,0 +1,330 @@
+//! What an export asks for, and what the renderers can genuinely do with it.
+//!
+//! The window's Export dialog and the headless service both build these checks, so an option the
+//! person can see is never silently dropped on one side only. The dialog only offers a control
+//! when the current format supports it; [validate] is the final guard for a request assembled
+//! elsewhere.
+
+/// The smallest side of a fixed output, in pixels.
+pub const MIN_SIDE: u32 = 16;
+/// The largest side of a fixed output, in pixels.
+pub const MAX_SIDE: u32 = 4096;
+/// The shortest replay an export may render, in seconds.
+pub const MIN_SECONDS: f64 = 2.0;
+/// The longest replay an export may render, in seconds.
+pub const MAX_SECONDS: f64 = 60.0;
+/// The replay length used when the caller does not choose one.
+pub const DEFAULT_SECONDS: f64 = 8.0;
+/// The page the window exports with crop `page`; the headless service keeps its own canvas.
+pub const PAGE: [f32; 4] = [0.0, 0.0, 1200.0, 800.0];
+
+/// A file format the renderers write.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Format {
+    Png,
+    Svg,
+    Pdf,
+    Mp4,
+    Gif,
+}
+
+impl Format {
+    pub const ALL: [Format; 5] = [
+        Format::Png,
+        Format::Svg,
+        Format::Pdf,
+        Format::Mp4,
+        Format::Gif,
+    ];
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Png => "png",
+            Format::Svg => "svg",
+            Format::Pdf => "pdf",
+            Format::Mp4 => "mp4",
+            Format::Gif => "gif",
+        }
+    }
+
+    /// The short name on a format button.
+    pub fn label(self) -> &'static str {
+        match self {
+            Format::Png => "PNG",
+            Format::Svg => "SVG",
+            Format::Pdf => "PDF",
+            Format::Mp4 => "MP4",
+            Format::Gif => "GIF",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Format::Png => "Export PNG",
+            Format::Svg => "Export SVG",
+            Format::Pdf => "Export PDF",
+            Format::Mp4 => "Export MP4 video",
+            Format::Gif => "Export GIF",
+        }
+    }
+
+    pub fn filter(self) -> &'static str {
+        match self {
+            Format::Png => "PNG image",
+            Format::Svg => "SVG drawing",
+            Format::Pdf => "PDF document",
+            Format::Mp4 => "MP4 video",
+            Format::Gif => "GIF animation",
+        }
+    }
+
+    pub fn is_video(self) -> bool {
+        matches!(self, Format::Mp4 | Format::Gif)
+    }
+
+    /// The formats whose renderer can draw the whole app window around the drawing.
+    pub fn supports_chrome(self) -> bool {
+        matches!(self, Format::Png | Format::Mp4 | Format::Gif)
+    }
+}
+
+/// What part of the drawing an export shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Crop {
+    /// The ink, with a little air around it.
+    #[default]
+    Drawing,
+    /// The page, including empty space around the ink.
+    Page,
+    /// The person's current selection. The caller supplies its ids.
+    Selection,
+}
+
+impl Crop {
+    pub const ALL: [Crop; 3] = [Crop::Drawing, Crop::Page, Crop::Selection];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Crop::Drawing => "Drawing",
+            Crop::Page => "Page",
+            Crop::Selection => "Selection",
+        }
+    }
+}
+
+/// The drawing's light or dark palette.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Theme {
+    #[default]
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub fn from_dark(dark: bool) -> Self {
+        if dark { Theme::Dark } else { Theme::Light }
+    }
+
+    pub fn is_dark(self) -> bool {
+        self == Theme::Dark
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Theme::Light => "Light",
+            Theme::Dark => "Dark",
+        }
+    }
+}
+
+/// The two ways a fixed output may be turned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Orientation {
+    Landscape,
+    Portrait,
+}
+
+impl Orientation {
+    /// `size` with the long side in this orientation and the short side the other way.
+    pub fn normalize(self, size: [u32; 2]) -> [u32; 2] {
+        let [w, h] = size;
+        match self {
+            Orientation::Landscape if w < h => [h, w],
+            Orientation::Portrait if w > h => [h, w],
+            _ => [w, h],
+        }
+    }
+}
+
+/// A request that can be checked before any renderer starts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Checks {
+    pub format: Format,
+    /// An exact output size; `None` uses the drawing's own proportions.
+    pub size: Option<[u32; 2]>,
+    /// Pixels per world unit, when the caller chose a scale instead of a size.
+    pub scale: Option<f32>,
+    pub seconds: f64,
+    /// Render the app window around the drawing.
+    pub chrome: bool,
+}
+
+/// A field name and a sentence a person can act on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Problem {
+    pub field: &'static str,
+    pub message: String,
+}
+
+impl Problem {
+    fn new(field: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            field,
+            message: message.into(),
+        }
+    }
+}
+
+/// Checks that every requested option applies to this format. An option that cannot apply is an
+/// error, never a silent no-op.
+pub fn validate(checks: &Checks) -> Result<(), Problem> {
+    if let Some([w, h]) = checks.size {
+        if !(MIN_SIDE..=MAX_SIDE).contains(&w) || !(MIN_SIDE..=MAX_SIDE).contains(&h) {
+            return Err(Problem::new(
+                "size",
+                format!(
+                    "Output size is {w}×{h}; each side must be {MIN_SIDE} to {MAX_SIDE} pixels."
+                ),
+            ));
+        }
+        if checks.scale.is_some() {
+            return Err(Problem::new(
+                "size",
+                "Choose either an output size or a scale, not both.",
+            ));
+        }
+    }
+    if let Some(scale) = checks.scale
+        && (!scale.is_finite() || !(0.05..=8.0).contains(&scale))
+    {
+        return Err(Problem::new("scale", "Scale must be from 0.05 to 8."));
+    }
+    if checks.format.is_video()
+        && (!checks.seconds.is_finite() || !(MIN_SECONDS..=MAX_SECONDS).contains(&checks.seconds))
+    {
+        return Err(Problem::new(
+            "seconds",
+            format!("Replay length must be {MIN_SECONDS} to {MAX_SECONDS} seconds."),
+        ));
+    }
+    if checks.chrome {
+        if !checks.format.supports_chrome() {
+            return Err(Problem::new(
+                "chrome",
+                "The app window can be exported as PNG, MP4 or GIF, not SVG or PDF.",
+            ));
+        }
+        if checks.size.is_some() {
+            return Err(Problem::new(
+                "size",
+                "The app window is 1280×800; choose the drawing's own size.",
+            ));
+        }
+        if checks.scale.is_some() {
+            return Err(Problem::new(
+                "scale",
+                "The app window is 1280×800 and does not take a scale.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn checks(format: Format) -> Checks {
+        Checks {
+            format,
+            size: None,
+            scale: None,
+            seconds: DEFAULT_SECONDS,
+            chrome: false,
+        }
+    }
+
+    #[test]
+    fn every_format_has_an_extension_filter_and_label() {
+        for format in Format::ALL {
+            assert!(!format.extension().is_empty());
+            assert!(!format.filter().is_empty());
+            assert!(!format.label().is_empty());
+            assert!(format.title().contains(format.label()));
+        }
+        assert!(Format::Mp4.is_video() && Format::Gif.is_video());
+        assert!(!Format::Png.is_video() && !Format::Pdf.is_video());
+    }
+
+    #[test]
+    fn fixed_dimensions_must_be_whole_pixels_inside_the_renderer_range() {
+        let mut request = checks(Format::Png);
+        request.size = Some([MIN_SIDE, MAX_SIDE]);
+        assert!(validate(&request).is_ok());
+        request.size = Some([MIN_SIDE - 1, 800]);
+        assert_eq!(validate(&request).unwrap_err().field, "size");
+        request.size = Some([800, MAX_SIDE + 1]);
+        assert_eq!(validate(&request).unwrap_err().field, "size");
+    }
+
+    #[test]
+    fn scale_and_dimensions_cannot_both_claim_the_output() {
+        let mut request = checks(Format::Png);
+        request.size = Some([800, 600]);
+        request.scale = Some(1.0);
+        assert_eq!(validate(&request).unwrap_err().field, "size");
+    }
+
+    #[test]
+    fn replay_length_is_checked_only_for_video_formats() {
+        let mut request = checks(Format::Mp4);
+        request.seconds = 1.0;
+        assert_eq!(validate(&request).unwrap_err().field, "seconds");
+        request.seconds = MAX_SECONDS + 1.0;
+        assert_eq!(validate(&request).unwrap_err().field, "seconds");
+        request.seconds = 1.0;
+        request.format = Format::Png;
+        assert!(validate(&request).is_ok());
+        request.seconds = f64::NAN;
+        request.format = Format::Gif;
+        assert_eq!(validate(&request).unwrap_err().field, "seconds");
+    }
+
+    #[test]
+    fn app_window_chrome_is_only_for_formats_that_draw_it_at_its_own_size() {
+        for format in Format::ALL {
+            let mut request = checks(format);
+            request.chrome = true;
+            if format.supports_chrome() {
+                assert!(validate(&request).is_ok(), "{format:?}");
+            } else {
+                assert_eq!(validate(&request).unwrap_err().field, "chrome");
+            }
+        }
+        let mut request = checks(Format::Png);
+        request.chrome = true;
+        request.size = Some([800, 600]);
+        assert_eq!(validate(&request).unwrap_err().field, "size");
+        request.size = None;
+        request.scale = Some(1.0);
+        assert_eq!(validate(&request).unwrap_err().field, "scale");
+    }
+
+    #[test]
+    fn orientation_swaps_the_sides_it_needs_to() {
+        assert_eq!(Orientation::Landscape.normalize([800, 1200]), [1200, 800]);
+        assert_eq!(Orientation::Portrait.normalize([1200, 800]), [800, 1200]);
+        assert_eq!(Orientation::Landscape.normalize([1600, 900]), [1600, 900]);
+        assert_eq!(Orientation::Portrait.normalize([900, 1600]), [900, 1600]);
+    }
+}

@@ -7,6 +7,7 @@ pub mod mermaid;
 pub mod pdf;
 mod pdf_font;
 mod shadow;
+pub mod spec;
 
 use crate::geometry::{self, Index, Point};
 use crate::ink::{self, StrokeInput};

@@ -967,24 +967,10 @@ pub(super) fn file_menu(p: &Palette, embed: bool) -> El {
             }),
         )
         .child(el().h(1.0).fill(p.border))
-        .child(
-            item("menu-export-png", "Export PNG…").on_press_tx(|s: &mut AppState, tx| {
-                s.popover = None;
-                s.export_as(tx, ExportFormat::Png);
-            }),
-        )
-        .child(
-            item("menu-export-svg", "Export SVG…").on_press_tx(|s: &mut AppState, tx| {
-                s.popover = None;
-                s.export_as(tx, ExportFormat::Svg);
-            }),
-        )
-        .child(
-            item("menu-export-pdf", "Export PDF…").on_press_tx(|s: &mut AppState, tx| {
-                s.popover = None;
-                s.export_as(tx, ExportFormat::Pdf);
-            }),
-        );
+        .child(item("menu-export", "Export…").on_press(|s: &mut AppState| {
+            s.popover = None;
+            s.open_export(ExportFormat::Png);
+        }));
     panel(p)
         .key("file-menu")
         .child(body)

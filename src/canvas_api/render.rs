@@ -234,6 +234,72 @@ fn program() -> Result<Command, String> {
     ))
 }
 
+/// Writes one export request to `out`. Both the window and the headless service use this, so
+/// a format, a crop or the app window is rendered by exactly one implementation.
+pub fn export(
+    shot: &Shot,
+    request: &super::ExportRequest,
+    out: &Path,
+    directory: &Path,
+) -> Result<(), String> {
+    use super::ExportFormat;
+    if request.chrome {
+        return export_window(shot, request, out, directory);
+    }
+    match request.format {
+        ExportFormat::Png => replace_private(out, &picture(shot, directory)?),
+        ExportFormat::Svg => svg(shot, out, directory),
+        ExportFormat::Pdf => pdf(shot, out, directory),
+        ExportFormat::Mp4 => video(shot, request.seconds, request.show_tip, out, directory),
+        ExportFormat::Gif => gif(shot, request.seconds, request.show_tip, out, directory),
+    }
+}
+
+/// The same formats around the whole app window. SVG and PDF are refused because the window is
+/// drawn as pixels; the caller validates that before getting here.
+fn export_window(
+    shot: &Shot,
+    request: &super::ExportRequest,
+    out: &Path,
+    directory: &Path,
+) -> Result<(), String> {
+    use super::ExportFormat;
+    match request.format {
+        ExportFormat::Png => {
+            let events = &request.script;
+            replace_private(out, &chrome::picture(shot, events, directory)?)
+        }
+        ExportFormat::Mp4 => chrome::video(
+            shot,
+            request.seconds,
+            request.show_tip,
+            &request.script,
+            out,
+            directory,
+        ),
+        ExportFormat::Gif => {
+            let name = Uuid::new_v4().simple().to_string();
+            let video = directory.join(format!("window-{name}.mp4"));
+            let part = directory.join(format!("window-{name}.gif"));
+            let result = chrome::video(
+                shot,
+                request.seconds,
+                request.show_tip,
+                &request.script,
+                &video,
+                directory,
+            )
+            .and_then(|()| mp4_to_gif(&video, &part, out));
+            let _ = fs::remove_file(&video);
+            let _ = fs::remove_file(&part);
+            result
+        }
+        ExportFormat::Svg | ExportFormat::Pdf => {
+            Err("The app window can be exported as PNG, MP4 or GIF, not SVG or PDF.".into())
+        }
+    }
+}
+
 /// PNG bytes of a frame.
 pub fn picture(shot: &Shot, directory: &Path) -> Result<Vec<u8>, String> {
     let _slot = Slot::take(PICTURE_TIMEOUT)?;
@@ -628,6 +694,77 @@ mod tests {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let bytes = super::super::look::encode(&image::RgbaImage::new(2, 2)).unwrap();
         fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn the_shared_export_refuses_a_vector_of_the_app_window_without_rendering() {
+        let document = Document::default();
+        let shot = Shot {
+            document: &document,
+            assets: &[],
+            frame: Frame {
+                world: [0.0, 0.0, 100.0, 100.0],
+                px: [100, 100],
+                scale: 1.0,
+            },
+            dark: false,
+            paper: None,
+            plain: true,
+            grid: false,
+            only: &[],
+            mine: None,
+        };
+        let request = super::super::ExportRequest {
+            format: super::super::ExportFormat::Svg,
+            frame: shot.frame,
+            dark: false,
+            paper: None,
+            seconds: 8.0,
+            show_tip: false,
+            chrome: true,
+            script: Vec::new(),
+        };
+        let root = scratch("chrome-svg");
+        let error = export(&shot, &request, &root.join("out.svg"), &root).unwrap_err();
+        assert!(error.contains("PNG, MP4 or GIF"), "{error}");
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn staging_an_export_keeps_redactions_and_sets_the_requested_frame() {
+        let mut document = Document::default();
+        let mut image = Element::new("image", 0.0, 0.0);
+        image.image = Some(crate::scene::ImageData {
+            asset: "sha256-test.png".into(),
+            redact: vec![[0.0, 0.0, 0.5, 1.0]],
+            ..crate::scene::ImageData::default()
+        });
+        document.elements.push(image);
+        let frame = Frame {
+            world: [10.0, 20.0, 400.0, 200.0],
+            px: [800, 400],
+            scale: 2.0,
+        };
+        let shot = Shot {
+            document: &document,
+            assets: &[],
+            frame,
+            dark: false,
+            paper: Some("#ffffff"),
+            plain: true,
+            grid: false,
+            only: &[],
+            mine: None,
+        };
+        let staged = staged(&shot);
+        assert_eq!(staged.viewport.zoom, 2.0);
+        assert_eq!(staged.viewport.pan_x, -20.0);
+        assert_eq!(staged.viewport.pan_y, -40.0);
+        assert_eq!(
+            staged.elements[0].image.as_ref().unwrap().redact,
+            vec![[0.0, 0.0, 0.5, 1.0]],
+            "the shared renderer must never drop a redaction"
+        );
     }
 
     #[test]

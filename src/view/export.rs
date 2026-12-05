@@ -1,0 +1,273 @@
+//! The Export dialog: one place for every format and every option the renderer supports.
+//!
+//! Controls that a format cannot use are not shown rather than accepted and thrown away. The app
+//! window option renders a window around the drawing; it is not a recording of UI activity.
+use super::{Palette, button, panel, small, title};
+use crate::app::{AppState, ExportSizeMode};
+use crate::export::spec::{self, Crop, Format, Orientation, Theme};
+use rune::tok::type_;
+use rune::{Color, El, el, row, text, text_input};
+
+pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+    let width = 640.0_f32.min(w - 32.0);
+    let height = 540.0_f32.min(h - 32.0);
+    let left = (w - width) / 2.0;
+    let top = (h - height) / 2.0;
+    let shade = el()
+        .key("export-shade")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .fill(Color::BLACK.alpha(0.30))
+        .on_press(|_: &mut AppState| {});
+
+    let mut body = panel(p)
+        .key("export-dialog")
+        .absolute(left, top)
+        .size(width, height)
+        .padding(20.0)
+        .gap(7.0)
+        .child(small(p, "EXPORT"))
+        .child(title(
+            p,
+            if s.export.from_replay {
+                "Export replay"
+            } else {
+                "Export drawing"
+            },
+        ));
+
+    let mut formats = row().gap(6.0);
+    for format in Format::ALL {
+        formats = formats.child(
+            button(p, format.label(), s.export.format == format)
+                .key(format!("export-format-{}", format.extension()))
+                .label(format!("Export as {}", format.label()))
+                .on_press(move |s: &mut AppState| s.set_export_format(format)),
+        );
+    }
+    body = body.child(small(p, "FORMAT")).child(formats);
+
+    if !s.export.chrome {
+        let mut crops = row().gap(6.0);
+        for crop in Crop::ALL {
+            let active = s.export.crop == crop;
+            let mut control = button(p, crop.label(), active)
+                .key(format!("export-crop-{}", crop_key(crop)))
+                .label(crop_help(crop))
+                .on_press(move |s: &mut AppState| s.set_export_crop(crop));
+            if crop == Crop::Selection && s.selected.is_empty() {
+                control = control.help("Select something on the canvas first");
+            }
+            crops = crops.child(control);
+        }
+        body = body
+            .child(small(p, "CROP"))
+            .child(row().gap(10.0).center_y().child(crops).child(small(
+                p,
+                if s.selected.is_empty() {
+                    "Choose Drawing or Page".into()
+                } else {
+                    format!("{} selected", s.selected.len())
+                },
+            )));
+
+        body = body.child(small(p, "SIZE")).child(size_row(s, p));
+    }
+
+    let mut themes = row().gap(6.0);
+    for theme in [Theme::Light, Theme::Dark] {
+        themes = themes.child(
+            button(p, theme.label(), s.export.theme == theme)
+                .key(format!(
+                    "export-theme-{}",
+                    if theme.is_dark() { "dark" } else { "light" }
+                ))
+                .on_press(move |s: &mut AppState| s.set_export_theme(theme)),
+        );
+    }
+    body = body.child(small(p, "THEME")).child(themes);
+
+    if s.export.format.is_video() {
+        body = body.child(small(p, "REPLAY")).child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    text_input(&s.export.seconds, type_::BODY)
+                        .key("export-seconds")
+                        .label("Replay length in seconds")
+                        .single_line()
+                        .on_edit(|s: &mut AppState| &mut s.export.seconds)
+                        .caret(p.accent, p.wash)
+                        .color(p.ink)
+                        .w(70.0)
+                        .h(32.0)
+                        .padding(6.0)
+                        .radius(6.0)
+                        .fill(p.wash),
+                )
+                .child(small(
+                    p,
+                    format!("seconds · {} to {}", spec::MIN_SECONDS, spec::MAX_SECONDS),
+                ))
+                .child(
+                    button(p, "Pen tip", s.export.show_tip)
+                        .key("export-pen")
+                        .label("Show the moving pen")
+                        .help("Widen the crop to keep the pen and its travel in the video")
+                        .on_press(|s: &mut AppState| s.toggle_export_tip()),
+                ),
+        );
+    }
+
+    if s.export.format.supports_chrome() {
+        body = body.child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(
+                    button(p, "App window", s.export.chrome)
+                        .key("export-chrome")
+                        .label("Show the app window around the drawing")
+                        .help(
+                            "Renders the window's toolbar and panels around the drawing. This is a drawing, not a screen recording of UI activity.",
+                        )
+                        .on_press(|s: &mut AppState| s.toggle_export_chrome()),
+                )
+                .child(small(
+                    p,
+                    if s.export.chrome {
+                        "1280×800, whole drawing · not a screen recording"
+                    } else {
+                        "Off: export the drawing alone"
+                    },
+                )),
+        );
+    }
+
+    if s.export.chrome {
+        body = body.child(small(
+            p,
+            "The app window shows the whole drawing. Crop, size and orientation do not apply.",
+        ));
+    }
+    if let Some(error) = &s.export.error {
+        body = body.child(
+            text(error.clone())
+                .key("export-error")
+                .wrap()
+                .font(type_::LABEL)
+                .color(rune::color::hex("#ae303c").unwrap()),
+        );
+    }
+
+    body = body.child(
+        row()
+            .gap(8.0)
+            .child(
+                button(p, "Cancel", false)
+                    .key("export-cancel")
+                    .on_press(|s: &mut AppState| s.close_export()),
+            )
+            .child(
+                button(p, "Export…", true)
+                    .key("export-start")
+                    .label("Choose a file and export")
+                    .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.start_export(tx)),
+            ),
+    );
+
+    root.child(shade).child(body)
+}
+
+fn crop_key(crop: Crop) -> &'static str {
+    match crop {
+        Crop::Drawing => "drawing",
+        Crop::Page => "page",
+        Crop::Selection => "selection",
+    }
+}
+
+fn crop_help(crop: Crop) -> &'static str {
+    match crop {
+        Crop::Drawing => "Export the ink with a little air around it",
+        Crop::Page => "Export the whole page, including empty space",
+        Crop::Selection => "Export only the selected elements",
+    }
+}
+
+fn size_row(s: &AppState, p: &Palette) -> El {
+    let parsed = (
+        s.export.width.text.trim().parse::<u32>().ok(),
+        s.export.height.text.trim().parse::<u32>().ok(),
+    );
+    let fixed = s.export.size == ExportSizeMode::Fixed;
+    let landscape = fixed && matches!(parsed, (Some(w), Some(h)) if w >= h);
+    let portrait = fixed && matches!(parsed, (Some(w), Some(h)) if h > w);
+    let mut row = row()
+        .gap(6.0)
+        .center_y()
+        .child(
+            button(p, "Auto", !fixed)
+                .key("export-size-auto")
+                .label("Use the drawing's own proportions")
+                .on_press(|s: &mut AppState| s.use_auto_export_size()),
+        )
+        .child(
+            button(p, "Landscape", landscape)
+                .key("export-size-landscape")
+                .label("Landscape output size")
+                .on_press(|s: &mut AppState| s.use_export_orientation(Orientation::Landscape)),
+        )
+        .child(
+            button(p, "Portrait", portrait)
+                .key("export-size-portrait")
+                .label("Portrait output size")
+                .on_press(|s: &mut AppState| s.use_export_orientation(Orientation::Portrait)),
+        );
+    if fixed {
+        row = row
+            .child(
+                text_input(&s.export.width, type_::BODY)
+                    .key("export-width")
+                    .label("Output width in pixels")
+                    .single_line()
+                    .on_edit(|s: &mut AppState| {
+                        s.export.size = ExportSizeMode::Fixed;
+                        &mut s.export.width
+                    })
+                    .caret(p.accent, p.wash)
+                    .color(p.ink)
+                    .w(76.0)
+                    .h(32.0)
+                    .padding(6.0)
+                    .radius(6.0)
+                    .fill(p.wash),
+            )
+            .child(small(p, "×"))
+            .child(
+                text_input(&s.export.height, type_::BODY)
+                    .key("export-height")
+                    .label("Output height in pixels")
+                    .single_line()
+                    .on_edit(|s: &mut AppState| {
+                        s.export.size = ExportSizeMode::Fixed;
+                        &mut s.export.height
+                    })
+                    .caret(p.accent, p.wash)
+                    .color(p.ink)
+                    .w(76.0)
+                    .h(32.0)
+                    .padding(6.0)
+                    .radius(6.0)
+                    .fill(p.wash),
+            )
+            .child(small(p, "px"));
+    } else {
+        row = row.child(small(
+            p,
+            "The drawing's own proportions, longest side 1600 px",
+        ));
+    }
+    row
+}

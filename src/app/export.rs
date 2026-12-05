@@ -1,0 +1,528 @@
+//! The Export dialog's state and the one worker every window export goes through.
+//!
+//! The dialog offers the same choices the headless `export` tool does (formats, crop, theme,
+//! replay length, output size and the app window). The worker builds the same [ExportRequest] and
+//! calls the same renderer, so a visible option is never silently ignored and redactions are
+//! applied by the one shared rendering path.
+use super::{AppState, Modal};
+use crate::ai::{self, Event};
+use crate::canvas_api::{ExportFormat, ExportRequest, plan, render};
+use crate::export::spec::{self, Crop, Orientation, Theme};
+use crate::scene::Document;
+use rune::{FileDialogOptions, TextEdit, Tx};
+use std::path::PathBuf;
+
+/// Whether an export uses the drawing's own proportions or an exact output size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExportSizeMode {
+    #[default]
+    Auto,
+    Fixed,
+}
+
+/// Everything the Export dialog remembers between openings.
+#[derive(Clone)]
+pub struct ExportState {
+    pub format: ExportFormat,
+    pub crop: Crop,
+    pub theme: Theme,
+    pub size: ExportSizeMode,
+    pub width: TextEdit,
+    pub height: TextEdit,
+    pub seconds: TextEdit,
+    pub show_tip: bool,
+    pub chrome: bool,
+    /// The drawing shown by the replay bar, rather than the current editable document.
+    pub from_replay: bool,
+    /// Why the last attempt did not start; shown in the dialog.
+    pub error: Option<String>,
+}
+
+impl Default for ExportState {
+    fn default() -> Self {
+        Self::new(ExportFormat::Png, Theme::Light)
+    }
+}
+
+impl ExportState {
+    pub fn new(format: ExportFormat, theme: Theme) -> Self {
+        Self {
+            format,
+            crop: Crop::Drawing,
+            theme,
+            size: if format.is_video() {
+                ExportSizeMode::Fixed
+            } else {
+                ExportSizeMode::Auto
+            },
+            width: TextEdit::new("1280"),
+            height: TextEdit::new("800"),
+            seconds: TextEdit::new(spec::DEFAULT_SECONDS.to_string()),
+            show_tip: true,
+            chrome: false,
+            from_replay: false,
+            error: None,
+        }
+    }
+}
+
+fn parse_seconds(edit: &TextEdit) -> Option<f64> {
+    let value = edit.text.trim().parse::<f64>().ok()?;
+    value.is_finite().then_some(value)
+}
+
+fn parse_side(edit: &TextEdit) -> Option<u32> {
+    let value = edit.text.trim().parse::<u32>().ok()?;
+    Some(value)
+}
+
+fn seconds_text(seconds: f64) -> String {
+    let seconds = seconds.clamp(spec::MIN_SECONDS, spec::MAX_SECONDS);
+    if (seconds - seconds.round()).abs() < 0.05 {
+        format!("{:.0}", seconds)
+    } else {
+        format!("{seconds:.1}")
+    }
+}
+
+impl AppState {
+    /// Opens the Export dialog for the current drawing.
+    pub fn open_export(&mut self, format: ExportFormat) {
+        if self.gesture.is_some() || self.active_session.is_some() {
+            return;
+        }
+        let from_replay = self.modal == Modal::Replay && self.replay_bar.is_some();
+        if self.modal != Modal::None && !from_replay {
+            return;
+        }
+        if !from_replay {
+            self.settle_text();
+        }
+        let theme = Theme::from_dark(self.dark.get());
+        let mut state = ExportState::new(format, theme);
+        state.from_replay = from_replay;
+        if let Some(bar) = self.replay_bar.as_ref().filter(|_| from_replay) {
+            let seconds = bar
+                .speed
+                .target()
+                .unwrap_or(bar.duration)
+                .max(spec::MIN_SECONDS as f32)
+                .min(spec::MAX_SECONDS as f32);
+            state.seconds = TextEdit::new(seconds_text(seconds as f64));
+            state.size = ExportSizeMode::Fixed;
+            state.width = TextEdit::new("1280");
+            state.height = TextEdit::new("800");
+        }
+        self.export = state;
+        self.modal = Modal::Export;
+    }
+
+    /// Opens the Export dialog from the replay bar, with the replay's own length and document.
+    pub fn open_replay_export(&mut self) {
+        if self.modal == Modal::Replay {
+            self.open_export(ExportFormat::Mp4);
+        }
+    }
+
+    pub fn close_export(&mut self) {
+        if self.modal != Modal::Export {
+            return;
+        }
+        self.export.error = None;
+        self.modal = if self.export.from_replay && self.replay_bar.is_some() {
+            Modal::Replay
+        } else {
+            Modal::None
+        };
+    }
+
+    pub fn set_export_format(&mut self, format: ExportFormat) {
+        self.export.format = format;
+        if !format.supports_chrome() {
+            self.export.chrome = false;
+        }
+        self.export.error = None;
+    }
+
+    pub fn set_export_crop(&mut self, crop: Crop) {
+        self.export.crop = crop;
+        self.export.error = None;
+    }
+
+    pub fn set_export_theme(&mut self, theme: Theme) {
+        self.export.theme = theme;
+        self.export.error = None;
+    }
+
+    /// Uses the drawing's own proportions.
+    pub fn use_auto_export_size(&mut self) {
+        self.export.size = ExportSizeMode::Auto;
+        self.export.error = None;
+    }
+
+    /// Uses the exact size fields, turned to `orientation`; fills sensible sides when they are
+    /// missing or invalid.
+    pub fn use_export_orientation(&mut self, orientation: Orientation) {
+        let width = parse_side(&self.export.width).unwrap_or(1280);
+        let height = parse_side(&self.export.height).unwrap_or(800);
+        let [width, height] = orientation.normalize([width, height]);
+        self.export.width = TextEdit::new(width.to_string());
+        self.export.height = TextEdit::new(height.to_string());
+        self.export.size = ExportSizeMode::Fixed;
+        self.export.error = None;
+    }
+
+    pub fn toggle_export_tip(&mut self) {
+        self.export.show_tip = !self.export.show_tip;
+    }
+
+    /// The app window is a rendered picture of the window around the drawing, not a screen
+    /// recording: it shows the drawing, toolbar and panels, with no pointer activity of its own.
+    pub fn toggle_export_chrome(&mut self) {
+        if self.export.format.supports_chrome() {
+            self.export.chrome = !self.export.chrome;
+        }
+        self.export.error = None;
+    }
+
+    /// Checks the dialog, asks where to save, then renders in the background.
+    pub fn start_export(&mut self, tx: &mut Tx) {
+        if self.modal != Modal::Export {
+            return;
+        }
+        self.export.error = None;
+        let format = self.export.format;
+        let crop = if self.export.chrome {
+            // The app window always shows the whole drawing in its own 1280×800 frame.
+            Crop::Drawing
+        } else {
+            self.export.crop
+        };
+        let size = if self.export.chrome {
+            None
+        } else {
+            match self.export.size {
+                ExportSizeMode::Auto => None,
+                ExportSizeMode::Fixed => {
+                    let (Some(width), Some(height)) = (
+                        parse_side(&self.export.width),
+                        parse_side(&self.export.height),
+                    ) else {
+                        self.export.error =
+                            Some("Output width and height must be whole pixels.".into());
+                        return;
+                    };
+                    Some([width, height])
+                }
+            }
+        };
+        let seconds = if format.is_video() {
+            let Some(seconds) = parse_seconds(&self.export.seconds) else {
+                self.export.error = Some("Replay length must be a number of seconds.".into());
+                return;
+            };
+            seconds
+        } else {
+            spec::DEFAULT_SECONDS
+        };
+        let checks = spec::Checks {
+            format,
+            size,
+            scale: None,
+            seconds,
+            chrome: self.export.chrome,
+        };
+        if let Err(problem) = spec::validate(&checks) {
+            self.export.error = Some(problem.message);
+            return;
+        }
+        if crop == Crop::Selection && self.selected.is_empty() {
+            self.export.error = Some("Select something to export, or choose Drawing.".into());
+            return;
+        }
+        let (document, from_replay) = if self.export.from_replay {
+            let Some(bar) = self.replay_bar.as_ref() else {
+                self.export.error = Some("The replay is no longer open.".into());
+                return;
+            };
+            (bar.document.clone(), true)
+        } else {
+            (self.store.document.clone(), false)
+        };
+        let selection = if crop == Crop::Selection {
+            self.selected.clone()
+        } else {
+            Vec::new()
+        };
+        if crop == Crop::Selection
+            && crate::canvas_api::look::ink_selection(&document, |e| selection.contains(&e.id))
+                .is_none()
+        {
+            self.export.error = Some("The selection is not part of this drawing.".into());
+            return;
+        }
+        let folder = self.assets.folder().to_path_buf();
+        let mine = self.mine_hand.clone();
+        let dark = self.export.theme.is_dark();
+        let show_tip = self.export.show_tip;
+        let chrome = self.export.chrome;
+        let title = if from_replay {
+            "Export replay"
+        } else {
+            format.title()
+        };
+        let file_name = if from_replay {
+            format!("drawing-replay.{}", format.extension())
+        } else {
+            format!("drawing.{}", format.extension())
+        };
+        tx.save_file(
+            FileDialogOptions {
+                title: title.into(),
+                file_name: Some(file_name),
+                ..Default::default()
+            }
+            .filter(format.filter(), &[format.extension()]),
+            move |s: &mut AppState, result, _| match result {
+                Ok(Some(mut path)) => {
+                    if path.extension().is_none() {
+                        path.set_extension(format.extension());
+                    }
+                    if path.exists() {
+                        s.export.error = Some(format!(
+                            "Choose a new {} file to avoid overwriting an existing file.",
+                            format.extension().to_uppercase()
+                        ));
+                        return;
+                    }
+                    let job = ExportJob {
+                        document,
+                        folder,
+                        mine,
+                        format,
+                        crop,
+                        selection,
+                        size,
+                        dark,
+                        seconds,
+                        show_tip,
+                        chrome,
+                    };
+                    let tx = s.tx.clone();
+                    let waker = s.waker.clone();
+                    s.close_export();
+                    s.status = format!("Exporting {}…", format.extension().to_uppercase());
+                    std::thread::spawn(move || {
+                        let result = export_worker(job, path);
+                        let _ = tx.send(Event::Exported(result));
+                        ai::wake(&waker);
+                    });
+                }
+                Ok(None) => {}
+                Err(e) => s.export.error = Some(e.to_string()),
+            },
+        );
+    }
+}
+
+/// One export, moved to the worker thread.
+struct ExportJob {
+    document: Document,
+    folder: PathBuf,
+    mine: Option<crate::ink::HandProfile>,
+    format: ExportFormat,
+    crop: Crop,
+    selection: Vec<String>,
+    size: Option<[u32; 2]>,
+    dark: bool,
+    seconds: f64,
+    show_tip: bool,
+    chrome: bool,
+}
+
+impl ExportJob {
+    fn request(&self, frame: crate::canvas_api::look::Frame) -> ExportRequest {
+        ExportRequest {
+            format: self.format,
+            frame,
+            dark: self.dark,
+            paper: self.document.meta.paper.clone(),
+            seconds: self.seconds,
+            show_tip: self.show_tip,
+            chrome: self.chrome,
+            script: Vec::new(),
+        }
+    }
+
+    fn frame(&self) -> crate::canvas_api::look::Frame {
+        if self.chrome {
+            return render::chrome::frame(&self.document, render::chrome::WINDOW);
+        }
+        let target = plan::content_target(&self.document, self.crop, &self.selection, spec::PAGE);
+        let target = if self.format.is_video() {
+            plan::video_target(
+                &self.document,
+                self.crop,
+                target,
+                (self.crop == Crop::Selection).then_some(self.selection.as_slice()),
+                self.show_tip,
+                self.mine.as_ref(),
+            )
+        } else {
+            target
+        };
+        plan::frame(target, self.size, None, 1600)
+    }
+}
+
+/// Renders to a hidden file beside the destination, then hard-links it into place. The link refuses
+/// to replace a file created after the dialog closed, and the temporary file never outlives this
+/// call.
+fn export_worker(job: ExportJob, out: PathBuf) -> Result<PathBuf, String> {
+    let parent = out.parent().ok_or("The file has no parent directory")?;
+    let temporary = parent.join(format!(
+        ".opendraw-export-{}.{}",
+        uuid::Uuid::new_v4().simple(),
+        job.format.extension()
+    ));
+    let directory = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir)
+        .join("opendraw-export");
+    render::private_directory(&directory)?;
+    let assets = [job.folder.clone()];
+    let frame = job.frame();
+    let request = job.request(frame);
+    let shot = render::Shot {
+        document: &job.document,
+        assets: &assets,
+        frame,
+        dark: job.dark,
+        paper: job.document.meta.paper.as_deref(),
+        plain: true,
+        grid: false,
+        only: &[],
+        mine: job.mine.as_ref(),
+    };
+    let made = render::export(&shot, &request, &temporary, &directory);
+    let result = made.and_then(|()| {
+        std::fs::hard_link(&temporary, &out).map_err(|e| {
+            if out.exists() {
+                format!(
+                    "Choose a new {} file to avoid overwriting an existing file.",
+                    job.format.extension().to_uppercase()
+                )
+            } else {
+                format!(
+                    "Cannot save the {}: {e}",
+                    job.format.extension().to_uppercase()
+                )
+            }
+        })
+    });
+    let _ = std::fs::remove_file(&temporary);
+    result?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::state;
+
+    #[test]
+    fn a_new_dialog_starts_with_the_current_theme_and_a_sensible_format() {
+        let mut s = state();
+        s.open_export(ExportFormat::Png);
+        assert_eq!(s.modal, Modal::Export);
+        assert_eq!(s.export.format, ExportFormat::Png);
+        assert_eq!(s.export.theme, Theme::Light);
+        assert_eq!(s.export.size, ExportSizeMode::Auto);
+        assert!(!s.export.chrome && !s.export.from_replay);
+
+        s.close_export();
+        assert_eq!(s.modal, Modal::None);
+    }
+
+    #[test]
+    fn format_changes_drop_an_app_window_that_the_format_cannot_draw() {
+        let mut s = state();
+        s.open_export(ExportFormat::Mp4);
+        s.toggle_export_chrome();
+        assert!(s.export.chrome);
+        s.set_export_format(ExportFormat::Svg);
+        assert!(!s.export.chrome);
+        s.set_export_format(ExportFormat::Gif);
+        assert!(s.export.format.supports_chrome());
+    }
+
+    #[test]
+    fn portrait_and_landscape_swap_the_exact_output_sides() {
+        let mut s = state();
+        s.open_export(ExportFormat::Png);
+        s.use_export_orientation(Orientation::Landscape);
+        assert_eq!(s.export.size, ExportSizeMode::Fixed);
+        assert_eq!(
+            (s.export.width.text.as_str(), s.export.height.text.as_str()),
+            ("1280", "800")
+        );
+        s.use_export_orientation(Orientation::Portrait);
+        assert_eq!(
+            (s.export.width.text.as_str(), s.export.height.text.as_str()),
+            ("800", "1280")
+        );
+        s.use_auto_export_size();
+        assert_eq!(s.export.size, ExportSizeMode::Auto);
+    }
+
+    #[test]
+    fn an_invalid_replay_length_is_reported_without_starting_the_dialog() {
+        let mut s = state();
+        s.open_export(ExportFormat::Mp4);
+        s.export.seconds = TextEdit::new("1");
+        s.start_export(&mut Tx::default());
+        assert_eq!(
+            s.modal,
+            Modal::Export,
+            "the dialog stays so it can be fixed"
+        );
+        assert_eq!(
+            s.export.error.as_deref(),
+            Some("Replay length must be 2 to 60 seconds.")
+        );
+        assert!(s.error.is_none());
+    }
+
+    #[test]
+    fn an_invalid_dimension_is_reported_before_any_file_dialog() {
+        let mut s = state();
+        s.open_export(ExportFormat::Png);
+        s.use_export_orientation(Orientation::Landscape);
+        s.export.width = TextEdit::new("10");
+        s.start_export(&mut Tx::default());
+        assert_eq!(s.modal, Modal::Export);
+        assert!(s.export.error.as_deref().unwrap().contains("16 to 4096"));
+    }
+
+    #[test]
+    fn replay_export_uses_the_replay_frame_and_length() {
+        let mut s = state();
+        s.store
+            .document
+            .elements
+            .push(crate::scene::Element::new("rect", 100.0, 100.0));
+        s.open_replay();
+        assert_eq!(s.modal, Modal::Replay);
+        s.open_replay_export();
+        assert_eq!(s.modal, Modal::Export);
+        assert!(s.export.from_replay);
+        assert_eq!(s.export.format, ExportFormat::Mp4);
+        assert_eq!(s.export.size, ExportSizeMode::Fixed);
+        let seconds = parse_seconds(&s.export.seconds).unwrap();
+        assert!((spec::MIN_SECONDS..=spec::MAX_SECONDS).contains(&seconds));
+        s.close_export();
+        assert_eq!(s.modal, Modal::Replay, "closing returns to the replay");
+        s.close_replay();
+        assert_eq!(s.modal, Modal::None);
+    }
+}

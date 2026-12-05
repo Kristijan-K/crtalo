@@ -7,6 +7,7 @@ mod command;
 mod document;
 pub(crate) use document::app_data;
 mod edit;
+pub mod export;
 mod gesture;
 pub mod hand;
 pub mod headless;
@@ -32,6 +33,7 @@ pub use replay_bar::{ReplayBar, Speed};
 #[allow(unused_imports)]
 pub use command::{Align2, Command, Defaults, Tool};
 pub use document::{ExportFormat, close, close_request};
+pub use export::{ExportSizeMode, ExportState};
 pub use keys::on_key;
 #[allow(unused_imports)]
 pub use selection::{HANDLES, Handle, HandleSet, Order, handles_for};
@@ -67,7 +69,7 @@ pub enum Popover {
 const SPINNER_FRAME: Duration = Duration::from_millis(350);
 const UNSAVED_STATUS: &str = "Unsaved · Ctrl+S to save";
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Modal {
     None,
     Text,
@@ -81,6 +83,8 @@ pub enum Modal {
     ConfirmDiscard,
     /// The replay bar is open; the canvas shows the replay and editing is off.
     Replay,
+    /// The Export dialog is open; editing is off while its options are chosen.
+    Export,
 }
 
 enum DocumentAction {
@@ -163,6 +167,8 @@ pub struct AppState {
     pub live_draft: Option<String>,
     /// The replay being shown, while Modal::Replay is open.
     pub replay_bar: Option<ReplayBar>,
+    /// The Export dialog's choices, kept between openings. See export.rs.
+    pub export: ExportState,
     /// The presentation running, if any: its slide and camera. See present.rs.
     pub slideshow: Option<present::Presenting>,
     /// Named versions of this drawing: the History panel and a preview. See history.rs.
@@ -335,6 +341,7 @@ impl AppState {
             live: None,
             live_draft: None,
             replay_bar: None,
+            export: ExportState::default(),
             slideshow: None,
             versions: Default::default(),
             changes: Default::default(),
