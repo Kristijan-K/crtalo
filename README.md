@@ -181,7 +181,7 @@ mkdir -p "$HOME/.config/opendraw"
   --token-file "$HOME/.config/opendraw/service-token"
 ```
 
-The service binds **only** `127.0.0.1` and needs a bearer token on every route. Merge this fragment into the OpenCode V2 configuration, replacing `/home/YOU` with your absolute home path:
+The service binds **only** `127.0.0.1` and needs a bearer token on every route. `--import-root DIR` is optional and off by default: it lets the `import_copy` tool make a new drawing from a COPY of a `.rune-canvas.json` file in that one folder. The original is only read, never written or moved; links, `..` parts, special files, files over 64 MiB and images that do not match their hashes are refused. Merge this fragment into the OpenCode V2 configuration, replacing `/home/YOU` with your absolute home path:
 
 ```jsonc
 {
@@ -314,7 +314,7 @@ Mouse and trackpad: scroll pans; Ctrl+scroll zooms at the pointer; the zoom butt
 | `opendraw` | Start with a blank, unsaved drawing |
 | `opendraw --file PATH` | Open a drawing |
 | `opendraw annotate FILE` | Open a picture as a new untitled drawing. `-` reads the picture from standard input |
-| `opendraw --serve --token-file PATH [--port N] [--data-dir DIR]` | Run the headless service. Default port 7332; default data folder `$XDG_DATA_HOME/opendraw/jobs` |
+| `opendraw --serve --token-file PATH [--port N] [--data-dir DIR] [--import-root DIR]` | Run the headless service. Default port 7332; default data folder `$XDG_DATA_HOME/opendraw/jobs`. `--import-root` allows `import_copy` to read from that one folder; without it importing is off |
 | `opendraw --smoke-ai` | Check the configured model. Calls the real model and can use credits |
 
 Environment variables:
@@ -414,6 +414,7 @@ Autosave replaces the file with a new one, so it does not follow a symlink. Open
 ```bash
 cargo test --locked
 cargo build --locked && python3 tests/headless_service.py  # opt-in: needs a GPU and ffmpeg
+cargo build --locked && python3 tests/import_copy_service.py  # opt-in: copy import over the MCP endpoint, no GPU
 cargo test --locked --test golden_render -- --ignored   # opt-in: golden pictures, needs a GPU
 python3 tests/replay_frames.py   # opt-in: replay frames, incl. a redacted picture; needs a GPU and ffmpeg
 ./target/debug/opendraw --smoke-ai   # opt-in: calls the real configured model

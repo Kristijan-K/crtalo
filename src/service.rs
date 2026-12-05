@@ -238,6 +238,8 @@ struct Service {
     prompt_client: Arc<Mutex<Option<ai::Client>>>,
     canvas_lock: Arc<Mutex<()>>,
     live: Arc<Mutex<std::collections::HashMap<String, canvas_api::live::Registration>>>,
+    /// The one folder `import_copy` may read from; absent means importing is off.
+    import_root: Option<Arc<PathBuf>>,
 }
 
 fn argument(name: &str) -> Option<String> {
@@ -306,9 +308,13 @@ pub fn run() -> Result<(), String> {
         .unwrap_or_else(data_dir);
     private_dir(&root)?;
     let root = fs::canonicalize(root).map_err(|e| e.to_string())?;
+    let import_root = argument("--import-root")
+        .map(|p| canvas_api::copy_import::import_root(&p).map(Arc::new))
+        .transpose()?;
     let state = Service {
         token: Arc::new(token),
         root: Arc::new(root),
+        import_root,
         active: Arc::new(AtomicUsize::new(0)),
         prompt_lock: Arc::new(Mutex::new(())),
         prompt_client: Arc::new(Mutex::new(None)),
@@ -1197,6 +1203,7 @@ mod tests {
         let service = Service {
             token: Arc::new(String::new()),
             root: Arc::new(dir.clone()),
+            import_root: None,
             active: Arc::new(AtomicUsize::new(0)),
             prompt_lock: Arc::new(Mutex::new(())),
             prompt_client: Arc::new(Mutex::new(None)),

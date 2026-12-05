@@ -100,7 +100,7 @@ Headless flags, all with `--headless-document FILE --canvas-only`:
 | Structure and renderer fixes | `src/app/**`, `src/view/**`, `src/render/**`, `src/replay.rs`, `src/persistence.rs`, `src/main.rs` |
 | Ink | `src/ink/**` |
 | Import | `src/import/**` |
-| AI and MCP | `src/canvas_api/**`, `src/mcp.rs`, `src/ai.rs`, `src/service.rs`, `tests/headless_service.py` |
+| AI and MCP | `src/canvas_api/**`, `src/mcp.rs`, `src/ai.rs`, `src/service.rs`, `tests/headless_service.py`, `tests/import_copy_service.py` |
 
 Outside your area, make only the one-line changes you need to compile, and list them in your hand-off.
 

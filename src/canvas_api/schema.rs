@@ -461,6 +461,17 @@ fn headless() -> Vec<Tool> {
     let job = || text("Drawing id");
     vec![
         Tool {
+            name: "import_copy",
+            title: "Import a copy of a drawing",
+            read_only: false,
+            destructive: false,
+            description: r##"Make a new drawing from a COPY of a .rune-canvas.json file in the operator's --import-root folder. The original is only read. Returns id and revision."##,
+            schema: object(
+                &["path"],
+                json!({"path": text("Absolute path of a .rune-canvas.json file in the import folder")}),
+            ),
+        },
+        Tool {
             name: "canvas_open",
             title: "Open a drawing",
             read_only: false,
@@ -664,6 +675,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
     }
     let own = [
         "canvas_open",
+        "import_copy",
         "export",
         "wait",
         "list",
@@ -990,6 +1002,7 @@ mod tests {
                         | "list"
                         | "open_in_editor"
                         | "create_drawing"
+                        | "import_copy"
                         | "get_drawing"
                 ) {
                     continue;

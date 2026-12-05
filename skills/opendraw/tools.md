@@ -2,7 +2,7 @@
 
 These are the tools of the `opendraw-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `look`, `revise`, `place`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `look`, `revise`, `place`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`.
 
 
 ## Rules for every call
@@ -456,3 +456,11 @@ Reads a job. Use it after `create_drawing` or an export.
 | `include_preview` | `true` adds the preview picture when it is at most 2 MB. |
 
 Answer: the job, as for `wait`, and the picture when asked for.
+
+### `import_copy`
+
+Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the operator started the service with (`--import-root`). Without that flag the tool refuses. The original is only read: it is never written, moved or replaced, and the copy has no link to it. Linked images are copied from `<stem>.assets`; embedded images stay embedded. The answer gives the new `id`, `revision` 0, `title`, `document_path`, `source` (`copy`) and how many `elements` and `images` it kept.
+
+| Argument | Meaning |
+|---|---|
+| `path` | Absolute path of a `.rune-canvas.json` file inside the import folder. Links, `..` parts, files over 64 MiB and images that do not match their names are refused. |
