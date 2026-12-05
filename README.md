@@ -222,7 +222,7 @@ A plan uses a 1200×800 canvas and an ordered list of editable elements. Each el
 
 A `prompt` job makes a separate OpenCode request and can use model credits. It needs a tool-capable configured model. The MCP interface accepts plans only.
 
-Jobs run asynchronously. `GET /v1/jobs/{id}` reports `queued`, `running`, `succeeded` or `failed`, with the stage, any error and the ready artifacts. `GET /v1/jobs/{id}/files/{name}` serves only the document, the PNG and the optional MP4. The MP4 can take much longer than the preview. The final frame is the same scene as the PNG.
+Jobs run asynchronously. `GET /v1/jobs/{id}` reports `queued`, `running`, `succeeded` or `failed`, with the stage, any error and the ready artifacts. `GET /v1/jobs/{id}/files/{name}` serves the document, the PNG, the optional MP4 and GIF, and the files of exports (`export-<label>-<nnn>.<png|svg|pdf|mp4|gif>`), which the export reports by name. The MP4 can take much longer than the preview. The final frame is the same scene as the PNG.
 
 ## Keyboard shortcuts
 

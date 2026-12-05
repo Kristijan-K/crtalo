@@ -3471,7 +3471,7 @@ fn insert_markdown_makes_one_card_in_the_middle_and_opens_its_source() {
         (cx - 400.0).abs() < 0.01 && (cy - 300.0).abs() < 0.01,
         "{cx} {cy}"
     );
-    assert_eq!(s.selected, [card.id.clone()]);
+    assert_eq!(s.selected, std::slice::from_ref(&card.id));
     assert_eq!(s.edit_id.as_deref(), Some(card.id.as_str()));
     assert!(matches!(s.modal, Modal::Text));
     assert_eq!(s.edit.text, source);

@@ -81,6 +81,11 @@ def main():
             with urllib.request.urlopen(req, timeout=10) as response:
                 return response.status, response.read()
 
+        def fetch(path):
+            req = urllib.request.Request(base + path, headers={"Authorization": "Bearer " + token})
+            with urllib.request.urlopen(req, timeout=10) as response:
+                return response.status, response.headers, response.read()
+
         def rpc(method, params=None):
             body = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params or {}}
             return json.loads(request("/mcp", body)[1])["result"]
@@ -259,11 +264,17 @@ def main():
             pdf_export, _ = tool("export", {"id":drawing,"format":"pdf"})
             assert pdf_export["export"]["format"] == "pdf", pdf_export
             assert pathlib.Path(pdf_export["export"]["path"]).read_bytes()[:5] == b"%PDF-", pdf_export
+            pdf_status, pdf_headers, pdf_body = fetch(f"/v1/jobs/{drawing}/files/{pdf_export['export']['file']}")
+            assert pdf_status == 200 and pdf_headers["Content-Type"] == "application/pdf" and pdf_body[:5] == b"%PDF-", pdf_headers
             live, _ = tool("canvas_open", {"live":True}, True)
             assert "window" in str(live).lower()
             tool("finish", {"id":drawing})
             preview, _ = tool("export", {"id":drawing,"format":"png","theme":"light"})
             assert pathlib.Path(preview["export"]["path"]).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+            exported_job = json.loads(request("/v1/jobs/" + drawing)[1])
+            assert exported_job["png"] == f"/v1/jobs/{drawing}/files/{preview['export']['file']}", exported_job["png"]
+            png_status, png_headers, png_body = fetch(exported_job["png"])
+            assert png_status == 200 and png_headers["Content-Type"] == "image/png" and png_body[:8] == b"\x89PNG\r\n\x1a\n", png_headers
             info, raw = tool("wait", {"id":drawing,"seconds":1})
             assert info["status"] == "succeeded" and any(item["type"] == "image" for item in raw["content"])
             started, _ = tool("export", {"id":drawing,"format":"mp4","seconds":2})
