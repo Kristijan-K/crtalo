@@ -1,0 +1,1237 @@
+//! The Open and Save As dialog: recent drawings with previews, recent folders, the usual places
+//! and a folder browser. The desktop's own chooser stays one click away, behind "Other folder…".
+//!
+//! Recents live in recent.json in the app data folder. Only drawings opened or saved in the
+//! editor are remembered; the headless service and snapshot runs never write the list.
+use super::{AppState, DocumentAction, Modal};
+use crate::assets::{self, Assets};
+use crate::persistence;
+use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const MAX_RECENT_FILES: usize = 12;
+const MAX_RECENT_FOLDERS: usize = 8;
+/// Recent drawings shown as preview cards in the Open dialog.
+pub const MAX_PREVIEWS: usize = 8;
+/// A folder lists at most this many folders and drawings.
+const MAX_ENTRIES: usize = 2_000;
+/// Larger drawings are listed without a preview.
+const MAX_PREVIEW_BYTES: u64 = 4 * 1024 * 1024;
+/// Preview pictures are drawn at this size, twice the card's, and kept in the thumbnails folder.
+pub const THUMB_PIXELS: [u32; 2] = [300, 188];
+/// Previews nobody asked for in this long are deleted when the Open dialog next opens.
+const THUMB_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// The extension Save As adds when a name has none.
+pub const EXTENSION: &str = ".rune-canvas.json";
+
+/// Keys of the dialog's text fields, for focus.
+pub const FILTER_KEY: &str = "files-filter";
+pub const NAME_KEY: &str = "files-name";
+pub const PATH_KEY: &str = "files-path-input";
+pub const NEW_FOLDER_KEY: &str = "files-new-folder-name";
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct Recents {
+    #[serde(default)]
+    pub files: Vec<RecentItem>,
+    #[serde(default)]
+    pub folders: Vec<RecentItem>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct RecentItem {
+    pub path: PathBuf,
+    /// Seconds since 1970 when it was last opened or saved.
+    pub at: u64,
+}
+
+impl Recents {
+    pub fn load(path: &Path) -> Self {
+        std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, path: &Path) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        persistence::atomic_write(path, &bytes)
+    }
+
+    /// The file goes to the top of the recent drawings and its folder to the top of the folders.
+    pub fn remember(&mut self, file: &Path, now: u64) {
+        push_front(&mut self.files, file, now, MAX_RECENT_FILES);
+        if let Some(parent) = file.parent() {
+            push_front(&mut self.folders, parent, now, MAX_RECENT_FOLDERS);
+        }
+    }
+
+    pub fn forget(&mut self, path: &Path) {
+        self.files.retain(|item| item.path != path);
+        self.folders.retain(|item| item.path != path);
+    }
+}
+
+fn push_front(list: &mut Vec<RecentItem>, path: &Path, now: u64, max: usize) {
+    list.retain(|item| item.path != path);
+    list.insert(
+        0,
+        RecentItem {
+            path: path.to_path_buf(),
+            at: now,
+        },
+    );
+    list.truncate(max);
+}
+
+pub fn now_secs() -> u64 {
+    secs(SystemTime::now())
+}
+
+fn secs(time: SystemTime) -> u64 {
+    time.duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FilesMode {
+    Open,
+    Save,
+}
+
+/// One row of the folder list: a folder or a drawing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    /// The name shown: a drawing without its extension.
+    pub label: String,
+    pub path: PathBuf,
+    pub folder: bool,
+    /// Seconds since 1970.
+    pub modified: Option<u64>,
+    /// The file and the images in its name.assets folder.
+    pub bytes: u64,
+    /// How many images its name.assets folder holds.
+    pub images: usize,
+}
+
+/// A recent drawing in the Open dialog.
+pub struct Preview {
+    pub path: PathBuf,
+    pub label: String,
+    pub at: u64,
+    pub missing: bool,
+    /// The cached preview picture's asset name, once it is drawn.
+    pub thumb: Arc<std::sync::OnceLock<String>>,
+    /// THUMB_PENDING, THUMB_READY or THUMB_NONE; a worker thread moves it on.
+    pub state: Arc<AtomicU8>,
+}
+
+pub const THUMB_PENDING: u8 = 0;
+pub const THUMB_READY: u8 = 1;
+pub const THUMB_NONE: u8 = 2;
+
+impl Preview {
+    pub fn state(&self) -> u8 {
+        self.state.load(Ordering::Acquire)
+    }
+}
+
+/// Everything the dialog shows. Closing it drops this value.
+pub struct FilesDialog {
+    pub mode: FilesMode,
+    pub folder: PathBuf,
+    /// Folders visited before this one, for Back.
+    pub back: Vec<PathBuf>,
+    pub entries: Vec<Entry>,
+    pub listing_error: Option<String>,
+    pub previews: Vec<Preview>,
+    /// The thumbnails folder's pictures, sharing the window's image cache and waker.
+    pub thumbs: Option<Assets>,
+    /// How far the previews had got when the window last drew them; see files_poll.
+    pub thumbs_seen: u64,
+    pub selected: Option<PathBuf>,
+    /// Open: narrows the recents and the folder list.
+    pub filter: TextEdit,
+    /// Save As: the new file's name.
+    pub name: TextEdit,
+    /// The typed path while Ctrl+L is in use.
+    pub path_edit: Option<TextEdit>,
+    /// The new folder's name while one is being made.
+    pub new_folder: Option<TextEdit>,
+    /// Save As: the images go inside the file.
+    pub embed: bool,
+    /// Save As: the size of the drawing's JSON and of the images it uses.
+    pub drawing_bytes: u64,
+    pub image_bytes: u64,
+    pub image_count: usize,
+    pub error: Option<String>,
+}
+
+impl FilesDialog {
+    /// The folder rows that match the filter.
+    pub fn visible(&self) -> Vec<&Entry> {
+        let filter = self.filter_text();
+        self.entries
+            .iter()
+            .filter(|e| filter.is_empty() || e.label.to_lowercase().contains(&filter))
+            .collect()
+    }
+
+    /// The recent drawings that match the filter.
+    pub fn visible_previews(&self) -> Vec<&Preview> {
+        let filter = self.filter_text();
+        self.previews
+            .iter()
+            .filter(|p| filter.is_empty() || p.label.to_lowercase().contains(&filter))
+            .collect()
+    }
+
+    fn filter_text(&self) -> String {
+        if self.mode == FilesMode::Open {
+            self.filter.text.trim().to_lowercase()
+        } else {
+            String::new()
+        }
+    }
+
+    /// Save As: the full path the name stands for, or why it cannot be used.
+    pub fn target(&self) -> Result<PathBuf, String> {
+        Ok(self.folder.join(file_name(&self.name.text)?))
+    }
+
+    /// The size the saved file and its images folder will take, in words.
+    pub fn estimate(&self) -> String {
+        let image_words = match self.image_count {
+            0 => return format!("About {}", human_bytes(self.drawing_bytes)),
+            1 => "1 image".to_string(),
+            n => format!("{n} images"),
+        };
+        if self.embed {
+            // Base64 turns 3 bytes into 4.
+            let inside = self.image_bytes.div_ceil(3) * 4;
+            format!(
+                "About {} in one file: drawing {} + {image_words} {}",
+                human_bytes(self.drawing_bytes + inside),
+                human_bytes(self.drawing_bytes),
+                human_bytes(inside)
+            )
+        } else {
+            let folder = self
+                .target()
+                .ok()
+                .map(|p| assets::folder_for(&p))
+                .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .unwrap_or_else(|| "name.assets".into());
+            format!(
+                "About {}: drawing {} + {image_words} {} in {folder}/",
+                human_bytes(self.drawing_bytes + self.image_bytes),
+                human_bytes(self.drawing_bytes),
+                human_bytes(self.image_bytes)
+            )
+        }
+    }
+}
+
+/// The file name Save As writes for what was typed: the extension is added when there is none.
+pub fn file_name(typed: &str) -> Result<String, String> {
+    let name = typed.trim();
+    if name.is_empty() {
+        return Err("Type a name for the drawing.".into());
+    }
+    if name.contains('/') || name.contains('\\') || name == "." || name == ".." {
+        return Err("A name cannot contain / or \\. Choose the folder on the left.".into());
+    }
+    if name.starts_with('.') {
+        return Err("A name that starts with a dot would be hidden.".into());
+    }
+    Ok(if name.to_lowercase().ends_with(".json") {
+        name.to_string()
+    } else {
+        format!("{name}{EXTENSION}")
+    })
+}
+
+/// A drawing's name without its extension.
+pub fn label(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    name.strip_suffix(EXTENSION)
+        .or_else(|| name.strip_suffix(".json"))
+        .map(str::to_string)
+        .unwrap_or(name)
+}
+
+pub fn is_drawing(name: &str) -> bool {
+    name.ends_with(EXTENSION)
+}
+
+/// The folders and drawings in a folder: folders first by name, then drawings newest first.
+/// Hidden files and the name.assets folders that belong to drawings are left out.
+pub fn list(folder: &Path) -> Result<Vec<Entry>, String> {
+    let read = std::fs::read_dir(folder).map_err(|e| format!("Cannot read this folder: {e}"))?;
+    let mut entries = Vec::new();
+    for item in read.flatten() {
+        let name = item.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') {
+            continue;
+        }
+        let path = item.path();
+        // Follows links, so a linked folder can be opened.
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
+        let modified = meta.modified().ok().map(secs);
+        if meta.is_dir() {
+            if name.ends_with(".assets") {
+                continue;
+            }
+            entries.push(Entry {
+                label: name,
+                path,
+                folder: true,
+                modified,
+                bytes: 0,
+                images: 0,
+            });
+        } else if meta.is_file() && is_drawing(&name) {
+            let (image_bytes, images) = folder_bytes(&assets::folder_for(&path));
+            entries.push(Entry {
+                label: label(&path),
+                path,
+                folder: false,
+                modified,
+                bytes: meta.len() + image_bytes,
+                images,
+            });
+        }
+        if entries.len() >= MAX_ENTRIES {
+            break;
+        }
+    }
+    entries.sort_by(|a, b| match (a.folder, b.folder) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        (true, true) => a.label.to_lowercase().cmp(&b.label.to_lowercase()),
+        (false, false) => b.modified.cmp(&a.modified).then(a.label.cmp(&b.label)),
+    });
+    Ok(entries)
+}
+
+/// The bytes and number of files directly inside a folder, or nothing when it does not exist.
+fn folder_bytes(folder: &Path) -> (u64, usize) {
+    let Ok(read) = std::fs::read_dir(folder) else {
+        return (0, 0);
+    };
+    read.flatten()
+        .filter_map(|item| item.metadata().ok())
+        .filter(|meta| meta.is_file())
+        .fold((0, 0), |(bytes, count), meta| {
+            (bytes + meta.len(), count + 1)
+        })
+}
+
+/// The usual folders, in order: OpenDraw's own, then home and the standard ones that exist.
+pub fn places() -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    if let Ok(dir) = super::document::drawings_directory() {
+        out.push(("OpenDraw".to_string(), dir));
+    }
+    if let Some(dirs) = directories::UserDirs::new() {
+        out.push(("Home".to_string(), dirs.home_dir().to_path_buf()));
+        for (name, dir) in [
+            ("Desktop", dirs.desktop_dir()),
+            ("Documents", dirs.document_dir()),
+            ("Downloads", dirs.download_dir()),
+            ("Pictures", dirs.picture_dir()),
+        ] {
+            if let Some(dir) = dir.filter(|d| d.is_dir()) {
+                out.push((name.to_string(), dir.to_path_buf()));
+            }
+        }
+    }
+    out
+}
+
+pub fn home() -> Option<PathBuf> {
+    directories::UserDirs::new().map(|d| d.home_dir().to_path_buf())
+}
+
+/// A typed path, with ~ for the home folder.
+fn expand(typed: &str) -> PathBuf {
+    let typed = typed.trim();
+    if (typed == "~" || typed.starts_with("~/"))
+        && let Some(home) = home()
+    {
+        return home.join(typed.trim_start_matches('~').trim_start_matches('/'));
+    }
+    PathBuf::from(typed)
+}
+
+/// The path as the dialog shows it, with ~ for the home folder.
+pub fn display(path: &Path) -> String {
+    if let Some(home) = home()
+        && let Ok(rest) = path.strip_prefix(&home)
+    {
+        return if rest.as_os_str().is_empty() {
+            "~".into()
+        } else {
+            format!("~/{}", rest.display())
+        };
+    }
+    path.display().to_string()
+}
+
+pub fn human_bytes(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    let b = bytes as f64;
+    if bytes < 1024 {
+        format!("{bytes} bytes")
+    } else if b < KB * KB {
+        format!("{:.0} KB", (b / KB).max(1.0))
+    } else if b < KB * KB * KB {
+        format!("{:.1} MB", b / KB / KB)
+    } else {
+        format!("{:.1} GB", b / KB / KB / KB)
+    }
+}
+
+/// "just now", "5 min ago", "3 h ago", "yesterday", "4 days ago", or a date.
+pub fn ago(then: u64, now: u64) -> String {
+    let seconds = now.saturating_sub(then);
+    match seconds {
+        0..60 => "just now".into(),
+        60..3_600 => format!("{} min ago", seconds / 60),
+        3_600..86_400 => format!("{} h ago", seconds / 3_600),
+        86_400..172_800 => "yesterday".into(),
+        172_800..604_800 => format!("{} days ago", seconds / 86_400),
+        _ => chrono::DateTime::from_timestamp(then as i64, 0)
+            .map(|t| {
+                t.with_timezone(&chrono::Local)
+                    .format("%b %-d, %Y")
+                    .to_string()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// A name in the folder no file has yet: stem, else stem-2, stem-3…
+fn free_name(folder: &Path, stem: &str) -> String {
+    if !folder.join(format!("{stem}{EXTENSION}")).exists() {
+        return stem.to_string();
+    }
+    (2..1_000)
+        .map(|n| format!("{stem}-{n}"))
+        .find(|name| !folder.join(format!("{name}{EXTENSION}")).exists())
+        .unwrap_or_else(|| stem.to_string())
+}
+
+impl AppState {
+    /// Ctrl+O and File > Open: the dialog with recent drawings.
+    pub fn open_file(&mut self, tx: &mut Tx) {
+        self.open_files(FilesMode::Open, false, tx);
+    }
+
+    /// Ctrl+Shift+S and File > Save as.
+    pub fn save_as(&mut self, tx: &mut Tx) {
+        self.open_files(FilesMode::Save, self.store.document.embed_assets, tx);
+    }
+
+    /// File > Save as single file: Save As with "Single file" ticked.
+    pub fn save_as_single(&mut self, tx: &mut Tx) {
+        self.open_files(FilesMode::Save, true, tx);
+    }
+
+    fn open_files(&mut self, mode: FilesMode, embed: bool, tx: &mut Tx) {
+        if mode == FilesMode::Save {
+            self.settle_text();
+        }
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        self.reload_recents();
+        let folder = self.start_folder();
+        let stem = self
+            .file
+            .as_deref()
+            .map(label)
+            .unwrap_or_else(|| "drawing".into());
+        let mut dialog = FilesDialog {
+            mode,
+            folder: folder.clone(),
+            back: Vec::new(),
+            entries: Vec::new(),
+            listing_error: None,
+            previews: Vec::new(),
+            thumbs: None,
+            thumbs_seen: 0,
+            selected: None,
+            filter: TextEdit::new(""),
+            name: TextEdit::new(free_name(&folder, &stem)),
+            path_edit: None,
+            new_folder: None,
+            embed,
+            drawing_bytes: 0,
+            image_bytes: 0,
+            image_count: 0,
+            error: None,
+        };
+        match mode {
+            FilesMode::Open => {
+                dialog.previews = self.previews();
+                dialog.thumbs = self.thumbs_dir().map(|dir| self.assets.for_folder(dir));
+            }
+            FilesMode::Save => {
+                dialog.drawing_bytes = serde_json::to_vec(&self.store.document)
+                    .map(|b| b.len() as u64)
+                    .unwrap_or(0);
+                let folders = self.assets.folders();
+                for name in assets::referenced(&self.store.document) {
+                    if let Some(meta) = folders
+                        .iter()
+                        .find_map(|f| std::fs::metadata(f.join(name)).ok())
+                    {
+                        dialog.image_bytes += meta.len();
+                        dialog.image_count += 1;
+                    }
+                }
+            }
+        }
+        relist(&mut dialog);
+        self.files = Some(dialog);
+        self.popover = None;
+        self.modal = Modal::Files;
+        tx.focus(
+            if mode == FilesMode::Open {
+                FILTER_KEY
+            } else {
+                NAME_KEY
+            },
+            false,
+        );
+    }
+
+    /// The current drawing's folder, else the newest recent folder that exists, else OpenDraw's.
+    fn start_folder(&self) -> PathBuf {
+        if let Some(parent) = self.file.as_deref().and_then(Path::parent)
+            && parent.is_dir()
+        {
+            return parent.to_path_buf();
+        }
+        if let Some(item) = self.recents.folders.iter().find(|i| i.path.is_dir()) {
+            return item.path.clone();
+        }
+        super::document::drawings_directory()
+            .ok()
+            .or_else(home)
+            .unwrap_or_else(|| PathBuf::from("/"))
+    }
+
+    /// Where preview pictures are kept: beside the recent list. None in tests and snapshots.
+    fn thumbs_dir(&self) -> Option<PathBuf> {
+        self.recents_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(|dir| dir.join("thumbnails"))
+    }
+
+    /// The recent drawings, each with its cached preview or one drawn in the background. A
+    /// drawing too large to read quickly, empty, or missing has no preview.
+    fn previews(&self) -> Vec<Preview> {
+        let dark = self.dark.get();
+        let thumbs = self.thumbs_dir();
+        let mut jobs = Vec::new();
+        let previews = self
+            .recents
+            .files
+            .iter()
+            .take(MAX_PREVIEWS)
+            .map(|item| {
+                let path = item.path.clone();
+                let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file());
+                let state = Arc::new(AtomicU8::new(THUMB_NONE));
+                let thumb = Arc::new(std::sync::OnceLock::new());
+                if let (Some(meta), Some(dir)) = (&meta, &thumbs) {
+                    let key = dir.join(thumb_key(&path, meta, dark));
+                    if let Some(name) = cached_thumbnail(&key) {
+                        state.store(THUMB_READY, Ordering::Release);
+                        let _ = thumb.set(name);
+                    } else if meta.len() <= MAX_PREVIEW_BYTES {
+                        state.store(THUMB_PENDING, Ordering::Release);
+                        jobs.push(ThumbJob {
+                            path: path.clone(),
+                            key,
+                            dark,
+                            state: state.clone(),
+                            thumb: thumb.clone(),
+                        });
+                    }
+                }
+                Preview {
+                    label: label(&path),
+                    at: item.at,
+                    missing: meta.is_none(),
+                    thumb,
+                    state,
+                    path,
+                }
+            })
+            .collect();
+        if let Some(dir) = thumbs {
+            let waker = self.waker.clone();
+            // One worker draws them in turn, newest first, so the window is never starved.
+            let _ = std::thread::Builder::new()
+                .name("opendraw-thumbnails".into())
+                .spawn(move || {
+                    prune_thumbnails(&dir);
+                    for job in jobs {
+                        let ok = match draw_thumbnail(&job) {
+                            Ok(name) => job.thumb.set(name).is_ok(),
+                            Err(_) => false,
+                        };
+                        job.state
+                            .store(if ok { THUMB_READY } else { THUMB_NONE }, Ordering::Release);
+                        crate::ai::wake(&waker);
+                    }
+                });
+        }
+        previews
+    }
+
+    /// Whether a preview was drawn or its picture loaded since the window last drew the dialog.
+    /// Called from the poll hook: the worker and the image loader only wake the window.
+    pub(super) fn files_poll(&mut self) -> bool {
+        let Some(dialog) = &mut self.files else {
+            return false;
+        };
+        let mut progress = 0u64;
+        for preview in &dialog.previews {
+            let state = preview.state();
+            progress += u64::from(state != THUMB_PENDING);
+            if let (THUMB_READY, Some(name), Some(thumbs)) =
+                (state, preview.thumb.get(), &dialog.thumbs)
+                && !matches!(thumbs.picture(name), assets::Picture::Loading)
+            {
+                progress += 1;
+            }
+        }
+        let changed = progress != dialog.thumbs_seen;
+        dialog.thumbs_seen = progress;
+        changed
+    }
+
+    /// Reads the list again, so a drawing saved in another window shows here too.
+    fn reload_recents(&mut self) {
+        if let Some(path) = &self.recents_path {
+            self.recents = Recents::load(path);
+        }
+    }
+
+    /// Puts a drawing that was just opened or saved at the top of the recent lists.
+    pub(super) fn remember_recent(&mut self, file: &Path) {
+        self.reload_recents();
+        self.recents.remember(file, now_secs());
+        if let Some(path) = &self.recents_path {
+            // Recents are a convenience: failing to write them never stops an open or a save.
+            let _ = self.recents.save(path);
+        }
+    }
+
+    /// Takes a missing drawing or folder off the recent lists.
+    pub fn forget_recent(&mut self, path: &Path) {
+        self.reload_recents();
+        self.recents.forget(path);
+        if let Some(file) = &self.recents_path {
+            let _ = self.recents.save(file);
+        }
+        if let Some(dialog) = &mut self.files {
+            dialog.previews.retain(|p| p.path != path);
+        }
+    }
+
+    pub fn close_files(&mut self) {
+        self.files = None;
+        if self.modal == Modal::Files {
+            self.modal = Modal::None;
+        }
+    }
+
+    pub fn files_go(&mut self, folder: PathBuf) {
+        let Some(dialog) = &mut self.files else {
+            return;
+        };
+        if dialog.folder != folder {
+            let previous = std::mem::replace(&mut dialog.folder, folder);
+            dialog.back.push(previous);
+        }
+        dialog.path_edit = None;
+        dialog.new_folder = None;
+        relist(dialog);
+    }
+
+    pub fn files_back(&mut self) {
+        let Some(dialog) = &mut self.files else {
+            return;
+        };
+        if let Some(folder) = dialog.back.pop() {
+            dialog.folder = folder;
+            dialog.path_edit = None;
+            relist(dialog);
+        }
+    }
+
+    pub fn files_up(&mut self) {
+        let parent = self
+            .files
+            .as_ref()
+            .and_then(|d| d.folder.parent().map(Path::to_path_buf));
+        if let Some(parent) = parent {
+            self.files_go(parent);
+        }
+    }
+
+    pub fn files_select(&mut self, path: PathBuf) {
+        let Some(dialog) = &mut self.files else {
+            return;
+        };
+        if dialog.mode == FilesMode::Save && !path.is_dir() {
+            dialog.name = TextEdit::new(label(&path));
+        }
+        dialog.selected = Some(path);
+        dialog.error = None;
+    }
+
+    /// Double-click or Enter on a row: a folder opens, a drawing opens (Open) or lends its
+    /// name (Save As).
+    pub fn files_activate(&mut self, path: PathBuf) {
+        if path.is_dir() {
+            self.files_go(path);
+            return;
+        }
+        match self.files.as_ref().map(|d| d.mode) {
+            Some(FilesMode::Open) => self.files_open(path),
+            Some(FilesMode::Save) => self.files_select(path),
+            None => {}
+        }
+    }
+
+    /// The Open or Save button, or Enter.
+    pub fn files_confirm(&mut self) {
+        let Some(dialog) = &self.files else {
+            return;
+        };
+        if dialog.path_edit.is_some() {
+            self.files_submit_path();
+            return;
+        }
+        if dialog.new_folder.is_some() {
+            self.files_create_folder();
+            return;
+        }
+        match dialog.mode {
+            FilesMode::Save => self.files_save(),
+            FilesMode::Open => match dialog.selected.clone() {
+                Some(path) => self.files_activate(path),
+                None => self.files_error("Choose a drawing to open."),
+            },
+        }
+    }
+
+    fn files_error(&mut self, message: impl Into<String>) {
+        if let Some(dialog) = &mut self.files {
+            dialog.error = Some(message.into());
+        }
+    }
+
+    /// Reads the drawing and closes the dialog. An unsaved canvas still asks first.
+    pub fn files_open(&mut self, path: PathBuf) {
+        match self.read_for_open(&path) {
+            Ok(action) => {
+                self.close_files();
+                self.request_document_action(action);
+            }
+            Err(e) => self.files_error(e),
+        }
+    }
+
+    /// File > a recent drawing.
+    pub fn open_recent(&mut self, path: PathBuf) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        match self.read_for_open(&path) {
+            Ok(action) => self.request_document_action(action),
+            Err(e) => self.error = Some(e),
+        }
+    }
+
+    fn read_for_open(&mut self, path: &Path) -> Result<DocumentAction, String> {
+        // Flush before reading, including when reopening the current file.
+        if let Some(p) = &self.persistence {
+            p.flush()
+                .map_err(|e| format!("Save the current drawing as a copy before switching: {e}"))?;
+        }
+        match persistence::load(path) {
+            Ok((document, Some(bytes))) => Ok(DocumentAction::Open {
+                path: path.to_path_buf(),
+                document,
+                bytes: Some(bytes),
+            }),
+            Ok((_, None)) => Err("That drawing no longer exists.".into()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn files_save(&mut self) {
+        let Some(dialog) = &self.files else {
+            return;
+        };
+        let embed = dialog.embed;
+        let folder = dialog.folder.clone();
+        let path = match dialog.target() {
+            Ok(path) => path,
+            Err(e) => return self.files_error(e),
+        };
+        if path.exists() {
+            return self.files_error(
+                "A file with this name is already here. Choose another name to keep it.",
+            );
+        }
+        if !folder.is_dir()
+            && let Err(e) = std::fs::create_dir_all(&folder)
+        {
+            return self.files_error(format!("Cannot make this folder: {e}"));
+        }
+        match self.save_named(path, embed) {
+            Ok(()) => self.close_files(),
+            Err(e) => self.files_error(e),
+        }
+    }
+
+    pub fn files_toggle_embed(&mut self) {
+        if let Some(dialog) = &mut self.files {
+            dialog.embed = !dialog.embed;
+        }
+    }
+
+    /// Ctrl+L: type a folder or a drawing's path.
+    pub fn files_edit_path(&mut self, tx: &mut Tx) {
+        if let Some(dialog) = &mut self.files {
+            let mut shown = display(&dialog.folder);
+            if !shown.ends_with('/') {
+                shown.push('/');
+            }
+            dialog.path_edit = Some(TextEdit::new(shown));
+            dialog.new_folder = None;
+            tx.focus(PATH_KEY, false);
+        }
+    }
+
+    pub fn files_cancel_path(&mut self) {
+        if let Some(dialog) = &mut self.files {
+            dialog.path_edit = None;
+        }
+    }
+
+    /// A typed folder opens in the list. A typed drawing opens (Open) or names the file in its
+    /// folder (Save As).
+    pub fn files_submit_path(&mut self) {
+        let Some(typed) = self
+            .files
+            .as_ref()
+            .and_then(|d| d.path_edit.as_ref())
+            .map(|e| e.text.clone())
+        else {
+            return;
+        };
+        let path = expand(&typed);
+        if !path.is_absolute() {
+            return self.files_error("Type a full path, starting with / or ~.");
+        }
+        if path.is_dir() {
+            return self.files_go(path);
+        }
+        let mode = self.files.as_ref().map(|d| d.mode);
+        match mode {
+            Some(FilesMode::Open) if path.is_file() => self.files_open(path),
+            Some(FilesMode::Save) if path.parent().is_some_and(Path::is_dir) => {
+                let parent = path.parent().unwrap_or(&path).to_path_buf();
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                self.files_go(parent);
+                if let Some(dialog) = &mut self.files {
+                    dialog.name = TextEdit::new(name);
+                }
+            }
+            _ => self.files_error(format!("There is no {} here.", display(&path))),
+        }
+    }
+
+    pub fn files_begin_new_folder(&mut self, tx: &mut Tx) {
+        if let Some(dialog) = &mut self.files {
+            dialog.new_folder = Some(TextEdit::new("New folder"));
+            dialog.path_edit = None;
+            tx.focus(NEW_FOLDER_KEY, false);
+        }
+    }
+
+    pub fn files_cancel_new_folder(&mut self) {
+        if let Some(dialog) = &mut self.files {
+            dialog.new_folder = None;
+        }
+    }
+
+    pub fn files_create_folder(&mut self) {
+        let Some(dialog) = &self.files else {
+            return;
+        };
+        let Some(name) = dialog
+            .new_folder
+            .as_ref()
+            .map(|e| e.text.trim().to_string())
+        else {
+            return;
+        };
+        if name.is_empty() || name.contains('/') || name == "." || name == ".." {
+            return self.files_error("Type a folder name without /.");
+        }
+        let path = dialog.folder.join(&name);
+        let made = std::fs::create_dir_all(&dialog.folder)
+            .and_then(|_| std::fs::create_dir(&path))
+            .map_err(|e| format!("Cannot make the folder: {e}"));
+        match made {
+            Ok(()) => self.files_go(path),
+            Err(e) => self.files_error(e),
+        }
+    }
+
+    /// "Other folder…": the desktop's own folder chooser, then the list shows that folder.
+    pub fn files_other_folder(&mut self, tx: &mut Tx) {
+        let directory = self
+            .files
+            .as_ref()
+            .map(|d| d.folder.clone())
+            .filter(|f| f.is_dir());
+        tx.open_folder(
+            FileDialogOptions {
+                title: "Choose a folder".into(),
+                directory,
+                ..Default::default()
+            },
+            |s: &mut AppState, result, _| match result {
+                Ok(Some(folder)) => s.files_go(folder),
+                Ok(None) => {}
+                Err(e) => s.files_error(e.to_string()),
+            },
+        );
+    }
+
+    /// Moves the selection through the folder list.
+    pub fn files_step(&mut self, by: isize) {
+        let Some(dialog) = &mut self.files else {
+            return;
+        };
+        let visible: Vec<PathBuf> = dialog.visible().iter().map(|e| e.path.clone()).collect();
+        if visible.is_empty() {
+            return;
+        }
+        let at = dialog
+            .selected
+            .as_ref()
+            .and_then(|s| visible.iter().position(|p| p == s));
+        let next = match at {
+            None if by > 0 => 0,
+            None => visible.len() - 1,
+            Some(i) => (i as isize + by).clamp(0, visible.len() as isize - 1) as usize,
+        };
+        let path = visible[next].clone();
+        self.files_select(path);
+    }
+
+    /// The dialog's own keys. They come before the text fields, which keep everything else.
+    pub fn files_key(&mut self, ev: &KeyEvent, tx: &mut Tx) -> bool {
+        let Some(dialog) = &self.files else {
+            return false;
+        };
+        let typing_path = dialog.path_edit.is_some();
+        let naming_folder = dialog.new_folder.is_some();
+        let filter_empty = dialog.filter.text.is_empty();
+        let mode = dialog.mode;
+        match &ev.key {
+            Key::Escape if typing_path => self.files_cancel_path(),
+            Key::Escape if naming_folder => self.files_cancel_new_folder(),
+            Key::Escape => self.close_files(),
+            Key::Enter => self.files_confirm(),
+            Key::Up if ev.mods.alt => self.files_up(),
+            Key::Left if ev.mods.alt => self.files_back(),
+            Key::Up if !typing_path && !naming_folder => self.files_step(-1),
+            Key::Down if !typing_path && !naming_folder => self.files_step(1),
+            Key::Backspace
+                if mode == FilesMode::Open && filter_empty && !typing_path && !naming_folder =>
+            {
+                self.files_up()
+            }
+            Key::Command('l') => self.files_edit_path(tx),
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// A preview picture to draw.
+struct ThumbJob {
+    path: PathBuf,
+    /// The key file that will name the picture.
+    key: PathBuf,
+    dark: bool,
+    state: Arc<AtomicU8>,
+    thumb: Arc<std::sync::OnceLock<String>>,
+}
+
+/// The key file for a drawing's preview. It changes when the drawing's file or the theme does,
+/// and holds the picture's own name: pictures are named by their content, as image assets are,
+/// so the window's image loader reads and checks them.
+fn thumb_key(path: &Path, meta: &std::fs::Metadata, dark: bool) -> String {
+    use sha2::{Digest, Sha256};
+    let modified = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let key = format!(
+        "thumbnail-v1|{}|{modified}|{}|{dark}",
+        path.display(),
+        meta.len()
+    );
+    let hash = Sha256::digest(key.as_bytes());
+    let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    format!("key-{hex}")
+}
+
+/// The picture a key file names, when both are still there.
+fn cached_thumbnail(key: &Path) -> Option<String> {
+    let name = std::fs::read_to_string(key).ok()?.trim().to_string();
+    let dir = key.parent()?;
+    (crate::scene::valid_asset(&name) && dir.join(&name).is_file()).then_some(name)
+}
+
+/// Draws the drawing's ink, framed to the card's proportions, with this program in snapshot
+/// mode, as File > Export draws a PNG. Returns the picture's name.
+fn draw_thumbnail(job: &ThumbJob) -> Result<String, String> {
+    let bytes = std::fs::read(&job.path).map_err(|e| e.to_string())?;
+    let document = persistence::read_document(&bytes).map_err(|e| e.to_string())?;
+    document.validate()?;
+    let b = crate::geometry::content_bounds(&document, |_| true).ok_or("The drawing is empty")?;
+    let pad = 24.0;
+    let (bw, bh) = (b[2] - b[0] + 2.0 * pad, b[3] - b[1] + 2.0 * pad);
+    let aspect = THUMB_PIXELS[0] as f32 / THUMB_PIXELS[1] as f32;
+    let (w, h) = if bw / bh > aspect {
+        (bw, bw / aspect)
+    } else {
+        (bh * aspect, bh)
+    };
+    let (x, y) = ((b[0] + b[2] - w) / 2.0, (b[1] + b[3] - h) / 2.0);
+    let dir = job.key.parent().ok_or("No thumbnails folder")?;
+    persistence::create_private_dir(dir)?;
+    let temp = dir.join(format!(".drawing-{}.png", uuid::Uuid::new_v4().simple()));
+    let output = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
+        .arg("--headless-document")
+        .arg(&job.path)
+        .args([
+            "--canvas-only",
+            "--plain",
+            "--view",
+            &[x, y, w, h].map(|n| n.to_string()).join(","),
+            "--size",
+            &format!("{}x{}", THUMB_PIXELS[0], THUMB_PIXELS[1]),
+            "--theme",
+            if job.dark { "dark" } else { "light" },
+        ])
+        .arg("--assets")
+        .arg(assets::home_folder(&job.path, document.embed_assets))
+        .arg("--snap")
+        .arg(&temp)
+        .args(["--frames", "1", "--scale", "1"])
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env_remove("OPENDRAW_RECENT_FILE")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() || !temp.is_file() {
+        let _ = std::fs::remove_file(&temp);
+        let why = String::from_utf8_lossy(&output.stderr);
+        return Err(format!(
+            "Could not draw the preview: {}",
+            why.lines().last().unwrap_or("").trim()
+        ));
+    }
+    let stored = (|| -> Result<String, String> {
+        let bytes = std::fs::read(&temp).map_err(|e| e.to_string())?;
+        let name = assets::name_for(&bytes, "png");
+        std::fs::rename(&temp, dir.join(&name)).map_err(|e| e.to_string())?;
+        persistence::atomic_write(&job.key, name.as_bytes())?;
+        Ok(name)
+    })();
+    let _ = std::fs::remove_file(&temp);
+    stored
+}
+
+/// Deletes previews and keys older than a month. The next Open dialog draws them again.
+fn prune_thumbnails(dir: &Path) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for item in read.flatten() {
+        let old = item
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age > THUMB_MAX_AGE);
+        if old {
+            let _ = std::fs::remove_file(item.path());
+        }
+    }
+}
+
+fn relist(dialog: &mut FilesDialog) {
+    dialog.selected = None;
+    dialog.error = None;
+    if !dialog.folder.exists() {
+        dialog.entries.clear();
+        dialog.listing_error = None;
+        return;
+    }
+    match list(&dialog.folder) {
+        Ok(entries) => {
+            dialog.entries = entries;
+            dialog.listing_error = None;
+        }
+        Err(e) => {
+            dialog.entries.clear();
+            dialog.listing_error = Some(e);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "opendraw-files-{name}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn recents_keep_the_newest_first_without_duplicates_and_drop_the_oldest() {
+        let mut recents = Recents::default();
+        for i in 0..20 {
+            recents.remember(
+                Path::new(&format!("/d/{}/f{i}.rune-canvas.json", i % 10)),
+                i,
+            );
+        }
+        recents.remember(Path::new("/d/3/f3.rune-canvas.json"), 99);
+        assert_eq!(recents.files.len(), MAX_RECENT_FILES);
+        assert_eq!(recents.files[0].path, Path::new("/d/3/f3.rune-canvas.json"));
+        assert_eq!(
+            recents.files[1].path,
+            Path::new("/d/9/f19.rune-canvas.json")
+        );
+        assert_eq!(recents.folders.len(), MAX_RECENT_FOLDERS);
+        assert_eq!(recents.folders[0].path, Path::new("/d/3"));
+        assert_eq!(
+            recents
+                .folders
+                .iter()
+                .filter(|f| f.path == Path::new("/d/3"))
+                .count(),
+            1
+        );
+        recents.forget(Path::new("/d/3"));
+        assert!(recents.folders.iter().all(|f| f.path != Path::new("/d/3")));
+    }
+
+    #[test]
+    fn recents_round_trip_through_their_file() {
+        let dir = temp("recents");
+        let file = dir.join("recent.json");
+        let mut recents = Recents::default();
+        recents.remember(&dir.join("a.rune-canvas.json"), 5);
+        recents.save(&file).unwrap();
+        assert_eq!(Recents::load(&file), recents);
+        assert_eq!(Recents::load(&dir.join("missing.json")), Recents::default());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn names_get_the_extension_and_unsafe_names_are_refused() {
+        assert_eq!(file_name(" plan ").unwrap(), "plan.rune-canvas.json");
+        assert_eq!(file_name("plan.json").unwrap(), "plan.json");
+        assert_eq!(
+            file_name("plan.rune-canvas.json").unwrap(),
+            "plan.rune-canvas.json"
+        );
+        for bad in ["", "  ", "a/b", "..", ".hidden"] {
+            assert!(file_name(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(label(Path::new("/x/plan.rune-canvas.json")), "plan");
+        assert_eq!(label(Path::new("/x/old.json")), "old");
+    }
+
+    #[test]
+    fn the_list_shows_folders_then_drawings_and_hides_assets_and_other_files() {
+        let dir = temp("list");
+        std::fs::create_dir(dir.join("zeta")).unwrap();
+        std::fs::create_dir(dir.join("Alpha")).unwrap();
+        std::fs::create_dir(dir.join(".hidden")).unwrap();
+        std::fs::write(dir.join("plan.rune-canvas.json"), b"{}").unwrap();
+        std::fs::create_dir(dir.join("plan.assets")).unwrap();
+        std::fs::write(dir.join("plan.assets/sha256-x.png"), vec![0u8; 1000]).unwrap();
+        std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        std::fs::write(dir.join("package.json"), b"{}").unwrap();
+        let entries = list(&dir).unwrap();
+        let labels: Vec<_> = entries.iter().map(|e| e.label.as_str()).collect();
+        assert_eq!(labels, ["Alpha", "zeta", "plan"]);
+        assert_eq!(entries[2].bytes, 1002);
+        assert_eq!(entries[2].images, 1);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn free_names_never_reuse_an_existing_drawing() {
+        let dir = temp("free");
+        assert_eq!(free_name(&dir, "drawing"), "drawing");
+        std::fs::write(dir.join("drawing.rune-canvas.json"), b"{}").unwrap();
+        std::fs::write(dir.join("drawing-2.rune-canvas.json"), b"{}").unwrap();
+        assert_eq!(free_name(&dir, "drawing"), "drawing-3");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sizes_and_times_read_as_words() {
+        assert_eq!(human_bytes(900), "900 bytes");
+        assert_eq!(human_bytes(48 * 1024), "48 KB");
+        assert_eq!(human_bytes(1_200 * 1024), "1.2 MB");
+        assert_eq!(ago(1_000, 1_030), "just now");
+        assert_eq!(ago(0, 7_200), "2 h ago");
+        assert_eq!(ago(0, 90_000), "yesterday");
+        assert_eq!(ago(0, 3 * 86_400), "3 days ago");
+    }
+}

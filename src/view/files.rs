@@ -1,0 +1,670 @@
+//! The Open and Save As dialog. Recent folders and the usual places sit on the left; recent
+//! drawings (with previews) and the folder's own drawings fill the right. "Other folder…" opens
+//! the desktop's chooser for anything else. The state and every action are in app/files.rs.
+use super::{Palette, button, centred, panel, scroll_body, small, title};
+use crate::app::AppState;
+use crate::app::files::{
+    self, Entry, FILTER_KEY, FilesDialog, FilesMode, NAME_KEY, NEW_FOLDER_KEY, PATH_KEY, Preview,
+};
+use crate::assets::{Assets, Picture};
+use rune::tok::type_;
+use rune::{Color, El, TextEdit, col, el, row, text, text_input};
+use std::path::{Path, PathBuf};
+
+const SIDEBAR: f32 = 200.0;
+const THUMB: [f32; 2] = [150.0, 94.0];
+
+fn error_color() -> Color {
+    rune::color::hex("#ae303c").unwrap()
+}
+
+pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+    let Some(d) = &s.files else {
+        return root;
+    };
+    let width = 920.0_f32.min(w - 32.0).max(320.0);
+    let height = 640.0_f32.min(h - 32.0).max(320.0);
+    let shade = el()
+        .key("files-shade")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .fill(Color::BLACK.alpha(0.30))
+        .on_press(|_: &mut AppState| {});
+    let open = d.mode == FilesMode::Open;
+
+    let header = row()
+        .w_full()
+        .center_y()
+        .child(
+            col()
+                .grow(1.0)
+                .gap(2.0)
+                .child(small(p, if open { "OPEN" } else { "SAVE AS" }))
+                .child(title(
+                    p,
+                    if open {
+                        "Open drawing"
+                    } else {
+                        "Save drawing as"
+                    },
+                )),
+        )
+        .child(small(p, "Ctrl+L types a path · Alt+↑ goes up"));
+
+    let mut card = panel(p)
+        .key("files-dialog")
+        .size(width, height)
+        .padding(18.0)
+        .gap(10.0)
+        .on_key_preview(|s: &mut AppState, ev: &rune::KeyEvent, tx: &mut rune::Tx| {
+            s.files_key(ev, tx)
+        })
+        .child(header);
+    if !open {
+        card = card.child(name_row(d, p));
+    }
+    card = card
+        .child(nav_row(d, p))
+        .child(
+            row()
+                .key("files-body")
+                .w_full()
+                .grow(1.0)
+                .min_h(0.0)
+                .gap(12.0)
+                .child(sidebar(s, d, p))
+                .child(main(d, p)),
+        )
+        .child(footer(d, p));
+    root.child(shade).child(centred(w, h, card))
+}
+
+fn field(edit: &TextEdit, key: &str, label: &str, p: &Palette) -> El {
+    text_input(edit, type_::BODY)
+        .key(key)
+        .label(label)
+        .single_line()
+        .caret(p.accent, p.wash)
+        .color(p.ink)
+        .h(34.0)
+        .padding(7.0)
+        .radius(7.0)
+        .fill(p.wash)
+}
+
+/// The dialog's text fields, for on_edit. The fallback is never edited: the fields exist only
+/// while the dialog and the edit do.
+fn name_edit(s: &mut AppState) -> &mut TextEdit {
+    match &mut s.files {
+        Some(d) => &mut d.name,
+        None => &mut s.edit,
+    }
+}
+
+fn filter_edit(s: &mut AppState) -> &mut TextEdit {
+    match &mut s.files {
+        Some(d) => &mut d.filter,
+        None => &mut s.edit,
+    }
+}
+
+fn path_edit(s: &mut AppState) -> &mut TextEdit {
+    match &mut s.files {
+        Some(FilesDialog {
+            path_edit: Some(e), ..
+        }) => e,
+        _ => &mut s.edit,
+    }
+}
+
+fn folder_edit(s: &mut AppState) -> &mut TextEdit {
+    match &mut s.files {
+        Some(FilesDialog {
+            new_folder: Some(e),
+            ..
+        }) => e,
+        _ => &mut s.edit,
+    }
+}
+
+fn name_row(d: &FilesDialog, p: &Palette) -> El {
+    row()
+        .w_full()
+        .center_y()
+        .gap(8.0)
+        .child(text("Name").font(type_::BODY).color(p.ink))
+        .child(
+            field(&d.name, NAME_KEY, "File name", p)
+                .grow(1.0)
+                .on_edit(name_edit)
+                .on_submit(|s: &mut AppState, _| s.files_confirm()),
+        )
+        .child(small(p, files::EXTENSION))
+}
+
+fn nav_row(d: &FilesDialog, p: &Palette) -> El {
+    let back = button(p, "‹", false)
+        .key("files-back")
+        .label("Back")
+        .help("Back (Alt+←)")
+        .opacity(if d.back.is_empty() { 0.4 } else { 1.0 })
+        .on_press(|s: &mut AppState| s.files_back());
+    let up = button(p, "↑", false)
+        .key("files-up")
+        .label("Up a folder")
+        .help("Up a folder (Alt+↑)")
+        .opacity(if d.folder.parent().is_some() {
+            1.0
+        } else {
+            0.4
+        })
+        .on_press(|s: &mut AppState| s.files_up());
+    let mut line = row().w_full().center_y().gap(6.0).child(back).child(up);
+    if let Some(edit) = &d.path_edit {
+        line = line
+            .child(
+                field(edit, PATH_KEY, "Folder or drawing path", p)
+                    .grow(1.0)
+                    .on_edit(path_edit)
+                    .on_submit(|s: &mut AppState, _| s.files_submit_path()),
+            )
+            .child(
+                button(p, "Go", true)
+                    .key("files-path-go")
+                    .on_press(|s: &mut AppState| s.files_submit_path()),
+            );
+    } else {
+        line = line.child(breadcrumb(&d.folder, p)).child(
+            button(p, "Type path", false)
+                .key("files-type-path")
+                .help("Type a folder or a drawing's path (Ctrl+L)")
+                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.files_edit_path(tx)),
+        );
+    }
+    if d.mode == FilesMode::Open && d.path_edit.is_none() {
+        line = line.child(
+            field(&d.filter, FILTER_KEY, "Filter drawings by name", p)
+                .w(200.0)
+                .placeholder("Type to filter", p.muted)
+                .on_edit(filter_edit)
+                .on_submit(|s: &mut AppState, _| s.files_confirm()),
+        );
+    }
+    line
+}
+
+/// The folder as clickable parts: Home / Pictures / OpenDraw. Long paths keep their start and
+/// their last three parts.
+fn breadcrumb(folder: &Path, p: &Palette) -> El {
+    let mut parts: Vec<(String, PathBuf)> = Vec::new();
+    let home = files::home();
+    let mut start = PathBuf::from("/");
+    if let Some(home) = home.as_ref().filter(|h| folder.starts_with(h)) {
+        parts.push(("Home".into(), home.clone()));
+        start = home.clone();
+    } else {
+        parts.push(("/".into(), start.clone()));
+    }
+    let mut at = start.clone();
+    if let Ok(rest) = folder.strip_prefix(&start) {
+        for part in rest.components() {
+            at = at.join(part);
+            parts.push((part.as_os_str().to_string_lossy().into_owned(), at.clone()));
+        }
+    }
+    let shown: Vec<Option<(String, PathBuf)>> = if parts.len() > 5 {
+        let mut v = vec![Some(parts[0].clone()), None];
+        v.extend(parts[parts.len() - 3..].iter().cloned().map(Some));
+        v
+    } else {
+        parts.into_iter().map(Some).collect()
+    };
+    let last = shown.len() - 1;
+    let from_root = home.as_ref().is_none_or(|h| !folder.starts_with(h));
+    let mut line = row()
+        .key("files-breadcrumb")
+        .grow(1.0)
+        .min_w(0.0)
+        .h(34.0)
+        .px(8.0)
+        .radius(7.0)
+        .fill(p.wash)
+        .center_y()
+        .gap(2.0)
+        .clip_rounded(7.0);
+    for (i, part) in shown.into_iter().enumerate() {
+        // The root is already a slash; no second one after it.
+        if i > 0 && !(i == 1 && from_root) {
+            line = line.child(small(p, "/"));
+        }
+        match part {
+            None => line = line.child(small(p, "…")),
+            Some((name, path)) => {
+                line = line.child(
+                    row()
+                        .key(format!("files-crumb-{i}"))
+                        .px(5.0)
+                        .py(3.0)
+                        .radius(5.0)
+                        .role("button")
+                        .label(format!("Go to {name}"))
+                        .focusable(true)
+                        .on_press(move |s: &mut AppState| s.files_go(path.clone()))
+                        .child(
+                            text(name)
+                                .font(type_::BODY)
+                                .color(if i == last { p.accent } else { p.ink })
+                                .nowrap(),
+                        ),
+                )
+            }
+        }
+    }
+    line
+}
+
+fn side_item(key: String, name: String, path: PathBuf, active: bool, p: &Palette) -> El {
+    let help = files::display(&path);
+    row()
+        .key(key)
+        .w_full()
+        .px(10.0)
+        .py(6.0)
+        .radius(6.0)
+        .fill(if active { p.wash } else { Color::TRANSPARENT })
+        .role("button")
+        .label(format!("Go to {name}"))
+        .help(help)
+        .focusable(true)
+        .on_press(move |s: &mut AppState| s.files_go(path.clone()))
+        .child(
+            text(name)
+                .font(type_::BODY)
+                .color(if active { p.accent } else { p.ink })
+                .truncate(),
+        )
+}
+
+fn sidebar(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
+    let mut list = col().w_full().gap(1.0).child(small(p, "RECENT FOLDERS"));
+    let folders: Vec<_> = s
+        .recents
+        .folders
+        .iter()
+        .filter(|f| f.path.is_dir())
+        .collect();
+    if folders.is_empty() {
+        list = list.child(small(p, "Folders you open or save in appear here.").wrap());
+    }
+    for (i, item) in folders.into_iter().enumerate() {
+        let name = item
+            .path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| files::display(&item.path));
+        list = list.child(side_item(
+            format!("files-recent-folder-{i}"),
+            name,
+            item.path.clone(),
+            d.folder == item.path,
+            p,
+        ));
+    }
+    list = list.child(el().h(8.0)).child(small(p, "PLACES"));
+    for (i, (name, path)) in files::places().into_iter().enumerate() {
+        let active = d.folder == path;
+        list = list.child(side_item(format!("files-place-{i}"), name, path, active, p));
+    }
+    col()
+        .key("files-sidebar")
+        .w(SIDEBAR)
+        .min_h(0.0)
+        .padding(8.0)
+        .gap(8.0)
+        .radius(10.0)
+        .fill(p.wash.alpha(0.45))
+        .child(scroll_body("files-sidebar-scroll", list).grow(1.0))
+        .child(
+            button(p, "Other folder…", false)
+                .key("files-other-folder")
+                .w_full()
+                .help("Pick any folder with the desktop's chooser")
+                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.files_other_folder(tx)),
+        )
+}
+
+fn main(d: &FilesDialog, p: &Palette) -> El {
+    let now = files::now_secs();
+    let open = d.mode == FilesMode::Open;
+    let mut body = col().w_full().gap(8.0);
+
+    if open {
+        let previews = d.visible_previews();
+        if !previews.is_empty() {
+            let mut cards = row().w_full().gap(10.0).flex_wrap();
+            for (i, preview) in previews.into_iter().enumerate() {
+                let selected = d.selected.as_ref() == Some(&preview.path);
+                cards = cards.child(preview_card(
+                    preview,
+                    d.thumbs.as_ref(),
+                    i,
+                    selected,
+                    now,
+                    p,
+                ));
+            }
+            body = body.child(small(p, "RECENT DRAWINGS")).child(cards);
+        }
+    }
+
+    let folder_name = d
+        .folder
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| files::display(&d.folder));
+    let mut heading = row()
+        .w_full()
+        .center_y()
+        .child(small(p, format!("IN {}", folder_name.to_uppercase())).grow(1.0));
+    if !open && d.new_folder.is_none() {
+        heading = heading.child(
+            button(p, "New folder", false)
+                .key("files-new-folder")
+                .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.files_begin_new_folder(tx)),
+        );
+    }
+    body = body.child(heading);
+
+    if let Some(edit) = &d.new_folder {
+        body = body.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .child(
+                    field(edit, NEW_FOLDER_KEY, "New folder name", p)
+                        .grow(1.0)
+                        .on_edit(folder_edit)
+                        .on_submit(|s: &mut AppState, _| s.files_create_folder()),
+                )
+                .child(
+                    button(p, "Create", true)
+                        .key("files-new-folder-create")
+                        .on_press(|s: &mut AppState| s.files_create_folder()),
+                )
+                .child(
+                    button(p, "Cancel", false)
+                        .key("files-new-folder-cancel")
+                        .on_press(|s: &mut AppState| s.files_cancel_new_folder()),
+                ),
+        );
+    }
+
+    let rows = d.visible();
+    if !d.folder.exists() {
+        body = body.child(small(
+            p,
+            if open {
+                "This folder does not exist yet."
+            } else {
+                "This folder does not exist yet. Saving here makes it."
+            },
+        ));
+    } else if let Some(error) = &d.listing_error {
+        body = body.child(text(error.clone()).font(type_::LABEL).color(error_color()));
+    } else if rows.is_empty() {
+        body = body.child(small(
+            p,
+            if d.filter.text.trim().is_empty() || !open {
+                "No drawings or folders here."
+            } else {
+                "Nothing here matches the filter."
+            },
+        ));
+    }
+    let mut list = col().key("files-list").w_full().gap(2.0);
+    for (i, entry) in rows.into_iter().enumerate() {
+        let selected = d.selected.as_ref() == Some(&entry.path);
+        list = list.child(entry_row(entry, i, selected, d.mode, now, p));
+    }
+    body = body.child(list);
+
+    col()
+        .key("files-main")
+        .grow(1.0)
+        .min_w(0.0)
+        .min_h(0.0)
+        .child(scroll_body("files-scroll", body).grow(1.0))
+}
+
+fn preview_card(
+    preview: &Preview,
+    thumbs: Option<&Assets>,
+    i: usize,
+    selected: bool,
+    now: u64,
+    p: &Palette,
+) -> El {
+    let select = preview.path.clone();
+    let open = preview.path.clone();
+    let mut thumb = el()
+        .size(THUMB[0], THUMB[1])
+        .radius(7.0)
+        .fill(p.wash.alpha(0.5))
+        .border(1.0, p.border)
+        .clip_rounded(7.0);
+    // The cached picture of the drawing, drawn once in the background (app/files.rs).
+    let picture = match (preview.state(), preview.thumb.get(), thumbs) {
+        (files::THUMB_READY, Some(name), Some(thumbs)) => Some(thumbs.picture(name)),
+        _ => None,
+    };
+    let note = match (&picture, preview.state()) {
+        (Some(Picture::Ready(image)), _) => {
+            thumb = thumb.child(
+                el().absolute(0.0, 0.0)
+                    .size(THUMB[0], THUMB[1])
+                    .pixels(image.pixels()),
+            );
+            None
+        }
+        _ if preview.missing => Some("Moved or deleted"),
+        (Some(Picture::Loading), _) | (None, files::THUMB_PENDING) => Some("Drawing preview…"),
+        _ => Some("No preview"),
+    };
+    if let Some(note) = note {
+        thumb = thumb.child(
+            col()
+                .absolute(0.0, 0.0)
+                .size(THUMB[0], THUMB[1])
+                .center()
+                .child(small(p, note)),
+        );
+    }
+    let mut card = col()
+        .key(format!("files-recent-{i}"))
+        .w(THUMB[0] + 12.0)
+        .padding(6.0)
+        .gap(3.0)
+        .radius(9.0)
+        .fill(if selected { p.wash } else { p.panel })
+        .border(1.0, if selected { p.accent } else { p.border })
+        .role("button")
+        .label(format!("Open {}", preview.label))
+        .help(files::display(&preview.path))
+        .focusable(true)
+        .on_press(move |s: &mut AppState| s.files_select(select.clone()))
+        .on_double_press(move |s: &mut AppState| s.files_open(open.clone()))
+        .child(thumb)
+        .child(
+            text(preview.label.clone())
+                .font(type_::BODY)
+                .color(p.ink)
+                .truncate(),
+        );
+    if preview.missing {
+        let forget = preview.path.clone();
+        card = card.opacity(0.6).child(
+            row()
+                .w_full()
+                .center_y()
+                .child(small(p, "Missing").grow(1.0))
+                .child(
+                    button(p, "Remove", false)
+                        .key(format!("files-recent-remove-{i}"))
+                        .label(format!("Remove {} from recent drawings", preview.label))
+                        .on_press(move |s: &mut AppState| s.forget_recent(&forget)),
+                ),
+        );
+    } else {
+        card = card.child(small(p, files::ago(preview.at, now)));
+    }
+    card
+}
+
+fn entry_row(
+    entry: &Entry,
+    i: usize,
+    selected: bool,
+    mode: FilesMode,
+    now: u64,
+    p: &Palette,
+) -> El {
+    let path = entry.path.clone();
+    let twice = entry.path.clone();
+    let folder = entry.folder;
+    // In Save As the drawings already here are shown dimmed: they are names to avoid.
+    let dim = mode == FilesMode::Save && !folder;
+    let name = if folder {
+        format!("{}/", entry.label)
+    } else {
+        entry.label.clone()
+    };
+    let when = entry
+        .modified
+        .map(|m| files::ago(m, now))
+        .unwrap_or_default();
+    let size = if folder {
+        "Folder".to_string()
+    } else if entry.images > 0 {
+        format!(
+            "{} · {} image{}",
+            files::human_bytes(entry.bytes),
+            entry.images,
+            if entry.images == 1 { "" } else { "s" }
+        )
+    } else {
+        files::human_bytes(entry.bytes)
+    };
+    row()
+        .key(format!("files-row-{i}"))
+        .w_full()
+        .px(10.0)
+        .py(7.0)
+        .gap(12.0)
+        .radius(6.0)
+        .center_y()
+        .fill(if selected { p.wash } else { Color::TRANSPARENT })
+        .role("option")
+        .label(if folder {
+            format!("Folder {}", entry.label)
+        } else {
+            format!("Drawing {}", entry.label)
+        })
+        .focusable(true)
+        .on_press(move |s: &mut AppState| {
+            if folder {
+                s.files_go(path.clone())
+            } else {
+                s.files_select(path.clone())
+            }
+        })
+        .on_double_press(move |s: &mut AppState| s.files_activate(twice.clone()))
+        .child(
+            text(name)
+                .font(type_::BODY)
+                .color(if selected {
+                    p.accent
+                } else if dim {
+                    p.muted
+                } else {
+                    p.ink
+                })
+                .truncate()
+                .grow(1.0),
+        )
+        .child(small(p, when).w(110.0))
+        .child(small(p, size).w(140.0))
+}
+
+fn footer(d: &FilesDialog, p: &Palette) -> El {
+    let open = d.mode == FilesMode::Open;
+    let mut out = col().w_full().gap(6.0);
+    if !open {
+        out = out.child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(10.0)
+                .child(
+                    button(
+                        p,
+                        if d.embed {
+                            "☑ Single file"
+                        } else {
+                            "☐ Single file"
+                        },
+                        d.embed,
+                    )
+                    .key("files-embed")
+                    .label("Single file: put the images inside the drawing")
+                    .help("The file alone is the whole drawing, with no name.assets folder beside it. Images take about 1.33× their size inside it.")
+                    .on_press(|s: &mut AppState| s.files_toggle_embed()),
+                )
+                .child(small(p, d.estimate()).grow(1.0)),
+        );
+        if let Ok(target) = d.target()
+            && target.exists()
+        {
+            out = out.child(
+                text("A file with this name is already here. Choose another name to keep it.")
+                    .key("files-name-taken")
+                    .font(type_::LABEL)
+                    .color(error_color()),
+            );
+        }
+    }
+    if let Some(error) = &d.error {
+        out = out.child(
+            text(error.clone())
+                .key("files-error")
+                .wrap()
+                .font(type_::LABEL)
+                .color(error_color()),
+        );
+    }
+    let hint = if open {
+        match &d.selected {
+            Some(path) => files::display(path),
+            None => "Double-click a drawing, or select it and press Enter".into(),
+        }
+    } else {
+        d.target().map(|t| files::display(&t)).unwrap_or_default()
+    };
+    out.child(
+        row()
+            .w_full()
+            .center_y()
+            .gap(8.0)
+            .child(small(p, hint).truncate_head().grow(1.0))
+            .child(
+                button(p, "Cancel", false)
+                    .key("files-cancel")
+                    .on_press(|s: &mut AppState| s.close_files()),
+            )
+            .child(
+                button(p, if open { "Open" } else { "Save" }, true)
+                    .key("files-confirm")
+                    .on_press(|s: &mut AppState| s.files_confirm()),
+            ),
+    )
+}

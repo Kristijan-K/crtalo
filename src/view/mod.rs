@@ -5,6 +5,7 @@ mod canvas;
 mod chart_panel;
 mod chrome;
 mod export;
+mod files;
 mod history;
 mod image_tools;
 mod inline_text;
@@ -273,6 +274,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 &p,
                 s.store.document.embed_assets,
                 s.scenes_layer,
+                &s.recents.files,
             ))
         }
         Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p, w, h)),
@@ -300,6 +302,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = replay_bar::bar(root, s, w, h, &p);
     } else if s.modal == Modal::Export {
         root = export::dialog(root, s, w, h, &p);
+    } else if s.modal == Modal::Files {
+        root = files::dialog(root, s, w, h, &p);
     } else if s.modal == Modal::Timeline {
         root = timeline_panel::editor(root, s, w, h, &p);
     } else if s.modal == Modal::Chart && s.chart_edit.inline.is_some() {

@@ -9,6 +9,7 @@ mod document;
 pub(crate) use document::app_data;
 mod edit;
 pub mod export;
+pub mod files;
 mod gesture;
 pub mod hand;
 pub mod headless;
@@ -97,6 +98,8 @@ pub enum Modal {
     Replay,
     /// The Export dialog is open; editing is off while its options are chosen.
     Export,
+    /// The Open or Save As dialog is open. See files.rs.
+    Files,
 }
 
 enum DocumentAction {
@@ -192,6 +195,12 @@ pub struct AppState {
     pub replay_bar: Option<ReplayBar>,
     /// The Export dialog's choices, kept between openings. See export.rs.
     pub export: ExportState,
+    /// The Open or Save As dialog, while Modal::Files is open. See files.rs.
+    pub files: Option<files::FilesDialog>,
+    /// Recently opened and saved drawings and their folders.
+    pub recents: files::Recents,
+    /// Where the recent lists are kept; None keeps them in memory only (tests, snapshots).
+    pub recents_path: Option<PathBuf>,
     /// The presentation running, if any: its slide and camera. See present.rs.
     pub slideshow: Option<present::Presenting>,
     /// Named versions of this drawing: the History panel and a preview. See history.rs.
@@ -286,6 +295,11 @@ impl AppState {
                 .then(|| Persistence::start(path.clone(), Some(bytes.clone()), waker.clone()))
         });
         let file = opened.map(|(path, _)| path);
+        // Snapshot, video and headless runs neither read nor change the person's recent list.
+        // OPENDRAW_RECENT_FILE names another list, for demos and scripted checks.
+        let recents_path = std::env::var_os("OPENDRAW_RECENT_FILE")
+            .map(PathBuf::from)
+            .or_else(|| (!snapshot_only && !canvas_only).then(|| app_data().join("recent.json")));
         let headless = Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
             .unwrap_or_else(|e| {
                 eprintln!("OpenDraw: {e}");
@@ -397,6 +411,12 @@ impl AppState {
             live_draft: None,
             replay_bar: None,
             export: ExportState::default(),
+            files: None,
+            recents: recents_path
+                .as_deref()
+                .map(files::Recents::load)
+                .unwrap_or_default(),
+            recents_path,
             slideshow: None,
             versions: Default::default(),
             changes: Default::default(),
@@ -433,6 +453,9 @@ impl AppState {
             rx,
         };
         annotate::start(&mut state);
+        if let Some(path) = state.file.clone().filter(|_| !state.snapshot_only) {
+            state.remember_recent(&path);
+        }
         state
     }
 
@@ -623,7 +646,8 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let now = Instant::now();
     let presenting = s.presentation_busy(now);
     s.tick_recovery(now);
-    s.poll(tx) || expired || presenting
+    let previews = s.files_poll();
+    s.poll(tx) || expired || presenting || previews
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());

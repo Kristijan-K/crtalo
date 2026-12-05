@@ -116,6 +116,8 @@ mod tests {
 
     fn chart(text: &str) -> Element {
         let mut e = Element::new("chart", 0.0, 0.0);
+        // A fixed id: messages name the host, and a random id could contain an id a test looks for.
+        e.id = "host".into();
         e.w = 640.0;
         e.h = 420.0;
         e.chart = Some(ChartData {

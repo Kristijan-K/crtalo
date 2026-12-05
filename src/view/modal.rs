@@ -47,6 +47,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         | Modal::Replay
         | Modal::Calibrate
         | Modal::Export
+        | Modal::Files
         | Modal::Timeline
         | Modal::Chart => body,
         Modal::StampName => body
