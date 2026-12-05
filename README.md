@@ -77,6 +77,8 @@ Select a picture to show the image toolbar:
 - **Spotlight**: dims everything outside a rectangle you drag.
 - **Lock**, **Reset** (removes the crop, redactions and spotlight) and **Renumber**.
 
+The MCP `picture` tool applies the same crop, redaction, spotlight, trace and reset to one picture in draw mode. A redaction is a property of the picture, not a separate box: SVG, PDF, PNG and MP4 exports draw its area black. The source image file is not changed, and Reset brings the area back, so redaction protects an export rather than securely deleting the original. To destroy the original pixels, edit the source picture outside OpenDraw before placing it.
+
 Marks drawn over a picture belong to it. They move, scale and delete with it. Ctrl+Shift+C copies the selection, or the whole drawing, as a PNG.
 
 Pins are numbered markers on anything: a picture, code card, table, shape, lane or the blank canvas. Press **N** (the Pin tool) and click. Pins on a picture count on their own, 1, 2, 3 for that picture. All other pins, on the canvas, a box, a code card or any other element, count 1, 2, 3 across the drawing, so a walkthrough reads in one sequence. A pin belongs to what it is on and moves and deletes with it. Escape returns to the pointer. **Renumber pins** in the right-click menu puts a series back in order: the series of the selected pins, or every series when none is selected. A pin placed with the MCP `pins` tool can carry a note.
@@ -130,7 +132,7 @@ Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are r
 File > Export opens one dialog for PNG, SVG, PDF, MP4 and GIF. It can crop to the drawing, the page or the selection; choose light or dark; use the drawing's own proportions or an exact landscape/portrait size; set a replay length from 2 to 60 seconds and show the pen; and, for PNG, MP4 and GIF, render the app window around the drawing. The replay bar's **Export…** button opens the same dialog for the replay. `--export` (see [Command line](#command-line)) writes PNG, SVG and PDF, and the headless service writes all five formats. These formats are available:
 
 - **PNG**: the chosen crop, in the chosen theme and without the dot grid. The output can be the drawing's own proportions or an exact size up to 4,096 pixels per side; the headless service defaults to 1,600 pixels on the longer side, while the command line keeps its 8,000-pixel limit. An empty drawing cannot be exported from the command line.
-- **SVG**: vector paths with pictures embedded. A picture with a crop or redaction is embedded as pixels with them applied, never as its original file.
+- **SVG**: vector paths with pictures embedded. A picture with a crop or redaction is embedded as pixels with them applied, never as its original file. The drawing keeps the untouched source image in its assets folder, so a redacted export is not proof that the original is gone.
 - **PDF**: the same drawing as the SVG. SVG pictures are drawn as pixels at their size on the page.
 - **MP4**: the reconstructed replay, from the replay bar or the service.
 - **GIF**: the reconstructed replay, from the replay bar or the service.

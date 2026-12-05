@@ -46,7 +46,7 @@ If your client reads MCP resources instead of this folder, the same files are at
 ## Do not
 
 - Place a saved stamp unless the person asks for that stamp. `stamps` (with `{}`) lists them.
-- Promise a redaction through these tools. Redaction is an in-app action (see `annotate.md`).
+- Call a redaction secure deletion. `picture` redacts exports, but OpenDraw keeps the source image and `reset` can bring the area back (see `annotate.md`).
 - Use `live` unless the person has allowed OpenCode chats to draw in an open window.
 
 ## What to report back

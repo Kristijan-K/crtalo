@@ -2,13 +2,13 @@
 
 These are the tools of the `opendraw-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `look`, `revise`, `place`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `look`, `revise`, `pins`, `callouts`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`.
 
 
 ## Rules for every call
 
 - `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list`, `stamps` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
-- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `revise`, `place`, `layout_align`, `tidy`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
+- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `revise`, `place`, `picture`, `layout_align`, `tidy`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A problem in a call is reported all at once, each with a `path` (for example `strokes[0].hand`) and a `problem`. Nothing changes. Send one corrected call.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
@@ -28,6 +28,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `layout_align` `gap` | 0 to 1,000 (default 24) |
 | `tidy` `ids` | 1 to 500 elements or group names, or one `region` |
 | `place` `box` | 4 to 20,000 |
+| Redactions on one picture | 1,000 |
 | `create_drawing` plan | 1 to 500 elements |
 | `create_drawing` `video` `duration_seconds` | 2 to 60 |
 | Jobs running at once | 4; a fifth export is refused until one finishes |
@@ -329,6 +330,20 @@ Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas.
 | `element_id` | An id for the placed element. A picture, code card, Markdown card, timeline or an import of one element keeps it; otherwise the ids are generated and listed in `ids`. |
 
 Answer: as for `draw`, plus `placed` (the kind of source), `ids` (the id of each placed element, up to 200; `ids_omitted` counts any more) and `bounds` (`[x, y, w, h]` of the new content). An import may add an `import` warning; an `element_id` warning says the id was not kept because several elements were placed.
+
+### `picture`
+
+Crop, redact, spotlight, trace or reset one picture, in draw mode. A redaction is stored on the picture, and SVG, PDF, PNG and MP4 exports draw its area black. The source image file is unchanged, and `reset` can bring the area back, so this is not secure deletion.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. |
+| `picture` | The id of a picture on the drawing. |
+| `action` | `crop`, `redact`, `spotlight`, `trace` or `reset`. |
+| `rect` | `[x,y,w,h]` in world units for `crop`, `redact` and `spotlight`. It must lie inside the visible picture, at least 1 unit on a side. |
+| `on` | `trace` only: `true` (default) traces, `false` restores the picture. |
+
+Answer: as for `draw`, plus `picture`: `id`, `action`, `changed`, the current `crop`, `redactions` count, `spotlight`, `traced` and `locked`, and `source_file` (`unchanged`). A locked picture refuses every action except restoring its own trace.
 
 ### `stamps`
 

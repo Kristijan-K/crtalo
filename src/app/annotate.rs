@@ -239,6 +239,45 @@ pub fn uncrop(e: &mut Element) {
     }
 }
 
+/// Most redactions one picture may hold: the drawing format's limit.
+pub const MAX_REDACTIONS: usize = 1_000;
+
+/// Whether a picture's visible part contains the world rectangle `[x0, y0, x1, y1]`, with a
+/// hair of slack for rounding.
+pub fn inside_picture(e: &Element, corners: [f32; 4]) -> bool {
+    const SLACK: f32 = 0.01;
+    corners[0] >= e.x - SLACK
+        && corners[1] >= e.y - SLACK
+        && corners[2] <= e.x + e.w + SLACK
+        && corners[3] <= e.y + e.h + SLACK
+}
+
+/// Redact the part of a picture that a world rectangle covers. The redaction is kept in the
+/// picture's own list, which exports and renders read. The picture file itself is not changed.
+pub fn redact_picture(e: &mut Element, corners: [f32; 4]) {
+    let fraction = to_original(e, corners);
+    if let Some(data) = e.image.as_mut() {
+        data.redact.push(fraction);
+    }
+}
+
+/// Spotlight the part of a picture that a world rectangle covers, replacing any spotlight.
+pub fn spotlight_picture(e: &mut Element, corners: [f32; 4]) {
+    let fraction = to_original(e, corners);
+    if let Some(data) = e.image.as_mut() {
+        data.spotlight = Some(fraction);
+    }
+}
+
+/// The whole picture again: no crop, no redactions, no spotlight. The trace is left as it is.
+pub fn reset_picture(e: &mut Element) {
+    uncrop(e);
+    if let Some(data) = e.image.as_mut() {
+        data.redact.clear();
+        data.spotlight = None;
+    }
+}
+
 /// The pictures in a document, by id. Pins on a picture are pins even without the pin flag.
 fn picture_ids(document: &Document) -> HashSet<&str> {
     document
@@ -766,20 +805,10 @@ impl AppState {
                 self.image_tool.draft = Some((image, rect));
             }
             Mode::Redact if drag => {
-                self.change_image(&image, |e| {
-                    let fraction = to_original(e, rect);
-                    if let Some(data) = e.image.as_mut() {
-                        data.redact.push(fraction);
-                    }
-                });
+                self.change_image(&image, |e| redact_picture(e, rect));
             }
             Mode::Spotlight if drag => {
-                self.change_image(&image, |e| {
-                    let fraction = to_original(e, rect);
-                    if let Some(data) = e.image.as_mut() {
-                        data.spotlight = Some(fraction);
-                    }
-                });
+                self.change_image(&image, |e| spotlight_picture(e, rect));
             }
             Mode::Callout if drag => self.add_callout(&image, start, end),
             _ => {}
@@ -814,13 +843,7 @@ impl AppState {
                 self.change_image(&id, |e| e.locked = !e.locked);
             }
             Action::Reset => {
-                self.change_image(&id, |e| {
-                    uncrop(e);
-                    if let Some(data) = e.image.as_mut() {
-                        data.redact.clear();
-                        data.spotlight = None;
-                    }
-                });
+                self.change_image(&id, reset_picture);
                 self.image_tool = ImageTool::default();
             }
             Action::Renumber => {
@@ -1019,7 +1042,8 @@ fn rect_of(a: [f32; 2], b: [f32; 2]) -> [f32; 4] {
     ]
 }
 
-fn toggle_trace(e: &mut Element) {
+/// Trace a picture (faint and locked, to draw over) or restore what it was before.
+pub fn toggle_trace(e: &mut Element) {
     let saved = e.image.as_ref().and_then(|data| data.trace.clone());
     match saved {
         Some(Trace { opacity, locked }) => {

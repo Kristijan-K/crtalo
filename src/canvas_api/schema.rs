@@ -344,6 +344,25 @@ fn place(profile: Profile) -> Tool {
     }
 }
 
+fn picture() -> Tool {
+    Tool {
+        name: "picture",
+        title: "Crop, redact, spotlight, trace or reset a picture",
+        read_only: false,
+        destructive: false,
+        description: r##"Picture tool actions on one picture, in draw mode only. crop keeps a rectangle; redact turns its rectangle black in SVG, PDF, PNG and MP4 exports (the source picture file is kept, so this is not secure deletion); spotlight dims everything outside a rectangle (it does not hide pixels); trace makes the picture faint and locked so you can draw over it; reset brings back the whole picture. Rectangles are [x,y,w,h] in world units and must lie inside the visible picture. Example: {"picture":"shot1","action":"redact","rect":[420,180,160,24]}"##,
+        schema: object(
+            &["picture", "action"],
+            json!({
+                "picture": text("Id of the picture"),
+                "action": choice(&["crop", "redact", "spotlight", "trace", "reset"]),
+                "rect": {"type":"array","items":{"type":"number"},"minItems":4,"maxItems":4,"description":"[x,y,w,h] in world units, inside the picture (crop, redact, spotlight)"},
+                "on": {"type":"boolean","description":"trace only: true (default) traces, false restores the picture"},
+            }),
+        ),
+    }
+}
+
 fn pins() -> Tool {
     Tool {
         name: "pins",
@@ -505,6 +524,7 @@ fn headless() -> Vec<Tool> {
         revise(),
         place(Profile::Headless),
         pins(),
+        picture(),
         callouts(),
         stamps(),
         layout_align(),
@@ -663,6 +683,7 @@ pub fn tools(profile: Profile) -> Vec<Value> {
             revise(),
             place(profile),
             pins(),
+            picture(),
             callouts(),
             stamps(),
             layout_align(),
@@ -888,13 +909,14 @@ mod tests {
         ] {
             assert!(names(Profile::Editor).contains(&name.to_owned()), "{name}");
         }
-        // The caps keep every tool compact. Revision style fields and object actions in revise
-        // (duplicate, group, lock, hide, flip, match and layers) add to both profiles.
+        // The caps keep every tool compact. Revision style fields, object actions in revise
+        // (duplicate, group, lock, hide, flip, match and layers) and the picture tool add to
+        // both profiles.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 23_500, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 24_000, "{}", size(Profile::Editor));
         // external_digest binds conflict approval to the exact reviewed file.
         assert!(
-            size(Profile::Headless) <= 28_500,
+            size(Profile::Headless) <= 29_000,
             "{}",
             size(Profile::Headless)
         );
@@ -1029,6 +1051,18 @@ mod tests {
                         json!({"group":"tail","strokes":[{"points":[[10,10],[90,20]]}]}),
                     ] {
                         assert!(!call(&mut draft, "draw", &setup, &mut host).error);
+                    }
+                    if name == "picture" {
+                        // Element::new takes the centre; the example's rectangle is in world units.
+                        let mut shot = crate::scene::Element::new("image", 500.0, 200.0);
+                        shot.id = "shot1".into();
+                        (shot.x, shot.y, shot.w, shot.h) = (400.0, 150.0, 200.0, 100.0);
+                        shot.image = Some(crate::scene::ImageData {
+                            asset: format!("sha256-{}.png", "a".repeat(64)),
+                            natural: [200.0, 100.0],
+                            ..crate::scene::ImageData::default()
+                        });
+                        draft.document.elements.push(shot);
                     }
                     if name == "callouts" {
                         call(
