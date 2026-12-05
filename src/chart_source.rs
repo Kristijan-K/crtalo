@@ -603,20 +603,11 @@ fn set_option(chart: &mut Chart, key: &str, value: &str) -> Result<(), String> {
             } else {
                 &mut chart.y
             };
+            // The pair is checked once the whole edit is parsed, so both bounds can move in one edit.
             if key.ends_with("min") {
                 axis.min = number;
             } else {
                 axis.max = number;
-            }
-            let (min, max) = if key.starts_with('x') {
-                (chart.x.min, chart.x.max)
-            } else {
-                (chart.y.min, chart.y.max)
-            };
-            if let (Some(a), Some(b)) = (min, max) {
-                if a >= b {
-                    return Err("min must be less than max".into());
-                }
             }
         }
         "title" | "subtitle" | "stack" | "legend" | "labels" | "palette" | "donut" | "replay"
@@ -837,6 +828,20 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn a_bound_pair_moves_in_one_edit_but_an_inverted_pair_is_refused() {
+        let text = "chart bar\ny max 100\ndata\nQuarter,Sales\nQ1,120\n";
+        let set = |key: &str, value: &str| Op::SetOption {
+            key: key.into(),
+            value: value.into(),
+        };
+        let moved = apply(text, &[set("y_min", "150"), set("y_max", "300")]).unwrap();
+        let chart = sample(&moved);
+        assert_eq!((chart.y.min, chart.y.max), (Some(150.0), Some(300.0)));
+        assert!(apply(&moved, &[set("y_min", "400"), set("y_max", "300")]).is_err());
+        assert!(apply(&moved, &[set("y_min", "400")]).is_err());
     }
 
     #[test]
