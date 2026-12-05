@@ -89,7 +89,7 @@ A callout can start on a milestone. In the editor, drag a Callout from near a mi
 {"callouts":[{"on":"life","mark":"job","to":"shot1"},{"on":"life","mark":"lead","note":"Promoted to team lead"}]}
 ```
 
-The arrow starts on the milestone in the final picture, and its note is placed beside that spot without covering anything, sliding along the nearest edge of the timeline when that edge is blocked. `to` binds the arrow to an existing element such as a screenshot. An unknown `mark` is an error that lists the timeline's milestones. `mark` needs `on` to be a timeline or a chart, and cannot be combined with `at`, `line`, `row` or `point`.
+The arrow starts on the milestone in the final picture, and its note is placed beside that spot without covering anything, sliding along the nearest edge of the timeline when that edge is blocked. `to` binds the arrow to an existing element such as a screenshot. An unknown `mark` is an error that lists the timeline's milestones. `mark` needs `on` to be a timeline or a chart, and cannot be combined with `at`, `line`, `row` or `point`. A chart's data points are marks too; see `charts.md`.
 
 ## Placing it
 

@@ -94,4 +94,4 @@ For a database use `kind: "database"`. For an ERD use `kind: "erd_table"`, `labe
 
 ## Charts
 
-`place` takes `chart` as source text (`chart bar`, `line`, `area`, `pie`, `donut`, `scatter` or `plot`, header words, then a CSV `data` block whose first column holds the categories; plots take `fn` and `point` lines) or as a JSON object. Example: `{"chart":{"type":"bar","categories":["Q1","Q2"],"series":[{"name":"2026","values":[120,135]}]},"at":[80,80]}`. Edit it with `chart_edit` ops, such as `{"op":"set_value","series":"2026","category":"Q2","value":150}`.
+`place` takes `chart` as source text or a JSON object (bar, line, area, pie, donut, scatter, plot). Example: `{"chart":{"type":"bar","categories":["Q1","Q2"],"series":[{"name":"2026","values":[120,135]}]},"at":[80,80]}`. Edit with `chart_edit`. `callouts`, arrows and `pins` take a data point with `on` the chart and `mark` the id. A sketch-hand chart with no `look` word replays with the pen; `look clean` keeps it clean. See `charts.md`.

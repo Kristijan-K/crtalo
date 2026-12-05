@@ -271,9 +271,11 @@ line break or control character; the error names the key.
 - Generalise `Anchor::Mark(String)` so that it also resolves on charts: `chart::final_mark_point`
   beside `timeline::final_mark_point` in `geometry.rs:430` and `callouts.rs:390`.
 - Then these work without new tools:
-  `callouts {on:"c1", mark:"2026/Q3", note:"Record quarter"}`, `pins` on a datum, and
-  `shapes` arrows `{to:{id:"c1", mark:"Search"}}`.
-- The mark moves with the data: if Q3 changes from 171 to 210, the callout arrow follows the bar top.
+  `callouts {on:"c1", mark:"2026/Q3", note:"Record quarter"}`, `pins {on:"c1", mark:"2026/Q3"}`, and
+  `shapes` arrows `{to:{id:"c1", mark:"Search"}}`. `pins` take a `mark` field, checked the same way as callouts.
+- The callout and arrow move with the data: if Q3 changes from 171 to 210, the arrow follows the bar top.
+  A pin is placed where its point is when the call runs and does not follow later changes (as built;
+  the spec first said it would). Refused marks: an unknown id, a hidden one, or `pins` without `on`.
 
 ### Tool description
 
