@@ -2,7 +2,8 @@
 //! a cursor that lifts. Built on `ink::timeline`; the last frame is always the original document.
 use crate::geometry::{self, Index, Point};
 use crate::ink::{self, Current, HandProfile, Pose, StrokeInput, Timed, timeline};
-use crate::scene::{Align, Brush, Document, Element, FillStyle, Hand, SourceData, Stage};
+use crate::scene::{Align, Anchor, Brush, Document, Element, FillStyle, Hand, SourceData, Stage};
+use std::collections::HashMap;
 
 /// One planned stroke: where it came from, and how to draw it unfinished.
 struct Part {
@@ -15,8 +16,9 @@ struct Part {
     is_fill: bool,
     /// Set for one line of a clean text label, which is written a character at a time.
     writing: Option<Writing>,
-    /// Set for a timeline's clock: its timing sweeps the now line, and it is never drawn itself.
-    clock: bool,
+    /// Set for a stretch of a timeline's clock: the times it covers, from and to. Its timing sweeps
+    /// the now line between them, and it is never drawn itself.
+    clock: Option<(f32, f32)>,
 }
 
 /// One line of a clean text label as it is written, left to right.
@@ -234,7 +236,7 @@ fn text_lines(e: &Element, source: usize) -> Vec<Part> {
                 at: [left, top],
                 step: WRITE_STEP,
             }),
-            clock: false,
+            clock: None,
         });
     }
     out
@@ -242,16 +244,24 @@ fn text_lines(e: &Element, source: usize) -> Vec<Part> {
 
 /// Seconds of replay per distinct event time on a timeline's clock.
 const CLOCK_STEP: f32 = 0.8;
+/// How long the replay holds a timeline's clock at a milestone while the elements it brings in are drawn.
+const HOLD_SECONDS: f32 = 0.6;
 
 /// How long a timeline's clock takes to sweep from its earliest time to its latest.
 fn clock_duration(times: usize) -> f32 {
     (CLOCK_STEP * times as f32).clamp(4.0, 20.0)
 }
 
-/// A timeline's clock: a stroke along its time axis, from the earliest time to the latest. Its
-/// timing is what the replay uses to sweep the now line. It is never drawn itself.
-fn clock_part(e: &Element, source: usize, clock: &crate::timeline::Clock) -> Part {
-    let duration = clock_duration(clock.times);
+/// A stretch of a timeline's clock: a stroke along its time axis from one point to another, lasting
+/// `duration`, which covers the times `span` on the axis. It is never drawn itself.
+fn clock_part(
+    e: &Element,
+    source: usize,
+    from: Point,
+    to: Point,
+    duration: f32,
+    span: (f32, f32),
+) -> Part {
     let sample = |p: Point, t: f32| ink::Sample {
         x: p[0],
         y: p[1],
@@ -262,7 +272,7 @@ fn clock_part(e: &Element, source: usize, clock: &crate::timeline::Clock) -> Par
         source,
         stroke: ink::InkStroke {
             duration,
-            samples: vec![sample(clock.from, 0.0), sample(clock.to, duration)],
+            samples: vec![sample(from, 0.0), sample(to, duration)],
             corners: Vec::new(),
         },
         brush: Brush::Ink,
@@ -271,8 +281,206 @@ fn clock_part(e: &Element, source: usize, clock: &crate::timeline::Clock) -> Par
         opacity: e.style.opacity,
         is_fill: false,
         writing: None,
-        clock: true,
+        clock: Some(span),
     }
+}
+
+/// A milestone's link: the arrow that ends on it, the element at the arrow's other end and that
+/// element's children. The replay draws them when its clock reaches the milestone.
+struct Link {
+    /// The timeline element, by index, and the milestone's time.
+    timeline: usize,
+    t: f32,
+    /// The element indices of the link, in document order.
+    members: Vec<usize>,
+}
+
+/// The links of a document, and for each element the index of the link it belongs to. An element
+/// belongs to one link only: the earliest milestone that reaches it. Only arrows that end on a
+/// milestone of a timeline with a clock make links.
+fn find_links(
+    document: &Document,
+    keep: impl Fn(usize) -> bool,
+) -> (Vec<Link>, Vec<Option<usize>>) {
+    let position: HashMap<&str, usize> = document
+        .elements
+        .iter()
+        .enumerate()
+        .map(|(i, e)| (e.id.as_str(), i))
+        .collect();
+    // Each arrow end on a milestone: the milestone's time, the timeline, the arrow and the partner.
+    let mut found: Vec<(f32, usize, usize, Option<usize>)> = Vec::new();
+    for (i, arrow) in document.elements.iter().enumerate() {
+        if !keep(i) || !geometry::is_connector(arrow) {
+            continue;
+        }
+        let Some(binding) = &arrow.bindings else {
+            continue;
+        };
+        let ends = [
+            (&binding.start_id, &binding.start_anchor, &binding.end_id),
+            (&binding.end_id, &binding.end_anchor, &binding.start_id),
+        ];
+        for (id, anchor, other) in ends {
+            let Some(Anchor::Mark(mark)) = anchor else {
+                continue;
+            };
+            let Some(&timeline) = id.as_deref().and_then(|id| position.get(id)) else {
+                continue;
+            };
+            let element = &document.elements[timeline];
+            if !keep(timeline)
+                || element.kind != "timeline"
+                || crate::timeline::clock(element).is_none()
+            {
+                continue;
+            }
+            let Some(spot) = crate::timeline::marks(element)
+                .into_iter()
+                .find(|m| &m.id == mark)
+            else {
+                continue;
+            };
+            let partner = other
+                .as_deref()
+                .and_then(|id| position.get(id))
+                .copied()
+                .filter(|&k| {
+                    k != i && k != timeline && !geometry::is_connector(&document.elements[k])
+                });
+            found.push((spot.t, timeline, i, partner));
+        }
+    }
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut links: Vec<Link> = Vec::new();
+    let mut member_of: Vec<Option<usize>> = vec![None; document.elements.len()];
+    for (t, timeline, arrow, partner) in found {
+        let group = match links
+            .iter()
+            .position(|link| link.timeline == timeline && link.t == t)
+        {
+            Some(group) => group,
+            None => {
+                links.push(Link {
+                    timeline,
+                    t,
+                    members: Vec::new(),
+                });
+                links.len() - 1
+            }
+        };
+        let mut claim = vec![arrow];
+        if let Some(k) = partner {
+            claim.push(k);
+            let id = document.elements[k].id.as_str();
+            claim.extend(
+                document
+                    .elements
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.parent.as_deref() == Some(id))
+                    .map(|(j, _)| j),
+            );
+        }
+        for k in claim {
+            if member_of[k].is_none() && keep(k) {
+                member_of[k] = Some(group);
+                links[group].members.push(k);
+            }
+        }
+    }
+    for link in &mut links {
+        link.members.sort_unstable();
+    }
+    (links, member_of)
+}
+
+/// The document with one timeline shown at a time, for the geometry that depends on that time.
+fn view_at(document: &Document, timeline: usize, t: f32) -> Document {
+    let mut view = document.clone();
+    if let Some(data) = view.elements[timeline].timeline.as_mut() {
+        data.until = Some(t);
+    }
+    view
+}
+
+/// The clock stretch from one time to another: its share of the clock's duration by its share of
+/// the span. None for an empty stretch.
+fn stretch(
+    e: &Element,
+    source: usize,
+    (from, to): (Point, Point),
+    (a, b): (f32, f32),
+    clock: (f32, f32),
+) -> Option<Part> {
+    let (span, duration) = clock;
+    (b > a && span > 0.0)
+        .then(|| clock_part(e, source, from, to, duration * (b - a) / span, (a, b)))
+}
+
+/// A pause on a timeline's clock at a point and time, while the linked elements are drawn.
+fn hold(e: &Element, source: usize, at: Point, t: f32) -> Part {
+    clock_part(e, source, at, at, HOLD_SECONDS, (t, t))
+}
+
+/// A timeline's parts. Without links, its clock is one stretch. With links, the clock runs in
+/// stretches: each linked group is drawn at its milestone, and the clock holds there a moment.
+fn timeline_parts(
+    document: &Document,
+    i: usize,
+    groups: &[&Link],
+    mine: Option<&HandProfile>,
+) -> Vec<Part> {
+    let e = &document.elements[i];
+    // A timeline that does not parse has no clock, and is shown whole from the start.
+    let Some(clock) = crate::timeline::clock(e) else {
+        return Vec::new();
+    };
+    let duration = clock_duration(clock.times);
+    let span = clock.t_max - clock.t_min;
+    if groups.is_empty() {
+        let span = (clock.t_min, clock.t_max);
+        return vec![clock_part(e, i, clock.from, clock.to, duration, span)];
+    }
+    let point = |t: f32| {
+        let f = if span > 0.0 {
+            (t - clock.t_min) / span
+        } else {
+            0.0
+        };
+        [
+            clock.from[0] + (clock.to[0] - clock.from[0]) * f,
+            clock.from[1] + (clock.to[1] - clock.from[1]) * f,
+        ]
+    };
+    let mut out = Vec::new();
+    let mut at = clock.t_min;
+    for group in groups {
+        let from = point(at);
+        out.extend(stretch(
+            e,
+            i,
+            (from, point(group.t)),
+            (at, group.t),
+            (span, duration),
+        ));
+        let view = view_at(document, i, group.t);
+        let index = Index::new(&view);
+        for &member in &group.members {
+            out.extend(element_parts(&view, &index, member, mine));
+        }
+        out.push(hold(e, i, point(group.t), group.t));
+        at = group.t;
+    }
+    let from = point(at);
+    out.extend(stretch(
+        e,
+        i,
+        (from, point(clock.t_max)),
+        (at, clock.t_max),
+        (span, duration),
+    ));
+    out
 }
 
 /// Every element's strokes, in document order, ready for `ink::timeline`.
@@ -281,6 +489,10 @@ fn plan(
     mine: Option<&HandProfile>,
     only: Option<&std::collections::HashSet<String>>,
 ) -> Vec<Part> {
+    let keep = |i: usize| {
+        let e = &document.elements[i];
+        !e.hidden && only.is_none_or(|ids| ids.contains(&e.id))
+    };
     let index = Index::new(document);
     let mut parts = Vec::new();
     let mut order: Vec<usize> = (0..document.elements.len()).collect();
@@ -306,146 +518,79 @@ fn plan(
             },
         );
     }
+    let (links, member_of) = find_links(document, &keep);
     for i in order {
-        let e = &document.elements[i];
-        if e.hidden || only.is_some_and(|ids| !ids.contains(&e.id)) {
+        if !keep(i) || member_of[i].is_some() {
             continue;
         }
-        if e.kind == "timeline" {
-            // A timeline that does not parse has no clock, and is shown whole from the start.
-            if let Some(clock) = crate::timeline::clock(e) {
-                parts.push(clock_part(e, i, &clock));
-            }
+        if document.elements[i].kind == "timeline" {
+            let groups: Vec<&Link> = links.iter().filter(|link| link.timeline == i).collect();
+            parts.extend(timeline_parts(document, i, &groups, mine));
             continue;
         }
-        let width = e.style.stroke_width.max(0.05);
-        let brush = e.brush.unwrap_or(Brush::Ink);
-        let hand = match e.hand.unwrap_or(Hand::Clean) {
-            Hand::Mine => mine.copied().unwrap_or_else(|| ink::profile(Hand::Mine)),
-            other => ink::profile(other),
-        };
-        let mut add =
-            |stroke: ink::InkStroke, brush: Brush, colour: &str, width: f32, is_fill: bool| {
-                if !stroke.samples.is_empty() {
-                    parts.push(Part {
-                        source: i,
-                        stroke,
-                        brush,
-                        colour: colour.to_owned(),
-                        width,
-                        opacity: e.style.opacity,
-                        is_fill,
-                        writing: None,
-                        clock: false,
-                    });
-                }
-            };
-        let visible_outline = e.style.stroke != "transparent" && e.style.stroke_width > 0.0;
-        if e.kind == "text" {
-            parts.extend(text_lines(e, i));
-            continue;
-        }
-        if e.kind == "freehand" && visible_outline {
-            if wants_ink(e) {
-                let drawn = ink::ink(&StrokeInput {
-                    points: &e.points,
-                    d: e.d.as_deref(),
-                    closed: e.closed,
+        parts.extend(element_parts(document, &index, i, mine));
+    }
+    parts
+}
+
+/// The parts of one element that is not a timeline, in the order a hand would draw them.
+fn element_parts(
+    document: &Document,
+    index: &Index,
+    i: usize,
+    mine: Option<&HandProfile>,
+) -> Vec<Part> {
+    let mut parts = Vec::new();
+    let e = &document.elements[i];
+    let width = e.style.stroke_width.max(0.05);
+    let brush = e.brush.unwrap_or(Brush::Ink);
+    let hand = match e.hand.unwrap_or(Hand::Clean) {
+        Hand::Mine => mine.copied().unwrap_or_else(|| ink::profile(Hand::Mine)),
+        other => ink::profile(other),
+    };
+    let mut add =
+        |stroke: ink::InkStroke, brush: Brush, colour: &str, width: f32, is_fill: bool| {
+            if !stroke.samples.is_empty() {
+                parts.push(Part {
+                    source: i,
+                    stroke,
                     brush,
-                    hand: &hand,
-                    size: width,
-                    pressure: &e.pressure,
-                    tilt: &e.tilt,
-                    time_ms: &e.time_ms,
-                    seed: &e.id,
-                    natural: !e.time_ms.is_empty(),
+                    colour: colour.to_owned(),
+                    width,
+                    opacity: e.style.opacity,
+                    is_fill,
+                    writing: None,
+                    clock: None,
                 });
-                for stroke in split(world(e, drawn)) {
-                    add(stroke, brush, &e.style.stroke, width, false);
-                }
-            } else {
-                for stroke in geometry::paths(&index, e) {
-                    add(
-                        exact_stroke(&stroke, width, hand.speed),
-                        brush,
-                        &e.style.stroke,
-                        width,
-                        false,
-                    );
-                }
             }
-        } else if geometry::is_connector(e) && visible_outline {
-            let path = geometry::paths(&index, e)
-                .into_iter()
-                .next()
-                .unwrap_or_default();
-            if path.len() >= 2 {
-                let mut back = path.clone();
-                back.reverse();
-                let kinds = geometry::heads(e);
-                let heads = [
-                    geometry::element_head(e, kinds[0], &back),
-                    geometry::element_head(e, kinds[1], &path),
-                ];
-                let hollow = kinds.iter().any(|k| {
-                    matches!(
-                        k,
-                        crate::scene::Arrowhead::ZeroOrOne | crate::scene::Arrowhead::ZeroOrMany
-                    )
-                });
-                let body = if hollow {
-                    geometry::connector_shaft(&path, kinds, [heads[0].trim, heads[1].trim])
-                } else {
-                    path.clone()
-                };
-                if body.len() >= 2 {
-                    add(
-                        exact_stroke(&body, width, hand.speed),
-                        brush,
-                        &e.style.stroke,
-                        width,
-                        false,
-                    );
-                }
-                for head in heads {
-                    for stroke in head.strokes.iter().chain(&head.fills) {
-                        if stroke.len() >= 2 {
-                            add(quick(stroke), brush, &e.style.stroke, width, false);
-                        }
-                    }
-                }
+        };
+    let visible_outline = e.style.stroke != "transparent" && e.style.stroke_width > 0.0;
+    if e.kind == "text" {
+        parts.extend(text_lines(e, i));
+        return parts;
+    }
+    if e.kind == "freehand" && visible_outline {
+        if wants_ink(e) {
+            let drawn = ink::ink(&StrokeInput {
+                points: &e.points,
+                d: e.d.as_deref(),
+                closed: e.closed,
+                brush,
+                hand: &hand,
+                size: width,
+                pressure: &e.pressure,
+                tilt: &e.tilt,
+                time_ms: &e.time_ms,
+                seed: &e.id,
+                natural: !e.time_ms.is_empty(),
+            });
+            for stroke in split(world(e, drawn)) {
+                add(stroke, brush, &e.style.stroke, width, false);
             }
-        } else if !geometry::is_path(e) && visible_outline && e.kind != "text" {
-            let shape = match e.kind.as_str() {
-                "ellipse" => Some(ink::outline::Shape::Ellipse),
-                "diamond" => Some(ink::outline::Shape::Diamond),
-                "rect" => Some(ink::outline::Shape::Rect),
-                _ => None,
-            };
-            if let Some(shape) = shape.filter(|_| e.hand.is_some_and(|h| h != Hand::Clean)) {
-                for (side, points) in ink::outline::outline(shape, e.w, e.h, e.style.corner_radius)
-                    .iter()
-                    .enumerate()
-                {
-                    let stroke = ink::ink(&StrokeInput {
-                        points,
-                        d: None,
-                        closed: shape == ink::outline::Shape::Ellipse,
-                        brush,
-                        hand: &hand,
-                        size: width,
-                        pressure: &[],
-                        tilt: &[],
-                        time_ms: &[],
-                        seed: &format!("{}-side-{side}", e.id),
-                        natural: false,
-                    });
-                    add(world(e, stroke), brush, &e.style.stroke, width, false);
-                }
-            } else {
-                let points = outline_points(e);
+        } else {
+            for stroke in geometry::paths(&index, e) {
                 add(
-                    exact_stroke(&points, width, hand.speed),
+                    exact_stroke(&stroke, width, hand.speed),
                     brush,
                     &e.style.stroke,
                     width,
@@ -453,44 +598,122 @@ fn plan(
                 );
             }
         }
-        // A fill is laid down after this element's contour, in the order of the plan. Solid
-        // fills use a marker gesture for replay but retain their original editable final form.
-        if e.style.fill != "transparent" && e.style.fill_style != FillStyle::None {
-            let loops = regions(e);
-            if let Some(region) = loops.first() {
-                let marker = e.style.fill_style != FillStyle::Hatch;
-                let size = if marker {
-                    ink::fill::marker_size(region).max(width)
-                } else {
-                    width.max(2.0)
-                };
-                let mut options = if marker {
-                    ink::Hatch::marker(size)
-                } else {
-                    ink::Hatch::pen(size)
-                };
-                if e.style.fill_style == FillStyle::Solid {
-                    options.inset = -size * SOLID_INSET;
+    } else if geometry::is_connector(e) && visible_outline {
+        let path = geometry::paths(&index, e)
+            .into_iter()
+            .next()
+            .unwrap_or_default();
+        if path.len() >= 2 {
+            let mut back = path.clone();
+            back.reverse();
+            let kinds = geometry::heads(e);
+            let heads = [
+                geometry::element_head(e, kinds[0], &back),
+                geometry::element_head(e, kinds[1], &path),
+            ];
+            let hollow = kinds.iter().any(|k| {
+                matches!(
+                    k,
+                    crate::scene::Arrowhead::ZeroOrOne | crate::scene::Arrowhead::ZeroOrMany
+                )
+            });
+            let body = if hollow {
+                geometry::connector_shaft(&path, kinds, [heads[0].trim, heads[1].trim])
+            } else {
+                path.clone()
+            };
+            if body.len() >= 2 {
+                add(
+                    exact_stroke(&body, width, hand.speed),
+                    brush,
+                    &e.style.stroke,
+                    width,
+                    false,
+                );
+            }
+            for head in heads {
+                for stroke in head.strokes.iter().chain(&head.fills) {
+                    if stroke.len() >= 2 {
+                        add(quick(stroke), brush, &e.style.stroke, width, false);
+                    }
                 }
-                options.angle = e.style.fill_angle.unwrap_or(options.angle);
-                options.holes = loops[1..].to_vec();
-                let fill_brush = if marker { Brush::Marker } else { Brush::Ink };
-                for (j, pass) in ink::hatch(region, &options, &e.id).iter().enumerate() {
-                    let stroke = ink::ink(&StrokeInput {
-                        points: pass,
-                        d: None,
-                        closed: false,
-                        brush: fill_brush,
-                        hand: &hand,
-                        size,
-                        pressure: &[],
-                        tilt: &[],
-                        time_ms: &[],
-                        seed: &format!("{}-fill-{j}", e.id),
-                        natural: false,
-                    });
-                    add(world(e, stroke), fill_brush, &e.style.fill, size, true);
-                }
+            }
+        }
+    } else if !geometry::is_path(e) && visible_outline && e.kind != "text" {
+        let shape = match e.kind.as_str() {
+            "ellipse" => Some(ink::outline::Shape::Ellipse),
+            "diamond" => Some(ink::outline::Shape::Diamond),
+            "rect" => Some(ink::outline::Shape::Rect),
+            _ => None,
+        };
+        if let Some(shape) = shape.filter(|_| e.hand.is_some_and(|h| h != Hand::Clean)) {
+            for (side, points) in ink::outline::outline(shape, e.w, e.h, e.style.corner_radius)
+                .iter()
+                .enumerate()
+            {
+                let stroke = ink::ink(&StrokeInput {
+                    points,
+                    d: None,
+                    closed: shape == ink::outline::Shape::Ellipse,
+                    brush,
+                    hand: &hand,
+                    size: width,
+                    pressure: &[],
+                    tilt: &[],
+                    time_ms: &[],
+                    seed: &format!("{}-side-{side}", e.id),
+                    natural: false,
+                });
+                add(world(e, stroke), brush, &e.style.stroke, width, false);
+            }
+        } else {
+            let points = outline_points(e);
+            add(
+                exact_stroke(&points, width, hand.speed),
+                brush,
+                &e.style.stroke,
+                width,
+                false,
+            );
+        }
+    }
+    // A fill is laid down after this element's contour, in the order of the plan. Solid
+    // fills use a marker gesture for replay but retain their original editable final form.
+    if e.style.fill != "transparent" && e.style.fill_style != FillStyle::None {
+        let loops = regions(e);
+        if let Some(region) = loops.first() {
+            let marker = e.style.fill_style != FillStyle::Hatch;
+            let size = if marker {
+                ink::fill::marker_size(region).max(width)
+            } else {
+                width.max(2.0)
+            };
+            let mut options = if marker {
+                ink::Hatch::marker(size)
+            } else {
+                ink::Hatch::pen(size)
+            };
+            if e.style.fill_style == FillStyle::Solid {
+                options.inset = -size * SOLID_INSET;
+            }
+            options.angle = e.style.fill_angle.unwrap_or(options.angle);
+            options.holes = loops[1..].to_vec();
+            let fill_brush = if marker { Brush::Marker } else { Brush::Ink };
+            for (j, pass) in ink::hatch(region, &options, &e.id).iter().enumerate() {
+                let stroke = ink::ink(&StrokeInput {
+                    points: pass,
+                    d: None,
+                    closed: false,
+                    brush: fill_brush,
+                    hand: &hand,
+                    size,
+                    pressure: &[],
+                    tilt: &[],
+                    time_ms: &[],
+                    seed: &format!("{}-fill-{j}", e.id),
+                    natural: false,
+                });
+                add(world(e, stroke), fill_brush, &e.style.fill, size, true);
             }
         }
     }
@@ -528,7 +751,7 @@ pub fn painted_bounds(
         if b[0] > b[2] {
             continue;
         }
-        if part.clock {
+        if part.clock.is_some() {
             // A timeline is drawn inside its box, so the replay covers all of it.
             let e = &document.elements[part.source];
             b = [e.x, e.y, e.x + e.w, e.y + e.h];
@@ -787,7 +1010,7 @@ impl ReplayPlan {
             .iter()
             .enumerate()
             .map(|(i, part)| {
-                if part.writing.is_some() || part.clock {
+                if part.writing.is_some() || part.clock.is_some() {
                     return None;
                 }
                 plain(part, &part.stroke, i).map(|e| tag_source(e, &document.elements[part.source]))
@@ -807,6 +1030,23 @@ impl ReplayPlan {
 
     pub fn schedule(&self) -> Option<(f32, Vec<ink::timeline::StageRange>)> {
         (!self.line.is_empty()).then(|| (self.line.duration, self.line.stages.clone()))
+    }
+
+    /// The time a timeline shows at a pose: the clock's time while one of its stretches runs, or the
+    /// end of the last stretch drawn so far. None before its clock has started.
+    fn clock_until(&self, own: &[usize], pose: &Pose) -> Option<f32> {
+        if let Some(Current { stroke, time, .. }) = pose.current
+            && own.contains(&stroke)
+            && let Some((from, to)) = self.parts[stroke].clock
+        {
+            let duration = self.parts[stroke].stroke.duration.max(1e-6);
+            let f = (time / duration).clamp(0.0, 1.0);
+            return Some(from + f * (to - from));
+        }
+        own.iter()
+            .rev()
+            .find(|&&i| i < pose.finished && self.parts[i].clock.is_some())
+            .and_then(|&i| self.parts[i].clock.map(|(_, to)| to))
     }
 
     pub fn moment(&self, document: &Document, seconds: f32, show_tip: bool) -> Document {
@@ -853,19 +1093,14 @@ impl ReplayPlan {
                     under.push(revealed(id, piece, element, opacity));
                 }
             }
+            if let Some(until) = self.clock_until(own, &pose) {
+                over.push(tag_source(with_until(element, until), element));
+            }
             for &i in own {
                 let part = &self.parts[i];
                 match solid {
-                    _ if part.clock => {
-                        if let Some(Current { stroke, time, .. }) = pose.current
-                            && stroke == i
-                            && let Some(clock) = crate::timeline::clock(element)
-                        {
-                            let f = (time / part.stroke.duration.max(1e-6)).clamp(0.0, 1.0);
-                            let until = clock.t_min + f * (clock.t_max - clock.t_min);
-                            over.push(tag_source(with_until(element, until), element));
-                        }
-                    }
+                    // A clock stretch is never drawn: the timeline is drawn at its time, below.
+                    _ if part.clock.is_some() => {}
                     _ if part.writing.is_some() => {
                         if let Some(writing) = &part.writing {
                             let count = writing.line.chars().count();
@@ -1998,5 +2233,143 @@ mod timeline_replay_tests {
         let frame = moment(&doc, 0.0, None, false);
         assert_eq!(frame.elements.len(), 1);
         assert_eq!(timeline_of(&frame), Some(None));
+    }
+}
+
+#[cfg(test)]
+mod milestone_replay_tests {
+    use super::*;
+    use crate::scene::{Anchor, Bindings, TimelineData};
+
+    /// The timeline of the milestone example, a rectangle "shot", and when linked, an arrow from the
+    /// milestone "job" to the rectangle.
+    fn document(linked: bool) -> Document {
+        let mut tl = Element::new("timeline", 380.0, 260.0);
+        tl.id = "life".into();
+        tl.timeline = Some(TimelineData {
+            text: crate::timeline::MILESTONE_EXAMPLE.into(),
+            until: None,
+        });
+        let mut shot = Element::new("rect", 900.0, 200.0);
+        shot.id = "shot".into();
+        let mut elements = vec![tl, shot];
+        if linked {
+            let mut arrow = Element::new("arrow", 0.0, 0.0);
+            arrow.id = "arrow".into();
+            arrow.bindings = Some(Bindings {
+                start_id: Some("life".into()),
+                end_id: Some("shot".into()),
+                start_anchor: Some(Anchor::Mark("job".into())),
+                end_anchor: None,
+            });
+            elements.push(arrow);
+        }
+        Document {
+            elements,
+            ..Document::default()
+        }
+    }
+
+    /// What a frame shows: the time its timeline stands at, and whether the shot and the arrow are there.
+    fn state(frame: &Document) -> (Option<f32>, bool, bool) {
+        let until = frame
+            .elements
+            .iter()
+            .find(|e| e.id == "life")
+            .and_then(|e| e.timeline.as_ref())
+            .and_then(|t| t.until);
+        let drawn = |name: &str| {
+            frame
+                .elements
+                .iter()
+                .any(|e| e.id == name || e.source.as_ref().is_some_and(|s| s.text == name))
+        };
+        (until, drawn("shot"), drawn("arrow"))
+    }
+
+    /// Frames every 50 ms of the replay, with a cap on how many there are.
+    fn frames(doc: &Document) -> Vec<(f32, (Option<f32>, bool, bool))> {
+        let plan = ReplayPlan::new(doc, None, None);
+        let duration = plan.schedule().map_or(0.0, |(d, _)| d);
+        let count = ((duration / 0.05).ceil() as usize).min(4_000);
+        (0..=count)
+            .map(|k| {
+                let at = (k as f32 * 0.05).min(duration);
+                (at, state(&plan.moment(doc, at, false)))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_linked_parts_wait_for_their_milestone_and_hold_the_clock_there() {
+        let doc = document(true);
+        let seen = frames(&doc);
+        for (at, (until, shot, arrow)) in &seen {
+            if !shot {
+                assert!(
+                    until.is_none_or(|u| u <= 2008.0 + 1e-3),
+                    "{at}: {until:?} before the shot"
+                );
+            }
+            if !arrow {
+                assert!(
+                    !seen.iter().any(|(b, (_, _, a))| *a && b < at),
+                    "the arrow came back"
+                );
+            }
+        }
+        let first = seen
+            .iter()
+            .position(|(_, (_, shot, _))| *shot)
+            .expect("the shot is drawn");
+        assert!(
+            (seen[first].1.0.unwrap() - 2008.0).abs() < 1e-3,
+            "the shot starts at 2008, got {:?}",
+            seen[first].1.0
+        );
+        let arrow = seen
+            .iter()
+            .position(|(_, (_, _, arrow))| *arrow)
+            .expect("the arrow is drawn");
+        assert!((seen[arrow].1.0.unwrap() - 2008.0).abs() < 1e-3);
+        let held = seen
+            .iter()
+            .skip(first)
+            .take_while(|(_, (until, _, _))| until.is_some_and(|u| (u - 2008.0).abs() < 1e-3))
+            .count();
+        assert!(held >= 10, "the clock holds at 2008 for {held} frames");
+        let after = seen[first + held..]
+            .iter()
+            .find_map(|(_, (until, _, _))| *until);
+        assert!(
+            after.is_some_and(|u| u > 2008.0),
+            "the clock goes on after the pause: {after:?}"
+        );
+    }
+
+    #[test]
+    fn the_last_frame_is_the_document_itself() {
+        let doc = document(true);
+        let plan = ReplayPlan::new(&doc, None, None);
+        let duration = plan.schedule().expect("a schedule").0;
+        let last = plan.moment(&doc, duration, false);
+        assert_eq!(state(&last), (None, true, true));
+        assert_eq!(last.elements.len(), doc.elements.len());
+    }
+
+    #[test]
+    fn an_unlinked_timeline_keeps_one_clock_stretch_over_its_whole_range() {
+        let doc = document(false);
+        let plan = ReplayPlan::new(&doc, None, None);
+        let stretches: Vec<(f32, f32)> = plan.parts.iter().filter_map(|p| p.clock).collect();
+        let clock = crate::timeline::clock(&doc.elements[0]).expect("a clock");
+        assert_eq!(stretches, [(clock.t_min, clock.t_max)]);
+        let duration = clock_duration(clock.times);
+        let part = plan
+            .parts
+            .iter()
+            .find(|p| p.clock.is_some())
+            .expect("the clock");
+        assert!((part.stroke.duration - duration).abs() < 1e-4);
     }
 }

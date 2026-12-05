@@ -463,7 +463,7 @@ pub struct Bindings {
 }
 
 /// Where on its target a connector attaches. Without one it meets the nearest edge.
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
 pub enum Anchor {
     /// Fractions of the target's width and height.
@@ -472,6 +472,8 @@ pub enum Anchor {
     Line(u32),
     /// A row of a table, counted from 0.
     Row(u32),
+    /// A milestone of a timeline, by its id.
+    Mark(String),
 }
 
 impl Element {

@@ -169,11 +169,16 @@ pub fn rounded_rect([x, y, w, h]: [f32; 4], radius: f32, tolerance: f32) -> Vec<
         .collect()
 }
 
-/// The strokes of a freehand, line or arrow exactly as they are drawn. Never empty, and every
-/// stroke has at least two points.
+/// The strokes of a freehand, line or arrow exactly as they are drawn. Every stroke has at least
+/// two points. An arrow with a milestone end that does not resolve has none.
 pub fn paths(index: &Index, e: &Element) -> Vec<Vec<Point>> {
     if e.kind != "freehand" {
-        return vec![connector(index, e)];
+        let path = connector(index, e);
+        return if path.is_empty() {
+            Vec::new()
+        } else {
+            vec![path]
+        };
     }
     let mut strokes: Vec<Vec<Point>> = e.d.as_deref().map(svg_path).unwrap_or_default();
     for p in strokes.iter_mut().flatten() {
@@ -301,7 +306,30 @@ pub fn connector_vertices(document: &Document, e: &Element) -> Vec<Point> {
     vertices(&Index::new(document), e)
 }
 
+/// Whether a connector has a milestone end that does not resolve: a timeline that does not have
+/// that milestone shown now. Such an arrow is not drawn at all; it never falls back to an edge.
+fn lost_mark(index: &Index, e: &Element) -> bool {
+    let Some(binding) = &e.bindings else {
+        return false;
+    };
+    [
+        (&binding.start_id, &binding.start_anchor),
+        (&binding.end_id, &binding.end_anchor),
+    ]
+    .into_iter()
+    .any(|(id, anchor)| match anchor {
+        Some(Anchor::Mark(mark)) => !id
+            .as_deref()
+            .and_then(|id| index.get(id))
+            .is_some_and(|target| crate::timeline::mark_point(target, mark).is_some()),
+        _ => false,
+    })
+}
+
 fn connector(index: &Index, e: &Element) -> Vec<Point> {
+    if lost_mark(index, e) {
+        return Vec::new();
+    }
     let points = vertices(index, e);
     if e.style.route == Route::Elbow {
         round_corners(&points, e.style.corner_radius)
@@ -329,10 +357,10 @@ fn vertices(index: &Index, e: &Element) -> Vec<Point> {
                 .and_then(|id| index.get(id))
         };
         let targets = [find(&binding.start_id), find(&binding.end_id)];
-        let anchors = [binding.start_anchor, binding.end_anchor];
+        let anchors = [binding.start_anchor.clone(), binding.end_anchor.clone()];
         // Where the other end roughly is, before its own edge is known.
         let rough = |i: usize, points: &[Point]| match targets[i] {
-            Some(t) => anchor_point(t, anchors[i], None).unwrap_or_else(|| centre(t)),
+            Some(t) => anchor_point(t, anchors[i].clone(), None).unwrap_or_else(|| centre(t)),
             None => points[if i == 0 { 0 } else { last }],
         };
         let towards = if last >= 2 {
@@ -343,7 +371,7 @@ fn vertices(index: &Index, e: &Element) -> Vec<Point> {
         for i in 0..2 {
             let Some(target) = targets[i] else { continue };
             let other = if last >= 2 { None } else { targets[1 - i] };
-            let end = attach(target, anchors[i], towards[i], other, route);
+            let end = attach(target, anchors[i].clone(), towards[i], other, route);
             points[if i == 0 { 0 } else { last }] = end.at;
             outs[i] = end.out;
         }
@@ -381,6 +409,7 @@ fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>) -> 
             let row = (row as usize).min(layout.rows.len().saturating_sub(2));
             Some(side((layout.rows[row] + layout.rows[row + 1]) / 2.0))
         }
+        Anchor::Mark(id) => crate::timeline::mark_point(e, &id),
     }
 }
 
@@ -1551,3 +1580,58 @@ pub fn font(e: &Element) -> Font {
 #[cfg(test)]
 #[path = "geometry_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod milestone_arrow_tests {
+    use super::*;
+    use crate::scene::{Anchor, Bindings, Document, Element, TimelineData};
+
+    fn document(mark: &str) -> Document {
+        let mut tl = Element::new("timeline", 100.0, 50.0);
+        tl.id = "life".into();
+        tl.x = 100.0;
+        tl.y = 50.0;
+        tl.w = 700.0;
+        tl.h = 600.0;
+        tl.timeline = Some(TimelineData {
+            text: crate::timeline::MILESTONE_EXAMPLE.into(),
+            until: None,
+        });
+        let mut shot = Element::new("rect", 900.0, 200.0);
+        shot.id = "shot".into();
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "arrow".into();
+        arrow.bindings = Some(Bindings {
+            start_id: Some("life".into()),
+            end_id: Some("shot".into()),
+            start_anchor: Some(Anchor::Mark(mark.into())),
+            end_anchor: None,
+        });
+        Document {
+            elements: vec![tl, shot, arrow],
+            ..Document::default()
+        }
+    }
+
+    #[test]
+    fn an_arrow_from_a_milestone_starts_exactly_on_it() {
+        let doc = document("job");
+        let job = crate::timeline::mark_point(&doc.elements[0], "job").expect("shown");
+        let path = arrow_points(&doc, &doc.elements[2]);
+        assert_eq!(path[0], job);
+    }
+
+    #[test]
+    fn an_arrow_to_an_unknown_milestone_is_not_drawn() {
+        let doc = document("nope");
+        assert!(arrow_points(&doc, &doc.elements[2]).is_empty());
+        assert!(paths(&Index::new(&doc), &doc.elements[2]).is_empty());
+    }
+
+    #[test]
+    fn an_arrow_to_a_milestone_not_yet_reached_is_not_drawn() {
+        let mut doc = document("lead");
+        doc.elements[0].timeline.as_mut().unwrap().until = Some(2010.0);
+        assert!(arrow_points(&doc, &doc.elements[2]).is_empty());
+    }
+}

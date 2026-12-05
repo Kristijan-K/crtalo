@@ -10,6 +10,9 @@ use rune::{Cursor, Drag, Phase, TextEdit, WheelEvent};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
+/// How close, in world units, an arrow end must be to a timeline milestone to snap to it.
+const MARK_SNAP: f32 = 14.0;
+
 const MAX_PEN_POINTS: usize = 50_000;
 // Even the largest validated world coordinates must fit in a small editor window.
 const ZOOM: std::ops::RangeInclusive<f32> = 0.00001..=4.0;
@@ -712,7 +715,7 @@ impl AppState {
                     .filter(|other| other != id);
                 let anchor = bind_id
                     .as_deref()
-                    .and_then(|id| table_row_at(&self.store.document, id, point));
+                    .and_then(|id| anchor_at(&self.store.document, id, point));
                 if let Some(e) = self
                     .store
                     .document
@@ -1330,10 +1333,10 @@ impl AppState {
         e.bindings = Some(Bindings {
             start_anchor: start_id
                 .as_deref()
-                .and_then(|id| table_row_at(&self.store.document, id, start)),
+                .and_then(|id| anchor_at(&self.store.document, id, start)),
             end_anchor: end_id
                 .as_deref()
-                .and_then(|id| table_row_at(&self.store.document, id, end)),
+                .and_then(|id| anchor_at(&self.store.document, id, end)),
             start_id,
             end_id,
         });
@@ -1387,6 +1390,16 @@ impl AppState {
 /// How far apart two points are, counted along each axis, in world units.
 fn travel(a: Point, b: Point) -> f32 {
     (a[0] - b[0]).abs() + (a[1] - b[1]).abs()
+}
+
+/// The anchor a connector end takes when it lands on an element at a point: the table row there, or
+/// the timeline milestone nearest the point when it is within 14 units.
+fn anchor_at(document: &Document, id: &str, point: Point) -> Option<crate::scene::Anchor> {
+    let e = document.elements.iter().find(|e| e.id == id)?;
+    if e.timeline.is_some() {
+        return crate::timeline::nearest_mark(e, point, MARK_SNAP).map(crate::scene::Anchor::Mark);
+    }
+    table_row_at(document, id, point)
 }
 
 fn table_row_at(document: &Document, id: &str, point: Point) -> Option<crate::scene::Anchor> {
@@ -1587,5 +1600,42 @@ fn resize_selection(
         if let Some(e) = document.elements.iter_mut().find(|e| &e.id == id) {
             selection::place_scaled(e, e0, left + rx * nw, top + ry * nh, rw * nw, rh * nh);
         }
+    }
+}
+
+#[cfg(test)]
+mod milestone_snap_tests {
+    use super::*;
+    use crate::scene::{Anchor, TimelineData};
+
+    fn document() -> Document {
+        let mut tl = Element::new("timeline", 100.0, 50.0);
+        tl.id = "life".into();
+        tl.x = 100.0;
+        tl.y = 50.0;
+        tl.w = 700.0;
+        tl.h = 600.0;
+        tl.timeline = Some(TimelineData {
+            text: crate::timeline::MILESTONE_EXAMPLE.into(),
+            until: None,
+        });
+        Document {
+            elements: vec![tl],
+            ..Document::default()
+        }
+    }
+
+    #[test]
+    fn an_end_dropped_near_a_milestone_snaps_to_it_and_elsewhere_binds_the_timeline_as_before() {
+        let doc = document();
+        let job = crate::timeline::mark_point(&doc.elements[0], "job").expect("shown");
+        assert_eq!(
+            anchor_at(&doc, "life", [job[0] + 5.0, job[1]]),
+            Some(Anchor::Mark("job".into()))
+        );
+        assert_eq!(
+            anchor_at(&doc, "life", [job[0] - 60.0, job[1] - 200.0]),
+            None
+        );
     }
 }
