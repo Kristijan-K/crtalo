@@ -123,21 +123,7 @@ pub fn handles_for(document: &Document, selected: &[String]) -> Option<HandleSet
 /// Every element id reachable from ids by following parent: a frame's children, and the
 /// marks drawn over an image or code card.
 pub fn with_descendants(document: &Document, ids: &[String]) -> Vec<String> {
-    let mut all: Vec<String> = ids.to_vec();
-    loop {
-        let before = all.len();
-        for e in &document.elements {
-            if let Some(parent) = &e.parent
-                && all.iter().any(|id| id == parent)
-                && !all.iter().any(|id| id == &e.id)
-            {
-                all.push(e.id.clone());
-            }
-        }
-        if all.len() == before {
-            return all;
-        }
-    }
+    crate::objects::descendants(document, ids)
 }
 
 /// Every element sharing group.
@@ -148,38 +134,6 @@ pub fn group_members(document: &Document, group: &str) -> Vec<String> {
         .filter(|e| e.group.as_deref() == Some(group))
         .map(|e| e.id.clone())
         .collect()
-}
-
-/// Rescales an element in place, carrying its points (or path, flattened to points) with it.
-/// Shared by a resize drag and the match-size command.
-pub fn resize_element(e: &mut Element, new_w: f32, new_h: f32) {
-    let (old_w, old_h) = (e.w, e.h);
-    e.w = new_w.max(1.0);
-    e.h = new_h.max(1.0);
-    if matches!(e.kind.as_str(), "freehand" | "line" | "arrow") {
-        let sx = if old_w.abs() > f32::EPSILON {
-            e.w / old_w
-        } else {
-            1.0
-        };
-        let sy = if old_h.abs() > f32::EPSILON {
-            e.h / old_h
-        } else {
-            1.0
-        };
-        if let Some(stroke) =
-            e.d.as_deref()
-                .map(geometry::svg_path)
-                .filter(|strokes| strokes.len() == 1)
-                .and_then(|mut strokes| strokes.pop())
-        {
-            e.d = None;
-            e.points = stroke.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
-            (e.pressure, e.time_ms, e.tilt) = (Vec::new(), Vec::new(), Vec::new());
-        } else {
-            e.points = e.points.iter().map(|p| [p[0] * sx, p[1] * sy]).collect();
-        }
-    }
 }
 
 /// Places an element at a new box, rescaling its points (or path, flattened to points) from
@@ -373,20 +327,10 @@ impl AppState {
                 };
             }
             Order::Forward => {
-                for i in (0..n.saturating_sub(1)).rev() {
-                    if sel.contains(&next.elements[i].id) && !sel.contains(&next.elements[i + 1].id)
-                    {
-                        next.elements.swap(i, i + 1);
-                    }
-                }
+                crate::objects::raise(&mut next.elements, &sel, true, 0);
             }
             Order::Backward => {
-                for i in 1..n {
-                    if sel.contains(&next.elements[i].id) && !sel.contains(&next.elements[i - 1].id)
-                    {
-                        next.elements.swap(i, i - 1);
-                    }
-                }
+                crate::objects::raise(&mut next.elements, &sel, false, 0);
             }
         }
         self.commit(next);
@@ -398,16 +342,17 @@ impl AppState {
         let Some(whole) = bounds.iter().map(|(_, b)| *b).reduce(geometry::union) else {
             return;
         };
+        let edge = match align {
+            Align2::Left => crate::objects::Edge::Left,
+            Align2::Right => crate::objects::Edge::Right,
+            Align2::CenterH => crate::objects::Edge::HorizontalCentre,
+            Align2::Top => crate::objects::Edge::Top,
+            Align2::Bottom => crate::objects::Edge::Bottom,
+            Align2::CenterV => crate::objects::Edge::VerticalCentre,
+        };
         let mut next = self.store.document.clone();
         for (id, b) in &bounds {
-            let (dx, dy) = match align {
-                Align2::Left => (whole[0] - b[0], 0.0),
-                Align2::Right => (whole[2] - b[2], 0.0),
-                Align2::CenterH => ((whole[0] + whole[2] - b[0] - b[2]) / 2.0, 0.0),
-                Align2::Top => (0.0, whole[1] - b[1]),
-                Align2::Bottom => (0.0, whole[3] - b[3]),
-                Align2::CenterV => (0.0, (whole[1] + whole[3] - b[1] - b[3]) / 2.0),
-            };
+            let [dx, dy] = crate::objects::align_offset(whole, *b, edge);
             if let Some(e) = next.elements.iter_mut().find(|e| &e.id == id) {
                 e.x += dx;
                 e.y += dy;
@@ -423,28 +368,13 @@ impl AppState {
     }
 
     pub fn distribute_selected(&mut self, horizontal: bool) {
-        let mut bounds = self.selected_bounds();
+        let bounds = self.selected_bounds();
         if bounds.len() < 3 {
             return;
         }
-        let axis = |b: &[f32; 4]| {
-            if horizontal {
-                (b[0] + b[2]) / 2.0
-            } else {
-                (b[1] + b[3]) / 2.0
-            }
-        };
-        bounds.sort_by(|a, b| axis(&a.1).total_cmp(&axis(&b.1)));
-        let first = axis(&bounds[0].1);
-        let last = axis(&bounds[bounds.len() - 1].1);
-        let steps = (bounds.len() - 1) as f32;
         let mut next = self.store.document.clone();
-        for (i, (id, b)) in bounds.iter().enumerate() {
-            if i == 0 || i == bounds.len() - 1 {
-                continue;
-            }
-            let delta = first + (last - first) * i as f32 / steps - axis(b);
-            if let Some(e) = next.elements.iter_mut().find(|e| &e.id == id) {
+        for (id, delta) in crate::objects::distribute_offsets(&bounds, horizontal) {
+            if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
                 if horizontal {
                     e.x += delta;
                 } else {
@@ -484,7 +414,7 @@ impl AppState {
         {
             let w = if width { rw } else { e.w };
             let h = if height { rh } else { e.h };
-            resize_element(e, w, h);
+            crate::objects::resize(e, w, h);
         }
         self.commit(next);
     }
@@ -512,26 +442,18 @@ impl AppState {
         if !left.is_finite() {
             return;
         }
+        let axis = if horizontal {
+            (left + right) / 2.0
+        } else {
+            (top + bottom) / 2.0
+        };
         let mut next = self.store.document.clone();
         for e in next
             .elements
             .iter_mut()
             .filter(|e| ids.contains(&e.id) && !e.locked)
         {
-            if horizontal {
-                let w = e.w;
-                e.x = left + right - e.x - w;
-                for p in &mut e.points {
-                    p[0] = w - p[0];
-                }
-            } else {
-                let h = e.h;
-                e.y = top + bottom - e.y - h;
-                for p in &mut e.points {
-                    p[1] = h - p[1];
-                }
-            }
-            e.rotation = (360.0 - e.rotation) % 360.0;
+            crate::objects::flip_element(e, horizontal, axis);
         }
         self.commit(next);
     }

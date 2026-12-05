@@ -77,6 +77,34 @@ impl Scope {
     }
 
     pub fn check(&self, base: &Document, patch: &Patch) -> Result<(), String> {
+        self.check_in(base, None, false, patch)
+    }
+
+    /// The same check, with the current document's lock state. A draft may have unlocked an
+    /// element its frozen base still has locked; the unlock allows the change that follows it.
+    pub fn check_current(
+        &self,
+        base: &Document,
+        current: &Document,
+        patch: &Patch,
+    ) -> Result<(), String> {
+        self.check_in(base, Some(current), false, patch)
+    }
+
+    /// The check for a whole run's final patch. Each tool call already refused every change to
+    /// a locked element except unlocking it, so a run that unlocked an element and then changed
+    /// or deleted it is legitimate. Scope is still enforced.
+    fn check_commit(&self, base: &Document, patch: &Patch) -> Result<(), String> {
+        self.check_in(base, None, true, patch)
+    }
+
+    fn check_in(
+        &self,
+        base: &Document,
+        current: Option<&Document>,
+        locked_ok: bool,
+        patch: &Patch,
+    ) -> Result<(), String> {
         let existing: HashMap<&str, &Element> =
             base.elements.iter().map(|e| (e.id.as_str(), e)).collect();
         let edits = patch
@@ -93,7 +121,23 @@ impl Scope {
                         self.describe()
                     ));
                 }
-                Some(e) if e.locked => return Err(format!("{} is locked", e.id)),
+                // Unlocking is the one change a locked element accepts, and only when the
+                // request's scope already covers it. Everything else needs a separate call
+                // after the unlock, so a locked object cannot be edited in the same breath.
+                Some(e)
+                    if e.locked
+                        && !locked_ok
+                        && !current.is_some_and(|c| {
+                            c.elements.iter().any(|n| n.id == e.id && !n.locked)
+                        })
+                        && !patch
+                            .upsert_elements
+                            .iter()
+                            .find(|u| u.id == e.id)
+                            .is_some_and(|next| unlocks_only(e, next)) =>
+                {
+                    return Err(format!("{} is locked", e.id));
+                }
                 Some(_) => {}
                 None if !self.add => {
                     return Err(format!(
@@ -120,7 +164,19 @@ impl Scope {
 
     /// The document after the patch. Nothing is changed when the patch breaks the scope.
     pub fn apply(&self, base: &Document, patch: &Patch) -> Result<Document, String> {
-        self.check(base, patch)?;
+        self.apply_with(base, patch, false)
+    }
+
+    fn apply_commit(&self, base: &Document, patch: &Patch) -> Result<Document, String> {
+        self.apply_with(base, patch, true)
+    }
+
+    fn apply_with(&self, base: &Document, patch: &Patch, commit: bool) -> Result<Document, String> {
+        if commit {
+            self.check_commit(base, patch)?;
+        } else {
+            self.check(base, patch)?;
+        }
         let mut next = apply_patch(base, patch, &[], false)?;
         if next != *base {
             next.version = next.version.max(VERSION);
@@ -136,10 +192,10 @@ impl Scope {
         // The existing Store patch path is equivalent once scope and locks are checked;
         // older documents still need the v2 upgrade performed by apply().
         if store.document.version >= VERSION {
-            self.check(&store.document, patch)?;
+            self.check_commit(&store.document, patch)?;
             store.patch(patch, &[], false)
         } else {
-            let next = self.apply(&store.document, patch)?;
+            let next = self.apply_commit(&store.document, patch)?;
             store.commit(next)
         }
     }
@@ -172,6 +228,39 @@ impl Scope {
             (Edit::Only(ids), false) => format!("change only the {} selected elements", ids.len()),
         }
     }
+}
+
+/// Whether `next` is `base` with nothing changed but its lock, now off. This is the only way a
+/// locked element may appear in a patch.
+fn unlocks_only(base: &Element, next: &Element) -> bool {
+    if !base.locked || next.locked {
+        return false;
+    }
+    let mut unlocked = base.clone();
+    unlocked.locked = false;
+    unlocked == *next
+}
+
+/// The first locked element a patch would delete or change in anything but its lock.
+fn patch_locked(document: &Document, deletes: &[String], upserts: &[Element]) -> Option<String> {
+    if let Some(id) = deletes
+        .iter()
+        .find(|id| document.elements.iter().any(|e| e.id == **id && e.locked))
+    {
+        return Some(id.clone());
+    }
+    upserts
+        .iter()
+        .find(|next| {
+            document
+                .elements
+                .iter()
+                .find(|current| current.id == next.id)
+                .is_some_and(|current| {
+                    current.locked && current != *next && !unlocks_only(current, next)
+                })
+        })
+        .map(|e| e.id.clone())
 }
 
 /// One accepted tool call.
@@ -451,18 +540,21 @@ impl Draft {
         if let Err(e) = next.validate() {
             return refuse(e);
         }
-        if self.profile != Profile::Headless {
-            let (delete_ids, upsert_elements) = diff(&self.base, &next);
-            let patch = Patch {
-                base_revision: self.revision,
-                operation_id: self.prefix.clone(),
-                summary: String::new(),
-                delete_ids,
-                upsert_elements,
-            };
-            if let Err(e) = self.scope.check(&self.base, &patch) {
-                return refuse(e);
-            }
+        let (delete_ids, upsert_elements) = diff(&self.base, &next);
+        // A lock set during this draft protects the element as much as one the person set
+        // before it. Unlocking is the one change it accepts.
+        if let Some(id) = patch_locked(&self.document, &delete_ids, &upsert_elements) {
+            return refuse(format!("{id} is locked"));
+        }
+        let patch = Patch {
+            base_revision: self.revision,
+            operation_id: self.prefix.clone(),
+            summary: String::new(),
+            delete_ids,
+            upsert_elements,
+        };
+        if let Err(e) = self.scope.check_current(&self.base, &self.document, &patch) {
+            return refuse(e);
         }
         let (removed, elements) = diff(&self.document, &next);
         let change = Change {
@@ -774,6 +866,43 @@ mod tests {
         draft.scope = Mode::Draw.scope(&[], &["b".into()]);
         run(&mut draft, "revise", json!({"delete":["b"]}));
         assert!(fails(&mut draft, "revise", json!({"delete":["a"]})).contains("outside"));
+    }
+
+    #[test]
+    fn a_run_that_unlocks_and_then_changes_a_locked_element_commits_once() {
+        let base = two_boxes();
+        let mut document = base.clone();
+        document.elements[0].locked = true;
+        let x = document.elements[0].x;
+        let mut store = Store::new(document.clone()).unwrap();
+        store.revision = 7;
+        let mut draft = editor(document, Mode::Draw, &["a"]);
+        run(&mut draft, "revise", json!({"unlock":["a"]}));
+        run(
+            &mut draft,
+            "revise",
+            json!({"move":[{"ids":["a"],"by":[10,0]}]}),
+        );
+        let patch = draft.patch("Unlock and move a").unwrap();
+        assert!(draft.scope.commit(&mut store, &patch).unwrap());
+        let a = store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "a")
+            .unwrap();
+        assert!(!a.locked && a.x == x + 10.0);
+        assert!(store.undo());
+        assert!(
+            store
+                .document
+                .elements
+                .iter()
+                .find(|e| e.id == "a")
+                .unwrap()
+                .locked,
+            "one undo step puts the lock back"
+        );
     }
 
     #[test]

@@ -1,10 +1,9 @@
 //! Copy, cut, paste, duplicate and the clipboard's own JSON format.
 use super::command::Tool;
 use super::{AppState, Modal};
-use crate::scene::{Author, Element, Style};
+use crate::scene::{Element, Style};
 use rune::{ClipboardContent, Tx};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use uuid::Uuid;
 
 const MAX_CLIPBOARD_ELEMENTS: usize = 2_000;
@@ -151,34 +150,13 @@ impl AppState {
         if elements.is_empty() || elements.len() > MAX_CLIPBOARD_ELEMENTS {
             return Vec::new();
         }
-        let mut elements = elements.to_vec();
-        let mut ids = HashMap::new();
-        for e in &mut elements {
-            let fresh = format!("el_{}", Uuid::new_v4().simple());
-            let old = std::mem::replace(&mut e.id, fresh.clone());
-            ids.insert(old, fresh);
-        }
-        let mut groups: HashMap<String, String> = HashMap::new();
-        for e in &mut elements {
-            e.x += shift[0];
-            e.y += shift[1];
-            e.group = e.group.take().map(|g| {
-                groups
-                    .entry(g)
-                    .or_insert_with(|| format!("grp_{}", Uuid::new_v4().simple()))
-                    .clone()
-            });
-            e.parent = e.parent.take().and_then(|p| ids.get(&p).cloned());
-            if let Some(bindings) = &mut e.bindings {
-                bindings.start_id = bindings
-                    .start_id
-                    .take()
-                    .and_then(|id| ids.get(&id).cloned());
-                bindings.end_id = bindings.end_id.take().and_then(|id| ids.get(&id).cloned());
-            }
-            e.author = Some(Author::User);
-        }
-        elements
+        crate::objects::remap(
+            elements,
+            shift,
+            |_| format!("el_{}", Uuid::new_v4().simple()),
+            |_| format!("grp_{}", Uuid::new_v4().simple()),
+            Some(crate::scene::Author::User),
+        )
     }
 
     /// Remaps and inserts in one commit, for paste and the duplicate command.

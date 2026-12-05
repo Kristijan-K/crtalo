@@ -1,12 +1,12 @@
 //! Diagram shapes with bound connectors, and alignment.
 use super::args::{self, End, Field, Object, Problems, at};
 use super::draw::{Look, check_id, fields, parent, receipt, text_width};
-use super::{Draft, Host, Mode, Outcome, ToolResult, review};
+use super::{Draft, Host, Mode, Outcome, ToolResult, geometry, review};
 use crate::scene::{
     Author, Bindings, Document, Element, FillStyle, Font, Hand, Route, arrow_points,
 };
 use serde_json::{Value, json};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const KINDS: &[&str] = &[
     "rect",
@@ -502,6 +502,15 @@ fn overlapping(draft: &Draft, ids: &[String]) -> Option<Value> {
     (!found.is_empty()).then(|| json!({"code":"shapes_overlap","pairs":found,"say":"These shapes partly cover each other. Move them apart with revise or layout_align."}))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Layout {
+    Grid,
+    Row,
+    Column,
+    Align(crate::objects::Edge),
+    Distribute(bool),
+}
+
 pub(super) fn layout_align(
     draft: &mut Draft,
     arguments: &Value,
@@ -525,17 +534,58 @@ pub(super) fn layout_align(
     let mode = call
         .one_of(
             "mode",
-            &["grid", "row", "column"],
-            |m| ["grid", "row", "column"].into_iter().find(|k| *k == m),
-            &[],
+            &[
+                "grid",
+                "row",
+                "column",
+                "left",
+                "right",
+                "top",
+                "bottom",
+                "center_h",
+                "center_v",
+                "distribute_h",
+                "distribute_v",
+            ],
+            |m| match m {
+                "grid" => Some(Layout::Grid),
+                "row" => Some(Layout::Row),
+                "column" => Some(Layout::Column),
+                "left" => Some(Layout::Align(crate::objects::Edge::Left)),
+                "right" => Some(Layout::Align(crate::objects::Edge::Right)),
+                "top" => Some(Layout::Align(crate::objects::Edge::Top)),
+                "bottom" => Some(Layout::Align(crate::objects::Edge::Bottom)),
+                "center_h" => Some(Layout::Align(crate::objects::Edge::HorizontalCentre)),
+                "center_v" => Some(Layout::Align(crate::objects::Edge::VerticalCentre)),
+                "distribute_h" => Some(Layout::Distribute(true)),
+                "distribute_v" => Some(Layout::Distribute(false)),
+                _ => None,
+            },
+            &[
+                ("center", "center_h"),
+                ("centre", "center_h"),
+                ("centre_h", "center_h"),
+                ("horizontal_center", "center_h"),
+                ("middle", "center_v"),
+                ("centre_v", "center_v"),
+                ("vertical_center", "center_v"),
+                ("distribute", "distribute_h"),
+                ("distribute_horizontal", "distribute_h"),
+                ("space_h", "distribute_h"),
+                ("distribute_vertical", "distribute_v"),
+                ("space_v", "distribute_v"),
+            ],
             &mut problems,
         )
-        .unwrap_or("grid");
+        .unwrap_or(Layout::Grid);
     let gap = call
         .number("gap", 0.0..=1_000.0, &mut problems)
         .unwrap_or(24.0);
     if ids.is_empty() && call.has("ids") && problems.is_empty() {
         problems.add("ids", "is empty");
+    }
+    if matches!(mode, Layout::Distribute(_)) && (1..3).contains(&ids.len()) {
+        problems.add("ids", "distributing evenly needs at least three elements");
     }
     if !draft.selection.is_empty()
         && draft.mode == Mode::Tidy
@@ -545,37 +595,79 @@ pub(super) fn layout_align(
     }
     problems.check()?;
     let grid = draft.document.meta.grid_size;
-    let mut elements: Vec<Element> = ids
+    let elements: Vec<Element> = ids
         .iter()
         .filter_map(|id| draft.element(id).cloned())
         .collect();
     let Some(first) = elements.first() else {
         return Ok(ToolResult::error("Unknown or empty ids"));
     };
-    let (mut x, mut y) = (first.x, first.y);
-    for e in &mut elements {
-        match mode {
-            "row" => {
-                (e.x, e.y) = (x, y);
-                x += e.w + gap;
+    let mut offsets: HashMap<String, [f32; 2]> = HashMap::new();
+    match mode {
+        Layout::Row | Layout::Column => {
+            let (mut x, mut y) = (first.x, first.y);
+            for e in &elements {
+                offsets.insert(e.id.clone(), [x - e.x, y - e.y]);
+                if mode == Layout::Row {
+                    x += e.w + gap;
+                } else {
+                    y += e.h + gap;
+                }
             }
-            "column" => {
-                (e.x, e.y) = (x, y);
-                y += e.h + gap;
+        }
+        Layout::Grid => {
+            for e in &elements {
+                offsets.insert(
+                    e.id.clone(),
+                    [
+                        (e.x / grid).round() * grid - e.x,
+                        (e.y / grid).round() * grid - e.y,
+                    ],
+                );
             }
-            _ => {
-                e.x = (e.x / grid).round() * grid;
-                e.y = (e.y / grid).round() * grid;
+        }
+        Layout::Align(edge) => {
+            let bounds: Vec<(String, [f32; 4])> = elements
+                .iter()
+                .map(|e| {
+                    (
+                        e.id.clone(),
+                        crate::objects::corners(geometry::element_bounds(&draft.document, e)),
+                    )
+                })
+                .collect();
+            let Some(whole) = bounds.iter().map(|(_, b)| *b).reduce(geometry::union) else {
+                return Ok(ToolResult::error("Unknown or empty ids"));
+            };
+            for (id, b) in bounds {
+                offsets.insert(id, crate::objects::align_offset(whole, b, edge));
+            }
+        }
+        Layout::Distribute(horizontal) => {
+            let bounds: Vec<(String, [f32; 4])> = elements
+                .iter()
+                .map(|e| {
+                    (
+                        e.id.clone(),
+                        crate::objects::corners(geometry::element_bounds(&draft.document, e)),
+                    )
+                })
+                .collect();
+            for (id, along) in crate::objects::distribute_offsets(&bounds, horizontal) {
+                offsets.insert(
+                    id,
+                    if horizontal {
+                        [along, 0.0]
+                    } else {
+                        [0.0, along]
+                    },
+                );
             }
         }
     }
     let mut next = draft.document.clone();
-    for e in elements {
-        if let Some(slot) = next.elements.iter_mut().find(|old| old.id == e.id) {
-            *slot = e;
-        }
-    }
-    let carried = crate::architecture::carry_moved_lanes(&draft.document, &mut next, &ids)
+    // A lane, frame or picture takes its members with it, and each selected element moves once.
+    let carried = crate::objects::move_carrying(&draft.document, &mut next, &offsets)
         .map_err(|error| Problems::one("ids", error))?;
     if !apply {
         let all: Vec<_> = next
@@ -790,6 +882,99 @@ mod tests {
         );
         assert_eq!(d.document, before, "the legacy tool only proposes");
         assert_eq!(value["upsert_elements"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn align_and_distribute_carry_lane_members_and_keep_bindings() {
+        let mut d = diagram();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[
+                {"id":"lane","kind":"lane","at":[200,100],"box":[400,300],"label":"Team"},
+                {"id":"anchor","kind":"rect","at":[40,40],"box":[100,60]}
+            ]}),
+        );
+        run(
+            &mut d,
+            "shapes",
+            json!({"parent":"lane","shapes":[
+                {"id":"a","kind":"rect","at":[240,160],"box":[80,40]},
+                {"id":"b","kind":"rect","at":[420,160],"box":[80,40]}
+            ],"arrows":[{"id":"rel","from":"a","to":"b"}]}),
+        );
+        let bindings = d.element("rel").unwrap().bindings.clone();
+        run(
+            &mut d,
+            "layout_align",
+            json!({"ids":["lane","anchor"],"mode":"left"}),
+        );
+        assert_eq!(d.element("lane").unwrap().x, 40.0);
+        assert_eq!(
+            d.element("a").unwrap().x,
+            80.0,
+            "members move with the lane"
+        );
+        assert_eq!(d.element("b").unwrap().x, 260.0);
+        assert_eq!(
+            d.element("rel").unwrap().bindings.as_ref(),
+            bindings.as_ref(),
+            "bindings stay with the shapes"
+        );
+        let start = crate::geometry::arrow_points(&d.document, d.element("rel").unwrap())[0];
+        assert!((80.0..=160.0).contains(&start[0]), "{start:?}");
+
+        // Distribute the centres evenly; the first and last stay put.
+        let (anchor, a) = (d.element("anchor").unwrap().x, d.element("a").unwrap().x);
+        let b = d.element("b").unwrap().x;
+        run(
+            &mut d,
+            "layout_align",
+            json!({"ids":["anchor","a","b"],"mode":"distribute_h"}),
+        );
+        assert_eq!(d.element("anchor").unwrap().x, anchor);
+        assert_eq!(d.element("b").unwrap().x, b);
+        assert!(d.element("a").unwrap().x > a, "the middle element moves");
+
+        // A centre alias, and a lane named with one of its members, which is ambiguous.
+        run(
+            &mut d,
+            "layout_align",
+            json!({"ids":["a","b"],"mode":"centre"}),
+        );
+        let (a, b) = (d.element("a").unwrap(), d.element("b").unwrap());
+        assert!((a.x + a.w / 2.0 - (b.x + b.w / 2.0)).abs() < 0.01);
+        let error = fails(
+            &mut d,
+            "layout_align",
+            json!({"ids":["lane","a"],"mode":"left"}),
+        );
+        assert!(error.contains("both move"), "{error}");
+        assert!(
+            fails(
+                &mut d,
+                "layout_align",
+                json!({"ids":["a","b"],"mode":"distribute_h"})
+            )
+            .contains("at least three")
+        );
+
+        // A locked element is refused by the same lock protection as revise.
+        let mut locked = diagram();
+        run(
+            &mut locked,
+            "shapes",
+            json!({"shapes":[{"id":"x","kind":"rect","at":[0,0]},{"id":"y","kind":"rect","at":[200,0]}]}),
+        );
+        run(&mut locked, "revise", json!({"lock":["x"]}));
+        assert!(
+            fails(
+                &mut locked,
+                "layout_align",
+                json!({"ids":["x","y"],"mode":"right"})
+            )
+            .contains("locked")
+        );
     }
 }
 

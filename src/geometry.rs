@@ -265,6 +265,23 @@ pub fn svg_path(d: &str) -> Vec<Vec<Point>> {
     strokes
 }
 
+/// `d` with `affine` applied to every point, as SVG path data. Bad data, or a result outside the
+/// document's coordinate limit, gives nothing, so a caller keeps the path it had.
+pub fn transform_svg_path(d: &str, affine: kurbo::Affine) -> Option<String> {
+    let mut path = kurbo::BezPath::from_svg(d).ok()?;
+    path.apply_affine(affine);
+    let legal = |p: kurbo::Point| {
+        p.x.is_finite() && p.y.is_finite() && p.x.abs() <= 1_000_000.0 && p.y.abs() <= 1_000_000.0
+    };
+    let fits = path.elements().iter().all(|el| match *el {
+        kurbo::PathEl::MoveTo(p) | kurbo::PathEl::LineTo(p) => legal(p),
+        kurbo::PathEl::QuadTo(a, b) => legal(a) && legal(b),
+        kurbo::PathEl::CurveTo(a, b, c) => legal(a) && legal(b) && legal(c),
+        kurbo::PathEl::ClosePath => true,
+    });
+    fits.then(|| path.to_svg())
+}
+
 /// The regions a freehand stroke encloses, if it is closed: marked so, or ending where it began.
 pub fn regions_of(e: &Element, strokes: &[Vec<Point>]) -> Vec<Vec<Point>> {
     let meet = (e.style.stroke_width * 2.0).max(6.0);

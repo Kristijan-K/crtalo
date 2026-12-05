@@ -61,18 +61,7 @@ fn centre(document: &Document, ids: &[String]) -> Point {
 
 /// Marks travel with what they are attached to.
 fn with_children(document: &Document, ids: &[String]) -> Vec<String> {
-    let mut all: Vec<String> = ids.to_vec();
-    let mut seen: HashSet<String> = ids.iter().cloned().collect();
-    let mut i = 0;
-    while i < all.len() {
-        for e in &document.elements {
-            if e.parent.as_deref() == Some(all[i].as_str()) && seen.insert(e.id.clone()) {
-                all.push(e.id.clone());
-            }
-        }
-        i += 1;
-    }
-    all
+    crate::objects::descendants(document, ids)
 }
 
 pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
@@ -89,6 +78,17 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             ("delete", &["remove", "delete_ids"]),
             ("front", &["to_front"]),
             ("back", &["to_back"]),
+            ("duplicate", &["clone"]),
+            ("group", &["group_into"]),
+            ("ungroup", &["ungroup_all"]),
+            ("lock", &[]),
+            ("unlock", &[]),
+            ("hide", &[]),
+            ("show", &[]),
+            ("forward", &["raise", "bring_forward"]),
+            ("backward", &["lower", "send_backward"]),
+            ("flip", &["mirror"]),
+            ("match", &["match_size", "size_to"]),
         ],
         &mut problems,
     );
@@ -374,6 +374,16 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
     }
 
+    let mut duplicated: Vec<(String, String)> = Vec::new();
+    super::objects::actions(
+        &call,
+        draft,
+        &mut next,
+        &mut touched,
+        &mut duplicated,
+        &mut problems,
+    );
+
     let names = call.strings("delete", 2_000, &mut problems);
     let gone = draft.resolve(&names, "delete", &mut problems);
     if !gone.is_empty() {
@@ -428,10 +438,59 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         next.elements = rest;
     }
 
-    if problems.is_empty() && touched.is_empty() && gone.is_empty() {
+    // One layer at a time, inside the block this run may reorder. Elements that were already
+    // on the canvas keep their place, as they do for front and back.
+    let first_new = next
+        .elements
+        .iter()
+        .position(|e| !draft.is_fixed(&e.id))
+        .unwrap_or(next.elements.len());
+    for (name, forward) in [("backward", false), ("forward", true)] {
+        let names = call.strings(name, 500, &mut problems);
+        let ids = draft.resolve(&names, name, &mut problems);
+        if ids.is_empty() {
+            continue;
+        }
+        if let Some(id) = ids.iter().find(|id| draft.is_fixed(id)) {
+            problems.add(
+                name,
+                format!("{id} was already on the canvas, so its place in the order cannot change"),
+            );
+            continue;
+        }
+        let selected: HashSet<String> = ids.into_iter().collect();
+        if crate::objects::raise(&mut next.elements, &selected, forward, first_new) {
+            touched.extend(selected);
+        }
+    }
+
+    let acted = [
+        "move",
+        "scale",
+        "rotate",
+        "style",
+        "replace",
+        "delete",
+        "duplicate",
+        "group",
+        "ungroup",
+        "lock",
+        "unlock",
+        "hide",
+        "show",
+        "flip",
+        "match",
+        "forward",
+        "backward",
+        "front",
+        "back",
+    ]
+    .iter()
+    .any(|name| call.has(name));
+    if problems.is_empty() && !acted && touched.is_empty() && gone.is_empty() {
         problems.add(
             "arguments",
-            "nothing to do: give move, scale, rotate, style, replace, delete, front or back",
+            "nothing to do: give move, scale, rotate, style, replace, delete, duplicate, group, ungroup, lock, unlock, hide, show, flip, match, forward, backward, front or back",
         );
     }
     problems.check()?;
@@ -443,6 +502,16 @@ pub(super) fn revise(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     let mut result: ToolResult = draw::receipt(draft, &touched, warnings);
     if !gone.is_empty() {
         result.value["deleted"] = json!(gone.len());
+    }
+    if !duplicated.is_empty() {
+        let map: serde_json::Map<String, Value> = duplicated
+            .iter()
+            .filter(|(_, to)| draft.document.elements.iter().any(|e| &e.id == to))
+            .map(|(from, to)| (from.clone(), json!(to)))
+            .collect();
+        if !map.is_empty() {
+            result.value["duplicated"] = Value::Object(map);
+        }
     }
     Ok(result)
 }
@@ -761,5 +830,431 @@ mod tests {
             json!({"move":[{"ids":["b1"],"by":[100,0]}]}),
         );
         assert_eq!(d.element("mark").unwrap().x, 510.0);
+    }
+
+    fn shapes_draft() -> Draft {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[
+                {"id":"frame","kind":"frame","at":[100,100],"box":[300,200],"label":"Panel"},
+                {"id":"other","kind":"rect","at":[600,160],"box":[80,40]}
+            ]}),
+        );
+        run(
+            &mut d,
+            "shapes",
+            json!({"on":"frame","shapes":[
+                {"id":"inside","kind":"rect","at":[140,160],"box":[80,40],"group":"panel"},
+                {"id":"child","kind":"rect","at":[140,240],"box":[80,40],"group":"panel"}
+            ],"arrows":[{"id":"rel","from":"inside","to":"other"}]}),
+        );
+        d
+    }
+
+    #[test]
+    fn duplicate_copies_children_groups_and_copied_bindings() {
+        let mut d = shapes_draft();
+        let before = d.document.clone();
+        let value = run(
+            &mut d,
+            "revise",
+            json!({"duplicate":[{"ids":["frame"],"by":[50,0]}]}),
+        );
+        let copy = value["duplicated"]["frame"].as_str().unwrap().to_owned();
+        assert_eq!(
+            value["duplicated"].as_object().unwrap().len(),
+            4,
+            "the frame, its two children and the connector: {value}"
+        );
+        assert_eq!(d.element(&copy).unwrap().x, 150.0);
+        let copied: Vec<String> = d
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.parent.as_deref() == Some(copy.as_str()))
+            .map(|e| e.id.clone())
+            .collect();
+        assert_eq!(
+            copied.len(),
+            3,
+            "two children and the connector: {copied:?}"
+        );
+        let groups: Vec<String> = copied
+            .iter()
+            .filter_map(|id| d.element(id).and_then(|e| e.group.clone()))
+            .collect();
+        assert_eq!(groups.len(), 2, "both copied children are grouped");
+        assert_eq!(groups[0], groups[1]);
+        assert_ne!(groups[0], "panel", "the copy gets its own group");
+        let copied_rel = copied
+            .iter()
+            .find(|id| d.element(id).unwrap().kind == "arrow")
+            .unwrap();
+        let bindings = d.element(copied_rel).unwrap().bindings.clone().unwrap();
+        assert!(
+            bindings
+                .start_id
+                .as_deref()
+                .is_some_and(|id| id != "inside")
+        );
+        assert_eq!(
+            bindings.end_id, None,
+            "an end left outside the copy is dropped, not pointed at the original"
+        );
+        assert_eq!(
+            d.element("rel").unwrap().bindings.as_ref(),
+            before
+                .elements
+                .iter()
+                .find(|e| e.id == "rel")
+                .unwrap()
+                .bindings
+                .as_ref(),
+            "the original keeps its bindings"
+        );
+
+        // Copied together, both ends of a connector point at the copies.
+        let value = run(
+            &mut d,
+            "revise",
+            json!({"duplicate":[{"ids":["inside","other","rel"],"by":[-20,20]}]}),
+        );
+        let map = value["duplicated"].as_object().unwrap();
+        let rel = map["rel"].as_str().unwrap();
+        let bindings = d.element(rel).unwrap().bindings.clone().unwrap();
+        assert_eq!(
+            bindings.start_id.as_deref(),
+            Some(map["inside"].as_str().unwrap())
+        );
+        assert_eq!(
+            bindings.end_id.as_deref(),
+            Some(map["other"].as_str().unwrap())
+        );
+
+        let before = d.document.clone();
+        assert!(
+            fails(
+                &mut d,
+                "revise",
+                json!({"duplicate":[{"ids":["frame"]}],"move":[{"ids":["ghost"],"by":[1,1]}]})
+            )
+            .contains("ghost")
+        );
+        assert_eq!(d.document, before, "a failed call copies nothing");
+    }
+
+    #[test]
+    fn group_and_ungroup_work_on_lanes_connectors_and_members() {
+        let mut d = shapes_draft();
+        let value = run(
+            &mut d,
+            "revise",
+            json!({"group":[{"ids":["frame","rel"],"name":"team"}]}),
+        );
+        assert_eq!(d.element("frame").unwrap().group.as_deref(), Some("team"));
+        assert_eq!(d.element("rel").unwrap().group.as_deref(), Some("team"));
+        assert_eq!(value["groups"]["frame"], "team");
+        run(
+            &mut d,
+            "revise",
+            json!({"group":[{"ids":["inside","child"],"name":"panel2"}]}),
+        );
+        // Ungrouping one member's group clears the whole group.
+        run(&mut d, "revise", json!({"ungroup":["inside"]}));
+        assert!(d.element("inside").unwrap().group.is_none());
+        assert!(d.element("child").unwrap().group.is_none());
+        assert_eq!(
+            d.element("frame").unwrap().group.as_deref(),
+            Some("team"),
+            "other groups stay"
+        );
+        run(&mut d, "revise", json!({"ungroup":["team"]}));
+        assert!(d.element("frame").unwrap().group.is_none());
+        assert!(d.element("rel").unwrap().group.is_none());
+        assert!(fails(&mut d, "revise", json!({"ungroup":["inside"]})).contains("in a group"));
+    }
+
+    #[test]
+    fn lock_hide_show_and_unlock_are_atomic() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[{"id":"a","kind":"rect","at":[0,0],"box":[80,40]},{"id":"b","kind":"rect","at":[200,0],"box":[80,40]}]}),
+        );
+        run(&mut d, "revise", json!({"lock":["a"]}));
+        assert!(d.element("a").unwrap().locked);
+        assert!(
+            fails(
+                &mut d,
+                "revise",
+                json!({"move":[{"ids":["a"],"by":[10,0]}]})
+            )
+            .contains("locked")
+        );
+        assert!(fails(&mut d, "revise", json!({"hide":["a"]})).contains("locked"));
+        let before = d.document.clone();
+        assert!(
+            fails(
+                &mut d,
+                "revise",
+                json!({"unlock":["a"],"move":[{"ids":["a"],"by":[10,0]}]})
+            )
+            .contains("locked"),
+            "unlocking and changing in one call is refused"
+        );
+        assert_eq!(d.document, before, "a failed call changes nothing");
+        run(&mut d, "revise", json!({"unlock":["a"]}));
+        assert!(!d.element("a").unwrap().locked);
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":["a"],"by":[10,0]}]}),
+        );
+        assert_eq!(d.element("a").unwrap().x, 10.0);
+        run(&mut d, "revise", json!({"hide":["a"]}));
+        assert!(d.element("a").unwrap().hidden);
+        let state = run(&mut d, "get_state", json!({}));
+        let listed = state["canvas"]["elements"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == "a")
+            .unwrap();
+        assert_eq!(listed["hidden"], true);
+        run(&mut d, "revise", json!({"show":["a"]}));
+        assert!(!d.element("a").unwrap().hidden);
+    }
+
+    #[test]
+    fn unlocking_respects_the_editor_scope() {
+        let mut doc = Document::default();
+        for (id, x) in [("a", 0.0), ("b", 300.0)] {
+            let mut e = Element::new("rect", x, 0.0);
+            e.id = id.into();
+            e.locked = true;
+            doc.elements.push(e);
+        }
+        let mut d = Draft::new(doc, 7, Profile::Editor, Mode::Draw);
+        d.scope = Mode::Draw.scope(&["a".into()], &[]);
+        d.selection = vec!["a".into()];
+        run(&mut d, "revise", json!({"unlock":["a"]}));
+        assert!(!d.element("a").unwrap().locked);
+        // The unlock is what lets the next call change it, even though the frozen base still
+        // says it was locked.
+        run(
+            &mut d,
+            "revise",
+            json!({"move":[{"ids":["a"],"by":[10,0]}]}),
+        );
+        assert_eq!(d.element("a").unwrap().x, -70.0);
+        let error = fails(&mut d, "revise", json!({"unlock":["b"]}));
+        assert!(error.contains("outside"), "{error}");
+        assert!(d.element("b").unwrap().locked);
+    }
+
+    #[test]
+    fn flip_mirrors_points_paths_rotation_and_children() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "draw",
+            json!({"group":"tail","strokes":[{"id":"t1","points":[[100,100],[200,100],[200,200]],"pressure":[0.1,0.5,0.9]}]}),
+        );
+        run(
+            &mut d,
+            "draw",
+            json!({"on":"t1","strokes":[{"id":"mark","points":[[110,110],[120,120]]}]}),
+        );
+        {
+            let t1 = d
+                .document
+                .elements
+                .iter_mut()
+                .find(|e| e.id == "t1")
+                .unwrap();
+            t1.rotation = 30.0;
+            t1.tilt = vec![[0.3, 0.2], [0.0, 0.0], [0.0, 0.0]];
+        }
+        run(
+            &mut d,
+            "revise",
+            json!({"flip":[{"ids":["t1"],"axis":"horizontal"}]}),
+        );
+        let t1 = d.element("t1").unwrap();
+        assert_eq!(t1.rotation, 330.0);
+        assert_eq!(t1.tilt[0], [-0.3, 0.2]);
+        assert_eq!(t1.pressure, [0.1, 0.5, 0.9], "recorded pressure survives");
+        let lines = geometry::lines(&d.document, t1);
+        assert_eq!(
+            lines[0],
+            [[200.0, 100.0], [100.0, 100.0], [100.0, 200.0]],
+            "mirrored about the selection's centre line"
+        );
+        let mark = d.element("mark").unwrap();
+        assert_eq!(
+            geometry::lines(&d.document, mark)[0],
+            [[190.0, 110.0], [180.0, 120.0]],
+            "children follow"
+        );
+
+        // A path keeps its curves and is mirrored in its own coordinates.
+        let mut path = Element::new("freehand", 0.0, 0.0);
+        path.id = "p".into();
+        (path.x, path.y, path.w, path.h) = (300.0, 300.0, 40.0, 10.0);
+        path.d = Some("M0 0 L20 0 Q30 10 40 0".into());
+        d.document.elements.push(path);
+        run(
+            &mut d,
+            "revise",
+            json!({"flip":[{"ids":["p"],"axis":"horizontal"}]}),
+        );
+        let p = d.element("p").unwrap();
+        let strokes = crate::geometry::svg_path(p.d.as_deref().unwrap());
+        assert!((strokes[0][0][0] - 40.0).abs() < 0.01, "{:?}", strokes[0]);
+        assert!(
+            p.d.as_deref().unwrap().contains('Q'),
+            "the curve stays a curve"
+        );
+        run(
+            &mut d,
+            "revise",
+            json!({"flip":[{"ids":["p"],"axis":"vertical"}]}),
+        );
+        let p = d.element("p").unwrap();
+        let strokes = crate::geometry::svg_path(p.d.as_deref().unwrap());
+        assert!((strokes[0][0][1] - 10.0).abs() < 0.01, "{:?}", strokes[0]);
+    }
+
+    #[test]
+    fn match_copies_one_size_and_refuses_an_empty_reference() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[
+                {"id":"a","kind":"rect","at":[0,0],"box":[120,80]},
+                {"id":"b","kind":"rect","at":[300,0],"box":[50,30]},
+                {"id":"c","kind":"rect","at":[500,0],"box":[70,20]}
+            ]}),
+        );
+        run(
+            &mut d,
+            "revise",
+            json!({"match":[{"ids":["a","b"],"width":true}]}),
+        );
+        assert_eq!(
+            (d.element("b").unwrap().w, d.element("b").unwrap().h),
+            (120.0, 30.0)
+        );
+        run(
+            &mut d,
+            "revise",
+            json!({"match":[{"ids":["b"],"of":"a","height":true}]}),
+        );
+        assert_eq!(
+            (d.element("b").unwrap().w, d.element("b").unwrap().h),
+            (120.0, 80.0)
+        );
+        assert_eq!(
+            d.element("c").unwrap().w,
+            70.0,
+            "only named elements change"
+        );
+        let mut line = Element::new("line", 0.0, 0.0);
+        line.id = "flat".into();
+        (line.x, line.y, line.w, line.h) = (0.0, 300.0, 100.0, 0.0);
+        line.points = vec![[0.0, 0.0], [100.0, 0.0]];
+        d.document.elements.push(line);
+        assert!(
+            fails(
+                &mut d,
+                "revise",
+                json!({"match":[{"ids":["b","flat"],"of":"flat"}]})
+            )
+            .contains("no height")
+        );
+    }
+
+    #[test]
+    fn layer_moves_go_one_step_and_respect_what_was_already_there() {
+        let order = |d: &Draft| {
+            d.document
+                .elements
+                .iter()
+                .map(|e| e.id.clone())
+                .collect::<Vec<_>>()
+        };
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes":[
+                {"id":"a","kind":"rect","at":[0,0]},
+                {"id":"b","kind":"rect","at":[200,0]},
+                {"id":"c","kind":"rect","at":[400,0]}
+            ]}),
+        );
+        run(&mut d, "revise", json!({"forward":["a"]}));
+        assert_eq!(order(&d), ["b", "a", "c"]);
+        run(&mut d, "revise", json!({"forward":["a"]}));
+        assert_eq!(order(&d), ["b", "c", "a"]);
+        run(&mut d, "revise", json!({"backward":["a"]}));
+        assert_eq!(order(&d), ["b", "a", "c"]);
+        run(&mut d, "revise", json!({"backward":["b"]}));
+        assert_eq!(order(&d), ["b", "a", "c"], "nothing above b to pass");
+
+        let mut doc = Document::default();
+        for (id, x) in [("a", 0.0), ("b", 200.0)] {
+            let mut e = Element::new("rect", x, 0.0);
+            e.id = id.into();
+            doc.elements.push(e);
+        }
+        let mut d = Draft::new(doc, 3, Profile::Editor, Mode::Draw);
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"id":"n1","points":[[10,10],[90,20]]}]}),
+        );
+        run(
+            &mut d,
+            "draw",
+            json!({"strokes":[{"id":"n2","points":[[10,40],[90,50]]}]}),
+        );
+        assert_eq!(order(&d), ["a", "b", "n1", "n2"]);
+        run(&mut d, "revise", json!({"forward":["n1"]}));
+        assert_eq!(order(&d), ["a", "b", "n2", "n1"]);
+        run(&mut d, "revise", json!({"backward":["n1"]}));
+        assert_eq!(order(&d), ["a", "b", "n1", "n2"]);
+        assert!(
+            fails(&mut d, "revise", json!({"forward":["a"]})).contains("already on the canvas")
+        );
+        let before = d.document.clone();
+        assert!(
+            fails(
+                &mut d,
+                "revise",
+                json!({"forward":["n1"],"move":[{"ids":["ghost"],"by":[1,1]}]})
+            )
+            .contains("ghost")
+        );
+        assert_eq!(d.document, before, "a failed call reorders nothing");
+    }
+
+    #[test]
+    fn object_actions_need_the_current_revision() {
+        let mut d = shapes_draft();
+        let revision = d.revision;
+        assert!(
+            fails(
+                &mut d,
+                "revise",
+                json!({"revision":revision - 1,"lock":["frame"]})
+            )
+            .contains("revision")
+        );
+        assert!(!d.element("frame").unwrap().locked);
     }
 }
