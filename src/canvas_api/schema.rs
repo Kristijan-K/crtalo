@@ -1,6 +1,6 @@
 //! Tool schemas, instructions and the drawing guide. Models pay for every word here.
 use super::{Mode, Profile};
-use crate::scene::{Arrowhead, Brush, FillStyle, Font, Hand, Route, Stage};
+use crate::scene::{Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, Route, Stage};
 use serde_json::{Value, json};
 
 /// The resource opendraw://guide/drawing.
@@ -173,14 +173,29 @@ fn revise() -> Tool {
         title: "Change the drawing",
         read_only: false,
         destructive: true,
-        description: r##"Change parts without resending the rest. ids: element ids or group names. In style, head and tail change a connector's endpoint marks without detaching it. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"scale":[{"ids":["head"],"by":1.15}],"replace":[{"id":"s12","d":"M300 400 Q340 380 380 410"}],"delete":["s7"]}"##,
+        description: r##"Change parts without resending the rest. ids: element ids or group names. In style, font, font_size, align and text_color set text, corner_radius rounds corners, and route, head and tail change a connector without detaching it. Example: {"move":[{"ids":["tail"],"by":[40,-10]}],"scale":[{"ids":["head"],"by":1.15}],"replace":[{"id":"s12","d":"M300 400 Q340 380 380 410"}],"delete":["s7"]}"##,
         schema: object(
             &[],
             json!({
                 "move": step(json!({"ids":ids(),"by":point(),"to":point()}), &["ids"]),
                 "scale": step(json!({"ids":ids(),"by":{"type":"number"},"about":point()}), &["ids","by"]),
                 "rotate": step(json!({"ids":ids(),"degrees":number(),"about":point()}), &["ids","degrees"]),
-                "style": step(with(json!({"ids":ids(),"fill":{"type":"string"},"fill_style":choice(FillStyle::NAMES),"label":{"type":"string"},"head":choice(Arrowhead::NAMES),"tail":choice(Arrowhead::NAMES)}), &[]), &["ids"]),
+                "style": step(with(json!({
+                    "ids":ids(),
+                    "fill":{"type":"string"},
+                    "fill_style":choice(FillStyle::NAMES),
+                    "label":{"type":"string"},
+                    "font":choice(Font::NAMES),
+                    "font_size":number(),
+                    "align":choice(Align::NAMES),
+                    "text_color":text("#rrggbb label colour"),
+                    "corner_radius":number(),
+                    "route":choice(Route::NAMES),
+                    "dash":choice(Dash::NAMES),
+                    "fill_angle":{"type":"number","description":"Hatch direction in degrees"},
+                    "head":choice(Arrowhead::NAMES),
+                    "tail":choice(Arrowhead::NAMES)
+                }), &[]), &["ids"]),
                 "replace": step(json!({"id":{"type":"string"},"d":{"type":"string"},"points":points(),"closed":{"type":"boolean"},"color":{"type":"string"},"size":number(),"label":{"type":"string"}}), &["id"]),
                 "delete": ids(),
                 "front": ids(),
@@ -813,11 +828,12 @@ mod tests {
         ] {
             assert!(names(Profile::Editor).contains(&name.to_owned()), "{name}");
         }
-        // The typed architecture editor adds a tool and a nested field schema.
+        // The typed architecture editor adds a tool and a nested field schema. The revision style
+        // fields (font, text alignment and colour, radius, route, dash) are part of both lists.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
-        assert!(size(Profile::Editor) < 21_100, "{}", size(Profile::Editor));
+        assert!(size(Profile::Editor) < 21_600, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 26_600,
+            size(Profile::Headless) <= 27_500,
             "{}",
             size(Profile::Headless)
         );
@@ -842,6 +858,27 @@ mod tests {
                     "{profile:?}: place does not say {word}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn revise_style_exposes_the_editor_style_fields() {
+        let revise = tools(Profile::Headless)
+            .into_iter()
+            .find(|t| t["name"] == "revise")
+            .unwrap();
+        let properties = &revise["inputSchema"]["properties"]["style"]["items"]["properties"];
+        for field in [
+            "font",
+            "font_size",
+            "align",
+            "text_color",
+            "corner_radius",
+            "route",
+            "dash",
+            "fill_angle",
+        ] {
+            assert!(properties.get(field).is_some(), "style has no {field}");
         }
     }
 
