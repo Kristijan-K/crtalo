@@ -652,7 +652,7 @@ fn plan(
 ) -> Vec<Part> {
     let keep = |i: usize| {
         let e = &document.elements[i];
-        !e.hidden && only.is_none_or(|ids| ids.contains(&e.id))
+        !e.hidden && e.kind != "scene" && only.is_none_or(|ids| ids.contains(&e.id))
     };
     let index = Index::new(document);
     let mut parts = Vec::new();
@@ -1196,8 +1196,40 @@ impl ReplayPlan {
         only: Option<&std::collections::HashSet<String>>,
         dark: bool,
     ) -> Self {
+        Self::build(document, target, mine, only, dark, None)
+    }
+
+    /// A plan whose parts are stable-sorted by `key` of their source element before the ink
+    /// timeline is built, so each key's parts are drawn together, in their own order. An element
+    /// whose key is None is drawn last. Its ink is the same as an unordered plan's.
+    #[allow(dead_code)] // Used by scene replays, which arrive in the next change.
+    pub fn ordered_themed(
+        document: &Document,
+        target: Option<f32>,
+        mine: Option<&HandProfile>,
+        only: Option<&std::collections::HashSet<String>>,
+        dark: bool,
+        key: &[Option<u32>],
+    ) -> Self {
+        Self::build(document, target, mine, only, dark, Some(key))
+    }
+
+    fn build(
+        document: &Document,
+        target: Option<f32>,
+        mine: Option<&HandProfile>,
+        only: Option<&std::collections::HashSet<String>>,
+        dark: bool,
+        key: Option<&[Option<u32>]>,
+    ) -> Self {
         let theme = Theme::on_paper(document.meta.paper.as_deref(), dark);
-        let parts = plan(document, mine, only, &theme);
+        let mut parts = plan(document, mine, only, &theme);
+        if let Some(key) = key {
+            parts.sort_by_key(|part| match key.get(part.source).copied().flatten() {
+                Some(k) => (0u8, k),
+                None => (1u8, 0),
+            });
+        }
         let mut colours = Vec::new();
         let timed: Vec<Timed> = parts
             .iter()
@@ -1238,6 +1270,25 @@ impl ReplayPlan {
             solid,
             covered,
         }
+    }
+
+    /// Seconds the whole ink takes at natural pace, and zero when there is none.
+    #[allow(dead_code)] // Used by scene replays, which arrive in the next change.
+    pub fn ink_duration(&self) -> f32 {
+        self.line.duration
+    }
+
+    /// Each part's source element and the seconds it starts and ends on the ink timeline, in part
+    /// order. A part with no timing is left out.
+    #[allow(dead_code)] // Used by scene replays, which arrive in the next change.
+    pub fn part_spans(&self) -> Vec<(usize, f32, f32)> {
+        (0..self.parts.len())
+            .filter_map(|i| {
+                self.line
+                    .stroke(i)
+                    .map(|(start, end)| (self.parts[i].source, start, end))
+            })
+            .collect()
     }
 
     pub fn schedule(&self) -> Option<(f32, Vec<ink::timeline::StageRange>)> {

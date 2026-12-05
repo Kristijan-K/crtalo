@@ -281,7 +281,7 @@ pub fn content_bounds(document: &Document) -> Option<Rect> {
         document
             .elements
             .iter()
-            .filter(|e| !e.hidden)
+            .filter(|e| !e.hidden && e.kind != "scene")
             .map(|e| element_bounds(document, e)),
     )
 }
