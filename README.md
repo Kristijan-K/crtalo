@@ -244,6 +244,29 @@ A `prompt` job makes a separate OpenCode request and can use model credits. It n
 
 Jobs run asynchronously. `GET /v1/jobs/{id}` reports `queued`, `running`, `succeeded` or `failed`, with the stage, any error and the ready artifacts. `GET /v1/jobs/{id}/files/{name}` serves the document, the PNG, the optional MP4 and GIF, and the files of exports (`export-<label>-<nnn>.<png|svg|pdf|mp4|gif>`), which the export reports by name. The MP4 can take much longer than the preview. The final frame is the same scene as the PNG.
 
+## Themes
+
+The window has a colour theme. Choose it in Settings (the gear beside **AI**), under **Theme**. The
+list scrolls, and each row shows the theme's name with a few of its colours. Picking a row applies it
+at once, and the choice is saved with your other settings.
+
+- **Auto** (the default) follows Omarchy. If Omarchy is installed and has a current theme, the window
+  uses it, and changes within about a second when you switch Omarchy's theme, with no restart. The row
+  names the Omarchy theme it follows, for example "Auto (Omarchy: Nord)". Without Omarchy it uses
+  OpenDraw Light or Dark, by your system's light or dark setting.
+- **System light/dark** uses OpenDraw Light or Dark by the system setting, and ignores Omarchy.
+- **Any named theme** is one of OpenDraw Light, OpenDraw Dark, the Omarchy themes bundled with
+  OpenDraw (see `assets/themes/omarchy/README.md`), or an Omarchy theme installed on this machine.
+  Installed themes are read from `/usr/share/omarchy/themes` and `~/.config/omarchy/themes/<name>/colors.toml`.
+  An installed theme with the same name replaces the bundled copy, and a new one appears when you open Settings.
+
+Only the window follows the theme. Drawings, exports, `--snap` pictures and MCP renders keep their
+explicit light or dark setting, so they look the same on every machine. A document that sets its own
+paper colour keeps it. The export dialog's default light or dark follows the window's theme.
+
+Derived text colours are adjusted until they meet the contrast the window needs, so no theme gets
+unreadable labels.
+
 ## Keyboard shortcuts
 
 On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool keys only work when no text field has focus.
