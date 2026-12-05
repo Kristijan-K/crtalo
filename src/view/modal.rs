@@ -27,7 +27,11 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let settings = s.modal == Modal::Settings;
     let mut body = if help || settings {
         panel(p)
-            .key(if help { "help-dialog" } else { "settings-dialog" })
+            .key(if help {
+                "help-dialog"
+            } else {
+                "settings-dialog"
+            })
             .w(width)
             .max_h((h - 32.0).max(0.0))
             .padding(22.0)
@@ -88,8 +92,9 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         Modal::Settings => {
             let content = col()
                 .gap(11.0)
-                .child(theme_section(s, p))
                 .child(small(p, "SETTINGS"))
+                .child(title(p, "Theme"))
+                .child(theme_section(s, p))
                 .child(title(p, "OpenCode connection"))
                 .child(
                     row()
@@ -529,7 +534,10 @@ fn theme_section(s: &AppState, p: &Palette) -> El {
     col()
         .gap(6.0)
         .w_full()
-        .child(small(p, "THEME  ·  Auto follows Omarchy when installed, else system light or dark"))
+        .child(small(
+            p,
+            "Auto follows Omarchy when installed, else system light or dark",
+        ))
         .child(list)
 }
 

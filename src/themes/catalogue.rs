@@ -13,29 +13,98 @@ pub const OPENDRAW_DARK: &str = "opendraw-dark";
 /// Omarchy's palettes, copied into `assets/themes/omarchy`: every theme Omarchy ships with a
 /// `colors.toml`. See the README in that folder. `osaka-jade` has none, so it is absent.
 const BUNDLED: &[(&str, &str)] = &[
-    ("catppuccin", include_str!("../../assets/themes/omarchy/catppuccin.toml")),
-    ("catppuccin-latte", include_str!("../../assets/themes/omarchy/catppuccin-latte.toml")),
-    ("ethereal", include_str!("../../assets/themes/omarchy/ethereal.toml")),
-    ("everforest", include_str!("../../assets/themes/omarchy/everforest.toml")),
-    ("flexoki-light", include_str!("../../assets/themes/omarchy/flexoki-light.toml")),
-    ("gruvbox", include_str!("../../assets/themes/omarchy/gruvbox.toml")),
-    ("hackerman", include_str!("../../assets/themes/omarchy/hackerman.toml")),
-    ("jade-horse", include_str!("../../assets/themes/omarchy/jade-horse.toml")),
-    ("kanagawa", include_str!("../../assets/themes/omarchy/kanagawa.toml")),
-    ("last-horizon", include_str!("../../assets/themes/omarchy/last-horizon.toml")),
-    ("lumon", include_str!("../../assets/themes/omarchy/lumon.toml")),
-    ("lupine", include_str!("../../assets/themes/omarchy/lupine.toml")),
-    ("matte-black", include_str!("../../assets/themes/omarchy/matte-black.toml")),
-    ("miasma", include_str!("../../assets/themes/omarchy/miasma.toml")),
-    ("nord", include_str!("../../assets/themes/omarchy/nord.toml")),
-    ("retro-82", include_str!("../../assets/themes/omarchy/retro-82.toml")),
-    ("ristretto", include_str!("../../assets/themes/omarchy/ristretto.toml")),
-    ("rose-pine", include_str!("../../assets/themes/omarchy/rose-pine.toml")),
-    ("solitude", include_str!("../../assets/themes/omarchy/solitude.toml")),
-    ("starship", include_str!("../../assets/themes/omarchy/starship.toml")),
-    ("tokyo-night", include_str!("../../assets/themes/omarchy/tokyo-night.toml")),
-    ("vantablack", include_str!("../../assets/themes/omarchy/vantablack.toml")),
-    ("white", include_str!("../../assets/themes/omarchy/white.toml")),
+    (
+        "catppuccin",
+        include_str!("../../assets/themes/omarchy/catppuccin.toml"),
+    ),
+    (
+        "catppuccin-latte",
+        include_str!("../../assets/themes/omarchy/catppuccin-latte.toml"),
+    ),
+    (
+        "ethereal",
+        include_str!("../../assets/themes/omarchy/ethereal.toml"),
+    ),
+    (
+        "everforest",
+        include_str!("../../assets/themes/omarchy/everforest.toml"),
+    ),
+    (
+        "flexoki-light",
+        include_str!("../../assets/themes/omarchy/flexoki-light.toml"),
+    ),
+    (
+        "gruvbox",
+        include_str!("../../assets/themes/omarchy/gruvbox.toml"),
+    ),
+    (
+        "hackerman",
+        include_str!("../../assets/themes/omarchy/hackerman.toml"),
+    ),
+    (
+        "jade-horse",
+        include_str!("../../assets/themes/omarchy/jade-horse.toml"),
+    ),
+    (
+        "kanagawa",
+        include_str!("../../assets/themes/omarchy/kanagawa.toml"),
+    ),
+    (
+        "last-horizon",
+        include_str!("../../assets/themes/omarchy/last-horizon.toml"),
+    ),
+    (
+        "lumon",
+        include_str!("../../assets/themes/omarchy/lumon.toml"),
+    ),
+    (
+        "lupine",
+        include_str!("../../assets/themes/omarchy/lupine.toml"),
+    ),
+    (
+        "matte-black",
+        include_str!("../../assets/themes/omarchy/matte-black.toml"),
+    ),
+    (
+        "miasma",
+        include_str!("../../assets/themes/omarchy/miasma.toml"),
+    ),
+    (
+        "nord",
+        include_str!("../../assets/themes/omarchy/nord.toml"),
+    ),
+    (
+        "retro-82",
+        include_str!("../../assets/themes/omarchy/retro-82.toml"),
+    ),
+    (
+        "ristretto",
+        include_str!("../../assets/themes/omarchy/ristretto.toml"),
+    ),
+    (
+        "rose-pine",
+        include_str!("../../assets/themes/omarchy/rose-pine.toml"),
+    ),
+    (
+        "solitude",
+        include_str!("../../assets/themes/omarchy/solitude.toml"),
+    ),
+    (
+        "starship",
+        include_str!("../../assets/themes/omarchy/starship.toml"),
+    ),
+    (
+        "tokyo-night",
+        include_str!("../../assets/themes/omarchy/tokyo-night.toml"),
+    ),
+    (
+        "vantablack",
+        include_str!("../../assets/themes/omarchy/vantablack.toml"),
+    ),
+    (
+        "white",
+        include_str!("../../assets/themes/omarchy/white.toml"),
+    ),
 ];
 
 /// Where the themes are read from. Passed in, so tests never touch the real home folder.
@@ -51,7 +120,9 @@ pub struct Roots {
 
 impl Roots {
     pub fn from_env() -> Self {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_default();
         let base = |var: &str, fallback: &str| {
             std::env::var_os(var)
                 .map(PathBuf::from)
@@ -138,12 +209,17 @@ impl Catalogue {
         Self {
             light: Entry::opendraw(false),
             dark: Entry::opendraw(true),
-            omarchy: themes.iter().map(|(slug, colors)| Entry::omarchy(slug, *colors)).collect(),
+            omarchy: themes
+                .iter()
+                .map(|(slug, colors)| Entry::omarchy(slug, *colors))
+                .collect(),
         }
     }
 
     pub fn entries(&self) -> impl Iterator<Item = &Entry> {
-        [&self.light, &self.dark].into_iter().chain(self.omarchy.iter())
+        [&self.light, &self.dark]
+            .into_iter()
+            .chain(self.omarchy.iter())
     }
 
     pub fn get(&self, slug: &str) -> Option<&Entry> {

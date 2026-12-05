@@ -747,6 +747,9 @@ fn the_window_theme_colours_the_canvas_only_when_the_paper_is_unset() {
     // An explicit paper keeps today's logic, whatever the window's theme.
     let mut paper_doc = doc.clone();
     paper_doc.meta.paper = Some("#fbf8f1".into());
-    assert_eq!(Theme::new(&paper_doc, &context), Theme::on_paper(Some("#fbf8f1"), true));
+    assert_eq!(
+        Theme::new(&paper_doc, &context),
+        Theme::on_paper(Some("#fbf8f1"), true)
+    );
     assert!(!context.follows_theme(&paper_doc));
 }

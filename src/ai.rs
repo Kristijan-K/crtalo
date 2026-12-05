@@ -1686,7 +1686,8 @@ mod settings_tests {
 
     #[test]
     fn a_settings_file_from_before_themes_loads_as_auto() {
-        let old = r#"{"server":"http://127.0.0.1:4096","model":"anthropic/claude","mcp_port":7444}"#;
+        let old =
+            r#"{"server":"http://127.0.0.1:4096","model":"anthropic/claude","mcp_port":7444}"#;
         let settings: Settings = serde_json::from_str(old).expect("old settings load");
         assert_eq!(settings.theme, "auto");
         assert_eq!(settings.server, "http://127.0.0.1:4096");
@@ -1703,7 +1704,8 @@ mod settings_tests {
 
     #[test]
     fn saving_a_theme_keeps_the_other_settings() {
-        let mut settings: Settings = serde_json::from_str(r#"{"server":"s","model":"m","mcp_port":9}"#).unwrap();
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"server":"s","model":"m","mcp_port":9}"#).unwrap();
         settings.theme = "nord".to_owned();
         let text = serde_json::to_string(&settings).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();

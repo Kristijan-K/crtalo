@@ -1,14 +1,15 @@
 //! Tests for the theme module. Every path comes from a temp folder, never the real home folder.
 
 use super::catalogue::display_name;
-use super::colors::Srgb;
 use super::chrome::{ACCENT_CONTRAST, Chrome, INK_CONTRAST, MUTED_CONTRAST};
+use super::colors::Srgb;
 use super::*;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("opendraw-theme-test-{}-{name}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("opendraw-theme-test-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -67,12 +68,22 @@ not a line
 
 #[test]
 fn missing_keys_are_derived_from_background_and_foreground() {
-    let c = ThemeColors::parse("background = \"#202020\"\nforeground = \"#e0e0e0\"\n").expect("parses");
+    let c =
+        ThemeColors::parse("background = \"#202020\"\nforeground = \"#e0e0e0\"\n").expect("parses");
     // With no accent or blue, the accent falls back to the default blue.
     assert_eq!(c.accent, Srgb(0x61, 0xaf, 0xef));
-    assert_eq!(c.muted, Srgb(0xe0, 0xe0, 0xe0).mix(Srgb(0x20, 0x20, 0x20), 0.5));
-    assert_eq!(c.dark_background, Srgb(0x20, 0x20, 0x20).mix(Srgb::BLACK, 0.25));
-    assert_eq!(c.lighter_background, Srgb(0x20, 0x20, 0x20).mix(Srgb(0xe0, 0xe0, 0xe0), 0.1));
+    assert_eq!(
+        c.muted,
+        Srgb(0xe0, 0xe0, 0xe0).mix(Srgb(0x20, 0x20, 0x20), 0.5)
+    );
+    assert_eq!(
+        c.dark_background,
+        Srgb(0x20, 0x20, 0x20).mix(Srgb::BLACK, 0.25)
+    );
+    assert_eq!(
+        c.lighter_background,
+        Srgb(0x20, 0x20, 0x20).mix(Srgb(0xe0, 0xe0, 0xe0), 0.1)
+    );
     assert_eq!(c.bright_foreground, c.foreground);
     // Hues with no value get a default, so every field is set.
     assert_ne!(c.red, c.green);
@@ -105,9 +116,14 @@ fn short_hex_is_accepted_and_signs_are_not() {
 
 #[test]
 fn mode_decides_dark_and_luminance_decides_when_it_is_missing() {
-    let dark_by_mode = ThemeColors::parse("mode = \"dark\"\nbackground = \"#ffffff\"\nforeground = \"#000000\"\n").unwrap();
+    let dark_by_mode =
+        ThemeColors::parse("mode = \"dark\"\nbackground = \"#ffffff\"\nforeground = \"#000000\"\n")
+            .unwrap();
     assert!(dark_by_mode.dark);
-    let light_by_mode = ThemeColors::parse("mode = \"light\"\nbackground = \"#000000\"\nforeground = \"#ffffff\"\n").unwrap();
+    let light_by_mode = ThemeColors::parse(
+        "mode = \"light\"\nbackground = \"#000000\"\nforeground = \"#ffffff\"\n",
+    )
+    .unwrap();
     assert!(!light_by_mode.dark);
     // No mode: a dark background is dark, a light one is light.
     let dark = ThemeColors::parse("background = \"#1a1b26\"\nforeground = \"#c0caf5\"\n").unwrap();
@@ -115,7 +131,10 @@ fn mode_decides_dark_and_luminance_decides_when_it_is_missing() {
     let light = ThemeColors::parse("background = \"#eff1f5\"\nforeground = \"#4c4f69\"\n").unwrap();
     assert!(!light.dark);
     // An unknown mode is ignored, so luminance decides.
-    let unknown = ThemeColors::parse("mode = \"sepia\"\nbackground = \"#1a1b26\"\nforeground = \"#c0caf5\"\n").unwrap();
+    let unknown = ThemeColors::parse(
+        "mode = \"sepia\"\nbackground = \"#1a1b26\"\nforeground = \"#c0caf5\"\n",
+    )
+    .unwrap();
     assert!(unknown.dark);
 }
 
@@ -134,7 +153,10 @@ fn a_choice_round_trips_through_its_setting() {
     }
     assert_eq!(ThemeChoice::from_setting(""), ThemeChoice::Auto);
     assert_eq!(ThemeChoice::from_setting("  "), ThemeChoice::Auto);
-    assert_eq!(ThemeChoice::from_setting("nord"), ThemeChoice::Named("nord".into()));
+    assert_eq!(
+        ThemeChoice::from_setting("nord"),
+        ThemeChoice::Named("nord".into())
+    );
 }
 
 #[test]
@@ -147,7 +169,10 @@ fn the_catalogue_holds_both_opendraw_palettes_and_every_bundled_omarchy_theme() 
     assert!(names.len() >= 25, "only {} themes", names.len());
     assert_eq!(names.len(), 25);
     assert_eq!(catalogue.get("nord").unwrap().name, "Nord");
-    assert_eq!(catalogue.get("catppuccin-latte").unwrap().name, "Catppuccin Latte");
+    assert_eq!(
+        catalogue.get("catppuccin-latte").unwrap().name,
+        "Catppuccin Latte"
+    );
     assert!(catalogue.get("osaka-jade").is_none());
 }
 
@@ -155,8 +180,14 @@ fn the_catalogue_holds_both_opendraw_palettes_and_every_bundled_omarchy_theme() 
 fn an_installed_theme_replaces_a_bundled_one_of_the_same_slug() {
     let dir = scratch("override");
     let roots = roots_in(&dir);
-    write(&roots.system_themes.join("nord/colors.toml"), "background = \"#000000\"\nforeground = \"#ffffff\"\n");
-    write(&roots.user_themes.join("nord/colors.toml"), "background = \"#101010\"\nforeground = \"#fefefe\"\n");
+    write(
+        &roots.system_themes.join("nord/colors.toml"),
+        "background = \"#000000\"\nforeground = \"#ffffff\"\n",
+    );
+    write(
+        &roots.user_themes.join("nord/colors.toml"),
+        "background = \"#101010\"\nforeground = \"#fefefe\"\n",
+    );
     let catalogue = Catalogue::load(&roots);
     let nord = catalogue.get("nord").unwrap();
     // The person's copy wins over Omarchy's.
@@ -170,7 +201,10 @@ fn a_new_user_theme_is_listed_and_broken_or_reserved_folders_are_not() {
     let dir = scratch("user");
     let roots = roots_in(&dir);
     write(&roots.user_themes.join("my-theme/colors.toml"), NORD);
-    write(&roots.user_themes.join("broken/colors.toml"), "accent = \"#ffffff\"\n");
+    write(
+        &roots.user_themes.join("broken/colors.toml"),
+        "accent = \"#ffffff\"\n",
+    );
     write(&roots.user_themes.join("empty/README"), "no palette here\n");
     write(&roots.user_themes.join("system/colors.toml"), NORD);
     let catalogue = Catalogue::load(&roots);
@@ -205,7 +239,10 @@ fn auto_follows_omarchy_then_the_system_setting() {
     let omarchy = nord.as_ref();
     let with = resolve(&ThemeChoice::Auto, &catalogue, false, omarchy);
     assert_eq!(with.name, "Nord");
-    assert_eq!(with.chrome, Chrome::derive(&ThemeColors::parse(NORD).unwrap()));
+    assert_eq!(
+        with.chrome,
+        Chrome::derive(&ThemeColors::parse(NORD).unwrap())
+    );
     let light = resolve(&ThemeChoice::Auto, &catalogue, false, None);
     assert_eq!(light.name, "OpenDraw Light");
     assert!(!light.chrome.dark);
@@ -218,24 +255,55 @@ fn auto_follows_omarchy_then_the_system_setting() {
 fn system_ignores_omarchy() {
     let catalogue = Catalogue::load(&Roots::none());
     let c = ThemeColors::parse(NORD).unwrap();
-    let omarchy = Entry { slug: "nord".into(), name: "Nord".into(), colors: c, chrome: Chrome::derive(&c) };
-    assert_eq!(resolve(&ThemeChoice::System, &catalogue, false, Some(&omarchy)).name, "OpenDraw Light");
-    assert_eq!(resolve(&ThemeChoice::System, &catalogue, true, Some(&omarchy)).name, "OpenDraw Dark");
+    let omarchy = Entry {
+        slug: "nord".into(),
+        name: "Nord".into(),
+        colors: c,
+        chrome: Chrome::derive(&c),
+    };
+    assert_eq!(
+        resolve(&ThemeChoice::System, &catalogue, false, Some(&omarchy)).name,
+        "OpenDraw Light"
+    );
+    assert_eq!(
+        resolve(&ThemeChoice::System, &catalogue, true, Some(&omarchy)).name,
+        "OpenDraw Dark"
+    );
 }
 
 #[test]
 fn a_named_theme_wins_and_a_missing_one_falls_back_to_auto() {
     let catalogue = Catalogue::load(&Roots::none());
     let c = ThemeColors::parse(NORD).unwrap();
-    let omarchy = Entry { slug: "nord".into(), name: "Nord".into(), colors: c, chrome: Chrome::derive(&c) };
-    let named = resolve(&ThemeChoice::Named("tokyo-night".into()), &catalogue, false, Some(&omarchy));
+    let omarchy = Entry {
+        slug: "nord".into(),
+        name: "Nord".into(),
+        colors: c,
+        chrome: Chrome::derive(&c),
+    };
+    let named = resolve(
+        &ThemeChoice::Named("tokyo-night".into()),
+        &catalogue,
+        false,
+        Some(&omarchy),
+    );
     assert_eq!(named.name, "Tokyo Night");
     assert_eq!(named.chrome, catalogue.get("tokyo-night").unwrap().chrome);
-    let missing_with_omarchy = resolve(&ThemeChoice::Named("gone".into()), &catalogue, false, Some(&omarchy));
+    let missing_with_omarchy = resolve(
+        &ThemeChoice::Named("gone".into()),
+        &catalogue,
+        false,
+        Some(&omarchy),
+    );
     assert_eq!(missing_with_omarchy.name, "Nord");
     let missing = resolve(&ThemeChoice::Named("gone".into()), &catalogue, true, None);
     assert_eq!(missing.name, "OpenDraw Dark");
-    let built_in = resolve(&ThemeChoice::Named("opendraw-light".into()), &catalogue, true, Some(&omarchy));
+    let built_in = resolve(
+        &ThemeChoice::Named("opendraw-light".into()),
+        &catalogue,
+        true,
+        Some(&omarchy),
+    );
     assert_eq!(built_in.name, "OpenDraw Light");
 }
 
@@ -311,9 +379,24 @@ fn every_catalogued_theme_is_readable() {
     // Text on the panels, the muted text and the accent labels keep the contrast the window needs.
     for entry in Catalogue::load(&Roots::none()).entries() {
         let c = entry.chrome;
-        assert!(c.ink.contrast(c.panel) >= INK_CONTRAST, "{}: ink {:.2}", entry.name, c.ink.contrast(c.panel));
-        assert!(c.muted.contrast(c.panel) >= MUTED_CONTRAST, "{}: muted {:.2}", entry.name, c.muted.contrast(c.panel));
-        assert!(c.accent.contrast(c.wash) >= ACCENT_CONTRAST, "{}: accent {:.2}", entry.name, c.accent.contrast(c.wash));
+        assert!(
+            c.ink.contrast(c.panel) >= INK_CONTRAST,
+            "{}: ink {:.2}",
+            entry.name,
+            c.ink.contrast(c.panel)
+        );
+        assert!(
+            c.muted.contrast(c.panel) >= MUTED_CONTRAST,
+            "{}: muted {:.2}",
+            entry.name,
+            c.muted.contrast(c.panel)
+        );
+        assert!(
+            c.accent.contrast(c.wash) >= ACCENT_CONTRAST,
+            "{}: accent {:.2}",
+            entry.name,
+            c.accent.contrast(c.wash)
+        );
     }
 }
 

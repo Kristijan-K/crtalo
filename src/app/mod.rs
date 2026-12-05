@@ -48,8 +48,8 @@ use crate::ai::{self, Client, Event, Settings};
 use crate::assets::Assets;
 use crate::persistence::Persistence;
 use crate::render::RenderContext;
-use crate::themes::{Roots, ThemeChoice, Themes};
 use crate::scene::{Document, Element, Store, Viewport};
+use crate::themes::{Roots, ThemeChoice, Themes};
 use document::startup_document;
 use gesture::Gesture;
 use headless::Headless;
@@ -340,7 +340,10 @@ impl AppState {
             UNSAVED_STATUS
         };
         let settings = Settings::load();
-        let themes = Themes::load(Roots::from_env(), ThemeChoice::from_setting(&settings.theme));
+        let themes = Themes::load(
+            Roots::from_env(),
+            ThemeChoice::from_setting(&settings.theme),
+        );
         let client_result = if snapshot_only {
             None
         } else {

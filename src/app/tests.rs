@@ -71,7 +71,10 @@ pub(crate) fn state() -> AppState {
         assets: Assets::untitled(),
         dark: Cell::new(false),
         system_dark: Cell::new(false),
-        themes: crate::themes::Themes::load(crate::themes::Roots::none(), crate::themes::ThemeChoice::System),
+        themes: crate::themes::Themes::load(
+            crate::themes::Roots::none(),
+            crate::themes::ThemeChoice::System,
+        ),
         theme_checked: None,
         chrome: std::cell::RefCell::new(Vec::new()),
         replay: None,

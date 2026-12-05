@@ -43,7 +43,11 @@ impl Srgb {
 
     /// `t` of the way from `self` to `other`, in sRGB.
     pub fn mix(self, other: Srgb, t: f32) -> Srgb {
-        let m = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8;
+        let m = |a: u8, b: u8| {
+            (a as f32 + (b as f32 - a as f32) * t)
+                .round()
+                .clamp(0.0, 255.0) as u8
+        };
         Srgb(m(self.0, other.0), m(self.1, other.1), m(self.2, other.2))
     }
 
@@ -56,7 +60,11 @@ impl Srgb {
     fn relative_luminance(self) -> f32 {
         let lin = |c: u8| {
             let c = c as f32 / 255.0;
-            if c <= 0.03928 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+            if c <= 0.03928 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
         };
         0.2126 * lin(self.0) + 0.7152 * lin(self.1) + 0.0722 * lin(self.2)
     }
@@ -70,10 +78,31 @@ impl Srgb {
 
 /// The colour keys Omarchy writes. Any other key in a file is ignored.
 const KEYS: &[&str] = &[
-    "accent", "selection", "muted", "background", "dark_background", "darker_background",
-    "lighter_background", "foreground", "dark_foreground", "light_foreground", "bright_foreground",
-    "red", "yellow", "orange", "green", "cyan", "blue", "magenta", "brown", "bright_red",
-    "bright_yellow", "bright_green", "bright_blue", "bright_magenta", "bright_cyan",
+    "accent",
+    "selection",
+    "muted",
+    "background",
+    "dark_background",
+    "darker_background",
+    "lighter_background",
+    "foreground",
+    "dark_foreground",
+    "light_foreground",
+    "bright_foreground",
+    "red",
+    "yellow",
+    "orange",
+    "green",
+    "cyan",
+    "blue",
+    "magenta",
+    "brown",
+    "bright_red",
+    "bright_yellow",
+    "bright_green",
+    "bright_blue",
+    "bright_magenta",
+    "bright_cyan",
 ];
 
 /// Every colour a theme carries. Omarchy writes most of them; the rest are derived. All are kept
@@ -143,16 +172,31 @@ impl ThemeColors {
     /// The built-in OpenDraw palette for light or dark, as a theme.
     pub fn opendraw(dark: bool) -> ThemeColors {
         let (paper, ink, accent, muted) = if dark {
-            (Srgb(0x18, 0x16, 0x1f), Srgb(0xf0, 0xee, 0xf8), Srgb(0xbd, 0xa9, 0xff), Srgb(0xb8, 0xb2, 0xca))
+            (
+                Srgb(0x18, 0x16, 0x1f),
+                Srgb(0xf0, 0xee, 0xf8),
+                Srgb(0xbd, 0xa9, 0xff),
+                Srgb(0xb8, 0xb2, 0xca),
+            )
         } else {
-            (Srgb(0xf9, 0xf8, 0xfd), Srgb(0x28, 0x28, 0x39), Srgb(0x55, 0x41, 0xbf), Srgb(0x65, 0x63, 0x78))
+            (
+                Srgb(0xf9, 0xf8, 0xfd),
+                Srgb(0x28, 0x28, 0x39),
+                Srgb(0x55, 0x41, 0xbf),
+                Srgb(0x65, 0x63, 0x78),
+            )
         };
         let raw = HashMap::from([("accent", accent), ("muted", muted)]);
         Self::derive(Some(dark), paper, ink, &raw)
     }
 
     /// Fills every colour: the ones in `raw` as given, the others from `background` and `foreground`.
-    fn derive(mode: Option<bool>, background: Srgb, foreground: Srgb, raw: &HashMap<&'static str, Srgb>) -> ThemeColors {
+    fn derive(
+        mode: Option<bool>,
+        background: Srgb,
+        foreground: Srgb,
+        raw: &HashMap<&'static str, Srgb>,
+    ) -> ThemeColors {
         let dark = mode.unwrap_or(background.brightness() < 0.5);
         let or = |key: &str, fallback: Srgb| raw.get(key).copied().unwrap_or(fallback);
         let (white, black) = (Srgb::WHITE, Srgb::BLACK);
@@ -198,7 +242,16 @@ impl ThemeColors {
 fn value_text(text: &str) -> String {
     let text = text.trim();
     match text.strip_prefix('"') {
-        Some(quoted) => quoted.split('"').next().unwrap_or_default().trim().to_owned(),
-        None => text.split_whitespace().next().unwrap_or_default().to_owned(),
+        Some(quoted) => quoted
+            .split('"')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_owned(),
+        None => text
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .to_owned(),
     }
 }
