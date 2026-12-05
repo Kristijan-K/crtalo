@@ -33,7 +33,7 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .on_press(move |s: &mut AppState| s.set_replay_speed(speed)),
         );
     }
-    let controls = row()
+    let mut controls = row()
         .gap(8.0)
         .center_y()
         .child(
@@ -45,7 +45,17 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             p,
             format!("{} / {}", clock(bar.position), clock(bar.duration)),
         ))
-        .child(speeds)
+        .child(speeds);
+    if bar.scene_plan.is_some() && !bar.following {
+        controls = controls.child(
+            button(p, "Follow", true)
+                .key("replay-follow")
+                .label("Follow the scenes again")
+                .help("The camera stopped following the scenes when you panned or zoomed. Follow takes it back.")
+                .on_press(|s: &mut AppState| s.resume_replay_follow()),
+        );
+    }
+    let controls = controls
         .child(
 
             button(p, "Export…", false)
@@ -89,6 +99,19 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             .fill(p.panel)
             .border(2.0, p.accent),
     );
+
+    // A numbered tick on the scrubber where each scene's camera move starts.
+    for (index, start) in bar.scene_starts() {
+        let left = track_w * start / bar.duration.max(f32::EPSILON);
+        track = track.child(
+            el().key(format!("replay-scene-tick-{}", index + 1))
+                .absolute(left, 0.0)
+                .w(2.0)
+                .h(22.0)
+                .fill(p.accent),
+        );
+        track = track.child(small(p, (index + 1).to_string()).absolute(left + 4.0, 0.0));
+    }
 
     root.child(
         panel(p)
