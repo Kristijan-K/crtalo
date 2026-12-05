@@ -12,6 +12,7 @@ mod gesture;
 pub mod hand;
 pub mod headless;
 pub mod history;
+mod insert;
 mod keys;
 pub mod palette;
 pub mod paste;
@@ -37,6 +38,7 @@ pub use replay_bar::{ReplayBar, Speed};
 pub use command::{Align2, Command, Defaults, Tool};
 pub use document::{ExportFormat, close, close_request};
 pub use export::{ExportSizeMode, ExportState};
+pub use insert::{InsertKind, InsertOptions};
 pub use keys::on_key;
 #[allow(unused_imports)]
 pub use selection::{HANDLES, Handle, HandleSet, Order, handles_for};
@@ -77,6 +79,8 @@ pub enum Modal {
     None,
     Text,
     Picker,
+    /// The starting dimensions of a structured insert.
+    InsertOptions,
     Settings,
     /// Naming a stamp: a new one from the selection, or a new name for an existing one.
     StampName,
@@ -111,6 +115,8 @@ pub struct AppState {
     /// Style, brush and hand applied to a new element when nothing is selected.
     pub defaults: Defaults,
     pub modal: Modal,
+    /// Temporary choices for the structured insert dialog; not part of the drawing.
+    pub insert_options: Option<InsertOptions>,
     pub prompt: TextEdit,
     pub edit: TextEdit,
     pub edit_id: Option<String>,
@@ -344,6 +350,7 @@ impl AppState {
             tool: Tool::Select,
             defaults: Defaults::default(),
             modal: Modal::None,
+            insert_options: None,
             prompt: TextEdit::new(""),
             edit: TextEdit::new(""),
             edit_id: None,

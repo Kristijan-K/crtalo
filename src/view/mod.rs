@@ -264,13 +264,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 s.scenes_layer,
             ))
         }
-        Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p)),
-        Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p)),
+        Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p, w, h)),
+        Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p, w)),
         Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(&p)),
         Some(Popover::Stamps) => root = root.child(stamps::popover(s, &p)),
         Some(Popover::MoreTools) => {
-            let (x, _, _) = toolbar::placement(w);
-            root = root.child(toolbar::more_flyout(s, &p, x));
+            root = root.child(toolbar::more_flyout(s, &p, w, h));
         }
         _ => {}
     }

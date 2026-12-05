@@ -121,7 +121,7 @@ The answer includes the new `source`, its `lanes` and `tracks`, the number of `e
 
 ## In the app
 
-Insert ▾ > Timeline places one at the centre of the view and opens its source. Double-click any timeline to edit its source; you can also select it and choose Edit text in the style panel, or press Ctrl+E. Ctrl+Enter saves. A source error keeps the editor open and shows the line and message beside the box. Pasting text whose first line is `timeline` makes a timeline.
+Insert ▾ > Timeline lets you choose the starting number of lanes and tracks, then places it at the centre of the view and opens its source. The defaults are 3 lanes and 2 tracks. Double-click any timeline to edit its source; you can also select it and choose Edit text in the style panel, or press Ctrl+E. Ctrl+Enter saves. A source error keeps the editor open and shows the line and message beside the box. Pasting text whose first line is `timeline` makes a timeline.
 
 Select one timeline and a small bar appears above it. **Edit timeline** opens lane, track and event controls: add a lane, track or event; rename a lane or track label; change a track colour; edit an event statement; or remove any of them. Changes are applied to the source in place, as one undo step, so the timeline keeps its id, box, style, and any arrow bound to a milestone. A change that would remove a milestone an arrow uses is refused with the arrow's id; detach the arrow first, or keep the milestone. **Edit source** opens the whole text for larger rewrites.
 
