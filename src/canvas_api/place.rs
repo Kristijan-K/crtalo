@@ -10,6 +10,9 @@ use std::collections::HashSet;
 /// Characters of Markdown source one card may hold (the same limit the document enforces).
 const MAX_MARKDOWN: usize = 200_000;
 
+/// Ids listed in a reply; a larger placement reports how many more it made.
+const REPORTED_IDS: usize = 200;
+
 /// Formats handed to the import module, by the name models use.
 const TEXT_FORMATS: &[&str] = &[
     "mermaid",
@@ -274,12 +277,23 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     if matches!(*what, "image" | "code" | "markdown") {
         let e = &mut elements[0];
         [e.x, e.y] = at.unwrap_or([centre[0] - e.w / 2.0, centre[1] - e.h / 2.0]);
-        e.id = match id {
-            Some(id) => id,
+        e.id = match &id {
+            Some(id) => id.clone(),
             None => draft.new_id(),
         };
         e.author = Some(Author::Ai);
-        e.group = group.map(|g| draft.group(&g));
+    } else if let Some(id) = &id {
+        // An import keeps the ids it was given unless exactly one element came out, which takes the requested id.
+        match elements.as_mut_slice() {
+            [only] => only.id = id.clone(),
+            many => warnings.push(json!({"code":"element_id","say":format!("{} elements were placed, so their ids were generated; see ids", many.len())})),
+        }
+    }
+    if let Some(g) = group {
+        let group = draft.group(&g);
+        for e in elements.iter_mut() {
+            e.group = Some(group.clone());
+        }
     }
     let ids: Vec<String> = elements.iter().map(|e| e.id.clone()).collect();
     let mut next = draft.document.clone();
@@ -288,6 +302,10 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     warnings.extend(review::off_canvas(draft, &ids));
     let mut result = receipt(draft, &ids, warnings);
     result.value["placed"] = json!(what);
+    result.value["ids"] = json!(ids.iter().take(REPORTED_IDS).collect::<Vec<_>>());
+    if ids.len() > REPORTED_IDS {
+        result.value["ids_omitted"] = json!(ids.len() - REPORTED_IDS);
+    }
     if let Some(b) = geometry::union_all(
         draft
             .document
@@ -539,5 +557,54 @@ mod timeline_tests {
             "{message}"
         );
         assert!(d.document.elements.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod element_id_tests {
+    use super::super::testing::{Recorder, run};
+    use super::super::{Draft, Mode, Profile};
+    use crate::scene::Document;
+    use serde_json::json;
+
+    #[test]
+    fn a_timeline_takes_the_requested_element_id_and_reports_it() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        let value = run(
+            &mut d,
+            "place",
+            json!({"timeline": crate::timeline::EXAMPLE, "at": [100, 100], "element_id": "life", "group": "story"}),
+        );
+        assert_eq!(value["ids"], json!(["life"]));
+        assert!(value.get("ids_omitted").is_none());
+        let e = d.element("life").expect("the timeline keeps the id");
+        assert_eq!(e.kind, "timeline");
+        let group = e.group.clone().expect("group is applied to imports too");
+        assert_eq!(d.group_name(&group), "story");
+    }
+
+    #[test]
+    fn a_multi_element_import_keeps_generated_ids_and_says_so() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        let mut host = Recorder::default();
+        let result = super::super::call(
+            &mut d,
+            "place",
+            &json!({"mermaid": "flowchart LR\n  A[Start] --> B{Ready?}", "at": [80, 80], "element_id": "flow"}),
+            &mut host,
+        );
+        assert!(!result.error, "{}", result.value);
+        let ids: Vec<&str> = result.value["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        assert!(ids.len() > 1, "{ids:?}");
+        assert!(!ids.contains(&"flow"));
+        assert!(result.value.to_string().contains("element_id"));
+        for id in ids {
+            assert!(d.element(id).is_some(), "{id}");
+        }
     }
 }
