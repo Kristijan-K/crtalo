@@ -3,8 +3,8 @@
 //! The source is parsed once and laid out as ordinary elements in world coordinates, so render,
 //! export and replay share their drawing code with every other kind. Timelines ignore rotation.
 use crate::geometry::Point;
-use crate::scene::{Align, Dash, Element, Style};
-use std::collections::{HashMap, HashSet};
+use crate::scene::{Align, Anchor, Dash, Document, Element, Style};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 pub const MAX_LANES: usize = 30;
 pub const MAX_TRACKS: usize = 100;
@@ -2686,6 +2686,31 @@ pub fn nearest_mark(e: &Element, world: [f32; 2], within: f32) -> Option<String>
         .filter(|(distance, _)| *distance <= within)
         .min_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, id)| id)
+}
+
+/// The ids of the milestones a source shows. A source that does not parse has none.
+pub fn mark_ids(text: &str) -> BTreeSet<String> {
+    parse(text)
+        .map(|tl| tl.events.iter().filter_map(|e| e.id.clone()).collect())
+        .unwrap_or_default()
+}
+
+/// The first arrow that starts or ends on a milestone of this timeline.
+pub fn attached_arrow(document: &Document, timeline: &str, mark: &str) -> Option<String> {
+    document
+        .elements
+        .iter()
+        .find(|arrow| {
+            arrow.bindings.as_ref().is_some_and(|b| {
+                [(&b.start_id, &b.start_anchor), (&b.end_id, &b.end_anchor)]
+                    .into_iter()
+                    .any(|(id, anchor)| {
+                        id.as_deref() == Some(timeline)
+                            && matches!(anchor, Some(Anchor::Mark(m)) if m == mark)
+                    })
+            })
+        })
+        .map(|arrow| arrow.id.clone())
 }
 
 /// Gives each milestone its id. An id written after '@' must be unique in the timeline, and one

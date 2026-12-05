@@ -31,6 +31,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Export => s.close_export(),
             Modal::Calibrate => s.close_calibration(),
             Modal::StampName => s.close_stamp_name(),
+            Modal::Timeline => s.close_timeline_edit(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
             Modal::None if s.presenting() => s.stop_presenting(),

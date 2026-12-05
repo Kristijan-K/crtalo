@@ -26,8 +26,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .gap(11.0);
     body =
         match s.modal {
-            // Modal::Text is drawn inline over the canvas (view::inline_text), not as a dialog.
-            Modal::Text | Modal::Replay | Modal::Calibrate | Modal::Export => body,
+            // These are drawn over the canvas by their own view, not as a dialog.
+            Modal::Text | Modal::Replay | Modal::Calibrate | Modal::Export | Modal::Timeline => body,
             Modal::StampName => body
                 .child(small(p, "STAMP"))
                 .child(title(

@@ -24,6 +24,7 @@ pub mod style;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod text;
+pub mod timeline;
 
 pub use assist::{AiPanel, RunView};
 pub use clipboard::PasteIntent;
@@ -77,6 +78,8 @@ pub enum Modal {
     Settings,
     /// Naming a stamp: a new one from the selection, or a new name for an existing one.
     StampName,
+    /// The structured editor for a selected timeline's lanes, tracks and events.
+    Timeline,
     /// The "My hand" calibration view: the canvas is replaced by six prompts.
     Calibrate,
     Help,
@@ -109,6 +112,8 @@ pub struct AppState {
     pub prompt: TextEdit,
     pub edit: TextEdit,
     pub edit_id: Option<String>,
+    /// The structured timeline editor's form. Window state only: never saved or undone.
+    pub timeline_edit: timeline::TimelineEditor,
     draft_text: Option<Element>,
     /// The one small dropdown open at a time (file menu, brush flyout, ...).
     pub popover: Option<Popover>,
@@ -309,6 +314,7 @@ impl AppState {
             prompt: TextEdit::new(""),
             edit: TextEdit::new(""),
             edit_id: None,
+            timeline_edit: timeline::TimelineEditor::default(),
             draft_text: None,
             popover: None,
             context_menu: None,

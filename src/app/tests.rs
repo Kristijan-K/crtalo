@@ -17,6 +17,7 @@ pub(crate) fn state() -> AppState {
         prompt: TextEdit::new(""),
         edit: TextEdit::new(""),
         edit_id: None,
+        timeline_edit: timeline::TimelineEditor::default(),
         draft_text: None,
         popover: None,
         context_menu: None,
