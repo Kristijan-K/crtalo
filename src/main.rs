@@ -18,6 +18,7 @@ mod process;
 mod render;
 mod replay;
 mod scene;
+mod scene_plan;
 mod scenes;
 mod service;
 mod stamps;
