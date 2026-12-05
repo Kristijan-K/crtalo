@@ -16,6 +16,7 @@ pub mod live;
 pub mod look;
 mod pins;
 mod place;
+pub mod plan;
 pub mod render;
 mod review;
 mod revise;
@@ -306,14 +307,7 @@ pub struct LookRequest<'a> {
     pub only: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExportFormat {
-    Png,
-    Svg,
-    Pdf,
-    Mp4,
-    Gif,
-}
+pub use crate::export::spec::Format as ExportFormat;
 
 pub struct ExportRequest {
     pub format: ExportFormat,

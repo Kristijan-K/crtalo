@@ -3,6 +3,7 @@ mod ai_panel;
 mod calibrate;
 mod canvas;
 mod chrome;
+mod export;
 mod history;
 mod image_tools;
 mod inline_text;
@@ -253,6 +254,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = inline_text::inline_text(root, s, w, h, &p);
     } else if s.modal == Modal::Replay {
         root = replay_bar::bar(root, s, w, h, &p);
+    } else if s.modal == Modal::Export {
+        root = export::dialog(root, s, w, h, &p);
     } else if s.modal != Modal::None {
         root = root.child(modal::modal(s, w, h, &p));
     }

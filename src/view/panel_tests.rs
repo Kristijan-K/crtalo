@@ -450,25 +450,73 @@ fn a_narrow_toolbar_offers_region_in_the_more_flyout() {
 }
 
 #[test]
-fn the_replay_bar_has_a_ui_toggle_for_the_exported_mp4_and_it_starts_off() {
+fn the_replay_bar_opens_the_export_dialog_without_claiming_screen_recording() {
     let mut rt = rt_sized(two_clusters(), 1440.0, 900.0);
     rt.state.open_replay();
     rt.frame(0.02);
     assert!(has(&rt, "replay-bar"));
-    assert!(has(&rt, "replay-ui"));
-    assert!(
-        !rt.state.replay_bar.as_ref().unwrap().with_ui,
-        "off by default"
-    );
-    click(&mut rt, "replay-ui");
-    assert!(rt.state.replay_bar.as_ref().unwrap().with_ui);
-    click(&mut rt, "replay-ui");
-    assert!(!rt.state.replay_bar.as_ref().unwrap().with_ui);
-    // The extra button leaves the bar inside the window.
+    assert!(has(&rt, "replay-export"));
+    assert!(!has(&rt, "replay-ui"), "there is no UI-recording toggle");
+    // The bar's controls stay inside the window.
     let [x, _, w, _] = rect_of(&rt, "replay-bar");
     assert!(x >= 0.0 && x + w <= 1440.0);
     let [bx, _, bw, _] = rect_of(&rt, "replay-close");
     assert!(bx + bw <= x + w, "Close stays inside the bar");
+    click(&mut rt, "replay-export");
+    assert_eq!(rt.state.modal, crate::app::Modal::Export);
+    assert!(rt.state.export.from_replay);
+    assert_eq!(rt.state.export.format, crate::app::ExportFormat::Mp4);
+    assert!(has(&rt, "export-dialog"));
+    assert!(has(&rt, "export-format-gif"));
+    assert!(has(&rt, "export-seconds"));
+}
+
+#[test]
+fn the_export_dialog_offers_every_supported_format_and_size_choice() {
+    let mut s = state();
+    s.tool = Tool::Pen;
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    rt.state.open_export(crate::app::ExportFormat::Png);
+    rt.frame(0.02);
+    for key in [
+        "export-format-png",
+        "export-format-svg",
+        "export-format-pdf",
+        "export-format-mp4",
+        "export-format-gif",
+        "export-crop-drawing",
+        "export-crop-page",
+        "export-crop-selection",
+        "export-theme-light",
+        "export-theme-dark",
+        "export-size-auto",
+        "export-size-landscape",
+        "export-size-portrait",
+        "export-chrome",
+        "export-start",
+    ] {
+        assert!(has(&rt, key), "{key} is not on screen");
+    }
+    click(&mut rt, "export-format-gif");
+    assert_eq!(rt.state.export.format, crate::app::ExportFormat::Gif);
+    rt.frame(0.02);
+    assert!(has(&rt, "export-seconds") && has(&rt, "export-pen"));
+    click(&mut rt, "export-size-portrait");
+    assert_eq!(rt.state.export.width.text, "800");
+    assert_eq!(rt.state.export.height.text, "1280");
+    click(&mut rt, "export-chrome");
+    assert!(rt.state.export.chrome);
+    rt.frame(0.02);
+    assert!(
+        !has(&rt, "export-crop-drawing"),
+        "crop does not apply to the window"
+    );
+    assert!(
+        !has(&rt, "export-size-portrait"),
+        "size does not apply to the window"
+    );
+    click(&mut rt, "export-cancel");
+    assert_eq!(rt.state.modal, crate::app::Modal::None);
 }
 
 #[test]

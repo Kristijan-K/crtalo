@@ -47,16 +47,11 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         ))
         .child(speeds)
         .child(
-            button(p, "UI", bar.with_ui)
-                .key("replay-ui")
-                .label("Show toolbars in the exported MP4")
-                .help("Include the app's toolbars and panels in the exported MP4 (off by default)")
-                .on_press(|s: &mut AppState| s.toggle_replay_ui()),
-        )
-        .child(
-            button(p, "MP4", false)
+            button(p, "Export…", false)
                 .key("replay-export")
-                .on_press_tx(|s: &mut AppState, tx: &mut Tx| s.export_replay_mp4(tx)),
+                .label("Export this replay")
+                .help("Choose MP4 or GIF, the replay length, theme, crop, output size and the app window")
+                .on_press(|s: &mut AppState| s.open_replay_export()),
         )
         .child(
             button(p, "Close", false)

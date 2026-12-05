@@ -117,7 +117,7 @@ Autosave writes saved drawings to disk with an atomic replace, and it pauses if 
 
 ### Replay
 
-File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. A timeline replays as a clock: a now line sweeps up the time axis and every track grows at the same moment. In `style threads` each track is a glowing thread that rises and scrolls, with its name on its head. You can pause, seek, pick the speed and export it as MP4. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form.
+File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. A timeline replays as a clock: a now line sweeps up the time axis and every track grows at the same moment. In `style threads` each track is a glowing thread that rises and scrolls, with its name on its head. You can pause, seek, pick the speed and export it as MP4 or GIF. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form.
 
 ### Stamps
 
@@ -125,17 +125,19 @@ Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are r
 
 ### Export
 
-The File menu and `--export` (see [Command line](#command-line)) write PNG, SVG and PDF; the replay writes MP4, and the headless service also writes PDF and GIF. These formats are available:
+File > Export opens one dialog for PNG, SVG, PDF, MP4 and GIF. It can crop to the drawing, the page or the selection; choose light or dark; use the drawing's own proportions or an exact landscape/portrait size; set a replay length from 2 to 60 seconds and show the pen; and, for PNG, MP4 and GIF, render the app window around the drawing. The replay bar's **Export…** button opens the same dialog for the replay. `--export` (see [Command line](#command-line)) writes PNG, SVG and PDF, and the headless service writes all five formats. These formats are available:
 
-- **PNG**: the visible content with padding, in the window's current light or dark theme and without the dot grid. Large pictures are limited to 8,000 pixels per side. An empty drawing cannot be exported.
+- **PNG**: the chosen crop, in the chosen theme and without the dot grid. The output can be the drawing's own proportions or an exact size up to 4,096 pixels per side; the headless service defaults to 1,600 pixels on the longer side, while the command line keeps its 8,000-pixel limit. An empty drawing cannot be exported from the command line.
 - **SVG**: vector paths with pictures embedded. A picture with a crop or redaction is embedded as pixels with them applied, never as its original file.
 - **PDF**: the same drawing as the SVG. SVG pictures are drawn as pixels at their size on the page.
 - **MP4**: the replay, from the replay bar or the service.
-- **GIF**: the replay, from the service only.
+- **GIF**: the replay, from the replay bar or the service.
+
+The **App window** option renders a 1280×800 window with the drawing and the app's toolbar and panels around it. It is a drawing of the window, not a screen recording, and it does not record pointer or keyboard activity; the headless service can additionally play a checked `ui_script`.
 
 Excalidraw drawings can still be pasted in; OpenDraw no longer writes them.
 
-Save As and PNG export need a new path, so they never replace an unrelated file.
+Save As and every export need a new path, so they never replace an unrelated file. Rendering goes to a hidden file beside the destination and then links it into place, so a file created after the dialog closed is never overwritten.
 
 ### AI in the app
 
@@ -418,7 +420,7 @@ The pictures in this README were rendered headless at 1440×900, and the tour at
 
 **Recording the window, with its toolbars and panels.** The window is off by default everywhere and an option where it matters:
 
-- **Live app:** File > Replay drawing, then the **UI** button on the replay bar, then **MP4**. Off, the MP4 is the drawing alone, fitted; on, it replays inside the whole window.
+- **Live app:** File > Replay drawing, then **Export…** on the replay bar. Choose MP4 or GIF; **App window** renders the drawing inside the whole window instead of the canvas alone. It is a rendered window, not a recording of UI activity.
 - **Headless service (MCP and HTTP):** `export` takes `chrome: true` for `png`, `mp4` and `gif`, and `create_drawing`'s `video` takes `chrome: true`. `export` also takes `ui_script`: clicks, drags and key presses played on the real toolbar, with a ripple where the pointer presses and keycaps for keys, so a video shows how an option is chosen. Events can name drawing elements by id, so no pixel coordinates are needed. See `skills/opendraw/export-and-replay.md`.
 - **From a script:** `bin/record-demo DOCUMENT SCRIPT.json OUT.mp4` records any Rune input script on a copy of the document, without a display, a model or your settings. `demo/region/region-tidy.script.json` is the script of the region demo.
 

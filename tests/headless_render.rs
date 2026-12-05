@@ -129,6 +129,35 @@ fn the_picture_path_draws_at_its_own_size_without_a_display() {
 }
 
 #[test]
+fn a_portrait_export_keeps_its_exact_size_and_chosen_theme() {
+    // The Export dialog's portrait output uses --size and --theme; the renderer must keep both
+    // rather than fitting the page back to the window's landscape shape.
+    let root = workspace();
+    let png = root.join("portrait.png");
+    let output = render_child(
+        &root,
+        &[
+            "--canvas-only",
+            "--theme",
+            "dark",
+            "--view",
+            "0,0,540,960",
+            "--size",
+            "540x960",
+            "--scale",
+            "1",
+            "--snap",
+            png.to_str().unwrap(),
+            "--frames",
+            "1",
+        ],
+    );
+    assert_succeeded(&output);
+    assert_drawn_png(&png, 540, 960);
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[test]
 fn the_export_child_writes_a_pdf_without_a_display() {
     // The service's PDF export is this child with --export: the same SVG, written as a PDF.
     let root = workspace();

@@ -15,12 +15,13 @@ Use this reference to get a drawing out of OpenDraw: a picture, an SVG, a replay
 ## Options
 
 - `crop`: `drawing` (the default: the ink, with padding), `all` (the same as `drawing`), `page` (the whole canvas), or an element id or group name (that element's bounds). A video cropped to an element includes the pen's travel to it.
-- `scale`: pixels per world unit, from 0.05 to 8, for `png`. Without it the longer side of the picture is 1600 pixels; the answer's `frame.pixels` shows the size.
+- `scale`: pixels per world unit, from 0.05 to 8. Without it the longer side of the picture is 1600 pixels; the answer's `frame.pixels` shows the size. Do not combine it with `width`/`height` or `chrome`.
+- `width`, `height`: an exact output size, 16 to 4096 pixels on each side; give both. The crop is fitted into the output, centred and never distorted. A portrait video is `width` smaller than `height`. The answer's `frame.pixels` shows the result.
 - `theme`: `light` or `dark`. Pass it explicitly when the result must repeat.
 - `paper`: a colour such as `#fbf8f1`, or `none` for a transparent background (the PNG is RGBA).
 - `seconds`: the length of a replay, from 2 to 60 (default 8), for `mp4` and `gif`.
 - `show_tip`: shows the moving pen in a replay, and widens the crop to take it in.
-- `chrome`: **off by default.** `true` renders the whole app window, with its toolbar and panels around the drawing, instead of the canvas alone. It works for `png`, `mp4` and `gif`, at 1280×800, with the drawing fitted to the free part of the window (the answer's `frame` gives the zoom and view). Use it for feature demos. An `mp4` then replays the drawing inside the window.
+- `chrome`: **off by default.** `true` renders the whole app window, with its toolbar and panels around the drawing, instead of the canvas alone. It works for `png`, `mp4` and `gif`, at 1280×800, with the drawing fitted to the free part of the window (the answer's `frame` gives the zoom and view). It always shows the whole drawing: use `crop: "drawing"` and no `scale` or size. Use it for feature demos. An `mp4` then replays the drawing inside the window. Without `ui_script` it is a rendered window, not a recording of what someone did in the app.
 - `ui_script`: with `chrome`, a list of clicks, drags and key presses played on the real toolbar, so the video shows how an option is chosen. The pointer ripples where it presses and keys show as keycaps. The video is as long as the script (up to 60 seconds) and `seconds` is ignored. See [UI scripts](#ui-scripts).
 
 ## UI scripts

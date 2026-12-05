@@ -1,6 +1,5 @@
 //! Opening, saving, exporting and closing documents.
 use super::{AppState, DocumentAction, Modal, Tool, UNSAVED_STATUS};
-use crate::ai::{self, Event};
 use crate::assets::{self, Assets};
 use crate::geometry;
 use crate::persistence::{self, Persistence};
@@ -380,204 +379,17 @@ impl AppState {
         next.embed_assets = !next.embed_assets;
         self.commit(next);
     }
-
-    /// File > Export: asks for a file, then writes the whole drawing in that format.
-    pub fn export_as(&mut self, tx: &mut Tx, format: ExportFormat) {
-        self.settle_text();
-        if self.gesture.is_some() || self.modal != Modal::None {
-            return;
-        }
-        tx.save_file(
-            FileDialogOptions {
-                title: format.title().into(),
-                file_name: Some(format!("drawing.{}", format.extension())),
-                ..Default::default()
-            }
-            .filter(format.filter(), &[format.extension()]),
-            move |s: &mut AppState, result, _| match result {
-                Ok(Some(path)) => {
-                    if path.exists() {
-                        s.error = Some(format!(
-                            "Choose a new {} file to avoid overwriting an existing file.",
-                            format.extension().to_uppercase()
-                        ));
-                        return;
-                    }
-                    let document = s.store.document.clone();
-                    let folder = s.assets.folder().to_path_buf();
-                    let dark = s.dark.get();
-                    let tx = s.tx.clone();
-                    let waker = s.waker.clone();
-                    s.status = format!("Exporting {}…", format.extension().to_uppercase());
-                    std::thread::spawn(move || {
-                        let result = export_worker(&document, &folder, dark, path, format);
-                        let _ = tx.send(Event::Exported(result));
-                        ai::wake(&waker);
-                    });
-                }
-                Ok(None) => {}
-                Err(e) => s.error = Some(e.to_string()),
-            },
-        );
-    }
 }
 
-/// The formats File > Export offers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ExportFormat {
-    Png,
-    Svg,
-    Pdf,
-}
-
-impl ExportFormat {
-    pub fn extension(self) -> &'static str {
-        match self {
-            Self::Png => "png",
-            Self::Svg => "svg",
-            Self::Pdf => "pdf",
-        }
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            Self::Png => "Export PNG",
-            Self::Svg => "Export SVG",
-            Self::Pdf => "Export PDF",
-        }
-    }
-
-    fn filter(self) -> &'static str {
-        match self {
-            Self::Png => "PNG image",
-            Self::Svg => "SVG drawing",
-            Self::Pdf => "PDF document",
-        }
-    }
-}
-
-/// The picture an export makes: the content with a margin, at twice its size unless that is too
-/// large for the GPU.
-pub(super) struct Export {
-    pub(super) view: [f32; 4],
-    pub(super) size: [f32; 2],
-    pub(super) scale: f32,
-}
+/// The formats the File menu and the Export dialog offer. Shared with the headless service so the
+/// two sides cannot drift.
+pub use crate::export::spec::Format as ExportFormat;
 
 const EXPORT_PADDING: f32 = 32.0;
 pub(super) const MAX_EXPORT_SIDE: f32 = 8_000.0;
 
-pub(super) fn export_area(document: &Document) -> Result<Export, String> {
-    let b =
-        geometry::content_bounds(document, |_| true).ok_or("There is nothing to export yet.")?;
-    // Screen-space texture and antialiasing need a few pixels even if a huge drawing
-    // has to shrink; 32 world units alone can be much less than one pixel.
-    let side = (b[2] - b[0]).max(b[3] - b[1]);
-    let pad = EXPORT_PADDING.max(side * 4.0 / MAX_EXPORT_SIDE);
-    let [x, y] = [b[0] - pad, b[1] - pad].map(f32::floor);
-    let w = (b[2] + pad - x).ceil().max(64.0);
-    let h = (b[3] + pad - y).ceil().max(64.0);
-    // Huge drawings shrink to fit; very large ones also lose the double resolution.
-    let shrink = (MAX_EXPORT_SIDE / w.max(h)).min(1.0);
-    let size = [(w * shrink).round().max(1.0), (h * shrink).round().max(1.0)];
-    Ok(Export {
-        view: [x, y, w, h],
-        size,
-        scale: (MAX_EXPORT_SIDE / size[0].max(size[1])).clamp(1.0, 2.0),
-    })
-}
-
-fn export_worker(
-    document: &Document,
-    assets: &Path,
-    dark: bool,
-    path: PathBuf,
-    format: ExportFormat,
-) -> Result<PathBuf, String> {
-    let area = export_area(document)?;
-    let parent = path.parent().ok_or("The file has no parent directory")?;
-    let temp = parent.join(format!(
-        ".opendraw-{}.{}",
-        uuid::Uuid::new_v4().simple(),
-        format.extension()
-    ));
-    let temp_dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("opendraw-export");
-    std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&temp_dir, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| e.to_string())?;
-    }
-    let scene = temp_dir.join(format!("{}.json", uuid::Uuid::new_v4().simple()));
-    let result = (|| -> Result<PathBuf, String> {
-        std::fs::write(
-            &scene,
-            serde_json::to_vec(document).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        let mut command =
-            std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-        command
-            .args([
-                "--headless-document",
-                &scene.to_string_lossy(),
-                "--canvas-only",
-                "--plain",
-                "--view",
-                &area.view.map(|n| n.to_string()).join(","),
-                "--size",
-                &format!("{}x{}", area.size[0], area.size[1]),
-                "--theme",
-                if dark { "dark" } else { "light" },
-            ])
-            .arg("--assets")
-            .arg(assets);
-        match format {
-            ExportFormat::Png => {
-                command
-                    .args([
-                        "--snap",
-                        &temp.to_string_lossy(),
-                        "--frames",
-                        "1",
-                        "--scale",
-                    ])
-                    .arg(area.scale.to_string());
-            }
-            // The export flag writes the file itself and needs no window.
-            ExportFormat::Svg | ExportFormat::Pdf => {
-                command.arg("--export").arg(&temp);
-            }
-        }
-        let output = command
-            .env_remove("DISPLAY")
-            .env_remove("WAYLAND_DISPLAY")
-            .output()
-            .map_err(|e| e.to_string())?;
-        if !output.status.success() || !temp.is_file() {
-            let error = String::from_utf8_lossy(&output.stderr);
-            return Err(format!(
-                "Could not write the {}: {}",
-                format.extension().to_uppercase(),
-                error.trim()
-            ));
-        }
-        // A hard link is atomic and refuses to replace a file created after the dialog closed.
-        std::fs::hard_link(&temp, &path)
-            .map_err(|e| format!("Cannot save the {}: {e}", format.extension().to_uppercase()))?;
-        Ok(path)
-    })();
-    let _ = std::fs::remove_file(scene);
-    let _ = std::fs::remove_file(temp);
-    result
-}
-
 /// The drawing, or only the elements in `only`, as PNG bytes. Drawn by this program in snapshot
-/// mode, the same way File > Export > PNG draws it.
+/// mode, as the Export dialog draws a picture.
 pub(super) fn render_png(
     document: &Document,
     assets: &Path,

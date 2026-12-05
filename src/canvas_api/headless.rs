@@ -4,8 +4,9 @@ use crate::canvas_api::{
     self, Draft, ExportFormat, ExportRequest, Host, ImageSource, LookRequest, Mode, Profile,
     ToolResult,
     args::{Object, Problems},
-    colour, geometry, live, look, render,
+    colour, geometry, live, look, plan, render,
 };
+use crate::export::spec;
 use crate::scene::{Document, Stage};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -557,107 +558,24 @@ impl Host for ServiceHost {
             only: &[],
             mine: mine.as_ref(),
         };
-        if request.chrome {
-            return self.export_window(&shot, request);
-        }
-        let (extension, output) = match request.format {
-            ExportFormat::Png => ("png", None),
-            ExportFormat::Svg => ("svg", Some(ExportFormat::Svg)),
-            ExportFormat::Pdf => ("pdf", Some(ExportFormat::Pdf)),
-            ExportFormat::Mp4 => ("mp4", Some(ExportFormat::Mp4)),
-            ExportFormat::Gif => ("gif", Some(ExportFormat::Gif)),
-        };
+        let extension = request.format.extension();
         let path = export_file(&self.dir, &self.crop, extension);
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
-        match output {
-            None => render::replace_private(&path, &render::picture(&shot, &self.dir)?)?,
-            Some(ExportFormat::Svg) => render::svg(&shot, &path, &self.dir)?,
-            Some(ExportFormat::Pdf) => render::pdf(&shot, &path, &self.dir)?,
-            Some(ExportFormat::Mp4) => {
-                render::video(&shot, request.seconds, request.show_tip, &path, &self.dir)?
-            }
-            Some(ExportFormat::Gif) => {
-                render::gif(&shot, request.seconds, request.show_tip, &path, &self.dir)?
-            }
-            Some(ExportFormat::Png) => unreachable!(),
+        render::export(&shot, request, &path, &self.dir)?;
+        let mut answer = json!({
+            "path":path,
+            "file":name,
+            "format":extension,
+            "frame":request.frame.describe(),
+        });
+        if request.chrome {
+            answer["chrome"] = json!(true);
         }
-        Ok(json!({"path":path,"file":name,"format":extension,"frame":request.frame.describe()}))
+        Ok(answer)
     }
-}
-
-impl ServiceHost {
-    /// The same export as a picture or video of the whole app window, with toolbar and panels.
-    fn export_window(&self, shot: &render::Shot, request: &ExportRequest) -> Result<Value, String> {
-        use render::chrome;
-        let (extension, name_ext) = match request.format {
-            ExportFormat::Png => ("png", "png"),
-            ExportFormat::Mp4 => ("mp4", "mp4"),
-            ExportFormat::Gif => ("gif", "gif"),
-            ExportFormat::Svg | ExportFormat::Pdf => {
-                return Err("chrome is for png, mp4 and gif".into());
-            }
-        };
-        let path = export_file(&self.dir, &self.crop, name_ext);
-        let name = path
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        match request.format {
-            ExportFormat::Png => {
-                render::replace_private(&path, &chrome::picture(shot, &request.script, &self.dir)?)?
-            }
-            ExportFormat::Mp4 => chrome::video(
-                shot,
-                request.seconds,
-                request.show_tip,
-                &request.script,
-                &path,
-                &self.dir,
-            )?,
-            _ => {
-                let video = self
-                    .dir
-                    .join(format!("window-{}.mp4", uuid::Uuid::new_v4().simple()));
-                let part = video.with_extension("gif");
-                let made = chrome::video(
-                    shot,
-                    request.seconds,
-                    request.show_tip,
-                    &request.script,
-                    &video,
-                    &self.dir,
-                )
-                .and_then(|()| render::mp4_to_gif(&video, &part, &path));
-                let _ = std::fs::remove_file(&video);
-                let _ = std::fs::remove_file(&part);
-                made?;
-            }
-        }
-        Ok(
-            json!({"path":path,"file":name,"format":extension,"chrome":true,"frame":request.frame.describe()}),
-        )
-    }
-}
-
-fn replay_target(
-    document: &Document,
-    target: geometry::Rect,
-    show_tip: bool,
-    ids: Option<&[String]>,
-) -> geometry::Rect {
-    let hand = crate::app::hand::saved();
-    let bounds = crate::replay::painted_bounds(
-        document,
-        hand.as_ref(),
-        |e| ids.is_none_or(|ids| ids.contains(&e.id)),
-        show_tip,
-    );
-    bounds.map_or(target, |[x, y, right, bottom]| {
-        geometry::union(target, look::padded([x, y, right - x, bottom - y]))
-    })
 }
 
 fn export(s: &Service, args: &Value) -> Result<Value, Value> {
@@ -670,6 +588,8 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             ("format", &[]),
             ("crop", &[]),
             ("scale", &[]),
+            ("width", &[]),
+            ("height", &[]),
             ("theme", &[]),
             ("paper", &[]),
             ("seconds", &[]),
@@ -698,6 +618,46 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         .text("crop", 128, &mut p)
         .unwrap_or_else(|| "drawing".into());
     let scale = a.number("scale", 0.05..=8.0, &mut p);
+    let width = a
+        .number(
+            "width",
+            spec::MIN_SIDE as f32..=spec::MAX_SIDE as f32,
+            &mut p,
+        )
+        .and_then(|n| {
+            if n.fract() == 0.0 {
+                Some(n as u32)
+            } else {
+                p.add("width", "must be a whole number of pixels");
+                None
+            }
+        });
+    let height = a
+        .number(
+            "height",
+            spec::MIN_SIDE as f32..=spec::MAX_SIDE as f32,
+            &mut p,
+        )
+        .and_then(|n| {
+            if n.fract() == 0.0 {
+                Some(n as u32)
+            } else {
+                p.add("height", "must be a whole number of pixels");
+                None
+            }
+        });
+    let size = match (width, height) {
+        (Some(width), Some(height)) => Some([width, height]),
+        (Some(_), None) => {
+            p.add("height", "required when width is given");
+            None
+        }
+        (None, Some(_)) => {
+            p.add("width", "required when height is given");
+            None
+        }
+        (None, None) => None,
+    };
     let theme = a.one_of(
         "theme",
         &["light", "dark"],
@@ -732,11 +692,17 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             "needs chrome: true, which draws the app window",
         );
     }
-    if chrome && format == Some(ExportFormat::Svg) {
-        p.add(
-            "chrome",
-            "is for png, mp4 and gif; svg is the drawing alone",
-        );
+    if let Some(format) = format {
+        let checks = spec::Checks {
+            format,
+            size,
+            scale: scale.map(|s| s as f32),
+            seconds,
+            chrome,
+        };
+        if let Err(problem) = spec::validate(&checks) {
+            p.add(problem.field, &problem.message);
+        }
     }
     if id.is_empty() {
         p.add("id", "required");
@@ -753,36 +719,45 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err(failure("The drawing is busy; wait first"));
     }
-    let mut selected = None;
-    let target = match crop.as_str() {
-        "page" | "canvas" => draft.canvas,
-        "drawing" | "all" => {
-            look::padded(look::ink_bounds(&draft.document).unwrap_or(draft.canvas))
-        }
+    let (content, selected) = match crop.as_str() {
+        "page" | "canvas" => (spec::Crop::Page, None),
+        "drawing" | "all" => (spec::Crop::Drawing, None),
         _ => {
             let mut problems = Problems::default();
             let ids = draft.resolve(std::slice::from_ref(&crop), "crop", &mut problems);
             checked(problems)?;
-            let target = look::padded(
-                look::ink_selection(&draft.document, |e| ids.contains(&e.id))
-                    .unwrap_or(draft.canvas),
-            );
-            selected = Some(ids);
-            target
+            (spec::Crop::Selection, Some(ids))
         }
     };
-    let target = if matches!(format, Some(ExportFormat::Mp4 | ExportFormat::Gif))
-        && crop != "page"
-        && crop != "canvas"
-    {
-        replay_target(&draft.document, target, show_tip, selected.as_deref())
-    } else {
-        target
-    };
+    if chrome && content != spec::Crop::Drawing {
+        let mut late = Problems::default();
+        late.add(
+            "crop",
+            "the app window shows the whole drawing; use crop \"drawing\"",
+        );
+        checked(late)?;
+    }
+    let mut target = plan::content_target(
+        &draft.document,
+        content,
+        selected.as_deref().unwrap_or(&[]),
+        draft.canvas,
+    );
+    if format.is_some_and(ExportFormat::is_video) {
+        let hand = crate::app::hand::saved();
+        target = plan::video_target(
+            &draft.document,
+            content,
+            target,
+            selected.as_deref(),
+            show_tip,
+            hand.as_ref(),
+        );
+    }
     let frame = if chrome {
         render::chrome::frame(&draft.document, render::chrome::WINDOW)
     } else {
-        look::frame(target, scale, 1600)
+        plan::frame(target, size, scale.map(|s| s as f32), 1600)
     };
     // Elements named in the script are placed in the window this frame draws.
     let script = match raw_script {
@@ -898,7 +873,8 @@ mod tests {
         e.points = vec![[0.0, 0.0], [100.0, 0.0]];
         d.elements.push(e);
         let target = look::padded(look::ink_bounds(&d).unwrap());
-        let shown = look::frame(replay_target(&d, target, true, None), None, 1600).world;
+        let target = plan::video_target(&d, spec::Crop::Drawing, target, None, true, None);
+        let shown = plan::frame(target, None, None, 1600).world;
         for time in [0.05, 0.2, 0.4, 0.6, 0.8] {
             let moment = crate::replay::moment(&d, time, Some(1.0), true);
             let [x, y, right, bottom] = crate::geometry::content_bounds(&moment, |_| true).unwrap();
@@ -926,7 +902,8 @@ mod tests {
         }
         for show_tip in [false, true] {
             let target = look::padded(look::ink_bounds(&d).unwrap());
-            let shown = look::frame(replay_target(&d, target, show_tip, None), None, 1600).world;
+            let target = plan::video_target(&d, spec::Crop::Drawing, target, None, show_tip, None);
+            let shown = plan::frame(target, None, None, 1600).world;
             for step in 0..100 {
                 let time = step as f32 * 0.12;
                 let moment = crate::replay::moment(&d, time, Some(12.0), show_tip);
@@ -969,7 +946,8 @@ mod tests {
         let target = look::padded(look::ink_bounds(&d).unwrap());
         let mut pieces = 0;
         for show_tip in [false, true] {
-            let shown = look::frame(replay_target(&d, target, show_tip, None), None, 1600).world;
+            let target = plan::video_target(&d, spec::Crop::Drawing, target, None, show_tip, None);
+            let shown = plan::frame(target, None, None, 1600).world;
             for step in 0..60 {
                 let time = step as f32 * 0.1;
                 let moment = crate::replay::moment(&d, time, Some(6.0), show_tip);

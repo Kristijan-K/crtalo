@@ -57,6 +57,24 @@ pub fn frame(target: Rect, scale: Option<f32>, max: u32) -> Frame {
     }
 }
 
+/// Fits a target rectangle into a picture of exactly `px` pixels, centred, without distortion.
+/// The world rectangle grows to the picture's aspect ratio rather than cropping the target, and
+/// stays within the zoom range a document viewport can express.
+pub fn frame_at(target: Rect, px: [u32; 2]) -> Frame {
+    let px = px.map(|n| n.clamp(1, 8_192));
+    let [x, y, w, h] = target;
+    let (w, h) = (w.max(1.0), h.max(1.0));
+    let (cx, cy) = (x + w / 2.0, y + h / 2.0);
+    let fit = (px[0] as f32 / w).min(px[1] as f32 / h);
+    let scale = fit.clamp(*SCALE.start(), *SCALE.end());
+    let world = [px[0] as f32 / scale, px[1] as f32 / scale];
+    Frame {
+        world: [cx - world[0] / 2.0, cy - world[1] / 2.0, world[0], world[1]],
+        px,
+        scale,
+    }
+}
+
 /// A little air around content, so lines at the edge are not cut.
 pub fn padded(r: Rect) -> Rect {
     let side = r[2].max(r[3]);
@@ -460,6 +478,23 @@ mod tests {
     use super::super::{Mode, call};
     use super::*;
     use crate::scene::{Document, Element};
+
+    #[test]
+    fn a_fixed_frame_keeps_its_exact_size_and_centres_the_target() {
+        let target = [100.0, 50.0, 200.0, 100.0];
+        let landscape = frame_at(target, [800, 400]);
+        assert_eq!(landscape.px, [800, 400]);
+        assert!((landscape.scale - 4.0).abs() < 1e-3);
+        assert!((landscape.world[0] - 100.0).abs() < 1e-3);
+        assert!((landscape.world[1] - 50.0).abs() < 1e-3);
+
+        // A portrait output grows the world vertically, never crops the target or distorts it.
+        let portrait = frame_at(target, [200, 400]);
+        assert_eq!(portrait.px, [200, 400]);
+        assert!(portrait.world[2] >= 200.0 && portrait.world[3] >= 200.0);
+        assert!(portrait.world[0] <= 100.0 && portrait.world[1] <= 50.0);
+        assert!(geometry::inside(target, portrait.world, 0.01));
+    }
 
     #[test]
     fn crop_includes_rotated_boxes_and_frame_titles() {

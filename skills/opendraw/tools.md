@@ -21,6 +21,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `d` string per stroke | 20,000 bytes |
 | Points per stroke | 4,000 |
 | `export` `scale` | 0.05 to 8 |
+| `export` `width` and `height` | 16 to 4096 pixels; give both |
 | `export` and `wait` `seconds` | 2 to 60 for export (default 8), 0 to 60 for wait (default 20) |
 | `list` `limit` | 1 to 200 (default 50) |
 | `canvas_open` `size` | 50 to 20,000 on each side (default `[1200, 800]`) |
@@ -340,12 +341,13 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `id` | The drawing. |
 | `format` | `png`, `svg`, `pdf`, `mp4` or `gif`. |
 | `crop` | `drawing` (default), `page`, `all`, an element id, or a group name. |
-| `scale` | Pixels per world unit, for `png` (0.05 to 8). Default: the longer side is 1600 pixels. |
+| `scale` | Pixels per world unit (0.05 to 8). Default: the longer side is 1600 pixels. Not with `width`/`height` or `chrome`. |
+| `width`, `height` | An exact output size in pixels, 16 to 4096 on each side; give both. The target is fitted into it, never distorted. |
 | `theme` | `light` or `dark`. |
 | `paper` | A colour, or `none` for a transparent background. |
 | `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`. |
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
-| `chrome` | Off by default. `true` renders the whole app window with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. |
+| `chrome` | Off by default. `true` renders the whole app window with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. Not with a crop other than `drawing`, or with `scale`/`width`/`height`. |
 | `ui_script` | With `chrome`: up to 300 clicks, drags and keys played on the toolbar. See `export-and-replay.md`. |
 
 Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.

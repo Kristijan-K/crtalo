@@ -50,6 +50,7 @@ pub(crate) fn state() -> AppState {
         live: None,
         live_draft: None,
         replay_bar: None,
+        export: ExportState::default(),
         slideshow: None,
         versions: Default::default(),
         changes: Default::default(),
@@ -1397,38 +1398,6 @@ fn a_document_becomes_version_two_when_first_edited() {
     };
     store.patch(&patch, &[], true).unwrap();
     assert_eq!(store.document.version, 2);
-}
-
-#[test]
-fn huge_export_has_screen_space_margin() {
-    let mut doc = Document::default();
-    let mut e = Element::new("rect", 0.0, 0.0);
-    (e.x, e.y, e.w, e.h) = (0.0, 0.0, 1_000_000.0, 200.0);
-    doc.elements.push(e);
-    let ink = crate::geometry::content_bounds(&doc, |_| true).unwrap();
-    let area = export_area(&doc).unwrap();
-    let pixels = (ink[0] - area.view[0]) * area.size[0] / area.view[2] * area.scale;
-    assert!(pixels >= 2.0, "only {pixels} pixels of margin");
-}
-
-#[test]
-fn exports_cover_the_content_at_twice_its_size() {
-    let mut doc = Document::default();
-    assert!(export_area(&doc).is_err());
-    let mut e = Element::new("rect", 0.0, 0.0);
-    (e.x, e.y, e.w, e.h) = (2_000.0, -500.0, 300.0, 200.0);
-    doc.elements.push(e.clone());
-    let area = export_area(&doc).unwrap();
-    assert!(area.view[0] < 1_970.0 && area.view[1] < -530.0);
-    assert!(area.view[0] + area.view[2] > 2_330.0 && area.view[1] + area.view[3] > -270.0);
-    assert_eq!(area.size, [area.view[2], area.view[3]]);
-    assert_eq!(area.scale, 2.0);
-    e.id = "wide".into();
-    e.x = 900_000.0;
-    doc.elements.push(e);
-    let area = export_area(&doc).unwrap();
-    assert!(area.size[0] * area.scale <= MAX_EXPORT_SIDE + 1.0);
-    assert!(area.size[1] >= 1.0);
 }
 
 pub(crate) fn rt_for(s: AppState) -> Runtime<AppState> {
