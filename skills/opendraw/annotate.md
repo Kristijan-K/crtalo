@@ -52,6 +52,7 @@ A callout is an arrow from a spot to a note. The start can be on anything: a spo
 - Callouts belong to their start: moving or deleting it moves or deletes the arrow and the note. A picture the arrow points at (`to`) stays.
 - Every callout arrow has a dot where it starts, so the spot it points at is visible.
 - On a timeline, a callout can start on a milestone: `on` the timeline with `mark` the milestone's id. See `timeline.md`, "Callouts from milestones".
+- On a chart, a callout can start on a data point: `on` the chart with `mark` the point's id (`get_state` lists the ids), for example `{"callouts":[{"on":"sales","mark":"q2","note":"Best quarter"}]}`. An arrow takes the same `{"id", "mark"}` end and meets the point exactly.
 
 ## Crop, redaction and hiding content
 

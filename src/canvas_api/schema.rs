@@ -288,7 +288,7 @@ fn edit_content() -> Tool {
 }
 
 fn shapes() -> Tool {
-    let end = json!({"description":"id, [x,y], or {id, line|row|field|at|mark}; field is a stable ERD field id; mark is a timeline milestone id","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point(),"mark":{"type":"string"}}}]});
+    let end = json!({"description":"id, [x,y], or {id, line|row|field|at|mark}; field is a stable ERD field id; mark is a timeline milestone or chart data point id (get_state lists them)","anyOf":[{"type":"string"},{"type":"array","items":{"type":"number"}},{"type":"object","properties":{"id":{"type":"string"},"line":{"type":"integer"},"row":{"type":"integer"},"field":{"type":"string"},"at":point(),"mark":{"type":"string"}}}]});
     Tool {
         name: "shapes",
         title: "Draw shapes and arrows",
@@ -518,7 +518,7 @@ fn callouts() -> Tool {
                     "point": point(),
                     "line": {"type":"integer","minimum":1,"description":"Code line to start on, counted from 1"},
                     "row": {"type":"integer","minimum":0,"description":"Table row to start on, counted from 0"},
-                    "mark": text("Milestone id of the timeline named by on to start on; the note goes beside it"),
+                    "mark": text("Milestone id of the timeline, or data point id of the chart, named by on to start on (get_state lists them); the note goes beside it"),
                     "note": text("Text of the note box, up to 300 characters"),
                     "to": text("Element id the arrow ends on instead of a note box"),
                     "color": text("#rrggbb, default #1971c2"),

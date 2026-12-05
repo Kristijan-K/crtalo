@@ -212,7 +212,7 @@ Adds boxes, lanes, databases, ERD tables and UI pieces, and the arrows between t
 
 Each shape: `id`, `kind` (`rect`, `ellipse`, `diamond`, `text`, `sticky`, `frame`, `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`), `at` (top-left), `box` (`[w, h]`), `label`, `parent` (a lane id; the shape moves with it), `orientation` (lanes: `horizontal` or `vertical`), `fields` (ERD: `{id, name, type, key}` items, with `key` `PK`, `FK`, `PK/FK` or blank), `color`, `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `hand`, `group`.
 
-Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "field"}` for an ERD field; or `{"id", "mark"}` for a timeline milestone, see `timeline.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `color`, `dash` (`solid`, `dashed` or `dotted`). Arrowheads: `arrow`, `none`, `triangle`, `dot`, `bar`, `diamond`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`.
+Each arrow: `id`, `from` and `to` (a shape id; `[x, y]`; `{"id", "field"}` for an ERD field; or `{"id", "mark"}` for a timeline milestone or a chart data point, see `timeline.md`), `label`, `route` (`straight`, `curved` or `elbow`), `head` (the end at `to`) and `tail` (the end at `from`), `color`, `dash` (`solid`, `dashed` or `dotted`). Arrowheads: `arrow`, `none`, `triangle`, `dot`, `bar`, `diamond`, `one`, `many`, `0..1`, `1`, `0..*`, `1..*`.
 
 Answer: as for `draw`.
 
@@ -315,7 +315,7 @@ Callouts on anything: an arrow from a spot on a picture, code line, table row, s
 | `on` | The element the arrow starts on. Without `on`, `point` finds the element under it. |
 | `at` | `[fx,fy]`, a fraction of `on`'s box. On a picture the spot stays on its pixel through crops. |
 | `line` / `row` | A code line, counted from 1, or a table row, counted from 0. Only on a code card or table. |
-| `mark` | A milestone id of the timeline `on`, which must be a timeline. The arrow starts on the milestone and the note goes beside it. Not with `at`, `line`, `row` or `point`. An unknown id is an error listing the timeline's milestones. |
+| `mark` | A milestone id of the timeline `on`, or a data point id of the chart `on` (`get_state` lists them). The arrow starts on the milestone or point and the note goes beside it. Not with `at`, `line`, `row` or `point`. An unknown id is an error. |
 | `point` | A world point. With `on` it is the start; alone it starts on what is under it, or on the canvas. |
 | `note` | Text for a new note box, up to 300 characters. Exactly one of `note` and `to`. |
 | `to` | An element id the arrow ends on. No note is made. It cannot be the start's own element. |
