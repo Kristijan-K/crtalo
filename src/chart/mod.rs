@@ -1268,6 +1268,18 @@ pub fn expand_linked<'a>(
     }
 }
 
+/// `expand_pen_order`, with the chart's link resolved against the drawing first, as `expand_linked` does.
+pub fn expand_linked_pen_order<'a>(
+    e: &Element,
+    find: &dyn Fn(&str) -> Option<&'a Element>,
+) -> Vec<Element> {
+    match linked(e, find) {
+        Ok(Some(resolved)) => expand_pen_order(&resolved),
+        Ok(None) => expand_pen_order(e),
+        Err(message) => draw::error_card(e, &message),
+    }
+}
+
 /// The ordinary elements a chart is drawn as. `reveal` (0 to 1) draws the replay's state, each part as far
 /// as the replay has got with it; None draws the whole chart. A source that does not parse draws an error card, as a timeline does.
 pub fn expand(e: &Element, reveal: Option<f32>) -> Vec<Element> {
@@ -1282,6 +1294,26 @@ pub fn expand(e: &Element, reveal: Option<f32>) -> Vec<Element> {
         Ok(chart) => {
             let plan = layout::plan(&chart, e.w, e.h);
             draw::children(e, &chart, &plan, reveal)
+        }
+        Err(message) => draw::error_card(e, &message),
+    }
+}
+
+/// The ordinary elements a chart is drawn as, in the order `pen` replay traces them: axes first, its
+/// data as `grow`'s own clock reaches each part, and its titles and legend last. Used only for that
+/// replay; everywhere else (rendering, export, `get_state`) keeps `expand`'s own order.
+pub fn expand_pen_order(e: &Element) -> Vec<Element> {
+    match parse(source(e)) {
+        Ok(chart) if chart.data_from.is_some() => {
+            let id = chart.data_from.unwrap_or_default();
+            draw::error_card(
+                e,
+                &format!("the chart is linked to table {id}, which is not in this drawing"),
+            )
+        }
+        Ok(chart) => {
+            let plan = layout::plan(&chart, e.w, e.h);
+            draw::children_in_pen_order(e, &chart, &plan)
         }
         Err(message) => draw::error_card(e, &message),
     }
