@@ -1002,7 +1002,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                 [
                     frame.r + 6.0,
                     at - 8.0,
-                    frame.r + 6.0 + right_tick_w,
+                    frame.r + 8.0 + right_tick_w,
                     at + 8.0,
                 ],
                 text,

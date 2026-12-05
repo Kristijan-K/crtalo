@@ -1224,6 +1224,34 @@ fn a_right_axis_series_gets_its_own_scale_ticks_title_and_legend_mark() {
 }
 
 #[test]
+fn a_right_axis_tick_label_gets_as_much_width_as_the_left_ones_so_it_is_never_cut() {
+    // Both axes run 0..50 in steps of 10, so every tick label is the same text on either side:
+    // whatever width budget the left axis gives "50", the right axis must give it too, or the
+    // real (slightly wider than estimated) glyphs get cut with an ellipsis.
+    let chart = parse(
+        "chart bar\ny Revenue min 0 max 50\ny2 Share min 0 max 50\nseries Share axis right\ndata\nQ,Revenue,Share\nQ1,10,50\n",
+    )
+    .unwrap();
+    let plan = layout::plan(&chart, 640.0, 420.0);
+    let mut fifties: Vec<[f32; 4]> = text_rects(&plan)
+        .into_iter()
+        .filter(|(_, t)| t == "50")
+        .map(|(r, _)| r)
+        .collect();
+    assert_eq!(
+        fifties.len(),
+        2,
+        "one \"50\" tick on each axis: {fifties:?}"
+    );
+    fifties.sort_by(|a, b| a[0].partial_cmp(&b[0]).unwrap());
+    let (left_w, right_w) = (fifties[0][2] - fifties[0][0], fifties[1][2] - fifties[1][0]);
+    assert!(
+        right_w >= left_w - 0.01,
+        "the right axis's \"50\" got {right_w} wide, less than the left axis's {left_w}"
+    );
+}
+
+#[test]
 fn a_right_axis_datum_is_placed_by_its_own_scale_not_the_left_one() {
     // Share sits at 90% of its own axis (0..10, value 9), near the top of the plot. Read on Revenue's
     // axis instead (0..200), the same value would sit at the bottom, barely off the baseline: reading
