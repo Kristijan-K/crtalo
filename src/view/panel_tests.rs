@@ -726,6 +726,58 @@ fn the_timeline_editor_intro_wraps_and_its_body_fits_the_scroll_area() {
 }
 
 #[test]
+fn escape_cancels_a_layer_rename_and_keeps_the_name() {
+    let mut s = state();
+    s.store.document.elements.push(labelled("a", "Old"));
+    s.layers_panel = true;
+    s.renaming = Some(("a".into(), rune::TextEdit::new("Old")));
+    let mut rt = rt_sized(s, 1200.0, 800.0);
+    click(&mut rt, "layer-rename-a");
+    rt.key(key(rune::Key::Text("x".into())));
+    rt.frame(0.02);
+    assert_eq!(rt.state.renaming.as_ref().unwrap().1.text, "Oldx");
+    rt.key(key(rune::Key::Escape));
+    rt.frame(0.02);
+    assert!(rt.state.renaming.is_none(), "Escape closes the rename");
+    assert_eq!(
+        rt.state.store.document.elements[0].label.as_deref(),
+        Some("Old")
+    );
+}
+
+#[test]
+fn enter_saves_a_layer_rename() {
+    let mut s = state();
+    s.store.document.elements.push(labelled("a", "Old"));
+    s.layers_panel = true;
+    s.renaming = Some(("a".into(), rune::TextEdit::new("Old")));
+    let mut rt = rt_sized(s, 1200.0, 800.0);
+    click(&mut rt, "layer-rename-a");
+    rt.key(key(rune::Key::Text("x".into())));
+    rt.frame(0.02);
+    rt.key(key(rune::Key::Enter));
+    rt.frame(0.02);
+    assert!(rt.state.renaming.is_none(), "Enter closes the rename");
+    assert_eq!(
+        rt.state.store.document.elements[0].label.as_deref(),
+        Some("Oldx")
+    );
+}
+
+fn labelled(id: &str, label: &str) -> crate::scene::Element {
+    let mut e = rect_at(id, 300.0, 300.0);
+    e.label = Some(label.into());
+    e
+}
+
+fn key(k: rune::Key) -> rune::KeyEvent {
+    rune::KeyEvent {
+        key: k,
+        mods: rune::Mods::default(),
+    }
+}
+
+#[test]
 fn a_long_layer_name_is_cut_before_the_row_buttons() {
     let mut s = state();
     let mut long = rect_at("a", 300.0, 300.0);

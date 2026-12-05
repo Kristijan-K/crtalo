@@ -124,7 +124,7 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                         s.rename_layer(&rid, &edit.text);
                     }
                 })
-                .on_key(|s: &mut AppState, key, _tx| {
+                .on_input_key(|s: &mut AppState, key, _tx| {
                     if matches!(key.key, rune::Key::Escape) {
                         s.renaming = None;
                         true
