@@ -42,6 +42,7 @@ pub const KINDS: &[&str] = &[
     "ui_modal",
     "ui_navbar",
     "timeline",
+    "chart",
 ];
 
 /// Declares a snake_case document enum with the list of names used in tool schemas and errors.
@@ -245,6 +246,9 @@ pub struct Element {
     /// A timeline's lanes, tracks and events, as source text.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeline: Option<TimelineData>,
+    /// A chart's source, in the format `crate::chart` parses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chart: Option<ChartData>,
 }
 
 fn is_zero(v: &f32) -> bool {
@@ -370,6 +374,14 @@ pub struct TimelineData {
     /// The time the replay has reached. Only ever set while a replay is drawn, never saved.
     #[serde(skip)]
     pub until: Option<f32>,
+}
+
+/// A chart's source. The replay sets `reveal` (0 to 1) only while it draws, never saved.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ChartData {
+    pub text: String,
+    #[serde(skip)]
+    pub reveal: Option<f32>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
@@ -500,6 +512,7 @@ impl Element {
             "code" => (440.0, 200.0),
             "table" => (360.0, 160.0),
             "timeline" => (760.0, 520.0),
+            "chart" => (640.0, 420.0),
             "markdown" => (420.0, 320.0),
             _ => (160.0, 100.0),
         };
@@ -546,7 +559,7 @@ impl Element {
                 style.stroke = "transparent".into();
                 style.corner_radius = 0.0;
             }
-            "timeline" => {
+            "timeline" | "chart" => {
                 style.stroke = "auto".into();
                 style.fill = "transparent".into();
                 style.corner_radius = 0.0;
@@ -582,6 +595,10 @@ impl Element {
             timeline: (kind == "timeline").then(|| TimelineData {
                 text: crate::timeline::EXAMPLE.into(),
                 until: None,
+            }),
+            chart: (kind == "chart").then(|| ChartData {
+                text: crate::chart::EXAMPLE.into(),
+                reveal: None,
             }),
             ..Self::default()
         }
@@ -723,6 +740,7 @@ fn valid_content(e: &Element) -> bool {
         "markdown" => e.markdown.is_some(),
         "lane" => e.lane.is_some(),
         "timeline" => e.timeline.is_some(),
+        "chart" => e.chart.is_some(),
         _ => true,
     };
     content
@@ -765,6 +783,9 @@ fn valid_content(e: &Element) -> bool {
         && e.timeline
             .as_ref()
             .is_none_or(|t| t.text.chars().count() <= crate::timeline::MAX_CHARS)
+        && e.chart
+            .as_ref()
+            .is_none_or(|c| c.text.chars().count() <= crate::chart::MAX_CHARS)
 }
 
 pub fn valid_color(s: &str) -> bool {

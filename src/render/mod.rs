@@ -236,7 +236,11 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
     let index = Index::new(document);
     let zoom = context.viewport.zoom;
     for i in paint_order(document) {
-        let e = &document.elements[i];
+        let stored = &document.elements[i];
+        let linked = (stored.kind == "chart")
+            .then(|| crate::chart::linked(stored, &|id| index.get(id)))
+            .flatten();
+        let e = linked.as_ref().unwrap_or(stored);
         let cursor = replay_cursor(e);
         let replay_source = e.source.as_ref().filter(|s| s.format == "opendraw-replay");
         let filtered = context.only.is_some_and(|only| {
@@ -285,7 +289,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         (theme, zoom.to_bits()).hash(&mut version);
         // A scrolled card is another drawing, so its scroll is part of what it was drawn from.
         local.scroll.map(f32::to_bits).hash(&mut version);
-        if e.kind == "freehand" || e.kind == "timeline" {
+        if e.kind == "freehand" || e.kind == "timeline" || e.kind == "chart" {
             document.version.hash(&mut version);
         }
         if e.hand == Some(Hand::Mine) {
@@ -437,6 +441,7 @@ fn parts(
         "frame" => vec![turn(cards::frame(local, e, theme), e)],
         "lane" => vec![turn(cards::lane(local, e, theme), e)],
         "timeline" => timeline_parts(local, e, theme, version, mine),
+        "chart" => chart_parts(local, e, theme, version, mine),
         "database" => {
             let (body, rim) = crate::architecture::database_paths(e);
             let paths = |part: &Element| {
@@ -503,6 +508,29 @@ fn timeline_parts(
     mine: Option<&crate::ink::HandProfile>,
 ) -> Vec<El> {
     let children = crate::timeline::expand(e, e.timeline.as_ref().and_then(|t| t.until));
+    expanded_parts(local, children, theme, version, mine)
+}
+
+/// A chart's parts: the ordinary elements it expands to, drawn as a timeline's are.
+fn chart_parts(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+) -> Vec<El> {
+    let children = crate::chart::expand(e, e.chart.as_ref().and_then(|c| c.reveal));
+    expanded_parts(local, children, theme, version, mine)
+}
+
+/// Draws each ordinary element a timeline or chart expands to, as that element would be drawn.
+fn expanded_parts(
+    local: &Local,
+    children: Vec<Element>,
+    theme: &Theme,
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+) -> Vec<El> {
     let document = Document {
         embed_assets: false,
         embedded_assets: Default::default(),
@@ -597,6 +625,7 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
         markdown,
         lane,
         timeline,
+        chart,
         source: _,
     } = e;
     let Style {
@@ -680,6 +709,10 @@ fn fingerprint(e: &Element, state: &mut impl Hasher) {
     }
     lane.as_ref().map(|l| l.orientation).hash(state);
     // The replay moves `until` every frame, so it must reach the drawing.
+    if let Some(chart) = chart {
+        chart.text.hash(state);
+        chart.reveal.map(f32::to_bits).hash(state);
+    }
     if let Some(timeline) = timeline {
         timeline.text.hash(state);
         timeline.until.map(f32::to_bits).hash(state);

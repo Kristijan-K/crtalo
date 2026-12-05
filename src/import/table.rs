@@ -10,6 +10,15 @@ const COLS: usize = 40;
 const CELL: usize = 2_000;
 
 fn delimited(s: &str, delim: char) -> Result<Vec<Vec<String>>, String> {
+    delimited_upto(s, delim, ROWS)
+}
+
+/// Splits delimited text into rows, reading at most `max_rows` of them (one more is read to show it is over).
+pub(crate) fn delimited_upto(
+    s: &str,
+    delim: char,
+    max_rows: usize,
+) -> Result<Vec<Vec<String>>, String> {
     let mut rows = Vec::new();
     let mut row = Vec::new();
     let mut cell = String::new();
@@ -45,7 +54,7 @@ fn delimited(s: &str, delim: char) -> Result<Vec<Vec<String>>, String> {
             cell.push(c);
             beginning = false;
         }
-        if rows.len() > ROWS || row.len() > COLS * 4 {
+        if rows.len() > max_rows || row.len() > COLS * 4 {
             break;
         }
     }

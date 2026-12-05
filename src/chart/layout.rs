@@ -1,0 +1,1422 @@
+//! Where everything in a chart goes. `plan` works out the scales, the "nice" ticks, the legend and
+//! every shape, in the element's own coordinates, as plain data. `draw` turns that into ordinary
+//! elements. The plan depends only on the source and the box, so a replay that is part way through
+//! never moves anything.
+use super::{Axis, Chart, Kind, Labels, Legend, Stack, slug};
+use crate::geometry::Point;
+use crate::scene::{Align, Dash, FillStyle};
+
+/// The gap between the box and the chart's content.
+pub const PAD: f32 = 12.0;
+const TITLE_H: f32 = 22.0;
+const SUBTITLE_H: f32 = 18.0;
+/// One line of text, as tall as a tick or a category label.
+pub const ROW_H: f32 = 18.0;
+const TITLE_SIZE: f32 = 16.0;
+const SUBTITLE_SIZE: f32 = 12.0;
+const TEXT_SIZE: f32 = 12.0;
+const TICK_SIZE: f32 = 11.0;
+const SWATCH: f32 = 10.0;
+const ENTRY_GAP: f32 = 18.0;
+const GRID: &str = "#dee2e6";
+const AXIS: &str = "#495057";
+const WHITE: &str = "#ffffff";
+/// Samples per function: about two per pixel of width, within these bounds.
+const MIN_SAMPLES: usize = 32;
+const MAX_SAMPLES: usize = crate::chart::MAX_SAMPLES;
+/// The widest a slice or axis step may make the plan (a guard against silly steps).
+const MAX_TICKS: usize = 1_000;
+
+/// The axis range and its tick values. `share` maps a value into 0..1 along the axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Scale {
+    pub lo: f64,
+    pub hi: f64,
+    pub log: bool,
+}
+
+impl Scale {
+    /// Where a value sits as a fraction of the axis. NaN when a log axis cannot show it.
+    pub fn share(&self, v: f64) -> f64 {
+        if self.log {
+            if v <= 0.0 {
+                return f64::NAN;
+            }
+            (v.log10() - self.lo.log10()) / (self.hi.log10() - self.lo.log10())
+        } else {
+            (v - self.lo) / (self.hi - self.lo)
+        }
+    }
+}
+
+/// The tick values of a range, rounded to 1-2-5 steps.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Ticks {
+    pub lo: f64,
+    pub hi: f64,
+    pub values: Vec<f64>,
+    pub step: f64,
+}
+
+/// Rounds to 1-2-5 × 10^n steps covering lo..hi, with about `target` steps.
+pub fn nice_ticks(lo: f64, hi: f64, target: usize) -> Ticks {
+    let (lo, hi) = if hi > lo {
+        (lo, hi)
+    } else {
+        let pad = if lo == 0.0 { 1.0 } else { lo.abs() * 0.1 };
+        (lo - pad, hi + pad)
+    };
+    let raw = (hi - lo) / target.max(1) as f64;
+    let magnitude = 10f64.powf(raw.log10().floor());
+    let norm = raw / magnitude;
+    let factor = if norm <= 1.0 {
+        1.0
+    } else if norm <= 2.0 {
+        2.0
+    } else if norm <= 5.0 {
+        5.0
+    } else {
+        10.0
+    };
+    let step = magnitude * factor;
+    let first = (lo / step).floor() as i64;
+    let last = (hi / step).ceil() as i64;
+    let last = last.min(first + MAX_TICKS as i64);
+    let values = (first..=last).map(|k| round(k as f64 * step)).collect();
+    Ticks {
+        lo: round(first as f64 * step),
+        hi: round(last as f64 * step),
+        values,
+        step,
+    }
+}
+
+fn round(v: f64) -> f64 {
+    (v * 1e9).round() / 1e9
+}
+
+/// The scale and tick values of one value axis. Its own min and max win over the data's range.
+/// A log axis puts ticks at powers of ten.
+pub fn axis_scale(axis: &Axis, lo: f64, hi: f64) -> (Scale, Vec<f64>, f64) {
+    if axis.log {
+        let lo = axis.min.unwrap_or(lo).max(1e-12);
+        let hi = axis.max.unwrap_or(hi).max(lo * 10.0);
+        let first = lo.log10().floor() as i32;
+        let last = hi.log10().ceil() as i32;
+        let values = (first..=last).map(|k| 10f64.powi(k)).collect();
+        let scale = Scale {
+            lo: 10f64.powi(first),
+            hi: 10f64.powi(last),
+            log: true,
+        };
+        return (scale, values, 10.0);
+    }
+    let ticks = nice_ticks(axis.min.unwrap_or(lo), axis.max.unwrap_or(hi), 5);
+    let scale = Scale {
+        lo: axis.min.unwrap_or(ticks.lo),
+        hi: axis.max.unwrap_or(ticks.hi),
+        log: false,
+    };
+    let values = ticks
+        .values
+        .iter()
+        .copied()
+        .filter(|v| *v >= scale.lo - 1e-9 && *v <= scale.hi + 1e-9)
+        .collect();
+    (scale, values, ticks.step)
+}
+
+/// Ticks at every multiple of `step` inside from..to, for a plot's x axis.
+fn stepped(from: f64, to: f64, step: f64) -> (Scale, Vec<f64>, f64) {
+    let scale = Scale {
+        lo: from,
+        hi: to,
+        log: false,
+    };
+    let first = (from / step).ceil() as i64;
+    let last = (to / step).floor() as i64;
+    let values = (first..=last.min(first + MAX_TICKS as i64))
+        .map(|k| round(k as f64 * step))
+        .collect();
+    (scale, values, step)
+}
+
+/// Formats a tick: a number pattern such as `0`, `0.0`, `#,##0`, `€0.00` or `0%` (the characters
+/// after the digits are added as they are, so `0k` writes k). Without a pattern the decimals
+/// follow the step.
+pub fn format_number(v: f64, pattern: Option<&str>, step: f64) -> String {
+    let Some(pattern) = pattern else {
+        let decimals = if step >= 1.0 || step <= 0.0 {
+            0
+        } else {
+            (-step.log10()).ceil() as usize
+        };
+        return trim_minus(format!("{v:.decimals$}"));
+    };
+    let start = pattern.find(['0', '#']).unwrap_or(pattern.len());
+    let (prefix, rest) = pattern.split_at(start);
+    let end = rest
+        .find(|c: char| !"0#,.".contains(c))
+        .unwrap_or(rest.len());
+    let (digits, suffix) = rest.split_at(end);
+    let decimals = digits.split_once('.').map_or(0, |(_, d)| d.len());
+    let body = trim_minus(format!("{:.*}", decimals, v));
+    let body = if digits.contains(',') {
+        group(&body)
+    } else {
+        body
+    };
+    format!("{prefix}{body}{suffix}")
+}
+
+/// Drops a minus sign from a zero, so -0.0 prints as 0.
+fn trim_minus(text: String) -> String {
+    match text.strip_prefix('-') {
+        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_owned(),
+        _ => text,
+    }
+}
+
+/// Puts thousands separators in the whole part of a formatted number.
+fn group(text: &str) -> String {
+    let (sign, rest) = match text.strip_prefix('-') {
+        Some(rest) => ("-", rest),
+        None => ("", text),
+    };
+    let (whole, fraction) = match rest.split_once('.') {
+        Some((w, f)) => (w, Some(f)),
+        None => (rest, None),
+    };
+    let mut out = String::new();
+    for (i, c) in whole.chars().enumerate() {
+        if i > 0 && (whole.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    match fraction {
+        Some(f) => format!("{sign}{out}.{f}"),
+        None => format!("{sign}{out}"),
+    }
+}
+
+/// The estimated width of one line of text, in the element's units.
+pub fn text_width(text: &str, size: f32) -> f32 {
+    text.chars().count() as f32 * size * 0.6
+}
+
+/// Places items in rows across `width`. Returns each item's top-left corner and the height of the rows.
+pub fn flow(widths: &[f32], width: f32, row: f32) -> (Vec<Point>, f32) {
+    let (mut x, mut y) = (0.0f32, 0.0f32);
+    let mut out = Vec::new();
+    for w in widths {
+        if x > 0.0 && x + w > width {
+            x = 0.0;
+            y += row;
+        }
+        out.push([x, y]);
+        x += w;
+    }
+    let height = if widths.is_empty() { 0.0 } else { y + row };
+    (out, height)
+}
+
+/// The rectangle that a chart's content is laid out in: `l, t, r, b` in the element's units.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub l: f32,
+    pub t: f32,
+    pub r: f32,
+    pub b: f32,
+}
+
+impl Frame {
+    fn w(&self) -> f32 {
+        self.r - self.l
+    }
+
+    fn h(&self) -> f32 {
+        self.b - self.t
+    }
+}
+
+/// One thing to draw, in the element's own coordinates. `order` says where in a replay it appears (0 to 1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Part {
+    pub order: f32,
+    pub shape: Shape,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shape {
+    /// A filled rectangle without an outline.
+    Box {
+        rect: [f32; 4],
+        colour: String,
+        fill: FillStyle,
+    },
+    /// An open or closed line, optionally filled.
+    Poly {
+        points: Vec<Point>,
+        closed: bool,
+        stroke: String,
+        width: f32,
+        dash: Dash,
+        fill: Option<(String, FillStyle)>,
+    },
+    /// A filled circle.
+    Dot {
+        centre: Point,
+        radius: f32,
+        colour: String,
+    },
+    /// One line of text in a box.
+    Text {
+        rect: [f32; 4],
+        text: String,
+        size: f32,
+        align: Align,
+        colour: Option<String>,
+    },
+}
+
+/// A data point that callouts, pins and arrows can attach to. `point` is its anchor, `rect` its area.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Datum {
+    pub id: String,
+    pub point: Point,
+    pub rect: [f32; 4],
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Plan {
+    pub parts: Vec<Part>,
+    pub datums: Vec<Datum>,
+}
+
+impl Plan {
+    fn push(&mut self, order: f32, shape: Shape) {
+        self.parts.push(Part { order, shape });
+    }
+
+    fn text(&mut self, order: f32, rect: [f32; 4], text: &str, size: f32, align: Align) {
+        self.push(
+            order,
+            Shape::Text {
+                rect,
+                text: text.to_owned(),
+                size,
+                align,
+                colour: None,
+            },
+        );
+    }
+
+    fn line(&mut self, order: f32, points: Vec<Point>, colour: &str, width: f32) {
+        self.push(
+            order,
+            Shape::Poly {
+                points,
+                closed: false,
+                stroke: colour.to_owned(),
+                width,
+                dash: Dash::Solid,
+                fill: None,
+            },
+        );
+    }
+}
+
+/// Where a legend sits: its top-left corner and each entry's offset from it.
+struct Placed {
+    at: Point,
+    offsets: Vec<Point>,
+}
+
+/// Lays out a chart in a box of `w` by `h`. A box too small to read draws nothing.
+pub fn plan(chart: &Chart, w: f32, h: f32) -> Plan {
+    let mut plan = Plan::default();
+    let mut frame = Frame {
+        l: PAD,
+        t: PAD,
+        r: w - PAD,
+        b: h - PAD,
+    };
+    if frame.w() < 40.0 || frame.h() < 40.0 {
+        return plan;
+    }
+    title_block(chart, &mut plan, &mut frame);
+    let items = legend_items(chart);
+    let placed = reserve_legend(chart, &items, &mut frame);
+    match chart.kind {
+        Kind::Pie | Kind::Donut => pie(chart, &mut plan, frame),
+        Kind::Scatter | Kind::Plot => numeric(chart, &mut plan, frame),
+        Kind::Bar | Kind::Line | Kind::Area => cartesian(chart, &mut plan, frame),
+    }
+    if let Some(placed) = placed {
+        for ((name, colour), offset) in items.iter().zip(&placed.offsets) {
+            let (x, y) = (placed.at[0] + offset[0], placed.at[1] + offset[1]);
+            plan.push(
+                1.0,
+                Shape::Box {
+                    rect: [x, y + 4.0, x + SWATCH, y + 4.0 + SWATCH],
+                    colour: colour.clone(),
+                    fill: FillStyle::Solid,
+                },
+            );
+            let width = text_width(name, TEXT_SIZE) + 8.0;
+            plan.text(
+                1.0,
+                [x + SWATCH + 6.0, y, x + SWATCH + 6.0 + width, y + ROW_H],
+                name,
+                TEXT_SIZE,
+                Align::Left,
+            );
+        }
+    }
+    plan
+}
+
+fn title_block(chart: &Chart, plan: &mut Plan, frame: &mut Frame) {
+    if let Some(title) = &chart.title {
+        let rect = [frame.l, frame.t, frame.r, frame.t + TITLE_H];
+        plan.text(0.0, rect, title, TITLE_SIZE, Align::Left);
+        frame.t += TITLE_H;
+    }
+    if let Some(subtitle) = &chart.subtitle {
+        let rect = [frame.l, frame.t, frame.r, frame.t + SUBTITLE_H];
+        plan.text(0.0, rect, subtitle, SUBTITLE_SIZE, Align::Left);
+        frame.t += SUBTITLE_H;
+    }
+}
+
+/// The legend's entries: a pie's slices, a plot's labelled functions, or each visible series.
+fn legend_items(chart: &Chart) -> Vec<(String, String)> {
+    if chart.kind.is_pie() {
+        return chart
+            .categories
+            .iter()
+            .enumerate()
+            .map(|(i, name)| (name.clone(), chart.colour(i)))
+            .collect();
+    }
+    if chart.kind == Kind::Plot {
+        return chart
+            .functions
+            .iter()
+            .enumerate()
+            .filter_map(|(i, f)| {
+                f.label
+                    .clone()
+                    .map(|name| (name, f.colour.clone().unwrap_or_else(|| chart.colour(i))))
+            })
+            .collect();
+    }
+    chart
+        .visible()
+        .into_iter()
+        .map(|s| (chart.series[s].name.clone(), chart.series_colour(s)))
+        .collect()
+}
+
+/// Reserves room for the legend at its position and says where its entries go.
+fn reserve_legend(chart: &Chart, items: &[(String, String)], frame: &mut Frame) -> Option<Placed> {
+    let mode = match chart.legend {
+        Legend::Auto if chart.kind.is_pie() => Legend::Right,
+        Legend::Auto if items.len() > 1 => Legend::Bottom,
+        Legend::Auto => Legend::Off,
+        set => set,
+    };
+    if items.is_empty() || mode == Legend::Off {
+        return None;
+    }
+    let widths: Vec<f32> = items
+        .iter()
+        .map(|(name, _)| SWATCH + 6.0 + text_width(name, TEXT_SIZE) + 8.0 + ENTRY_GAP / 2.0)
+        .collect();
+    Some(match mode {
+        Legend::Right => {
+            let column = widths.iter().copied().fold(0.0, f32::max);
+            frame.r -= column + PAD;
+            Placed {
+                at: [frame.r + PAD, frame.t],
+                offsets: (0..items.len()).map(|i| [0.0, i as f32 * ROW_H]).collect(),
+            }
+        }
+        Legend::Top => {
+            let (offsets, height) = flow(&widths, frame.w(), ROW_H);
+            let at = [frame.l, frame.t];
+            frame.t += height + 6.0;
+            Placed { at, offsets }
+        }
+        Legend::Bottom | Legend::Auto | Legend::Off => {
+            let (offsets, height) = flow(&widths, frame.w(), ROW_H);
+            frame.b -= height + 6.0;
+            Placed {
+                at: [frame.l, frame.b + 6.0],
+                offsets,
+            }
+        }
+    })
+}
+
+/// The values of each visible series, as shares of 100 when the chart is a percent stack.
+fn plotted(chart: &Chart, visible: &[usize]) -> Vec<Vec<Option<f64>>> {
+    let raw: Vec<Vec<Option<f64>>> = visible
+        .iter()
+        .map(|&s| chart.series[s].values.clone())
+        .collect();
+    if chart.stack != Stack::Percent {
+        return raw;
+    }
+    let totals = totals(&raw, chart.categories.len());
+    raw.iter()
+        .map(|column| {
+            column
+                .iter()
+                .enumerate()
+                .map(|(c, v)| v.and_then(|v| (totals[c] > 0.0).then(|| v / totals[c] * 100.0)))
+                .collect()
+        })
+        .collect()
+}
+
+/// The sum of the positive values in each category.
+fn totals(columns: &[Vec<Option<f64>>], rows: usize) -> Vec<f64> {
+    (0..rows)
+        .map(|c| {
+            columns
+                .iter()
+                .filter_map(|column| column.get(c).copied().flatten())
+                .filter(|v| *v > 0.0)
+                .sum()
+        })
+        .collect()
+}
+
+/// A number written for a value label: whole numbers without decimals, others to two places.
+fn label_text(v: f64) -> String {
+    if v.fract() == 0.0 {
+        format!("{v:.0}")
+    } else {
+        let text = format!("{v:.2}");
+        text.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
+fn tick_labels(values: &[f64], format: Option<&str>, step: f64) -> Vec<String> {
+    values
+        .iter()
+        .map(|v| format_number(*v, format, step))
+        .collect()
+}
+
+/// The widest of some texts, in the element's units.
+fn widest(texts: &[String], size: f32) -> f32 {
+    texts
+        .iter()
+        .map(|t| text_width(t, size))
+        .fold(0.0, f32::max)
+}
+
+/// Bar, line and area charts: categories along one side, values along the other.
+fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
+    let horizontal = chart.kind == Kind::Bar && chart.horizontal;
+    let (value_axis, cat_axis) = if horizontal {
+        (&chart.x, &chart.y)
+    } else {
+        (&chart.y, &chart.x)
+    };
+    let visible = chart.visible();
+    let rows = chart.categories.len();
+    let columns = plotted(chart, &visible);
+    let include_zero = matches!(chart.kind, Kind::Bar | Kind::Area);
+    let (mut lo, mut hi) = if include_zero {
+        (0.0, 0.0)
+    } else {
+        (f64::MAX, f64::MIN)
+    };
+    if chart.stack == Stack::Percent {
+        (lo, hi) = (0.0, 100.0);
+    } else if chart.stack != Stack::Off && chart.kind != Kind::Line {
+        let positive = totals(&columns, rows);
+        hi = positive.iter().copied().fold(hi, f64::max);
+        for c in 0..rows {
+            let negative: f64 = columns
+                .iter()
+                .filter_map(|col| col.get(c).copied().flatten())
+                .filter(|v| *v < 0.0)
+                .sum();
+            lo = lo.min(negative);
+        }
+    } else {
+        for v in columns.iter().flatten().flatten() {
+            lo = lo.min(*v);
+            hi = hi.max(*v);
+        }
+    }
+    if lo > hi {
+        (lo, hi) = (0.0, 1.0);
+    }
+    let percent = chart.stack == Stack::Percent;
+    let format = value_axis
+        .format
+        .clone()
+        .or(percent.then(|| "0%".to_owned()));
+    let (scale, values, step) = axis_scale(value_axis, lo, hi);
+    let labels = tick_labels(&values, format.as_deref(), step);
+    let tick_w = widest(&labels, TICK_SIZE);
+    let cat_names = chart.categories.clone();
+    let cat_w = widest(&cat_names, TEXT_SIZE);
+
+    // Room for the tick labels, the category labels and the axis titles.
+    let mut below = 0.0;
+    if horizontal {
+        if rows > 0 {
+            frame.l += cat_w + 8.0;
+        }
+        if !labels.is_empty() {
+            below += ROW_H;
+        }
+        if value_axis.title.is_some() {
+            below += ROW_H;
+        }
+        if cat_axis.title.is_some() {
+            frame.t += ROW_H;
+        }
+    } else {
+        if !labels.is_empty() {
+            frame.l += tick_w + 8.0;
+        }
+        if rows > 0 {
+            below += ROW_H;
+        }
+        if cat_axis.title.is_some() {
+            below += ROW_H;
+        }
+        if value_axis.title.is_some() {
+            frame.t += ROW_H;
+        }
+    }
+    let title_top = frame.t;
+    frame.b -= below + 4.0;
+    let value_row = frame.b + 4.0;
+    let cat_row = frame.b + 4.0;
+
+    let n = rows.max(1) as f32;
+    let cat_centre = |c: usize| -> f32 {
+        let share = (c as f32 + 0.5) / n;
+        if horizontal {
+            frame.t + frame.h() * share
+        } else {
+            frame.l + frame.w() * share
+        }
+    };
+    let value_at = |v: f64| -> f32 {
+        let share = scale.share(v) as f32;
+        if horizontal {
+            frame.l + frame.w() * share
+        } else {
+            frame.b - frame.h() * share
+        }
+    };
+
+    gridlines(chart, plan, frame, &values, &value_at, horizontal);
+    axes(plan, frame);
+    tick_texts(
+        plan, frame, &values, &labels, &value_at, horizontal, tick_w, value_row,
+    );
+    category_texts(
+        plan,
+        frame,
+        &cat_names,
+        &cat_centre,
+        horizontal,
+        cat_row,
+        cat_w,
+        n,
+    );
+    if let Some(title) = &value_axis.title {
+        let (rect, align) = if horizontal {
+            (
+                [
+                    frame.l,
+                    frame.b + 4.0 + if labels.is_empty() { 0.0 } else { ROW_H },
+                    frame.r,
+                    frame.b + 4.0 + if labels.is_empty() { 0.0 } else { ROW_H } + ROW_H,
+                ],
+                Align::Center,
+            )
+        } else {
+            (
+                [frame.l, title_top, frame.r, title_top + ROW_H],
+                Align::Left,
+            )
+        };
+        plan.text(1.0, rect, title, TEXT_SIZE, align);
+    }
+    if let Some(title) = &cat_axis.title {
+        let (rect, align) = if horizontal {
+            (
+                [frame.l, title_top, frame.r, title_top + ROW_H],
+                Align::Left,
+            )
+        } else {
+            let top = frame.b + 4.0 + if rows > 0 { ROW_H } else { 0.0 };
+            ([frame.l, top, frame.r, top + ROW_H], Align::Center)
+        };
+        plan.text(1.0, rect, title, TEXT_SIZE, align);
+    }
+
+    let stacked = chart.stack != Stack::Off;
+    let totals_now = totals(&columns, rows);
+    match chart.kind {
+        Kind::Bar => {
+            let mut cum_pos = vec![0.0f64; rows];
+            let mut cum_neg = vec![0.0f64; rows];
+            let band = if horizontal { frame.h() } else { frame.w() } / n;
+            let group = band * if stacked { 0.6 } else { 0.8 };
+            let width = if stacked {
+                group
+            } else {
+                group / visible.len().max(1) as f32
+            };
+            for (i, &s) in visible.iter().enumerate() {
+                let colour = chart.series_colour(s);
+                let fill = chart.series_fill(s);
+                for c in 0..rows {
+                    let Some(v) = columns[i][c] else { continue };
+                    let (start, end) = if stacked {
+                        if v >= 0.0 {
+                            let start = cum_pos[c];
+                            cum_pos[c] += v;
+                            (start, cum_pos[c])
+                        } else {
+                            let start = cum_neg[c];
+                            cum_neg[c] += v;
+                            (start, cum_neg[c])
+                        }
+                    } else {
+                        (0.0, v)
+                    };
+                    let (a, b) = (value_at(start), value_at(end));
+                    let centre = cat_centre(c);
+                    let offset = if stacked { 0.0 } else { i as f32 * width };
+                    let base = centre - group / 2.0 + offset;
+                    let rect = if horizontal {
+                        [a.min(b), base, a.max(b), base + width]
+                    } else {
+                        [base, a.min(b), base + width, a.max(b)]
+                    };
+                    let rect = if stacked {
+                        let mid = centre - width / 2.0;
+                        if horizontal {
+                            [rect[0], mid, rect[2], mid + width]
+                        } else {
+                            [mid, rect[1], mid + width, rect[3]]
+                        }
+                    } else {
+                        rect
+                    };
+                    if (rect[2] - rect[0]).abs() < 0.05 || (rect[3] - rect[1]).abs() < 0.05 {
+                        continue;
+                    }
+                    let order = (c as f32 + 0.5) / n;
+                    plan.push(
+                        order,
+                        Shape::Box {
+                            rect,
+                            colour: colour.clone(),
+                            fill,
+                        },
+                    );
+                    let id = datum_id(chart, &visible, s, c);
+                    let point = if horizontal {
+                        [rect[2], (rect[1] + rect[3]) / 2.0]
+                    } else {
+                        [(rect[0] + rect[2]) / 2.0, rect[1]]
+                    };
+                    plan.datums.push(Datum {
+                        id: id.clone(),
+                        point,
+                        rect,
+                    });
+                    if chart.labels != Labels::Off {
+                        let text = match chart.labels {
+                            Labels::Percent => {
+                                format!("{:.0}%", v / totals_now[c].max(f64::MIN_POSITIVE) * 100.0)
+                            }
+                            _ => label_text(v),
+                        };
+                        let label_rect = if stacked {
+                            let mid_y = (rect[1] + rect[3]) / 2.0;
+                            let mid_x = (rect[0] + rect[2]) / 2.0;
+                            if horizontal {
+                                [rect[0], mid_y - 8.0, rect[2], mid_y + 8.0]
+                            } else {
+                                [mid_x - 30.0, mid_y - 8.0, mid_x + 30.0, mid_y + 8.0]
+                            }
+                        } else if horizontal {
+                            [
+                                rect[2] + 4.0,
+                                (rect[1] + rect[3]) / 2.0 - 8.0,
+                                rect[2] + 70.0,
+                                (rect[1] + rect[3]) / 2.0 + 8.0,
+                            ]
+                        } else {
+                            [
+                                rect[0] - 10.0,
+                                rect[1] - 16.0,
+                                rect[2] + 10.0,
+                                rect[1] - 2.0,
+                            ]
+                        };
+                        let align = if horizontal && !stacked {
+                            Align::Left
+                        } else {
+                            Align::Center
+                        };
+                        plan.text(order, label_rect, &text, TICK_SIZE, align);
+                    }
+                }
+            }
+        }
+        Kind::Line | Kind::Area => {
+            let mut prev = vec![0.0f64; rows];
+            for (i, &s) in visible.iter().enumerate() {
+                let colour = chart.series_colour(s);
+                let mut runs: Vec<Vec<(usize, Point, f64)>> = Vec::new();
+                let mut run: Vec<(usize, Point, f64)> = Vec::new();
+                for c in 0..rows {
+                    match columns[i][c] {
+                        Some(v) => {
+                            let top = if stacked { prev[c] + v } else { v };
+                            if stacked {
+                                prev[c] = top;
+                            }
+                            run.push((c, [cat_centre(c), value_at(top)], top));
+                        }
+                        None => {
+                            if !run.is_empty() {
+                                runs.push(std::mem::take(&mut run));
+                            }
+                        }
+                    }
+                }
+                if !run.is_empty() {
+                    runs.push(run);
+                }
+                let dash = chart.series_dash(s);
+                for run in &runs {
+                    let points: Vec<Point> = run.iter().map(|(_, p, _)| *p).collect();
+                    let sampled = if chart.smooth {
+                        smooth(&points)
+                    } else {
+                        points.clone()
+                    };
+                    let order = run[0].0 as f32 / n;
+                    if chart.kind == Kind::Area && run.len() > 1 {
+                        let mut outline = sampled.clone();
+                        for (c, _, _) in run.iter().rev() {
+                            let base = if stacked {
+                                prev_base(&columns, i, *c, stacked)
+                            } else {
+                                0.0
+                            };
+                            outline.push([cat_centre(*c), value_at(base)]);
+                        }
+                        plan.push(
+                            order,
+                            Shape::Poly {
+                                points: outline,
+                                closed: true,
+                                stroke: colour.clone(),
+                                width: 1.0,
+                                dash: Dash::Solid,
+                                fill: Some((colour.clone(), chart.series_fill(s))),
+                            },
+                        );
+                    }
+                    if chart.kind == Kind::Line || run.len() == 1 {
+                        plan.push(
+                            order,
+                            Shape::Poly {
+                                points: sampled,
+                                closed: false,
+                                stroke: colour.clone(),
+                                width: 2.5,
+                                dash,
+                                fill: None,
+                            },
+                        );
+                    }
+                    if chart.markers || chart.kind == Kind::Line && run.len() == 1 {
+                        for (_, p, _) in run {
+                            plan.push(
+                                order,
+                                Shape::Dot {
+                                    centre: *p,
+                                    radius: 3.5,
+                                    colour: colour.clone(),
+                                },
+                            );
+                        }
+                    }
+                    for (c, p, _) in run {
+                        let id = datum_id(chart, &visible, s, *c);
+                        plan.datums.push(Datum {
+                            id,
+                            point: *p,
+                            rect: [p[0] - 6.0, p[1] - 6.0, p[0] + 6.0, p[1] + 6.0],
+                        });
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// The base a stacked area sits on at a category: the sum of the series below it.
+fn prev_base(columns: &[Vec<Option<f64>>], upto: usize, c: usize, stacked: bool) -> f64 {
+    if !stacked {
+        return 0.0;
+    }
+    columns[..upto]
+        .iter()
+        .filter_map(|col| col.get(c).copied().flatten())
+        .sum()
+}
+
+/// A Catmull-Rom curve through the points, sampled a few times per segment.
+fn smooth(points: &[Point]) -> Vec<Point> {
+    if points.len() < 3 {
+        return points.to_vec();
+    }
+    const STEPS: usize = 8;
+    let mut out = Vec::new();
+    for i in 0..points.len() - 1 {
+        let p0 = points[i.saturating_sub(1)];
+        let p1 = points[i];
+        let p2 = points[i + 1];
+        let p3 = points[(i + 2).min(points.len() - 1)];
+        for k in 0..STEPS {
+            let t = k as f32 / STEPS as f32;
+            let mut point = [0.0f32; 2];
+            for d in 0..2 {
+                point[d] = 0.5
+                    * (2.0 * p1[d]
+                        + (-p0[d] + p2[d]) * t
+                        + (2.0 * p0[d] - 5.0 * p1[d] + 4.0 * p2[d] - p3[d]) * t * t
+                        + (-p0[d] + 3.0 * p1[d] - 3.0 * p2[d] + p3[d]) * t * t * t);
+            }
+            out.push(point);
+        }
+    }
+    out.push(points[points.len() - 1]);
+    out
+}
+
+/// The id of one data point: its category, prefixed by the series name when there is more than one series.
+fn datum_id(chart: &Chart, visible: &[usize], series: usize, category: usize) -> String {
+    let cat = slug(chart.categories.get(category).map_or("", String::as_str));
+    if visible.len() <= 1 {
+        cat
+    } else {
+        format!("{}/{cat}", slug(&chart.series[series].name))
+    }
+}
+
+fn gridlines(
+    chart: &Chart,
+    plan: &mut Plan,
+    frame: Frame,
+    values: &[f64],
+    value_at: &dyn Fn(f64) -> f32,
+    horizontal: bool,
+) {
+    if !chart.grid {
+        return;
+    }
+    for v in values {
+        let at = value_at(*v);
+        let line = if horizontal {
+            vec![[at, frame.t], [at, frame.b]]
+        } else {
+            vec![[frame.l, at], [frame.r, at]]
+        };
+        plan.line(0.0, line, GRID, 0.75);
+    }
+}
+
+fn axes(plan: &mut Plan, frame: Frame) {
+    plan.line(0.0, vec![[frame.l, frame.t], [frame.l, frame.b]], AXIS, 1.2);
+    plan.line(0.0, vec![[frame.l, frame.b], [frame.r, frame.b]], AXIS, 1.2);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tick_texts(
+    plan: &mut Plan,
+    frame: Frame,
+    values: &[f64],
+    labels: &[String],
+    value_at: &dyn Fn(f64) -> f32,
+    horizontal: bool,
+    tick_w: f32,
+    row: f32,
+) {
+    for (v, text) in values.iter().zip(labels) {
+        let at = value_at(*v);
+        if horizontal {
+            plan.text(
+                0.0,
+                [at - 40.0, row, at + 40.0, row + ROW_H],
+                text,
+                TICK_SIZE,
+                Align::Center,
+            );
+        } else {
+            plan.text(
+                0.0,
+                [frame.l - tick_w - 8.0, at - 8.0, frame.l - 6.0, at + 8.0],
+                text,
+                TICK_SIZE,
+                Align::Right,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn category_texts(
+    plan: &mut Plan,
+    frame: Frame,
+    names: &[String],
+    centre: &dyn Fn(usize) -> f32,
+    horizontal: bool,
+    row: f32,
+    cat_w: f32,
+    n: f32,
+) {
+    if names.is_empty() {
+        return;
+    }
+    let band = if horizontal { frame.h() } else { frame.w() } / n;
+    let needed = if horizontal {
+        ROW_H
+    } else {
+        widest(names, TEXT_SIZE) + 6.0
+    };
+    let every = (needed / band).ceil().max(1.0) as usize;
+    for (c, name) in names.iter().enumerate() {
+        if c % every != 0 {
+            continue;
+        }
+        let at = centre(c);
+        if horizontal {
+            plan.text(
+                0.0,
+                [frame.l - cat_w - 8.0, at - 8.0, frame.l - 6.0, at + 8.0],
+                name,
+                TEXT_SIZE,
+                Align::Right,
+            );
+        } else {
+            plan.text(
+                0.0,
+                [at - band / 2.0, row, at + band / 2.0, row + ROW_H],
+                name,
+                TEXT_SIZE,
+                Align::Center,
+            );
+        }
+    }
+}
+
+/// Scatter and plot charts: two numeric axes. A plot draws its axes through the origin.
+fn numeric(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
+    let visible = chart.visible();
+    let is_plot = chart.kind == Kind::Plot;
+    let (x_lo, x_hi, y_lo, y_hi) = if is_plot {
+        let samples = ((frame.w() / 2.0) as usize).clamp(MIN_SAMPLES, MAX_SAMPLES);
+        let (x_lo, x_hi) = plot_x_range(chart);
+        let mut ys: Vec<f64> = chart
+            .functions
+            .iter()
+            .flat_map(|f| {
+                (0..samples).filter_map(|i| f.expr.value(sample_x(x_lo, x_hi, i, samples)))
+            })
+            .collect();
+        ys.extend(chart.points.iter().map(|p| p.y));
+        let (lo, hi) = extent(&ys).unwrap_or((-1.0, 1.0));
+        (x_lo, x_hi, lo, hi)
+    } else {
+        let xs: Vec<f64> = chart.xs.iter().flatten().copied().collect();
+        let (x_lo, x_hi) = extent(&xs).unwrap_or((0.0, 1.0));
+        let ys: Vec<f64> = visible
+            .iter()
+            .flat_map(|&s| chart.series[s].values.iter().flatten().copied())
+            .collect();
+        let (y_lo, y_hi) = extent(&ys).unwrap_or((0.0, 1.0));
+        (x_lo, x_hi, y_lo, y_hi)
+    };
+    let (x_scale, x_values, x_step) = match (is_plot, chart.x.step, chart.x.from) {
+        (true, Some(step), Some(from)) => stepped(from, chart.x.to.unwrap_or(from + step), step),
+        _ => axis_scale(&chart.x, x_lo, x_hi),
+    };
+    let (y_scale, y_values, y_step) = axis_scale(&chart.y, y_lo, y_hi);
+    let y_labels = tick_labels(&y_values, chart.y.format.as_deref(), y_step);
+    let x_labels = tick_labels(&x_values, chart.x.format.as_deref(), x_step);
+    let tick_w = widest(&y_labels, TICK_SIZE);
+
+    frame.l += tick_w + 8.0;
+    let title_top = frame.t;
+    if chart.y.title.is_some() {
+        frame.t += ROW_H;
+    }
+    let below = ROW_H + if chart.x.title.is_some() { ROW_H } else { 0.0 } + 4.0;
+    frame.b -= below;
+    let x_at = |v: f64| -> f32 { frame.l + frame.w() * x_scale.share(v) as f32 };
+    let y_at = |v: f64| -> f32 { frame.b - frame.h() * y_scale.share(v) as f32 };
+
+    if chart.grid {
+        for v in &y_values {
+            plan.line(
+                0.0,
+                vec![[frame.l, y_at(*v)], [frame.r, y_at(*v)]],
+                GRID,
+                0.75,
+            );
+        }
+        for v in &x_values {
+            plan.line(
+                0.0,
+                vec![[x_at(*v), frame.t], [x_at(*v), frame.b]],
+                GRID,
+                0.75,
+            );
+        }
+    }
+    if is_plot {
+        let origin_y = if y_scale.share(0.0) >= 0.0 && y_scale.share(0.0) <= 1.0 {
+            y_at(0.0)
+        } else {
+            frame.b
+        };
+        let origin_x = if x_scale.share(0.0) >= 0.0 && x_scale.share(0.0) <= 1.0 {
+            x_at(0.0)
+        } else {
+            frame.l
+        };
+        plan.line(
+            0.0,
+            vec![[frame.l, origin_y], [frame.r, origin_y]],
+            AXIS,
+            1.2,
+        );
+        plan.line(
+            0.0,
+            vec![[origin_x, frame.t], [origin_x, frame.b]],
+            AXIS,
+            1.2,
+        );
+    } else {
+        axes(plan, frame);
+    }
+    for (v, text) in y_values.iter().zip(&y_labels) {
+        let at = y_at(*v);
+        plan.text(
+            0.0,
+            [frame.l - tick_w - 8.0, at - 8.0, frame.l - 6.0, at + 8.0],
+            text,
+            TICK_SIZE,
+            Align::Right,
+        );
+    }
+    for (v, text) in x_values.iter().zip(&x_labels) {
+        let at = x_at(*v);
+        plan.text(
+            0.0,
+            [at - 30.0, frame.b + 4.0, at + 30.0, frame.b + 4.0 + ROW_H],
+            text,
+            TICK_SIZE,
+            Align::Center,
+        );
+    }
+    if let Some(title) = &chart.y.title {
+        plan.text(
+            1.0,
+            [frame.l, title_top, frame.r, title_top + ROW_H],
+            title,
+            TEXT_SIZE,
+            Align::Left,
+        );
+    }
+    if let Some(title) = &chart.x.title {
+        let top = frame.b + 4.0 + ROW_H;
+        plan.text(
+            1.0,
+            [frame.l, top, frame.r, top + ROW_H],
+            title,
+            TEXT_SIZE,
+            Align::Center,
+        );
+    }
+
+    if is_plot {
+        plot_functions(chart, plan, frame, &x_at, &y_at, (x_lo, x_hi), &y_scale);
+        for (i, spot) in chart.points.iter().enumerate() {
+            let p = [x_at(spot.x), y_at(spot.y)];
+            let colour = spot.colour.clone().unwrap_or_else(|| chart.colour(i));
+            plan.push(
+                1.0,
+                Shape::Dot {
+                    centre: p,
+                    radius: 4.0,
+                    colour,
+                },
+            );
+            let id = match &spot.label {
+                Some(label) => slug(label),
+                None => format!("p{}", i + 1),
+            };
+            if let Some(label) = &spot.label {
+                plan.text(
+                    1.0,
+                    [p[0] + 8.0, p[1] - 18.0, p[0] + 160.0, p[1] - 2.0],
+                    label,
+                    TEXT_SIZE,
+                    Align::Left,
+                );
+            }
+            plan.datums.push(Datum {
+                id,
+                point: p,
+                rect: [p[0] - 6.0, p[1] - 6.0, p[0] + 6.0, p[1] + 6.0],
+            });
+        }
+    } else {
+        for &s in &visible {
+            let colour = chart.series_colour(s);
+            for (r, (x, y)) in chart.xs.iter().zip(&chart.series[s].values).enumerate() {
+                let (Some(x), Some(y)) = (x, y) else { continue };
+                let p = [x_at(*x), y_at(*y)];
+                let order = r as f32 / chart.xs.len().max(1) as f32;
+                plan.push(
+                    order,
+                    Shape::Dot {
+                        centre: p,
+                        radius: 4.0,
+                        colour: colour.clone(),
+                    },
+                );
+                let id = if visible.len() <= 1 {
+                    format!("#{}", r + 1)
+                } else {
+                    format!("{}/#{}", slug(&chart.series[s].name), r + 1)
+                };
+                plan.datums.push(Datum {
+                    id,
+                    point: p,
+                    rect: [p[0] - 6.0, p[1] - 6.0, p[0] + 6.0, p[1] + 6.0],
+                });
+            }
+        }
+    }
+}
+
+/// The x range a plot is drawn over: from/to, or min/max, or -10 to 10.
+fn plot_x_range(chart: &Chart) -> (f64, f64) {
+    let lo = chart.x.from.or(chart.x.min).unwrap_or(-10.0);
+    let hi = chart.x.to.or(chart.x.max).unwrap_or(10.0);
+    if hi > lo { (lo, hi) } else { (lo, lo + 1.0) }
+}
+
+fn sample_x(lo: f64, hi: f64, i: usize, samples: usize) -> f64 {
+    lo + (hi - lo) * i as f64 / (samples - 1).max(1) as f64
+}
+
+/// The smallest and largest finite values, or None when there are none.
+fn extent(values: &[f64]) -> Option<(f64, f64)> {
+    let finite = values.iter().copied().filter(|v| v.is_finite());
+    let (lo, hi) = finite.fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    (lo <= hi).then_some((lo, hi))
+}
+
+/// Draws each function as runs of pen strokes, breaking where the function is undefined or leaves the view.
+#[allow(clippy::too_many_arguments)]
+fn plot_functions(
+    chart: &Chart,
+    plan: &mut Plan,
+    frame: Frame,
+    x_at: &dyn Fn(f64) -> f32,
+    y_at: &dyn Fn(f64) -> f32,
+    (x_lo, x_hi): (f64, f64),
+    y_scale: &Scale,
+) {
+    let count = (frame.w() / 2.0) as usize;
+    let count = count.clamp(MIN_SAMPLES, MAX_SAMPLES);
+    for (k, f) in chart.functions.iter().enumerate() {
+        let colour = f.colour.clone().unwrap_or_else(|| chart.colour(k));
+        let dash = f.dash.unwrap_or(Dash::Solid);
+        let mut runs: Vec<Vec<Point>> = Vec::new();
+        let mut run: Vec<Point> = Vec::new();
+        for i in 0..count {
+            let x = sample_x(x_lo, x_hi, i, count);
+            match f.expr.value(x) {
+                Some(y) if y >= y_scale.lo && y <= y_scale.hi => run.push([x_at(x), y_at(y)]),
+                _ => {
+                    if run.len() > 1 {
+                        runs.push(std::mem::take(&mut run));
+                    } else {
+                        run.clear();
+                    }
+                }
+            }
+        }
+        if run.len() > 1 {
+            runs.push(run);
+        }
+        for (r, points) in runs.iter().enumerate() {
+            let order = r as f32 / runs.len().max(1) as f32;
+            plan.push(
+                order,
+                Shape::Poly {
+                    points: points.clone(),
+                    closed: false,
+                    stroke: colour.clone(),
+                    width: 2.0,
+                    dash,
+                    fill: None,
+                },
+            );
+        }
+        let mid = (x_lo + x_hi) / 2.0;
+        let at = match f.expr.value(mid) {
+            Some(y) => [x_at(mid), y_at(y)],
+            None => [(frame.l + frame.r) / 2.0, (frame.t + frame.b) / 2.0],
+        };
+        plan.datums.push(Datum {
+            id: format!("fn{}", k + 1),
+            point: at,
+            rect: [at[0] - 6.0, at[1] - 6.0, at[0] + 6.0, at[1] + 6.0],
+        });
+        if let Some(label) = &f.label {
+            if let Some(last) = runs.last().and_then(|r| r.last()) {
+                plan.text(
+                    1.0,
+                    [last[0] - 60.0, last[1] - 20.0, last[0] + 4.0, last[1] - 4.0],
+                    label,
+                    TEXT_SIZE,
+                    Align::Right,
+                );
+            }
+        }
+    }
+}
+
+/// A pie or donut: slices from 12 o'clock, clockwise, in the order of the categories.
+fn pie(chart: &Chart, plan: &mut Plan, frame: Frame) {
+    let Some(first) = chart.series.first() else {
+        return;
+    };
+    let values: Vec<f64> = first
+        .values
+        .iter()
+        .map(|v| v.unwrap_or(0.0).max(0.0))
+        .collect();
+    let total: f64 = values.iter().sum();
+    if total <= 0.0 {
+        return;
+    }
+    let centre = [(frame.l + frame.r) / 2.0, (frame.t + frame.b) / 2.0];
+    let radius = frame.w().min(frame.h()) / 2.0 - 4.0;
+    let inner = if chart.kind == Kind::Donut || chart.hole > 0.0 {
+        radius * chart.hole.clamp(0.0, 0.9)
+    } else {
+        0.0
+    };
+    let mut start = -std::f64::consts::FRAC_PI_2;
+    let mut done = 0.0f32;
+    for (c, &v) in values.iter().enumerate() {
+        if v <= 0.0 {
+            continue;
+        }
+        let share = v / total;
+        let sweep = share * std::f64::consts::TAU;
+        let steps = ((sweep / 0.05).ceil() as usize).max(2);
+        let mut outline: Vec<Point> = (0..=steps)
+            .map(|k| arc_point(centre, radius, start + sweep * k as f64 / steps as f64))
+            .collect();
+        if inner > 0.0 {
+            outline.extend(
+                (0..=steps)
+                    .rev()
+                    .map(|k| arc_point(centre, inner, start + sweep * k as f64 / steps as f64)),
+            );
+        } else {
+            outline.push(centre);
+        }
+        let colour = chart.colour(c);
+        let order = done;
+        plan.push(
+            order,
+            Shape::Poly {
+                points: outline.clone(),
+                closed: true,
+                stroke: WHITE.into(),
+                width: 1.5,
+                dash: Dash::Solid,
+                fill: Some((colour.clone(), FillStyle::Solid)),
+            },
+        );
+        let mid = start + sweep / 2.0;
+        let label_r = (radius + inner) / 2.0;
+        let label_at = arc_point(centre, label_r.max(radius * 0.6), mid);
+        let text = match chart.labels {
+            Labels::Percent => Some(format!("{:.0}%", share * 100.0)),
+            Labels::Values => Some(label_text(v)),
+            Labels::Off => None,
+        };
+        if let Some(text) = text {
+            let white = Some(WHITE.to_owned());
+            plan.push(
+                1.0,
+                Shape::Text {
+                    rect: [
+                        label_at[0] - 30.0,
+                        label_at[1] - 8.0,
+                        label_at[0] + 30.0,
+                        label_at[1] + 8.0,
+                    ],
+                    text,
+                    size: TEXT_SIZE,
+                    align: Align::Center,
+                    colour: white,
+                },
+            );
+        }
+        let (min, max) = outline
+            .iter()
+            .fold(([f32::MAX; 2], [f32::MIN; 2]), |(lo, hi), p| {
+                (
+                    [lo[0].min(p[0]), lo[1].min(p[1])],
+                    [hi[0].max(p[0]), hi[1].max(p[1])],
+                )
+            });
+        plan.datums.push(Datum {
+            id: slug(chart.categories.get(c).map_or("", String::as_str)),
+            point: label_at,
+            rect: [min[0], min[1], max[0], max[1]],
+        });
+        start += sweep;
+        done += share as f32;
+    }
+}
+
+fn arc_point(centre: Point, radius: f32, angle: f64) -> Point {
+    [
+        centre[0] + radius * angle.cos() as f32,
+        centre[1] + radius * angle.sin() as f32,
+    ]
+}

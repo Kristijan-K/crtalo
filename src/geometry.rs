@@ -335,10 +335,15 @@ fn lost_mark(index: &Index, e: &Element) -> bool {
     ]
     .into_iter()
     .any(|(id, anchor)| match anchor {
-        Some(Anchor::Mark(mark)) => !id
-            .as_deref()
-            .and_then(|id| index.get(id))
-            .is_some_and(|target| crate::timeline::mark_point(target, mark).is_some()),
+        Some(Anchor::Mark(mark)) => {
+            !id.as_deref()
+                .and_then(|id| index.get(id))
+                .is_some_and(|target| {
+                    crate::timeline::mark_point(target, mark)
+                        .or_else(|| crate::chart::mark_point(target, mark))
+                        .is_some()
+                })
+        }
         _ => false,
     })
 }
@@ -427,7 +432,9 @@ pub fn anchor_point(e: &Element, anchor: Option<Anchor>, towards: Option<Point>)
             let row = (row as usize).min(layout.rows.len().saturating_sub(2));
             Some(side((layout.rows[row] + layout.rows[row + 1]) / 2.0))
         }
-        Anchor::Mark(id) => crate::timeline::mark_point(e, &id),
+        Anchor::Mark(id) => {
+            crate::timeline::mark_point(e, &id).or_else(|| crate::chart::mark_point(e, &id))
+        }
         Anchor::Spot(spot) => Some(spot_point(e, spot)),
     }
 }
@@ -1252,7 +1259,7 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
         // How far their shadows reach (see `CARD_SHADOW` and the sticky's).
         "sticky" | "code" | "markdown" | "table" | "ui_card" | "ui_modal" => 14.0,
         // A timeline paints exactly its box: its lines and labels are kept inside it.
-        "timeline" => 0.0,
+        "timeline" | "chart" => 0.0,
         "diamond" => width,
         "text" => e.style.font_size.unwrap_or(14.0),
         _ => 1.0,

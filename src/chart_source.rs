@@ -1,0 +1,649 @@
+//! Editing a chart's source. `apply` reads the text into a `Chart`, applies each op in order and writes
+//! the result back as source. A step that fails refuses the whole edit, so the text is left as it was.
+//! A chart linked to a table (`data_from`) takes its data from that table, so data ops refuse it.
+use crate::chart::{
+    self, Chart, Kind, Labels, Legend, MAX_CATEGORIES, MAX_CELLS, MAX_SERIES, Series, SeriesStyle,
+    Stack,
+};
+use crate::scene::{Dash, FillStyle, valid_color};
+
+/// Steps one edit may hold.
+pub const MAX_OPS: usize = 100;
+
+/// One step of an edit. Values are None where a cell should be empty.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Op {
+    SetType(String),
+    SetValue {
+        series: String,
+        category: String,
+        value: Option<f64>,
+    },
+    AddCategory {
+        category: String,
+        values: Vec<Option<f64>>,
+    },
+    RemoveCategory {
+        category: String,
+    },
+    AddSeries {
+        name: String,
+        values: Vec<Option<f64>>,
+        colour: Option<String>,
+    },
+    SetSeries {
+        name: String,
+        colour: Option<String>,
+        fill: Option<String>,
+        trace: Option<String>,
+        dash: Option<String>,
+        axis_right: Option<bool>,
+        hidden: Option<bool>,
+    },
+    RemoveSeries {
+        name: String,
+    },
+    SetOption {
+        key: String,
+        value: String,
+    },
+    SetData {
+        csv: String,
+    },
+}
+
+/// Applies the ops to a chart's source and returns the new source. Any failing step names its
+/// number and changes nothing.
+pub fn apply(text: &str, ops: &[Op]) -> Result<String, String> {
+    let mut chart = chart::parse(text)?;
+    for (i, op) in ops.iter().enumerate() {
+        step(&mut chart, op).map_err(|e| format!("step {}: {e}", i + 1))?;
+    }
+    let next = chart.to_source();
+    chart::check(&next).map_err(|e| format!("the edited chart does not parse: {e}"))?;
+    Ok(next)
+}
+
+/// Checks a whole source, as `chart_edit source` does before it replaces a chart's text.
+pub fn check(text: &str) -> Result<(), String> {
+    chart::check(text)
+}
+
+fn step(chart: &mut Chart, op: &Op) -> Result<(), String> {
+    match op {
+        Op::SetType(word) => set_type(chart, word),
+        Op::SetValue {
+            series,
+            category,
+            value,
+        } => {
+            no_link(chart)?;
+            let s = series_index(chart, series)?;
+            let row = row_index(chart, category)?;
+            chart.series[s].values[row] = *value;
+            Ok(())
+        }
+        Op::AddCategory { category, values } => add_category(chart, category, values),
+        Op::RemoveCategory { category } => {
+            no_link(chart)?;
+            let row = row_index(chart, category)?;
+            chart.categories.remove(row);
+            if !chart.xs.is_empty() {
+                chart.xs.remove(row);
+            }
+            for s in &mut chart.series {
+                s.values.remove(row);
+            }
+            Ok(())
+        }
+        Op::AddSeries {
+            name,
+            values,
+            colour,
+        } => add_series(chart, name, values, colour.as_deref()),
+        Op::SetSeries {
+            name,
+            colour,
+            fill,
+            trace,
+            dash,
+            axis_right,
+            hidden,
+        } => set_series(
+            chart,
+            name,
+            colour.as_deref(),
+            fill.as_deref(),
+            trace.as_deref(),
+            dash.as_deref(),
+            *axis_right,
+            *hidden,
+        ),
+        Op::RemoveSeries { name } => {
+            no_link(chart)?;
+            let s = series_index(chart, name)?;
+            chart.series.remove(s);
+            chart.styles.retain(|st| st.name != *name);
+            Ok(())
+        }
+        Op::SetOption { key, value } => set_option(chart, key, value),
+        Op::SetData { csv } => {
+            if chart.kind == Kind::Plot {
+                return Err("a plot takes fn and point lines, not a data block".into());
+            }
+            chart.data_from = None;
+            chart.set_data(csv)
+        }
+    }
+}
+
+fn set_type(chart: &mut Chart, word: &str) -> Result<(), String> {
+    let kind = Kind::parse(word).ok_or_else(|| {
+        format!("unknown chart type {word}; use bar, line, area, pie, donut, scatter or plot")
+    })?;
+    if (kind == Kind::Plot) != (chart.kind == Kind::Plot) {
+        if kind == Kind::Plot && (chart.has_data || chart.data_from.is_some()) {
+            return Err("a plot has no data; remove the data first".into());
+        }
+        if chart.kind == Kind::Plot && (!chart.functions.is_empty() || !chart.points.is_empty()) {
+            return Err("remove the fn and point lines before leaving plot".into());
+        }
+    }
+    chart.kind = kind;
+    if kind == Kind::Donut && chart.hole == 0.0 {
+        chart.hole = 0.5;
+    }
+    Ok(())
+}
+
+fn no_link(chart: &Chart) -> Result<(), String> {
+    match &chart.data_from {
+        Some(id) => Err(format!(
+            "the chart is linked to table {id}; edit the table, or replace the source with a data block"
+        )),
+        None => Ok(()),
+    }
+}
+
+fn series_index(chart: &Chart, name: &str) -> Result<usize, String> {
+    chart
+        .series
+        .iter()
+        .position(|s| s.name == name)
+        .ok_or_else(|| format!("no series named {name}"))
+}
+
+fn row_index(chart: &Chart, category: &str) -> Result<usize, String> {
+    chart
+        .categories
+        .iter()
+        .position(|c| c == category.trim())
+        .ok_or_else(|| format!("no category named {category}"))
+}
+
+fn add_category(chart: &mut Chart, category: &str, values: &[Option<f64>]) -> Result<(), String> {
+    no_link(chart)?;
+    if chart.kind == Kind::Plot {
+        return Err("a plot has no categories".into());
+    }
+    let category = category.trim().to_owned();
+    if category.is_empty() {
+        return Err("the category needs a name".into());
+    }
+    if chart.categories.contains(&category) {
+        return Err(format!("the category {category} already exists"));
+    }
+    if chart.categories.len() + 1 > MAX_CATEGORIES {
+        return Err(format!("more than {MAX_CATEGORIES} categories"));
+    }
+    if values.len() > chart.series.len() {
+        return Err(format!(
+            "values has {} items, but the chart has {} series",
+            values.len(),
+            chart.series.len()
+        ));
+    }
+    if (chart.categories.len() + 1) * (chart.series.len() + 1) > MAX_CELLS {
+        return Err(format!("more than {MAX_CELLS} cells of data"));
+    }
+    if chart.kind == Kind::Scatter {
+        let x: f64 = category
+            .parse()
+            .map_err(|_| format!("{category} is not a number; scatter categories are x values"))?;
+        chart.xs.push(Some(x));
+    }
+    for (s, series) in chart.series.iter_mut().enumerate() {
+        series.values.push(values.get(s).copied().flatten());
+    }
+    chart.categories.push(category);
+    ensure_data(chart);
+    Ok(())
+}
+
+/// A chart without a data block gets one when data is first added.
+fn ensure_data(chart: &mut Chart) {
+    chart.has_data = true;
+}
+
+fn add_series(
+    chart: &mut Chart,
+    name: &str,
+    values: &[Option<f64>],
+    colour: Option<&str>,
+) -> Result<(), String> {
+    no_link(chart)?;
+    if chart.kind == Kind::Plot {
+        return Err("a plot has no series; add fn or point lines".into());
+    }
+    let name = name.trim().to_owned();
+    if name.is_empty() {
+        return Err("the series needs a name".into());
+    }
+    if chart.series.iter().any(|s| s.name == name) {
+        return Err(format!("a series named {name} already exists"));
+    }
+    if chart.series.len() + 1 > MAX_SERIES {
+        return Err(format!("more than {MAX_SERIES} series"));
+    }
+    if values.len() > chart.categories.len() {
+        return Err(format!(
+            "values has {} items, but there are {} categories",
+            values.len(),
+            chart.categories.len()
+        ));
+    }
+    let mut column: Vec<Option<f64>> = values.to_vec();
+    column.resize(chart.categories.len(), None);
+    if let Some(colour) = colour {
+        if !valid_color(colour) {
+            return Err(format!("{colour} is not a colour; use #rrggbb"));
+        }
+        chart.styles.push(SeriesStyle {
+            name: name.clone(),
+            colour: Some(colour.to_owned()),
+            ..SeriesStyle::default()
+        });
+    }
+    chart.series.push(Series {
+        name,
+        values: column,
+    });
+    ensure_data(chart);
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn set_series(
+    chart: &mut Chart,
+    name: &str,
+    colour: Option<&str>,
+    fill: Option<&str>,
+    trace: Option<&str>,
+    dash: Option<&str>,
+    axis_right: Option<bool>,
+    hidden: Option<bool>,
+) -> Result<(), String> {
+    if chart.has_data && chart.series.iter().all(|s| s.name != name) {
+        return Err(format!("no series named {name}"));
+    }
+    let style = match chart.styles.iter().position(|s| s.name == name) {
+        Some(i) => &mut chart.styles[i],
+        None => {
+            chart.styles.push(SeriesStyle {
+                name: name.to_owned(),
+                ..SeriesStyle::default()
+            });
+            chart.styles.last_mut().expect("just pushed")
+        }
+    };
+    if let Some(colour) = colour {
+        if !valid_color(colour) {
+            return Err(format!("{colour} is not a colour; use #rrggbb"));
+        }
+        style.colour = Some(colour.to_owned());
+    }
+    if let Some(fill) = fill {
+        style.fill = Some(
+            FillStyle::parse(fill)
+                .ok_or_else(|| format!("fill takes solid, hatch or marker, not {fill}"))?,
+        );
+    }
+    if let Some(trace) = trace {
+        if !matches!(trace, "line" | "bar" | "area") {
+            return Err(format!("trace takes line, bar or area, not {trace}"));
+        }
+        style.trace = Some(trace.to_owned());
+    }
+    if let Some(dash) = dash {
+        style.dash = match dash {
+            "solid" => None,
+            "dashed" => Some(Dash::Dashed),
+            "dotted" => Some(Dash::Dotted),
+            other => return Err(format!("dash takes dashed, dotted or solid, not {other}")),
+        };
+    }
+    if let Some(right) = axis_right {
+        style.right = right;
+    }
+    if let Some(hidden) = hidden {
+        style.hidden = hidden;
+    }
+    Ok(())
+}
+
+/// Sets one option by a key. Header words are set as their source line is; axis settings and
+/// booleans have their own keys. An empty value clears a text option.
+fn set_option(chart: &mut Chart, key: &str, value: &str) -> Result<(), String> {
+    let value = value.trim();
+    let flag = |v: &str| -> Result<bool, String> {
+        match v {
+            "true" | "on" | "yes" | "1" | "" => Ok(true),
+            "false" | "off" | "no" | "0" => Ok(false),
+            other => Err(format!("{key} takes true or false, not {other}")),
+        }
+    };
+    match key {
+        "grid" => chart.grid = flag(value)?,
+        "smooth" => chart.smooth = flag(value)?,
+        "markers" => chart.markers = flag(value)?,
+        "horizontal" => chart.horizontal = flag(value)?,
+        "x_log" => chart.x.log = flag(value)?,
+        "y_log" => chart.y.log = flag(value)?,
+        "stack" if value == "off" => chart.stack = Stack::Off,
+        "legend" if value == "auto" => chart.legend = Legend::Auto,
+        "labels" if value == "" => chart.labels = Labels::Off,
+        "x_title" | "y_title" => {
+            let axis = if key == "x_title" {
+                &mut chart.x
+            } else {
+                &mut chart.y
+            };
+            axis.title = (!value.is_empty()).then(|| value.to_owned());
+        }
+        "x_format" | "y_format" => {
+            let axis = if key == "x_format" {
+                &mut chart.x
+            } else {
+                &mut chart.y
+            };
+            axis.format = (!value.is_empty()).then(|| value.to_owned());
+        }
+        "x_min" | "x_max" | "y_min" | "y_max" => {
+            let number = if value.is_empty() {
+                None
+            } else {
+                Some(
+                    value
+                        .parse::<f64>()
+                        .map_err(|_| format!("{key} takes a number, not {value}"))?,
+                )
+            };
+            let axis = if key.starts_with('x') {
+                &mut chart.x
+            } else {
+                &mut chart.y
+            };
+            if key.ends_with("min") {
+                axis.min = number;
+            } else {
+                axis.max = number;
+            }
+            if let (Some(a), Some(b)) = (chart.y.min, chart.y.max) {
+                if a >= b {
+                    return Err("min must be less than max".into());
+                }
+            }
+        }
+        "title" | "subtitle" | "stack" | "legend" | "labels" | "palette" | "donut" | "replay"
+        | "look" => {
+            let line = if value.is_empty() {
+                key.to_owned()
+            } else {
+                format!("{key} {value}")
+            };
+            chart::header_line(chart, &line, 0)?;
+        }
+        "data_from" => return Err("link a chart to a table in its source, with data_from".into()),
+        other => {
+            return Err(format!(
+                "unknown option {other}; use title, subtitle, x_title, y_title, x_min, x_max, y_min, y_max, x_format, y_format, x_log, y_log, stack, horizontal, legend, labels, palette, grid, smooth, markers, donut, replay or look"
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BAR: &str = "chart bar\ntitle Sales\nstack\nseries Target #e03131 line dashed axis right\ndata\nQuarter,2025,2026,Target\nQ1,120,140,130\nQ2,135,,150\n";
+
+    fn sample(text: &str) -> Chart {
+        chart::parse(text).unwrap()
+    }
+
+    #[test]
+    fn writing_back_reads_the_same_chart() {
+        let chart = sample(BAR);
+        let again = chart::parse(&chart.to_source()).unwrap();
+        assert_eq!(again, chart);
+        let plot = sample(
+            "chart plot\nx x from -6.28 to 6.28 step pi/2\ngrid\nfn sin(x) #1971c2 sin\nfn 0.25*x^2 - 1 #e03131 dashed\npoint 0 0 Origin\n",
+        );
+        assert_eq!(chart::parse(&plot.to_source()).unwrap(), plot);
+    }
+
+    #[test]
+    fn ops_change_values_and_ids_survive() {
+        let text = apply(
+            BAR,
+            &[Op::SetValue {
+                series: "2026".into(),
+                category: "Q1".into(),
+                value: Some(175.5),
+            }],
+        )
+        .unwrap();
+        let chart = sample(&text);
+        assert_eq!(chart.series[1].values[0], Some(175.5));
+        assert!(text.contains("series Target"));
+    }
+
+    #[test]
+    fn a_type_switch_keeps_the_series_styles() {
+        let text = apply(BAR, &[Op::SetType("line".into())]).unwrap();
+        let chart = sample(&text);
+        assert_eq!(chart.kind, Kind::Line);
+        assert_eq!(chart.style("Target").unwrap().dash, Some(Dash::Dashed));
+    }
+
+    #[test]
+    fn a_failing_step_names_itself_and_changes_nothing() {
+        let error = apply(
+            BAR,
+            &[
+                Op::SetType("line".into()),
+                Op::RemoveSeries {
+                    name: "Nope".into(),
+                },
+            ],
+        )
+        .unwrap_err();
+        assert!(error.starts_with("step 2:"), "{error}");
+        assert!(apply(BAR, &[Op::SetType("ring".into())]).is_err());
+        assert!(
+            apply(
+                BAR,
+                &[Op::AddCategory {
+                    category: "Q1".into(),
+                    values: vec![]
+                }]
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn categories_and_series_come_and_go() {
+        let text = apply(
+            BAR,
+            &[
+                Op::AddCategory {
+                    category: "Q3".into(),
+                    values: vec![Some(1.0), Some(2.0), None],
+                },
+                Op::RemoveCategory {
+                    category: "Q2".into(),
+                },
+                Op::AddSeries {
+                    name: "Plan".into(),
+                    values: vec![Some(9.0)],
+                    colour: Some("#2f9e44".into()),
+                },
+                Op::RemoveSeries {
+                    name: "2025".into(),
+                },
+            ],
+        )
+        .unwrap();
+        let chart = sample(&text);
+        assert_eq!(chart.categories, vec!["Q1", "Q3"]);
+        assert_eq!(
+            chart
+                .series
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>(),
+            vec!["2026", "Target", "Plan"]
+        );
+        assert_eq!(chart.series[2].values, vec![Some(9.0), None]);
+        assert_eq!(chart.series_colour(2), "#2f9e44");
+    }
+
+    #[test]
+    fn options_and_data_replace_in_place() {
+        let text = apply(
+            BAR,
+            &[
+                Op::SetOption {
+                    key: "legend".into(),
+                    value: "bottom".into(),
+                },
+                Op::SetOption {
+                    key: "y_max".into(),
+                    value: "300".into(),
+                },
+                Op::SetOption {
+                    key: "title".into(),
+                    value: String::new(),
+                },
+                Op::SetSeries {
+                    name: "Target".into(),
+                    colour: None,
+                    fill: Some("hatch".into()),
+                    trace: None,
+                    dash: Some("solid".into()),
+                    axis_right: None,
+                    hidden: Some(true),
+                },
+                Op::SetData {
+                    csv: "Month,A\nJan,1\n".into(),
+                },
+            ],
+        )
+        .unwrap();
+        let chart = sample(&text);
+        assert_eq!(chart.legend, Legend::Bottom);
+        assert_eq!(chart.y.max, Some(300.0));
+        assert_eq!(chart.title, None);
+        assert_eq!(chart.categories, vec!["Jan"]);
+        assert!(
+            chart.style("Target").is_none(),
+            "a replaced block drops styles for columns it lacks"
+        );
+    }
+
+    #[test]
+    fn a_bad_option_or_value_is_refused() {
+        assert!(
+            apply(
+                BAR,
+                &[Op::SetOption {
+                    key: "colour".into(),
+                    value: "red".into()
+                }]
+            )
+            .is_err()
+        );
+        assert!(
+            apply(
+                BAR,
+                &[Op::SetOption {
+                    key: "grid".into(),
+                    value: "maybe".into()
+                }]
+            )
+            .is_err()
+        );
+        assert!(
+            apply(
+                BAR,
+                &[Op::SetValue {
+                    series: "2026".into(),
+                    category: "Q9".into(),
+                    value: Some(1.0)
+                }]
+            )
+            .is_err()
+        );
+        assert!(
+            apply(
+                BAR,
+                &[Op::SetSeries {
+                    name: "2026".into(),
+                    colour: Some("red".into()),
+                    fill: None,
+                    trace: None,
+                    dash: None,
+                    axis_right: None,
+                    hidden: None
+                }]
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_linked_chart_refuses_data_edits_but_takes_settings() {
+        let linked = "chart bar\ndata_from t3\n";
+        assert!(
+            apply(
+                linked,
+                &[Op::SetValue {
+                    series: "a".into(),
+                    category: "b".into(),
+                    value: None
+                }]
+            )
+            .is_err()
+        );
+        let text = apply(
+            linked,
+            &[Op::SetOption {
+                key: "title".into(),
+                value: "Linked".into(),
+            }],
+        )
+        .unwrap();
+        assert!(text.contains("data_from t3"));
+    }
+
+    #[test]
+    fn a_plot_refuses_a_data_block_and_a_bar_refuses_fn() {
+        assert!(apply(BAR, &[Op::SetType("plot".into())]).is_err());
+        let plot = "chart plot\nfn x\n";
+        assert!(apply(plot, &[Op::SetType("bar".into())]).is_err());
+        assert!(chart::parse("chart bar\nfn x").is_err());
+    }
+}

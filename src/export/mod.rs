@@ -891,6 +891,13 @@ fn element_svg(
                 element_svg(out, index, &child, theme, assets, mine);
             }
         }
+        // A chart's data is read from its linked table first, so the export matches the screen.
+        "chart" => {
+            let linked = crate::chart::linked(e, &|id| index.get(id));
+            for child in crate::chart::expand(linked.as_ref().unwrap_or(e), None) {
+                element_svg(out, index, &child, theme, assets, mine);
+            }
+        }
         "markdown" => cards::markdown(out, e, theme),
         "frame" => {
             let mut r = e.clone();
@@ -1416,5 +1423,50 @@ mod timeline_export_tests {
         for word in ["Home", "School", "Work", "Born", "Retires", "Promotion"] {
             assert!(svg.contains(word), "{word} missing from {svg}");
         }
+    }
+}
+
+#[cfg(test)]
+mod chart_export_tests {
+    use super::*;
+    use crate::scene::{ChartData, Document, Element, Meta, Viewport};
+
+    #[test]
+    fn a_chart_exports_its_title_labels_and_bars() {
+        let mut e = Element::new("chart", 380.0, 260.0);
+        e.chart = Some(ChartData {
+            text: "chart bar\ntitle Sales by quarter\ndata\nQuarter,Sales\nQ1,120\nQ2,135\n".into(),
+            reveal: None,
+        });
+        let document = Document {
+            embed_assets: false,
+            embedded_assets: Default::default(),
+            version: crate::scene::VERSION,
+            meta: Meta {
+                title: "Sales".into(),
+                grid_size: 16.0,
+                paper: None,
+                palette: Vec::new(),
+            },
+            viewport: Viewport::default(),
+            elements: vec![e],
+        };
+        let viewport = Viewport::default();
+        let svg = svg(
+            &document,
+            &Options {
+                viewport: &viewport,
+                size: [800.0, 560.0],
+                dark: false,
+                paper: Some("#ffffff"),
+                only: None,
+                assets: &[],
+                mine: None,
+            },
+        );
+        for word in ["Sales by quarter", "Q1", "Q2", "100"] {
+            assert!(svg.contains(word), "{word} missing from {svg}");
+        }
+        assert!(svg.contains("<rect"), "the bars are rectangles: {svg}");
     }
 }

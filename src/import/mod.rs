@@ -17,7 +17,7 @@ mod preflight;
 mod route;
 mod sql;
 mod svg;
-mod table;
+pub(crate) mod table;
 mod text;
 mod timeline;
 mod to_mermaid;
