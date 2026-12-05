@@ -10,8 +10,14 @@ const MAX_POINTS: usize = 50_000;
 /// Characters of Markdown source one card may hold.
 const MAX_MARKDOWN: usize = 200_000;
 
-/// The newest document version this build writes. Version 1 documents still load unchanged.
+/// The newest document version this build writes for a drawing that does not embed its images.
+/// Version 1 documents still load unchanged.
 pub const VERSION: u32 = 2;
+
+/// The version written for a drawing that embeds its images. Older builds reject it, so they never
+/// open such a file as a drawing without its images. In memory such a drawing is still [`VERSION`]:
+/// the version only tells the file format apart.
+pub const EMBEDDED_VERSION: u32 = 3;
 
 /// Every element kind the document format accepts.
 pub const KINDS: &[&str] = &[
@@ -584,7 +590,7 @@ impl Element {
 
 impl Document {
     pub fn validate(&self) -> Result<(), String> {
-        if !(1..=VERSION).contains(&self.version) {
+        if !(1..=EMBEDDED_VERSION).contains(&self.version) {
             return Err("Unsupported document version".into());
         }
         if self.elements.len() > MAX_ELEMENTS {

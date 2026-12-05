@@ -374,6 +374,7 @@ impl AppState {
     pub fn window_focus(&mut self, focused: bool) {
         if !focused {
             self.space_held = false;
+            self.space_pan = None;
         }
     }
 
@@ -381,6 +382,7 @@ impl AppState {
     pub fn key_up(&mut self, ev: &KeyEvent) -> bool {
         if matches!(&ev.key, Key::Text(c) if c == " ") {
             self.space_held = false;
+            self.space_pan = None;
             return true;
         }
         false

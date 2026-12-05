@@ -293,12 +293,17 @@ impl AppState {
             return;
         }
         let dir = recovery_dir();
-        // Deleting old trash is a side effect a picture must not have.
+        // Deleting old trash and unused embedded images is a side effect a picture must not have.
         if !self.snapshot_only {
             purge_trash(
                 &dir.join("trash"),
                 SystemTime::now(),
                 Duration::from_secs(TRASH_DAYS * 24 * 60 * 60),
+            );
+            assets::prune_embedded(
+                &assets::embedded_folder(),
+                SystemTime::now(),
+                assets::EMBEDDED_MAX_AGE,
             );
         }
         let own = std::process::id();
