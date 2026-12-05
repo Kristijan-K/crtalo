@@ -2625,16 +2625,37 @@ pub fn marks(e: &Element) -> Vec<MarkSpot> {
     let Some(data) = e.timeline.as_ref() else {
         return Vec::new();
     };
-    let Ok(tl) = parse(&data.text) else {
+    spots(e, &data.text, data.until)
+}
+
+/// The milestones of a timeline as its final picture shows them, whatever cut time it is replayed to.
+pub fn final_marks(e: &Element) -> Vec<MarkSpot> {
+    let Some(data) = e.timeline.as_ref() else {
+        return Vec::new();
+    };
+    spots(e, &data.text, None)
+}
+
+/// Where a milestone is in the final picture, in world coordinates, when it lies inside the box.
+pub fn final_mark_point(e: &Element, id: &str) -> Option<[f32; 2]> {
+    final_marks(e)
+        .into_iter()
+        .find(|m| m.id == id && m.shown)
+        .map(|m| m.point)
+}
+
+/// The milestones of `text` laid out in `e`'s box, with the picture cut at `until`.
+fn spots(e: &Element, text: &str, until: Option<f32>) -> Vec<MarkSpot> {
+    let Ok(tl) = parse(text) else {
         return Vec::new();
     };
     let lay = layout(&tl, e.w, e.h);
     lay.milestones
         .iter()
         .map(|m| {
-            let [dx, dy] = offset(&lay, &tl, m, data.until);
+            let [dx, dy] = offset(&lay, &tl, m, until);
             let local = [m.at[0] + dx, m.at[1] + dy];
-            let reached = data.until.is_none_or(|cut| m.t <= cut);
+            let reached = until.is_none_or(|cut| m.t <= cut);
             let inside = (0.0..=e.w).contains(&local[0]) && (0.0..=e.h).contains(&local[1]);
             MarkSpot {
                 id: m.id.clone(),

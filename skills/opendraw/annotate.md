@@ -50,6 +50,8 @@ A callout is an arrow from a spot to a note. The start can be on anything: a spo
 - The note goes where it covers nothing: beside the start first, then just outside a large picture or box. Notes from one call keep clear of each other, so send a picture's callouts together in one call.
 - A spot on a picture is a fraction of the whole, uncropped picture. An arrow to it stays on the same pixel after the picture is cropped. If a crop cuts the spot away, the arrow meets the nearest visible edge.
 - Callouts belong to their start: moving or deleting it moves or deletes the arrow and the note. A picture the arrow points at (`to`) stays.
+- Every callout arrow has a dot where it starts, so the spot it points at is visible.
+- On a timeline, a callout can start on a milestone: `on` the timeline with `mark` the milestone's id. See `timeline.md`, "Callouts from milestones".
 
 ## Redaction and hiding content
 

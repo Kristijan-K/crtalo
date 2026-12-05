@@ -22,6 +22,8 @@ const NOTE_WRAP: f32 = 220.0;
 const LINE_HEIGHT: f32 = 1.4;
 /// Space between a note's text and its edge, and the smallest note box.
 const NOTE_PAD: f32 = 12.0;
+/// How much wider than `text_width` estimates the renderer sets a note's Sans text.
+const NOTE_FIT: f32 = 1.2;
 const NOTE_MIN: [f32; 2] = [120.0, 44.0];
 const NOTE_CORNER: f32 = 12.0;
 const NOTE_TEXT: &str = "#1f2328";
@@ -32,6 +34,10 @@ const DISTANCES: [f32; 3] = [90.0, 150.0, 220.0];
 const HOST_GAP: f32 = 40.0;
 /// A host at least this big in both directions counts as large: its notes go outside it.
 const LARGE: f32 = 200.0;
+/// A note blocked on its edge of a large host slides along that edge in steps of this many units,
+/// alternately each way, up to `SLIDES` steps, before the next side is tried.
+const SLIDE_STEP: f32 = 40.0;
+const SLIDES: usize = 6;
 /// Largest line or row number a call may name.
 const MAX_INDEX: u64 = 10_000;
 
@@ -45,13 +51,14 @@ const CALLOUT_FIELDS: &[Field] = &[
     ("point", &["world", "xy"]),
     ("line", &[]),
     ("row", &[]),
+    ("mark", &["milestone"]),
     ("note", &["label", "text"]),
     ("to", &["target", "end"]),
     ("color", &["colour", "stroke"]),
 ];
 
 /// Where a callout starts, as its call asked for it.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum Start {
     /// A fraction of the `on` element's box.
     Fraction([f32; 2]),
@@ -59,6 +66,8 @@ enum Start {
     Row(u32),
     /// A point on the canvas, in world units.
     Point([f32; 2]),
+    /// A milestone of the `on` timeline, by its id.
+    Mark(String),
 }
 
 /// What a callout's arrow ends on: a new note box with this text, or an element that already exists.
@@ -158,8 +167,8 @@ fn check_on(draft: &Draft, object: &Object, on: Option<&str>, problems: &mut Pro
     }
 }
 
-/// Where the callout starts, from exactly one of at, line, row or point. A line needs a code card and
-/// a row a table; at, line and row need `on`.
+/// Where the callout starts, from exactly one of at, line, row, point or mark. A line needs a code
+/// card, a row a table and a mark a timeline; at, line, row and mark need `on`.
 fn read_start(
     draft: &Draft,
     object: &Object,
@@ -170,38 +179,95 @@ fn read_start(
     let line = object.integer("line", 1..=MAX_INDEX, problems);
     let row = object.integer("row", 0..=MAX_INDEX, problems);
     let point = object.point("point", problems);
-    let start = match (at, line, row, point) {
-        (Some(fraction), None, None, None) => Start::Fraction(fraction),
-        (None, Some(n), None, None) => Start::Line(n as u32),
-        (None, None, Some(n), None) => Start::Row(n as u32),
-        (None, None, None, Some(p)) => Start::Point(p),
-        (None, None, None, None) => {
+    let mark = object.id("mark", problems);
+    let start = match (at, line, row, point, mark) {
+        (Some(fraction), None, None, None, None) => Start::Fraction(fraction),
+        (None, Some(n), None, None, None) => Start::Line(n as u32),
+        (None, None, Some(n), None, None) => Start::Row(n as u32),
+        (None, None, None, Some(p), None) => Start::Point(p),
+        (None, None, None, None, Some(id)) => Start::Mark(id),
+        (None, None, None, None, None) => {
             problems.add(
                 object.path("on"),
-                "say where it starts: at, line or row with on, or point",
+                "say where it starts: at, line, row or mark with on, or point",
             );
             return None;
         }
         _ => {
-            problems.add(object.path("at"), "give one start: at, line, row or point");
+            problems.add(
+                object.path("at"),
+                "give one start: at, line, row, point or mark",
+            );
             return None;
         }
     };
-    check_start_kind(draft, object, on, start, problems).then_some(start)
+    check_start_kind(draft, object, on, &start, problems).then_some(start)
 }
 
-/// Whether a start fits what it is on: at, line and row need an element, and a line a code card and
-/// a row a table.
+/// Whether `id` names a milestone of the timeline `on` that is shown in its box. A problem names
+/// the milestones the timeline has.
+fn check_mark(
+    draft: &Draft,
+    object: &Object,
+    on: Option<&str>,
+    id: &str,
+    problems: &mut Problems,
+) -> bool {
+    let Some(host) = on.and_then(|name| draft.element(name)) else {
+        problems.add(object.path("mark"), "mark needs on, a timeline");
+        return false;
+    };
+    if host.kind != "timeline" {
+        problems.add(
+            object.path("on"),
+            format!(
+                "mark needs a timeline, and {:?} is a {}",
+                host.id, host.kind
+            ),
+        );
+        return false;
+    }
+    let spots = crate::timeline::final_marks(host);
+    let ids: Vec<&str> = spots.iter().map(|m| m.id.as_str()).collect();
+    match spots.iter().find(|m| m.id == id) {
+        None => {
+            let listed = if ids.is_empty() {
+                "the timeline has no milestones".to_owned()
+            } else {
+                format!("its milestones are {}", ids.join(", "))
+            };
+            let hint = args::closest(id, ids.iter().copied())
+                .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
+            problems.add(
+                object.path("mark"),
+                format!("no milestone {id:?} on {:?}; {listed}{hint}", host.id),
+            );
+            false
+        }
+        Some(spot) if !spot.shown => {
+            problems.add(
+                object.path("mark"),
+                format!("milestone {id:?} lies outside the timeline's box"),
+            );
+            false
+        }
+        Some(_) => true,
+    }
+}
+
+/// Whether a start fits what it is on: at, line and row need an element, a line a code card, a row
+/// a table, and a mark a timeline with that milestone.
 fn check_start_kind(
     draft: &Draft,
     object: &Object,
     on: Option<&str>,
-    start: Start,
+    start: &Start,
     problems: &mut Problems,
 ) -> bool {
     let kind = on.and_then(|id| draft.element(id)).map(|e| e.kind.as_str());
     match (start, on, kind) {
         (Start::Point(_), _, _) => true,
+        (Start::Mark(id), _, _) => check_mark(draft, object, on, id, problems),
         (_, None, _) => {
             problems.add(object.path("on"), "at, line and row need on");
             false
@@ -284,27 +350,28 @@ fn read_colour(object: &Object, problems: &mut Problems) -> String {
 }
 
 /// The host the arrow binds to, the anchor it starts at, and the point it starts from. A spot on a
-/// picture becomes a spot on the whole picture, so it keeps its pixel through crops.
+/// picture becomes a spot on the whole picture, so it keeps its pixel through crops. A mark starts
+/// at the milestone's place in the final picture, so the note is placed for the finished timeline.
 fn resolve_start(
     document: &Document,
     on: Option<&str>,
     start: Start,
 ) -> (Option<String>, Option<Anchor>, [f32; 2]) {
-    let host = match (start, on) {
+    let host = match (&start, on) {
         (_, Some(id)) => document.elements.iter().find(|e| e.id == id),
         (Start::Point(p), None) => {
-            pin_host(document, p).and_then(|id| document.elements.iter().find(|e| e.id == id))
+            pin_host(document, *p).and_then(|id| document.elements.iter().find(|e| e.id == id))
         }
         _ => None,
     };
     let Some(host) = host else {
-        let point = match start {
-            Start::Point(p) => p,
+        let point = match &start {
+            Start::Point(p) => *p,
             _ => [0.0, 0.0],
         };
         return (None, None, point);
     };
-    let anchor = match start {
+    let anchor = match &start {
         Start::Fraction(f) if is_image(host) => {
             let rotated = geometry::rotate(
                 [host.x + host.w * f[0], host.y + host.h * f[1]],
@@ -313,16 +380,19 @@ fn resolve_start(
             );
             callout_anchor(document, host, rotated)
         }
-        Start::Fraction(f) => Some(Anchor::At(f)),
-        Start::Line(n) => Some(Anchor::Line(n)),
-        Start::Row(n) => Some(Anchor::Row(n)),
-        Start::Point(p) => callout_anchor(document, host, p),
+        Start::Fraction(f) => Some(Anchor::At(*f)),
+        Start::Line(n) => Some(Anchor::Line(*n)),
+        Start::Row(n) => Some(Anchor::Row(*n)),
+        Start::Point(p) => callout_anchor(document, host, *p),
+        Start::Mark(id) => Some(Anchor::Mark(id.clone())),
     };
-    let point = match start {
-        Start::Point(p) => p,
-        _ => [0.0, 0.0],
+    let at = match &start {
+        Start::Mark(id) => crate::timeline::final_mark_point(host, id).unwrap_or([host.x, host.y]),
+        _ => geometry::anchor_point(host, anchor.clone(), None).unwrap_or(match &start {
+            Start::Point(p) => *p,
+            _ => [0.0, 0.0],
+        }),
     };
-    let at = geometry::anchor_point(host, anchor.clone(), None).unwrap_or(point);
     (Some(host.id.clone()), anchor, at)
 }
 
@@ -367,6 +437,7 @@ fn add_callout(
     });
     arrow.style.stroke = callout.colour.clone();
     arrow.style.stroke_width = ARROW_WIDTH;
+    arrow.style.arrow_start = Some(Arrowhead::Dot);
     arrow.style.arrow_end = Some(Arrowhead::Triangle);
     arrow.parent = callout.host.clone();
     arrow.group = Some(group);
@@ -377,12 +448,14 @@ fn add_callout(
 }
 
 /// The size of a note box that holds its wrapped lines, with padding, and is never smaller than
-/// the minimum.
+/// the minimum. The renderer sets Sans text wider than `text_width` estimates, so the width allows
+/// for that, or the end of a line is cut with an ellipsis.
 fn note_size(lines: &[String]) -> [f32; 2] {
     let widest = lines
         .iter()
         .map(|line| text_width(line, NOTE_SIZE, Font::Sans))
-        .fold(0.0_f32, f32::max);
+        .fold(0.0_f32, f32::max)
+        * NOTE_FIT;
     let tall = lines.len().max(1) as f32 * NOTE_SIZE * LINE_HEIGHT;
     [
         (widest + 2.0 * NOTE_PAD).max(NOTE_MIN[0]),
@@ -495,14 +568,27 @@ fn candidates(start: [f32; 2], size: [f32; 2], host: Option<Rect4>) -> Vec<[f32;
     if let Some([l, t, r, b]) =
         host.filter(|rect| rect[2] - rect[0] >= LARGE && rect[3] - rect[1] >= LARGE)
     {
+        // Each side is a vertical or horizontal edge. Its note slides along the edge when blocked.
         let mut sides = vec![
-            (ax - l, [l - HOST_GAP - w, ay - h / 2.0]),
-            (r - ax, [r + HOST_GAP, ay - h / 2.0]),
-            (ay - t, [ax - w / 2.0, t - HOST_GAP - h]),
-            (b - ay, [ax - w / 2.0, b + HOST_GAP]),
+            (ax - l, [l - HOST_GAP - w, ay - h / 2.0], true),
+            (r - ax, [r + HOST_GAP, ay - h / 2.0], true),
+            (ay - t, [ax - w / 2.0, t - HOST_GAP - h], false),
+            (b - ay, [ax - w / 2.0, b + HOST_GAP], false),
         ];
-        sides.sort_by(|(near, _), (far, _)| near.abs().total_cmp(&far.abs()));
-        out.extend(sides.into_iter().map(|(_, at)| at));
+        sides.sort_by(|(near, _, _), (far, _, _)| near.abs().total_cmp(&far.abs()));
+        for (_, at, vertical) in sides {
+            out.push(at);
+            for k in 1..=SLIDES {
+                for sign in [1.0, -1.0] {
+                    let d = sign * SLIDE_STEP * k as f32;
+                    out.push(if vertical {
+                        [at[0], at[1] + d]
+                    } else {
+                        [at[0] + d, at[1]]
+                    });
+                }
+            }
+        }
     }
     for d in DISTANCES {
         out.push([ax + d, ay - h / 2.0]);
@@ -806,5 +892,144 @@ mod tests {
             .map(|a| a.bindings.as_ref().unwrap().start_id.clone())
             .collect();
         assert_eq!(starts, [Some("img".into()), None]);
+    }
+
+    /// A timeline `id` at (x, y), 700 by 620, with the milestone example on it.
+    fn timeline(id: &str, x: f32, y: f32) -> Element {
+        let mut e = block(id, "timeline", x, y, 700.0, 620.0);
+        e.timeline = Some(crate::scene::TimelineData {
+            text: crate::timeline::MILESTONE_EXAMPLE.into(),
+            until: None,
+        });
+        e
+    }
+
+    /// Where an arrow starts, in world units.
+    fn start_of(e: &Element) -> [f32; 2] {
+        [e.x + e.points[0][0], e.y + e.points[0][1]]
+    }
+
+    /// Whether two points are the same to half a unit.
+    fn same(a: [f32; 2], b: [f32; 2]) -> bool {
+        (a[0] - b[0]).hypot(a[1] - b[1]) < 0.5
+    }
+
+    #[test]
+    fn a_mark_starts_its_arrow_on_the_milestone_and_its_note_beside_it() {
+        let mut d = draft(Document {
+            elements: vec![
+                timeline("life", 20.0, 20.0),
+                picture("shot1", 820.0, 420.0, 420.0, 300.0),
+            ],
+            ..Document::default()
+        });
+        let job = crate::timeline::final_mark_point(&d.document.elements[0], "job").expect("job");
+        let lead =
+            crate::timeline::final_mark_point(&d.document.elements[0], "lead").expect("lead");
+        run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [
+                {"on": "life", "mark": "job", "to": "shot1"},
+                {"on": "life", "mark": "lead", "note": "Promoted to team lead"},
+            ]}),
+        );
+        let found = arrows(&d);
+        assert_eq!(found.len(), 2);
+        for arrow in &found {
+            let bindings = arrow.bindings.as_ref().unwrap();
+            assert_eq!(bindings.start_id.as_deref(), Some("life"));
+            assert_eq!(arrow.style.arrow_start, Some(Arrowhead::Dot), "a start dot");
+        }
+        let first = found[0].bindings.as_ref().unwrap();
+        assert_eq!(first.start_anchor, Some(Anchor::Mark("job".into())));
+        assert_eq!(first.end_id.as_deref(), Some("shot1"), "to binds the arrow");
+        assert!(same(start_of(found[0]), job), "the arrow starts on job");
+        let second = found[1].bindings.as_ref().unwrap();
+        assert_eq!(second.start_anchor, Some(Anchor::Mark("lead".into())));
+        assert!(same(start_of(found[1]), lead), "the arrow starts on lead");
+        let note = notes(&d);
+        assert_eq!(note.len(), 1, "only the lead callout has a note");
+        assert_eq!(
+            second.end_id.as_deref(),
+            Some(note[0].id.as_str()),
+            "the arrow ends on the note"
+        );
+        let boxed = rect_of(note[0]);
+        assert_eq!(
+            shared_area(boxed, rect_of(&d.document.elements[0])),
+            0.0,
+            "the note clears the timeline"
+        );
+        assert_eq!(
+            shared_area(boxed, rect_of(&d.document.elements[1])),
+            0.0,
+            "the note clears the picture"
+        );
+        // Beside the milestone: the note's nearest edge is within 260 units of it.
+        let near = [
+            lead[0].clamp(boxed[0], boxed[2]),
+            lead[1].clamp(boxed[1], boxed[3]),
+        ];
+        let gap = (near[0] - lead[0]).hypot(near[1] - lead[1]);
+        assert!(
+            gap <= 260.0,
+            "the note sits beside its milestone: {gap} units"
+        );
+    }
+
+    #[test]
+    fn a_mark_must_name_a_milestone_of_a_timeline_and_one_start() {
+        let mut d = draft(Document {
+            elements: vec![
+                timeline("life", 20.0, 20.0),
+                block("box", "rect", 400.0, 400.0, 160.0, 100.0),
+            ],
+            ..Document::default()
+        });
+        let unknown = fails(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "life", "mark": "jobb", "note": "x"}]}),
+        );
+        for id in ["job", "lead", "covid"] {
+            assert!(unknown.contains(id), "{unknown}");
+        }
+        let plain = fails(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "box", "mark": "job", "note": "x"}]}),
+        );
+        assert!(plain.contains("timeline"), "{plain}");
+        let both = fails(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "life", "mark": "job", "at": [0.5, 0.5], "note": "x"}]}),
+        );
+        assert!(both.contains("one start"), "{both}");
+        assert!(arrows(&d).is_empty(), "nothing was added");
+    }
+
+    #[test]
+    fn every_callout_arrow_starts_with_a_dot() {
+        let mut d = draft(Document {
+            elements: vec![picture("img", 300.0, 200.0, 200.0, 200.0)],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [
+                {"point": [40, 40], "note": "Loose"},
+                {"on": "img", "at": [0.5, 0.5], "note": "On the picture"},
+            ]}),
+        );
+        let found = arrows(&d);
+        assert_eq!(found.len(), 2);
+        assert!(
+            found
+                .iter()
+                .all(|a| a.style.arrow_start == Some(Arrowhead::Dot))
+        );
     }
 }

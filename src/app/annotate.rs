@@ -3,7 +3,7 @@
 use super::command::Tool;
 use super::{AppState, Modal};
 use crate::geometry;
-use crate::scene::{Anchor, Author, Bindings, Document, Element, ImageData, Trace};
+use crate::scene::{Anchor, Arrowhead, Author, Bindings, Document, Element, ImageData, Trace};
 use rune::{ClipboardContent, ClipboardImage, TextEdit, Tx};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -50,6 +50,8 @@ const PIN_SIZE: f32 = 32.0;
 const CALLOUT_SIZE: [f32; 2] = [180.0, 56.0];
 /// A drag shorter than this (world units) is a click.
 const MIN_DRAG: f32 = 4.0;
+/// How near (world units) a callout's start must be to a milestone of a timeline to start on it.
+const MARK_SNAP: f32 = 24.0;
 
 /// Whether `e` is a picture element.
 pub fn is_image(e: &Element) -> bool {
@@ -415,8 +417,10 @@ pub fn callout_anchor(_document: &Document, host: &Element, world: [f32; 2]) -> 
     match host.kind.as_str() {
         "code" => code_line_at(host, local).map(Anchor::Line),
         "table" => table_row_at(host, local).map(Anchor::Row),
-        // Milestones: snap with crate::timeline::nearest_mark once it exists.
-        "timeline" => Some(fraction_of(host, local)),
+        "timeline" => Some(
+            crate::timeline::nearest_mark(host, world, MARK_SNAP)
+                .map_or_else(|| fraction_of(host, local), Anchor::Mark),
+        ),
         _ => Some(fraction_of(host, local)),
     }
 }
@@ -845,6 +849,7 @@ impl AppState {
         });
         arrow.style.stroke = self.defaults.stroke.clone();
         arrow.style.stroke_width = self.defaults.width;
+        arrow.style.arrow_start = Some(Arrowhead::Dot);
         arrow.style.arrow_end = self.defaults.arrow_end;
         arrow.parent = Some(image.to_owned());
         author(&mut arrow);
@@ -888,6 +893,7 @@ impl AppState {
         });
         arrow.style.stroke = self.defaults.stroke.clone();
         arrow.style.stroke_width = self.defaults.width;
+        arrow.style.arrow_start = Some(Arrowhead::Dot);
         arrow.style.arrow_end = self.defaults.arrow_end;
         arrow.parent = host.clone();
         author(&mut arrow);
@@ -1332,6 +1338,7 @@ mod tests {
             .unwrap()
             .clone();
         let bindings = arrow.bindings.clone().unwrap();
+        assert_eq!(arrow.style.arrow_start, Some(Arrowhead::Dot), "a start dot");
         assert_eq!(bindings.end_id.as_deref(), Some(boxed.id.as_str()));
         assert!(bindings.start_id.is_none(), "the start stays on the point");
         assert_eq!(boxed.style.corner_radius, 12.0);
@@ -1832,6 +1839,7 @@ mod tests {
             .unwrap();
         let bindings = arrow.bindings.clone().unwrap();
         assert_eq!(bindings.start_id.as_deref(), Some("box"));
+        assert_eq!(arrow.style.arrow_start, Some(Arrowhead::Dot), "a start dot");
         assert_eq!(bindings.start_anchor, Some(Anchor::At([0.125, 0.2])));
         assert_eq!(bindings.end_id.as_deref(), Some(note.id.as_str()));
         assert_eq!(arrow.parent.as_deref(), Some("box"));
@@ -1996,5 +2004,27 @@ mod tests {
             callout_anchor(&doc, &timeline, [300.0, 200.0]),
             Some(Anchor::At([0.5, 0.5]))
         );
+    }
+
+    #[test]
+    fn a_callout_released_near_a_milestone_starts_on_it_and_elsewhere_on_the_box() {
+        use crate::scene::TimelineData;
+        let mut life = block("life", "timeline", 100.0, 100.0, 700.0, 620.0);
+        life.timeline = Some(TimelineData {
+            text: crate::timeline::MILESTONE_EXAMPLE.into(),
+            until: None,
+        });
+        let doc = Document::default();
+        let job = crate::timeline::final_mark_point(&life, "job").expect("the job milestone");
+        assert_eq!(
+            callout_anchor(&doc, &life, [job[0] + 5.0, job[1] - 3.0]),
+            Some(Anchor::Mark("job".into()))
+        );
+        let far = [400.0, 400.0];
+        assert!(crate::timeline::nearest_mark(&life, far, 24.0).is_none());
+        assert!(matches!(
+            callout_anchor(&doc, &life, far),
+            Some(Anchor::At(_))
+        ));
     }
 }

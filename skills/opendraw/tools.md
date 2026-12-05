@@ -261,6 +261,7 @@ Callouts on anything: an arrow from a spot on a picture, code line, table row, s
 | `on` | The element the arrow starts on. Without `on`, `point` finds the element under it. |
 | `at` | `[fx,fy]`, a fraction of `on`'s box. On a picture the spot stays on its pixel through crops. |
 | `line` / `row` | A code line, counted from 1, or a table row, counted from 0. Only on a code card or table. |
+| `mark` | A milestone id of the timeline `on`, which must be a timeline. The arrow starts on the milestone and the note goes beside it. Not with `at`, `line`, `row` or `point`. An unknown id is an error listing the timeline's milestones. |
 | `point` | A world point. With `on` it is the start; alone it starts on what is under it, or on the canvas. |
 | `note` | Text for a new note box, up to 300 characters. Exactly one of `note` and `to`. |
 | `to` | An element id the arrow ends on. No note is made. It cannot be the start's own element. |
