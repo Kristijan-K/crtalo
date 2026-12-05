@@ -3,6 +3,7 @@
 //! behind [Host], so the tools can be tested as plain functions.
 pub mod args;
 mod callouts;
+mod chart_edit;
 pub mod colour;
 mod content;
 pub mod control;
@@ -415,6 +416,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "callouts" => callouts::callouts(draft, &arguments, host),
         "stamps" => stamp::list(draft, &arguments, host),
         "timeline_edit" => timeline_edit::timeline_edit(draft, &arguments, host),
+        "chart_edit" => chart_edit::chart_edit(draft, &arguments, host),
         "get_state" => state::get_state(draft, &arguments),
         "finish" => state::finish(draft, &arguments),
         "canvas_get_state" => state::legacy_get_state(draft, &arguments),

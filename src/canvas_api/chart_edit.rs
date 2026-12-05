@@ -1,0 +1,353 @@
+//! Editing an existing chart in place: its type, data, series and options, or its whole source. The
+//! chart keeps its id, box, style and the arrows attached to its data points; only its source text
+//! changes, and only when the new source parses and no attached data point would be lost.
+use super::args::{Field, Object, Problems, at};
+use super::{Draft, Host, Outcome, draw, review};
+use crate::chart;
+use crate::chart_source::{self, MAX_OPS, Op};
+use crate::timeline;
+use serde_json::{Value, json};
+
+const FIELDS: &[Field] = &[
+    ("id", &["element_id", "chart"]),
+    ("source", &["text"]),
+    ("ops", &["steps", "edits"]),
+];
+const STEP: &[Field] = &[
+    ("op", &["action", "step"]),
+    ("type", &["kind"]),
+    ("series", &[]),
+    ("name", &[]),
+    ("category", &["row"]),
+    ("value", &[]),
+    ("values", &[]),
+    ("colour", &["color"]),
+    ("fill", &[]),
+    ("trace", &[]),
+    ("dash", &[]),
+    ("axis", &[]),
+    ("hidden", &[]),
+    ("key", &["option"]),
+    ("csv", &["data"]),
+];
+
+/// Reads a list of numbers where a cell may be null (an empty cell).
+fn cells(item: &Value, key: &str, path: &str, problems: &mut Problems) -> Vec<Option<f64>> {
+    let Some(list) = item.get(key).and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    list.iter()
+        .enumerate()
+        .map(|(i, cell)| match cell {
+            Value::Null => None,
+            other => {
+                let number = other.as_f64();
+                if number.is_none() {
+                    problems.add(format!("{path}.{key}[{i}]"), "expected a number or null");
+                }
+                number
+            }
+        })
+        .collect()
+}
+
+/// The value of an op as a number or null: `set_value` takes one, and an empty cell is null.
+fn number_or_null(item: &Value, path: &str, problems: &mut Problems) -> Option<Option<f64>> {
+    match item.get("value") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(other) => match other.as_f64() {
+            Some(n) => Some(Some(n)),
+            None => {
+                problems.add(format!("{path}.value"), "expected a number or null");
+                None
+            }
+        },
+    }
+}
+
+fn missing(problems: &mut Problems, path: &str, op: &str, what: &str) -> Option<Op> {
+    problems.add(path, format!("{op} needs {what}"));
+    None
+}
+
+/// One step of the ops list, read and named. Missing parts are reported with their path.
+fn read_op(item: &Value, path: &str, problems: &mut Problems) -> Option<Op> {
+    let object = Object::read(item, path, STEP, problems);
+    if !object.require("op", "an op: set_type, set_value, add_category, remove_category, add_series, set_series, remove_series, set_option or set_data", problems) {
+        return None;
+    }
+    let name = object.text("op", 40, problems)?;
+    let series = object.text("series", 200, problems);
+    let series_name = object.text("name", 200, problems);
+    let category = object.text("category", 200, problems);
+    let colour = object.colour("colour", problems);
+    let fill = object.text("fill", 20, problems);
+    let trace = object.text("trace", 20, problems);
+    let dash = object.text("dash", 20, problems);
+    let axis = object.text("axis", 10, problems);
+    let hidden = object.flag("hidden", problems);
+    let key = object.text("key", 40, problems);
+    let csv = object.text("csv", chart::MAX_CHARS, problems);
+    let kind = object.text("type", 40, problems);
+    let values = cells(item, "values", path, problems);
+    match name.as_str() {
+        "set_type" => match kind {
+            Some(kind) => Some(Op::SetType(kind)),
+            None => missing(
+                problems,
+                path,
+                &name,
+                "a type: bar, line, area, pie, donut, scatter or plot",
+            ),
+        },
+        "set_value" => match (
+            series.or(series_name.clone()),
+            category,
+            number_or_null(item, path, problems),
+        ) {
+            (Some(series), Some(category), Some(value)) => Some(Op::SetValue {
+                series,
+                category,
+                value,
+            }),
+            _ => missing(problems, path, &name, "a series, a category and a value"),
+        },
+        "add_category" => match category {
+            Some(category) => Some(Op::AddCategory { category, values }),
+            None => missing(problems, path, &name, "a category"),
+        },
+        "remove_category" => match category {
+            Some(category) => Some(Op::RemoveCategory { category }),
+            None => missing(problems, path, &name, "a category"),
+        },
+        "add_series" => match series_name {
+            Some(name) => Some(Op::AddSeries {
+                name,
+                values,
+                colour,
+            }),
+            None => missing(problems, path, &name, "a name"),
+        },
+        "set_series" => match series_name {
+            Some(name) => Some(Op::SetSeries {
+                name,
+                colour,
+                fill,
+                trace,
+                dash,
+                axis_right: axis.map(|a| a == "right"),
+                hidden,
+            }),
+            None => missing(problems, path, &name, "a name"),
+        },
+        "remove_series" => match series_name {
+            Some(name) => Some(Op::RemoveSeries { name }),
+            None => missing(problems, path, &name, "a name"),
+        },
+        "set_option" => match key {
+            Some(key) => Some(Op::SetOption {
+                key,
+                value: match item.get("value") {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(Value::Null) | None => String::new(),
+                    Some(other) => other.to_string(),
+                },
+            }),
+            None => missing(problems, path, &name, "a key, such as title or grid"),
+        },
+        "set_data" => match csv {
+            Some(csv) => Some(Op::SetData { csv }),
+            None => missing(problems, path, &name, "csv, the whole data block"),
+        },
+        other => {
+            problems.add(path, format!("unknown op {other}; use set_type, set_value, add_category, remove_category, add_series, set_series, remove_series, set_option or set_data"));
+            None
+        }
+    }
+}
+
+pub(super) fn chart_edit(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
+    let mut problems = Problems::default();
+    let call = Object::read(arguments, "", FIELDS, &mut problems);
+    let id = call.id("id", &mut problems);
+    let source = call.text("source", chart::MAX_CHARS, &mut problems);
+    let steps = call.list("ops", MAX_OPS, &mut problems);
+    let ops: Vec<Op> = steps
+        .iter()
+        .enumerate()
+        .filter_map(|(i, item)| read_op(item, &at("ops", i), &mut problems))
+        .collect();
+    if source.is_some() == !steps.is_empty() {
+        problems.add(
+            "arguments",
+            "give either source (the whole new source) or ops (steps), not both and not neither",
+        );
+    }
+    let Some(id) = id else {
+        problems.add("id", "give the id of the chart to edit");
+        return Err(problems);
+    };
+    problems.check()?;
+
+    let (current, w, h) = match draft
+        .element(&id)
+        .filter(|e| e.kind == "chart")
+        .and_then(|e| e.chart.as_ref().map(|data| (data.text.clone(), e.w, e.h)))
+    {
+        Some(found) => found,
+        None => {
+            let found = draft.resolve(std::slice::from_ref(&id), "id", &mut problems);
+            if found.len() == 1 {
+                problems.add("id", format!("{id} is not a chart"));
+            }
+            return Err(problems);
+        }
+    };
+    let next_text = match source {
+        Some(text) => {
+            chart_source::check(&text).map_err(|e| Problems::one("source", e))?;
+            text
+        }
+        None => chart_source::apply(&current, &ops).map_err(|e| Problems::one("ops", e))?,
+    };
+
+    // A data point that an arrow is attached to must stay, or the arrow would stop being drawn.
+    let before = chart::datum_ids(&current, w, h);
+    let after = chart::datum_ids(&next_text, w, h);
+    for datum in before.difference(&after) {
+        if let Some(arrow) = timeline::attached_arrow(&draft.document, &id, datum) {
+            problems.add("ops", format!("data point {datum} is the end of arrow {arrow}; keep that data, or detach the arrow first"));
+        }
+    }
+    problems.check()?;
+
+    let mut next = draft.document.clone();
+    if let Some(e) = next.elements.iter_mut().find(|e| e.id == id) {
+        e.chart.get_or_insert_with(Default::default).text = next_text.clone();
+    }
+    draft.accept(next, None, host)?;
+    let mut warnings = review::off_canvas(draft, std::slice::from_ref(&id));
+    warnings.extend(review::general(draft));
+    let mut result = draw::receipt(draft, std::slice::from_ref(&id), warnings);
+    if let (Ok(parsed), Some(e)) = (chart::parse(&next_text), draft.element(&id)) {
+        result.value["chart"] = chart::summary(&parsed, e);
+        result.value["chart"]["source"] = json!(next_text);
+    }
+    Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::canvas_api::testing::{fails, run};
+    use crate::canvas_api::{Draft, Mode, Profile};
+    use crate::scene::{Anchor, Bindings, ChartData, Document, Element};
+    use serde_json::json;
+
+    const SRC: &str = "chart bar\ntitle Sales\ndata\nQuarter,Sales\nQ1,120\nQ2,135\n";
+
+    fn draft() -> Draft {
+        let mut doc = Document::default();
+        let mut c = Element::new("chart", 100.0, 50.0);
+        c.id = "c1".into();
+        (c.w, c.h) = (640.0, 420.0);
+        c.chart = Some(ChartData {
+            text: SRC.into(),
+            reveal: None,
+        });
+        doc.elements.push(c);
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        arrow.id = "a1".into();
+        arrow.bindings = Some(Bindings {
+            start_id: None,
+            end_id: Some("c1".into()),
+            start_anchor: None,
+            end_anchor: Some(Anchor::Mark("Q1".into())),
+        });
+        doc.elements.push(arrow);
+        Draft::new(doc, 3, Profile::Headless, Mode::Diagram)
+    }
+
+    fn source(d: &Draft) -> String {
+        d.element("c1")
+            .unwrap()
+            .chart
+            .as_ref()
+            .unwrap()
+            .text
+            .clone()
+    }
+
+    #[test]
+    fn ops_edit_the_source_and_keep_id_box_and_bindings() {
+        let mut d = draft();
+        let before = d.element("c1").unwrap().clone();
+        let value = run(
+            &mut d,
+            "chart_edit",
+            json!({"id": "c1", "revision": 3, "ops": [{"op":"set_value","series":"Sales","category":"Q2","value":150}, {"op":"set_type","type":"line"}]}),
+        );
+        assert_eq!(value["revision"], 4);
+        let e = d.element("c1").unwrap();
+        assert_eq!(
+            (e.id.as_str(), e.x, e.y, e.w, e.h),
+            (before.id.as_str(), before.x, before.y, before.w, before.h)
+        );
+        assert!(source(&d).starts_with("chart line"));
+        assert!(source(&d).contains("Q2,150"));
+        assert_eq!(value["chart"]["type"], "line");
+        let arrow = d.element("a1").unwrap();
+        assert_eq!(
+            arrow.bindings.as_ref().unwrap().end_anchor,
+            Some(Anchor::Mark("Q1".into()))
+        );
+    }
+
+    #[test]
+    fn a_failing_step_changes_nothing_and_says_which() {
+        let mut d = draft();
+        let before = d.document.clone();
+        let error = fails(
+            &mut d,
+            "chart_edit",
+            json!({"id": "c1", "revision": 3, "ops": [{"op":"set_type","type":"line"}, {"op":"remove_series","name":"Nope"}]}),
+        );
+        assert!(error.contains("step 2"), "{error}");
+        assert_eq!(d.document, before);
+        let error = fails(
+            &mut d,
+            "chart_edit",
+            json!({"id": "c1", "revision": 3, "source": "chart bar\ntitle x\nseries\n"}),
+        );
+        assert!(error.contains("line 3"), "{error}");
+        assert_eq!(d.document, before);
+    }
+
+    #[test]
+    fn a_data_point_with_an_arrow_cannot_be_removed() {
+        let mut d = draft();
+        let error = fails(
+            &mut d,
+            "chart_edit",
+            json!({"id": "c1", "revision": 3, "ops": [{"op":"remove_category","category":"Q1"}]}),
+        );
+        assert!(error.contains("a1") && error.contains("Q1"), "{error}");
+    }
+
+    #[test]
+    fn a_stale_revision_or_a_non_chart_is_refused() {
+        let mut d = draft();
+        let error = fails(
+            &mut d,
+            "chart_edit",
+            json!({"id": "c1", "revision": 2, "ops": [{"op":"set_option","key":"grid","value":true}]}),
+        );
+        assert!(error.contains("revision"), "{error}");
+        let error = fails(
+            &mut d,
+            "chart_edit",
+            json!({"id": "a1", "revision": 3, "ops": [{"op":"set_option","key":"grid","value":true}]}),
+        );
+        assert!(error.contains("not a chart"), "{error}");
+    }
+}

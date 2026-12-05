@@ -176,6 +176,18 @@ pub(super) fn get_state(draft: &mut Draft, arguments: &Value) -> Outcome {
             if !ids.is_empty() {
                 json["world"] = world_lines(&draft.document, e);
             }
+            if e.kind == "chart" {
+                // The parsed chart, with its linked table's rows, so a model need not read the CSV.
+                let resolved = crate::chart::linked(e, &|id| {
+                    draft.document.elements.iter().find(|x| x.id == id)
+                });
+                let shown = resolved.as_ref().unwrap_or(e);
+                if let Some(data) = shown.chart.as_ref() {
+                    if let Ok(chart) = crate::chart::parse(&data.text) {
+                        json["chart_summary"] = crate::chart::summary(&chart, shown);
+                    }
+                }
+            }
             bytes += json.to_string().len();
             if bytes > FULL_BYTES {
                 left += 1;

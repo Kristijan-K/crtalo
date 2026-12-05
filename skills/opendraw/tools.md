@@ -344,6 +344,27 @@ Edits a timeline's lanes, tracks and events in place. Its id, box, style and the
 
 Answer: as for `draw`, plus `timeline` with the new `source`, its `lanes`, `tracks`, the number of `events` and `moves`, and the `milestones` still present.
 
+### `chart_edit`
+
+Edits a chart's type, categories, series, options and data in place. Its id, box, style and the arrows bound to its data points stay as they are. The steps are applied in order and checked as they go: a failing step refuses the whole call and names its number.
+
+| Argument | Meaning |
+|---|---|
+| `id`, `revision` | Required. `id` is the drawing; in-editor calls take the chart's id as `id`. |
+| `element_id` | Required for headless calls: the id of the chart to edit. |
+| `source` | A whole new source, instead of `ops`. |
+| `ops` | Up to 100 steps, each with an `op` and what it needs (below). |
+| `set_type` | `type`: bar, line, area, pie, donut, scatter or plot. |
+| `set_value` | `series`, `category` and `value` (a number, or `null` for an empty cell). |
+| `add_category` / `remove_category` | `category`; `values` lists one value per series for an add. |
+| `add_series` / `set_series` / `remove_series` | `name`; `values`, `colour` for an add; `colour`, `fill` (solid, hatch, marker), `trace`, `dash`, `axis` (right or left) and `hidden` for a set. |
+| `set_option` | `key` and `value`: title, subtitle, x_title, y_title, x_min, x_max, y_min, y_max, x_format, y_format, x_log, y_log, stack, horizontal, legend, labels, palette, grid, smooth, markers, donut, replay or look. |
+| `set_data` | `csv`: the whole data block. |
+
+A chart linked to a table (`data_from`) takes its data from that table, so data steps are refused there. A data point that an arrow is attached to cannot be removed. Example: `{"id":"drawing","revision":4,"element_id":"c1","ops":[{"op":"set_value","series":"2026","category":"Q2","value":150},{"op":"set_option","key":"legend","value":"bottom"}]}`
+
+Answer: as for `draw`, plus `chart` with the parsed type, categories, series, datum ids and the new `source`.
+
 ### `place`
 
 Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas. Each call takes one source.
@@ -364,6 +385,7 @@ Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas.
 | `sql` | CREATE TABLE statements: one ERD table per statement, with its keys, and a bound arrow for each reference. |
 | `table` | CSV or Markdown: an editable table. |
 | `timeline` | Timeline source: a first line `timeline`, then lane, track and event lines. A bad line is refused with its number. See `timeline.md`. |
+| `chart` | Chart source text, or a JSON object with `type`, `title`, `x`, `y`, `categories`, `series`, `functions` and `points` (plot). A bad source is refused with its line. Bar, line, area, pie, donut, scatter and plot; see the Charts section of the guide. |
 | `compose` | Docker Compose YAML (alias `docker_compose`): services and their dependencies, as editable shapes and arrows. |
 | `openapi` | OpenAPI or Swagger, JSON or YAML: the HTTP operations, grouped by their first tag. |
 | `excalidraw` | Excalidraw scene JSON: its shapes, text and arrows, translated into OpenDraw elements. External images are not loaded. |

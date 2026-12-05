@@ -780,7 +780,7 @@ pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
         "import_copy" => result(import_copy(s, args)),
         "draw" | "fill" | "letter" | "shapes" | "look" | "revise" | "place" | "pins"
         | "callouts" | "finish" | "get_state" | "layout_align" | "tidy" | "diagram" | "picture"
-        | "edit_content" | "timeline_edit" => result(drawing_call(s, name, args)),
+        | "edit_content" | "timeline_edit" | "chart_edit" => result(drawing_call(s, name, args)),
         _ => return None,
     })
 }
@@ -1092,6 +1092,7 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
             | "picture"
             | "edit_content"
             | "timeline_edit"
+            | "chart_edit"
     ) && rest.get("revision").is_none_or(Value::is_null)
     {
         return Err(failure(
