@@ -16,12 +16,16 @@ A replay is reconstructed from the drawing's elements and recorded strokes. It i
 
 ## Options
 
-- `crop`: `drawing` (the default: the ink, with padding), `all` (the same as `drawing`), `page` (the whole canvas), or an element id or group name (that element's bounds). A video cropped to an element includes the pen's travel to it.
+- `crop`: `drawing` (the default: the ink, with padding), `all` (the same as `drawing`), `page` (the whole canvas), or an element id or group name (that element's bounds). A video cropped to an element includes the pen's travel to it. A scene id frames that scene's rectangle exactly; a scene has no ink, so the ink is not used.
 - `scale`: pixels per world unit, from 0.05 to 8. Without it the longer side of the picture is 1600 pixels; the answer's `frame.pixels` shows the size. Do not combine it with `width`/`height` or `chrome`.
 - `width`, `height`: an exact output size, 16 to 4096 pixels on each side; give both. The crop is fitted into the output, centred and never distorted. A portrait video is `width` smaller than `height`. The answer's `frame.pixels` shows the result.
 - `theme`: `light` or `dark`. Pass it explicitly when the result must repeat.
 - `paper`: a colour such as `#fbf8f1`, or `none` for a transparent background (the PNG is RGBA).
-- `seconds`: the length of a replay, from 2 to 60 (default 8), for `mp4` and `gif`.
+- `seconds`: the length of a replay, from 2 to 60 (default 8), for `mp4` and `gif`. With scenes it goes up to 180.
+- `camera`: `auto`, `fixed` or `scenes`. `auto` (the default) uses the scenes when the drawing has any, or its frames, and otherwise a fixed camera. `fixed` frames the whole drawing (or `crop`) for the whole replay. `scenes` moves the camera between scenes in order.
+- `captions`: `true` shows the scene's label as a small lower-third while that scene is on screen. Off by default.
+- `rest`: `overview` (the default), `first` or `skip`. Elements outside every scene are drawn during the closing overview, at the start, or not at all.
+- With scenes, `crop` does not set the framing; the scenes do.
 - `show_tip`: shows the moving pen in a replay, and widens the crop to take it in.
 - `chrome`: **off by default.** `true` draws the app window frame, with its toolbar and panels around the drawing, instead of the canvas alone. It works for `png`, `mp4` and `gif`, at 1280×800, with the drawing fitted to the free part of the window (the answer's `frame` gives the zoom and view). It always shows the whole drawing: use `crop: "drawing"` and no `scale` or size. The frame is drawn, not captured; an `mp4` replays the drawing inside it. Without `ui_script` it is not a recording of what someone did in the app.
 - `ui_script`: with `chrome`, a list of synthetic clicks, drags and key presses replayed on a copy of the app, so the video shows how an option is chosen. The pointer ripples where it presses and keys show as keycaps. This is scripted playback for a demo, not a recording of a person using the app. The video is as long as the script (up to 60 seconds) and `seconds` is ignored. See [UI scripts](#ui-scripts).
@@ -74,6 +78,17 @@ Results give absolute paths. Report the path you were given. Do not build one yo
 - The last frame is the finished drawing. A timeline's clock and milestone pauses are part of the replay, not extra frames.
 - Choose `seconds` for the length of the drawing: 8–12 for a short hand drawing is a reasonable start.
 - `crop` `page` gives the whole picture; a crop to one element gives a close replay of that element.
+
+## Replay a tour with scenes
+
+Use scenes when a drawing has chapters that should each fill the frame, such as a feature tour. Each scene is an invisible numbered area. The replay glides to it, draws the elements inside it, holds, then glides on. Nothing is painted for a scene, and it never appears in a PNG, SVG, PDF or replay.
+
+1. Lay the chapters out apart on the canvas, with empty space between them.
+2. `scenes` with `{"suggest":"preview"}` proposes one area per chapter. Check the proposals, then `{"suggest":"apply"}` to add them, or `set` and `order` to fix them by hand.
+3. `look` with `crop` set to each scene's id, to check that each area frames what it should. The label of a scene is only for the editor and the caption.
+4. `export` with `{"format":"mp4","camera":"scenes"}`, then `wait`. Add `"captions":true` for the labels, and `"rest":"skip"` to leave out anything outside the scenes. The default draws it in the closing overview.
+
+An element belongs to the lowest-numbered scene that contains its centre. A connector belongs to the latest of its own scene and its two ends' scenes, so it is never drawn before both ends. A scene with no elements is a camera move only.
 
 ## Opening in the app
 
