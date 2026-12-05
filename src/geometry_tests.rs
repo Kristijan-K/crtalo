@@ -808,3 +808,41 @@ fn markdown_height_estimates_the_lines_the_card_shows() {
         markdown_max_scroll(&long)
     );
 }
+
+#[test]
+fn a_spot_on_a_picture_stays_on_its_pixel_through_a_crop() {
+    // A spot is a fraction of the whole picture, so after a crop it still lands on the same pixel.
+    let mut pic = shape("img", "image", 100.0, 100.0, 200.0, 200.0);
+    pic.image = Some(crate::scene::ImageData {
+        asset: "a.png".into(),
+        natural: [200.0, 200.0],
+        ..Default::default()
+    });
+    let spot = Some(Anchor::Spot([0.5, 0.5]));
+    assert!(close(
+        anchor_point(&pic, spot, None).unwrap(),
+        [200.0, 200.0]
+    ));
+    // The crop a Crop leaves: the box keeps the middle half of the picture.
+    pic.x = 150.0;
+    pic.y = 150.0;
+    (pic.w, pic.h) = (100.0, 100.0);
+    if let Some(data) = pic.image.as_mut() {
+        data.crop = Some([0.25, 0.25, 0.5, 0.5]);
+    }
+    assert!(
+        close(anchor_point(&pic, spot, None).unwrap(), [200.0, 200.0]),
+        "the same pixel after the crop"
+    );
+    // A spot the crop has cut away sits on the nearest visible edge.
+    let left = Some(Anchor::Spot([0.1, 0.1]));
+    assert!(close(
+        anchor_point(&pic, left, None).unwrap(),
+        [150.0, 150.0]
+    ));
+    let right = Some(Anchor::Spot([0.9, 0.9]));
+    assert!(close(
+        anchor_point(&pic, right, None).unwrap(),
+        [250.0, 250.0]
+    ));
+}

@@ -1,0 +1,810 @@
+//! Callouts on anything: an arrow from a spot on a picture, code line, table row, shape or the canvas
+//! to a note box placed beside its start, or to another element such as a screenshot. The arrow is
+//! bound to what it starts on, so the callout moves with it. A note goes where it covers nothing.
+use super::args::{self, Field, Object, Problems};
+use super::draw::{receipt, text_width, wrap};
+use super::{Draft, Host, Outcome, Profile, review};
+use crate::app::annotate::{arrow_between, callout_anchor, can_host, is_image, pin_host};
+use crate::geometry::{self, Index};
+use crate::scene::{Align, Anchor, Arrowhead, Author, Bindings, Document, Element, Font};
+use serde_json::{Value, json};
+
+/// Most callouts one call may place.
+const MAX_CALLOUTS: usize = 30;
+/// Longest note, in characters.
+const MAX_NOTE: usize = 300;
+/// Colour a callout takes when its call names none.
+pub const CALLOUT_COLOUR: &str = "#1971c2";
+/// Text of a note: its size, the width its lines wrap at, and the height of a line as a multiple of
+/// the size.
+const NOTE_SIZE: f32 = 16.0;
+const NOTE_WRAP: f32 = 220.0;
+const LINE_HEIGHT: f32 = 1.4;
+/// Space between a note's text and its edge, and the smallest note box.
+const NOTE_PAD: f32 = 12.0;
+const NOTE_MIN: [f32; 2] = [120.0, 44.0];
+const NOTE_CORNER: f32 = 12.0;
+const NOTE_TEXT: &str = "#1f2328";
+const ARROW_WIDTH: f32 = 2.0;
+/// Distances from the start at which a note is tried, nearest first.
+const DISTANCES: [f32; 3] = [90.0, 150.0, 220.0];
+/// Gap kept between a large host's edge and a note placed just outside it.
+const HOST_GAP: f32 = 40.0;
+/// A host at least this big in both directions counts as large: its notes go outside it.
+const LARGE: f32 = 200.0;
+/// Largest line or row number a call may name.
+const MAX_INDEX: u64 = 10_000;
+
+/// A rectangle as [left, top, right, bottom].
+type Rect4 = [f32; 4];
+
+const FIELDS: &[Field] = &[("callouts", &[])];
+const CALLOUT_FIELDS: &[Field] = &[
+    ("on", &["parent", "attach_to", "host"]),
+    ("at", &["position", "pos"]),
+    ("point", &["world", "xy"]),
+    ("line", &[]),
+    ("row", &[]),
+    ("note", &["label", "text"]),
+    ("to", &["target", "end"]),
+    ("color", &["colour", "stroke"]),
+];
+
+/// Where a callout starts, as its call asked for it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Start {
+    /// A fraction of the `on` element's box.
+    Fraction([f32; 2]),
+    Line(u32),
+    Row(u32),
+    /// A point on the canvas, in world units.
+    Point([f32; 2]),
+}
+
+/// What a callout's arrow ends on: a new note box with this text, or an element that already exists.
+#[derive(Clone, Debug, PartialEq)]
+enum Target {
+    Note(String),
+    Element(String),
+}
+
+/// One callout as its call asked for it, after checking.
+struct Wanted {
+    host: Option<String>,
+    anchor: Option<Anchor>,
+    start: [f32; 2],
+    target: Target,
+    colour: String,
+}
+
+/// The callouts tool: one arrow per callout, each with a note box or ending on an element.
+pub(super) fn callouts(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -> Outcome {
+    let mut problems = Problems::default();
+    let call = Object::read(arguments, "", FIELDS, &mut problems);
+    let items = call.list("callouts", MAX_CALLOUTS, &mut problems);
+    if items.is_empty() && problems.is_empty() {
+        problems.add("callouts", "give at least one callout");
+    }
+    let mut wanted = Vec::new();
+    for (i, item) in items.iter().enumerate() {
+        wanted.extend(read_callout(draft, item, i, &mut problems));
+    }
+    problems.check()?;
+
+    // Only a headless drawing has a page to keep notes on; an editor view is what the person sees.
+    let page = (draft.profile == Profile::Headless).then_some(draft.canvas);
+    let mut next = draft.document.clone();
+    let mut ids = Vec::new();
+    let mut report = Vec::new();
+    for callout in &wanted {
+        let (arrow, note) = add_callout(draft, &mut next, callout, page);
+        ids.push(arrow.clone());
+        ids.extend(note.clone());
+        report.push(json!({
+            "arrow": arrow,
+            "note": note,
+            "host": callout.host,
+            "anchor": callout.anchor,
+        }));
+    }
+    draft.accept(next, None, host)?;
+
+    let warnings = review::off_canvas(draft, &ids);
+    let mut result = receipt(draft, &ids, warnings);
+    result.value["callouts"] = json!(report);
+    Ok(result)
+}
+
+/// One entry of the callouts list, checked. None when it has a problem (already recorded).
+fn read_callout(draft: &Draft, item: &Value, i: usize, problems: &mut Problems) -> Option<Wanted> {
+    let path = args::at("callouts", i);
+    let object = Object::read(item, &path, CALLOUT_FIELDS, problems);
+    let on = object.id("on", problems);
+    let host_ok = check_on(draft, &object, on.as_deref(), problems);
+    let start = read_start(draft, &object, on.as_deref(), problems);
+    let target = read_target(draft, &object, on.as_deref(), problems);
+    let colour = read_colour(&object, problems);
+    if !host_ok {
+        return None;
+    }
+    let (host, anchor, start) = resolve_start(&draft.document, on.as_deref(), start?);
+    Some(Wanted {
+        host,
+        anchor,
+        start,
+        target: target?,
+        colour,
+    })
+}
+
+/// Whether `on`, when named, exists and can hold a callout's start.
+fn check_on(draft: &Draft, object: &Object, on: Option<&str>, problems: &mut Problems) -> bool {
+    let Some(id) = on else { return true };
+    match draft.element(id) {
+        None => {
+            let hint = args::closest(id, draft.document.elements.iter().map(|e| e.id.as_str()))
+                .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
+            problems.add(object.path("on"), format!("no element {id:?}{hint}"));
+            false
+        }
+        Some(e) if !can_host(&draft.document, e) => {
+            problems.add(
+                object.path("on"),
+                format!("{id:?} is a {}, which cannot hold a callout", e.kind),
+            );
+            false
+        }
+        Some(_) => true,
+    }
+}
+
+/// Where the callout starts, from exactly one of at, line, row or point. A line needs a code card and
+/// a row a table; at, line and row need `on`.
+fn read_start(
+    draft: &Draft,
+    object: &Object,
+    on: Option<&str>,
+    problems: &mut Problems,
+) -> Option<Start> {
+    let at = object.pair("at", 0.0..=1.0, problems);
+    let line = object.integer("line", 1..=MAX_INDEX, problems);
+    let row = object.integer("row", 0..=MAX_INDEX, problems);
+    let point = object.point("point", problems);
+    let start = match (at, line, row, point) {
+        (Some(fraction), None, None, None) => Start::Fraction(fraction),
+        (None, Some(n), None, None) => Start::Line(n as u32),
+        (None, None, Some(n), None) => Start::Row(n as u32),
+        (None, None, None, Some(p)) => Start::Point(p),
+        (None, None, None, None) => {
+            problems.add(
+                object.path("on"),
+                "say where it starts: at, line or row with on, or point",
+            );
+            return None;
+        }
+        _ => {
+            problems.add(object.path("at"), "give one start: at, line, row or point");
+            return None;
+        }
+    };
+    check_start_kind(draft, object, on, start, problems).then_some(start)
+}
+
+/// Whether a start fits what it is on: at, line and row need an element, and a line a code card and
+/// a row a table.
+fn check_start_kind(
+    draft: &Draft,
+    object: &Object,
+    on: Option<&str>,
+    start: Start,
+    problems: &mut Problems,
+) -> bool {
+    let kind = on.and_then(|id| draft.element(id)).map(|e| e.kind.as_str());
+    match (start, on, kind) {
+        (Start::Point(_), _, _) => true,
+        (_, None, _) => {
+            problems.add(object.path("on"), "at, line and row need on");
+            false
+        }
+        (Start::Line(_), _, Some("code")) | (Start::Row(_), _, Some("table")) => true,
+        (Start::Fraction(_), _, _) => true,
+        (Start::Line(_), _, _) => {
+            problems.add(object.path("line"), "line needs a code card on");
+            false
+        }
+        (Start::Row(_), _, _) => {
+            problems.add(object.path("row"), "row needs a table on");
+            false
+        }
+    }
+}
+
+/// The end of a callout: a note of text, or an element it points at. Exactly one of note and to.
+fn read_target(
+    draft: &Draft,
+    object: &Object,
+    on: Option<&str>,
+    problems: &mut Problems,
+) -> Option<Target> {
+    let note = object
+        .text("note", 4 * MAX_NOTE, problems)
+        .map(|t| t.trim().to_owned());
+    let to = object.id("to", problems);
+    match (note, to) {
+        (Some(note), None) if note.is_empty() => {
+            problems.add(object.path("note"), "is empty");
+            None
+        }
+        (Some(note), None) if note.chars().count() > MAX_NOTE => {
+            problems.add(
+                object.path("note"),
+                format!("must be at most {MAX_NOTE} characters"),
+            );
+            None
+        }
+        (Some(note), None) => Some(Target::Note(note)),
+        (None, Some(id)) => match draft.element(&id) {
+            None => {
+                let hint =
+                    args::closest(&id, draft.document.elements.iter().map(|e| e.id.as_str()))
+                        .map_or(String::new(), |k| format!("; did you mean `{k}`?"));
+                problems.add(object.path("to"), format!("no element {id:?}{hint}"));
+                None
+            }
+            Some(_) if Some(id.as_str()) == on => {
+                problems.add(
+                    object.path("to"),
+                    "cannot be the element the callout starts on",
+                );
+                None
+            }
+            Some(_) => Some(Target::Element(id)),
+        },
+        (Some(_), Some(_)) => {
+            problems.add(object.path("to"), "give a note or to, not both");
+            None
+        }
+        (None, None) => {
+            problems.add(object.path("note"), "give a note, or to an element");
+            None
+        }
+    }
+}
+
+/// The colour of a callout's arrow and note outline: a #rrggbb colour, or the default.
+fn read_colour(object: &Object, problems: &mut Problems) -> String {
+    match object.colour("color", problems) {
+        Some(colour) if colour.starts_with('#') => colour,
+        Some(_) => {
+            problems.add(object.path("color"), "a callout needs a #rrggbb colour");
+            CALLOUT_COLOUR.to_owned()
+        }
+        None => CALLOUT_COLOUR.to_owned(),
+    }
+}
+
+/// The host the arrow binds to, the anchor it starts at, and the point it starts from. A spot on a
+/// picture becomes a spot on the whole picture, so it keeps its pixel through crops.
+fn resolve_start(
+    document: &Document,
+    on: Option<&str>,
+    start: Start,
+) -> (Option<String>, Option<Anchor>, [f32; 2]) {
+    let host = match (start, on) {
+        (_, Some(id)) => document.elements.iter().find(|e| e.id == id),
+        (Start::Point(p), None) => {
+            pin_host(document, p).and_then(|id| document.elements.iter().find(|e| e.id == id))
+        }
+        _ => None,
+    };
+    let Some(host) = host else {
+        let point = match start {
+            Start::Point(p) => p,
+            _ => [0.0, 0.0],
+        };
+        return (None, None, point);
+    };
+    let anchor = match start {
+        Start::Fraction(f) if is_image(host) => {
+            let rotated = geometry::rotate(
+                [host.x + host.w * f[0], host.y + host.h * f[1]],
+                geometry::centre(host),
+                host.rotation,
+            );
+            callout_anchor(document, host, rotated)
+        }
+        Start::Fraction(f) => Some(Anchor::At(f)),
+        Start::Line(n) => Some(Anchor::Line(n)),
+        Start::Row(n) => Some(Anchor::Row(n)),
+        Start::Point(p) => callout_anchor(document, host, p),
+    };
+    let point = match start {
+        Start::Point(p) => p,
+        _ => [0.0, 0.0],
+    };
+    let at = geometry::anchor_point(host, anchor, None).unwrap_or(point);
+    (Some(host.id.clone()), anchor, at)
+}
+
+/// Add one callout to `next`: its note box (when it has one) and its arrow. Returns the ids of the
+/// arrow and the note.
+fn add_callout(
+    draft: &mut Draft,
+    next: &mut Document,
+    callout: &Wanted,
+    page: Option<Rect4>,
+) -> (String, Option<String>) {
+    let name = draft.new_id();
+    let group = draft.group(&name);
+    let (end_id, end_point, note_id) = match &callout.target {
+        Target::Element(id) => {
+            let centre = next
+                .elements
+                .iter()
+                .find(|e| &e.id == id)
+                .map(geometry::centre)
+                .unwrap_or(callout.start);
+            (id.clone(), centre, None)
+        }
+        Target::Note(text) => {
+            let lines = wrap(text, NOTE_WRAP, NOTE_SIZE, Font::Sans);
+            let size = note_size(&lines);
+            let at = place_note(next, callout.start, size, callout.host.as_deref(), page);
+            let id = draft.new_id();
+            let boxed = note_element(&id, at, size, &lines, callout, &group);
+            let centre = geometry::centre(&boxed);
+            next.elements.push(boxed);
+            (id.clone(), centre, Some(id))
+        }
+    };
+    let mut arrow = arrow_between(callout.start, end_point);
+    arrow.id = draft.new_id();
+    arrow.bindings = Some(Bindings {
+        start_id: callout.host.clone(),
+        start_anchor: callout.anchor,
+        end_id: Some(end_id),
+        end_anchor: None,
+    });
+    arrow.style.stroke = callout.colour.clone();
+    arrow.style.stroke_width = ARROW_WIDTH;
+    arrow.style.arrow_end = Some(Arrowhead::Triangle);
+    arrow.parent = callout.host.clone();
+    arrow.group = Some(group);
+    arrow.author = Some(Author::Ai);
+    let arrow_id = arrow.id.clone();
+    next.elements.push(arrow);
+    (arrow_id, note_id)
+}
+
+/// The size of a note box that holds its wrapped lines, with padding, and is never smaller than
+/// the minimum.
+fn note_size(lines: &[String]) -> [f32; 2] {
+    let widest = lines
+        .iter()
+        .map(|line| text_width(line, NOTE_SIZE, Font::Sans))
+        .fold(0.0_f32, f32::max);
+    let tall = lines.len().max(1) as f32 * NOTE_SIZE * LINE_HEIGHT;
+    [
+        (widest + 2.0 * NOTE_PAD).max(NOTE_MIN[0]),
+        (tall + 2.0 * NOTE_PAD).max(NOTE_MIN[1]),
+    ]
+}
+
+/// A note box at `at` (its top left corner), with the wrapped text in it, outlined in the callout's
+/// colour and in the callout's group and host.
+fn note_element(
+    id: &str,
+    at: [f32; 2],
+    size: [f32; 2],
+    lines: &[String],
+    callout: &Wanted,
+    group: &str,
+) -> Element {
+    let mut e = Element::new("rect", 0.0, 0.0);
+    e.id = id.to_owned();
+    (e.x, e.y) = (at[0], at[1]);
+    (e.w, e.h) = (size[0], size[1]);
+    e.label = Some(lines.join("\n"));
+    e.style.corner_radius = NOTE_CORNER;
+    e.style.stroke = callout.colour.clone();
+    e.style.fill = "#ffffff".into();
+    e.style.font_size = Some(NOTE_SIZE);
+    e.style.align = Some(Align::Left);
+    e.style.text_color = Some(NOTE_TEXT.into());
+    e.parent = callout.host.clone();
+    e.group = Some(group.to_owned());
+    e.author = Some(Author::Ai);
+    e
+}
+
+/// Where a note of `size` goes beside `start`, as its top left corner. The first candidate that
+/// covers nothing wins; when none is free, the one that covers least.
+fn place_note(
+    document: &Document,
+    start: [f32; 2],
+    size: [f32; 2],
+    host: Option<&str>,
+    page: Option<Rect4>,
+) -> [f32; 2] {
+    let index = Index::new(document);
+    let host_box = host
+        .and_then(|id| document.elements.iter().find(|e| e.id == id))
+        .map(|e| geometry::bounds(&index, e));
+    let covered = obstacles(document, start, host);
+    let mut best: Option<([f32; 2], f32)> = None;
+    for at in candidates(start, size, host_box) {
+        let score = overlap_score(rect_at(at, size), &covered, page);
+        if score <= 0.0 {
+            return at;
+        }
+        if best.is_none_or(|(_, least)| score < least) {
+            best = Some((at, score));
+        }
+    }
+    best.map_or(start, |(at, _)| at)
+}
+
+/// The rectangles a new note must not cover: every visible element, the host included, except the
+/// host's own parents and any frame or lane that holds the start.
+fn obstacles(document: &Document, start: [f32; 2], host: Option<&str>) -> Vec<Rect4> {
+    let index = Index::new(document);
+    let parents = ancestors(document, host);
+    document
+        .elements
+        .iter()
+        .filter(|e| !e.hidden && !parents.contains(&e.id))
+        .map(|e| (e, geometry::bounds(&index, e)))
+        .filter(|(e, bounds)| {
+            !(matches!(e.kind.as_str(), "frame" | "lane") && holds(*bounds, start))
+        })
+        .map(|(_, bounds)| bounds)
+        .collect()
+}
+
+/// The ids of the host's parents, nearest first. A cycle in bad data stops the walk.
+fn ancestors(document: &Document, host: Option<&str>) -> Vec<String> {
+    let mut chain: Vec<String> = Vec::new();
+    let mut current = host.map(str::to_owned);
+    for _ in 0..document.elements.len() {
+        let parent = current
+            .as_ref()
+            .and_then(|id| document.elements.iter().find(|e| &e.id == id))
+            .and_then(|e| e.parent.clone());
+        let Some(parent) = parent else { break };
+        if chain.contains(&parent) {
+            break;
+        }
+        chain.push(parent.clone());
+        current = Some(parent);
+    }
+    chain
+}
+
+/// Whether a rectangle holds a point.
+fn holds(rect: Rect4, point: [f32; 2]) -> bool {
+    point[0] >= rect[0] && point[0] <= rect[2] && point[1] >= rect[1] && point[1] <= rect[3]
+}
+
+/// The top left corners to try for a note, in order. A large host gets the spots just outside its
+/// edges, nearest edge first. Then the spots beside the start: right, left, above and below, at each
+/// distance in turn.
+fn candidates(start: [f32; 2], size: [f32; 2], host: Option<Rect4>) -> Vec<[f32; 2]> {
+    let [w, h] = size;
+    let [ax, ay] = start;
+    let mut out = Vec::new();
+    if let Some([l, t, r, b]) =
+        host.filter(|rect| rect[2] - rect[0] >= LARGE && rect[3] - rect[1] >= LARGE)
+    {
+        let mut sides = vec![
+            (ax - l, [l - HOST_GAP - w, ay - h / 2.0]),
+            (r - ax, [r + HOST_GAP, ay - h / 2.0]),
+            (ay - t, [ax - w / 2.0, t - HOST_GAP - h]),
+            (b - ay, [ax - w / 2.0, b + HOST_GAP]),
+        ];
+        sides.sort_by(|(near, _), (far, _)| near.abs().total_cmp(&far.abs()));
+        out.extend(sides.into_iter().map(|(_, at)| at));
+    }
+    for d in DISTANCES {
+        out.push([ax + d, ay - h / 2.0]);
+        out.push([ax - d - w, ay - h / 2.0]);
+        out.push([ax - w / 2.0, ay - d - h]);
+        out.push([ax - w / 2.0, ay + d]);
+    }
+    out
+}
+
+/// A rectangle of `size` with its top left corner at `at`.
+fn rect_at(at: [f32; 2], size: [f32; 2]) -> Rect4 {
+    [at[0], at[1], at[0] + size[0], at[1] + size[1]]
+}
+
+/// How much of a note at `rect` lies over what it must not cover, and off the page. Zero is free.
+fn overlap_score(rect: Rect4, covered: &[Rect4], page: Option<Rect4>) -> f32 {
+    let over: f32 = covered.iter().map(|other| shared_area(rect, *other)).sum();
+    let off_page = page.map_or(0.0, |p| area(rect) - shared_area(rect, p));
+    over + off_page
+}
+
+/// The area two rectangles share.
+fn shared_area(a: Rect4, b: Rect4) -> f32 {
+    (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0)
+}
+
+/// The area of a rectangle.
+fn area(rect: Rect4) -> f32 {
+    (rect[2] - rect[0]).max(0.0) * (rect[3] - rect[1]).max(0.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::testing::{fails, run};
+    use super::super::{Draft, Mode, Profile};
+    use super::*;
+    use crate::scene::{CodeData, ImageData, TableData};
+
+    fn draft(document: Document) -> Draft {
+        Draft::new(document, 0, Profile::Headless, Mode::Annotate)
+    }
+
+    /// An element of `kind` with its top left corner at (x, y) and size (w, h).
+    fn block(id: &str, kind: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = Element::new(kind, 0.0, 0.0);
+        (e.id, e.x, e.y, e.w, e.h) = (id.into(), x, y, w, h);
+        e
+    }
+
+    /// A picture `id` with its top left corner at (x, y) and size (w, h).
+    fn picture(id: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+        let mut e = block(id, "image", x, y, w, h);
+        e.image = Some(ImageData {
+            asset: format!("sha256-{}.png", "0".repeat(64)),
+            natural: [w, h],
+            ..ImageData::default()
+        });
+        e
+    }
+
+    /// The rectangle an element covers, as [left, top, right, bottom].
+    fn rect_of(e: &Element) -> Rect4 {
+        [e.x, e.y, e.x + e.w, e.y + e.h]
+    }
+
+    /// The note boxes a call made: Ai rectangles.
+    fn notes(d: &Draft) -> Vec<&Element> {
+        d.document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "rect" && matches!(e.author, Some(Author::Ai)))
+            .collect()
+    }
+
+    /// The arrows in the draft.
+    fn arrows(d: &Draft) -> Vec<&Element> {
+        d.document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "arrow")
+            .collect()
+    }
+
+    #[test]
+    fn three_notes_on_a_picture_sit_apart_outside_it_and_on_the_page() {
+        let mut d = draft(Document {
+            elements: vec![picture("img", 300.0, 200.0, 200.0, 200.0)],
+            ..Document::default()
+        });
+        let value = run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [
+                {"on": "img", "at": [0.3, 0.3], "note": "Login fails here"},
+                {"on": "img", "at": [0.7, 0.4], "note": "Retry shows a spinner"},
+                {"on": "img", "at": [0.5, 0.8], "note": "Error appears"},
+            ]}),
+        );
+        let found = notes(&d);
+        assert_eq!(found.len(), 3);
+        let picture = rect_of(d.document.elements.iter().find(|e| e.id == "img").unwrap());
+        for (i, note) in found.iter().enumerate() {
+            let at = rect_of(note);
+            assert_eq!(
+                shared_area(at, picture),
+                0.0,
+                "note {i} is outside the picture"
+            );
+            assert!(at[0] >= 0.0 && at[1] >= 0.0 && at[2] <= 1200.0 && at[3] <= 800.0);
+            for other in &found[i + 1..] {
+                assert_eq!(shared_area(at, rect_of(other)), 0.0, "notes do not overlap");
+            }
+        }
+        assert_eq!(value["callouts"][0]["host"], "img");
+        assert!(value["callouts"][0]["anchor"]["spot"].is_array());
+        assert_eq!(arrows(&d).len(), 3);
+        assert!(
+            arrows(&d)
+                .iter()
+                .all(|a| a.parent.as_deref() == Some("img"))
+        );
+        assert_eq!(found[0].label.as_deref(), Some("Login fails here"));
+    }
+
+    #[test]
+    fn a_note_never_covers_an_element_that_is_already_there() {
+        let mut d = draft(Document {
+            elements: vec![block("blocker", "rect", 240.0, 160.0, 200.0, 120.0)],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"point": [200, 200], "note": "Hi"}]}),
+        );
+        let blocker = rect_of(
+            d.document
+                .elements
+                .iter()
+                .find(|e| e.id == "blocker")
+                .unwrap(),
+        );
+        let note = notes(&d)[0];
+        assert_eq!(shared_area(rect_of(note), blocker), 0.0);
+        assert!(
+            note.w >= NOTE_MIN[0] && note.h >= NOTE_MIN[1],
+            "the minimum size"
+        );
+    }
+
+    #[test]
+    fn to_binds_the_arrow_to_an_element_and_makes_no_note() {
+        let mut d = draft(Document {
+            elements: vec![picture("shot", 600.0, 100.0, 200.0, 200.0)],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"point": [200, 200], "to": "shot"}]}),
+        );
+        assert!(notes(&d).is_empty(), "no note box");
+        let arrow = arrows(&d)[0];
+        assert_eq!(
+            arrow.bindings.as_ref().unwrap().end_id.as_deref(),
+            Some("shot")
+        );
+        assert!(arrow.parent.is_none(), "the blank canvas has no host");
+    }
+
+    #[test]
+    fn a_code_line_and_a_table_row_start_their_arrows_there() {
+        let mut code = block("code", "code", 100.0, 100.0, 300.0, 200.0);
+        code.code = Some(CodeData {
+            text: "a\nb\nc\nd".into(),
+            ..CodeData::default()
+        });
+        let mut table = block("tbl", "table", 100.0, 400.0, 300.0, 120.0);
+        table.table = Some(TableData {
+            rows: vec![vec!["h".into()], vec!["one".into()], vec!["two".into()]],
+            header: true,
+            row_ids: Vec::new(),
+        });
+        let mut d = draft(Document {
+            elements: vec![code, table],
+            ..Document::default()
+        });
+        let value = run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [
+                {"on": "code", "line": 2, "note": "Here"},
+                {"on": "tbl", "row": 1, "note": "Row"},
+            ]}),
+        );
+        assert_eq!(value["callouts"][0]["anchor"], json!({"line": 2}));
+        assert_eq!(value["callouts"][1]["anchor"], json!({"row": 1}));
+        let starts: Vec<Option<Anchor>> = arrows(&d)
+            .iter()
+            .map(|a| a.bindings.as_ref().unwrap().start_anchor)
+            .collect();
+        assert_eq!(starts, [Some(Anchor::Line(2)), Some(Anchor::Row(1))]);
+    }
+
+    #[test]
+    fn line_and_row_are_checked_against_their_kind_and_name_their_path() {
+        let mut d = draft(Document {
+            elements: vec![block("box", "rect", 400.0, 400.0, 160.0, 100.0)],
+            ..Document::default()
+        });
+        let message = fails(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "box", "line": 2, "note": "x"}]}),
+        );
+        assert!(message.contains("callouts[0].line"), "{message}");
+        let message = fails(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "box", "row": 1, "note": "x"}]}),
+        );
+        assert!(message.contains("callouts[0].row"), "{message}");
+        assert!(arrows(&d).is_empty(), "nothing was added");
+    }
+
+    #[test]
+    fn exactly_one_of_note_and_to_and_one_start() {
+        let mut d = draft(Document {
+            elements: vec![block("box", "rect", 400.0, 400.0, 160.0, 100.0)],
+            ..Document::default()
+        });
+        let both = fails(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"point": [10, 10], "note": "x", "to": "box"}]}),
+        );
+        assert!(both.contains("not both"), "{both}");
+        let neither = fails(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"point": [10, 10]}]}),
+        );
+        assert!(
+            neither.contains("give a note, or to an element"),
+            "{neither}"
+        );
+        let two_starts = fails(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "box", "at": [0.5, 0.5], "line": 1, "note": "x"}]}),
+        );
+        assert!(two_starts.contains("one start"), "{two_starts}");
+        let no_on = fails(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"at": [0.5, 0.5], "note": "x"}]}),
+        );
+        assert!(no_on.contains("need on"), "{no_on}");
+        assert!(arrows(&d).is_empty(), "nothing was added");
+    }
+
+    #[test]
+    fn thirty_one_callouts_are_refused_and_an_unknown_host_is_named() {
+        let mut d = draft(Document {
+            elements: vec![block("box", "rect", 400.0, 400.0, 160.0, 100.0)],
+            ..Document::default()
+        });
+        let many: Vec<Value> = (0..31)
+            .map(|i| json!({"point": [i * 10, 10], "note": "x"}))
+            .collect();
+        let message = fails(&mut d, "callouts", json!({"callouts": many}));
+        assert!(message.contains("at most 30"), "{message}");
+        let message = fails(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "bxo", "at": [0.5, 0.5], "note": "x"}]}),
+        );
+        assert!(message.contains("callouts[0].on"), "{message}");
+        assert!(message.contains("did you mean"), "{message}");
+    }
+
+    #[test]
+    fn a_point_on_a_picture_starts_on_its_spot_and_one_on_nothing_starts_loose() {
+        let mut d = draft(Document {
+            elements: vec![picture("img", 300.0, 200.0, 200.0, 200.0)],
+            ..Document::default()
+        });
+        let value = run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [
+                {"point": [350, 300], "note": "On the picture"},
+                {"point": [50, 50], "note": "On nothing"},
+            ]}),
+        );
+        assert_eq!(value["callouts"][0]["host"], "img");
+        assert!(value["callouts"][1]["host"].is_null());
+        let starts: Vec<Option<String>> = arrows(&d)
+            .iter()
+            .map(|a| a.bindings.as_ref().unwrap().start_id.clone())
+            .collect();
+        assert_eq!(starts, [Some("img".into()), None]);
+    }
+}
