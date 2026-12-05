@@ -3,7 +3,7 @@
 use super::command::Tool;
 use super::{AppState, Modal};
 use crate::geometry;
-use crate::scene::{Anchor, Arrowhead, Author, Bindings, Document, Element, ImageData, Trace};
+use crate::scene::{Align, Anchor, Arrowhead, Author, Bindings, Document, Element, ImageData, Trace};
 use rune::{ClipboardContent, ClipboardImage, TextEdit, Tx};
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -46,6 +46,12 @@ pub struct ImageTool {
 const TRACE_OPACITY: f32 = 0.35;
 /// Diameter of a pin marker, in world units.
 const PIN_SIZE: f32 = 32.0;
+/// Size and width of a pin's note text, the height of one line as a multiple of the size, and where
+/// the note's top left corner sits from its pin's centre. The canvas API and the UI both use these.
+pub const NOTE_SIZE: f32 = 16.0;
+pub const NOTE_WIDTH: f32 = 240.0;
+pub const LINE_HEIGHT: f32 = 1.4;
+pub const NOTE_OFFSET: [f32; 2] = [22.0, -12.0];
 /// Size of the text box a callout's note goes into, in world units.
 const CALLOUT_SIZE: [f32; 2] = [180.0, 56.0];
 /// A drag shorter than this (world units) is a click.
@@ -241,6 +247,27 @@ fn picture_ids(document: &Document) -> HashSet<&str> {
         .filter(|e| is_image(e))
         .map(|e| e.id.as_str())
         .collect()
+}
+
+/// The pin the selection is, when exactly one pin is selected.
+pub fn selected_pin<'a>(document: &'a Document, selected: &[String]) -> Option<&'a Element> {
+    let [id] = selected else { return None };
+    let pictures = picture_ids(document);
+    document
+        .elements
+        .iter()
+        .find(|e| &e.id == id && is_pin(&pictures, e))
+}
+
+/// The note of a pin: the text in the pin's group on the same host, as `with_pins` reads it.
+pub fn note_of<'a>(document: &'a Document, pin: &Element) -> Option<&'a Element> {
+    let group = pin.group.as_ref()?;
+    document.elements.iter().find(|e| {
+        e.kind == "text"
+            && e.id != pin.id
+            && e.group.as_ref() == Some(group)
+            && e.parent == pin.parent
+    })
 }
 
 /// The number a pin reads as, given the ids of the pictures in its document. An ellipse is a pin
@@ -919,12 +946,57 @@ impl AppState {
 
     /// Select a note box and open the inline editor in it, so the note is typed straight away.
     fn edit_note(&mut self, box_id: String) {
-        self.selected = vec![box_id.clone()];
-        self.edit_id = Some(box_id);
+        self.open_note_editor(box_id, "");
+    }
+
+    /// Select the note text `id` and open the inline editor in it, showing `text`.
+    fn open_note_editor(&mut self, id: String, text: &str) {
+        self.selected = vec![id.clone()];
+        self.edit_id = Some(id);
         self.draft_text = None;
-        self.edit = TextEdit::new("");
+        self.edit = TextEdit::new(text.to_owned());
         self.edit.focused = true;
         self.modal = Modal::Text;
+    }
+
+    /// Edit the note of the selected pin, typing into it at once. A pin without a note gets one,
+    /// beside it in the pin's colour, in the same group as the pin, the way the canvas API places a
+    /// pin's note. The pin keeps its number and host; its note, when it has one, is edited in place.
+    pub(super) fn edit_pin_note(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let Some(pin) = selected_pin(&self.store.document, &self.selected).cloned() else {
+            return;
+        };
+        if let Some(note) = note_of(&self.store.document, &pin) {
+            let (id, text) = (note.id.clone(), note.label.clone().unwrap_or_default());
+            self.open_note_editor(id, &text);
+            return;
+        }
+        let group = format!("grp_{}", pin.id);
+        let centre = [pin.x + pin.w / 2.0, pin.y + pin.h / 2.0];
+        let mut note = Element::new(
+            "text",
+            centre[0] + NOTE_OFFSET[0],
+            centre[1] + NOTE_OFFSET[1],
+        );
+        note.w = NOTE_WIDTH;
+        note.h = NOTE_SIZE * LINE_HEIGHT;
+        note.style.font_size = Some(NOTE_SIZE);
+        note.style.align = Some(Align::Left);
+        note.style.text_color = Some(pin.style.stroke.clone());
+        note.parent = pin.parent.clone();
+        note.group = Some(group.clone());
+        note.author = Some(Author::User);
+        let id = note.id.clone();
+        let mut next = self.store.document.clone();
+        if let Some(e) = next.elements.iter_mut().find(|e| e.id == pin.id) {
+            e.group = Some(group);
+        }
+        next.elements.push(note);
+        self.commit(next);
+        self.open_note_editor(id, "");
     }
 }
 
@@ -2026,5 +2098,100 @@ mod tests {
             callout_anchor(&doc, &life, far),
             Some(Anchor::At(_))
         ));
+    }
+}
+
+
+#[cfg(test)]
+mod pin_note_tests {
+    use super::*;
+    use crate::app::Modal;
+    use crate::app::AppState;
+    use crate::app::command::Command;
+    use crate::app::tests::state;
+    use rune::TextEdit;
+
+    /// A box with a numbered pin (2) on it, the pin selected and no note yet.
+    fn with_pin() -> AppState {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        let mut box_ = Element::new("rect", 400.0, 400.0);
+        (box_.id, box_.w, box_.h) = ("box".into(), 160.0, 100.0);
+        doc.elements.push(box_);
+        let mut pin = make_pin([420.0, 420.0], 2, "#e03131");
+        pin.id = "pin".into();
+        pin.parent = Some("box".into());
+        doc.elements.push(pin);
+        s.store.document = doc;
+        s.selected = vec!["pin".into()];
+        s
+    }
+
+    fn notes(s: &AppState) -> Vec<Element> {
+        s.store
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "text")
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn editing_a_pin_without_a_note_adds_one_in_its_group_and_keeps_the_pin() {
+        let mut s = with_pin();
+        let start = s.store.revision;
+        s.edit_pin_note();
+        assert!(matches!(s.modal, Modal::Text));
+        let all = notes(&s);
+        assert_eq!(all.len(), 1);
+        let note = &all[0];
+        assert_eq!(note.group.as_deref(), Some("grp_pin"));
+        assert_eq!(note.parent.as_deref(), Some("box"), "same host as the pin");
+        assert_eq!(s.edit_id.as_deref(), Some(note.id.as_str()));
+        let pin = s.store.document.elements.iter().find(|e| e.id == "pin").unwrap();
+        assert_eq!(pin.label.as_deref(), Some("2"), "number kept");
+        assert_eq!(pin.parent.as_deref(), Some("box"), "host kept");
+        assert_eq!(pin.group.as_deref(), Some("grp_pin"));
+        assert_eq!(s.store.revision, start + 1, "one undo step");
+    }
+
+    #[test]
+    fn typed_note_is_saved_and_editing_again_reopens_it_without_a_second_note() {
+        let mut s = with_pin();
+        s.edit_pin_note();
+        s.edit = TextEdit::new("Login fails");
+        s.finish_text(false);
+        assert!(matches!(s.modal, Modal::None));
+        assert_eq!(notes(&s)[0].label.as_deref(), Some("Login fails"));
+        s.selected = vec!["pin".into()];
+        s.edit_pin_note();
+        assert_eq!(notes(&s).len(), 1, "no second note");
+        assert!(matches!(s.modal, Modal::Text));
+        assert_eq!(s.edit.text, "Login fails");
+    }
+
+    #[test]
+    fn one_undo_removes_a_note_that_was_just_added() {
+        let mut s = with_pin();
+        s.edit_pin_note();
+        s.finish_text(true);
+        assert_eq!(notes(&s).len(), 1, "the note exists, still empty");
+        s.undo(false);
+        assert!(notes(&s).is_empty());
+        let pin = s.store.document.elements.iter().find(|e| e.id == "pin").unwrap();
+        assert_eq!(pin.group, None);
+    }
+
+    #[test]
+    fn the_note_command_needs_exactly_one_pin_selected() {
+        let mut s = with_pin();
+        assert!(s.can(&Command::EditPinNote));
+        s.selected = vec!["box".into()];
+        assert!(!s.can(&Command::EditPinNote));
+        let before = s.store.document.clone();
+        s.edit_pin_note();
+        assert_eq!(s.store.document, before);
+        assert!(matches!(s.modal, Modal::None));
     }
 }

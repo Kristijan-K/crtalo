@@ -263,12 +263,13 @@ fn diagram() -> Tool {
         title: "Edit architecture diagrams",
         read_only: false,
         destructive: false,
-        description: r##"Edit ERD fields and lane membership atomically. Read get_state full: table.rows[0][0] is the title; each later rows[i] is [name,type,key] with ID in row_ids[i]. Retain field IDs on edits; relationships follow them and referenced-field deletion is refused. Null lane detaches. Move lanes with revise; children follow. Example: {"parents":[{"id":"s7","lane":null}]}"##,
+        description: r##"Edit ERD fields, lane membership and swimlane order atomically. Read get_state full: table.rows[0][0] is the title; each later rows[i] is [name,type,key] with ID in row_ids[i]. Retain field IDs on edits; relationships follow them and referenced-field deletion is refused. Null lane detaches. Move lanes with revise; children follow. lanes reorders a swimlane within its stack (position 0 is the top or left), carrying its contents and the lanes it passes; membership and arrows are kept. Example: {"parents":[{"id":"s7","lane":null}]} or {"lanes":[{"id":"lane_b","position":0}]}"##,
         schema: object(
             &[],
             json!({
                 "tables":list(object(&["id","title","fields"],json!({"id":{"type":"string"},"title":{"type":"string"},"fields":erd_fields()}))),
-                "parents":list(object(&["id","lane"],json!({"id":{"type":"string"},"lane":{"description":"Lane id, or null to detach","type":["string","null"]}})))
+                "parents":list(object(&["id","lane"],json!({"id":{"type":"string"},"lane":{"description":"Lane id, or null to detach","type":["string","null"]}}))),
+                "lanes":list(object(&["id","position"],json!({"id":{"type":"string"},"position":{"type":"integer","minimum":0,"description":"Index in the lane stack, 0 for the top or left"}})))
             }),
         ),
     }
@@ -328,9 +329,9 @@ fn pins() -> Tool {
         title: "Pin numbered markers",
         read_only: false,
         destructive: false,
-        description: r##"Numbered pins on anything: a picture, code card, table, shape or the canvas. A pin belongs to what it is on and moves with it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing. Example: {"pins":[{"at":[420,180],"note":"Login fails here"},{"at":[600,240]}]}"##,
+        description: r##"Numbered pins on anything: a picture, code card, table, shape or the canvas. A pin belongs to what it is on and moves with it. Pins on a picture count on their own; all other pins count 1, 2, 3 across the drawing. To renumber a series without adding a pin, give only renumber (pins keep their hosts, groups and notes; only numbers change, in document order). Example: {"pins":[{"at":[420,180],"note":"Login fails here"},{"at":[600,240]}]} or {"renumber":["canvas"]}"##,
         schema: object(
-            &["pins"],
+            &[],
             json!({
                 "pins": {"type":"array","maxItems":50,"items": object(&["at"], json!({
                     "at": point(),

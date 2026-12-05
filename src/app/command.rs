@@ -160,6 +160,12 @@ pub enum Command {
     SaveStamp,
     /// Number the pins in the series of the selected pins, or in every series when no pin is selected.
     RenumberPins,
+    /// Edit the note of the selected pin, adding one beside it when it has none.
+    EditPinNote,
+    /// Insert a swimlane directly before or after the selected lane in its stack.
+    InsertLane { after: bool },
+    /// Move the selected lane one place earlier (up or left) or later (down or right) in its stack.
+    MoveLane { later: bool },
     /// Insert a default-size element of this tool's shape kind at the pointer.
     Insert,
     OpenText,
@@ -230,6 +236,16 @@ impl AppState {
                 !busy
                     && !super::annotate::series_to_renumber(&self.store.document, &self.selected)
                         .is_empty()
+            }
+            Command::EditPinNote => {
+                !busy && super::annotate::selected_pin(&self.store.document, &self.selected).is_some()
+            }
+            Command::InsertLane { .. } => !busy && self.single_lane_position().is_some(),
+            Command::MoveLane { later } => {
+                !busy
+                    && self.single_lane_position().is_some_and(|(index, count)| {
+                        if *later { index + 1 < count } else { index > 0 }
+                    })
             }
             Command::Undo => !busy && self.store.can_undo(),
             Command::Redo => !busy && self.store.can_redo(),
@@ -324,6 +340,9 @@ impl AppState {
             Command::Group => self.group_selected(),
             Command::SaveStamp => self.begin_save_stamp(),
             Command::RenumberPins => self.renumber_pins_selected(),
+            Command::EditPinNote => self.edit_pin_note(),
+            Command::InsertLane { after } => self.insert_lane_beside(after),
+            Command::MoveLane { later } => self.move_lane(later),
             Command::Ungroup => self.ungroup_selected(),
             Command::Lock => self.set_locked(true),
             Command::Unlock => self.set_locked(false),
@@ -382,6 +401,15 @@ impl AppState {
 
     /// A right-click: selects the element under it (if any, and not already part of the
     /// selection) before showing the context menu at `window_point`.
+    /// The index and stack size of the selected lane, when exactly one lane is selected and its
+    /// stack can move.
+    fn single_lane_position(&self) -> Option<(usize, usize)> {
+        let [id] = self.selected.as_slice() else {
+            return None;
+        };
+        crate::architecture::stack_position(&self.store.document, id).ok()
+    }
+
     pub fn open_context_menu(&mut self, world: [f32; 2], window_point: [f32; 2]) {
         if self.modal != Modal::None || self.gesture_active() || self.presenting() {
             return;

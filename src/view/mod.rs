@@ -294,6 +294,11 @@ const MENU: &[(&str, Command)] = &[
     ("Paste style", Command::PasteStyle),
     ("Save as stamp", Command::SaveStamp),
     ("Renumber pins", Command::RenumberPins),
+    ("Edit pin note", Command::EditPinNote),
+    ("Insert lane above or left", Command::InsertLane { after: false }),
+    ("Insert lane below or right", Command::InsertLane { after: true }),
+    ("Move lane up or left", Command::MoveLane { later: false }),
+    ("Move lane down or right", Command::MoveLane { later: true }),
 ];
 
 fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
