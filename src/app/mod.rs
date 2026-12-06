@@ -30,6 +30,7 @@ pub(crate) mod tests;
 pub mod text;
 mod theme;
 pub mod timeline;
+pub(crate) mod tutorial_state;
 
 use crate::scene_frame::{self, SceneReplay};
 pub use assist::{AiPanel, RunView};
@@ -102,6 +103,8 @@ pub enum Modal {
     Export,
     /// The Open or Save As dialog is open. See files.rs.
     Files,
+    /// Searchable, offline tutorials. The library never changes the drawing.
+    Tutorials,
 }
 
 enum DocumentAction {
@@ -167,6 +170,8 @@ pub struct AppState {
     pub paste_choice: Option<paste::PasteChoice>,
     /// The image tool: what a drag over the selected picture does, and a crop waiting for Enter.
     pub image_tool: annotate::ImageTool,
+    /// Search and selection within the window-local tutorial library.
+    pub tutorials: tutorial_state::TutorialState,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     pub models: Vec<ai::Model>,
@@ -411,6 +416,7 @@ impl AppState {
             hand_path: None,
             calibration: hand::Calibration::default(),
             image_tool: annotate::ImageTool::default(),
+            tutorials: tutorial_state::TutorialState::default(),
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
             models: Vec::new(),

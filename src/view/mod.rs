@@ -23,6 +23,7 @@ mod stamps;
 mod style_panel;
 mod timeline_panel;
 mod toolbar;
+mod tutorial_browser;
 
 use crate::app::{Align2, AppState, Command, Modal, Popover};
 use crate::render::{Theme, overlay};
@@ -306,7 +307,19 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         );
         root = root.child(context_menu(s, point, w, h, &p));
     }
-    if s.modal == Modal::Text {
+    if s.modal == Modal::Tutorials {
+        root = root.child(tutorial_browser::browser(
+            w,
+            h,
+            &p,
+            &s.tutorials.query,
+            s.tutorials.selected,
+            tutorial_query_edit,
+            tutorial_select,
+            tutorial_back,
+            tutorial_close,
+        ));
+    } else if s.modal == Modal::Text {
         root = inline_text::inline_text(root, s, w, h, &p);
     } else if s.modal == Modal::Replay {
         root = replay_bar::bar(root, s, w, h, &p);
@@ -324,6 +337,22 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(modal::modal(s, w, h, &p));
     }
     root
+}
+
+fn tutorial_query_edit(s: &mut AppState) -> &mut rune::TextEdit {
+    &mut s.tutorials.query
+}
+
+fn tutorial_select(s: &mut AppState, id: &'static str) {
+    s.tutorials.selected = Some(id);
+}
+
+fn tutorial_back(s: &mut AppState) {
+    s.tutorials.back();
+}
+
+fn tutorial_close(s: &mut AppState) {
+    s.close_tutorial_library();
 }
 
 /// The commands that apply to the current selection, via `AppState::can`.

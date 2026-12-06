@@ -51,7 +51,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         | Modal::Export
         | Modal::Files
         | Modal::Timeline
-        | Modal::Chart => body,
+        | Modal::Chart
+        | Modal::Tutorials => body,
         Modal::StampName => body
             .child(small(p, "STAMP"))
             .child(title(
@@ -270,9 +271,18 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     .child(small(p, "Ctrl+Shift+S  Save as")),
             ))
             .child(
-                button(p, "Close", true)
-                    .key("help-close")
-                    .on_press(|s: &mut AppState| s.modal = Modal::None),
+                row()
+                    .gap(8.0)
+                    .child(
+                        button(p, "Tutorial library", false)
+                            .key("help-tutorials")
+                            .on_press(|s: &mut AppState| s.open_tutorial_library()),
+                    )
+                    .child(
+                        button(p, "Close", true)
+                            .key("help-close")
+                            .on_press(|s: &mut AppState| s.modal = Modal::None),
+                    ),
             ),
         Modal::ConfirmDiscard => {
             let mut body = body

@@ -29,6 +29,7 @@ mod tablet;
 mod themes;
 mod timeline;
 mod timeline_source;
+pub mod tutorials;
 mod view;
 
 use rune::AppSpec;
