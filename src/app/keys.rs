@@ -394,6 +394,7 @@ impl AppState {
             || self.stamp_name.focused
             || self.settings_model.focused
             || self.settings_server.focused
+            || self.tutorials.query.focused
     }
 
     /// The window gained or lost the keyboard. A Space released in another window never arrives

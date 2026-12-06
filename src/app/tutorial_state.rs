@@ -107,11 +107,23 @@ mod tests {
 
         click(&mut rt, "tutorial-search");
         rt.key(KeyEvent {
-            key: Key::Text("redact picture".into()),
+            key: Key::Text("redact".into()),
+            mods: Mods::default(),
+        });
+        rt.key(KeyEvent {
+            key: Key::Text(" ".into()),
+            mods: Mods::default(),
+        });
+        rt.key(KeyEvent {
+            key: Key::Text("picture".into()),
             mods: Mods::default(),
         });
         rt.frame(0.02);
         assert_eq!(rt.state.tutorials.query.text, "redact picture");
+        assert!(
+            !rt.state.space_held,
+            "Space in the search field types a space"
+        );
         assert!(
             !rt.elements()
                 .iter()
