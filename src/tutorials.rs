@@ -1467,9 +1467,9 @@ pub static TUTORIALS: &[Tutorial] = &[
         ],
         steps: &[
             "Create a token that only you can read: `mkdir -p \"$HOME/.config/opendraw\"` then `(umask 077; set -C; openssl rand -hex 32 > \"$HOME/.config/opendraw/service-token\")`.",
-            "Start the service: `./target/debug/opendraw --serve --port 7332 --token-file \"$HOME/.config/opendraw/service-token\"`.",
-            "Merge the `opendraw-headless` MCP server into the OpenCode V2 configuration with the bearer token file and `codemode: false`.",
-            "Install the skill with `bin/install`; it copies `skills/opendraw` to `~/.config/opencode/skills/opendraw/`.",
+            "Install the app and skill with `bin/install`: it rebuilds a release OpenDraw, installs `~/.local/bin/opendraw`, and replaces `~/.config/opencode/skills/opendraw/`, so back up a customized skill first.",
+            "Start the installed service: `opendraw --serve --port 7332 --token-file \"$HOME/.config/opendraw/service-token\"`.",
+            "Merge the `opendraw-headless` MCP server into the OpenCode V2 configuration with the bearer token file, `oauth: false`, `codemode: false`, and `protocol: legacy`.",
             "Check `opencode mcp list`, restart the service after a new build, and reconnect an open chat to refresh its tool list.",
             "The service binds only 127.0.0.1 and needs the bearer token on every route; keep the token private and never put it in version control.",
         ],
@@ -1652,7 +1652,7 @@ pub fn in_category(category: &str) -> Vec<&'static Tutorial> {
         .collect()
 }
 
-/// Search titles, keywords, categories and ids, case-insensitively.
+/// Search titles, summaries, shortcuts, keywords, categories and ids, case-insensitively.
 ///
 /// A query is split on whitespace and every term must match the card, so `region tidy` narrows
 /// to cards about both. An empty or whitespace-only query returns every card. Results keep
@@ -1672,7 +1672,8 @@ pub fn search(query: &str) -> Vec<&'static Tutorial> {
 }
 
 impl Tutorial {
-    /// Whether one lowercase search term appears in this card's title, keywords, category or id.
+    /// Whether one lowercase search term appears in this card's id, title, category, keywords,
+    /// summary or shortcut.
     pub fn matches(&self, term: &str) -> bool {
         if term.is_empty() {
             return true;
@@ -1680,6 +1681,8 @@ impl Tutorial {
         self.id.to_lowercase().contains(term)
             || self.title.to_lowercase().contains(term)
             || self.category.to_lowercase().contains(term)
+            || self.summary.to_lowercase().contains(term)
+            || self.shortcut.to_lowercase().contains(term)
             || self
                 .keywords
                 .iter()

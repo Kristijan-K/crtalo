@@ -6,7 +6,7 @@ order, with the same ids.
 
 Each card has a stable id for lookup, a one-sentence summary, an exact shortcut (or an em dash when
 there is none), a visual icon key, three to six precise steps, searchable keywords, and an optional
-verified demo. The card browser can search titles, keywords and categories with
+verified demo. The card browser can search titles, summaries, shortcuts, keywords and categories with
 `tutorials::search(query)`, or look up a topic with `tutorials::find(id)`.
 
 ## First-run path
@@ -807,9 +807,9 @@ Autosave saved drawings and keep recovery copies for unsaved changes, then recov
 Run the local MCP service with a bearer token and let chats create drawings through it.
 
 1. Create a token that only you can read: `mkdir -p "$HOME/.config/opendraw"` then `(umask 077; set -C; openssl rand -hex 32 > "$HOME/.config/opendraw/service-token")`.
-2. Start the service: `./target/debug/opendraw --serve --port 7332 --token-file "$HOME/.config/opendraw/service-token"`.
-3. Merge the `opendraw-headless` MCP server into the OpenCode V2 configuration with the bearer token file and `codemode: false`.
-4. Install the skill with `bin/install`; it copies `skills/opendraw` to `~/.config/opencode/skills/opendraw/`.
+2. Install the app and skill with `bin/install`: it rebuilds a release OpenDraw, installs `~/.local/bin/opendraw`, and replaces `~/.config/opencode/skills/opendraw/`, so back up a customized skill first.
+3. Start the installed service: `opendraw --serve --port 7332 --token-file "$HOME/.config/opendraw/service-token"`.
+4. Merge the `opendraw-headless` MCP server into the OpenCode V2 configuration with the bearer token file, `oauth: false`, `codemode: false`, and `protocol: legacy`.
 5. Check `opencode mcp list`, restart the service after a new build, and reconnect an open chat to refresh its tool list.
 6. The service binds only 127.0.0.1 and needs the bearer token on every route; keep the token private and never put it in version control.
 

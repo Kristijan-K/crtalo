@@ -122,6 +122,60 @@ fn search_matches_titles_keywords_categories_and_ids() {
 }
 
 #[test]
+fn search_matches_summaries_and_shortcuts() {
+    let themes = tutorials::find("themes").expect("themes is a topic");
+    assert!(themes.summary.to_lowercase().contains("switch"));
+    assert!(!themes.title.to_lowercase().contains("switch"));
+    assert!(
+        !themes
+            .keywords
+            .iter()
+            .any(|keyword| keyword.to_lowercase().contains("switch"))
+    );
+    assert!(
+        tutorials::search("switch")
+            .iter()
+            .any(|card| card.id == "themes")
+    );
+
+    let copy_png = tutorials::find("copy-png").expect("copy-png is a topic");
+    assert_eq!(copy_png.shortcut, "Ctrl+Shift+C");
+    assert!(
+        !copy_png
+            .summary
+            .to_lowercase()
+            .contains(&copy_png.shortcut.to_lowercase())
+    );
+    assert!(
+        !copy_png
+            .keywords
+            .iter()
+            .any(|keyword| keyword.to_lowercase().contains("ctrl+shift+c"))
+    );
+    assert_eq!(
+        tutorials::search("Ctrl+Shift+C")
+            .iter()
+            .map(|card| card.id)
+            .collect::<Vec<_>>(),
+        vec!["copy-png"]
+    );
+    assert!(
+        tutorials::search("ctrl+shift+c")
+            .iter()
+            .any(|card| card.id == "copy-png")
+    );
+
+    // AND still applies across different fields: "switch" comes from the summary, "theme" from
+    // the title and keywords.
+    assert!(
+        tutorials::search("switch theme")
+            .iter()
+            .any(|card| card.id == "themes")
+    );
+    assert!(tutorials::search("switch no-such-term").is_empty());
+}
+
+#[test]
 fn topic_lookup_and_category_filter_work() {
     let card = tutorials::find("region-tidy").expect("region-tidy is a topic");
     assert_eq!(card.shortcut, "Z");
