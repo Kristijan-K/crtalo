@@ -378,6 +378,8 @@ pub enum Shape {
         colour: String,
         fill: FillStyle,
     },
+    /// An opaque, theme-aware surface under a line's value label.
+    Backdrop { rect: [f32; 4] },
     /// An open or closed line, optionally filled.
     Poly {
         points: Vec<Point>,
@@ -431,6 +433,8 @@ const LABELS_SECONDS: f32 = 0.4;
 pub struct Plan {
     pub parts: Vec<Part>,
     pub datums: Vec<Datum>,
+    /// Line value labels are painted after all data, even when a later series crosses them.
+    pub(super) value_labels: Vec<Part>,
     pub(super) axes: f32,
     pub(super) data: f32,
     pub(super) labels: f32,
@@ -511,6 +515,31 @@ impl Plan {
         );
     }
 
+    /// Put a small surface behind a line value. Both appear together in grow replay. Deferring
+    /// them keeps later series from painting across the value in the final picture.
+    fn line_value(&mut self, at: f32, rect: [f32; 4], text: &str) {
+        let parts = [
+            Shape::Backdrop { rect },
+            Shape::Text {
+                rect,
+                text: text.to_owned(),
+                size: TICK_SIZE,
+                align: Align::Center,
+                colour: None,
+            },
+        ];
+        for shape in parts {
+            if finite_shape(&shape) {
+                self.value_labels.push(Part {
+                    start: at,
+                    end: at,
+                    reveal: Reveal::Pop,
+                    shape,
+                });
+            }
+        }
+    }
+
     /// The axes and gridlines, each traced in turn through the axes phase.
     fn trace_axes(&mut self, lines: Vec<Line>) {
         let total = lines.len().max(1) as f32;
@@ -569,6 +598,7 @@ pub fn plan(chart: &Chart, w: f32, h: f32) -> Plan {
         Kind::Scatter | Kind::Plot => numeric(chart, &mut plan, frame),
         Kind::Bar | Kind::Line | Kind::Area => cartesian(chart, &mut plan, frame),
     }
+    plan.parts.append(&mut plan.value_labels);
     if let Some(placed) = placed {
         for ((name, colour), offset) in items.iter().zip(&placed.offsets) {
             let (x, y) = (placed.at[0] + offset[0], placed.at[1] + offset[1]);
@@ -605,7 +635,9 @@ fn finite_point(p: Point) -> bool {
 /// Whether every coordinate of a shape is a real number. Shapes that are not are never drawn.
 fn finite_shape(shape: &Shape) -> bool {
     match shape {
-        Shape::Box { rect, .. } | Shape::Text { rect, .. } => rect.iter().all(|v| v.is_finite()),
+        Shape::Box { rect, .. } | Shape::Backdrop { rect } | Shape::Text { rect, .. } => {
+            rect.iter().all(|v| v.is_finite())
+        }
         Shape::Poly { points, .. } => points.iter().all(|p| finite_point(*p)),
         Shape::Dot { centre, radius, .. } => finite_point(*centre) && radius.is_finite(),
     }
@@ -1394,7 +1426,7 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                             to,
                             Reveal::Trace,
                             Shape::Poly {
-                                points: sampled,
+                                points: sampled.clone(),
                                 closed: false,
                                 stroke: colour.clone(),
                                 width: 2.5,
@@ -1425,14 +1457,14 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
                             // at a peak, below at a trough, and otherwise on whichever side has more room
                             // clear of the segments leaving it.
                             let text = value_text_label(chart.labels, v, totals_now[*c]);
-                            let half = (frame.w() / n / 2.0).clamp(10.0, 30.0);
+                            let half = label_half_width(&text, &frame);
                             let prev = idx
                                 .checked_sub(1)
                                 .and_then(|j| run.get(j))
                                 .map(|(_, pp, _)| *pp);
                             let next = run.get(idx + 1).map(|(_, pp, _)| *pp);
-                            let rect = label_rect(prev, *p, next, half, &frame);
-                            plan.text(to, rect, &text, TICK_SIZE, Align::Center);
+                            let rect = label_rect(prev, *p, next, &sampled, half, &frame);
+                            plan.line_value(to, rect, &text);
                         }
                         let id = datum_id(chart, &visible, s, *c);
                         plan.datums.push(Datum {
@@ -1501,59 +1533,78 @@ fn label_side(prev: Option<Point>, p: Point, next: Option<Point>) -> LabelSide {
     }
 }
 
-/// Where the straight line from `p` towards `n` would be at height `y`, extended past the segment
-/// itself if `y` lies beyond it. A perfectly flat segment never leaves `p`'s own x.
-fn leg_x(p: Point, n: Point, y: f32) -> f32 {
-    if (n[1] - p[1]).abs() < 1e-6 {
-        p[0]
-    } else {
-        p[0] + (y - p[1]) * (n[0] - p[0]) / (n[1] - p[1])
-    }
+/// A label's estimated text width, with breathing room on both sides. Never wider than the plot.
+fn label_half_width(text: &str, frame: &Frame) -> f32 {
+    ((text_width(text, TICK_SIZE) + 8.0) / 2.0).min(frame.w() / 2.0)
 }
 
-/// A small gap kept clear between a dodged label and the line it slides past.
-const DODGE_PAD: f32 = 2.0;
+/// Space kept between a label and a line's centreline, including the line's stroke.
+const LABEL_CLEARANCE: f32 = 3.0;
 
-/// Slides a label sideways off its point, clear of whichever of its one or two segments would otherwise
-/// run under it between `near` and `far` (the label's two y edges), by placing it fully to whichever
-/// side needs the smaller move away from the point.
-fn label_dodge(
-    prev: Option<Point>,
-    p: Point,
-    next: Option<Point>,
-    near: f32,
-    far: f32,
-    half: f32,
-) -> f32 {
-    let mut right_bound = f32::MIN;
-    let mut left_bound = f32::MAX;
-    for n in [prev, next].into_iter().flatten() {
-        let (a, b) = (leg_x(p, n, near), leg_x(p, n, far));
-        right_bound = right_bound.max(a.max(b));
-        left_bound = left_bound.min(a.min(b));
+/// Whether a segment touches the rectangle. Padding gives both the stroke and text some air.
+fn line_touches_rect(a: Point, b: Point, rect: [f32; 4]) -> bool {
+    let [l, t, r, bottom] = [
+        rect[0] - LABEL_CLEARANCE,
+        rect[1] - LABEL_CLEARANCE,
+        rect[2] + LABEL_CLEARANCE,
+        rect[3] + LABEL_CLEARANCE,
+    ];
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let (mut lo, mut hi) = (0.0_f32, 1.0_f32);
+    for (p, q) in [
+        (-dx, a[0] - l),
+        (dx, r - a[0]),
+        (-dy, a[1] - t),
+        (dy, bottom - a[1]),
+    ] {
+        if p.abs() < f32::EPSILON {
+            if q < 0.0 {
+                return false;
+            }
+        } else {
+            let u = q / p;
+            if p < 0.0 {
+                lo = lo.max(u);
+            } else {
+                hi = hi.min(u);
+            }
+            if lo > hi {
+                return false;
+            }
+        }
     }
-    if right_bound == f32::MIN {
-        return p[0];
-    }
-    let cx_right = right_bound + half + DODGE_PAD;
-    let cx_left = left_bound - half - DODGE_PAD;
-    if (cx_right - p[0]).abs() <= (p[0] - cx_left).abs() {
-        cx_right
-    } else {
-        cx_left
-    }
+    true
 }
 
-/// The rect for a line's value label at `p`, clear of the frame and, where it can be, of the segments
-/// either side of the point. The preferred side (from `label_side`) is used when it fits against
-/// `frame.t`/`frame.b`; otherwise the label falls back to the other side. A peak, a trough or an open
-/// end picks its side without weighing room against the line, so when neither side truly fits it keeps
-/// its own and instead slides sideways, clear of the wedge its segments would otherwise box it into; a
-/// slope point already weighed the room on each side, so it simply takes whichever side fits.
+/// A category line runs left to right, including its smoothed samples. Only segments whose x
+/// ranges meet the label can touch it; binary search avoids scanning the whole line per label.
+fn trace_collisions(points: &[Point], rect: [f32; 4]) -> usize {
+    if points.len() < 2 {
+        return 0;
+    }
+    let first = points
+        .partition_point(|p| p[0] < rect[0] - LABEL_CLEARANCE)
+        .saturating_sub(1);
+    let last = points
+        .partition_point(|p| p[0] <= rect[2] + LABEL_CLEARANCE)
+        .min(points.len() - 1);
+    if first >= last {
+        return 0;
+    }
+    points[first..=last]
+        .windows(2)
+        .filter(|s| line_touches_rect(s[0], s[1], rect))
+        .count()
+}
+
+/// Places a line value inside the plot, away from its sampled segments. A peak prefers above and a
+/// trough below. If a centred label touches a steep line, try the other side or move it sideways.
+/// In an exceptionally crowded plot the least-obstructed candidate keeps its opaque backing.
 fn label_rect(
     prev: Option<Point>,
     p: Point,
     next: Option<Point>,
+    trace: &[Point],
     half: f32,
     frame: &Frame,
 ) -> [f32; 4] {
@@ -1562,32 +1613,39 @@ fn label_rect(
         side,
         LabelSide::Peak | LabelSide::Edge(true) | LabelSide::Slope(true)
     );
-    let gap = 4.0;
-    let fits_above = p[1] - ROW_H - gap >= frame.t;
-    let fits_below = p[1] + gap + ROW_H <= frame.b;
-    let use_above = match (above, fits_above, fits_below) {
-        (true, true, _) => true,
-        (true, false, true) => false,
-        (false, _, true) => false,
-        (false, true, false) => true,
-        (pref, _, _) => pref,
-    };
-    let forced = matches!(
-        side,
-        LabelSide::Peak | LabelSide::Trough | LabelSide::Edge(_)
-    );
-    let blocked = if above { !fits_above } else { !fits_below };
-    let (top, bottom) = if use_above {
-        (p[1] - ROW_H - gap, p[1] - gap)
+    const GAP: f32 = 5.0;
+    let ys = if above {
+        [p[1] - ROW_H - GAP, p[1] + GAP]
     } else {
-        (p[1] + gap, p[1] + gap + ROW_H)
+        [p[1] + GAP, p[1] - ROW_H - GAP]
     };
-    let cx = if forced && blocked {
-        label_dodge(prev, p, next, bottom.min(top), bottom.max(top), half)
-    } else {
-        p[0]
-    };
-    [cx - half, top, cx + half, bottom]
+    let xs = [
+        p[0],
+        p[0] - half - GAP,
+        p[0] + half + GAP,
+        p[0] - 2.0 * half - GAP,
+        p[0] + 2.0 * half + GAP,
+        frame.l + half,
+        frame.r - half,
+    ];
+    let mut best: Option<(usize, [f32; 4])> = None;
+    for raw_y in ys {
+        let top = raw_y.clamp(frame.t, (frame.b - ROW_H).max(frame.t));
+        for raw_x in xs {
+            let x = raw_x.clamp(frame.l + half, frame.r - half);
+            let rect = [x - half, top, x + half, top + ROW_H];
+            let collisions =
+                usize::from(line_touches_rect(p, p, rect)) + trace_collisions(trace, rect);
+            if collisions == 0 {
+                return rect;
+            }
+            if best.as_ref().is_none_or(|(count, _)| collisions < *count) {
+                best = Some((collisions, rect));
+            }
+        }
+    }
+    best.map(|(_, rect)| rect)
+        .unwrap_or([frame.l, frame.t, frame.l, frame.t + ROW_H])
 }
 
 /// A combo series' points, drawn after the main group so bars settle before an overlaid line traces over
@@ -1755,14 +1813,14 @@ fn overlay_series(
                             (chart.labels, chart.series[s].values[*c])
                         {
                             let text = value_text_label(chart.labels, v, totals_now[*c]);
-                            let half = (band / 2.0).clamp(10.0, 30.0);
+                            let half = label_half_width(&text, &frame);
                             let prev = idx
                                 .checked_sub(1)
                                 .and_then(|j| run.get(j))
                                 .map(|(_, pp)| *pp);
                             let next = run.get(idx + 1).map(|(_, pp)| *pp);
-                            let rect = label_rect(prev, *p, next, half, &frame);
-                            plan.text(to, rect, &text, TICK_SIZE, Align::Center);
+                            let rect = label_rect(prev, *p, next, &points, half, &frame);
+                            plan.line_value(to, rect, &text);
                         }
                         let id = datum_id(chart, visible, s, *c);
                         plan.datums.push(Datum {
@@ -1876,20 +1934,22 @@ fn prev_base(columns: &[Vec<Option<f64>>], upto: usize, c: usize, stacked: bool)
         .sum()
 }
 
+/// Samples per segment of a Catmull-Rom curve.
+const SMOOTH_STEPS: usize = 8;
+
 /// A Catmull-Rom curve through the points, sampled a few times per segment.
 fn smooth(points: &[Point]) -> Vec<Point> {
     if points.len() < 3 {
         return points.to_vec();
     }
-    const STEPS: usize = 8;
     let mut out = Vec::new();
     for i in 0..points.len() - 1 {
         let p0 = points[i.saturating_sub(1)];
         let p1 = points[i];
         let p2 = points[i + 1];
         let p3 = points[(i + 2).min(points.len() - 1)];
-        for k in 0..STEPS {
-            let t = k as f32 / STEPS as f32;
+        for k in 0..SMOOTH_STEPS {
+            let t = k as f32 / SMOOTH_STEPS as f32;
             let mut point = [0.0f32; 2];
             for d in 0..2 {
                 point[d] = 0.5

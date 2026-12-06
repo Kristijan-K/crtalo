@@ -718,6 +718,23 @@ fn chart_parts(
             let mut parts = Vec::new();
             for child in crate::chart::expand_linked_pen_order(e, &find) {
                 let mut child_parts = element_parts_of(&child, index, i, mine, theme);
+                // A chart label's automatic backing is the theme's panel, not its ink. Resolve
+                // it now: synthetic replay strokes interpret "auto" as ink, unlike shape fills.
+                if child.kind == "rect"
+                    && child.style.fill == "auto"
+                    && child.style.stroke == "transparent"
+                {
+                    let panel = theme.fill(&child).hex();
+                    for part in &mut child_parts {
+                        if part.is_fill {
+                            part.colour = panel[..7].to_owned();
+                            // Marker replay is translucent and uses multiply, which would make a
+                            // white backing disappear over a coloured bar. A solid surface needs
+                            // opaque ink while it is replayed, just as in the finished chart.
+                            part.brush = Brush::Ink;
+                        }
+                    }
+                }
                 shorten_jumps(&mut child_parts);
                 parts.extend(chain_fill(child_parts));
             }
@@ -3494,6 +3511,24 @@ mod chart_replay_tests {
         Document {
             elements: vec![e],
             ..Document::default()
+        }
+    }
+
+    #[test]
+    fn pen_replay_uses_opaque_theme_panel_for_line_value_backings() {
+        let mut doc = chart_doc("chart line\nlabels values\ndata\nQ,Rate\nQ1,1.25\nQ2,8.75\n");
+        doc.elements[0].hand = Some(Hand::Sketch);
+        let index = Index::new(&doc);
+        for dark in [false, true] {
+            let theme = Theme::on_paper(None, dark);
+            let parts = chart_parts(&doc, &index, 0, None, &theme);
+            let colour = theme.panel.hex();
+            assert!(
+                parts
+                    .iter()
+                    .any(|p| p.is_fill && p.colour == colour[..7] && p.brush == Brush::Ink),
+                "the panel backing must be replayed as opaque ink in dark={dark}"
+            );
         }
     }
 

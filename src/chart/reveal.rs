@@ -194,7 +194,7 @@ fn edge_point(rect: [f32; 4], grow: Grow, f: f32) -> Point {
 fn location(shape: &Shape) -> Point {
     match shape {
         Shape::Dot { centre, .. } => *centre,
-        Shape::Box { rect, .. } | Shape::Text { rect, .. } => {
+        Shape::Box { rect, .. } | Shape::Backdrop { rect } | Shape::Text { rect, .. } => {
             [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0]
         }
         Shape::Poly { points, .. } => points.first().copied().unwrap_or([0.0, 0.0]),
@@ -385,6 +385,7 @@ mod tests {
             axes: 0.6,
             data: 1.0,
             labels: 0.4,
+            ..Plan::default()
         };
         let out = stretches(&plan);
         assert_eq!(out.first().map(|s| s.from), Some(0.0));
@@ -430,6 +431,7 @@ mod tests {
             axes: 0.0,
             data: 5.0,
             labels: 0.0,
+            ..Plan::default()
         };
         let out = stretches(&plan);
         assert_eq!(out.len(), 1, "one stretch for the one line");
