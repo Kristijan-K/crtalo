@@ -96,7 +96,7 @@ pub(super) struct Actions {
     pub(super) save_settings: fn(&mut AppState),
     /// Run the MCP preflight again and update the status the caller passes in.
     pub(super) check_mcp: fn(&mut AppState),
-    /// Put the setup instructions on the clipboard, private values included.
+    /// Put the setup instructions and the token-file reference on the clipboard; never a bearer token.
     pub(super) copy_instructions: fn(&mut AppState, &mut Tx),
     /// Show the previous page.
     pub(super) previous_page: fn(&mut AppState),
