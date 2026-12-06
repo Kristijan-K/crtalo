@@ -386,7 +386,6 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         })
         .unwrap_or_default();
     let mcp_status = s.setup.mcp_status();
-    let instructions = s.setup.instructions();
     let fragment = s.setup.fragment();
     let start_info = if s.setup.service_started() {
         String::new()
@@ -413,7 +412,6 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         model_caption: &model_caption,
         model_ready,
         mcp_status: &mcp_status,
-        mcp_instructions: &instructions,
         mcp_preview: &fragment,
         mcp_start_info: &start_info,
         mcp_start_confirmation: s.setup.start_confirmation,

@@ -60,10 +60,8 @@ pub(super) struct SetupWizard<'a> {
     /// One line on the local MCP service and the chat connection, from the preflight. Empty
     /// hides it.
     pub(super) mcp_status: &'a str,
-    /// Safe, manual setup steps for the person's chat app. Empty hides the block.
-    pub(super) mcp_instructions: &'a str,
-    /// The entry the person can paste into their chat app, if the preflight prepared one. Empty
-    /// hides the preview.
+    /// The JSON entry the person can paste into their chat app, if the preflight prepared one.
+    /// Empty hides the preview.
     pub(super) mcp_preview: &'a str,
     /// What the optional service helper will create and start; empty hides the helper.
     pub(super) mcp_start_info: &'a str,
@@ -558,9 +556,7 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette) -> El {
                 ),
         );
     }
-    let has_manual =
-        !wizard.mcp_instructions.trim().is_empty() || !wizard.mcp_preview.trim().is_empty();
-    if has_manual {
+    if !wizard.mcp_preview.trim().is_empty() {
         body = body.child(
             row()
                 .key("setup-manual")
@@ -569,55 +565,41 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette) -> El {
                     button(
                         p,
                         if wizard.show_manual {
-                            "Hide manual setup ▾"
+                            "Hide MCP config ▾"
                         } else {
-                            "Manual setup steps & JSON ▸"
+                            "Show MCP config ▸"
                         },
                         false,
                     )
                     .key("setup-toggle-manual")
-                    .help(if wizard.show_manual {
-                        "Hide the manual steps and JSON"
-                    } else {
-                        "Show the manual steps and JSON"
-                    })
                     .on_press(wizard.actions.toggle_manual),
                 )
                 .child(el().grow(1.0)),
         );
     }
-    if wizard.show_manual {
-        if !wizard.mcp_instructions.trim().is_empty() {
-            body = body.child(
-                col()
-                    .key("setup-instructions")
-                    .w_full()
-                    .padding(10.0)
-                    .radius(8.0)
-                    .fill(p.wash)
-                    .border(1.0, p.border)
-                    .gap(2.0)
-                    .child(note(p, wizard.mcp_instructions.trim())),
-            );
-        }
-        if !wizard.mcp_preview.trim().is_empty() {
-            body = body.child(
-                col()
-                    .key("setup-preview")
-                    .w_full()
-                    .padding(10.0)
-                    .radius(8.0)
-                    .fill(p.wash)
-                    .border(1.0, p.border)
-                    .child(
-                        text(wizard.mcp_preview.trim())
-                            .font(tok::TextStyle::new(12.0, 400.0).mono())
-                            .color(p.ink)
-                            .wrap_anywhere()
-                            .w_full(),
-                    ),
-            );
-        }
+    if wizard.show_manual && !wizard.mcp_preview.trim().is_empty() {
+        body = body.child(
+            col()
+                .key("setup-preview")
+                .w_full()
+                .padding(10.0)
+                .radius(8.0)
+                .fill(p.wash)
+                .border(1.0, p.border)
+                .gap(6.0)
+                .child(
+                    small(p, "Add under mcp.servers in opencode.json:")
+                        .wrap()
+                        .w_full(),
+                )
+                .child(
+                    text(wizard.mcp_preview.trim())
+                        .font(tok::TextStyle::new(12.0, 400.0).mono())
+                        .color(p.ink)
+                        .wrap_anywhere()
+                        .w_full(),
+                ),
+        );
     }
     body.child(
         small(
@@ -826,7 +808,6 @@ mod tests {
             model_caption: "2 of 6 · Model name",
             model_ready: Some(true),
             mcp_status: "Local service ready on 127.0.0.1:7332",
-            mcp_instructions: "In your chat app, add a remote MCP server named opendraw.",
             mcp_preview: "{\"opendraw\":{\"url\":\"http://127.0.0.1:7332/mcp\"}}",
             mcp_start_info: "Create or reuse a private token, then start the service. No config is changed.",
             mcp_start_confirmation: s.edit_id.as_deref() == Some("review-start"),
@@ -861,7 +842,6 @@ mod tests {
             model_status: "",
             model_caption: "",
             mcp_status: "",
-            mcp_instructions: "",
             mcp_preview: "",
             ..wizard_for(s)
         };
@@ -953,8 +933,7 @@ mod tests {
         ] {
             assert!(has(&rt, key), "{key} is on the connection page");
         }
-        // The raw steps stay behind the toggle, so the page opens on the short copy.
-        assert!(!has(&rt, "setup-instructions"), "steps start collapsed");
+        // The JSON config stays behind the toggle, so the page opens on the short copy.
         assert!(!has(&rt, "setup-preview"), "the JSON starts collapsed");
         assert!(
             rt.elements().iter().any(|e| e
@@ -981,15 +960,10 @@ mod tests {
         );
 
         click(&mut rt, "setup-toggle-manual");
-        assert!(has(&rt, "setup-instructions"), "the toggle shows the steps");
         assert!(has(&rt, "setup-preview"), "the toggle shows the JSON");
 
         click(&mut rt, "setup-toggle-manual");
-        assert!(
-            !has(&rt, "setup-instructions"),
-            "the toggle hides them again"
-        );
-        assert!(!has(&rt, "setup-preview"));
+        assert!(!has(&rt, "setup-preview"), "the toggle hides it again");
 
         click(&mut rt, "setup-back");
         assert_eq!(rt.state.model_index, 0);
