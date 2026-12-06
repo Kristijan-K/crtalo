@@ -159,7 +159,10 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 ),
         );
 
-    if s.store.document.elements.is_empty() && s.modal == crate::app::Modal::None {
+    if s.store.document.elements.is_empty()
+        && s.modal == crate::app::Modal::None
+        && s.guide.tour.is_none()
+    {
         root = root.child(
             panel(p)
                 .key("empty-hint")

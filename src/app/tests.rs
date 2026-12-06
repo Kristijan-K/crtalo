@@ -4950,6 +4950,11 @@ fn the_tour_uses_real_toolbar_and_canvas_controls_and_repositions_from_layout() 
             && spotlight[1] + spotlight[3] >= pen[1] + pen[3],
         "the spotlight follows tool-pen's real layout: {spotlight:?} vs {pen:?}"
     );
+    let card = rect_on_screen(&rt, "guide-card");
+    assert!(
+        card[1] >= spotlight[1] + spotlight[3],
+        "the card sits below the spotlight, never over it: {card:?} vs {spotlight:?}"
+    );
 
     // The shade does not cover the highlighted button: the real Pen control still works.
     press_key(&mut rt, "tool-pen");
@@ -5001,26 +5006,35 @@ fn the_tour_uses_real_toolbar_and_canvas_controls_and_repositions_from_layout() 
 }
 
 #[test]
-fn a_hidden_responsive_control_makes_its_step_optional_and_back_still_works() {
+fn next_is_never_trapped_while_real_pen_and_shape_marks_still_count() {
     let mut s = state();
     s.guide.testing = false;
     s.start_tour();
-    s.guide_next(false); // no target laid out: a required step cannot trap the person
+    assert!(
+        s.guide_can_advance(),
+        "Next works on the untried first step"
+    );
+    s.guide_next(); // clicked through without drawing: nobody is trapped
     assert_eq!(s.guide.tour.as_ref().unwrap().step, 1);
     s.guide_back();
     assert_eq!(s.guide.tour.as_ref().unwrap().step, 0);
 
-    // A real required action does gate Next until it has happened.
-    s.guide_next(true);
-    assert_eq!(s.guide.tour.as_ref().unwrap().step, 0);
+    // A real pen mark still marks the step, even though it was never required.
     s.tool = Tool::Pen;
     let mut marked = s.store.document.clone();
     marked.elements.push(rect_at("pen-mark", 60.0, 60.0));
     assert!(s.commit(marked));
     s.guide_tick();
     assert!(s.guide.tour.as_ref().unwrap().is_done(0));
-    s.guide_next(true);
+    s.guide_next();
     assert_eq!(s.guide.tour.as_ref().unwrap().step, 1);
+
+    // The shape step counts a real new element too.
+    let mut shaped = s.store.document.clone();
+    shaped.elements.push(rect_at("shape-mark", 200.0, 200.0));
+    assert!(s.commit(shaped));
+    s.guide_tick();
+    assert!(s.guide.tour.as_ref().unwrap().is_done(1));
 }
 
 #[test]
@@ -5051,6 +5065,33 @@ fn help_and_settings_offer_a_usable_start_tutorial_entry() {
 }
 
 #[test]
+fn the_empty_canvas_hint_is_hidden_while_the_tour_is_open() {
+    let mut s = state();
+    s.guide.testing = false;
+    let mut rt = rt_for(s);
+    rt.frame(0.016);
+    assert!(
+        on_screen(&rt, "empty-hint"),
+        "a blank canvas hints at the next move"
+    );
+
+    rt.update(|s, _| s.start_tour());
+    rt.frame(0.016);
+    assert!(
+        !on_screen(&rt, "empty-hint"),
+        "the tour card replaces the hint instead of stacking on it"
+    );
+    assert!(on_screen(&rt, "guide-card"));
+
+    rt.update(|s, _| s.finish_tour());
+    rt.frame(0.016);
+    assert!(
+        on_screen(&rt, "empty-hint"),
+        "the hint returns once the tour is gone"
+    );
+}
+
+#[test]
 fn opening_a_document_does_not_get_marked_up_by_the_tour() {
     let mut s = state();
     s.guide.testing = false;
@@ -5070,8 +5111,8 @@ fn opening_a_document_does_not_get_marked_up_by_the_tour() {
 }
 
 #[test]
-fn the_tour_follows_the_real_toolbar_at_each_window_size_and_guards_hidden_tools() {
-    for (size, wide) in [((1500.0, 800.0), true), ((960.0, 700.0), false)] {
+fn the_tour_follows_the_real_toolbar_at_each_window_size() {
+    for size in [(1500.0, 800.0), (960.0, 700.0)] {
         let mut s = state();
         s.guide.testing = false;
         s.start_tour();
@@ -5094,24 +5135,30 @@ fn the_tour_follows_the_real_toolbar_at_each_window_size_and_guards_hidden_tools
             spotlight[0] <= pen[0] && spotlight[1] <= pen[1],
             "the spotlight follows the toolbar at {size:?}"
         );
+        let card = rect_on_screen(&rt, "guide-card");
+        assert!(
+            card[1] >= spotlight[1] + spotlight[3],
+            "the card sits below the spotlight at {size:?}: {card:?} vs {spotlight:?}"
+        );
 
-        // Move to the Region step without touching the drawing; the step is optional.
-        rt.update(|s, _| {
-            s.guide_next(false);
-            s.guide_next(false);
-        });
+        // The shape step points at a control the responsive toolbar lays out at both sizes.
+        rt.update(|s, _| s.guide_next());
         rt.frame(0.016);
-        let spotlight = rect_on_screen(&rt, "guide-spotlight-0");
-
-        // Region is a primary tool only in a wide toolbar; otherwise the step points at More.
-        let target = if wide { "tool-region" } else { "tool-more" };
-        assert!(on_screen(&rt, target), "{target} is laid out at {size:?}");
+        let target = ["tool-rect", "tool-arrow"]
+            .into_iter()
+            .find(|key| on_screen(&rt, key))
+            .expect("a shape control is laid out");
         let target_rect = rect_on_screen(&rt, target);
+        let spotlight = rect_on_screen(&rt, "guide-spotlight-0");
         assert!(
             spotlight[0] <= target_rect[0]
                 && spotlight[0] + spotlight[2] >= target_rect[0] + target_rect[2],
-            "the step spotlights the control that is actually laid out: {spotlight:?} vs {target_rect:?}"
+            "the step spotlights {target} at {size:?}: {spotlight:?} vs {target_rect:?}"
         );
+        assert_eq!(rt.state.guide.tour.as_ref().unwrap().step, 1);
+
+        // The shape step is untried, yet Next still leaves it: no trap.
+        press_key(&mut rt, "guide-next");
         assert_eq!(rt.state.guide.tour.as_ref().unwrap().step, 2);
     }
 }

@@ -25,8 +25,6 @@ pub enum Requirement {
     Pen,
     /// Any new element or mark committed on the canvas.
     Mark,
-    /// Mark a Region on the canvas.
-    Region,
     /// A look-only step.
     None,
 }
@@ -43,45 +41,27 @@ pub struct Step {
 
 pub const STEPS: &[Step] = &[
     Step {
-        title: "Start with the Pen",
-        body: "Click Pen in the toolbar, then draw a stroke anywhere on the canvas. \
-               Pressure, tilt and the eraser work with a tablet. Everything stays on this computer.",
+        title: "Draw with Pen",
+        body: "Click Pen (D) and draw anywhere on the canvas.",
         targets: &["tool-pen"],
         requirement: Requirement::Pen,
     },
     Step {
-        title: "Make a shape",
-        body: "Choose Rectangle, or Arrow, and drag one out on the canvas. \
-               Select can move and resize what you make.",
+        title: "Add a shape",
+        body: "Pick Rectangle (R) or Arrow (A) and drag one out.",
         targets: &["tool-rect", "tool-arrow"],
         requirement: Requirement::Mark,
     },
     Step {
-        title: "Mark a region",
-        body: "Region marks part of the canvas for Tidy or AI. On smaller windows it lives \
-               under More tools. This step is optional; press Next when you have had a look.",
-        targets: &["tool-region", "tool-more"],
-        requirement: Requirement::Region,
-    },
-    Step {
-        title: "AI, only when you ask",
-        body: "The AI button opens a chat that can draw here. OpenDraw sends nothing until \
-               you write a prompt and press Enter, and you can cancel a run at any time.",
+        title: "Ask AI",
+        body: "Click AI (Ctrl+K) whenever you want help drawing.",
         targets: &["open-ai"],
         requirement: Requirement::None,
     },
     Step {
-        title: "Save and export",
-        body: "The File menu holds New, Open, Save and Export: PNG, SVG, PDF or a replay video. \
-               Drawings are ordinary files you choose the place for.",
+        title: "Save & export",
+        body: "Use File to save or export PNG, SVG, PDF, or video.",
         targets: &["file-menu-trigger"],
-        requirement: Requirement::None,
-    },
-    Step {
-        title: "You are ready",
-        body: "Doodle, diagram, or annotate a screenshot. Reopen this tour any time from \
-               Help or Settings.",
-        targets: &[],
         requirement: Requirement::None,
     },
 ];
@@ -381,12 +361,13 @@ impl Guide {
         }
     }
 
-    /// The label of the Help/Settings entry.
+    /// The label of the Help/Settings entry. Named apart from "Tutorial library", which is a
+    /// different thing entirely.
     pub fn tutorial_label(&self) -> &'static str {
         if self.tour_completed {
-            "Restart tutorial"
+            "Replay guided tour"
         } else {
-            "Start tutorial"
+            "Guided tour"
         }
     }
 
@@ -502,7 +483,6 @@ impl AppState {
             Requirement::Mark => {
                 self.store.revision > revision && self.store.document.elements.len() > elements
             }
-            Requirement::Region => self.region.is_some(),
             Requirement::None => true,
         };
         if done {
@@ -510,21 +490,15 @@ impl AppState {
         }
     }
 
-    /// Whether Next may leave the current step. A required action is only ever required when its
-    /// keyed control is actually laid out; a hidden responsive control makes the step optional.
-    pub fn guide_can_advance(&self, target_available: bool) -> bool {
-        let Some(tour) = self.guide.tour.as_ref() else {
-            return false;
-        };
-        let Some(step) = STEPS.get(tour.step) else {
-            return false;
-        };
-        step.requirement == Requirement::None || !target_available || tour.is_done(tour.step)
+    /// Whether Next may leave the current step. It always may while a tour is open: trying the
+    /// highlighted control is encouraged, never required, so nobody is trapped on a step.
+    pub fn guide_can_advance(&self) -> bool {
+        self.guide.tour.is_some()
     }
 
-    pub fn guide_next(&mut self, target_available: bool) {
+    pub fn guide_next(&mut self) {
         self.guide_tick();
-        if !self.guide_can_advance(target_available) {
+        if !self.guide_can_advance() {
             return;
         }
         let Some(tour) = self.guide.tour.as_ref() else {
@@ -749,5 +723,46 @@ mod tests {
         assert!(!tour.is_done(1));
         tour.mark(1);
         assert!(tour.is_done(1));
+    }
+
+    #[test]
+    fn the_tour_is_four_short_steps_over_real_controls() {
+        assert_eq!(STEPS.len(), 4);
+        let targets: Vec<&str> = STEPS
+            .iter()
+            .flat_map(|step| step.targets.iter().copied())
+            .collect();
+        for key in [
+            "tool-pen",
+            "tool-rect",
+            "tool-arrow",
+            "open-ai",
+            "file-menu-trigger",
+        ] {
+            assert!(targets.contains(&key), "{key} is part of the tour");
+        }
+        assert!(!targets.contains(&"tool-region"), "the region step is gone");
+        for step in STEPS {
+            assert!(!step.body.is_empty());
+            assert!(
+                step.body.len() <= 80,
+                "body stays one short sentence: {}",
+                step.body
+            );
+        }
+        // Only the two hands-on steps ask for a real action; the rest are a look.
+        let required = STEPS
+            .iter()
+            .filter(|step| step.requirement != Requirement::None)
+            .count();
+        assert_eq!(required, 2);
+    }
+
+    #[test]
+    fn the_help_label_says_guided_tour_not_tutorial() {
+        let mut guide = Guide::start(false, false, false, false);
+        assert_eq!(guide.tutorial_label(), "Guided tour");
+        guide.tour_completed = true;
+        assert_eq!(guide.tutorial_label(), "Replay guided tour");
     }
 }
