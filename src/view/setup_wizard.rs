@@ -416,13 +416,13 @@ fn model_guidance(p: &Palette) -> El {
 fn chat_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
     let (intro, service, window_note) = if compact {
         (
-            "A chat draws through OpenDraw's tools while OpenDraw is open, and only in a window you allow.",
+            "A chat can create separate drawings through the headless service, even with no editor window open.",
             "The MCP endpoint is local and token-authenticated; nothing is exposed to the network.",
             "Connecting is not permission to draw: chat drawing is a per-window switch, off by default and not remembered.",
         )
     } else {
         (
-            "A chat draws by calling OpenDraw's tools. It can do that only while OpenDraw is open, and only in a window you allow.",
+            "A chat can create separate drawings through the headless service, even when no editor window is open. Drawing in an open window requires that window's permission as well.",
             "OpenDraw keeps a small MCP endpoint on 127.0.0.1 for chat apps on this computer. Every request carries a private token, and nothing is exposed to the network.",
             "Connecting is not permission to draw. Chat drawing is a per-window switch, off by default and not remembered for the next window. While a chat draws, OpenDraw shows its progress and you can stop it.",
         )
@@ -558,7 +558,7 @@ fn ready_body(wizard: &SetupWizard<'_>, p: &Palette) -> El {
             "Settings you saved are kept. Anything you skipped can be set up later in Settings.",
         ))
         .child(
-            small(p, "Press R for a rectangle, or Ctrl+K to ask a chat.")
+            small(p, "Press R for a rectangle, or Ctrl+K to ask AI.")
                 .wrap()
                 .w_full(),
         )
@@ -731,9 +731,9 @@ mod tests {
             model_status: "Default: the server default",
             model_caption: "2 of 6 · Model name",
             model_ready: Some(true),
-            mcp_status: "Local service ready on 127.0.0.1:7331",
+            mcp_status: "Local service ready on 127.0.0.1:7332",
             mcp_instructions: "In your chat app, add a remote MCP server named opendraw.",
-            mcp_preview: "{\"opendraw\":{\"url\":\"http://127.0.0.1:7331/mcp\"}}",
+            mcp_preview: "{\"opendraw\":{\"url\":\"http://127.0.0.1:7332/mcp\"}}",
             actions: actions(),
         }
     }
@@ -846,6 +846,9 @@ mod tests {
         ] {
             assert!(has(&rt, key), "{key} is on the connection page");
         }
+        assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| {
+            t.contains("headless service") && t.contains("no editor window is open")
+        })));
         assert!(!has(&rt, "setup-save-model"), "the model controls are gone");
 
         click(&mut rt, "setup-next");
