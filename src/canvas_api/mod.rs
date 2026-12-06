@@ -339,6 +339,39 @@ pub struct ExportRequest {
     pub script: Vec<Value>,
     /// How a replay's camera moves: scenes, captions and what happens to unassigned elements.
     pub motion: crate::export::spec::Motion,
+    /// A drawing speed multiplier for a video, when the length follows the pace rather than a
+    /// chosen duration. None keeps the existing length-based timing.
+    pub speed: Option<f32>,
+}
+
+/// The exact length in seconds of a speed-driven replay, computed before rendering so the frame
+/// count and the plan she plays agree. A fixed camera gets half a second on the finished drawing.
+pub fn speed_duration(
+    document: &Document,
+    motion: crate::export::spec::Motion,
+    speed: f32,
+    frame: look::Frame,
+    dark: bool,
+    mine: Option<&crate::ink::HandProfile>,
+) -> f64 {
+    let pace = crate::replay::ReplayPace::Speed(speed);
+    if motion.scenes {
+        let aspect = (frame.world[2] - frame.world[0]).max(1e-6)
+            / (frame.world[3] - frame.world[1]).max(1e-6);
+        crate::scene_plan::ScenePlan::new(
+            document,
+            pace,
+            motion.scene_hold,
+            mine,
+            dark,
+            aspect,
+            frame.px[0] as f32,
+            crate::scene_plan::Rest::Overview,
+        )
+        .map_or(0.0, |plan| plan.duration() as f64)
+    } else {
+        f64::from(crate::replay::ReplayPlan::paced(document, pace, mine, dark).ink_duration()) + 0.5
+    }
 }
 
 /// Where an image comes from.

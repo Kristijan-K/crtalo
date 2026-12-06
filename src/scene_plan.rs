@@ -4,9 +4,10 @@
 use crate::camera::{frame_rect, glide};
 use crate::geometry;
 use crate::ink::HandProfile;
+pub use crate::replay::ReplayPace;
 use crate::replay::ReplayPlan;
 use crate::scene::{Document, Transition};
-use crate::scenes::{self, LAST_HOLD, Scene};
+use crate::scenes::{self, LAST_HOLD, MAX_SPEED, MIN_SPEED, Scene};
 use std::collections::HashMap;
 
 /// Empty space kept around a scene's frame, as a fraction of its size.
@@ -54,6 +55,8 @@ struct Beat {
     from: [f32; 4],
     to: [f32; 4],
     scene: Option<usize>,
+    /// The scene's own speed multiplier while this beat draws (1 for unassigned ink).
+    speed: f32,
     /// Where the beat starts in video time, and how long it lasts.
     start: f32,
     duration: f32,
@@ -67,12 +70,14 @@ pub struct ScenePlan {
 }
 
 impl ScenePlan {
-    /// The scene replay of `document`, or None when it has no scenes and no frames. The ink is
-    /// planned at natural pace; `target` stretches the drawing to that many seconds where it can.
-    /// `aspect` and `out_width` describe the output the camera frames for.
+    /// The scene replay of `document`, or None when it has no scenes and no frames. `pace` sets
+    /// how fast the ink is drawn and in what total time; `hold_override` replaces every scene's
+    /// own hold when it is Some. `aspect` and `out_width` describe the output the camera frames for.
+    #[allow(clippy::too_many_arguments)] // The output shape and the replay options are separate.
     pub fn new(
         document: &Document,
-        target: Option<f32>,
+        pace: ReplayPace,
+        hold_override: Option<f32>,
         mine: Option<&HandProfile>,
         dark: bool,
         aspect: f32,
@@ -104,8 +109,8 @@ impl ScenePlan {
         let whole = geometry::content_bounds(document, |_| true)
             .map(|rect| frame_rect(rect, aspect, MARGIN, MAX_ZOOM, out_width));
         let overview = whole.filter(|_| rest == Rest::Overview);
-        let mut beats = build_beats(&scenes, &frames, &spans, rest, overview);
-        allocate(&mut beats, target);
+        let mut beats = build_beats(&scenes, &frames, &spans, rest, overview, hold_override);
+        allocate(&mut beats, pace);
         Some(ScenePlan {
             replay,
             scenes,
@@ -224,6 +229,7 @@ fn build_beats(
     spans: &HashMap<Option<u32>, (f32, f32)>,
     rest: Rest,
     overview: Option<[f32; 4]>,
+    hold_override: Option<f32>,
 ) -> Vec<Beat> {
     let mut beats = Vec::new();
     let mut ink = 0.0f32;
@@ -232,7 +238,8 @@ fn build_beats(
     if rest == Rest::First
         && let Some(&(a, b)) = spans.get(&Some(0))
     {
-        beats.push(Beat::draw(frames[0], Some(0), a, b));
+        // Ink before the first scene is not part of any scene, so it keeps the global pace.
+        beats.push(Beat::draw(frames[0], Some(0), 1.0, a, b));
         ink = b;
     }
     for (i, scene) in scenes.iter().enumerate() {
@@ -246,14 +253,16 @@ fn build_beats(
             beats.push(Beat::frozen(fixed, from, camera, Some(i), ink));
         }
         if let Some(&(a, b)) = spans.get(&Some(i as u32 + offset)) {
-            beats.push(Beat::draw(camera, Some(i), a, b));
+            beats.push(Beat::draw(
+                camera,
+                Some(i),
+                scene.speed.unwrap_or(1.0),
+                a,
+                b,
+            ));
             ink = b;
         }
-        let hold = if i == last && overview.is_none() {
-            LAST_HOLD
-        } else {
-            scene.hold
-        };
+        let hold = scene.effective_hold(hold_override, i == last && overview.is_none());
         beats.push(Beat::frozen(hold, camera, camera, Some(i), ink));
     }
     if let Some(whole) = overview {
@@ -268,6 +277,7 @@ fn build_beats(
                     from,
                     to: whole,
                     scene: None,
+                    speed: 1.0,
                     start: 0.0,
                     duration: 0.0,
                 });
@@ -281,8 +291,8 @@ fn build_beats(
 }
 
 impl Beat {
-    /// A beat that draws ink from `a` to `b` with the camera on `camera`.
-    fn draw(camera: [f32; 4], scene: Option<usize>, a: f32, b: f32) -> Beat {
+    /// A beat that draws ink from `a` to `b` with the camera on `camera`, at the scene's speed.
+    fn draw(camera: [f32; 4], scene: Option<usize>, speed: f32, a: f32, b: f32) -> Beat {
         Beat {
             fixed: 0.0,
             drawn: true,
@@ -290,6 +300,7 @@ impl Beat {
             from: camera,
             to: camera,
             scene,
+            speed,
             start: 0.0,
             duration: 0.0,
         }
@@ -304,6 +315,7 @@ impl Beat {
             from,
             to,
             scene,
+            speed: 1.0,
             start: 0.0,
             duration: 0.0,
         }
@@ -319,10 +331,11 @@ fn move_seconds(from: [f32; 4], to: [f32; 4]) -> f32 {
     (0.5 + 0.2 * (1.0 + distance / width).ln()).clamp(0.5, 1.1)
 }
 
-/// Sets each beat's duration and start. Without a target, drawn beats take their natural ink time.
-/// With one, the time left after the fixed parts is shared between the drawn beats in proportion
-/// to their natural time, each drawn beat getting at least `LEAST_DRAW` seconds.
-fn allocate(beats: &mut [Beat], target: Option<f32>) {
+/// Sets each beat's duration and start. At a speed, each drawn beat takes its natural ink time
+/// divided by the pace (and the scene's own speed); the fixed moves and holds stay exact. With a
+/// duration, the time left after the fixed parts is shared between the drawn beats in proportion
+/// to their natural time weighted by their scene's speed, each getting at least `LEAST_DRAW`.
+fn allocate(beats: &mut [Beat], pace: ReplayPace) {
     let natural: Vec<f32> = beats
         .iter()
         .map(|b| {
@@ -334,21 +347,36 @@ fn allocate(beats: &mut [Beat], target: Option<f32>) {
         })
         .collect();
     let mut draws = natural.clone();
-    if let Some(target) = target {
-        let fixed: f32 = beats.iter().map(|b| b.fixed).sum();
-        let avail = target - fixed;
-        let drawn: Vec<usize> = (0..beats.len()).filter(|&i| natural[i] > 0.0).collect();
-        if drawn.is_empty() {
-            // Nothing to draw: the closing beat holds for the rest of the target.
-            if let Some(last) = beats.last_mut() {
-                last.fixed += avail.max(0.0);
+    match pace {
+        ReplayPace::Speed(speed) => {
+            let global = speed.clamp(MIN_SPEED, MAX_SPEED);
+            for (beat, draw) in beats.iter().zip(draws.iter_mut()) {
+                if beat.drawn {
+                    let pace = (global * beat.speed).clamp(MIN_SPEED, MAX_SPEED);
+                    *draw /= pace;
+                }
             }
-        } else {
-            let weights: Vec<f32> = drawn.iter().map(|&i| natural[i]).collect();
-            let shares = share(avail, &weights, LEAST_DRAW);
-            draws = vec![0.0; beats.len()];
-            for (&i, share) in drawn.iter().zip(shares) {
-                draws[i] = share;
+        }
+        ReplayPace::Duration(target) => {
+            let fixed: f32 = beats.iter().map(|b| b.fixed).sum();
+            let avail = target - fixed;
+            let drawn: Vec<usize> = (0..beats.len()).filter(|&i| natural[i] > 0.0).collect();
+            if drawn.is_empty() {
+                // Nothing to draw: the closing beat holds for the rest of the target.
+                if let Some(last) = beats.last_mut() {
+                    last.fixed += avail.max(0.0);
+                }
+            } else {
+                // A faster scene is given proportionally less of the target time.
+                let weights: Vec<f32> = drawn
+                    .iter()
+                    .map(|&i| natural[i] / beats[i].speed.clamp(MIN_SPEED, MAX_SPEED))
+                    .collect();
+                let shares = share(avail, &weights, LEAST_DRAW);
+                draws = vec![0.0; beats.len()];
+                for (&i, share) in drawn.iter().zip(shares) {
+                    draws[i] = share;
+                }
             }
         }
     }
@@ -421,6 +449,7 @@ mod tests {
         e.scene = Some(SceneSettings {
             order,
             hold: None,
+            speed: None,
             transition: Transition::Glide,
         });
         e
@@ -445,7 +474,22 @@ mod tests {
     }
 
     fn plan_of(d: &Document, target: Option<f32>) -> ScenePlan {
-        ScenePlan::new(d, target, None, false, ASPECT, OUT, Rest::Overview).expect("scenes")
+        let pace = target.map_or(ReplayPace::Speed(1.0), ReplayPace::Duration);
+        ScenePlan::new(d, pace, None, None, false, ASPECT, OUT, Rest::Overview).expect("scenes")
+    }
+
+    fn plan_at(d: &Document, speed: f32, hold: Option<f32>) -> ScenePlan {
+        ScenePlan::new(
+            d,
+            ReplayPace::Speed(speed),
+            hold,
+            None,
+            false,
+            ASPECT,
+            OUT,
+            Rest::Overview,
+        )
+        .expect("scenes")
     }
 
     fn drawn_ids(d: &Document, plan: &ScenePlan, t: f32) -> Vec<String> {
@@ -467,7 +511,19 @@ mod tests {
     #[test]
     fn a_document_with_no_scenes_or_frames_has_no_scene_plan() {
         let d = doc(vec![shape("a", 0.0, 0.0, 10.0, 10.0)]);
-        assert!(ScenePlan::new(&d, None, None, false, ASPECT, OUT, Rest::Overview).is_none());
+        assert!(
+            ScenePlan::new(
+                &d,
+                ReplayPace::Speed(1.0),
+                None,
+                None,
+                false,
+                ASPECT,
+                OUT,
+                Rest::Overview,
+            )
+            .is_none()
+        );
     }
 
     #[test]
@@ -632,6 +688,156 @@ mod tests {
             .expect("an overview")
             .clone();
         assert_eq!(plan.caption(overview.start + 0.1), None);
+    }
+
+    fn hold_beat(plan: &ScenePlan, scene: usize) -> Beat {
+        plan.beats
+            .iter()
+            .find(|b| !b.drawn && b.scene == Some(scene) && b.from == b.to)
+            .cloned()
+            .expect("a hold beat for the scene")
+    }
+
+    #[test]
+    fn speed_scales_the_drawing_and_keeps_holds_and_moves_exact() {
+        let d = two_scenes();
+        let natural = plan_at(&d, 1.0, None);
+        let fast = plan_at(&d, 2.0, None);
+        let slow = plan_at(&d, 0.5, None);
+        for scene in 0..2 {
+            let (a, b, c) = (
+                draw_beat(&natural, scene).duration,
+                draw_beat(&fast, scene).duration,
+                draw_beat(&slow, scene).duration,
+            );
+            assert!((b - a / 2.0).abs() < 1e-3, "{b} vs {a}");
+            assert!((c - a * 2.0).abs() < 1e-3, "{c} vs {a}");
+            assert!(
+                (hold_beat(&fast, scene).duration - hold_beat(&natural, scene).duration).abs()
+                    < 1e-6
+            );
+        }
+        let fixed = |p: &ScenePlan| -> f32 {
+            p.beats
+                .iter()
+                .filter(|b| !b.drawn)
+                .map(|b| b.duration)
+                .sum()
+        };
+        assert!(
+            (fixed(&natural) - fixed(&fast)).abs() < 1e-3,
+            "holds and moves stay in seconds"
+        );
+        let draws =
+            |p: &ScenePlan| -> f32 { p.beats.iter().filter(|b| b.drawn).map(|b| b.duration).sum() };
+        assert!((fast.duration() - (fixed(&fast) + draws(&natural) / 2.0)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_scene_speed_multiplies_the_global_speed() {
+        let mut d = two_scenes();
+        d.elements[0].scene.as_mut().unwrap().speed = Some(2.0);
+        let one = plan_at(&d, 1.0, None);
+        let two = plan_at(&d, 2.0, None);
+        let natural = plan_at(&two_scenes(), 1.0, None);
+        let first = draw_beat(&one, 0).duration;
+        let second = draw_beat(&one, 1).duration;
+        assert!((first - draw_beat(&natural, 0).duration / 2.0).abs() < 1e-3);
+        assert!((second - draw_beat(&natural, 1).duration).abs() < 1e-3);
+        assert!((draw_beat(&two, 0).duration - first / 2.0).abs() < 1e-3);
+        assert!((draw_beat(&two, 1).duration - second / 2.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_hold_override_beats_every_scene_hold() {
+        let mut d = two_scenes();
+        let holds = [3.0, 4.0];
+        let mut next = holds.into_iter();
+        for e in &mut d.elements {
+            if let Some(scene) = e.scene.as_mut()
+                && let Some(hold) = next.next()
+            {
+                scene.hold = Some(hold);
+            }
+        }
+        let plan = plan_at(&d, 1.0, Some(1.0));
+        for scene in 0..2 {
+            assert!((hold_beat(&plan, scene).duration - 1.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn per_scene_holds_are_used_and_the_last_scene_keeps_its_own() {
+        let mut d = two_scenes();
+        let holds = [3.0, 4.0];
+        let mut next = holds.into_iter();
+        for e in &mut d.elements {
+            if let Some(scene) = e.scene.as_mut()
+                && let Some(hold) = next.next()
+            {
+                scene.hold = Some(hold);
+            }
+        }
+        let overview = plan_at(&d, 1.0, None);
+        assert!((hold_beat(&overview, 0).duration - 3.0).abs() < 1e-6);
+        assert!((hold_beat(&overview, 1).duration - 4.0).abs() < 1e-6);
+        // Without a closing overview the last scene used to ignore its own hold.
+        let no_overview = ScenePlan::new(
+            &d,
+            ReplayPace::Speed(1.0),
+            None,
+            None,
+            false,
+            ASPECT,
+            OUT,
+            Rest::Skip,
+        )
+        .expect("scenes");
+        assert!((hold_beat(&no_overview, 1).duration - 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_last_scene_with_no_hold_or_overview_uses_the_last_hold() {
+        let d = two_scenes();
+        let plan = ScenePlan::new(
+            &d,
+            ReplayPace::Speed(1.0),
+            None,
+            None,
+            false,
+            ASPECT,
+            OUT,
+            Rest::Skip,
+        )
+        .expect("scenes");
+        assert!((hold_beat(&plan, 1).duration - LAST_HOLD).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_duration_weights_scene_speeds_and_keeps_the_target() {
+        let mut d = two_scenes();
+        d.elements[0].scene.as_mut().unwrap().speed = Some(2.0);
+        let plan = plan_of(&d, Some(30.0));
+        assert!((plan.duration() - 30.0).abs() < 1e-3);
+        let one = plan_of(&two_scenes(), Some(30.0));
+        assert!(
+            draw_beat(&plan, 0).duration < draw_beat(&one, 0).duration,
+            "the faster scene gets less drawing time"
+        );
+    }
+
+    #[test]
+    fn the_ink_is_frozen_during_holds_at_any_speed() {
+        for speed in [0.5, 1.0, 2.0] {
+            let plan = plan_at(&two_scenes(), speed, None);
+            for beat in plan.beats.iter().filter(|b| !b.drawn && b.duration > 0.0) {
+                for k in 0..5 {
+                    let t = beat.start + beat.duration * k as f32 / 5.0;
+                    let ink = plan.at(t).ink_seconds;
+                    assert!((ink - beat.ink[0]).abs() < 1e-5, "at {t} speed {speed}");
+                }
+            }
+        }
     }
 
     #[test]

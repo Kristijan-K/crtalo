@@ -4,46 +4,47 @@
 //! takes the camera back.
 use super::{AppState, Modal};
 use crate::camera::viewport_for;
-use crate::export::spec;
 use crate::ink::timeline::StageRange;
-use crate::replay;
+use crate::replay::{self, ReplayPace};
 use crate::scene::{Document, Viewport};
 use crate::scene_frame;
 use crate::scene_plan::{Rest, ScenePlan};
 use crate::scenes;
 use std::time::Instant;
 
-/// The pace a replay is drawn at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The pace a replay is drawn at, as a multiplier of natural hand pace.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Speed {
+    /// Half speed.
+    Half,
     /// The hand's own unhurried pace.
-    Natural,
-    /// The usual replay length, 8 seconds.
+    #[default]
     One,
-    /// Half that.
+    /// One and a half times natural pace.
+    OneHalf,
+    /// Twice natural pace.
     Two,
+    /// Four times natural pace.
+    Four,
 }
 
 impl Speed {
-    pub const ALL: [Speed; 3] = [Speed::Natural, Speed::One, Speed::Two];
+    pub const ALL: [Speed; 5] = [
+        Speed::Half,
+        Speed::One,
+        Speed::OneHalf,
+        Speed::Two,
+        Speed::Four,
+    ];
 
-    /// The wanted length in seconds; None for the hand's own pace.
-    pub fn target(self) -> Option<f32> {
+    /// The drawing speed multiplier: 1 is natural pace, 2 twice as fast, 0.5 half speed.
+    pub fn multiplier(self) -> f32 {
         match self {
-            Speed::Natural => None,
-            Speed::One => Some(8.0),
-            Speed::Two => Some(4.0),
-        }
-    }
-
-    /// The wanted length in seconds for a replay that follows `scenes` scenes: four seconds for
-    /// each scene and two more, from 8 to the longest scene replay. `Two` is half of that.
-    pub fn scene_target(self, scenes: usize) -> Option<f32> {
-        let one = (4.0 * scenes as f32 + 2.0).clamp(8.0, spec::MAX_SCENE_SECONDS as f32);
-        match self {
-            Speed::Natural => None,
-            Speed::One => Some(one),
-            Speed::Two => Some(one / 2.0),
+            Speed::Half => 0.5,
+            Speed::One => 1.0,
+            Speed::OneHalf => 1.5,
+            Speed::Two => 2.0,
+            Speed::Four => 4.0,
         }
     }
 }
@@ -56,6 +57,8 @@ pub struct ReplayBar {
     pub duration: f32,
     pub playing: bool,
     pub speed: Speed,
+    /// A hold that replaces every scene's own, in seconds. None keeps each scene's default.
+    pub scene_hold: Option<f32>,
     pub stages: Vec<StageRange>,
     /// The moment at `position`, shown on the canvas.
     pub frame: Document,
@@ -82,15 +85,18 @@ impl ReplayBar {
     fn new(
         document: Document,
         speed: Speed,
+        scene_hold: Option<f32>,
         mine: Option<crate::ink::HandProfile>,
         dark: bool,
         canvas: Option<[f32; 2]>,
     ) -> Self {
         let count = scenes::scenes(&document).len();
+        let pace = ReplayPace::Speed(speed.multiplier());
         let scene_plan = canvas.filter(|_| count > 0).and_then(|canvas| {
             ScenePlan::new(
                 &document,
-                speed.scene_target(count),
+                pace,
+                scene_hold,
                 mine.as_ref(),
                 dark,
                 canvas[0] / canvas[1],
@@ -99,7 +105,7 @@ impl ReplayBar {
             )
         });
         let prepared =
-            replay::ReplayPlan::only_themed(&document, speed.target(), mine.as_ref(), None, dark);
+            replay::ReplayPlan::only_themed_pace(&document, pace, mine.as_ref(), None, dark);
         let (duration, stages) = match &scene_plan {
             Some(plan) => (plan.duration(), Vec::new()),
             None => prepared.schedule().unwrap_or_default(),
@@ -110,6 +116,7 @@ impl ReplayBar {
             duration,
             playing: false,
             speed,
+            scene_hold,
             stages,
             frame: Document::default(),
             following: scene_plan.is_some(),
@@ -158,6 +165,15 @@ impl ReplayBar {
 
     /// Changes the pace and keeps the same place in the drawing.
     pub fn set_speed(&mut self, speed: Speed) {
+        self.rebuild(speed, self.scene_hold);
+    }
+
+    /// Replaces every scene's hold, or restores their own holds with None. Keeps the place.
+    pub fn set_hold(&mut self, hold: Option<f32>) {
+        self.rebuild(self.speed, hold);
+    }
+
+    fn rebuild(&mut self, speed: Speed, hold: Option<f32>) {
         let fraction = if self.duration > 0.0 {
             self.position / self.duration
         } else {
@@ -166,11 +182,13 @@ impl ReplayBar {
         let fresh = ReplayBar::new(
             self.document.clone(),
             speed,
+            hold,
             self.mine,
             self.dark,
             self.canvas,
         );
         self.speed = speed;
+        self.scene_hold = hold;
         self.duration = fresh.duration;
         self.stages = fresh.stages;
         self.prepared = fresh.prepared;
@@ -198,7 +216,14 @@ impl AppState {
     /// Opens the replay of `document` (a part of the drawing), playing from the start. A part
     /// keeps one camera: it is one slide.
     pub(super) fn open_replay_document(&mut self, document: Document) {
-        let mut bar = ReplayBar::new(document, Speed::One, self.mine_hand, self.dark.get(), None);
+        let mut bar = ReplayBar::new(
+            document,
+            Speed::One,
+            None,
+            self.mine_hand,
+            self.dark.get(),
+            None,
+        );
         bar.playing = true;
         bar.last = Some(Instant::now());
         self.replay_bar = Some(bar);
@@ -215,6 +240,7 @@ impl AppState {
         let mut bar = ReplayBar::new(
             self.store.document.clone(),
             Speed::One,
+            None,
             self.mine_hand,
             self.dark.get(),
             Some(self.canvas_size),
@@ -258,6 +284,27 @@ impl AppState {
         if let Some(bar) = self.replay_bar.as_mut() {
             bar.set_speed(speed);
         }
+    }
+
+    /// Replaces every scene's hold, or restores their own holds with None.
+    pub fn set_replay_hold(&mut self, hold: Option<f32>) {
+        if let Some(bar) = self.replay_bar.as_mut() {
+            bar.set_hold(hold.map(|h| h.clamp(0.0, scenes::MAX_HOLD)));
+        }
+    }
+
+    /// Lengthens (steps +1) or shortens (-1) the hold by half a second from the current value,
+    /// where an automatic hold starts from the default. Stops at 0 and 30 seconds.
+    pub fn step_replay_hold(&mut self, steps: i32) {
+        let Some(bar) = self.replay_bar.as_ref() else {
+            return;
+        };
+        if steps == 0 || bar.scene_plan.is_none() {
+            return;
+        }
+        let current = bar.scene_hold.unwrap_or(scenes::DEFAULT_HOLD);
+        let next = (current + 0.5 * steps as f32).clamp(0.0, scenes::MAX_HOLD);
+        self.set_replay_hold(Some((next * 2.0).round() / 2.0));
     }
 
     /// Takes the camera back after the person has panned or zoomed.
@@ -342,7 +389,7 @@ mod tests {
 
     #[test]
     fn playing_advances_to_the_end_then_stops() {
-        let mut bar = ReplayBar::new(stroked(), Speed::One, None, false, None);
+        let mut bar = ReplayBar::new(stroked(), Speed::One, None, None, false, None);
         assert!(bar.duration > 0.0);
         bar.playing = true;
         bar.advance(bar.duration / 2.0);
@@ -355,23 +402,23 @@ mod tests {
     #[test]
     fn the_frame_is_the_moment_at_the_position_and_the_last_is_the_drawing() {
         let doc = stroked();
-        let mut bar = ReplayBar::new(doc.clone(), Speed::One, None, false, None);
+        let mut bar = ReplayBar::new(doc.clone(), Speed::One, None, None, false, None);
         bar.seek(bar.duration * 0.5);
-        assert_eq!(
-            bar.frame,
-            replay::moment(&doc, bar.position, Speed::One.target(), true)
-        );
+        assert_eq!(bar.frame, replay::moment(&doc, bar.position, None, true));
         bar.seek(bar.duration);
         assert_eq!(bar.frame, doc);
     }
 
     #[test]
     fn a_faster_pace_is_shorter_and_keeps_the_place_in_the_drawing() {
-        let mut bar = ReplayBar::new(stroked(), Speed::One, None, false, None);
+        let mut bar = ReplayBar::new(stroked(), Speed::One, None, None, false, None);
+        let natural = bar.duration;
         bar.seek(bar.duration / 2.0);
         bar.set_speed(Speed::Two);
-        assert!(bar.duration < 8.0);
+        assert!((bar.duration - natural / 2.0).abs() < 1e-3);
         assert!((bar.position / bar.duration - 0.5).abs() < 1e-3);
+        bar.set_speed(Speed::Four);
+        assert!((bar.duration - natural / 4.0).abs() < 1e-3);
     }
 
     #[test]
@@ -382,17 +429,15 @@ mod tests {
             wobble: 3.2,
             ..crate::ink::profile(crate::scene::Hand::Sketch)
         };
-        let mut bar = ReplayBar::new(doc.clone(), Speed::One, Some(taught), false, None);
+        let mut bar = ReplayBar::new(doc.clone(), Speed::One, None, Some(taught), false, None);
         bar.seek(3.0);
         assert_eq!(
             bar.frame,
-            replay::moment_with(&doc, 3.0, Speed::One.target(), true, Some(&taught))
+            replay::moment_with(&doc, 3.0, None, true, Some(&taught))
         );
         bar.set_speed(Speed::Two);
-        assert_eq!(
-            bar.frame,
-            replay::moment_with(&doc, bar.position, Speed::Two.target(), true, Some(&taught))
-        );
+        let slow = replay::ReplayPlan::paced(&doc, ReplayPace::Speed(2.0), Some(&taught), false);
+        assert_eq!(bar.frame, slow.moment(&doc, bar.position, true));
     }
 
     /// Three scenes side by side, each with a box in it.
@@ -408,6 +453,7 @@ mod tests {
             e.scene = Some(SceneSettings {
                 order,
                 hold: None,
+                speed: None,
                 transition: Transition::Glide,
             });
             e
@@ -510,12 +556,29 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_replay_is_longer_with_more_scenes_up_to_three_minutes() {
-        assert_eq!(Speed::One.scene_target(3), Some(14.0));
-        assert_eq!(Speed::One.scene_target(1), Some(8.0));
-        assert_eq!(Speed::One.scene_target(60), Some(180.0));
-        assert_eq!(Speed::Two.scene_target(3), Some(7.0));
-        assert_eq!(Speed::Natural.scene_target(3), None);
+    fn every_speed_has_its_natural_pace_multiplier() {
+        assert_eq!(Speed::Half.multiplier(), 0.5);
+        assert_eq!(Speed::One.multiplier(), 1.0);
+        assert_eq!(Speed::OneHalf.multiplier(), 1.5);
+        assert_eq!(Speed::Two.multiplier(), 2.0);
+        assert_eq!(Speed::Four.multiplier(), 4.0);
+        assert_eq!(Speed::ALL.len(), 5);
+    }
+
+    #[test]
+    fn a_scene_replay_speed_and_hold_change_its_length_and_keep_the_place() {
+        let mut s = open_scenes();
+        let natural = s.replay_bar.as_ref().unwrap().duration;
+        s.set_replay_speed(Speed::Two);
+        let fast = s.replay_bar.as_ref().unwrap().duration;
+        assert!(fast < natural, "2x is shorter: {fast} < {natural}");
+        s.step_replay_hold(1);
+        assert_eq!(s.replay_bar.as_ref().unwrap().scene_hold, Some(1.0));
+        let held = s.replay_bar.as_ref().unwrap().duration;
+        assert!(held > fast, "a longer hold adds time");
+        s.set_replay_hold(None);
+        assert_eq!(s.replay_bar.as_ref().unwrap().scene_hold, None);
+        assert!((s.replay_bar.as_ref().unwrap().duration - fast).abs() < 1e-3);
     }
 
     #[test]

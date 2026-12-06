@@ -22,7 +22,9 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | Points per stroke | 4,000 |
 | `export` `scale` | 0.05 to 8 |
 | `export` `width` and `height` | 16 to 4096 pixels; give both |
-| `export` and `wait` `seconds` | 2 to 60 for export (default 8), 0 to 60 for wait (default 20) |
+| `export` and `wait` `seconds` | 2 to 60 for export (default 8; up to 300 with scenes), 0 to 60 for wait (default 20) |
+| `export` `speed` | 0.25 to 10; 1 is natural hand pace. Not with `seconds` |
+| `export` `scene_hold` | 0 to 30 seconds; with scenes, replaces each scene's own hold |
 | `list` `limit` | 1 to 200 (default 50) |
 | `canvas_open` `size` | 50 to 20,000 on each side (default `[1200, 800]`) |
 | `layout_align` `gap` | 0 to 1,000 (default 24) |
@@ -331,13 +333,13 @@ Numbered scenes: invisible camera areas that a replay visits in order (`export` 
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required. |
-| `set` | Up to 50 scenes, each `{"id", "at", "box", "label", "hold", "transition", "order"}`. Without `id`, or with a new one, it creates a scene; with the id of an existing scene it changes the fields given. `at` (top left) and `box` (`[w,h]`, both above 0) are required for a new scene. `label` is up to 80 characters, default `Scene N`. `hold` is 0 to 10 seconds, default 0.6. `transition` is `glide` (default) or `cut`. `order` sets the number before the scenes are renumbered. An id that names something other than a scene is an error. |
+| `set` | Up to 50 scenes, each `{"id", "at", "box", "label", "hold", "speed", "transition", "order"}`. Without `id`, or with a new one, it creates a scene; with the id of an existing scene it changes the fields given. `at` (top left) and `box` (`[w,h]`, both above 0) are required for a new scene. `label` is up to 80 characters, default `Scene N`. `hold` is 0 to 30 seconds, default 0.6. `speed` is 0.25 to 10, a drawing pace for this scene (1 is natural). `transition` is `glide` (default) or `cut`. `order` sets the number before the scenes are renumbered. An id that names something other than a scene is an error. |
 | `order` | Scene ids in replay order. They get 1 to k; the other scenes follow in their current order. |
 | `delete` | Scene ids to remove. The rest are renumbered. Other elements are not deleted here; use `revise`. |
 | `suggest` | `preview` proposes areas from the content and changes nothing. `apply` adds them after the existing scenes. |
 | `aspect` | Width over height of suggested areas. Default 1.6 (1280 by 800). |
 
-Answer: `revision`, and `scenes`, one `{"n", "id", "label", "at", "box", "hold", "transition", "members"}` per scene. `members` is how many elements the scene holds. `preview` adds `proposals`, each `{"n", "at", "box"}`. `warnings` has `camera_only` for a scene with no members, and `outside_scenes` when elements lie outside every scene. A replay draws those in the closing overview. Each call is one revision and one undo step.
+Answer: `revision`, and `scenes`, one `{"n", "id", "label", "at", "box", "hold", "speed", "transition", "members"}` per scene. `members` is how many elements the scene holds. `preview` adds `proposals`, each `{"n", "at", "box"}`. `warnings` has `camera_only` for a scene with no members, and `outside_scenes` when elements lie outside every scene. A replay draws those in the closing overview. Each call is one revision and one undo step.
 
 ### `timeline_edit`
 
@@ -491,7 +493,9 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `width`, `height` | An exact output size in pixels, 16 to 4096 on each side; give both. The target is fitted into it, never distorted. |
 | `theme` | `light` or `dark`. |
 | `paper` | A colour, or `none` for a transparent background. |
-| `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`; up to 180 when the drawing has scenes. |
+| `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`; up to 300 when the drawing has scenes. Not with `speed`. |
+| `speed` | `mp4` and `gif`: drawing speed from 0.25 to 10, where 1 is natural hand pace and 2 draws twice as fast. The length follows the drawing; give either `seconds` or `speed`, not both. A short drawing may then be shorter than 2 seconds. |
+| `scene_hold` | With `camera` `scenes`: seconds to hold on every scene, 0 to 30, replacing each scene's own hold. |
 | `camera` | `mp4` and `gif`. `auto` (default): scenes when the drawing has scenes or frames, otherwise `fixed`. `scenes`: the camera glides from scene to scene, and needs scenes or frames; `crop` does not frame it. `fixed`: the whole drawing or `crop` in one frame. |
 | `captions` | `true` labels each scene on screen while the camera is on it. Needs `camera` `scenes` (or `auto` with scenes). Off by default. |
 | `rest` | With scenes: `overview` (default), `first` or `skip`, for elements that no scene holds. |

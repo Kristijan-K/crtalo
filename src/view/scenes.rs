@@ -56,6 +56,16 @@ fn dashed(mut shape: Shape, [x0, y0, x1, y1]: [f32; 4], color: Color, width: f32
 }
 
 /// The label on a scene's badge: "2 · Shapes", or just the number when the scene has no label.
+/// A scene's speed as a compact multiplier, such as "1×" or "0.75×".
+fn speed_text(speed: Option<f32>) -> String {
+    let speed = speed.unwrap_or(1.0);
+    if (speed - speed.round()).abs() < 1e-3 {
+        format!("{speed:.0}×")
+    } else {
+        format!("{speed}×")
+    }
+}
+
 fn badge_text(order: u32, label: Option<&str>) -> String {
     match label.map(str::trim).filter(|l| !l.is_empty()) {
         Some(label) => format!("{order} · {label}"),
@@ -271,6 +281,7 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
         Transition::Cut => "Cut",
     };
     let (toggle, less, more) = (id.clone(), id.clone(), id.clone());
+    let (slower, faster) = (id.clone(), id.clone());
     let hold = settings.hold.unwrap_or(DEFAULT_HOLD);
     let bottom = row()
         .gap(4.0)
@@ -294,6 +305,21 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
                 .key(format!("scene-hold-more-{n}"))
                 .label("Longer hold")
                 .on_press(move |s: &mut AppState| s.step_scene_hold(&more, 1)),
+        )
+        .child(
+            button(p, "−", false)
+                .key(format!("scene-speed-less-{n}"))
+                .label("Slower drawing")
+                .on_press(move |s: &mut AppState| {
+                    s.step_scene_speed(&slower, -1);
+                }),
+        )
+        .child(small(p, speed_text(settings.speed)).key(format!("scene-speed-{n}")))
+        .child(
+            button(p, "+", false)
+                .key(format!("scene-speed-more-{n}"))
+                .label("Faster drawing")
+                .on_press(move |s: &mut AppState| s.step_scene_speed(&faster, 1)),
         );
     let selected = s.selected.contains(&id);
     let (select, rename) = (id.clone(), id.clone());

@@ -856,7 +856,12 @@ fn the_replay_bar_opens_the_export_dialog_without_claiming_screen_recording() {
     assert_eq!(rt.state.export.format, crate::app::ExportFormat::Mp4);
     assert!(has(&rt, "export-dialog"));
     assert!(has(&rt, "export-format-gif"));
-    assert!(has(&rt, "export-seconds"));
+    assert!(has(&rt, "export-pace-speed"));
+    assert!(has(&rt, "export-speed"));
+    assert!(
+        !has(&rt, "export-seconds"),
+        "the replay opens in speed mode"
+    );
 }
 
 #[test]
@@ -1174,6 +1179,7 @@ fn scene_at(id: &str, order: u32, x: f32, y: f32, w: f32, h: f32) -> crate::scen
     e.scene = Some(crate::scene::SceneSettings {
         order,
         hold: None,
+        speed: None,
         transition: crate::scene::Transition::Glide,
     });
     e
@@ -1362,6 +1368,11 @@ fn the_scenes_panel_changes_transition_and_hold_and_delete_renumbers() {
     let hold = scene_element(&rt, "a").scene.as_ref().unwrap().hold;
     assert!(hold.is_some_and(|h| (h - 0.8).abs() < 1e-6), "{hold:?}");
     assert!(has(&rt, "scene-hold-1"));
+
+    click(&mut rt, "scene-speed-more-1");
+    let speed = scene_element(&rt, "a").scene.as_ref().unwrap().speed;
+    assert_eq!(speed, Some(1.5));
+    assert!(has(&rt, "scene-speed-1"));
 
     click(&mut rt, "scene-delete-2");
     assert_eq!(scene_ids_of(&rt), ["a", "c"]);

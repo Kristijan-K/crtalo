@@ -128,9 +128,11 @@ pub fn picture(shot: &Shot, events: &[Value], directory: &Path) -> Result<Vec<u8
 
 /// An H.264 video of the window: the replay of the drawing, or the script's clicks and keys.
 /// With a script, `seconds` is ignored and the video is as long as the script.
+#[allow(clippy::too_many_arguments)] // It mirrors the plain renderer's video call with the frame.
 pub fn video(
     shot: &Shot,
     seconds: f64,
+    speed: Option<f32>,
     show_tip: bool,
     motion: crate::export::spec::Motion,
     events: &[Value],
@@ -144,9 +146,23 @@ pub fn video(
     command.args(window_arguments(shot, &scene.path));
     let script = if events.is_empty() {
         let frames = (seconds * f64::from(FPS)).ceil() as usize;
+        command.args(["--replay"]);
+        match speed {
+            Some(speed) => {
+                command.arg("--replay-speed").arg(speed.to_string());
+            }
+            None => {
+                let duration = if motion.scenes {
+                    seconds
+                } else {
+                    (seconds - 0.5).max(1.0)
+                };
+                command
+                    .args(["--replay-duration"])
+                    .arg(duration.to_string());
+            }
+        }
         command
-            .args(["--replay", "--replay-duration"])
-            .arg((seconds - 0.5).max(1.0).to_string())
             .arg("--video")
             .arg(&part)
             .args(["--fps", &FPS.to_string(), "--frames", &frames.to_string()])
