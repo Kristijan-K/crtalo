@@ -134,4 +134,27 @@ mod tests {
         assert_eq!(rt.state.store.revision, revision);
         assert_eq!(rt.state.store.document, before);
     }
+
+    #[test]
+    fn library_shade_prevents_pen_input_reaching_the_canvas() {
+        let mut s = state();
+        s.tool = crate::app::Tool::Pen;
+        s.open_tutorial_library();
+        let mut rt = rt_for(s);
+        let before = rt.state.store.document.clone();
+        let revision = rt.state.store.revision;
+
+        // The panel starts at x=160: this is over the covered canvas, not a card.
+        rt.pointer_down(110.0, 340.0);
+        rt.frame(0.02);
+        rt.pointer_move(125.0, 380.0);
+        rt.frame(0.02);
+        rt.pointer_up(125.0, 380.0);
+        rt.frame(0.02);
+
+        assert_eq!(rt.state.modal, Modal::Tutorials);
+        assert!(rt.state.gesture.is_none());
+        assert_eq!(rt.state.store.revision, revision);
+        assert_eq!(rt.state.store.document, before);
+    }
 }
