@@ -505,6 +505,7 @@ mod tests {
         e.scene = Some(SceneSettings {
             order,
             hold: None,
+            speed: None,
             transition,
         });
         e
