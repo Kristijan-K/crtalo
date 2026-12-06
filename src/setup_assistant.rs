@@ -15,9 +15,11 @@
 //! - Network and process probes are opt-in through InspectionConfig::live.
 //!   With the default LiveMode::None no process is started and no socket is
 //!   opened, which is also what the tests use.
-//! - A listening TCP port is not shown as connected. The live endpoint probe
-//!   performs an authenticated MCP initialize and only Authenticated means the
-//!   server identified itself as opendraw-headless.
+//! - A listening TCP port is not shown as connected. Ordinary inspect calls
+//!   probe an MCP initialize WITHOUT the bearer token, and only report that
+//!   authentication and identity are unverified. Sending the token is a separate
+//!   action that requires AuthenticatedProbeConsent: the listener can then read
+//!   the token from the Authorization header.
 //! - The bearer token value never appears in a report, preview, error, log line
 //!   or return type. The token file is only referenced through OpenCode's
 //!   {file:...} mechanism.
@@ -445,9 +447,14 @@ pub enum ServiceReachability {
     NotListening,
     /// Something accepted a connection but did not identify as OpenDraw.
     PortOccupiedUnverified { reason: String },
-    /// OpenDraw answered MCP initialize but rejected the bearer token.
-    Unauthorized,
-    /// MCP initialize answered with serverInfo.name = opendraw-headless.
+    /// The listener requires a token, but this check sent none. Authentication
+    /// and identity remain unverified.
+    AuthenticationUnverified { reason: String },
+    /// The consented authenticated check sent a token and the listener rejected
+    /// it. Identity remains unverified.
+    TokenRejected,
+    /// A consented authenticated check sent a token and MCP initialize answered
+    /// with serverInfo.name = opendraw-headless.
     Authenticated { server_name: String },
     /// The check could not finish (timeout, local error).
     Failed { reason: String },
@@ -471,6 +478,9 @@ pub struct Report {
     pub token: Option<TokenFacts>,
     pub config: Option<ConfigInspection>,
     pub service_probe: Option<ServiceReachability>,
+    /// True when the consented authenticated probe path ran with a safe token.
+    /// False for ordinary checks and when no probe ran.
+    pub probe_authenticated: bool,
     pub preview: Option<SetupPreview>,
     pub preview_error: Option<String>,
 }
@@ -1039,8 +1049,11 @@ impl CommandRunner for SystemCommandRunner {
     }
 }
 
-/// Performs an authenticated MCP initialize against a loopback port. Tests
-/// inject a fake. The token argument is used for the Authorization header only.
+/// Performs an MCP initialize against a loopback port. Tests inject a fake.
+///
+/// token is Some only from inspect_authenticated after separate consent; then
+/// it is used for the Authorization header and the listener can read it. The
+/// ordinary inspect path always passes None.
 pub trait EndpointProbe {
     fn probe(
         &self,
@@ -1051,8 +1064,9 @@ pub trait EndpointProbe {
     ) -> ServiceReachability;
 }
 
-/// The real loopback probe. Only used when LiveMode asks for it.
-pub struct SystemEndpointProbe;
+/// The real loopback probe. Private so callers must go through inspect (no
+/// token) or inspect_authenticated (consent, token may be exposed).
+struct SystemEndpointProbe;
 
 impl EndpointProbe for SystemEndpointProbe {
     fn probe(
@@ -1172,7 +1186,13 @@ impl EndpointProbe for SystemEndpointProbe {
             }
         }
         if status == 401 || status == 403 {
-            return ServiceReachability::Unauthorized;
+            return if token.is_some() {
+                ServiceReachability::TokenRejected
+            } else {
+                ServiceReachability::AuthenticationUnverified {
+                    reason: format!("HTTP {status} without a token"),
+                }
+            };
         }
         if !(200..300).contains(&status) {
             return ServiceReachability::PortOccupiedUnverified {
@@ -1239,7 +1259,9 @@ pub struct InspectionConfig {
     pub external_port: u16,
     /// Explicit OpenCode executable; otherwise PATH is searched.
     pub opencode_program: Option<PathBuf>,
-    /// The only switch that enables process and network probes.
+    /// The switch for process and network probes. Endpoint probes started by
+    /// inspect/inspect_with are always unauthenticated; sending the token needs
+    /// inspect_authenticated and AuthenticatedProbeConsent.
     pub live: LiveMode,
 }
 
@@ -1254,7 +1276,28 @@ impl Default for InspectionConfig {
     }
 }
 
-/// Read-only inspection plus opt-in live probes.
+/// Explicit approval for the one probe that sends the bearer token.
+///
+/// The process listening on the target loopback port can read the token from
+/// the Authorization header. Construct this only after the person has approved
+/// that specific exposure. Ordinary inspect calls never construct it and never
+/// send a token.
+#[derive(Clone, Copy, Debug)]
+pub struct AuthenticatedProbeConsent(());
+
+impl AuthenticatedProbeConsent {
+    /// Call only after a separate, explicit approval to send the token to the
+    /// loopback listener.
+    pub fn after_explicit_approval() -> Self {
+        Self(())
+    }
+}
+
+/// Read-only inspection with ordinary live probes.
+///
+/// This never sends the bearer token. A live endpoint probe performs an
+/// unauthenticated MCP initialize; a listener that asks for authentication is
+/// reported as AuthenticationUnverified, never as connected.
 pub fn inspect(env: &Environment, config: &InspectionConfig) -> Report {
     let command = SystemCommandRunner;
     let endpoint = SystemEndpointProbe;
@@ -1268,16 +1311,64 @@ pub fn inspect(env: &Environment, config: &InspectionConfig) -> Report {
     } else {
         None
     };
-    inspect_with(env, config, command, endpoint)
+    inspect_impl(env, config, command, endpoint, false)
 }
 
-/// Inspect with injected probes. Probes are still ignored unless
-/// InspectionConfig::live enables them, so a default config never probes.
+/// Inspect with injected ordinary probes. Probes are still ignored unless
+/// InspectionConfig::live enables them, and this path never sends a token.
 pub fn inspect_with(
     env: &Environment,
     config: &InspectionConfig,
     command: Option<&dyn CommandRunner>,
     endpoint: Option<&dyn EndpointProbe>,
+) -> Report {
+    inspect_impl(env, config, command, endpoint, false)
+}
+
+/// Inspection with the separate authenticated probe.
+///
+/// This sends the bearer token to whatever process listens on the configured
+/// loopback port before it can prove its identity. Use it only after an
+/// explicit approval for that exposure. Even then, Ready is reported only when
+/// MCP initialize answers with serverInfo.name = opendraw-headless. If the token
+/// is missing or unsafe, no probe is sent.
+pub fn inspect_authenticated(
+    env: &Environment,
+    config: &InspectionConfig,
+    _consent: AuthenticatedProbeConsent,
+) -> Report {
+    let command = SystemCommandRunner;
+    let endpoint = SystemEndpointProbe;
+    let command = if config.live.cli() {
+        Some(&command as &dyn CommandRunner)
+    } else {
+        None
+    };
+    let endpoint = if config.live.endpoint() {
+        Some(&endpoint as &dyn EndpointProbe)
+    } else {
+        None
+    };
+    inspect_impl(env, config, command, endpoint, true)
+}
+
+/// The injectable form of inspect_authenticated, for tests and integrations.
+pub fn inspect_authenticated_with(
+    env: &Environment,
+    config: &InspectionConfig,
+    _consent: AuthenticatedProbeConsent,
+    command: Option<&dyn CommandRunner>,
+    endpoint: Option<&dyn EndpointProbe>,
+) -> Report {
+    inspect_impl(env, config, command, endpoint, true)
+}
+
+fn inspect_impl(
+    env: &Environment,
+    config: &InspectionConfig,
+    command: Option<&dyn CommandRunner>,
+    endpoint: Option<&dyn EndpointProbe>,
+    authenticate: bool,
 ) -> Report {
     let command = if config.live.cli() { command } else { None };
     let endpoint = if config.live.endpoint() {
@@ -1304,6 +1395,7 @@ pub fn inspect_with(
                 token: None,
                 config: None,
                 service_probe: None,
+                probe_authenticated: false,
                 preview: None,
                 preview_error: None,
             };
@@ -1327,12 +1419,13 @@ pub fn inspect_with(
 
     let mut service_probe = None;
     let service = if endpoint.is_some() {
-        let probe_config = probe_service(&paths, config, &token, endpoint);
-        service_probe = Some(probe_config.1.clone());
-        probe_config.0
+        let (check, probe) = probe_service(&paths, config, &token, endpoint, authenticate);
+        service_probe = probe;
+        check
     } else {
         service_offline_check(&paths, config)
     };
+    let probe_authenticated = authenticate && service_probe.is_some();
     checks.push(service);
     checks.push(editor_check(config));
     checks.push(live_window_check());
@@ -1344,6 +1437,7 @@ pub fn inspect_with(
         token: Some(token),
         config: Some(inspection),
         service_probe,
+        probe_authenticated,
         preview: None,
         preview_error: None,
     };
@@ -1357,7 +1451,7 @@ pub fn inspect_with(
     report
 }
 
-/// Spawns the blocking inspection on a worker thread named for the setup UI.
+/// Spawns the ordinary blocking inspection on a worker thread.
 pub fn spawn_inspection(
     env: Environment,
     config: InspectionConfig,
@@ -1366,6 +1460,18 @@ pub fn spawn_inspection(
         .name("opendraw-setup-inspection".into())
         .spawn(move || inspect(&env, &config))
         .map_err(|error| format!("cannot start the setup inspection thread: {error}"))
+}
+
+/// Spawns the consented authenticated inspection on a worker thread.
+pub fn spawn_authenticated_inspection(
+    env: Environment,
+    config: InspectionConfig,
+    consent: AuthenticatedProbeConsent,
+) -> Result<std::thread::JoinHandle<Report>, String> {
+    std::thread::Builder::new()
+        .name("opendraw-setup-authenticated-inspection".into())
+        .spawn(move || inspect_authenticated(&env, &config, consent))
+        .map_err(|error| format!("cannot start the authenticated setup check thread: {error}"))
 }
 
 fn cli_check(
@@ -1715,7 +1821,8 @@ fn probe_service(
     config: &InspectionConfig,
     token: &TokenFacts,
     endpoint: Option<&dyn EndpointProbe>,
-) -> (Check, ServiceReachability) {
+    authenticate: bool,
+) -> (Check, Option<ServiceReachability>) {
     if let Err(error) = validate_ports(config) {
         return (
             Check::new(
@@ -1725,31 +1832,54 @@ fn probe_service(
                 error,
             )
             .hint("Use a separate nonzero external port (7332 by default)."),
-            ServiceReachability::Failed {
-                reason: "the configured external port is not usable".into(),
-            },
+            None,
         );
     }
     let Some(endpoint) = endpoint else {
-        return (
-            service_offline_check(paths, config),
-            ServiceReachability::Failed {
-                reason: "no endpoint probe was provided".into(),
-            },
-        );
+        return (service_offline_check(paths, config), None);
     };
-    let token_value = if token.state == TokenState::Valid {
-        read_token_value(&paths.token_path)
+    // Ordinary checks never read or send the token. Only the separate,
+    // consented authenticated check does, and only when the token is safe.
+    let credential = if authenticate {
+        if token.state != TokenState::Valid {
+            return (
+                Check::new(
+                    CheckId::ExternalService,
+                    "Headless MCP service",
+                    CheckStatus::ActionNeeded,
+                    "An authenticated check needs a valid token; none was sent.",
+                )
+                .detail(paths.token_path.display().to_string())
+                .hint("Create or review the token first, then retry the separately approved authenticated check."),
+                None,
+            );
+        }
+        match read_token_value(&paths.token_path) {
+            Some(value) => Some(value),
+            None => {
+                return (
+                    Check::new(
+                        CheckId::ExternalService,
+                        "Headless MCP service",
+                        CheckStatus::ActionNeeded,
+                        "The token could not be read; no probe was sent.",
+                    )
+                    .detail(paths.token_path.display().to_string())
+                    .hint("Check the token file's permissions and retry."),
+                    None,
+                );
+            }
+        }
     } else {
         None
     };
     let mut result = endpoint.probe(
         LOOPBACK,
         config.external_port,
-        token_value.as_deref(),
+        credential.as_deref(),
         PROBE_TIMEOUT,
     );
-    if token_value.is_none()
+    if credential.is_none()
         && let ServiceReachability::Authenticated { .. } = result
     {
         result = ServiceReachability::PortOccupiedUnverified {
@@ -1759,7 +1889,7 @@ fn probe_service(
         };
     }
     let check = service_probe_check(paths, config, &result);
-    (check, result)
+    (check, Some(result))
 }
 
 fn service_probe_check(
@@ -1779,11 +1909,19 @@ fn service_probe_check(
         )
         .detail(url)
         .hint("The token was accepted. Start a new chat so OpenCode picks up the tool list."),
-        ServiceReachability::Unauthorized => Check::new(
+        ServiceReachability::AuthenticationUnverified { reason } => Check::new(
+            CheckId::ExternalService,
+            "Headless MCP service",
+            CheckStatus::Unknown,
+            "The listener requires a token; authentication and identity are unverified (no token was sent).",
+        )
+        .detail(format!("{url}: {reason}"))
+        .hint("Do not say connected. A listener can receive the token only through the separate, explicitly approved authenticated check."),
+        ServiceReachability::TokenRejected => Check::new(
             CheckId::ExternalService,
             "Headless MCP service",
             CheckStatus::ActionNeeded,
-            "The MCP port rejected the bearer token (401 Unauthorized).",
+            "The listener rejected the token; identity is unverified.",
         )
         .detail(url)
         .hint("The running service may use a different token file. Restart it with the previewed token, or recreate the token consistently."),
@@ -1799,7 +1937,7 @@ fn service_probe_check(
             CheckId::ExternalService,
             "Headless MCP service",
             CheckStatus::Unknown,
-            "The port is occupied but did not identify as OpenDraw (unverified).",
+            "The listener is unverified as the authenticated OpenDraw service.",
         )
         .detail(format!("{url}: {reason}"))
         .hint("Do not say connected. Stop the other program or choose another port; a TCP connect alone is not proof."),
@@ -1807,7 +1945,7 @@ fn service_probe_check(
             CheckId::ExternalService,
             "Headless MCP service",
             CheckStatus::Unknown,
-            "The authenticated MCP check did not complete (unverified).",
+            "The MCP check did not complete (unverified).",
         )
         .detail(reason)
         .hint("Retry the live check; the service may still be starting."),
@@ -2916,6 +3054,7 @@ mod tests {
         );
         assert_eq!(command.calls.load(Ordering::Relaxed), 0);
         assert_eq!(endpoint.calls.load(Ordering::Relaxed), 0);
+        assert!(!report.probe_authenticated);
         assert_eq!(report.token.as_ref().unwrap().state, TokenState::Missing);
         assert_eq!(
             check(&report, CheckId::ServiceToken).status,
@@ -3539,18 +3678,20 @@ mod tests {
         let endpoint = CountEndpoint::new(ServiceReachability::Authenticated {
             server_name: SERVER_NAME.into(),
         });
-        let report = inspect_with(
+        let report = inspect_authenticated_with(
             &scratch.env(),
             &InspectionConfig {
                 opencode_program: Some(fake_cli(&scratch)),
                 live: LiveMode::Both,
                 ..Default::default()
             },
+            AuthenticatedProbeConsent::after_explicit_approval(),
             Some(&command),
             Some(&endpoint),
         );
         assert_eq!(command.calls.load(Ordering::Relaxed), 1);
         assert_eq!(endpoint.calls.load(Ordering::Relaxed), 1);
+        assert!(report.probe_authenticated);
         assert_eq!(*endpoint.seen_token.lock().unwrap(), Some(secret.clone()));
         assert!(
             check(&report, CheckId::OpenCodeCli)
@@ -3573,10 +3714,71 @@ mod tests {
     }
 
     #[test]
+    fn ordinary_live_check_never_sends_the_token_to_a_listener() {
+        let scratch = Scratch::new("ordinary-no-token");
+        let secret = put_token(&scratch);
+        let (port, handle) = serve_once(http_response("401 Unauthorized", ""));
+        let report = inspect(
+            &scratch.env(),
+            &InspectionConfig {
+                external_port: port,
+                live: LiveMode::Endpoint,
+                ..Default::default()
+            },
+        );
+        let request = handle.join().unwrap();
+        assert!(!request.to_ascii_lowercase().contains("authorization:"));
+        assert!(!request.contains(&secret));
+        assert!(!report.probe_authenticated);
+        assert_eq!(
+            report.service_probe,
+            Some(ServiceReachability::AuthenticationUnverified {
+                reason: "HTTP 401 without a token".into()
+            })
+        );
+        let service = check(&report, CheckId::ExternalService);
+        assert_eq!(service.status, CheckStatus::Unknown);
+        assert!(service.summary.contains("unverified"));
+        assert!(!service.summary.contains("connected"));
+        assert!(service.hint.as_deref().unwrap().contains("separate"));
+    }
+
+    #[test]
+    fn consented_authentication_without_a_safe_token_sends_nothing() {
+        let scratch = Scratch::new("auth-no-token");
+        let endpoint = CountEndpoint::new(ServiceReachability::Authenticated {
+            server_name: SERVER_NAME.into(),
+        });
+        let report = inspect_authenticated_with(
+            &scratch.env(),
+            &InspectionConfig {
+                live: LiveMode::Endpoint,
+                ..Default::default()
+            },
+            AuthenticatedProbeConsent::after_explicit_approval(),
+            None,
+            Some(&endpoint),
+        );
+        assert_eq!(endpoint.calls.load(Ordering::Relaxed), 0);
+        assert!(report.service_probe.is_none());
+        assert!(!report.probe_authenticated);
+        let service = check(&report, CheckId::ExternalService);
+        assert_eq!(service.status, CheckStatus::ActionNeeded);
+        assert!(service.summary.contains("needs a valid token"));
+    }
+
+    #[test]
     fn each_probe_distinguishes_the_endpoint_states() {
         let cases = [
             (
-                ServiceReachability::Unauthorized,
+                ServiceReachability::AuthenticationUnverified {
+                    reason: "HTTP 401 without a token".into(),
+                },
+                CheckStatus::Unknown,
+                "unverified",
+            ),
+            (
+                ServiceReachability::TokenRejected,
                 CheckStatus::ActionNeeded,
                 "rejected",
             ),
@@ -3623,12 +3825,15 @@ mod tests {
             assert!(service.summary.contains(word), "{}", service.summary);
             assert_eq!(command.calls.load(Ordering::Relaxed), 0);
             assert_eq!(endpoint.calls.load(Ordering::Relaxed), 1);
+            assert_eq!(*endpoint.seen_token.lock().unwrap(), None);
+            assert!(!report.probe_authenticated);
         }
     }
 
     #[test]
     fn an_unauthenticated_initialize_is_not_called_connected() {
         let scratch = Scratch::new("no-token-probe");
+        put_token(&scratch);
         let endpoint = CountEndpoint::new(ServiceReachability::Authenticated {
             server_name: SERVER_NAME.into(),
         });
@@ -3641,9 +3846,12 @@ mod tests {
             None,
             Some(&endpoint),
         );
+        assert_eq!(*endpoint.seen_token.lock().unwrap(), None);
+        assert!(!report.probe_authenticated);
         let service = check(&report, CheckId::ExternalService);
         assert_eq!(service.status, CheckStatus::Unknown);
         assert!(service.summary.contains("unverified"));
+        assert!(!service.summary.contains("connected"));
         assert_eq!(
             report.service_probe,
             Some(ServiceReachability::PortOccupiedUnverified {
@@ -3836,7 +4044,7 @@ mod tests {
         let (port, handle) = serve_once(http_response("401 Unauthorized", ""));
         assert_eq!(
             SystemEndpointProbe.probe("127.0.0.1", port, Some(&secret()), Duration::from_secs(2)),
-            ServiceReachability::Unauthorized
+            ServiceReachability::TokenRejected
         );
         handle.join().unwrap();
 
