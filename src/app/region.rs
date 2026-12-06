@@ -91,6 +91,7 @@ impl AppState {
             "Region · {n} object{} — Tidy it or ask AI about it",
             if n == 1 { "" } else { "s" }
         );
+        self.guide_tick();
     }
 
     /// Drops the region. What was selected in it stays selected.

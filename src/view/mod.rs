@@ -6,6 +6,7 @@ mod chart_panel;
 mod chrome;
 mod export;
 mod files;
+mod guide;
 mod history;
 mod image_tools;
 mod inline_text;
@@ -267,6 +268,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     {
         root = root.child(tip);
     }
+    // The guided tour sits above the chrome so its spotlights line up with the real controls,
+    // but below popovers and dialogs, which the person may open from it.
+    root = guide::tour(root, s, w, h, &p, cx);
     // A cramped view may leave no content-clear position outside the chrome. Keep the chooser
     // usable in that case, while placement normally slides it away from the editor's panels.
     if let Some(chooser) = chooser {
