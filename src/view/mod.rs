@@ -319,10 +319,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             &p,
             &s.tutorials.query,
             s.tutorials.selected,
+            s.tutorials.category,
             tutorial_query_edit,
             tutorial_select,
             tutorial_back,
             tutorial_close,
+            tutorial_category,
         ));
     } else if s.modal == Modal::Text {
         root = inline_text::inline_text(root, s, w, h, &p);
@@ -352,6 +354,10 @@ fn tutorial_query_edit(s: &mut AppState) -> &mut rune::TextEdit {
 
 fn tutorial_select(s: &mut AppState, id: &'static str) {
     s.tutorials.selected = Some(id);
+}
+
+fn tutorial_category(s: &mut AppState, category: Option<&'static str>) {
+    s.tutorials.category = category;
 }
 
 fn tutorial_back(s: &mut AppState) {

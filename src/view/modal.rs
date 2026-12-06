@@ -222,8 +222,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             button(p, "Next variant", false)
                                 .on_press(|s: &mut AppState| s.next_variant()),
                         ),
-                )
-            ;
+                );
             // The fields scroll; the buttons stay in view below them.
             let buttons = row()
                 .gap(8.0)
@@ -234,8 +233,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 )
                 .child(el().grow(1.0))
                 .child(
-                    button(p, "Cancel", false)
-                        .on_press(|s: &mut AppState| s.modal = Modal::None),
+                    button(p, "Cancel", false).on_press(|s: &mut AppState| s.modal = Modal::None),
                 )
                 .child(
                     button(p, "Save settings", true)
@@ -245,49 +243,77 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             body.child(scroll_body("settings-scroll", content))
                 .child(buttons)
         }
-        Modal::Help => body
-            .child(scroll_body(
+        Modal::Help => {
+            // A real two-column grid: keycap badges in one aligned column, crisp labels in the
+            // other. Two entries share a row when the card is wide enough; one column when not.
+            let inner = (width - 44.0).max(120.0);
+            let columns = if inner >= 470.0 { 2.0 } else { 1.0 };
+            let entry_w = ((inner - 10.0 * (columns - 1.0)) / columns).max(120.0);
+            let key_w = if entry_w >= 240.0 { 94.0 } else { 90.0 };
+            let keycap = |keys: &str| -> El {
+                row().w(key_w).child(
+                    row()
+                        .px(6.0)
+                        .py(2.0)
+                        .radius(5.0)
+                        .fill(p.wash)
+                        .border(1.0, p.border)
+                        .child(
+                            text(keys)
+                                .font(rune::tok::TextStyle::new(11.0, 600.0).mono())
+                                .color(p.ink)
+                                .max_lines(1),
+                        ),
+                )
+            };
+            let entry = |keys: &str, label: &str| -> El {
+                row()
+                    .w(entry_w)
+                    .center_y()
+                    .gap(10.0)
+                    .child(keycap(keys))
+                    .child(text(label).font(type_::BODY).color(p.ink).truncate())
+            };
+            let group = |heading: &str, rows: &[(&str, &str)]| -> El {
+                let mut grid = row().w_full().gap(8.0).flex_wrap();
+                for (keys, label) in rows {
+                    grid = grid.child(entry(keys, label));
+                }
+                col().w_full().gap(6.0).child(small(p, heading)).child(grid)
+            };
+            body.child(scroll_body(
                 "help-scroll",
                 col()
-                    .gap(11.0)
-                    .child(small(p, "SHORTCUTS"))
-                    .child(title(p, "Draw without breaking flow"))
-                    .child(small(
-                        p,
-                        "R  Rectangle      O  Ellipse       D / P  Pen       A  Arrow",
+                    .w_full()
+                    .gap(12.0)
+                    .child(small(p, "KEYS"))
+                    .child(title(p, "Shortcuts at a glance"))
+                    .child(group(
+                        "TOOLS",
+                        &[
+                            ("V", "Select"),
+                            ("D / P", "Pen"),
+                            ("R", "Rectangle"),
+                            ("O", "Ellipse"),
+                            ("A", "Arrow"),
+                            ("T", "Text"),
+                            ("U", "UI component"),
+                            ("Z", "Region"),
+                        ],
                     ))
-                    .child(small(
-                        p,
-                        "T  Text                 U  UI primitive                 V  Select",
-                    ))
-                    .child(small(
-                        p,
-                        "Ctrl+K  Generate              Ctrl+Enter / Shift+C  Beautify",
-                    ))
-                    .child(small(
-                        p,
-                        "Ctrl+Z  Undo                     Ctrl+Shift+Z  Redo",
-                    ))
-                    .child(small(
-                        p,
-                        "Ctrl+E  Edit the selected ERD, timeline or Markdown source",
-                    ))
-                    .child(small(
-                        p,
-                        "Ctrl+N  New          Ctrl+O  Open          Ctrl+S  Save",
-                    ))
-                    .child(small(
-                        p,
-                        "Z  Region: mark part of the canvas, then Tidy it or Ask AI",
-                    ))
-                    .child(small(
-                        p,
-                        "Space+drag  Pan          A / L  click, click: connector between two points",
-                    ))
-                    .child(small(p, "Ctrl+Shift+S  Save as"))
-                    .child(small(
-                        p,
-                        "The guided tour walks through the real Pen, shape, Region, AI and Export controls.",
+                    .child(group(
+                        "ACTIONS",
+                        &[
+                            ("Space+drag", "Pan"),
+                            ("Ctrl+Z", "Undo"),
+                            ("Ctrl+Shift+Z", "Redo"),
+                            ("Ctrl+K", "AI panel"),
+                            ("Ctrl+Enter", "Beautify"),
+                            ("Ctrl+E", "Edit source"),
+                            ("Ctrl+N", "New drawing"),
+                            ("Ctrl+O", "Open"),
+                            ("Ctrl+S", "Save"),
+                        ],
                     )),
             ))
             .child(
@@ -316,7 +342,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             .gap(8.0)
                             .w_full()
                             .child(
-                                button(p, "Set up AI and chat…", false)
+                                button(p, "AI & chat setup…", false)
                                     .key("help-setup")
                                     .on_press(|s: &mut AppState| s.open_setup_guide()),
                             )
@@ -327,7 +353,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                                     .on_press(|s: &mut AppState| s.modal = Modal::None),
                             ),
                     ),
-            ),
+            )
+        }
         Modal::ConfirmDiscard => {
             let mut body = body
                 .child(small(p, "UNSAVED DRAWING"))

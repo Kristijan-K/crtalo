@@ -4,9 +4,10 @@
 //! app, which hands them in as a TextEdit and the callbacks below. That keeps the view free to
 //! be built before the app has a tutorial field, and lets the tests drive it with any state.
 //!
-//! Layout: one centered panel, with a header, a search field and a scrolling card grid. A chosen
-//! tutorial replaces the grid with its steps and shortcut. Columns are chosen from the panel's
-//! width (one at 420 px), and the panel itself always fits inside the window with a margin.
+//! Layout: one centered panel, with a header, a search field, a filmstrip of category chips and a
+//! scrolling card grid. A chosen tutorial replaces the grid with its steps and shortcut. Columns
+//! are chosen from the panel's width (one at 420 px), and the panel itself always fits inside the
+//! window with a margin.
 //!
 //! The catalog's optional video path is repository documentation, not installed media: an
 //! installed build has no player and no demo folder, so this view never draws a play control or
@@ -26,6 +27,8 @@ pub(super) type TutorialSelect = fn(&mut AppState, &'static str);
 pub(super) type TutorialBack = fn(&mut AppState);
 /// Close the library.
 pub(super) type TutorialClose = fn(&mut AppState);
+/// Pick a category chip, or `None` for every category.
+pub(super) type TutorialCategory = fn(&mut AppState, Option<&'static str>);
 
 /// The callbacks the browser needs. A plain function pointer can be passed for each; they are
 /// copied into the card and step handlers, which capture only stable ids.
@@ -35,19 +38,23 @@ struct Actions {
     select: TutorialSelect,
     back: TutorialBack,
     close: TutorialClose,
+    category: TutorialCategory,
 }
 
 /// The whole library over the window: a shade that keeps presses off the canvas and the centered
-/// panel. 'query' is the current search text, 'selected' the tutorial whose steps to show.
+/// panel. 'query' is the current search text, 'selected' the tutorial whose steps to show, and
+/// 'category' the active chip (with 'select_category' to change it).
 ///
 ///     root.child(view::tutorial_browser::browser(
 ///         w, h, &p,
-///         &s.tutorial_query,
-///         s.tutorial_selected.as_deref(),
+///         &s.tutorials.query,
+///         s.tutorials.selected,
+///         s.tutorials.category,
 ///         query_edit,
 ///         select_tutorial,
 ///         tutorial_back,
 ///         close_tutorials,
+///         select_category,
 ///     ))
 #[allow(clippy::too_many_arguments)]
 pub(super) fn browser(
@@ -56,16 +63,19 @@ pub(super) fn browser(
     p: &Palette,
     query: &TextEdit,
     selected: Option<&str>,
+    category: Option<&str>,
     query_edit: QueryEdit,
     select: TutorialSelect,
     back: TutorialBack,
     close: TutorialClose,
+    select_category: TutorialCategory,
 ) -> El {
     let actions = Actions {
         query_edit,
         select,
         back,
         close,
+        category: select_category,
     };
     // Leave a 12 px margin so the panel's shadow is not cut off, and never exceed a comfortable
     // reading width. Both bounds hold at the editor's smallest window (420 x 350).
@@ -92,7 +102,7 @@ pub(super) fn browser(
         .gap(10.0);
     let card = match detail {
         Some(tutorial) => steps(card, tutorial, p, &actions, width),
-        None => cards(card, p, query, &actions, width, height),
+        None => cards(card, p, query, category, &actions, width, height),
     };
     // Escape is the one key that means the same thing everywhere: step back from a tutorial, or
     // close the library. Card and Close buttons keep their own Enter/Space behaviour.
@@ -121,31 +131,38 @@ pub(super) fn browser(
 // ---------------------------------------------------------------------------------------------
 // The card grid.
 
-/// The grid of matching tutorials, with the search field above it and a count below.
+/// The grid of matching tutorials, with the search field and category chips above it and a count
+/// below. A typed query and a category narrow together.
 fn cards(
     mut card: El,
     p: &Palette,
     query: &TextEdit,
+    category: Option<&str>,
     actions: &Actions,
     width: f32,
     height: f32,
 ) -> El {
     let needle = query.text.trim();
     // An empty query lists the whole catalog; a typed one is ranked by the catalog's own search.
-    let hits: Vec<&'static Tutorial> = if needle.is_empty() {
-        tutorials::TUTORIALS
-            .iter()
-            .filter_map(|t| tutorials::find(t.id))
-            .collect()
+    let matched: Vec<&'static Tutorial> = if needle.is_empty() {
+        tutorials::TUTORIALS.iter().collect()
     } else {
         tutorials::search(needle)
+    };
+    let hits: Vec<&'static Tutorial> = match category {
+        Some(category) => matched
+            .into_iter()
+            .filter(|tutorial| tutorial.category == category)
+            .collect(),
+        None => matched,
     };
     let first = hits.first().map(|t| t.id);
 
     card = card
         .child(header(p, actions.close, width))
         .child(search_row(p, query, actions, first))
-        .child(grid(p, &hits, actions, width))
+        .child(categories(p, category, actions))
+        .child(grid(p, &hits, needle, category, actions, width))
         .child(
             row()
                 .w_full()
@@ -173,6 +190,99 @@ fn cards(
         );
 
     card
+}
+
+/// A horizontal filmstrip of category chips under the search field. It scrolls sideways rather
+/// than wrapping, so the grid keeps its height at the smallest window; the edge fade and the
+/// half-visible chip say there is more to the right.
+fn categories(p: &Palette, active: Option<&str>, actions: &Actions) -> El {
+    let mut rail = row()
+        .key("tutorial-chips")
+        .items_center()
+        .gap(6.0)
+        .child(chip(
+            p,
+            "All",
+            active.is_none(),
+            "tutorial-category-all".into(),
+            actions,
+            None,
+        ));
+    for category in tutorials::CATEGORIES {
+        let picked = active == Some(*category);
+        rail = rail.child(chip(
+            p,
+            category,
+            picked,
+            format!("tutorial-category-{}", slug(category)),
+            actions,
+            Some(category),
+        ));
+    }
+    row()
+        .key("tutorial-chips-rail")
+        .w_full()
+        .scroll_x()
+        .scroll_edge_fade(12.0)
+        .child(rail)
+}
+
+/// One category chip. Pressing the active one goes back to every category, like a filter toggle.
+fn chip(
+    p: &Palette,
+    label: &str,
+    active: bool,
+    key: String,
+    actions: &Actions,
+    category: Option<&'static str>,
+) -> El {
+    let select = actions.category;
+    col()
+        .key(key)
+        .center()
+        .px(10.0)
+        .py(5.0)
+        .radius(99.0)
+        .fill(if active {
+            p.accent.alpha(if p.dark { 0.26 } else { 0.14 })
+        } else {
+            p.wash
+        })
+        .border(
+            1.0,
+            if active {
+                p.accent.alpha(0.65)
+            } else {
+                p.border
+            },
+        )
+        .role("button")
+        .label(if active {
+            format!("{label} — showing this category")
+        } else {
+            format!("Show {label}")
+        })
+        .focusable(true)
+        .on_press(move |s: &mut AppState| select(s, if active { None } else { category }))
+        .child(
+            text(label)
+                .font(type_::LABEL)
+                .color(if active { p.accent } else { p.muted })
+                .max_lines(1),
+        )
+}
+
+/// A stable key suffix for a category: "Drawing & ink" becomes "drawing-ink".
+fn slug(s: &str) -> String {
+    let mut out = String::new();
+    for ch in s.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_owned()
 }
 
 fn header(p: &Palette, close: TutorialClose, width: f32) -> El {
@@ -236,6 +346,7 @@ fn search_row(p: &Palette, query: &TextEdit, actions: &Actions, first: Option<&'
         .single_line()
         .autofocus()
         .on_edit(edit)
+        .placeholder("Search tools, shortcuts, or features…", p.muted)
         .caret(p.accent, p.wash)
         .color(p.ink)
         .grow(1.0)
@@ -291,7 +402,14 @@ fn magnifier(color: Color) -> El {
 }
 
 /// The scrolling wall of cards, laid out in as many columns as the panel can hold.
-fn grid(p: &Palette, hits: &[&'static Tutorial], actions: &Actions, width: f32) -> El {
+fn grid(
+    p: &Palette,
+    hits: &[&'static Tutorial],
+    needle: &str,
+    category: Option<&str>,
+    actions: &Actions,
+    width: f32,
+) -> El {
     let inner = (width - 36.0).max(0.0);
     let columns = if inner >= 740.0 {
         3
@@ -304,7 +422,7 @@ fn grid(p: &Palette, hits: &[&'static Tutorial], actions: &Actions, width: f32) 
     let card_width = ((inner - gap * (columns - 1) as f32) / columns as f32).max(60.0);
 
     let body = if hits.is_empty() {
-        empty(p, inner)
+        empty(p, inner, needle, category, actions)
     } else {
         let mut wall = col().key("tutorial-cards").w_full().gap(gap);
         for chunk in hits.chunks(columns) {
@@ -323,59 +441,83 @@ fn grid(p: &Palette, hits: &[&'static Tutorial], actions: &Actions, width: f32) 
     scroll_body("tutorial-scroll", body).grow(1.0).min_h(0.0)
 }
 
-/// One visual card: a coloured glyph tile, title and category, then a two-line summary.
+/// One visual card: a coloured glyph tile, a title that wraps to two lines, its category, a
+/// compact shortcut badge when it has one, and a two-line summary. No hover tooltip: the card
+/// already says everything, so a second floating copy of it would only cover its neighbours.
 fn card(p: &Palette, t: &Tutorial, actions: &Actions, width: f32) -> El {
     let tint = tint(&t.category, p);
     let glyph = glyph(t);
     let select = actions.select;
     let id = t.id;
+    let mut head = row()
+        .w_full()
+        .items_start()
+        .gap(9.0)
+        .child(
+            col()
+                .center()
+                .w(34.0)
+                .h(34.0)
+                .radius(9.0)
+                .fill(tint.alpha(if p.dark { 0.24 } else { 0.13 }))
+                .child(super::toolbar::icon(glyph, tint)),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(
+                    text(plain(t.title))
+                        .font(tok::TextStyle::new(13.0, 600.0))
+                        .color(p.ink)
+                        .wrap()
+                        .max_lines(2),
+                )
+                .child(
+                    text(t.category.to_uppercase())
+                        .font(type_::LABEL)
+                        .color(tint)
+                        .max_lines(1),
+                ),
+        );
+    if !t.shortcut.is_empty() {
+        let badge = compact_shortcut(t.shortcut);
+        head = head.child(
+            row()
+                .key(format!("tutorial-card-shortcut-{}", t.id))
+                .center()
+                .px(5.0)
+                .py(2.0)
+                .radius(5.0)
+                .fill(p.panel)
+                .border(1.0, p.border)
+                .child(
+                    text(badge.clone())
+                        .font(tok::TextStyle::new(10.5, 600.0).mono())
+                        .color(p.muted)
+                        .max_lines(1),
+                ),
+        );
+    }
+    let mut label = format!("{}. {}", t.title, plain(t.summary));
+    if !t.shortcut.is_empty() {
+        label.push_str(&format!(". Shortcut {}", compact_shortcut(t.shortcut)));
+    }
     col()
         .key(format!("tutorial-card-{}", t.id))
         .w(width)
-        .h(98.0)
+        .h(112.0)
         .padding(12.0)
         .gap(7.0)
         .radius(10.0)
         .fill(p.wash)
         .border(1.0, p.border)
         .role("button")
-        .label(format!("{}. {}", t.title, plain(t.summary)))
-        .help(plain(t.summary))
+        .label(label)
         .focusable(true)
         .on_press(move |s: &mut AppState| select(s, id))
-        .child(
-            row()
-                .w_full()
-                .center_y()
-                .gap(9.0)
-                .child(
-                    col()
-                        .center()
-                        .w(34.0)
-                        .h(34.0)
-                        .radius(9.0)
-                        .fill(tint.alpha(if p.dark { 0.24 } else { 0.13 }))
-                        .child(super::toolbar::icon(glyph, tint)),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(1.0)
-                        .child(
-                            text(plain(t.title))
-                                .font(tok::TextStyle::new(13.0, 600.0))
-                                .color(p.ink)
-                                .truncate(),
-                        )
-                        .child(
-                            text(t.category.to_uppercase())
-                                .font(type_::LABEL)
-                                .color(tint)
-                                .truncate(),
-                        ),
-                ),
-        )
+        .child(head)
         .child(
             text(plain(t.summary))
                 .font(type_::LABEL)
@@ -385,12 +527,40 @@ fn card(p: &Palette, t: &Tutorial, actions: &Actions, width: f32) -> El {
         )
 }
 
-/// What a search with no matches says, with the magnifier greyed and a hint at useful words.
-fn empty(p: &Palette, inner: f32) -> El {
-    col()
+/// The first run of a shortcut, short enough for a corner badge: "D / P" stays "D/P",
+/// "Ctrl+O / Ctrl+S" reads "Ctrl+O" on the card and the full list in the tutorial.
+fn compact_shortcut(shortcut: &str) -> String {
+    let head = shortcut.split(" or ").next().unwrap_or(shortcut).trim();
+    let parts: Vec<&str> = head
+        .split('/')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    if parts.iter().all(|part| part.chars().count() <= 3) {
+        parts.join("/")
+    } else {
+        parts[0].to_owned()
+    }
+}
+
+/// What an empty result says. When a category is hiding matches, it offers the one press that
+/// shows every category again, so a filter never feels like a dead end.
+fn empty(p: &Palette, inner: f32, needle: &str, category: Option<&str>, actions: &Actions) -> El {
+    let select = actions.category;
+    let has_query = !needle.is_empty();
+    let heading = match (category, has_query) {
+        (Some(category), true) => format!("Nothing in {category} matches that search"),
+        (Some(category), false) => format!("{category} has no tutorials yet"),
+        (None, true) => "No tutorial matches that search".to_owned(),
+        (None, false) => "No tutorials yet".to_owned(),
+    };
+    let mut body = col()
         .key("tutorial-empty")
         .w_full()
-        .min_h(120.0)
+        .min_h(140.0)
         .center()
         .gap(8.0)
         .padding(12.0)
@@ -404,19 +574,32 @@ fn empty(p: &Palette, inner: f32) -> El {
                 .child(magnifier(p.muted)),
         )
         .child(
-            text("No tutorial matches that search")
+            text(heading)
                 .font(tok::TextStyle::new(14.0, 600.0))
                 .color(p.ink)
-                .truncate(),
+                .wrap()
+                .max_lines(2),
         )
         .child(
-            text("Try a feature, a tool name or a key like export, shape or timeline.")
-                .font(type_::LABEL)
-                .color(p.muted)
-                .wrap()
-                .max_lines(2)
-                .w(inner.min(360.0)),
-        )
+            text(if has_query {
+                "Try a feature, a tool name or a key like export, shape or timeline."
+            } else {
+                "Pick another category to keep browsing."
+            })
+            .font(type_::LABEL)
+            .color(p.muted)
+            .wrap()
+            .max_lines(2)
+            .w(inner.min(360.0)),
+        );
+    if category.is_some() {
+        body = body.child(
+            button(p, "Show all categories", false)
+                .key("tutorial-empty-all")
+                .on_press(move |s: &mut AppState| select(s, None)),
+        );
+    }
+    body
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -459,10 +642,22 @@ fn steps(mut card: El, t: &Tutorial, p: &Palette, actions: &Actions, width: f32)
                 text(plain(t.title))
                     .font(tok::TextStyle::new(20.0, 650.0))
                     .color(p.ink)
-                    .truncate(),
+                    .wrap()
+                    .max_lines(2),
             ),
     );
 
+    let mut hero_text = col().grow(1.0).min_w(0.0).gap(8.0).child(
+        text(plain(t.summary))
+            .font(type_::BODY)
+            .color(p.ink)
+            .wrap()
+            .max_lines(3),
+    );
+    // A tutorial without a shortcut simply has no key row: no "No keyboard shortcut" filler.
+    if !t.shortcut.is_empty() {
+        hero_text = hero_text.child(shortcut(p, t.shortcut));
+    }
     let hero = row()
         .w_full()
         .items_start()
@@ -479,20 +674,7 @@ fn steps(mut card: El, t: &Tutorial, p: &Palette, actions: &Actions, width: f32)
                 .fill(tint.alpha(if p.dark { 0.24 } else { 0.13 }))
                 .child(canvas_icon(glyph, tint, 24.0)),
         )
-        .child(
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .gap(8.0)
-                .child(
-                    text(plain(t.summary))
-                        .font(type_::BODY)
-                        .color(p.ink)
-                        .wrap()
-                        .max_lines(3),
-                )
-                .child(shortcut(p, t.shortcut)),
-        );
+        .child(hero_text);
 
     let mut list = col()
         .key("tutorial-steps")
@@ -518,9 +700,8 @@ fn steps(mut card: El, t: &Tutorial, p: &Palette, actions: &Actions, width: f32)
                     .w_full()
                     .items_start()
                     .gap(10.0)
-                    .padding(10.0)
-                    .radius(8.0)
-                    .fill(p.wash)
+                    .py(5.0)
+                    .px(2.0)
                     .child(
                         col()
                             .center()
@@ -565,7 +746,8 @@ fn steps(mut card: El, t: &Tutorial, p: &Palette, actions: &Actions, width: f32)
     ))
 }
 
-/// A shortcut split into keycaps: Ctrl+Shift+Z reads as three keys, not one run of text.
+/// A shortcut split into keycaps: Ctrl+Shift+Z reads as three keys, not one run of text. The
+/// caller only draws it for a real shortcut, so an empty one never becomes a filler sentence.
 fn shortcut(p: &Palette, shortcut: &str) -> El {
     let parts: Vec<&str> = shortcut
         .split('+')
@@ -573,9 +755,9 @@ fn shortcut(p: &Palette, shortcut: &str) -> El {
         .filter(|part| !part.is_empty())
         .collect();
     if parts.is_empty() {
-        return small(p, "No keyboard shortcut");
+        return el();
     }
-    let mut keys = row().center_y().gap(4.0);
+    let mut keys = row().key("tutorial-shortcut").center_y().gap(4.0);
     for (i, part) in parts.iter().enumerate() {
         if i > 0 {
             keys = keys.child(small(p, "+"));
@@ -737,6 +919,10 @@ mod tests {
         s.edit_id = Some("close".to_owned());
     }
 
+    fn category(s: &mut AppState, picked: Option<&'static str>) {
+        s.edit_id = picked.map(str::to_owned);
+    }
+
     fn grid_view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
         browser(
             1200.0,
@@ -744,10 +930,28 @@ mod tests {
             &palette(),
             &s.edit,
             None,
+            None,
             query_edit,
             select,
             back,
             close,
+            category,
+        )
+    }
+
+    fn drawing_view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
+        browser(
+            1200.0,
+            800.0,
+            &palette(),
+            &s.edit,
+            None,
+            Some("Drawing & ink"),
+            query_edit,
+            select,
+            back,
+            close,
+            category,
         )
     }
 
@@ -758,10 +962,12 @@ mod tests {
             &dark_palette(),
             &s.edit,
             None,
+            None,
             query_edit,
             select,
             back,
             close,
+            category,
         )
     }
 
@@ -783,10 +989,12 @@ mod tests {
             &palette(),
             &s.edit,
             None,
+            None,
             query_edit,
             select,
             back,
             close,
+            category,
         )
     }
 
@@ -797,10 +1005,12 @@ mod tests {
             &palette(),
             &s.edit,
             Some(crate::tutorials::TUTORIALS[0].id),
+            None,
             query_edit,
             select,
             back,
             close,
+            category,
         )
     }
 
@@ -811,10 +1021,52 @@ mod tests {
             &palette(),
             &s.edit,
             Some(crate::tutorials::TUTORIALS[0].id),
+            None,
             query_edit,
             select,
             back,
             close,
+            category,
+        )
+    }
+
+    fn plain_details(s: &AppState, _cx: &mut Cx<AppState>) -> El {
+        let id = crate::tutorials::TUTORIALS
+            .iter()
+            .find(|t| t.shortcut.is_empty())
+            .map(|t| t.id);
+        browser(
+            1200.0,
+            800.0,
+            &palette(),
+            &s.edit,
+            id,
+            None,
+            query_edit,
+            select,
+            back,
+            close,
+            category,
+        )
+    }
+
+    fn shortcut_details(s: &AppState, _cx: &mut Cx<AppState>) -> El {
+        let id = crate::tutorials::TUTORIALS
+            .iter()
+            .find(|t| !t.shortcut.is_empty())
+            .map(|t| t.id);
+        browser(
+            1200.0,
+            800.0,
+            &palette(),
+            &s.edit,
+            id,
+            None,
+            query_edit,
+            select,
+            back,
+            close,
+            category,
         )
     }
 
@@ -984,6 +1236,149 @@ mod tests {
     }
 
     #[test]
+    fn a_category_filter_lists_only_that_categorys_cards() {
+        let rt = render(state(), drawing_view, 1200.0, 800.0);
+        assert!(has(&rt, "tutorial-chips"));
+        assert!(has(&rt, "tutorial-category-all"));
+        let mut shown = 0;
+        for e in rt.elements() {
+            let Some(id) = e
+                .key
+                .as_deref()
+                .and_then(|k| k.strip_prefix("tutorial-card-"))
+            else {
+                continue;
+            };
+            if id == "s" || id.starts_with("shortcut-") {
+                continue;
+            }
+            let tutorial = crate::tutorials::find(id)
+                .unwrap_or_else(|| panic!("{id} is not a catalogued tutorial"));
+            assert_eq!(
+                tutorial.category, "Drawing & ink",
+                "{id} belongs to another category"
+            );
+            shown += 1;
+        }
+        assert_eq!(
+            shown,
+            crate::tutorials::in_category("Drawing & ink").len(),
+            "the whole category is shown, and nothing else"
+        );
+    }
+
+    #[test]
+    fn a_search_and_a_category_narrow_together() {
+        let mut s = state();
+        s.edit = TextEdit::new("pen");
+        let rt = render(s, drawing_view, 1200.0, 800.0);
+        let matches = crate::tutorials::search("pen");
+        let mut shown = 0;
+        for e in rt.elements() {
+            let Some(id) = e
+                .key
+                .as_deref()
+                .and_then(|k| k.strip_prefix("tutorial-card-"))
+            else {
+                continue;
+            };
+            if id == "s" || id.starts_with("shortcut-") {
+                continue;
+            }
+            let tutorial = crate::tutorials::find(id).expect("a catalogued card");
+            assert_eq!(tutorial.category, "Drawing & ink");
+            assert!(
+                matches.iter().any(|hit| hit.id == tutorial.id),
+                "{id} does not match the search"
+            );
+            shown += 1;
+        }
+        assert!(shown >= 1, "the Pen tutorial is in Drawing & ink");
+    }
+
+    #[test]
+    fn a_chip_press_reports_its_category() {
+        let mut rt = render(state(), grid_view, 1200.0, 800.0);
+        click(&mut rt, "tutorial-category-drawing-ink");
+        assert_eq!(rt.state.edit_id.as_deref(), Some("Drawing & ink"));
+    }
+
+    #[test]
+    fn an_empty_category_offers_a_way_back_to_every_category() {
+        let mut s = state();
+        s.edit = TextEdit::new("zzzz-no-such-tutorial");
+        let mut rt = render(s, drawing_view, 1200.0, 800.0);
+        assert!(has(&rt, "tutorial-empty"));
+        assert!(has(&rt, "tutorial-empty-all"));
+        click(&mut rt, "tutorial-empty-all");
+        assert_eq!(rt.state.edit_id, None);
+    }
+
+    #[test]
+    fn cards_badge_real_shortcuts_and_leave_shortcutless_ones_clean() {
+        let with = crate::tutorials::TUTORIALS
+            .iter()
+            .find(|t| !t.shortcut.is_empty())
+            .expect("a catalogued shortcut");
+        let without = crate::tutorials::TUTORIALS
+            .iter()
+            .find(|t| t.shortcut.is_empty())
+            .expect("a card without a shortcut");
+        let rt = render(state(), grid_view, 1200.0, 800.0);
+        let badge = format!("tutorial-card-shortcut-{}", with.id);
+        assert!(has(&rt, &badge), "the shortcut badge is on the card");
+        assert!(
+            inside(
+                rect_of(&rt, &format!("tutorial-card-{}", with.id)),
+                rect_of(&rt, &badge)
+            ),
+            "the badge sits inside its card"
+        );
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(compact_shortcut(with.shortcut).as_str())),
+            "the badge reads the compact shortcut"
+        );
+        assert!(
+            !has(&rt, &format!("tutorial-card-shortcut-{}", without.id)),
+            "a card without a shortcut has no badge"
+        );
+    }
+
+    #[test]
+    fn card_titles_draw_whole_instead_of_truncating() {
+        let Some(first) = crate::tutorials::TUTORIALS.first() else {
+            return;
+        };
+        let rt = render(state(), grid_view, 1200.0, 800.0);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(plain(first.title).as_str())),
+            "the full title is drawn: {}",
+            first.title
+        );
+    }
+
+    #[test]
+    fn a_tutorial_without_a_shortcut_omits_the_key_row_instead_of_filling_it() {
+        let rt = render(state(), plain_details, 1200.0, 800.0);
+        assert!(has(&rt, "tutorial-details"));
+        assert!(!has(&rt, "tutorial-shortcut"));
+        assert!(
+            !rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some("No keyboard shortcut")),
+            "no filler sentence stands in for a missing shortcut"
+        );
+
+        let rt = render(state(), shortcut_details, 1200.0, 800.0);
+        assert!(has(&rt, "tutorial-details"));
+        assert!(has(&rt, "tutorial-shortcut"));
+    }
+
+    #[test]
     fn clearing_the_search_uses_the_provided_editor() {
         let mut s = state();
         s.edit = TextEdit::new("export");
@@ -1006,6 +1401,17 @@ mod tests {
         );
         assert!(inside(panel, rect_of(&rt, "tutorial-search")));
         assert!(inside(panel, rect_of(&rt, "tutorial-close")));
+        assert!(
+            inside(panel, rect_of(&rt, "tutorial-chips-rail")),
+            "the chip filmstrip fits the panel"
+        );
+        let all = rect_of(&rt, "tutorial-category-all");
+        assert!(inside(panel, all), "the All chip is drawn in full");
+        assert!(all[2] >= 24.0 && all[3] >= 18.0, "All is tappable: {all:?}");
+        assert!(
+            rect_of(&rt, "tutorial-category-first-steps")[2] > 20.0,
+            "the next chip keeps its natural width"
+        );
         assert!(inside(panel, rect_of(&rt, "tutorial-scroll")));
         // The wall itself is taller than its viewport; its columns must still stay inside.
         let wall = rect_of(&rt, "tutorial-cards");
@@ -1018,6 +1424,10 @@ mod tests {
         assert!(
             card[2] > 300.0,
             "one wide column at 420 px, not a squeezed pair: {card:?}"
+        );
+        assert!(
+            card[3] >= 108.0,
+            "the taller card leaves room for a two-line title: {card:?}"
         );
     }
 
