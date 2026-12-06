@@ -467,7 +467,7 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
             .child(
                 button(p, "Copy setup instructions", true)
                     .key("setup-copy")
-                    .help("Copy the setup steps, private token included")
+                    .help("Copy the setup steps and the token-file reference")
                     .on_press_tx(wizard.actions.copy_instructions),
             ),
     );
@@ -493,7 +493,7 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
             .child(
                 small(
                     p,
-                    "The entry contains a private token. Keep it to yourself.",
+                    "The token stays private in its file; this entry only refers to it.",
                 )
                 .wrap()
                 .w_full(),
