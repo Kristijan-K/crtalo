@@ -5,6 +5,8 @@ use rune::TextEdit;
 pub struct TutorialState {
     pub query: TextEdit,
     pub selected: Option<&'static str>,
+    /// The category chip the person picked, or `None` for every category.
+    pub category: Option<&'static str>,
 }
 
 impl Default for TutorialState {
@@ -12,6 +14,7 @@ impl Default for TutorialState {
         Self {
             query: TextEdit::new(""),
             selected: None,
+            category: None,
         }
     }
 }
@@ -22,7 +25,7 @@ impl TutorialState {
         *self = Self::default();
     }
 
-    /// Go back to the results without losing the query the person was using.
+    /// Go back to the results without losing the query or category the person was using.
     pub fn back(&mut self) {
         self.selected = None;
     }
@@ -74,18 +77,75 @@ mod tests {
     }
 
     #[test]
-    fn back_preserves_search_and_reset_starts_a_fresh_visit() {
+    fn back_preserves_search_and_category_and_reset_starts_a_fresh_visit() {
         let mut state = TutorialState::default();
         state.query = TextEdit::new("connector");
         state.selected = Some("arrows");
+        state.category = Some("Shapes & connectors");
         state.back();
         assert_eq!(state.query.text, "connector");
         assert_eq!(state.selected, None);
+        assert_eq!(
+            state.category,
+            Some("Shapes & connectors"),
+            "going back to the cards keeps the category filter"
+        );
 
         state.reset();
         assert!(state.query.text.is_empty());
         assert!(!state.query.focused);
         assert_eq!(state.selected, None);
+        assert_eq!(state.category, None, "a fresh visit starts on All");
+    }
+
+    #[test]
+    fn a_tutorial_category_chip_filters_the_cards_and_all_clears_it() {
+        let mut rt = rt_for(state());
+        rt.frame(0.02);
+        click(&mut rt, "help");
+        click(&mut rt, "help-tutorials");
+        assert_eq!(rt.state.modal, Modal::Tutorials);
+        assert_eq!(rt.state.tutorials.category, None);
+
+        let category = "Drawing & ink";
+        click(&mut rt, "tutorial-category-drawing-ink");
+        assert_eq!(rt.state.tutorials.category, Some(category));
+
+        let cards: Vec<(String, String)> = rt
+            .elements()
+            .into_iter()
+            .filter_map(|e| {
+                let key = e.key?;
+                let id = key.strip_prefix("tutorial-card-")?.to_owned();
+                if id == "s" || id.starts_with("shortcut-") {
+                    return None;
+                }
+                Some((key, id))
+            })
+            .collect();
+        assert!(!cards.is_empty(), "the filtered wall still shows cards");
+        for (key, id) in &cards {
+            let tutorial = crate::tutorials::find(id)
+                .unwrap_or_else(|| panic!("{key} is not a catalogued tutorial"));
+            assert_eq!(
+                tutorial.category, category,
+                "{key} should not show under {category}"
+            );
+        }
+
+        // The active chip is a toggle: pressing it again shows every category.
+        click(&mut rt, "tutorial-category-drawing-ink");
+        assert_eq!(rt.state.tutorials.category, None);
+
+        click(&mut rt, "tutorial-category-drawing-ink");
+        click(&mut rt, "tutorial-category-all");
+        assert_eq!(rt.state.tutorials.category, None);
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.key.as_deref() == Some("tutorial-card-first-five-minutes")),
+            "All brings the whole catalog back"
+        );
     }
 
     #[test]
