@@ -6,7 +6,7 @@ use crate::scene::Stage;
 use rune::tok::type_;
 use rune::{El, Key, col, row, text, text_input};
 
-pub(super) const PANEL_W: f32 = 270.0;
+pub(super) const PANEL_W: f32 = 300.0;
 
 /// Mounts the panel on `root` when it is open; returns `root` unchanged otherwise.
 pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
@@ -17,11 +17,17 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         .ai_panel
         .mode
         .unwrap_or_else(|| ai::Mode::guess(&s.prompt.text));
-    let scope = match s.scope_name() {
-        Some(name) if s.region.is_some() => format!("{name} · AI stays inside it"),
-        Some(name) => name,
-        None if mode == ai::Mode::Tidy => "Whole canvas".to_owned(),
-        None => "Generate near cursor".to_owned(),
+    let local_tidy = mode == ai::Mode::Tidy && s.prompt.text.trim().is_empty();
+    let scope = if local_tidy {
+        let base = s.scope_name().unwrap_or_else(|| "Whole canvas".to_owned());
+        format!("{base} · instant (no AI)")
+    } else {
+        match s.scope_name() {
+            Some(name) if s.region.is_some() => format!("{name} · AI stays inside it"),
+            Some(name) => name,
+            None if mode == ai::Mode::Tidy => "Whole canvas".to_owned(),
+            None => "Generate near cursor".to_owned(),
+        }
     };
 
     // One segmented row: each mode takes an equal share of the panel's width.
@@ -36,15 +42,19 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         tabs = tabs.child(
             segment(p, mode_label(candidate), candidate == mode)
                 .key(format!("ai-mode-{}", candidate.name()))
-                .on_press(move |s: &mut AppState| s.ai_panel.mode = Some(candidate)),
+                .on_press(move |s: &mut AppState| s.set_ai_mode(candidate)),
         );
     }
 
     let header = row()
+        .key("ai-header")
         .gap(8.0)
+        .w_full()
+        .items_start()
         .child(
             col()
                 .gap(2.0)
+                .grow(1.0)
                 .child(small(p, "OPENDRAW  /  AI"))
                 .child(title(p, "Draw with AI")),
         )
@@ -54,24 +64,33 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 .on_press(|s: &mut AppState| s.close_ai_panel()),
         );
 
-    let prompt = text_input(&s.prompt, type_::BODY)
-        .key("prompt-input")
-        .label("AI prompt")
-        .on_edit(|s: &mut AppState| &mut s.prompt)
-        .on_submit(|s: &mut AppState, tx| s.submit_prompt(tx))
-        // Escape closes the panel; the field would otherwise only drop its focus.
-        .on_input_key(close_on_escape)
-        .placeholder(
-            "Describe a diagram, architecture, or UI wireframe…",
-            p.muted,
-        )
-        .caret(p.accent, p.wash)
-        .color(p.ink)
+    // A multiline prompt scrolls inside a fixed box so it can never cover the buttons below.
+    let prompt = col()
+        .key("prompt-scroll")
         .w_full()
-        .h(96.0)
-        .padding(10.0)
+        .min_h(96.0)
+        .max_h(160.0)
         .radius(8.0)
-        .fill(p.wash);
+        .fill(p.wash)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(
+            text_input(&s.prompt, type_::BODY)
+                .key("prompt-input")
+                .label("AI prompt")
+                .on_edit(|s: &mut AppState| &mut s.prompt)
+                .on_submit(|s: &mut AppState, tx| s.submit_prompt(tx))
+                // Escape closes the panel; the field would otherwise only drop its focus.
+                .on_input_key(close_on_escape)
+                .placeholder(mode_placeholder(mode), p.muted)
+                .caret(p.accent, p.accent.alpha(0.3))
+                .color(p.ink)
+                .w_full()
+                .min_h(96.0)
+                .padding(10.0)
+                .reveal_caret_on_focus(true),
+        );
 
     let active = s.active_session.is_some();
     let actions = if active && s.live_drawing() {
@@ -103,14 +122,35 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         } else {
             ""
         };
-        controls = controls.child(small(p, note)).child(
+        if !note.is_empty() {
+            controls = controls.child(small(p, note));
+        }
+        controls.child(
             row().gap(8.0).child(
                 button(p, "Stop", false)
                     .key("ai-stop")
                     .on_press(|s: &mut AppState| s.cancel_ai()),
             ),
-        );
-        controls
+        )
+    } else if local_tidy {
+        row().gap(8.0).child(
+            button(p, "Tidy  ↵", true)
+                .key("prompt-run")
+                .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
+        )
+    } else if mode == ai::Mode::Tidy {
+        row()
+            .gap(8.0)
+            .child(
+                button(p, "Run AI  ↵", true)
+                    .key("prompt-run")
+                    .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
+            )
+            .child(
+                button(p, "Tidy (no AI)", false)
+                    .key("prompt-tidy-local")
+                    .on_press(|s: &mut AppState| s.tidy_now()),
+            )
     } else {
         row().gap(8.0).child(
             button(p, "Run  ↵", true)
@@ -127,20 +167,31 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 .w_full()
                 .child(small(p, "FOLLOW-UP"))
                 .child(
-                    text_input(&s.ai_panel.follow_up, type_::BODY)
-                        .key("follow-up-input")
-                        .label("Follow-up")
-                        .on_edit(|s: &mut AppState| &mut s.ai_panel.follow_up)
-                        .on_submit(|s: &mut AppState, tx| s.send_follow_up(tx))
-                        .on_input_key(close_on_escape)
-                        .placeholder("Ask for a change to this drawing…", p.muted)
-                        .caret(p.accent, p.wash)
-                        .color(p.ink)
+                    col()
+                        .key("follow-up-scroll")
                         .w_full()
-                        .h(64.0)
-                        .padding(10.0)
+                        .min_h(64.0)
+                        .max_h(120.0)
                         .radius(8.0)
-                        .fill(p.wash),
+                        .fill(p.wash)
+                        .scroll(rune::ScrollSpec {
+                            stick_bottom: false,
+                        })
+                        .child(
+                            text_input(&s.ai_panel.follow_up, type_::BODY)
+                                .key("follow-up-input")
+                                .label("Follow-up")
+                                .on_edit(|s: &mut AppState| &mut s.ai_panel.follow_up)
+                                .on_submit(|s: &mut AppState, tx| s.send_follow_up(tx))
+                                .on_input_key(close_on_escape)
+                                .placeholder("Ask for a change to this drawing…", p.muted)
+                                .caret(p.accent, p.accent.alpha(0.3))
+                                .color(p.ink)
+                                .w_full()
+                                .min_h(64.0)
+                                .padding(10.0)
+                                .reveal_caret_on_focus(true),
+                        ),
                 )
                 .child(
                     row().gap(8.0).child(
@@ -370,6 +421,16 @@ fn segment(p: &Palette, label: &str, active: bool) -> El {
                 .font(type_::LABEL)
                 .color(if active { p.ink } else { p.muted }),
         )
+}
+
+/// The placeholder an empty prompt shows, which also says what its mode does.
+fn mode_placeholder(mode: ai::Mode) -> &'static str {
+    match mode {
+        ai::Mode::Draw => "Describe what to draw…",
+        ai::Mode::Annotate => "Describe labels, callouts, or pins to add…",
+        ai::Mode::Diagram => "Describe a diagram, architecture, or UI wireframe…",
+        ai::Mode::Tidy => "Leave blank for instant Tidy (no AI), or describe AI clean-up…",
+    }
 }
 
 fn mode_label(mode: ai::Mode) -> &'static str {

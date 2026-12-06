@@ -5308,3 +5308,103 @@ fn the_scene_step_falls_back_to_layers_when_the_toolbar_hides_the_scene_tool() {
         "the narrow toolbar falls back to layers-toggle: {spotlight:?} vs {layers:?}"
     );
 }
+
+// --- AI Tidy mode: local, deterministic, no model. See assist.rs and region.rs. ---
+
+/// Two untidy boxes on the left, two in a clean row far to the right.
+fn untidy_pair() -> AppState {
+    let mut s = state();
+    for (id, x, y) in [
+        ("a", 213.0f32, 301.0f32),
+        ("b", 389.0, 313.0),
+        ("c", 800.0, 300.0),
+        ("d", 960.0, 300.0),
+    ] {
+        let mut e = rect_at(id, x, y);
+        e.w = 96.0;
+        e.h = 48.0;
+        s.store.document.elements.push(e);
+    }
+    s
+}
+
+fn element_named<'a>(s: &'a AppState, id: &str) -> &'a Element {
+    s.store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == id)
+        .unwrap()
+}
+
+#[test]
+fn tidy_mode_with_an_empty_prompt_tidies_the_whole_canvas_without_ai() {
+    let mut s = untidy_pair();
+    s.ai_panel.mode = Some(ai::Mode::Tidy);
+    assert!(s.client.is_none(), "no model connection is needed");
+    let before = s.store.document.clone();
+    s.submit_prompt(&mut Tx::default());
+    assert!(s.active_session.is_none(), "no AI session was started");
+    assert!(s.error.is_none(), "{:?}", s.error);
+    assert!(s.status.starts_with("Tidied"), "{}", s.status);
+    let (a, b) = (element_named(&s, "a"), element_named(&s, "b"));
+    assert_eq!(a.y + a.h / 2.0, b.y + b.h / 2.0, "the boxes are level");
+    assert!(s.store.undo());
+    assert_eq!(s.store.document, before, "tidy is one undo step");
+}
+
+#[test]
+fn tidy_mode_tidies_only_the_selection_or_the_marked_region() {
+    for scoped in ["selection", "region"] {
+        let mut s = untidy_pair();
+        if scoped == "selection" {
+            s.selected = vec!["a".into(), "b".into()];
+        } else {
+            s.set_region([180.0, 270.0, 520.0, 400.0]);
+        }
+        s.ai_panel.mode = Some(ai::Mode::Tidy);
+        let before = s.store.document.clone();
+        s.submit_prompt(&mut Tx::default());
+        assert!(s.active_session.is_none(), "{scoped}: no AI session");
+        for id in ["c", "d"] {
+            let old = before.elements.iter().find(|e| e.id == id).unwrap();
+            assert_eq!(
+                element_named(&s, id),
+                old,
+                "{scoped}: {id} is outside the scope"
+            );
+        }
+        let (a, b) = (element_named(&s, "a"), element_named(&s, "b"));
+        assert_eq!(
+            a.y + a.h / 2.0,
+            b.y + b.h / 2.0,
+            "{scoped}: the two inside are level"
+        );
+        assert!(s.status.starts_with("Tidied 2 of 2"), "{}", s.status);
+        assert!(s.store.undo());
+        assert_eq!(s.store.document, before, "{scoped}: one undo step");
+    }
+}
+
+#[test]
+fn tidy_with_an_empty_prompt_on_a_tidy_canvas_says_so_and_changes_nothing() {
+    let mut s = state();
+    s.ai_panel.mode = Some(ai::Mode::Tidy);
+    s.submit_prompt(&mut Tx::default());
+    assert_eq!(s.status, "Nothing to tidy here");
+    assert!(s.store.document.elements.is_empty());
+}
+
+#[test]
+fn beautify_then_tidy_mode_sends_no_model_request() {
+    let mut s = untidy_pair();
+    s.show_prompt(true);
+    assert_eq!(s.prompt.text, ai::CLEANUP);
+    // Clicking Tidy with the boilerplate still there must not submit it to a model.
+    s.ai_panel.mode = Some(ai::Mode::Tidy);
+    s.prompt = TextEdit::new("");
+    s.submit_prompt(&mut Tx::default());
+    assert!(s.active_session.is_none());
+    assert!(s.error.is_none(), "{:?}", s.error);
+    assert!(s.status.starts_with("Tidied"), "{}", s.status);
+}

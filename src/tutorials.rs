@@ -1122,7 +1122,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         steps: &[
             "Select what to clean up, or nothing for the whole canvas.",
             "Press Ctrl+Enter or Shift+C to open Tidy with a prompt.",
-            "Edit the prompt and run it; the model changes shapes and text.",
+            "Run the prompt, or press Tidy (no AI) when it is blank to clean up locally.",
             "Press Ctrl+Z if you preferred the original.",
         ],
         video: None,

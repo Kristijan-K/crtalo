@@ -1825,3 +1825,169 @@ fn picking_a_model_keeps_a_variant_only_when_the_new_model_offers_it() {
     s.pick_model("anthropic/claude-9");
     assert_eq!(s.settings_model.text, "anthropic/claude-9#min");
 }
+
+// --- AI panel: layout, mode switching and the local Tidy. See ai_panel.rs. ---
+
+fn ai_rt(s: AppState) -> Runtime<AppState> {
+    rt_sized(s, 1200.0, 900.0)
+}
+
+#[test]
+fn the_beautify_prompt_scrolls_above_the_buttons_and_its_close_sits_on_the_right() {
+    let mut s = state();
+    s.show_prompt(true);
+    let rt = ai_rt(s);
+    assert!(has(&rt, "prompt-scroll") && has(&rt, "prompt-input"));
+    let scroll = rect_of(&rt, "prompt-scroll");
+    let run = rect_of(&rt, "prompt-run");
+    assert!(
+        !overlaps(scroll, run),
+        "prompt box {scroll:?} covers Run {run:?}"
+    );
+    assert!(
+        scroll[1] + scroll[3] <= run[1],
+        "prompt box ends at {} but Run starts at {}",
+        scroll[1] + scroll[3],
+        run[1]
+    );
+
+    let panel = rect_of(&rt, "ai-panel");
+    let close = rect_of(&rt, "ai-close");
+    assert!(inside(close, panel), "Close {close:?} outside {panel:?}");
+    assert!(
+        close[0] > panel[0] + panel[2] / 2.0,
+        "Close {close:?} is not on the right half of {panel:?}"
+    );
+    assert!(
+        close[1] < rect_of(&rt, "ai-modes")[1],
+        "Close aligns with the title, above the tabs"
+    );
+}
+
+#[test]
+fn a_fifteen_line_prompt_is_capped_by_its_scroll_box_and_never_covers_run() {
+    let mut s = state();
+    s.show_prompt(true);
+    s.prompt = rune::TextEdit::new(
+        (1..=15)
+            .map(|n| format!("line {n} of a very long beautify prompt"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+    );
+    let rt = ai_rt(s);
+    let scroll = rect_of(&rt, "prompt-scroll");
+    assert!(
+        scroll[3] <= 160.0 + 0.5,
+        "the prompt box grew to {} instead of staying at 160",
+        scroll[3]
+    );
+    let run = rect_of(&rt, "prompt-run");
+    assert!(
+        !overlaps(scroll, run),
+        "long prompt {scroll:?} covers Run {run:?}"
+    );
+}
+
+#[test]
+fn every_mode_has_its_own_placeholder_and_the_tabs_switch_to_it() {
+    for (mode, key) in [
+        (crate::ai::Mode::Draw, "ai-mode-draw"),
+        (crate::ai::Mode::Annotate, "ai-mode-annotate"),
+        (crate::ai::Mode::Diagram, "ai-mode-diagram"),
+        (crate::ai::Mode::Tidy, "ai-mode-tidy"),
+    ] {
+        let mut s = state();
+        s.show_prompt(false);
+        s.set_ai_mode(mode);
+        let rt = ai_rt(s);
+        assert!(has(&rt, key), "{key} is missing");
+        assert!(has(&rt, "prompt-scroll"));
+    }
+}
+
+#[test]
+fn switching_away_from_an_untouched_beautify_prompt_clears_it_and_keeps_focus() {
+    for key in ["ai-mode-draw", "ai-mode-annotate", "ai-mode-diagram"] {
+        let mut s = state();
+        s.show_prompt(true);
+        assert_eq!(s.prompt.text, crate::ai::CLEANUP);
+        let mut rt = ai_rt(s);
+        click(&mut rt, key);
+        assert_eq!(rt.state.prompt.text, "", "{key} leaves no boilerplate");
+        assert!(
+            rt.state.prompt.focused,
+            "{key} keeps the keyboard in the prompt"
+        );
+    }
+}
+
+#[test]
+fn a_prompt_the_person_typed_survives_a_mode_switch_and_stays_focused() {
+    for key in ["ai-mode-annotate", "ai-mode-diagram", "ai-mode-tidy"] {
+        let mut s = state();
+        s.show_prompt(false);
+        s.prompt = rune::TextEdit::new("a red fox in the snow");
+        let mut rt = ai_rt(s);
+        click(&mut rt, key);
+        assert_eq!(
+            rt.state.prompt.text, "a red fox in the snow",
+            "{key} kept the text"
+        );
+        assert!(rt.state.prompt.focused, "{key} keeps the keyboard");
+    }
+}
+
+#[test]
+fn reopening_ai_after_beautify_starts_with_an_empty_prompt() {
+    let mut s = state();
+    s.show_prompt(true);
+    assert_eq!(s.prompt.text, crate::ai::CLEANUP);
+    s.close_ai_panel();
+    s.show_prompt(false);
+    assert!(s.ai_panel.open);
+    assert_eq!(s.prompt.text, "", "the Tidy boilerplate is gone");
+    assert_eq!(s.ai_panel.mode, None, "the mode is guessed again");
+}
+
+#[test]
+fn tidy_mode_with_an_empty_prompt_offers_only_the_local_tidy() {
+    let mut s = state();
+    s.show_prompt(true);
+    s.prompt = rune::TextEdit::new("");
+    let rt = ai_rt(s);
+    assert!(has(&rt, "prompt-run"));
+    assert!(!has(&rt, "prompt-tidy-local"));
+}
+
+#[test]
+fn tidy_mode_with_a_prompt_offers_the_model_and_the_local_tidy() {
+    let mut s = state();
+    s.show_prompt(true);
+    let rt = ai_rt(s);
+    assert!(has(&rt, "prompt-run") && has(&rt, "prompt-tidy-local"));
+}
+
+#[test]
+fn the_tidy_button_runs_the_local_tidy_without_starting_a_session() {
+    let mut s = two_clusters();
+    s.show_prompt(true);
+    let before = s.store.document.clone();
+    let mut rt = ai_rt(s);
+    click(&mut rt, "prompt-tidy-local");
+    assert!(
+        rt.state.active_session.is_none(),
+        "no AI session was started"
+    );
+    assert!(rt.state.error.is_none(), "{:?}", rt.state.error);
+    assert!(rt.state.status.starts_with("Tidied"), "{}", rt.state.status);
+    let find = |d: &crate::scene::Document, id: &str| {
+        d.elements.iter().find(|e| e.id == id).unwrap().clone()
+    };
+    let (a, b) = (
+        find(&rt.state.store.document, "a"),
+        find(&rt.state.store.document, "b"),
+    );
+    assert_eq!(a.y + a.h / 2.0, b.y + b.h / 2.0, "the boxes are level");
+    assert!(rt.state.store.undo());
+    assert_eq!(rt.state.store.document, before, "tidy is one undo step");
+}

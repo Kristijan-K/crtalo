@@ -53,8 +53,24 @@ impl AppState {
             }
         } else if !was_open {
             self.ai_panel.mode = None;
+            // Reopening after Beautify starts clean, not with the Tidy boilerplate.
+            if self.active_session.is_none() && self.prompt.text.trim() == ai::CLEANUP.trim() {
+                self.prompt = TextEdit::new("");
+            }
         }
         self.prompt.focused = self.active_session.is_none();
+    }
+
+    /// Picks a mode from the panel's tabs. Switching away from an untouched Beautify prompt
+    /// clears it, and the prompt keeps the keyboard so typing works straight away.
+    pub fn set_ai_mode(&mut self, mode: ai::Mode) {
+        self.ai_panel.mode = Some(mode);
+        if self.active_session.is_none() {
+            if mode != ai::Mode::Tidy && self.prompt.text.trim() == ai::CLEANUP.trim() {
+                self.prompt = TextEdit::new("");
+            }
+            self.prompt.focused = true;
+        }
     }
 
     /// Time since the current run started, while one is running.
@@ -159,15 +175,20 @@ impl AppState {
         if self.gesture.is_some() || self.active_session.is_some() {
             return;
         }
+        let mode = self
+            .ai_panel
+            .mode
+            .unwrap_or_else(|| ai::Mode::guess(&self.prompt.text));
+        // Tidy with no prompt is the deterministic local tidy: no model, no connection needed.
+        if mode == ai::Mode::Tidy && self.prompt.text.trim().is_empty() {
+            self.tidy_now();
+            return;
+        }
         let Some(client) = &self.client else {
             self.error =
                 Some("AI is offline. Check the MCP port and OpenCode installation.".into());
             return;
         };
-        let mode = self
-            .ai_panel
-            .mode
-            .unwrap_or_else(|| ai::Mode::guess(&self.prompt.text));
         let request = client.submit(
             self.request(mode, self.prompt.text.clone()),
             self.tx.clone(),
