@@ -339,8 +339,8 @@ fn card(p: &Palette, t: &Tutorial, actions: &Actions, width: f32) -> El {
         .fill(p.wash)
         .border(1.0, p.border)
         .role("button")
-        .label(format!("{}. {}", t.title, t.summary))
-        .help(t.summary)
+        .label(format!("{}. {}", t.title, plain(t.summary)))
+        .help(plain(t.summary))
         .focusable(true)
         .on_press(move |s: &mut AppState| select(s, id))
         .child(
@@ -363,7 +363,7 @@ fn card(p: &Palette, t: &Tutorial, actions: &Actions, width: f32) -> El {
                         .min_w(0.0)
                         .gap(1.0)
                         .child(
-                            text(t.title)
+                            text(plain(t.title))
                                 .font(tok::TextStyle::new(13.0, 600.0))
                                 .color(p.ink)
                                 .truncate(),
@@ -377,7 +377,7 @@ fn card(p: &Palette, t: &Tutorial, actions: &Actions, width: f32) -> El {
                 ),
         )
         .child(
-            text(t.summary)
+            text(plain(t.summary))
                 .font(type_::LABEL)
                 .color(p.muted)
                 .wrap()
@@ -456,7 +456,7 @@ fn steps(mut card: El, t: &Tutorial, p: &Palette, actions: &Actions, width: f32)
                     .truncate(),
             )
             .child(
-                text(t.title)
+                text(plain(t.title))
                     .font(tok::TextStyle::new(20.0, 650.0))
                     .color(p.ink)
                     .truncate(),
@@ -485,7 +485,7 @@ fn steps(mut card: El, t: &Tutorial, p: &Palette, actions: &Actions, width: f32)
                 .min_w(0.0)
                 .gap(8.0)
                 .child(
-                    text(t.summary)
+                    text(plain(t.summary))
                         .font(type_::BODY)
                         .color(p.ink)
                         .wrap()
@@ -514,7 +514,7 @@ fn steps(mut card: El, t: &Tutorial, p: &Palette, actions: &Actions, width: f32)
                 row()
                     .key(format!("tutorial-step-{i}"))
                     .role("listitem")
-                    .label(format!("Step {}. {}", i + 1, step))
+                    .label(format!("Step {}. {}", i + 1, plain(step)))
                     .w_full()
                     .items_start()
                     .gap(10.0)
@@ -535,7 +535,7 @@ fn steps(mut card: El, t: &Tutorial, p: &Palette, actions: &Actions, width: f32)
                             ),
                     )
                     .child(
-                        text(*step)
+                        text(plain(step))
                             .font(type_::BODY)
                             .color(p.ink)
                             .wrap()
@@ -689,6 +689,12 @@ fn category_glyph(category: &str) -> &'static str {
     } else {
         "pen"
     }
+}
+
+/// The catalog writes paths and commands in Markdown backticks for the repository index. The
+/// card draws plain text, so it drops the markers rather than showing them literally.
+fn plain(s: &str) -> String {
+    s.replace('`', "")
 }
 
 /// A toolbar icon at a larger size for the tutorial's hero tile.
@@ -918,7 +924,7 @@ mod tests {
             assert!(
                 rt.elements()
                     .iter()
-                    .any(|e| e.text.as_deref() == Some(*step)),
+                    .any(|e| e.text.as_deref() == Some(plain(step).as_str())),
                 "the first step is drawn: {step}"
             );
         }

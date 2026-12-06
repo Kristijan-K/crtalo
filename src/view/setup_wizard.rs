@@ -506,10 +506,16 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
             )
         } else {
             body.child(
-                button(p, "Set up local service…", false)
-                    .key("setup-start-review-button")
-                    .help("Review the token and local service before starting anything")
-                    .on_press(wizard.actions.review_start),
+                row()
+                    .w_full()
+                    .child(
+                        button(p, "Set up local service…", false)
+                            .fill(p.wash)
+                            .key("setup-start-review-button")
+                            .help("Review the token and local service before starting anything")
+                            .on_press(wizard.actions.review_start),
+                    )
+                    .child(el().grow(1.0)),
             )
         };
     }
@@ -545,10 +551,18 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
             )
         } else {
             body.child(
-                button(p, "Verify with token…", false)
-                    .key("setup-verify-review-button")
-                    .help("Check the service by sending the token; review the exposure first")
-                    .on_press(wizard.actions.review_verify),
+                row()
+                    .w_full()
+                    .child(
+                        button(p, "Verify with token…", false)
+                            .fill(p.wash)
+                            .key("setup-verify-review-button")
+                            .help(
+                                "Check the service by sending the token; review the exposure first",
+                            )
+                            .on_press(wizard.actions.review_verify),
+                    )
+                    .child(el().grow(1.0)),
             )
         };
     }

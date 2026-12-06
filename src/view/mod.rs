@@ -393,7 +393,7 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         String::new()
     };
     let notice = s.setup.message().unwrap_or_default().to_owned();
-    let model_ready = if s.model_message == "Loading models…" {
+    let model_ready = if s.model_message.is_empty() || s.model_message == "Loading models…" {
         None
     } else {
         Some(!s.models.is_empty())
