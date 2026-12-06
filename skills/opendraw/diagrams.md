@@ -16,7 +16,7 @@ A `shapes` call takes two lists, `shapes` and `arrows`. Each shape:
 
 Each arrow:
 
-- `from` and `to`: a shape id (the arrow stays attached when the shape moves), a point `[x, y]` for a free end, or for ERD tables `{"id": "table", "field": "field_id"}`.
+- `from` and `to`: a shape id (the arrow stays attached when the shape moves), a point `[x, y]` for a free end, `{"id": "table", "field": "field_id"}` for ERD tables, or `{"id": "chart_or_tl", "mark": "mark_id"}` for chart data points and timeline milestones.
 - `label`, `color`, `dash` (`solid`, `dashed`, `dotted`), `route` (`straight`, `curved`, `elbow`).
 - `head` is the arrowhead at the `to` end; `tail` is the one at the `from` end. Values: `arrow`, `none`, `triangle`, `dot`, `bar`, `diamond`, `one`, `many`, and the cardinality marks `0..1`, `1`, `0..*`, `1..*`.
 - If you leave out an arrow's `id` the service names it (for example `s1`). Name the arrows you will refer to.
@@ -66,7 +66,7 @@ The pattern in `examples/login-wireframe.json`:
 ## Stickies, frames and pasted content
 
 - `sticky` notes and `frame` slides exist. Use them only when the request asks for them.
-- `place` adds one source per call: `mermaid` (a flowchart, sequence, state, class or ER diagram), `svg`, `sql` (CREATE TABLE statements), `table` (CSV or Markdown), `code`, `image` or `stamp`. An import comes out as editable shapes, arrows and tables. `at` is its top-left corner and `box` its size; check the result with `look`.
+- `place` adds one source per call: `mermaid` (flowchart, sequence, state, class, ER, `pie` or `xychart-beta`), `svg`, `sql` (CREATE TABLE statements), `table` (CSV or Markdown), `chart`, `timeline`, `markdown`, `code`, `compose`, `openapi`, `excalidraw`, `image` or `stamp`. An import comes out as editable shapes, arrows and tables. `at` is its top-left corner and `box` its size; check the result with `look`.
 - To keep an import on the page, give `at` and `box`: `at` is where its top-left corner goes, and `box` is the width it is scaled to (for a wide flow, `box` 900 or so).
 
 ## Checks before you finish

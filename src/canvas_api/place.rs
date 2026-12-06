@@ -125,7 +125,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         problems.add(
             "arguments",
             if given.is_empty() {
-                "give one of image, code, markdown, stamp, mermaid, svg, sql, compose, openapi, excalidraw, table or timeline"
+                "give one of image, code, markdown, stamp, mermaid, svg, sql, compose, openapi, excalidraw, table, timeline or chart"
                     .to_owned()
             } else {
                 format!("give only one of {}", given.join(", "))

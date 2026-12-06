@@ -465,9 +465,9 @@ fn validate(req: &JobRequest) -> Result<(), String> {
         if let Err(problem) = spec::validate(&checks) {
             return Err(if problem.field == "seconds" {
                 let longest = if camera.follows_scenes(has_scenes) {
-                    180
+                    spec::MAX_SCENE_SECONDS as u32
                 } else {
-                    60
+                    spec::MAX_SECONDS as u32
                 };
                 format!("video.duration_seconds must be 2–{longest}")
             } else {

@@ -41,3 +41,5 @@ Replace these as you go. They are not literal values.
 | `annotate-screenshot.json` | Annotate mode: a picture, a grid look, a circle tied to the picture, a note |
 | `checkout-plan.json` | One `create_drawing` call, then `wait`, `get_drawing` and `canvas_open` on the job |
 | `import-diagrams.json` | Imports: a Mermaid flowchart sized with `box`, an SQL schema and a CSV table, each at its top-left `at`; then `look` and an export |
+| `sales-chart.json` | A combo bar+line chart with a right `y2` axis, `chart_edit`, mark-bound callout and pin, and a speed-driven replay |
+| `feature-tour-scenes.json` | Two chapters framed with `scenes` (`hold`, `speed`, `transition`) for presentation mode (`F5`) and a captioned scene-camera replay |

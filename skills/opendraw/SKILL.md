@@ -1,6 +1,6 @@
 ---
 name: opendraw
-description: Draw, sketch, illustrate, diagram or annotate with OpenDraw, the local drawing app, through its opendraw-headless MCP tools. Use this whenever the person asks to draw, sketch or doodle something by hand (an animal, a person, an object, a scene), to make a flowchart, sequence, swimlane or architecture diagram, a database or ERD (entity relationship) diagram with cardinalities, a UI wireframe or mockup, to circle, label or annotate a screenshot or picture, to export a drawing as PNG, SVG or PDF, to make a replay video (mp4) or GIF of a drawing, or to continue or edit an existing OpenDraw drawing. Also use it whenever OpenDraw, canvas_open, draw, fill, look or finish is mentioned.
+description: Draw, sketch, illustrate, diagram, chart or annotate with OpenDraw, the local drawing app, through its opendraw-headless MCP tools. Use this whenever the person asks to draw, sketch or doodle something by hand (an animal, a person, an object, a scene), to make a flowchart, sequence, swimlane or architecture diagram, a database or ERD (entity relationship) diagram with cardinalities, a chart (bar, line, area, pie, donut, scatter, function plot) or timeline, a UI wireframe or mockup, to circle, label or annotate a screenshot or picture, to organise scenes for a feature tour or full-screen presentation, to export a drawing as PNG, SVG or PDF, to make a replay video (mp4) or GIF (with speed or scene camera controls), or to continue or edit an existing OpenDraw drawing. Also use it whenever OpenDraw, canvas_open, draw, fill, look or finish is mentioned.
 ---
 
 # OpenDraw
@@ -17,11 +17,11 @@ Read only what the task needs.
 | Flowchart, sequence, boxes and arrows, UI wireframe | `diagrams.md` |
 | Swimlanes, database cylinder, ERD tables and cardinalities, Mermaid or SQL import | `architecture.md` |
 | Lanes, tracks and events over time: a life, a project history, a clock replay | `timeline.md` |
-| Bar, line, area, pie, scatter or plot charts: data, marks on data points, replay | `charts.md` |
+| Bar, line, area, pie, donut, scatter or plot charts: source, JSON, edits, marks, replay | `charts.md`, then `examples/sales-chart.json` |
 | Circles, steps, pins and notes over a picture or screenshot | `annotate.md` |
-| PNG, SVG, MP4, GIF, crops, waiting for a job, where files go | `export-and-replay.md` |
+| PNG, SVG, PDF, MP4, GIF, replay speed/hold, crops, waiting for a job, where files go | `export-and-replay.md` |
 | Exact arguments, result fields, errors, warnings and recovery | `tools.md` |
-| A replay that moves the camera between numbered areas (a feature tour) | `export-and-replay.md`, "Replay a tour with scenes" |
+| A scene-tracked replay (feature tour) or full-screen presentation | `export-and-replay.md`, then `examples/feature-tour-scenes.json` |
 | Complete call sequences to copy | `examples/README.md` and the JSON files in `examples/` |
 
 If your client reads MCP resources instead of this folder, the same files are at `opendraw://skill/<file>`, for example `opendraw://skill/hand-drawing.md` or `opendraw://skill/examples/fox-sleeping.json`.
@@ -32,7 +32,7 @@ If your client reads MCP resources instead of this folder, the same files are at
 2. Make changes in stages. Each edit passes `id` and the latest `revision`. Draw the big masses first, then the detail. Give every object its own `group` (or, for diagrams, its own id).
 3. `look` after the outline, and again before you finish. Fix what is wrong with `revise`, not by drawing over it.
 4. `finish` with a short `summary`. `finished` is true only when no warnings remain. Fix the warnings that matter, or accept them with a reason, then finish again.
-5. `export` a `png` (and an `mp4` when a replay was asked for). `wait` for a video. Give the person the absolute `path` from the answer.
+5. `export` a `png` (and an `mp4` or `gif` when a replay was asked for, using `seconds` or `speed` and `camera: "scenes"` for a tour). `wait` for a video. Give the person the absolute `path` from the answer.
 
 ## Rules that prevent most failures
 

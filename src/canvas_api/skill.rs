@@ -90,6 +90,14 @@ pub const FILES: &[File] = &[
         path: "examples/teapot-still-life.json",
         text: include_str!("../../skills/opendraw/examples/teapot-still-life.json"),
     },
+    File {
+        path: "examples/sales-chart.json",
+        text: include_str!("../../skills/opendraw/examples/sales-chart.json"),
+    },
+    File {
+        path: "examples/feature-tour-scenes.json",
+        text: include_str!("../../skills/opendraw/examples/feature-tour-scenes.json"),
+    },
 ];
 
 /// The file at this path inside the skill folder.
@@ -447,7 +455,8 @@ mod tests {
                         draft = Some(open(&arguments));
                     }
                     "draw" | "fill" | "letter" | "shapes" | "diagram" | "look" | "revise"
-                    | "place" | "pins" | "callouts" | "layout_align" | "tidy" | "get_state"
+                    | "edit_content" | "place" | "pins" | "scenes" | "picture" | "callouts"
+                    | "timeline_edit" | "chart_edit" | "layout_align" | "tidy" | "get_state"
                     | "finish" => {
                         let current = draft.as_mut().unwrap_or_else(|| {
                             panic!("{name} call {i}: {tool} before canvas_open")

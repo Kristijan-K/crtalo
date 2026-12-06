@@ -594,42 +594,51 @@ fn set_option(chart: &mut Chart, key: &str, value: &str) -> Result<(), String> {
         "horizontal" => chart.horizontal = flag(value)?,
         "x_log" => chart.x.log = flag(value)?,
         "y_log" => chart.y.log = flag(value)?,
+        "y2_log" => chart.y2.log = flag(value)?,
         "stack" if value == "off" => chart.stack = Stack::Off,
         "legend" if value == "auto" => chart.legend = Legend::Auto,
         "labels" if value == "" => chart.labels = Labels::Off,
-        "x_title" | "y_title" => {
-            let axis = if key == "x_title" {
-                &mut chart.x
-            } else {
-                &mut chart.y
+        "x_title" | "y_title" | "y2_title" => {
+            let axis = match key {
+                "x_title" => &mut chart.x,
+                "y2_title" => &mut chart.y2,
+                _ => &mut chart.y,
             };
             axis.title = (!value.is_empty()).then(|| value.to_owned());
         }
-        "x_format" | "y_format" => {
-            let axis = if key == "x_format" {
-                &mut chart.x
-            } else {
-                &mut chart.y
+        "x_format" | "y_format" | "y2_format" => {
+            let axis = match key {
+                "x_format" => &mut chart.x,
+                "y2_format" => &mut chart.y2,
+                _ => &mut chart.y,
             };
             axis.format = (!value.is_empty()).then(|| value.to_owned());
         }
-        "x_min" | "x_max" | "y_min" | "y_max" => {
+        "x_min" | "x_max" | "y_min" | "y_max" | "y2_min" | "y2_max" | "x_from" | "x_to"
+        | "x_step" => {
             let number = if value.is_empty() {
                 None
             } else {
                 let number = value.parse::<f64>().ok().filter(|n| n.is_finite());
                 Some(number.ok_or_else(|| format!("{key} takes a number, not {value}"))?)
             };
-            let axis = if key.starts_with('x') {
+            if key == "x_step" && number.is_some_and(|n| n <= 0.0) {
+                return Err("x_step must be more than 0".into());
+            }
+            let axis = if key.starts_with("y2") {
+                &mut chart.y2
+            } else if key.starts_with('x') {
                 &mut chart.x
             } else {
                 &mut chart.y
             };
-            // The pair is checked once the whole edit is parsed, so both bounds can move in one edit.
-            if key.ends_with("min") {
-                axis.min = number;
-            } else {
-                axis.max = number;
+            // Pairs are checked once the whole edit is parsed, so both bounds can move in one edit.
+            match key {
+                "x_from" => axis.from = number,
+                "x_to" => axis.to = number,
+                "x_step" => axis.step = number,
+                _ if key.ends_with("min") => axis.min = number,
+                _ => axis.max = number,
             }
         }
         "title" | "subtitle" | "stack" | "legend" | "labels" | "palette" | "donut" | "replay"
@@ -644,7 +653,7 @@ fn set_option(chart: &mut Chart, key: &str, value: &str) -> Result<(), String> {
         "data_from" => return Err("link a chart to a table in its source, with data_from".into()),
         other => {
             return Err(format!(
-                "unknown option {other}; use title, subtitle, x_title, y_title, x_min, x_max, y_min, y_max, x_format, y_format, x_log, y_log, stack, horizontal, legend, labels, palette, grid, smooth, markers, donut, replay or look"
+                "unknown option {other}; use title, subtitle, x_title, y_title, y2_title, x_min, x_max, y_min, y_max, y2_min, y2_max, x_from, x_to, x_step, x_format, y_format, y2_format, x_log, y_log, y2_log, stack, horizontal, legend, labels, palette, grid, smooth, markers, donut, replay or look"
             ));
         }
     }
@@ -686,6 +695,56 @@ mod tests {
         let chart = sample(&text);
         assert_eq!(chart.series[1].values[0], Some(175.5));
         assert!(text.contains("series Target"));
+    }
+
+    #[test]
+    fn y2_and_plot_range_options_round_trip_through_ops_and_json() {
+        let json_bar = serde_json::json!({
+            "type": "bar",
+            "categories": ["Q1", "Q2"],
+            "y": {"title": "Sales", "min": 0},
+            "y2": {"title": "Margin", "min": 0, "max": 50, "format": "0.0"},
+            "series": [
+                {"name": "Sales", "values": [100, 120]},
+                {"name": "Margin", "values": [20, 30], "trace": "line", "axis": "right"}
+            ]
+        });
+        let source = chart::from_json(&json_bar).unwrap();
+        let parsed = sample(&source);
+        assert_eq!(parsed.y2.title.as_deref(), Some("Margin"));
+        assert_eq!(parsed.y2.max, Some(50.0));
+        let edited = apply(
+            &source,
+            &[
+                Op::SetOption { key: "y2_max".into(), value: "80".into() },
+                Op::SetOption { key: "y2_log".into(), value: "false".into() },
+                Op::SetOption { key: "y2_title".into(), value: "Margin %".into() },
+            ],
+        )
+        .unwrap();
+        let parsed = sample(&edited);
+        assert_eq!(parsed.y2.title.as_deref(), Some("Margin %"));
+        assert_eq!(parsed.y2.max, Some(80.0));
+
+        let json_plot = serde_json::json!({
+            "type": "plot",
+            "x": {"title": "x", "from": -6.0, "to": 6.0, "step": 2.0},
+            "functions": [{"expr": "sin(x)", "colour": "#1971c2"}]
+        });
+        let plot_src = chart::from_json(&json_plot).unwrap();
+        let plot = sample(&plot_src);
+        assert_eq!((plot.x.from, plot.x.to, plot.x.step), (Some(-6.0), Some(6.0), Some(2.0)));
+        let plot_edited = apply(
+            &plot_src,
+            &[
+                Op::SetOption { key: "x_from".into(), value: "-10".into() },
+                Op::SetOption { key: "x_to".into(), value: "10".into() },
+                Op::SetOption { key: "x_step".into(), value: "2.5".into() },
+            ],
+        )
+        .unwrap();
+        let plot = sample(&plot_edited);
+        assert_eq!((plot.x.from, plot.x.to, plot.x.step), (Some(-10.0), Some(10.0), Some(2.5)));
     }
 
     #[test]

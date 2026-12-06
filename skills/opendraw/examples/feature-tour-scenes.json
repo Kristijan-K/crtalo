@@ -1,0 +1,207 @@
+{
+  "title": "Two-chapter feature tour with scenes, presentation slides and speed replay",
+  "about": "Lays out two chapters on a wide canvas, previews scene suggestions, sets numbered scenes with hold, speed and transitions for both full-screen presentation mode (F5) and scene-tracked replay, inspects each scene with look, and exports an MP4 with captions and replay speed.",
+  "calls": [
+    {
+      "note": "Open a wide diagram canvas for two chapters",
+      "tool": "canvas_open",
+      "arguments": {
+        "title": "Feature tour",
+        "brief": "Two-chapter architecture tour: ingest pipeline and analytics dashboard",
+        "size": [
+          1800,
+          800
+        ],
+        "mode": "diagram"
+      }
+    },
+    {
+      "note": "Place Chapter 1 (Ingest) on the left and Chapter 2 (Analytics) on the right with clear space between",
+      "tool": "shapes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "shapes": [
+          {
+            "id": "c1_src",
+            "kind": "rect",
+            "at": [
+              100,
+              260
+            ],
+            "box": [
+              180,
+              80
+            ],
+            "label": "Event Stream",
+            "color": "#1971c2",
+            "fill": "#e7f5ff"
+          },
+          {
+            "id": "c1_q",
+            "kind": "rect",
+            "at": [
+              380,
+              260
+            ],
+            "box": [
+              180,
+              80
+            ],
+            "label": "Queue",
+            "color": "#1971c2",
+            "fill": "#e7f5ff"
+          },
+          {
+            "id": "c2_db",
+            "kind": "database",
+            "at": [
+              1040,
+              250
+            ],
+            "box": [
+              180,
+              100
+            ],
+            "label": "Warehouse",
+            "color": "#2f9e44",
+            "fill": "#ebfbee"
+          },
+          {
+            "id": "c2_dash",
+            "kind": "rect",
+            "at": [
+              1320,
+              260
+            ],
+            "box": [
+              200,
+              80
+            ],
+            "label": "Dashboard",
+            "color": "#2f9e44",
+            "fill": "#ebfbee"
+          }
+        ],
+        "arrows": [
+          {
+            "id": "a1",
+            "from": "c1_src",
+            "to": "c1_q",
+            "label": "publish"
+          },
+          {
+            "id": "a2",
+            "from": "c1_q",
+            "to": "c2_db",
+            "label": "batch load"
+          },
+          {
+            "id": "a3",
+            "from": "c2_db",
+            "to": "c2_dash",
+            "label": "query"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Preview suggested scene areas before committing them",
+      "tool": "scenes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "suggest": "preview"
+      }
+    },
+    {
+      "note": "Define numbered scenes with labels, holds, per-scene drawing speed and transition style",
+      "tool": "scenes",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "set": [
+          {
+            "id": "sc_ingest",
+            "at": [
+              60,
+              140
+            ],
+            "box": [
+              560,
+              350
+            ],
+            "label": "1. Ingest",
+            "hold": 1.2,
+            "speed": 1.5,
+            "transition": "glide"
+          },
+          {
+            "id": "sc_analytics",
+            "at": [
+              990,
+              140
+            ],
+            "box": [
+              580,
+              350
+            ],
+            "label": "2. Analytics",
+            "hold": 1.5,
+            "speed": 1.5,
+            "transition": "glide"
+          }
+        ],
+        "order": [
+          "sc_ingest",
+          "sc_analytics"
+        ]
+      }
+    },
+    {
+      "note": "Check Scene 1 framing exactly",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "sc_ingest"
+      }
+    },
+    {
+      "note": "Check Scene 2 framing exactly",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "sc_analytics"
+      }
+    },
+    {
+      "note": "Finish the tour drawing (ready for F5 Presentation mode or video export)",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Two-chapter tour framed with scenes"
+      }
+    },
+    {
+      "note": "Export a scene-tracked MP4 with captions and speed control",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "mp4",
+        "camera": "scenes",
+        "captions": true,
+        "speed": 1.5,
+        "scene_hold": 1,
+        "rest": "overview"
+      }
+    },
+    {
+      "note": "Wait for the tour replay video",
+      "tool": "wait",
+      "arguments": {
+        "id": "$drawing"
+      }
+    }
+  ]
+}

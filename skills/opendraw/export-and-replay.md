@@ -23,7 +23,7 @@ A replay is reconstructed from the drawing's elements and recorded strokes. It i
 - `paper`: a colour such as `#fbf8f1`, or `none` for a transparent background (the PNG is RGBA).
 - `seconds`: the length of a replay, from 2 to 60 (default 8), for `mp4` and `gif`. With scenes it goes up to 300.
 - `speed`: for `mp4` and `gif`, a drawing speed from 0.25 to 10 where 1 is natural hand pace. The length follows the drawing; give either `seconds` or `speed`, not both. A short drawing at a high speed can be under 2 seconds.
-- `scene_hold`: with scenes, hold on every scene for 0 to 30 seconds, replacing each scene's own hold.
+- `scene_hold`: with scenes, hold on every scene for 0 to 30 seconds, replacing each scene's own hold. When given without `seconds` or `speed`, the replay runs at natural pace (`speed: 1`) so the hold is the only timing change.
 - `camera`: `auto`, `fixed` or `scenes`. `auto` (the default) uses the scenes when the drawing has any, or its frames, and otherwise a fixed camera. `fixed` frames the whole drawing (or `crop`) for the whole replay. `scenes` moves the camera between scenes in order.
 - `captions`: `true` shows the scene's label as a small lower-third while that scene is on screen. Off by default.
 - `rest`: `overview` (the default), `first` or `skip`. Elements outside every scene are drawn during the closing overview, at the start, or not at all.
@@ -83,14 +83,24 @@ Results give absolute paths. Report the path you were given. Do not build one yo
 
 ## Replay a tour with scenes
 
-Use scenes when a drawing has chapters that should each fill the frame, such as a feature tour. Each scene is an invisible numbered area. The replay glides to it, draws the elements inside it, holds, then glides on. Nothing is painted for a scene, and it never appears in a PNG, SVG, PDF or replay.
+Use scenes when a drawing has chapters that should each fill the frame, such as a feature tour or a slide deck. Each scene is an invisible numbered area. The replay glides (or cuts) to it, draws the elements inside it at its pace, holds, then moves on. Nothing is painted for a scene, and it never appears in a PNG, SVG, PDF or replay. Copy from `examples/feature-tour-scenes.json`.
 
 1. Lay the chapters out apart on the canvas, with empty space between them.
-2. `scenes` with `{"suggest":"preview"}` proposes one area per chapter. Check the proposals, then `{"suggest":"apply"}` to add them, or `set` and `order` to fix them by hand.
-3. `look` with `crop` set to each scene's id, to check that each area frames what it should. The label of a scene is only for the editor and the caption.
-4. `export` with `{"format":"mp4","camera":"scenes"}`, then `wait`. Add `"captions":true` for the labels, and `"rest":"skip"` to leave out anything outside the scenes. The default draws it in the closing overview.
+2. `scenes` with `{"suggest":"preview"}` proposes one area per uncovered chapter (content already inside an existing scene is skipped, and suggested frames shift clear of existing scenes). Check the proposals, then `{"suggest":"apply"}` to add them, or use `set` (`at`, `box`, `label`, `hold`, `speed`, `transition`: `glide` or `cut`) and `order` to place and time them by hand.
+3. `look` with `crop` set to each scene's id, to check that each area frames what it should. The label of a scene is only for the editor, presentation HUD and video captions.
+4. `export` with `{"format":"mp4","camera":"scenes"}`, then `wait`. Add `"captions":true` for the labels, `"speed"` (or `"seconds"`) and `"scene_hold"` for timing, and `"rest":"skip"` to leave out anything outside the scenes. The default draws unassigned elements in the closing overview.
 
 An element belongs to the lowest-numbered scene that contains its centre. A connector belongs to the latest of its own scene and its two ends' scenes, so it is never drawn before both ends. A scene with no elements is a camera move only.
+
+## Presentation mode
+
+The same scenes power OpenDraw's full-screen Presentation mode in the desktop app (start with `F5`, View → Present, or Present in the Scenes panel).
+
+- Each scene (or `frame` when there are no scenes; otherwise the whole drawing as one slide) is fitted tightly to the full-screen window in order.
+- A soft focus matte dims everything outside the active scene so the slide stands out; a whole-drawing slide has no matte.
+- Slides follow each scene's `transition` (`glide` or `cut`) and show its `label` in the auto-hiding presenter HUD at the bottom.
+- Controls: `Right` / `Down` / `PageDown` / `Enter` / `Space` or click to advance; `Left` / `Up` / `PageUp` / `Backspace` to go back; `Home` / `End` or `1`–`9` to jump; `r` to replay the current slide's strokes in place; `q` to toggle the laser pointer; `Esc` to exit (restoring the editor viewport exactly).
+- To build a presentation from MCP, lay out each slide on the canvas, frame them in order with `scenes`, verify each scene with `look` (`crop` set to the scene id), and use `open_in_editor` if the person wants to present it right away.
 
 ## Opening in the app
 

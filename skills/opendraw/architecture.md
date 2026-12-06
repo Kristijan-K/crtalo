@@ -50,7 +50,7 @@ A complete table:
 
 ## Mermaid, SQL, SVG and table import
 
-- `place` with `mermaid` takes Mermaid source. Flowcharts, sequence, state and class diagrams become editable shapes and bound arrows, and a subgraph becomes a labelled box. An ER diagram (such as `CUSTOMER ||--o{ ORDER : places`) becomes tables with their fields, and its relationships become bound arrows with the cardinalities. Other Mermaid kinds are refused.
+- `place` with `mermaid` takes Mermaid source. Flowcharts, sequence, state and class diagrams become editable shapes and bound arrows, and a subgraph becomes a labelled box. An ER diagram (such as `CUSTOMER ||--o{ ORDER : places`) becomes tables with their fields, and its relationships become bound arrows with the cardinalities. Mermaid `pie` and `xychart-beta` diagrams become native chart elements (see `charts.md`). Other Mermaid kinds (such as Gantt) are refused.
 - `sql` takes CREATE TABLE statements and places one ERD table per statement, with its keys (PK, FK, UQ). Each REFERENCES or FOREIGN KEY becomes a bound arrow. A source with no CREATE TABLE is refused.
 - `svg` places rectangles, ellipses, lines and paths as editable elements, and text as text. `table` takes CSV or Markdown and places an editable table.
 - Give `at` for the top-left corner and `box` for the width. See `examples/import-diagrams.json`.

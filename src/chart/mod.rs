@@ -1620,6 +1620,7 @@ pub fn from_json(value: &Value) -> Result<String, String> {
     chart.subtitle = one_line_opt("subtitle", text("subtitle"))?;
     chart.x = json_axis(object.get("x"), "x")?;
     chart.y = json_axis(object.get("y"), "y")?;
+    chart.y2 = json_axis(object.get("y2"), "y2")?;
     chart.stack = match object.get("stack") {
         None | Some(Value::Null) | Some(Value::Bool(false)) => Stack::Off,
         Some(Value::Bool(true)) => Stack::Stacked,
@@ -1876,7 +1877,9 @@ fn json_axis(value: Option<&Value>, which: &str) -> Result<Axis, String> {
             .get("format")
             .and_then(Value::as_str)
             .map(str::to_owned),
-        ..Axis::default()
+        from: object.get("from").and_then(Value::as_f64),
+        to: object.get("to").and_then(Value::as_f64),
+        step: object.get("step").and_then(Value::as_f64),
     };
     one_line_opt(&format!("{which} title"), axis.title.clone())?;
     one_line_opt(&format!("{which} format"), axis.format.clone())?;
@@ -1884,6 +1887,14 @@ fn json_axis(value: Option<&Value>, which: &str) -> Result<Axis, String> {
         if a >= b {
             return Err(format!("{which}: min must be less than max"));
         }
+    }
+    if let (Some(a), Some(b)) = (axis.from, axis.to) {
+        if a >= b {
+            return Err(format!("{which}: from must be less than to"));
+        }
+    }
+    if axis.step.is_some_and(|s| !s.is_finite() || s <= 0.0) {
+        return Err(format!("{which}: step must be more than 0"));
     }
     Ok(axis)
 }

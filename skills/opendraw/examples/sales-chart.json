@@ -1,0 +1,197 @@
+{
+  "title": "Quarterly sales chart with edits and mark annotations",
+  "about": "Places a combo bar+line chart with a right y2 axis from JSON, edits a value and options in place with chart_edit, attaches a callout and a bound pin to data points, checks with get_state and look, and exports a PNG and a speed-driven MP4 replay.",
+  "calls": [
+    {
+      "note": "Open a clean diagram canvas",
+      "tool": "canvas_open",
+      "arguments": {
+        "title": "Quarterly sales",
+        "brief": "Quarterly sales bar and margin line chart with Q4 peak callout and pin",
+        "size": [
+          1200,
+          800
+        ],
+        "mode": "diagram"
+      }
+    },
+    {
+      "note": "Place a bar+line combo chart with a right axis (y2) using the JSON form",
+      "tool": "place",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "element_id": "sales",
+        "at": [
+          140,
+          120
+        ],
+        "box": [
+          760,
+          480
+        ],
+        "chart": {
+          "type": "bar",
+          "title": "Sales & Margin by Quarter",
+          "subtitle": "USD thousands",
+          "y": {
+            "title": "Sales",
+            "min": 0
+          },
+          "y2": {
+            "title": "Margin %",
+            "min": 0,
+            "max": 50
+          },
+          "categories": [
+            "Q1",
+            "Q2",
+            "Q3",
+            "Q4"
+          ],
+          "series": [
+            {
+              "name": "2025",
+              "values": [
+                120,
+                135,
+                128,
+                150
+              ]
+            },
+            {
+              "name": "2026",
+              "values": [
+                140,
+                160,
+                171,
+                185
+              ],
+              "colour": "#1971c2"
+            },
+            {
+              "name": "Margin",
+              "values": [
+                24,
+                28,
+                31,
+                35
+              ],
+              "trace": "line",
+              "dash": "dashed",
+              "axis": "right",
+              "colour": "#e03131"
+            }
+          ],
+          "labels": "values",
+          "legend": "bottom",
+          "grid": true
+        }
+      }
+    },
+    {
+      "note": "Read full state to inspect chart_summary and datum ids",
+      "tool": "get_state",
+      "arguments": {
+        "id": "$drawing",
+        "ids": [
+          "sales"
+        ]
+      }
+    },
+    {
+      "note": "Edit a cell and axis option in place with chart_edit",
+      "tool": "chart_edit",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "element_id": "sales",
+        "ops": [
+          {
+            "op": "set_value",
+            "series": "2026",
+            "category": "Q4",
+            "value": 210
+          },
+          {
+            "op": "set_option",
+            "key": "y2_max",
+            "value": 60
+          }
+        ]
+      }
+    },
+    {
+      "note": "Attach a callout directly to the Q4 data point (follows value changes)",
+      "tool": "callouts",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "callouts": [
+          {
+            "on": "sales",
+            "mark": "2026/Q4",
+            "note": "Record quarter (+40% YoY)"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Attach a numbered pin to Q2 without needing world coordinates (pin binds to the mark)",
+      "tool": "pins",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "pins": [
+          {
+            "on": "sales",
+            "mark": "2026/Q2",
+            "note": "New product launch"
+          }
+        ]
+      }
+    },
+    {
+      "note": "Inspect the rendered chart and annotations",
+      "tool": "look",
+      "arguments": {
+        "id": "$drawing",
+        "crop": "page"
+      }
+    },
+    {
+      "note": "Finish the drawing",
+      "tool": "finish",
+      "arguments": {
+        "id": "$drawing",
+        "revision": "$revision",
+        "summary": "Quarterly sales combo chart with mark callout and pin"
+      }
+    },
+    {
+      "note": "Export a crisp PNG",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "png",
+        "crop": "page"
+      }
+    },
+    {
+      "note": "Export a speed-driven MP4 replay where bars grow and lines trace at 1.5x natural pace",
+      "tool": "export",
+      "arguments": {
+        "id": "$drawing",
+        "format": "mp4",
+        "speed": 1.5
+      }
+    },
+    {
+      "note": "Wait for the video render to finish",
+      "tool": "wait",
+      "arguments": {
+        "id": "$drawing"
+      }
+    }
+  ]
+}

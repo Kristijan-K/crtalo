@@ -204,17 +204,24 @@ pub fn renumber(doc: &mut Document) {
 pub fn suggest(doc: &Document, aspect: f32) -> Vec<[f32; 4]> {
     let index = Index::new(doc);
     let existing = explicit_scenes(doc);
+    // When explicit scenes exist, scenes(doc) returns only them, so assign() matches every element
+    // already covered by an existing scene—including connectors spanning between covered scenes.
+    let existing_scenes = if existing.is_empty() {
+        Vec::new()
+    } else {
+        scenes(doc)
+    };
+    let assigned = assign(doc, &existing_scenes);
     let mut groups: Vec<Group> = doc
         .elements
         .iter()
         .enumerate()
         .filter(|(_, e)| !e.hidden && e.kind != "scene")
         .filter_map(|(first, e)| {
-            let rect = geometry::bounds(&index, e);
-            let centre = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
-            if existing.iter().any(|s| rect_contains(*s, centre)) {
+            if assigned[first].is_some() {
                 return None;
             }
+            let rect = geometry::bounds(&index, e);
             Some(Group { first, rect })
         })
         .collect();
@@ -658,6 +665,36 @@ mod tests {
         assert_eq!(loaded.elements[0].scene.as_ref().unwrap().speed, Some(2.0));
         let found = scenes(&loaded);
         assert_eq!(found[0].speed, Some(2.0));
+    }
+
+    #[test]
+    fn suggest_skips_connectors_already_assigned_to_existing_scenes() {
+        let mut a = Element::new("rect", 150.0, 200.0);
+        a.id = "a".into();
+        (a.x, a.y, a.w, a.h) = (100.0, 160.0, 120.0, 80.0);
+        let mut b = Element::new("rect", 1050.0, 200.0);
+        b.id = "b".into();
+        (b.x, b.y, b.w, b.h) = (1000.0, 160.0, 120.0, 80.0);
+        let mut arrow = Element::new("arrow", 220.0, 200.0);
+        arrow.id = "ab".into();
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (220.0, 200.0, 780.0, 1.0);
+        arrow.points = vec![[0.0, 0.0], [780.0, 0.0]];
+        arrow.bindings = Some(Bindings {
+            start_id: Some("a".into()),
+            end_id: Some("b".into()),
+            ..Bindings::default()
+        });
+        let d = doc(vec![
+            a,
+            b,
+            arrow,
+            scene_at("sc1", 1, 60.0, 100.0, 200.0, 200.0),
+            scene_at("sc2", 2, 960.0, 100.0, 200.0, 200.0),
+        ]);
+        assert!(
+            suggest(&d, 1.6).is_empty(),
+            "a connector between two covered scenes must not spawn a third proposal"
+        );
     }
 
     fn shape_for_round_trip() -> Element {

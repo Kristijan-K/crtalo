@@ -2,13 +2,13 @@
 
 These are the tools of the `opendraw-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
-Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`.
+Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`.
 
 
 ## Rules for every call
 
 - `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list`, `stamps` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
-- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `place`, `picture`, `timeline_edit`, `layout_align`, `tidy`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
+- `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `layout_align`, `tidy`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A problem in a call is reported all at once, each with a `path` (for example `strokes[0].hand`) and a `problem`. Nothing changes. Send one corrected call.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
@@ -30,12 +30,14 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `layout_align` `gap` | 0 to 1,000 (default 24) |
 | `tidy` `ids` | 1 to 500 elements or group names, or one `region` |
 | `timeline_edit` `ops` | 1 to 200 steps |
+| `chart_edit` `ops` | 1 to 100 steps |
+| `scenes` `set` | 1 to 50 scenes per call; `hold` 0 to 30 s; `speed` 0.25 to 10 |
 | `place` `box` | 4 to 20,000 |
 | Redactions on one picture | 1,000 |
 | `edit_content` edits | 1 to 200 per call |
 | Ordinary table | 2,000 rows and 200 columns |
 | `create_drawing` plan | 1 to 500 elements |
-| `create_drawing` `video` `duration_seconds` | 2 to 60 |
+| `create_drawing` `video` `duration_seconds` | 2 to 60 (up to 300 with frames/scenes) |
 | Jobs running at once | 4; a fifth export is refused until one finishes |
 
 ## Errors and what to do
@@ -60,7 +62,9 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `Too many active jobs; retry later` | Four jobs are running | `wait` for one, then retry |
 | `this tool takes no arguments` (`stamps`) | `stamps` lists the saved stamps and needs no `id` | Call `stamps` with `{}` |
 | `No stamp called x. The saved stamps are: …` | The name given to `place` `stamp` is not a saved stamp | Use a name from `stamps` |
-| `A Mermaid pie chart cannot become shapes` | A Mermaid kind other than flowchart, sequence, state, class or ER | Draw it with shapes, or send it as `code` |
+| `A Mermaid Gantt chart cannot become shapes` | A Mermaid kind other than flowchart, sequence, state, class, ER, pie or xychart | Draw it with shapes, or send it as `code` |
+| `Choose either seconds or speed, not both` | `export` received both `seconds` and `speed` | Pass either `seconds` or `speed` |
+| `Scene hold needs an MP4 or GIF replay that follows scenes` | `scene_hold` passed without scenes or on a still format | Add scenes and export `mp4`/`gif` with `camera: "scenes"` (or `auto`) |
 | `No CREATE TABLE definitions found` | The `sql` source has no CREATE TABLE statement | Send the CREATE TABLE statements |
 
 ## Warnings
@@ -139,7 +143,7 @@ Reads the drawing without changing it.
 | `region` | `[x, y, w, h]`: the elements in that rectangle. |
 | `pictures` | `true` includes the attached pictures. |
 
-Answer: `canvas` (`content` bounds, `elements`, `groups`, `kinds`, `total`), `mode`, `revision`, `selected`, `view`. With `full`, `full_elements` lists each element with its kind, label, box and style. An ERD table shows as kind `table` with `table.rows` and `table.row_ids`.
+Answer: `canvas` (`content` bounds, `elements`, `groups`, `kinds`, `scenes`, `total`), `mode`, `revision`, `selected`, `view`. With `full` (or `ids`/`region`), `full_elements` lists each element with its kind, label, box and style. An ERD table shows as kind `table` with `table.rows` and `table.row_ids`; a chart includes `chart_summary` (`type`, `title`, `categories`, `series`, `axes`, `data_from`, `datums`, `datum_count`, `datums_truncated`).
 
 ### `draw`
 
@@ -300,7 +304,7 @@ Drops numbered pins on anything: a picture, code card, table, shape, lane or the
 | `pins` | One to 50 pins, each `{"at":[x,y], "on":"id", "note":"text", "color":"#rrggbb"}`, or `{"on":"chart", "mark":"id", ...}` in place of `at`. One of `at` and `mark` is required. |
 | `at` | The pin's centre. Without `on`, the pin belongs to the topmost element under `at` that can hold a pin, or to the canvas. |
 | `on` | An element id to pin to instead. Lines, arrows, strokes, text and other pins cannot hold a pin. |
-| `mark` | A milestone of the timeline `on`, or a data point of the chart `on`. The pin is placed where the mark is when the call runs, and does not follow later data changes. Needs `on`, and cannot be combined with `at`. An unknown or hidden mark is an error. See `charts.md`. |
+| `mark` | A milestone of the timeline `on`, or a data point of the chart `on`. The pin keeps that mark as its own anchor and follows later data changes, the same as a bound arrow. Moving the pin with `revise` frees it from the mark; removing a mark a pin sits on is refused. Needs `on`, and cannot be combined with `at`. An unknown or hidden mark is an error. See `charts.md`. |
 | `note` | Text beside the pin, up to 500 characters. It is a text element in the pin's colour, on the same host and in the same group. |
 | `color` | The pin's colour, `#rrggbb`. Default `#e03131`. |
 | `renumber` | Picture ids, or `"canvas"` for the drawing series, to renumber after placing. Another element id also means the drawing series. |
@@ -336,7 +340,7 @@ Numbered scenes: invisible camera areas that a replay visits in order (`export` 
 | `set` | Up to 50 scenes, each `{"id", "at", "box", "label", "hold", "speed", "transition", "order"}`. Without `id`, or with a new one, it creates a scene; with the id of an existing scene it changes the fields given. `at` (top left) and `box` (`[w,h]`, both above 0) are required for a new scene. `label` is up to 80 characters, default `Scene N`. `hold` is 0 to 30 seconds, default 0.6. `speed` is 0.25 to 10, a drawing pace for this scene (1 is natural). `transition` is `glide` (default) or `cut`. `order` sets the number before the scenes are renumbered. An id that names something other than a scene is an error. |
 | `order` | Scene ids in replay order. They get 1 to k; the other scenes follow in their current order. |
 | `delete` | Scene ids to remove. The rest are renumbered. Other elements are not deleted here; use `revise`. |
-| `suggest` | `preview` proposes areas from the content and changes nothing. `apply` adds them after the existing scenes. |
+| `suggest` | `preview` proposes areas from content not already inside an existing scene (shifting suggested frames clear of existing scenes) and changes nothing. `apply` adds them after the existing scenes. |
 | `aspect` | Width over height of suggested areas. Default 1.6 (1280 by 800). |
 
 Answer: `revision`, and `scenes`, one `{"n", "id", "label", "at", "box", "hold", "speed", "transition", "members"}` per scene. `members` is how many elements the scene holds. `preview` adds `proposals`, each `{"n", "at", "box"}`. `warnings` has `camera_only` for a scene with no members, and `outside_scenes` when elements lie outside every scene. A replay draws those in the closing overview. Each call is one revision and one undo step.
@@ -358,7 +362,7 @@ Edits a timeline's lanes, tracks and events in place. Its id, box, style and the
 | `statement` | An event line, starting with its time, such as `2008 move ana work First job`. |
 | `line` | For `set_event` and `remove_event`: the event's 1-based line in the source as the call began. |
 
-`set_lane` and `set_track` keep any part they are not given. A milestone that an arrow is attached to cannot be removed or renamed; detach the arrow first. Example: `{"id":"tl1","revision":4,"ops":[{"op":"add_lane","id":"club","label":"Club"},{"op":"add_event","statement":"2001 start ivo club Joins"}]}`
+`set_lane` and `set_track` keep any part they are not given. A milestone that an arrow is attached to cannot be removed or renamed; detach the arrow first. Example: `{"id":"drawing","revision":4,"element_id":"tl1","ops":[{"op":"add_lane","id":"club","label":"Club"},{"op":"add_event","statement":"2001 start ivo club Joins"}]}`
 
 Answer: as for `draw`, plus `timeline` with the new `source`, its `lanes`, `tracks`, the number of `events` and `moves`, and the `milestones` still present.
 
@@ -376,10 +380,10 @@ Edits a chart's type, categories, series, options and data in place. Its id, box
 | `set_value` | `series`, `category` and `value` (a number, or `null` for an empty cell). |
 | `add_category` / `remove_category` | `category`; `values` lists one value per series for an add. |
 | `add_series` / `set_series` / `remove_series` | `name`; `values`, `colour` for an add; `colour`, `fill` (solid, hatch, marker), `trace`, `dash`, `axis` (right or left) and `hidden` for a set. |
-| `set_option` | `key` and `value`: title, subtitle, x_title, y_title, x_min, x_max, y_min, y_max, x_format, y_format, x_log, y_log, stack, horizontal, legend, labels, palette, grid, smooth, markers, donut, replay or look. |
+| `set_option` | `key` and `value`: title, subtitle, x_title, y_title, y2_title, x_min, x_max, y_min, y_max, y2_min, y2_max, x_from, x_to, x_step, x_format, y_format, y2_format, x_log, y_log, y2_log, stack, horizontal, legend, labels, palette, grid, smooth, markers, donut, replay or look. |
 | `set_data` | `csv`: the whole data block. |
 
-A chart linked to a table (`data_from`) takes its data from that table, so data steps are refused there. A data point that an arrow is attached to cannot be removed. Example: `{"id":"drawing","revision":4,"element_id":"c1","ops":[{"op":"set_value","series":"2026","category":"Q2","value":150},{"op":"set_option","key":"legend","value":"bottom"}]}`
+A chart linked to a table (`data_from`) takes its data from that table, so data steps are refused there. A data point that an arrow, callout or pin is attached to cannot be removed. Example: `{"id":"drawing","revision":4,"element_id":"c1","ops":[{"op":"set_value","series":"2026","category":"Q2","value":150},{"op":"set_option","key":"legend","value":"bottom"}]}`
 
 Answer: as for `draw`, plus `chart` with the parsed type, categories, series, datum ids and the new `source`.
 
@@ -398,12 +402,12 @@ Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas.
 | `highlight` | Line numbers of `code` to highlight. |
 | `title` | The title of a code card. |
 | `stamp` | A saved stamp, by name (see `stamps`). Use it only when the person asks for that stamp. |
-| `mermaid` | Mermaid source. A flowchart, sequence, state, class or ER diagram becomes editable shapes, tables and bound arrows. Other kinds (a pie chart, a Gantt chart) are refused. |
+| `mermaid` | Mermaid source. A flowchart, sequence, state, class or ER diagram becomes editable shapes, tables and bound arrows; `pie` and `xychart-beta` / `xychart` become native chart elements. Other kinds (such as a Gantt chart) are refused. |
 | `svg` | SVG markup. Rectangles, ellipses, lines and paths become editable elements, and text stays text. Scripts and external references are refused; images and gradients are skipped with a warning. |
 | `sql` | CREATE TABLE statements: one ERD table per statement, with its keys, and a bound arrow for each reference. |
 | `table` | CSV or Markdown: an editable table. |
 | `timeline` | Timeline source: a first line `timeline`, then lane, track and event lines. A bad line is refused with its number. See `timeline.md`. |
-| `chart` | Chart source text, or a JSON object with `type`, `title`, `x`, `y`, `categories`, `series`, `functions` and `points` (plot). A bad source is refused with its line. Bar, line, area, pie, donut, scatter and plot; see the Charts section of the guide. |
+| `chart` | Chart source text, or a JSON object with `type`, `title`, `subtitle`, `x`, `y`, `y2`, `categories`, `series`, `stack`, `horizontal`, `legend`, `labels`, `palette`, `grid`, `smooth`, `markers`, `donut`, `replay`, `look`, `data_from`, or `functions` and `points` (plot). A bad source is refused with its line. Bar, line, area, pie, donut, scatter and plot; see `charts.md`. |
 | `compose` | Docker Compose YAML (alias `docker_compose`): services and their dependencies, as editable shapes and arrows. |
 | `openapi` | OpenAPI or Swagger, JSON or YAML: the HTTP operations, grouped by their first tag. |
 | `excalidraw` | Excalidraw scene JSON: its shapes, text and arrows, translated into OpenDraw elements. External images are not loaded. |
@@ -545,7 +549,7 @@ Builds a whole simple diagram or hand drawing from one plan, in one call. The dr
 | Argument | Meaning |
 |---|---|
 | `plan` | `{title, elements}`. `elements` is a list of 1 to 500 items, each with `id`, `kind`, `x`, `y`, `w`, `h`, and optionally `label`, `points`, `d`, `style` (`stroke`, `fill`, `stroke_width`, `corner_radius`) and `bindings` (`start_id`, `end_id`). |
-| `video` | `{duration_seconds, show_tip, chrome}`: makes a reconstructed replay video when given. `duration_seconds` is 2 to 60. `chrome` (off by default) draws the app window frame, with its toolbar and panels, around the replay; it is not a screen recording. |
+| `video` | `{duration_seconds, show_tip, chrome, camera, captions, rest}`: makes a reconstructed replay video when given. `duration_seconds` is 2 to 60 (up to 300 when the plan has frames/scenes). `camera` is `auto`, `fixed` or `scenes`; `captions` labels scenes; `rest` is `overview`, `first` or `skip`. `chrome` (off by default) draws the app window frame, with its toolbar and panels, around the replay; it is not a screen recording. |
 
 Element kinds: `rect`, `ellipse`, `diamond`, `arrow`, `line`, `text`, `freehand`, `sticky`, `frame`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`. `points` are local to `x` and `y`; an arrow or line needs at least two. Arrows, labelled boxes, frames, sticky notes and UI kinds make a clean diagram; plain shapes and freehand strokes are a hand drawing. There is no fill unless `style.fill` is set.
 
