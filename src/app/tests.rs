@@ -48,6 +48,8 @@ pub(crate) fn state() -> AppState {
         setup: setup::SetupGuide::default(),
         settings_model: TextEdit::new(""),
         settings_server: TextEdit::new(""),
+        model_picker_open: false,
+        model_search: TextEdit::new(""),
         models: Vec::new(),
         default_model: None,
         model_index: 0,
@@ -2482,7 +2484,9 @@ fn a_reading_that_does_not_fit_leaves_the_paste_in_place() {
     rt.frame(0.0);
     // Fill the drawing to one element short of the limit, so a one-element paste still fits.
     rt.state.insert("rect");
-    let template = rt.state.store.document.elements[0].clone();
+    let mut template = rt.state.store.document.elements[0].clone();
+    // Clean filler boxes so 9,999 of them do not spend minutes generating hand-ink outlines.
+    template.hand = None;
     while rt.state.store.document.elements.len() < 9_999 {
         let mut e = template.clone();
         e.id = format!("filler-{}", rt.state.store.document.elements.len());
@@ -5162,6 +5166,147 @@ fn the_tour_follows_the_real_toolbar_at_each_window_size() {
         press_key(&mut rt, "guide-next");
         assert_eq!(rt.state.guide.tour.as_ref().unwrap().step, 2);
     }
+}
+
+fn tour_runtime(size: (f32, f32)) -> Runtime<AppState> {
+    let mut s = state();
+    s.guide.testing = false;
+    s.start_tour();
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        size,
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.frame(0.016);
+    rt
+}
+
+fn overlaps(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] + b[3] && b[1] < a[1] + a[3]
+}
+
+#[test]
+fn every_named_tour_control_is_laid_out_by_the_real_window() {
+    let rt = tour_runtime((1500.0, 800.0));
+    for step in super::guide::STEPS {
+        for key in step.targets {
+            assert!(on_screen(&rt, key), "{key} is a real control in the window");
+        }
+    }
+}
+
+#[test]
+fn every_tour_step_dims_and_blurs_all_four_sides_without_taking_input() {
+    for size in [(1500.0, 800.0), (960.0, 700.0)] {
+        let mut rt = tour_runtime(size);
+        for index in 0..super::guide::STEPS.len() {
+            rt.frame(0.016);
+            assert!(
+                on_screen(&rt, "guide-spotlight-0"),
+                "step {index} finds a spotlight at {size:?}"
+            );
+            for key in [
+                "guide-shade-top",
+                "guide-shade-left",
+                "guide-shade-right",
+                "guide-shade-bottom",
+            ] {
+                let strip = rt
+                    .elements()
+                    .into_iter()
+                    .find(|e| e.key.as_deref() == Some(key))
+                    .unwrap_or_else(|| panic!("{key} is drawn on step {index} at {size:?}"));
+                assert!(
+                    strip.backdrop_blur > 0.0,
+                    "{key} blurs the window behind it on step {index}: {}",
+                    strip.backdrop_blur
+                );
+                assert!(
+                    strip.fill.a > 0.3,
+                    "{key} dims the window behind it on step {index}: {}",
+                    strip.fill.a
+                );
+                assert!(
+                    !strip.focusable,
+                    "{key} must not take focus or input on step {index}"
+                );
+            }
+            if index + 1 < super::guide::STEPS.len() {
+                press_key(&mut rt, "guide-next");
+            }
+        }
+    }
+}
+
+#[test]
+fn every_tour_step_keeps_its_card_clear_of_the_spotlight_inside_the_window() {
+    for size in [(1500.0, 800.0), (960.0, 700.0)] {
+        let mut rt = tour_runtime(size);
+        let (w, h) = size;
+        for index in 0..super::guide::STEPS.len() {
+            rt.frame(0.016);
+            let spotlight = rect_on_screen(&rt, "guide-spotlight-0");
+            let card = rect_on_screen(&rt, "guide-card");
+            assert!(
+                card[0] >= 0.0 && card[1] >= 0.0,
+                "step {index} keeps the card inside the window at {size:?}: {card:?}"
+            );
+            assert!(
+                card[0] + card[2] <= w + 0.5 && card[1] + card[3] <= h + 0.5,
+                "step {index} keeps the card inside the window at {size:?}: {card:?}"
+            );
+            assert!(
+                !overlaps(card, spotlight),
+                "step {index} keeps the card off its spotlight at {size:?}: {card:?} vs {spotlight:?}"
+            );
+            if index + 1 < super::guide::STEPS.len() {
+                press_key(&mut rt, "guide-next");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_scene_step_falls_back_to_layers_when_the_toolbar_hides_the_scene_tool() {
+    // Wide: the Scene tool is on the toolbar and is the spotlight.
+    let mut rt = tour_runtime((1500.0, 800.0));
+    for _ in 0..4 {
+        rt.update(|s, _| s.guide_next());
+    }
+    rt.frame(0.016);
+    assert_eq!(rt.state.guide.tour.as_ref().unwrap().step, 4);
+    let scene = rect_on_screen(&rt, "tool-scene");
+    let spotlight = rect_on_screen(&rt, "guide-spotlight-0");
+    assert!(
+        spotlight[0] <= scene[0] && spotlight[1] <= scene[1],
+        "the wide toolbar spotlights tool-scene"
+    );
+
+    // Narrow: tool-scene is hidden, so the same step points at Layers instead.
+    let mut rt = tour_runtime((960.0, 700.0));
+    for _ in 0..4 {
+        rt.update(|s, _| s.guide_next());
+    }
+    rt.frame(0.016);
+    assert!(
+        !on_screen(&rt, "tool-scene"),
+        "the compact toolbar hides Scene"
+    );
+    let layers = rect_on_screen(&rt, "layers-toggle");
+    let spotlight = rect_on_screen(&rt, "guide-spotlight-0");
+    assert!(
+        spotlight[0] <= layers[0]
+            && spotlight[1] <= layers[1]
+            && spotlight[0] + spotlight[2] >= layers[0] + layers[2]
+            && spotlight[1] + spotlight[3] >= layers[1] + layers[3],
+        "the narrow toolbar falls back to layers-toggle: {spotlight:?} vs {layers:?}"
+    );
 }
 
 // --- AI Tidy mode: local, deterministic, no model. See assist.rs and region.rs. ---

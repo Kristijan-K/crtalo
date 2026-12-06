@@ -254,6 +254,118 @@ fn the_narrow_flyout_selects_laser_and_eyedropper_as_its_shortcuts_say() {
 }
 
 #[test]
+fn toolbar_shape_buttons_select_their_tool_without_inserting() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    for (key, tool) in [
+        ("tool-rect", Tool::Rect),
+        ("tool-ellipse", Tool::Ellipse),
+        ("tool-diamond", Tool::Diamond),
+        ("tool-line", Tool::Line),
+        ("tool-sticky", Tool::Sticky),
+        ("tool-frame", Tool::Frame),
+    ] {
+        click(&mut rt, key);
+        assert_eq!(rt.state.tool, tool, "{key} selects its tool");
+        assert!(
+            rt.state.store.document.elements.is_empty(),
+            "{key} only selects the tool; it inserts nothing"
+        );
+    }
+}
+
+#[test]
+fn a_click_with_the_rectangle_tool_places_a_rect_centred_on_the_point() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    click(&mut rt, "tool-rect");
+    assert_eq!(rt.state.tool, Tool::Rect);
+    rt.pointer_down(500.0, 400.0);
+    rt.pointer_up(500.0, 400.0);
+    rt.frame(0.02);
+    let e = rt
+        .state
+        .store
+        .document
+        .elements
+        .last()
+        .expect("the click places a rectangle");
+    assert_eq!(e.kind, "rect");
+    assert!(
+        (e.x + e.w / 2.0 - 500.0).abs() < 0.01,
+        "{:?}",
+        e.x + e.w / 2.0
+    );
+    assert!(
+        (e.y + e.h / 2.0 - 400.0).abs() < 0.01,
+        "{:?}",
+        e.y + e.h / 2.0
+    );
+    assert_eq!(rt.state.tool, Tool::Select);
+}
+
+#[test]
+fn a_drag_with_the_rectangle_tool_places_a_rect_of_that_size() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    click(&mut rt, "tool-rect");
+    drag(&mut rt, [400.0, 300.0], [560.0, 410.0]);
+    let e = rt
+        .state
+        .store
+        .document
+        .elements
+        .last()
+        .expect("the drag places a rectangle");
+    assert_eq!(e.kind, "rect");
+    assert!((e.x - 400.0).abs() < 0.01, "{:?}", e.x);
+    assert!((e.y - 300.0).abs() < 0.01, "{:?}", e.y);
+    assert!((e.w - 160.0).abs() < 0.01, "{:?}", e.w);
+    assert!((e.h - 110.0).abs() < 0.01, "{:?}", e.h);
+}
+
+#[test]
+fn insert_menu_labels_are_consistent_and_have_no_trailing_ellipsis() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    click(&mut rt, "diagram-menu-trigger");
+    let menu = rect_of(&rt, "diagram-menu");
+    for (key, label) in [
+        ("insert-horizontal-lanes", "Horizontal swimlanes"),
+        ("insert-vertical-lanes", "Vertical swimlanes"),
+        ("insert-database", "Database cylinder"),
+        ("insert-erd", "ERD table"),
+        ("insert-table", "Table"),
+        ("insert-timeline", "Timeline"),
+        ("insert-chart", "Chart"),
+        ("insert-markdown", "Markdown note"),
+        ("insert-code", "Code card"),
+        ("insert-ui", "UI components"),
+        ("insert-image", "Image"),
+    ] {
+        let item = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not in the Insert menu"));
+        assert_eq!(item.label.as_deref(), Some(label), "{key} accessible label");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(label)),
+            "{key} shows {label:?}"
+        );
+    }
+    for e in rt.elements() {
+        if !inside(e.rect, menu) {
+            continue;
+        }
+        for text in [e.label.as_deref(), e.text.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            assert!(!text.contains('…'), "Insert menu still shows {text:?}");
+        }
+    }
+}
+
+#[test]
 fn insert_diagram_menu_creates_editable_shapes() {
     let mut rt = rt_sized(state(), 900.0, 600.0);
     click(&mut rt, "diagram-menu-trigger");
@@ -1061,6 +1173,61 @@ fn the_shortcuts_card_keeps_every_row_and_its_close_button_inside() {
     }
 }
 
+fn element_by_key(rt: &Runtime<AppState>, key: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is not on screen"))
+}
+
+#[test]
+fn help_buttons_look_clickable_and_have_clean_labels() {
+    let mut s = state();
+    s.modal = Modal::Help;
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    for key in ["help-tutorials", "help-tour", "help-setup", "help-close"] {
+        let e = element_by_key(&rt, key);
+        assert_eq!(e.role, "button");
+        assert!(e.border_color.is_some(), "{key} has no visible edge");
+        let label = e.label.clone().unwrap_or_default();
+        assert!(
+            !label.ends_with('…') && !label.ends_with("..."),
+            "{key} keeps a trailing ellipsis: {label}"
+        );
+    }
+    // Hovering lights the surface and shows the hand, so the footer reads as clickable.
+    let [x, y, w, h] = rect_of(&rt, "help-tutorials");
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.02);
+    assert_eq!(rt.cursor(), rune::Cursor::Pointer);
+    assert!(
+        element_by_key(&rt, "help-tutorials").hover > 0.0,
+        "the pointer did not reach the button's surface"
+    );
+}
+
+#[test]
+fn action_buttons_have_no_trailing_ellipsis() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    rt.state.open_export(crate::app::ExportFormat::Png);
+    rt.frame(0.02);
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts.iter().any(|t| t == "Export"),
+        "the export action is labelled Export"
+    );
+    for e in rt.elements() {
+        if e.role == "button"
+            && let Some(label) = e.label
+        {
+            assert!(
+                !label.ends_with('…') && !label.ends_with("..."),
+                "a button keeps a trailing ellipsis: {label}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_export_card_ends_just_below_its_buttons() {
     for (w, h) in [(1440.0, 900.0), (1000.0, 640.0)] {
@@ -1544,6 +1711,119 @@ fn a_whole_drawing_presentation_has_no_matte() {
     rt.frame(0.016);
     assert!(rt.state.presenting());
     assert!(!has(&rt, "present-matte"));
+}
+
+fn model(id: &str, name: &str) -> crate::ai::Model {
+    crate::ai::Model {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        tools: true,
+        vision: false,
+        variants: Vec::new(),
+    }
+}
+
+#[test]
+fn the_settings_model_picker_lists_filters_and_selects_a_model() {
+    let mut s = state();
+    s.modal = Modal::Settings;
+    s.models = vec![
+        crate::ai::Model {
+            vision: true,
+            variants: vec!["max".into(), "min".into()],
+            ..model("openai/gpt-6-luna", "GPT-6 Luna")
+        },
+        model("anthropic/claude-9", "Claude 9"),
+    ];
+    let mut rt = rt_sized(s, 1200.0, 1600.0);
+    assert!(has(&rt, "settings-model-picker"));
+    assert!(!has(&rt, "settings-model-dropdown"));
+
+    click(&mut rt, "settings-model-picker");
+    assert!(has(&rt, "settings-model-dropdown"));
+    assert!(has(&rt, "settings-model-search"));
+    assert!(has(&rt, "settings-model-option-default"));
+    assert!(has(&rt, "settings-model-openai/gpt-6-luna"));
+    assert!(has(&rt, "settings-model-anthropic/claude-9"));
+
+    rt.update(|s, _| s.model_search = rune::TextEdit::new("claude"));
+    rt.frame(0.016);
+    assert!(has(&rt, "settings-model-anthropic/claude-9"));
+    assert!(!has(&rt, "settings-model-openai/gpt-6-luna"));
+
+    click(&mut rt, "settings-model-anthropic/claude-9");
+    assert_eq!(rt.state.settings_model.text, "anthropic/claude-9");
+    assert!(!rt.state.model_picker_open);
+    assert!(!has(&rt, "settings-model-dropdown"));
+}
+
+#[test]
+fn the_settings_model_picker_can_return_to_the_server_default() {
+    let mut s = state();
+    s.modal = Modal::Settings;
+    s.models = vec![model("openai/gpt-6-luna", "GPT-6 Luna")];
+    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna");
+    let mut rt = rt_sized(s, 1200.0, 1600.0);
+    click(&mut rt, "settings-model-picker");
+    click(&mut rt, "settings-model-option-default");
+    assert!(rt.state.settings_model.text.is_empty());
+    assert!(!rt.state.model_picker_open);
+}
+
+#[test]
+fn the_variant_chips_switch_the_selected_model_variant() {
+    let mut s = state();
+    s.modal = Modal::Settings;
+    s.models = vec![crate::ai::Model {
+        variants: vec!["max".into(), "min".into()],
+        ..model("openai/gpt-6-luna", "GPT-6 Luna")
+    }];
+    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna");
+    let mut rt = rt_sized(s, 1200.0, 1600.0);
+    assert!(has(&rt, "settings-variant-picker"));
+    assert!(has(&rt, "settings-variant-default"));
+    assert!(has(&rt, "settings-variant-max"));
+    assert!(has(&rt, "settings-variant-min"));
+
+    click(&mut rt, "settings-variant-max");
+    assert_eq!(rt.state.settings_model.text, "openai/gpt-6-luna#max");
+
+    click(&mut rt, "settings-variant-default");
+    assert_eq!(rt.state.settings_model.text, "openai/gpt-6-luna");
+}
+
+#[test]
+fn the_ai_panel_model_chip_opens_settings() {
+    let mut s = state();
+    s.ai_panel.open = true;
+    s.settings.model = "openai/gpt-6-luna".into();
+    let mut rt = rt_sized(s, 1200.0, 1000.0);
+    assert!(has(&rt, "ai-panel-model"));
+    click(&mut rt, "ai-panel-model");
+    assert_eq!(rt.state.modal, Modal::Settings);
+    assert!(has(&rt, "settings-model-picker"));
+}
+
+#[test]
+fn picking_a_model_keeps_a_variant_only_when_the_new_model_offers_it() {
+    let mut s = state();
+    s.models = vec![
+        crate::ai::Model {
+            variants: vec!["max".into(), "min".into()],
+            ..model("openai/gpt-6-luna", "GPT-6 Luna")
+        },
+        crate::ai::Model {
+            variants: vec!["min".into()],
+            ..model("anthropic/claude-9", "Claude 9")
+        },
+    ];
+    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna#max");
+    s.pick_model("anthropic/claude-9");
+    assert_eq!(s.settings_model.text, "anthropic/claude-9");
+
+    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna#min");
+    s.pick_model("anthropic/claude-9");
+    assert_eq!(s.settings_model.text, "anthropic/claude-9#min");
 }
 
 // --- AI panel: layout, mode switching and the local Tidy. See ai_panel.rs. ---

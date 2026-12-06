@@ -205,15 +205,61 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         None
     };
 
-    let body = col()
+    let active_model = s.settings.model.trim();
+    let model_label = if active_model.is_empty() {
+        "Server default".to_owned()
+    } else {
+        let base = active_model.split('#').next().unwrap_or(active_model);
+        s.models
+            .iter()
+            .find(|m| m.id == base)
+            .map_or_else(|| base.to_owned(), |m| m.name.clone())
+    };
+    let model_chip = row()
+        .key("ai-panel-model")
+        .w_full()
+        .gap(6.0)
+        .items_center()
+        .px(9.0)
+        .py(5.0)
+        .radius(7.0)
+        .fill(p.wash)
+        .border(1.0, p.border)
+        .hover_border(p.accent)
+        .role("button")
+        .label(format!("Model: {model_label}. Change in Settings"))
+        .focusable(true)
+        .help("Change the AI model in Settings")
+        .on_press(|s: &mut AppState| s.open_settings())
+        .child(small(p, "MODEL"))
+        .child(
+            text(model_label)
+                .font(type_::BODY)
+                .color(p.ink)
+                .truncate()
+                .grow(1.0),
+        )
+        .child(small(p, "Change ⚙"));
+
+    let mut body = col()
         .key("ai-panel-body")
         .gap(10.0)
         .w_full()
         .child(header)
+        .child(model_chip)
         .child(tabs)
-        .child(small(p, scope))
-        .child(prompt)
-        .child(actions);
+        .child(small(p, scope));
+    if mode == ai::Mode::Tidy {
+        body = body.child(
+            small(
+                p,
+                "Beautify opens this panel in Tidy mode: the AI tidies what is on the canvas.",
+            )
+            .w_full()
+            .wrap(),
+        );
+    }
+    let body = body.child(prompt).child(actions);
     let body = match follow_up {
         Some(section) => body.child(section),
         None => body,

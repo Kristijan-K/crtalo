@@ -1,5 +1,5 @@
 //! The Open and Save As dialog. Recent folders and the usual places sit on the left; recent
-//! drawings (with previews) and the folder's own drawings fill the right. "Other folder…" opens
+//! drawings (with previews) and the folder's own drawings fill the right. "Other folder" opens
 //! the desktop's chooser for anything else. The state and every action are in app/files.rs.
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::AppState;
@@ -325,7 +325,7 @@ fn sidebar(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
         .fill(p.wash.alpha(0.45))
         .child(scroll_body("files-sidebar-scroll", list).grow(1.0))
         .child(
-            button(p, "Other folder…", false)
+            button(p, "Other folder", false)
                 .key("files-other-folder")
                 .w_full()
                 .help("Pick any folder with the desktop's chooser")

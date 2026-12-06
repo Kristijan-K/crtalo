@@ -31,7 +31,7 @@ use crate::app::{Align2, AppState, Command, Modal, Popover};
 use crate::render::{Theme, overlay};
 use crate::themes::Chrome;
 use rune::tok::{self, type_};
-use rune::{Color, Cx, El, col, el, row, text};
+use rune::{Color, Cursor, Cx, El, col, el, row, text};
 
 #[derive(Clone, Copy)]
 pub(super) struct Palette {
@@ -74,12 +74,54 @@ pub(super) fn panel(p: &Palette) -> El {
 
 pub(super) fn button(p: &Palette, label: impl Into<String>, active: bool) -> El {
     let label = label.into();
+    // Every button has a surface and an edge of its own, so it reads as a control rather than
+    // as a line of text. Primary buttons are accent-tinted; secondary ones sit on the wash.
+    let (fill, edge, hover_fill, hover_edge, ink) = if active {
+        (
+            p.accent.alpha(if p.dark { 0.26 } else { 0.14 }),
+            p.accent.alpha(0.70),
+            p.accent.alpha(if p.dark { 0.36 } else { 0.20 }),
+            p.accent,
+            p.accent,
+        )
+    } else {
+        (
+            p.wash.alpha(0.80),
+            p.border,
+            p.wash,
+            p.accent.alpha(0.55),
+            p.ink,
+        )
+    };
     col()
         .center()
         .px(10.0)
         .py(7.0)
         .radius(7.0)
-        .fill(if active { p.wash } else { p.panel })
+        .fill(fill)
+        .border(1.0, edge)
+        .hover_fill(hover_fill)
+        .hover_border(hover_edge)
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(label.clone())
+        .focusable(true)
+        .child(text(label).font(type_::BODY).color(ink))
+}
+
+/// A compact button for the floating chrome pills. It stays borderless at rest so a bar full of
+/// tiny icons does not turn into a grid of boxes, but it still lights up under the pointer and
+/// shows the hand cursor, so it reads as clickable.
+pub(super) fn chrome_button(p: &Palette, label: impl Into<String>, active: bool) -> El {
+    let label = label.into();
+    col()
+        .center()
+        .px(10.0)
+        .py(7.0)
+        .radius(7.0)
+        .fill(if active { p.wash } else { Color::TRANSPARENT })
+        .hover_fill(if active { p.wash } else { p.wash.alpha(0.65) })
+        .cursor(Cursor::Pointer)
         .role("button")
         .label(label.clone())
         .focusable(true)
@@ -320,6 +362,15 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(context_menu(s, point, w, h, &p));
     }
     if s.modal == Modal::Tutorials {
+        let demo = tutorial_browser::Demo {
+            player: s.tutorials.demo.as_ref(),
+            assets: &s.assets,
+            toggle: tutorial_demo_toggle,
+            restart: tutorial_demo_restart,
+            record: tutorial_demo_record,
+            reset: tutorial_demo_reset,
+            can_record: !s.store.document.elements.is_empty(),
+        };
         root = root.child(tutorial_browser::browser(
             w,
             h,
@@ -332,6 +383,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             tutorial_back,
             tutorial_close,
             tutorial_category,
+            demo,
         ));
     } else if s.modal == Modal::Text {
         root = inline_text::inline_text(root, s, w, h, &p);
@@ -360,7 +412,23 @@ fn tutorial_query_edit(s: &mut AppState) -> &mut rune::TextEdit {
 }
 
 fn tutorial_select(s: &mut AppState, id: &'static str) {
-    s.tutorials.selected = Some(id);
+    s.select_tutorial(id);
+}
+
+fn tutorial_demo_toggle(s: &mut AppState) {
+    s.toggle_tutorial_demo_play();
+}
+
+fn tutorial_demo_restart(s: &mut AppState) {
+    s.restart_tutorial_demo();
+}
+
+fn tutorial_demo_record(s: &mut AppState) {
+    s.record_canvas_as_tutorial_demo();
+}
+
+fn tutorial_demo_reset(s: &mut AppState) {
+    s.reset_tutorial_demo();
 }
 
 fn tutorial_category(s: &mut AppState, category: Option<&'static str>) {
@@ -466,7 +534,7 @@ fn setup_edit_server(s: &mut AppState) -> &mut rune::TextEdit {
 
 /// The commands that apply to the current selection, via `AppState::can`.
 const MENU: &[(&str, Command)] = &[
-    ("Edit text…", Command::EditSource),
+    ("Edit text", Command::EditSource),
     ("Delete", Command::Delete),
     ("Duplicate", Command::Duplicate),
     ("Chart this", Command::ChartThis),

@@ -1,7 +1,7 @@
 //! Brand, file menu trigger, navigation and status panels. The icon toolbar itself lives in
 //! `toolbar.rs`.
 use super::toolbar;
-use super::{Palette, button, panel, small};
+use super::{Palette, chrome_button, panel, small};
 use crate::app::{AppState, Command, Popover};
 use rune::tok::type_;
 use rune::{El, row, text};
@@ -64,14 +64,16 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                     row()
                         .padding(4.0)
                         .child(
-                            button(p, "AI", false)
+                            chrome_button(p, "AI", false)
                                 .key("open-ai")
+                                .help("Open AI panel (Ctrl+K) — draw, edit, or diagram with AI")
                                 .on_press(|s: &mut AppState| s.show_prompt(false)),
                         )
                         .child(
-                            button(p, "⚙", false)
+                            chrome_button(p, "⚙", false)
                                 .key("settings")
                                 .label("Settings")
+                                .help("Settings — theme, AI model & OpenCode connection")
                                 .on_press(|s: &mut AppState| s.open_settings()),
                         ),
                 ),
@@ -83,11 +85,11 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 .child(
                     row()
                         .padding(4.0)
-                        .child(button(p, "−", false).key("zoom-out").on_press_tx(
+                        .child(chrome_button(p, "−", false).key("zoom-out").on_press_tx(
                             |s: &mut AppState, tx| s.run(Command::ZoomBy(1.0 / 1.2), tx),
                         ))
                         .child(
-                            button(
+                            chrome_button(
                                 p,
                                 format!("{:.0}%", s.store.document.viewport.zoom * 100.0),
                                 false,
@@ -98,12 +100,12 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                             .on_press_tx(|s: &mut AppState, tx| s.run(Command::ZoomTo(1.0), tx)),
                         )
                         .child(
-                            button(p, "+", false).key("zoom-in").on_press_tx(
+                            chrome_button(p, "+", false).key("zoom-in").on_press_tx(
                                 |s: &mut AppState, tx| s.run(Command::ZoomBy(1.2), tx),
                             ),
                         )
                         .child(nav_divider(p))
-                        .child(button(p, "Fit", false).key("fit").on_press_tx(
+                        .child(chrome_button(p, "Fit", false).key("fit").on_press_tx(
                             |s: &mut AppState, tx| {
                                 s.run(
                                     Command::Fit {
@@ -115,20 +117,20 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                         ))
                         .child(nav_divider(p))
                         .child(
-                            button(p, "↶", false)
+                            chrome_button(p, "↶", false)
                                 .key("undo")
                                 .label("Undo")
                                 .on_press_tx(|s: &mut AppState, tx| s.run(Command::Undo, tx)),
                         )
                         .child(
-                            button(p, "↷", false)
+                            chrome_button(p, "↷", false)
                                 .key("redo")
                                 .label("Redo")
                                 .on_press_tx(|s: &mut AppState, tx| s.run(Command::Redo, tx)),
                         )
                         .child(nav_divider(p))
                         .child(
-                            button(p, "Layers", s.layers_panel)
+                            chrome_button(p, "Layers", s.layers_panel)
                                 .key("layers-toggle")
                                 .on_press(|s: &mut AppState| s.layers_panel = !s.layers_panel),
                         ),
@@ -142,14 +144,16 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                     row()
                         .padding(4.0)
                         .child(
-                            button(p, "Beautify", false)
+                            chrome_button(p, "Beautify", false)
                                 .key("beautify")
+                                .help("Tidy rough sketches & diagrams with AI (Ctrl+Enter)")
                                 .on_press(|s: &mut AppState| s.show_prompt(true)),
                         )
                         .child(
-                            button(p, "?", false)
+                            chrome_button(p, "?", false)
                                 .key("help")
                                 .label("Keyboard shortcuts")
+                                .help("Shortcuts, Tutorial library & Guided tour")
                                 .on_press(|s: &mut AppState| {
                                     if s.modal == crate::app::Modal::None {
                                         s.modal = crate::app::Modal::Help
@@ -188,7 +192,7 @@ pub(super) fn status(mut root: El, s: &AppState, p: &Palette) -> El {
             .child(text(frame).font(type_::TITLE).color(p.accent))
             .child(small(p, "Working…"))
             .child(
-                button(p, "Cancel", false)
+                chrome_button(p, "Cancel", false)
                     .key("cancel-ai")
                     .on_press(|s: &mut AppState| s.cancel_ai()),
             )
@@ -206,7 +210,7 @@ pub(super) fn status(mut root: El, s: &AppState, p: &Palette) -> El {
                 "Show changes"
             };
             line = line.child(
-                button(p, toggle, s.changes.shown)
+                chrome_button(p, toggle, s.changes.shown)
                     .key("toggle-changes")
                     .on_press(|s: &mut AppState| s.toggle_changes()),
             );

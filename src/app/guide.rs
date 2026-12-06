@@ -42,25 +42,61 @@ pub struct Step {
 pub const STEPS: &[Step] = &[
     Step {
         title: "Draw with Pen",
-        body: "Click Pen (D) and draw anywhere on the canvas.",
+        body: "Click Pen (D) and sketch anywhere on the canvas.",
         targets: &["tool-pen"],
         requirement: Requirement::Pen,
     },
     Step {
-        title: "Add a shape",
-        body: "Pick Rectangle (R) or Arrow (A) and drag one out.",
+        title: "Add shapes & arrows",
+        body: "Pick Rectangle (R) or Arrow (A) and drag one out to build diagrams.",
         targets: &["tool-rect", "tool-arrow"],
         requirement: Requirement::Mark,
     },
     Step {
+        title: "Insert diagrams & cards",
+        body: "Open Insert to drop in swimlanes, ERD tables, charts, timelines, code cards, or images.",
+        targets: &["diagram-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Layers & Scenes",
+        body: "Open Layers to reorder or group elements — and switch on Scenes to organize slides.",
+        targets: &["layers-toggle"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Frame a Scene",
+        body: "Use the Scene tool to frame parts of your canvas for presentations and camera-tracked replays.",
+        targets: &["tool-scene", "layers-toggle"],
+        requirement: Requirement::None,
+    },
+    Step {
         title: "Ask AI",
-        body: "Click AI (Ctrl+K) whenever you want help drawing.",
+        body: "Click AI (Ctrl+K) to draw, edit, or brainstorm directly on the canvas with an assistant.",
         targets: &["open-ai"],
         requirement: Requirement::None,
     },
     Step {
+        title: "Beautify with AI",
+        body: "Click Beautify (Ctrl+Enter) to tidy rough sketches or messy diagrams in one step.",
+        targets: &["beautify"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Settings",
+        body: "Unlike the AI panel, Settings (⚙) configures app preferences: theme, AI model, and OpenCode.",
+        targets: &["settings"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Help & Tutorial library",
+        body: "Click ? for keyboard shortcuts, the visual Tutorial library, or to replay this tour.",
+        targets: &["help"],
+        requirement: Requirement::None,
+    },
+    Step {
         title: "Save & export",
-        body: "Use File to save or export PNG, SVG, PDF, or video.",
+        body: "Use File to save drawings or export PNG, SVG, PDF, and replay videos.",
         targets: &["file-menu-trigger"],
         requirement: Requirement::None,
     },
@@ -726,17 +762,25 @@ mod tests {
     }
 
     #[test]
-    fn the_tour_is_four_short_steps_over_real_controls() {
-        assert_eq!(STEPS.len(), 4);
+    fn the_tour_is_ten_short_steps_over_real_controls() {
+        assert_eq!(STEPS.len(), 10);
         let targets: Vec<&str> = STEPS
             .iter()
             .flat_map(|step| step.targets.iter().copied())
             .collect();
+        // Every control the user asked about is named somewhere on the tour, including the
+        // Layers/Scenes panel, the Scene tool, Beautify, Settings and Help.
         for key in [
             "tool-pen",
             "tool-rect",
             "tool-arrow",
+            "diagram-menu-trigger",
+            "layers-toggle",
+            "tool-scene",
             "open-ai",
+            "beautify",
+            "settings",
+            "help",
             "file-menu-trigger",
         ] {
             assert!(targets.contains(&key), "{key} is part of the tour");
@@ -745,7 +789,7 @@ mod tests {
         for step in STEPS {
             assert!(!step.body.is_empty());
             assert!(
-                step.body.len() <= 80,
+                step.body.len() <= 120,
                 "body stays one short sentence: {}",
                 step.body
             );
@@ -756,6 +800,8 @@ mod tests {
             .filter(|step| step.requirement != Requirement::None)
             .count();
         assert_eq!(required, 2);
+        assert_eq!(STEPS[0].requirement, Requirement::Pen);
+        assert_eq!(STEPS[1].requirement, Requirement::Mark);
     }
 
     #[test]

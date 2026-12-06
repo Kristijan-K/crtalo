@@ -101,7 +101,23 @@ impl AppState {
 
     pub fn set_fill(&mut self, color: &str) {
         let (c1, c2) = (color.to_owned(), color.to_owned());
-        self.apply(move |s| s.fill = c1.clone(), move |d| d.fill = c2);
+        // Shapes now start unfilled, so picking a fill colour turns the fill on. Hatch and
+        // marker are kept as chosen.
+        let visible = color != "transparent";
+        self.apply(
+            move |s| {
+                s.fill = c1.clone();
+                if visible && s.fill_style == crate::scene::FillStyle::None {
+                    s.fill_style = crate::scene::FillStyle::Solid;
+                }
+            },
+            move |d| {
+                d.fill = c2;
+                if visible && d.fill_style == crate::scene::FillStyle::None {
+                    d.fill_style = crate::scene::FillStyle::Solid;
+                }
+            },
+        );
         self.sync_hex();
         self.push_recent_color(color);
     }
@@ -265,5 +281,53 @@ mod hex_tests {
         assert_eq!(hex_value("#D6336C").as_deref(), Some("#d6336c"));
         assert_eq!(hex_value("zz"), None);
         assert_eq!(hex_value(""), None);
+    }
+}
+
+
+#[cfg(test)]
+mod fill_tests {
+    use crate::app::tests::state;
+    use crate::scene::FillStyle;
+
+    #[test]
+    fn a_fill_colour_makes_an_unfilled_default_visible() {
+        let mut s = state();
+        assert_eq!(s.defaults.fill_style, FillStyle::None);
+        s.set_fill("#e03131");
+        assert_eq!(s.defaults.fill, "#e03131");
+        assert_eq!(s.defaults.fill_style, FillStyle::Solid);
+    }
+
+    #[test]
+    fn a_fill_colour_makes_a_selected_unfilled_shape_visible() {
+        let mut s = state();
+        s.insert("rect");
+        let id = s.store.document.elements.last().expect("inserted").id.clone();
+        assert_eq!(
+            s.store.document.elements[0].style.fill_style,
+            FillStyle::None
+        );
+        s.selected = vec![id.clone()];
+        s.set_fill("#e03131");
+        let e = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == id)
+            .expect("still there");
+        assert_eq!(e.style.fill, "#e03131");
+        assert_eq!(e.style.fill_style, FillStyle::Solid);
+    }
+
+    #[test]
+    fn a_fill_colour_does_not_overwrite_hatch_or_marker() {
+        for style in [FillStyle::Hatch, FillStyle::Marker] {
+            let mut s = state();
+            s.defaults.fill_style = style;
+            s.set_fill("#e03131");
+            assert_eq!(s.defaults.fill_style, style);
+        }
     }
 }
