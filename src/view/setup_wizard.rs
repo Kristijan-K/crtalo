@@ -381,6 +381,14 @@ fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
             )
             .wrap()
             .w_full(),
+        )
+        .child(
+            small(
+                p,
+                "When you use AI, your prompt and relevant drawing context are sent to the configured model provider.",
+            )
+            .wrap()
+            .w_full(),
         );
     body
 }
