@@ -1,4 +1,4 @@
-//! The optional setup wizard: a model, a chat connection, and the way back to drawing.
+//! The optional setup wizard: a model, then a chat connection.
 //!
 //! The view is a pure function of what the caller passes in: the current page, the two fields it
 //! may edit, and the strings a preflight already collected. Rendering changes nothing and starts
@@ -9,21 +9,16 @@ use rune::tok::{self, type_};
 use rune::{Color, Current, El, Tx, col, el, row, text, text_input};
 
 /// The pages of the guide, in order.
-const STEPS: [Step; 3] = [
+const STEPS: [Step; 2] = [
     Step {
         key: "ai",
         label: "AI model",
-        title: "Choose a model",
+        title: "AI model",
     },
     Step {
         key: "chat",
-        label: "Chat",
+        label: "Chat MCP",
         title: "Connect a chat",
-    },
-    Step {
-        key: "ready",
-        label: "Ready",
-        title: "You're ready",
     },
 ];
 
@@ -56,8 +51,8 @@ pub(super) struct SetupWizard<'a> {
     /// Empty hides it.
     pub(super) model_status: &'a str,
     /// The chosen model, such as "3 of 12 · Model name · provider/model#variant". Empty means
-    /// no model is chosen, and the ready page then leaves the model out of its summary. The
-    /// view never picks a model: it shows the caption the caller's discovery produced.
+    /// no model is chosen, and the picker row then stays hidden. The view never picks a model:
+    /// it shows the caption the caller's discovery produced.
     pub(super) model_caption: &'a str,
     /// Whether the server offers an enabled tool-capable model: Some(false) shows how to sign
     /// in and pick one, None shows nothing while discovery is still running.
@@ -84,6 +79,8 @@ pub(super) struct SetupWizard<'a> {
     pub(super) mcp_verify_busy: bool,
     /// A result or refusal from an earlier action. Empty hides the line.
     pub(super) notice: &'a str,
+    /// The person has opened the raw manual steps and JSON config on the chat page.
+    pub(super) show_manual: bool,
     /// The app methods the buttons call.
     pub(super) actions: Actions,
 }
@@ -124,6 +121,8 @@ pub(super) struct Actions {
     pub(super) confirm_verify: fn(&mut AppState),
     /// Put the setup instructions and the token-file reference on the clipboard; never a bearer token.
     pub(super) copy_instructions: fn(&mut AppState, &mut Tx),
+    /// Show or hide the raw manual steps and JSON config.
+    pub(super) toggle_manual: fn(&mut AppState),
     /// Show the previous page.
     pub(super) previous_page: fn(&mut AppState),
     /// Show the next page.
@@ -146,10 +145,10 @@ pub(super) fn view(w: f32, h: f32, p: &Palette, wizard: &SetupWizard<'_>) -> El 
     // A short window drops the hints and the progress chips first; the header still names the
     // step, and each field's placeholder keeps the short form of its hint.
     let compact = h < 560.0;
-    let body = match step {
-        0 => model_body(wizard, p, compact),
-        1 => chat_body(wizard, p, compact),
-        _ => ready_body(wizard, p),
+    let body = if step == 0 {
+        model_body(wizard, p, compact)
+    } else {
+        chat_body(wizard, p)
     };
     let mut card = panel(p)
         .key("setup-wizard-card")
@@ -209,7 +208,7 @@ fn header(p: &Palette, page: Step, step: usize, close: fn(&mut AppState)) -> El 
         )
 }
 
-/// The three pages as a progress row: the current one carries aria-current="step".
+/// The pages as a progress row: the current one carries aria-current="step".
 fn progress(p: &Palette, current: usize) -> El {
     let mut bar = row()
         .key("setup-steps")
@@ -262,7 +261,7 @@ fn footer(p: &Palette, wizard: &SetupWizard<'_>, step: usize) -> El {
     if step < LAST_STEP {
         bar = bar
             .child(
-                button(p, "Skip setup", false)
+                button(p, "Skip", false)
                     .key("setup-skip")
                     .help("Leave the guide; OpenDraw draws without AI")
                     .on_press(wizard.actions.skip),
@@ -274,24 +273,22 @@ fn footer(p: &Palette, wizard: &SetupWizard<'_>, step: usize) -> El {
             );
     } else {
         bar = bar.child(
-            button(p, "Start drawing", true)
+            button(p, "Done", true)
                 .key("setup-done")
+                .help("Close setup and return to the canvas")
                 .on_press(wizard.actions.close),
         );
     }
     bar
 }
 
-/// Page one: the optional model, its server, and the controls the Settings dialog already uses.
+/// Page one: the optional model, its server, and a tidy bar of model actions.
 fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
     let mut body = col()
         .key("setup-ai-body")
         .gap(9.0)
         .w_full()
-        .child(note(
-            p,
-            "OpenDraw draws, saves and exports without a model. Add one when you want a chat to draw here.",
-        ));
+        .child(note(p, "Optional — choose a model for the AI panel."));
     if let Some(status) = status_line(
         p,
         "setup-opencode-status",
@@ -309,7 +306,7 @@ fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
             p,
             "model",
             "Model",
-            "Blank uses the server's default. provider/model#variant pins one variant.",
+            "Optional · provider/model#variant",
             wizard.model,
             "Server default",
             compact,
@@ -319,111 +316,100 @@ fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
             p,
             "server",
             "Server URL",
-            "Where OpenCode listens. Leave blank to use the default service.",
+            "",
             wizard.server,
-            "Leave blank for the default",
+            "Default OpenCode server",
             compact,
             wizard.actions.edit_server,
-        ))
-        .child(
-            row()
-                .key("setup-model-controls")
-                .gap(6.0)
-                .w_full()
-                .child(
-                    button(p, "Refresh", false)
-                        .key("setup-refresh")
-                        .help("Ask the server which models it offers")
-                        .on_press(wizard.actions.refresh_models),
-                )
-                .child(
-                    button(p, "Default", false)
-                        .key("setup-default")
-                        .help("Use the server's own default model")
-                        .on_press(wizard.actions.default_model),
-                )
-                .child(
-                    button(p, "Variant", false)
-                        .key("setup-variant")
-                        .help("Try the chosen model's next variant")
-                        .on_press(wizard.actions.next_variant),
-                ),
-        );
-    if !wizard.model_caption.trim().is_empty() {
-        body = body.child(
-            small(p, wizard.model_caption)
-                .key("setup-model-caption")
-                .wrap()
-                .w_full(),
-        );
-    }
-    if let Some(status) = status_line(p, "setup-model-status", "Models", wizard.model_status) {
+        ));
+    let model_status = model_status_text(wizard.model_status);
+    if let Some(status) = status_line(p, "setup-model-status", "Models", &model_status) {
         body = body.child(status);
     }
-    body = body
+    // Without a discovered model the stepper has nothing to step through, so it stays out.
+    let picked = !wizard.model_caption.trim().is_empty();
+    if picked {
+        body = body
+            .child(
+                small(p, wizard.model_caption)
+                    .key("setup-model-caption")
+                    .wrap()
+                    .w_full(),
+            )
+            .child(
+                row()
+                    .key("setup-model-pick")
+                    .gap(6.0)
+                    .items_center()
+                    .w_full()
+                    .child(
+                        button(p, "‹", false)
+                            .key("setup-model-previous")
+                            .label("Previous model")
+                            .help("Previous model")
+                            .on_press(wizard.actions.previous_model),
+                    )
+                    .child(
+                        button(p, "›", false)
+                            .key("setup-model-next")
+                            .label("Next model")
+                            .help("Next model")
+                            .on_press(wizard.actions.next_model),
+                    )
+                    .child(
+                        button(p, "Select", false)
+                            .key("setup-model-select")
+                            .help("Use the model shown above")
+                            .on_press(wizard.actions.select_model),
+                    ),
+            );
+    }
+    let mut actions = row()
+        .key("setup-model-actions")
+        .gap(6.0)
+        .items_center()
+        .flex_wrap()
+        .w_full()
         .child(
-            row()
-                .key("setup-model-pick")
-                .gap(6.0)
-                .items_center()
-                .w_full()
-                .child(
-                    button(p, "‹", false)
-                        .key("setup-model-previous")
-                        .label("Previous model")
-                        .help("Previous model")
-                        .on_press(wizard.actions.previous_model),
-                )
-                .child(
-                    button(p, "›", false)
-                        .key("setup-model-next")
-                        .label("Next model")
-                        .help("Next model")
-                        .on_press(wizard.actions.next_model),
-                )
-                .child(
-                    button(p, "Select", false)
-                        .key("setup-model-select")
-                        .help("Use the model shown above")
-                        .on_press(wizard.actions.select_model),
-                )
-                .child(el().grow(1.0))
-                .child(
-                    button(p, "Save model", true)
-                        .key("setup-save-model")
-                        .help("Keep this model and server in OpenDraw's settings")
-                        .on_press(wizard.actions.save_settings),
-                ),
+            button(p, "Refresh", false)
+                .key("setup-refresh")
+                .help("Ask the server which models it offers")
+                .on_press(wizard.actions.refresh_models),
         )
         .child(
-            small(
-                p,
-                "Save model keeps the server and model in OpenDraw's settings; continuing without saving leaves them as they are.",
-            )
-            .wrap()
-            .w_full(),
-        )
-        .child(
-            small(
-                p,
-                "Refresh only asks the server which models it offers: no model is called from this page, and OpenDraw never asks for provider credentials.",
-            )
-            .wrap()
-            .w_full(),
-        )
-        .child(
-            small(
-                p,
-                "When you use AI, your prompt and relevant drawing context are sent to the configured model provider.",
-            )
-            .wrap()
-            .w_full(),
+            button(p, "Default", false)
+                .key("setup-default")
+                .help("Use the server's own default model")
+                .on_press(wizard.actions.default_model),
         );
-    body
+    if picked {
+        actions = actions.child(
+            button(p, "Variant", false)
+                .key("setup-variant")
+                .help("Try the chosen model's next variant")
+                .on_press(wizard.actions.next_variant),
+        );
+    }
+    body.child(
+        actions.child(el().grow(1.0)).child(
+            button(p, "Save", true)
+                .key("setup-save-model")
+                .help("Keep this model and server in OpenDraw's settings")
+                .on_press(wizard.actions.save_settings),
+        ),
+    )
+    .child(
+        small(
+            p,
+            "Prompts and drawing context are sent only when you run AI.",
+        )
+        .key("setup-ai-note")
+        .wrap()
+        .w_full(),
+    )
 }
 
-/// What to do when no enabled tool-capable model was found. The person signs in and picks a
-/// model in OpenCode; OpenDraw itself never takes provider credentials.
+/// What to do when no enabled tool-capable model was found: run OpenCode's own commands.
 fn model_guidance(p: &Palette) -> El {
     col()
         .key("setup-model-guidance")
@@ -437,173 +423,185 @@ fn model_guidance(p: &Palette) -> El {
         .label("How to enable a model")
         .child(note(
             p,
-            "No model can draw yet. In OpenCode, run /connect to sign in to a provider, then /models to choose one.",
+            "No model ready yet. Run /connect and /models in OpenCode, then click Refresh.",
         ))
-        .child(
-            small(
-                p,
-                "OpenDraw never asks for or stores provider credentials.",
-            )
-            .wrap()
-            .w_full(),
-        )
 }
 
-/// Page two: the local service and the separate, per-window permission to draw.
-fn chat_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
-    let (intro, service, window_note) = if compact {
-        (
-            "A chat can create separate drawings through the headless service, even with no editor window open.",
-            "The MCP endpoint is local and token-authenticated; nothing is exposed to the network.",
-            "Connecting is not permission to draw: chat drawing is a per-window switch, off by default and not remembered.",
-        )
+/// The model discovery line in plain words: a missing CLI is not a Rust error in the window.
+fn model_status_text(message: &str) -> String {
+    let message = message.trim();
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("no such file or directory")
+        || lower.contains("os error 2")
+        || lower.contains("cannot run opencode")
+    {
+        "OpenCode CLI not found — install OpenCode or enter a Server URL.".into()
     } else {
-        (
-            "A chat can create separate drawings through the headless service, even when no editor window is open. Drawing in an open window requires that window's permission as well.",
-            "OpenDraw keeps a small MCP endpoint on 127.0.0.1 for chat apps on this computer. Every request carries a private token, and nothing is exposed to the network.",
-            "Connecting is not permission to draw. Chat drawing is a per-window switch, off by default and not remembered for the next window. While a chat draws, OpenDraw shows its progress and you can stop it.",
-        )
-    };
-    let mut body = col()
-        .key("setup-chat-body")
-        .gap(9.0)
-        .w_full()
-        .child(note(p, intro))
-        .child(section(p, "THE LOCAL SERVICE"))
-        .child(note(p, service));
+        message.into()
+    }
+}
+
+/// Page two: connect a chat through the local service, with the raw steps tucked away.
+fn chat_body(wizard: &SetupWizard<'_>, p: &Palette) -> El {
+    let mut body = col().key("setup-chat-body").gap(9.0).w_full().child(note(
+        p,
+        "Connect external chats (like OpenCode) via OpenDraw's local MCP service.",
+    ));
     if let Some(status) = status_line(p, "setup-mcp-status", "Connection", wizard.mcp_status) {
         body = body.child(status);
     }
-    if !wizard.mcp_start_info.trim().is_empty() {
-        body = if wizard.mcp_start_busy {
-            body.child(note(p, "Starting the local service…"))
-        } else if wizard.mcp_start_confirmation {
-            body.child(
-                col()
-                    .key("setup-start-review")
-                    .gap(8.0)
-                    .w_full()
-                    .padding(10.0)
-                    .radius(8.0)
-                    .fill(p.wash)
-                    .border(1.0, p.border)
-                    .child(note(p, wizard.mcp_start_info.trim()))
-                    .child(
-                        row()
-                            .gap(8.0)
-                            .w_full()
-                            .child(
-                                button(p, "Cancel", false)
-                                    .key("setup-start-cancel")
-                                    .on_press(wizard.actions.cancel_start),
-                            )
-                            .child(
-                                button(p, "Create token & start", true)
-                                    .key("setup-start-confirm")
-                                    .on_press(wizard.actions.confirm_start),
-                            ),
-                    ),
-            )
-        } else {
-            body.child(
-                row()
-                    .w_full()
-                    .child(
-                        button(p, "Set up local service…", false)
-                            .fill(p.wash)
-                            .key("setup-start-review-button")
-                            .help("Review the token and local service before starting anything")
-                            .on_press(wizard.actions.review_start),
-                    )
-                    .child(el().grow(1.0)),
-            )
-        };
-    }
-    if !wizard.mcp_verify_warning.trim().is_empty() {
-        body = if wizard.mcp_verify_busy {
-            body.child(note(p, "Sending the token and checking the service…"))
-        } else if wizard.mcp_verify_confirmation {
-            body.child(
-                col()
-                    .key("setup-verify-review")
-                    .gap(8.0)
-                    .w_full()
-                    .padding(10.0)
-                    .radius(8.0)
-                    .fill(p.wash)
-                    .border(1.0, p.border)
-                    .child(note(p, wizard.mcp_verify_warning.trim()))
-                    .child(
-                        row()
-                            .gap(8.0)
-                            .w_full()
-                            .child(
-                                button(p, "Cancel", false)
-                                    .key("setup-verify-cancel")
-                                    .on_press(wizard.actions.cancel_verify),
-                            )
-                            .child(
-                                button(p, "Send token and verify", true)
-                                    .key("setup-verify-confirm")
-                                    .on_press(wizard.actions.confirm_verify),
-                            ),
-                    ),
-            )
-        } else {
-            body.child(
-                row()
-                    .w_full()
-                    .child(
-                        button(p, "Verify with token…", false)
-                            .fill(p.wash)
-                            .key("setup-verify-review-button")
-                            .help(
-                                "Check the service by sending the token; review the exposure first",
-                            )
-                            .on_press(wizard.actions.review_verify),
-                    )
-                    .child(el().grow(1.0)),
-            )
-        };
-    }
-    body = body
-        .child(section(p, "THIS WINDOW IS SEPARATE"))
-        .child(note(p, window_note));
-    if !wizard.mcp_instructions.trim().is_empty() {
-        body = body.child(section(p, "SET UP YOUR CHAT")).child(
-            col()
-                .key("setup-instructions")
-                .w_full()
-                .padding(10.0)
-                .radius(8.0)
+    // The actions people came for sit right under the status, in one row.
+    let start_ready = !wizard.mcp_start_info.trim().is_empty()
+        && !wizard.mcp_start_confirmation
+        && !wizard.mcp_start_busy;
+    let verify_ready = !wizard.mcp_verify_warning.trim().is_empty()
+        && !wizard.mcp_verify_confirmation
+        && !wizard.mcp_verify_busy;
+    let mut actions = row()
+        .key("setup-mcp-actions")
+        .gap(6.0)
+        .items_center()
+        .flex_wrap()
+        .w_full();
+    if start_ready {
+        actions = actions.child(
+            button(p, "Start local service…", false)
                 .fill(p.wash)
-                .border(1.0, p.border)
-                .gap(2.0)
-                .child(note(p, wizard.mcp_instructions.trim())),
+                .key("setup-start-review-button")
+                .help("Review the token and local service before starting anything")
+                .on_press(wizard.actions.review_start),
+        );
+    }
+    if verify_ready {
+        actions = actions.child(
+            button(p, "Verify with token…", false)
+                .fill(p.wash)
+                .key("setup-verify-review-button")
+                .help("Check the service by sending the token; review the exposure first")
+                .on_press(wizard.actions.review_verify),
         );
     }
     body = body.child(
-        row()
-            .key("setup-chat-controls")
-            .gap(8.0)
-            .w_full()
+        actions
             .child(
-                button(p, "Check connection", false)
+                button(p, "Check", false)
                     .key("setup-check-mcp")
                     .help("Test whether the local service answers")
                     .on_press(wizard.actions.check_mcp),
             )
             .child(
-                button(p, "Copy setup instructions", true)
+                button(p, "Copy MCP config", true)
                     .key("setup-copy")
                     .help("Copy the setup steps and the token-file reference")
                     .on_press_tx(wizard.actions.copy_instructions),
             ),
     );
-    if !wizard.mcp_preview.trim().is_empty() {
-        body = body
-            .child(section(p, "WHAT YOU PASTE"))
-            .child(
+    if wizard.mcp_start_busy {
+        body = body.child(note(p, "Starting the local service…"));
+    }
+    if wizard.mcp_verify_busy {
+        body = body.child(note(p, "Sending the token and checking the service…"));
+    }
+    if wizard.mcp_start_confirmation {
+        body = body.child(
+            col()
+                .key("setup-start-review")
+                .gap(8.0)
+                .w_full()
+                .padding(10.0)
+                .radius(8.0)
+                .fill(p.wash)
+                .border(1.0, p.border)
+                .child(note(p, wizard.mcp_start_info.trim()))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .w_full()
+                        .child(
+                            button(p, "Cancel", false)
+                                .key("setup-start-cancel")
+                                .on_press(wizard.actions.cancel_start),
+                        )
+                        .child(
+                            button(p, "Create token & start", true)
+                                .key("setup-start-confirm")
+                                .on_press(wizard.actions.confirm_start),
+                        ),
+                ),
+        );
+    }
+    if wizard.mcp_verify_confirmation {
+        body = body.child(
+            col()
+                .key("setup-verify-review")
+                .gap(8.0)
+                .w_full()
+                .padding(10.0)
+                .radius(8.0)
+                .fill(p.wash)
+                .border(1.0, p.border)
+                .child(note(p, wizard.mcp_verify_warning.trim()))
+                .child(
+                    row()
+                        .gap(8.0)
+                        .w_full()
+                        .child(
+                            button(p, "Cancel", false)
+                                .key("setup-verify-cancel")
+                                .on_press(wizard.actions.cancel_verify),
+                        )
+                        .child(
+                            button(p, "Send token and verify", true)
+                                .key("setup-verify-confirm")
+                                .on_press(wizard.actions.confirm_verify),
+                        ),
+                ),
+        );
+    }
+    let has_manual =
+        !wizard.mcp_instructions.trim().is_empty() || !wizard.mcp_preview.trim().is_empty();
+    if has_manual {
+        body = body.child(
+            row()
+                .key("setup-manual")
+                .w_full()
+                .child(
+                    button(
+                        p,
+                        if wizard.show_manual {
+                            "Hide manual setup ▾"
+                        } else {
+                            "Manual setup steps & JSON ▸"
+                        },
+                        false,
+                    )
+                    .key("setup-toggle-manual")
+                    .help(if wizard.show_manual {
+                        "Hide the manual steps and JSON"
+                    } else {
+                        "Show the manual steps and JSON"
+                    })
+                    .on_press(wizard.actions.toggle_manual),
+                )
+                .child(el().grow(1.0)),
+        );
+    }
+    if wizard.show_manual {
+        if !wizard.mcp_instructions.trim().is_empty() {
+            body = body.child(
+                col()
+                    .key("setup-instructions")
+                    .w_full()
+                    .padding(10.0)
+                    .radius(8.0)
+                    .fill(p.wash)
+                    .border(1.0, p.border)
+                    .gap(2.0)
+                    .child(note(p, wizard.mcp_instructions.trim())),
+            );
+        }
+        if !wizard.mcp_preview.trim().is_empty() {
+            body = body.child(
                 col()
                     .key("setup-preview")
                     .w_full()
@@ -618,88 +616,18 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
                             .wrap_anywhere()
                             .w_full(),
                     ),
-            )
-            .child(
-                small(
-                    p,
-                    "The token stays private in its file; this entry only refers to it.",
-                )
-                .wrap()
-                .w_full(),
             );
+        }
     }
     body.child(
         small(
             p,
-            "Copying only puts text on your clipboard. OpenDraw does not change your chat app's settings, and entries you already have stay as they are.",
+            "Live drawing in this window stays off until you allow it. OpenDraw never edits your chat config.",
         )
+        .key("setup-chat-note")
         .wrap()
         .w_full(),
     )
-}
-
-/// Page three: what works now, and what was chosen. It offers no new action.
-fn ready_body(wizard: &SetupWizard<'_>, p: &Palette) -> El {
-    let mut summary = col()
-        .key("setup-summary")
-        .gap(8.0)
-        .w_full()
-        .child(summary_row(
-            p,
-            "setup-summary-drawing",
-            "DRAWING",
-            "Local canvas, files and export on this computer.",
-        ));
-    if !wizard.model_caption.trim().is_empty() {
-        summary = summary.child(summary_row(
-            p,
-            "setup-summary-model",
-            "AI MODEL",
-            wizard.model_caption,
-        ));
-    } else if wizard.model_ready == Some(false) {
-        summary = summary.child(summary_row(
-            p,
-            "setup-summary-model",
-            "AI MODEL",
-            "Not set. Draw without one, or add one later in Settings.",
-        ));
-    }
-    if !wizard.mcp_status.trim().is_empty() {
-        summary = summary.child(summary_row(
-            p,
-            "setup-summary-chat",
-            "CHAT CONNECTION",
-            wizard.mcp_status,
-        ));
-    }
-    col()
-        .key("setup-ready-body")
-        .gap(10.0)
-        .w_full()
-        .child(note(
-            p,
-            "Drawing already works. Nothing here is required to use the canvas.",
-        ))
-        .child(summary)
-        .child(note(
-            p,
-            "Settings you saved are kept. Anything you skipped can be set up later in Settings.",
-        ))
-        .child(
-            small(p, "Press R for a rectangle, or Ctrl+K to ask AI.")
-                .wrap()
-                .w_full(),
-        )
-}
-
-fn summary_row(p: &Palette, key: &str, label: &str, value: &str) -> El {
-    col()
-        .key(key)
-        .gap(1.0)
-        .w_full()
-        .child(text(label).font(type_::SECTION).color(p.muted))
-        .child(note(p, value))
 }
 
 /// A labelled text field. The field itself is keyed setup-<key>. In a short window the hint
@@ -735,14 +663,10 @@ fn field(
                 .radius(7.0)
                 .fill(p.wash),
         );
-    if !compact {
+    if !compact && !hint.is_empty() {
         field = field.child(small(p, hint).wrap().w_full());
     }
     field
-}
-
-fn section(p: &Palette, label: &str) -> El {
-    text(label).font(type_::SECTION).color(p.muted)
 }
 
 /// A status line from the preflight, with a neutral dot. Empty text shows nothing.
@@ -836,6 +760,14 @@ mod tests {
         s.status = "start approved".into();
     }
 
+    fn toggle_manual(s: &mut AppState) {
+        s.edit_id = if s.edit_id.as_deref() == Some("manual") {
+            None
+        } else {
+            Some("manual".into())
+        };
+    }
+
     fn review_verify(s: &mut AppState) {
         s.edit_id = Some("review-verify".into());
     }
@@ -876,6 +808,7 @@ mod tests {
             cancel_verify,
             confirm_verify,
             copy_instructions: copied,
+            toggle_manual,
             previous_page,
             next_page,
             skip: closed,
@@ -902,6 +835,7 @@ mod tests {
             mcp_verify_confirmation: s.edit_id.as_deref() == Some("review-verify"),
             mcp_verify_busy: false,
             notice: s.status.as_str(),
+            show_manual: s.edit_id.as_deref() == Some("manual"),
             actions: actions(),
         }
     }
@@ -987,6 +921,12 @@ mod tests {
         assert!(!has(&rt, "setup-back"), "the first page has no Back");
         assert!(!has(&rt, "setup-done"), "the first page has no Done");
         assert!(!has(&rt, "setup-copy"), "MCP controls are on page two");
+        let scroll = rect_of(&rt, "setup-scroll");
+        let note = rect_of(&rt, "setup-ai-note");
+        assert!(
+            note[1] + note[3] <= scroll[1] + scroll[3] + 0.5,
+            "the whole first page fits without scrolling: note {note:?} in {scroll:?}"
+        );
         let card = rect_of(&rt, "setup-wizard-card");
         assert!(
             card[0] >= 0.0 && card[1] >= 0.0,
@@ -999,47 +939,62 @@ mod tests {
     }
 
     #[test]
-    fn next_and_back_walk_the_three_pages() {
+    fn next_and_back_walk_the_two_pages() {
         let mut rt = rt_sized(state(), 1200.0, 800.0);
         click(&mut rt, "setup-next");
         assert_eq!(rt.state.model_index, 1);
         for key in [
             "setup-back",
             "setup-mcp-status",
-            "setup-instructions",
-            "setup-preview",
             "setup-check-mcp",
             "setup-copy",
-            "setup-next",
+            "setup-toggle-manual",
+            "setup-done",
         ] {
             assert!(has(&rt, key), "{key} is on the connection page");
         }
+        // The raw steps stay behind the toggle, so the page opens on the short copy.
+        assert!(!has(&rt, "setup-instructions"), "steps start collapsed");
+        assert!(!has(&rt, "setup-preview"), "the JSON starts collapsed");
+        assert!(
+            rt.elements().iter().any(|e| e
+                .text
+                .as_deref()
+                .is_some_and(|t| t.contains("OpenDraw's local MCP service"))),
+            "one short line introduces the page"
+        );
         assert!(
             rt.elements()
                 .iter()
-                .any(|e| e.text.as_deref().is_some_and(|t| {
-                    t.contains("headless service") && t.contains("no editor window is open")
-                }))
+                .any(|e| e.text.as_deref().is_some_and(|t| t == "Done")),
+            "the last page closes with Done"
         );
         assert!(!has(&rt, "setup-save-model"), "the model controls are gone");
-
-        click(&mut rt, "setup-next");
-        assert_eq!(rt.state.model_index, 2);
-        for key in [
-            "setup-back",
-            "setup-summary-drawing",
-            "setup-summary-model",
-            "setup-summary-chat",
-            "setup-done",
-        ] {
-            assert!(has(&rt, key), "{key} is on the ready page");
-        }
         assert!(!has(&rt, "setup-next"), "the last page has no Next");
         assert!(!has(&rt, "setup-skip"), "the last page has no Skip");
 
+        let scroll = rect_of(&rt, "setup-scroll");
+        let note = rect_of(&rt, "setup-chat-note");
+        assert!(
+            note[1] + note[3] <= scroll[1] + scroll[3] + 0.5,
+            "the collapsed page fits without scrolling: note {note:?} in {scroll:?}"
+        );
+
+        click(&mut rt, "setup-toggle-manual");
+        assert!(has(&rt, "setup-instructions"), "the toggle shows the steps");
+        assert!(has(&rt, "setup-preview"), "the toggle shows the JSON");
+
+        click(&mut rt, "setup-toggle-manual");
+        assert!(
+            !has(&rt, "setup-instructions"),
+            "the toggle hides them again"
+        );
+        assert!(!has(&rt, "setup-preview"));
+
         click(&mut rt, "setup-back");
-        assert_eq!(rt.state.model_index, 1);
-        assert!(has(&rt, "setup-copy"));
+        assert_eq!(rt.state.model_index, 0);
+        assert!(has(&rt, "setup-save-model"));
+        assert_eq!(LAST_STEP, 1, "the guide has two pages");
     }
 
     #[test]
@@ -1131,10 +1086,91 @@ mod tests {
             "setup-opencode-status",
             "setup-model-caption",
             "setup-model-status",
+            "setup-model-pick",
+            "setup-variant",
         ] {
             assert!(!has(&rt, key), "{key} is hidden when empty");
         }
         assert!(has(&rt, "setup-model"));
+        assert!(has(&rt, "setup-refresh"), "the action bar stays");
+        assert!(has(&rt, "setup-save-model"));
+    }
+
+    #[test]
+    fn the_first_page_is_one_line_and_one_subtle_note() {
+        let rt = rt_sized(state(), 1200.0, 800.0);
+        let body: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+        assert!(
+            body.iter()
+                .any(|t| t == "Optional — choose a model for the AI panel."),
+            "the page opens with one short line"
+        );
+        assert!(
+            body.iter()
+                .any(|t| t == "Prompts and drawing context are sent only when you run AI."),
+            "one subtle note replaces the stacked disclaimers"
+        );
+        assert!(
+            !body.iter().any(|t| t.contains("Refresh only asks")),
+            "the long Refresh disclaimer is gone"
+        );
+        assert!(
+            !body
+                .iter()
+                .any(|t| t.contains("never asks for or stores provider credentials")),
+            "the duplicated credentials line is gone"
+        );
+    }
+
+    #[test]
+    fn a_missing_opencode_cli_is_explained_in_plain_words() {
+        assert_eq!(
+            model_status_text(
+                "Models unavailable: Cannot run opencode: No such file or directory (os error 2)"
+            ),
+            "OpenCode CLI not found — install OpenCode or enter a Server URL."
+        );
+        assert_eq!(
+            model_status_text("os error 2"),
+            "OpenCode CLI not found — install OpenCode or enter a Server URL."
+        );
+        assert_eq!(model_status_text("3 models"), "3 models");
+
+        let mut rt = Runtime::new(
+            state(),
+            |s: &AppState, cx: &mut rune::Cx<AppState>| {
+                let layout = cx.layout("root").unwrap_or([0.0, 0.0, 1200.0, 800.0]);
+                let p = Palette::from_chrome(&Chrome::opendraw(false));
+                let wizard = SetupWizard {
+                    model_status: "Models unavailable: Cannot run opencode: No such file or directory (os error 2)",
+                    ..wizard_for(s)
+                };
+                el().key("root")
+                    .w_full()
+                    .h_full()
+                    .instant_changes()
+                    .child(view(layout[2], layout[3], &p, &wizard))
+            },
+            (1200.0, 800.0),
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.frame(0.0);
+        rt.frame(0.0);
+        let status = rt
+            .elements()
+            .iter()
+            .filter_map(|e| e.label.as_deref())
+            .find(|label| label.starts_with("Models:"))
+            .unwrap_or_else(|| panic!("the model status line is on screen"))
+            .to_owned();
+        assert!(
+            status.contains("OpenCode CLI not found"),
+            "the raw OS error is replaced: {status}"
+        );
+        assert!(!status.contains("os error 2"), "{status}");
     }
 
     #[test]
