@@ -12,7 +12,7 @@ use rune::{Color, Cx, El, el, row, text};
 /// The welcome, shown once for a blank first start. It is a normal modal: a decision card with
 /// a shade, not a tour step.
 pub(super) fn welcome(_s: &AppState, w: f32, h: f32, p: &Palette) -> El {
-    let width = 470.0_f32.min((w - 32.0).max(280.0));
+    let width = 400.0_f32.min((w - 32.0).max(280.0));
     let features = row()
         .gap(6.0)
         .child(chip(p, "Sketch"))
@@ -21,21 +21,17 @@ pub(super) fn welcome(_s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let card = panel(p)
         .key("guide-welcome")
         .w(width)
-        .padding(24.0)
-        .gap(11.0)
+        .padding(22.0)
+        .gap(10.0)
         .role("dialog")
         .label("Welcome to OpenDraw")
-        .child(small(p, "WELCOME"))
-        .child(title(p, "Draw freely. Keep it local."))
+        .child(title(p, "Welcome to OpenDraw"))
         .child(
-            text(
-                "OpenDraw is a canvas for sketches, diagrams and wireframes. \
-                 Every drawing is a file on this computer.",
-            )
-            .font(type_::BODY)
-            .color(p.ink)
-            .w_full()
-            .wrap(),
+            text("Sketch, diagram, and annotate — all stored locally.")
+                .font(type_::BODY)
+                .color(p.ink)
+                .w_full()
+                .wrap(),
         )
         .child(features)
         .child(
@@ -43,19 +39,18 @@ pub(super) fn welcome(_s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(
-                    button(p, "Skip", false)
+                    button(p, "Start drawing", false)
                         .key("guide-welcome-skip")
-                        .label("Skip the welcome")
+                        .label("Start drawing without the tour")
                         .on_press(|s: &mut AppState| s.welcome_skip()),
                 )
                 .child(
-                    button(p, "Take the short tour", true)
+                    button(p, "Quick tour", true)
                         .key("guide-welcome-start")
-                        .label("Take the short guided tour")
+                        .label("Take the quick guided tour")
                         .on_press(|s: &mut AppState| s.welcome_start()),
                 ),
-        )
-        .child(small(p, "You can restart the tour from Help or Settings."));
+        );
     el().key("guide-welcome-shade")
         .absolute(0.0, 0.0)
         .size(w, h)
@@ -120,19 +115,19 @@ pub(super) fn tour(
         .map(|rect| padded(rect, 5.0))
         .collect();
     let bounds = union(&spotlights);
-    let available = !spotlights.is_empty();
 
-    // Four passive shades leave the target uncovered. None of them takes input, so the real
-    // button and the canvas underneath keep working exactly as they do without the tour.
+    // A hands-on step never darkens the canvas it asks the person to draw on: only the top
+    // strip around the toolbar is dimmed, and the canvas below stays clean. Look-only steps keep
+    // a subtle shade all round. No shade takes input, so the real controls keep working.
+    let drawing = matches!(step.requirement, Requirement::Pen | Requirement::Mark);
     if let Some(b) = bounds {
         let right = (b[0] + b[2]).min(w);
         let bottom = (b[1] + b[3]).min(h);
-        let shade = Color::BLACK.alpha(0.36);
+        let shade = Color::BLACK.alpha(if drawing { 0.22 } else { 0.28 });
         let top = b[1].max(0.0);
         let left = b[0].max(0.0);
         let mut shades = vec![
             ("guide-shade-top", 0.0, 0.0, w, top),
-            ("guide-shade-bottom", 0.0, bottom, w, (h - bottom).max(0.0)),
             ("guide-shade-left", 0.0, top, left, (bottom - top).max(0.0)),
             (
                 "guide-shade-right",
@@ -142,6 +137,9 @@ pub(super) fn tour(
                 (bottom - top).max(0.0),
             ),
         ];
+        if !drawing {
+            shades.push(("guide-shade-bottom", 0.0, bottom, w, (h - bottom).max(0.0)));
+        }
         for (key, x, y, sw, sh) in shades.drain(..) {
             root = root.child(
                 el().key(key)
@@ -161,17 +159,20 @@ pub(super) fn tour(
         }
     }
 
-    let card_width = 350.0_f32.min((w - 32.0).max(260.0));
-    let estimate = 252.0_f32;
+    let card_width = 320.0_f32.min((w - 32.0).max(260.0));
+    let estimate = 190.0_f32;
     let (x, y) = match bounds {
-        Some(b) if b[3] + 14.0 + estimate <= h - 16.0 => (
-            (b[0] + b[2] / 2.0 - card_width / 2.0).clamp(16.0, (w - card_width - 16.0).max(16.0)),
-            b[3] + 14.0,
-        ),
-        Some(b) => (
-            (b[0] + b[2] / 2.0 - card_width / 2.0).clamp(16.0, (w - card_width - 16.0).max(16.0)),
-            (b[1] - estimate - 14.0).max(16.0),
-        ),
+        Some(b) => {
+            // b is [x, y, w, h]: the card sits below the whole spotlight, never over it.
+            let bottom = b[1] + b[3];
+            let x = (b[0] + b[2] / 2.0 - card_width / 2.0)
+                .clamp(16.0, (w - card_width - 16.0).max(16.0));
+            if bottom + 14.0 + estimate <= h - 16.0 {
+                (x, bottom + 14.0)
+            } else {
+                (x, (b[1] - estimate - 14.0).max(16.0))
+            }
+        }
         None => (
             ((w - card_width) / 2.0).max(16.0),
             ((h - estimate) / 2.0).max(16.0),
@@ -182,17 +183,12 @@ pub(super) fn tour(
     let index = tour.step;
     let last = index + 1 == count;
     let done = tour.is_done(index);
-    let required = step.requirement != Requirement::None && available;
-    let can_advance = s.guide_can_advance(available);
 
-    let hint = if required && !done {
-        "Try it with the highlighted control, then continue."
-    } else if required {
-        "Done — that is the whole idea."
-    } else if step.requirement != Requirement::None && !available {
-        "This control is hidden at this window size, so this step is optional."
-    } else {
-        "Have a look, then continue."
+    // A look-only step keeps the card quiet: no filler line at all.
+    let hint = match step.requirement {
+        Requirement::None => None,
+        _ if done => Some(("✓ Nice — click Next.", p.accent)),
+        _ => Some(("Try it, or press Next to continue.", p.muted)),
     };
 
     let mut back = button(p, "Back", false).key("guide-back");
@@ -202,9 +198,9 @@ pub(super) fn tour(
         back = back.opacity(0.4).focusable(false);
     }
 
-    let mut next = button(p, if last { "Finish" } else { "Next →" }, true).key("guide-next");
-    if can_advance {
-        next = next.on_press(move |s: &mut AppState| s.guide_next(available));
+    let mut next = button(p, if last { "Done" } else { "Next →" }, true).key("guide-next");
+    if s.guide_can_advance() {
+        next = next.on_press(|s: &mut AppState| s.guide_next());
     } else {
         next = next.opacity(0.45).focusable(false);
     }
@@ -223,12 +219,12 @@ pub(super) fn tour(
         .child(back)
         .child(next);
 
-    let card = panel(p)
+    let mut card = panel(p)
         .key("guide-card")
         .absolute(x, y)
         .w(card_width)
-        .padding(18.0)
-        .gap(9.0)
+        .padding(16.0)
+        .gap(8.0)
         .role("dialog")
         .label("Guided tour")
         .child(small(p, format!("STEP {} OF {}", index + 1, count)))
@@ -239,41 +235,9 @@ pub(super) fn tour(
                 .color(p.ink)
                 .w_full()
                 .wrap(),
-        )
-        .child(if done {
-            text(hint).font(type_::LABEL).color(p.accent)
-        } else {
-            text(hint).font(type_::LABEL).color(p.muted)
-        })
-        .child(actions);
-
-    // After the last step there is nothing left to tour, so offer the optional next steps.
-    let card = if last {
-        card.child(
-            row()
-                .gap(8.0)
-                .items_center()
-                .w_full()
-                .child(
-                    button(p, "Set up AI and chat…", false)
-                        .key("guide-setup")
-                        .on_press(|s: &mut AppState| {
-                            s.finish_tour();
-                            s.open_setup_guide();
-                        }),
-                )
-                .child(
-                    button(p, "Open Settings", false)
-                        .key("guide-settings")
-                        .on_press(|s: &mut AppState| {
-                            s.finish_tour();
-                            s.open_settings();
-                        }),
-                ),
-        )
-    } else {
-        card
-    };
-
-    root.child(card)
+        );
+    if let Some((hint, color)) = hint {
+        card = card.child(text(hint).font(type_::LABEL).color(color));
+    }
+    root.child(card.child(actions))
 }
