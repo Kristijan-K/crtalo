@@ -1600,3 +1600,116 @@ fn a_whole_drawing_presentation_has_no_matte() {
     assert!(rt.state.presenting());
     assert!(!has(&rt, "present-matte"));
 }
+
+fn model(id: &str, name: &str) -> crate::ai::Model {
+    crate::ai::Model {
+        id: id.to_owned(),
+        name: name.to_owned(),
+        tools: true,
+        vision: false,
+        variants: Vec::new(),
+    }
+}
+
+#[test]
+fn the_settings_model_picker_lists_filters_and_selects_a_model() {
+    let mut s = state();
+    s.modal = Modal::Settings;
+    s.models = vec![
+        crate::ai::Model {
+            vision: true,
+            variants: vec!["max".into(), "min".into()],
+            ..model("openai/gpt-6-luna", "GPT-6 Luna")
+        },
+        model("anthropic/claude-9", "Claude 9"),
+    ];
+    let mut rt = rt_sized(s, 1200.0, 1600.0);
+    assert!(has(&rt, "settings-model-picker"));
+    assert!(!has(&rt, "settings-model-dropdown"));
+
+    click(&mut rt, "settings-model-picker");
+    assert!(has(&rt, "settings-model-dropdown"));
+    assert!(has(&rt, "settings-model-search"));
+    assert!(has(&rt, "settings-model-option-default"));
+    assert!(has(&rt, "settings-model-openai/gpt-6-luna"));
+    assert!(has(&rt, "settings-model-anthropic/claude-9"));
+
+    rt.update(|s, _| s.model_search = rune::TextEdit::new("claude"));
+    rt.frame(0.016);
+    assert!(has(&rt, "settings-model-anthropic/claude-9"));
+    assert!(!has(&rt, "settings-model-openai/gpt-6-luna"));
+
+    click(&mut rt, "settings-model-anthropic/claude-9");
+    assert_eq!(rt.state.settings_model.text, "anthropic/claude-9");
+    assert!(!rt.state.model_picker_open);
+    assert!(!has(&rt, "settings-model-dropdown"));
+}
+
+#[test]
+fn the_settings_model_picker_can_return_to_the_server_default() {
+    let mut s = state();
+    s.modal = Modal::Settings;
+    s.models = vec![model("openai/gpt-6-luna", "GPT-6 Luna")];
+    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna");
+    let mut rt = rt_sized(s, 1200.0, 1600.0);
+    click(&mut rt, "settings-model-picker");
+    click(&mut rt, "settings-model-option-default");
+    assert!(rt.state.settings_model.text.is_empty());
+    assert!(!rt.state.model_picker_open);
+}
+
+#[test]
+fn the_variant_chips_switch_the_selected_model_variant() {
+    let mut s = state();
+    s.modal = Modal::Settings;
+    s.models = vec![crate::ai::Model {
+        variants: vec!["max".into(), "min".into()],
+        ..model("openai/gpt-6-luna", "GPT-6 Luna")
+    }];
+    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna");
+    let mut rt = rt_sized(s, 1200.0, 1600.0);
+    assert!(has(&rt, "settings-variant-picker"));
+    assert!(has(&rt, "settings-variant-default"));
+    assert!(has(&rt, "settings-variant-max"));
+    assert!(has(&rt, "settings-variant-min"));
+
+    click(&mut rt, "settings-variant-max");
+    assert_eq!(rt.state.settings_model.text, "openai/gpt-6-luna#max");
+
+    click(&mut rt, "settings-variant-default");
+    assert_eq!(rt.state.settings_model.text, "openai/gpt-6-luna");
+}
+
+#[test]
+fn the_ai_panel_model_chip_opens_settings() {
+    let mut s = state();
+    s.ai_panel.open = true;
+    s.settings.model = "openai/gpt-6-luna".into();
+    let mut rt = rt_sized(s, 1200.0, 1000.0);
+    assert!(has(&rt, "ai-panel-model"));
+    click(&mut rt, "ai-panel-model");
+    assert_eq!(rt.state.modal, Modal::Settings);
+    assert!(has(&rt, "settings-model-picker"));
+}
+
+#[test]
+fn picking_a_model_keeps_a_variant_only_when_the_new_model_offers_it() {
+    let mut s = state();
+    s.models = vec![
+        crate::ai::Model {
+            variants: vec!["max".into(), "min".into()],
+            ..model("openai/gpt-6-luna", "GPT-6 Luna")
+        },
+        crate::ai::Model {
+            variants: vec!["min".into()],
+            ..model("anthropic/claude-9", "Claude 9")
+        },
+    ];
+    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna#max");
+    s.pick_model("anthropic/claude-9");
+    assert_eq!(s.settings_model.text, "anthropic/claude-9");
+
+    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna#min");
+    s.pick_model("anthropic/claude-9");
+    assert_eq!(s.settings_model.text, "anthropic/claude-9#min");
+}

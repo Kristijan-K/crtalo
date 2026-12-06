@@ -182,6 +182,10 @@ pub struct AppState {
     pub setup: setup::SetupGuide,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
+    /// Whether the Settings dialog's model picker is expanded.
+    pub model_picker_open: bool,
+    /// The filter typed into the Settings model picker.
+    pub model_search: TextEdit,
     pub models: Vec<ai::Model>,
     pub default_model: Option<ai::Model>,
     pub model_index: usize,
@@ -454,6 +458,8 @@ impl AppState {
             setup: setup::SetupGuide::default(),
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
+            model_picker_open: false,
+            model_search: TextEdit::new(""),
             models: Vec::new(),
             default_model: None,
             model_index: 0,
