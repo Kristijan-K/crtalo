@@ -316,6 +316,9 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         ],
                     )),
             ))
+            // A hairline separates the reference list above from the actions below, so the
+            // footer reads as a row of buttons rather than as more body text.
+            .child(el().h(1.0).w_full().fill(p.border))
             .child(
                 // Two rows so every entry stays inside the card at the smallest window.
                 col()
@@ -342,7 +345,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             .gap(8.0)
                             .w_full()
                             .child(
-                                button(p, "AI & chat setup…", false)
+                                button(p, "AI & chat setup", false)
                                     .key("help-setup")
                                     .on_press(|s: &mut AppState| s.open_setup_guide()),
                             )

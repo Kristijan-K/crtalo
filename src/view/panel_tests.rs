@@ -1061,6 +1061,61 @@ fn the_shortcuts_card_keeps_every_row_and_its_close_button_inside() {
     }
 }
 
+fn element_by_key(rt: &Runtime<AppState>, key: &str) -> rune::ElementInfo {
+    rt.elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some(key))
+        .unwrap_or_else(|| panic!("{key} is not on screen"))
+}
+
+#[test]
+fn help_buttons_look_clickable_and_have_clean_labels() {
+    let mut s = state();
+    s.modal = Modal::Help;
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    for key in ["help-tutorials", "help-tour", "help-setup", "help-close"] {
+        let e = element_by_key(&rt, key);
+        assert_eq!(e.role, "button");
+        assert!(e.border_color.is_some(), "{key} has no visible edge");
+        let label = e.label.clone().unwrap_or_default();
+        assert!(
+            !label.ends_with('…') && !label.ends_with("..."),
+            "{key} keeps a trailing ellipsis: {label}"
+        );
+    }
+    // Hovering lights the surface and shows the hand, so the footer reads as clickable.
+    let [x, y, w, h] = rect_of(&rt, "help-tutorials");
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.02);
+    assert_eq!(rt.cursor(), rune::Cursor::Pointer);
+    assert!(
+        element_by_key(&rt, "help-tutorials").hover > 0.0,
+        "the pointer did not reach the button's surface"
+    );
+}
+
+#[test]
+fn action_buttons_have_no_trailing_ellipsis() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    rt.state.open_export(crate::app::ExportFormat::Png);
+    rt.frame(0.02);
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts.iter().any(|t| t == "Export"),
+        "the export action is labelled Export"
+    );
+    for e in rt.elements() {
+        if e.role == "button"
+            && let Some(label) = e.label
+        {
+            assert!(
+                !label.ends_with('…') && !label.ends_with("..."),
+                "a button keeps a trailing ellipsis: {label}"
+            );
+        }
+    }
+}
+
 #[test]
 fn the_export_card_ends_just_below_its_buttons() {
     for (w, h) in [(1440.0, 900.0), (1000.0, 640.0)] {

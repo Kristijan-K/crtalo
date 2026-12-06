@@ -988,14 +988,12 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
         .padding(6.0)
         .gap(1.0)
         .child(
-            item("insert-horizontal-lanes", "Horizontal swimlanes…").on_press(
-                |s: &mut AppState| {
-                    s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal))
-                },
-            ),
+            item("insert-horizontal-lanes", "Horizontal swimlanes").on_press(|s: &mut AppState| {
+                s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal))
+            }),
         )
         .child(
-            item("insert-vertical-lanes", "Vertical swimlanes…").on_press(|s: &mut AppState| {
+            item("insert-vertical-lanes", "Vertical swimlanes").on_press(|s: &mut AppState| {
                 s.configure_insert(InsertKind::Lanes(LaneOrientation::Vertical))
             }),
         )
@@ -1006,15 +1004,15 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
             }),
         )
         .child(
-            item("insert-erd", "ERD table…")
+            item("insert-erd", "ERD table")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Erd)),
         )
         .child(
-            item("insert-table", "Table…")
+            item("insert-table", "Table")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Table)),
         )
         .child(
-            item("insert-timeline", "Timeline…")
+            item("insert-timeline", "Timeline")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Timeline)),
         )
         .child(item("insert-chart", "Chart").on_press(|s: &mut AppState| {
@@ -1034,7 +1032,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
             }),
         )
         .child(
-            item("insert-ui", "UI components…").on_press(|s: &mut AppState| {
+            item("insert-ui", "UI components").on_press(|s: &mut AppState| {
                 s.popover = None;
                 if s.modal == Modal::None {
                     s.modal = Modal::Picker;
@@ -1042,7 +1040,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
             }),
         )
         .child(
-            item("insert-image", "Image…").on_press_tx(|s: &mut AppState, tx| {
+            item("insert-image", "Image").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
                 s.run(Command::ImportImage, tx);
             }),
@@ -1096,7 +1094,7 @@ pub(super) fn file_menu(
             s.new_document();
         }))
         .child(
-            item("menu-open", "Open…").on_press_tx(|s: &mut AppState, tx| {
+            item("menu-open", "Open").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
                 s.open_file(tx);
             }),
@@ -1141,13 +1139,13 @@ pub(super) fn file_menu(
             s.save_drawing();
         }))
         .child(
-            item("menu-save-as", "Save as…").on_press_tx(|s: &mut AppState, tx| {
+            item("menu-save-as", "Save as").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
                 s.save_as(tx);
             }),
         )
         .child(
-            item("menu-save-as-single", "Save as single file…").on_press_tx(
+            item("menu-save-as-single", "Save as single file").on_press_tx(
                 |s: &mut AppState, tx| {
                     s.popover = None;
                     s.save_as_single(tx);
@@ -1190,7 +1188,7 @@ pub(super) fn file_menu(
             }),
         )
         .child(
-            item("menu-history", "History…").on_press(|s: &mut AppState| {
+            item("menu-history", "History").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.open_history();
             }),
@@ -1202,7 +1200,7 @@ pub(super) fn file_menu(
             }),
         )
         .child(el().h(1.0).fill(p.border))
-        .child(item("menu-export", "Export…").on_press(|s: &mut AppState| {
+        .child(item("menu-export", "Export").on_press(|s: &mut AppState| {
             s.popover = None;
             s.open_export(ExportFormat::Png);
         }));
