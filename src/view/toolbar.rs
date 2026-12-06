@@ -590,11 +590,9 @@ pub(super) fn placement(w: f32) -> ToolbarLayout {
 #[derive(Clone, Copy)]
 enum MoreAction {
     Tool(Tool),
-    Insert(&'static str),
     Text,
     Image,
     Stamps,
-    Code,
     Ui,
 }
 type ToolSpec = (
@@ -640,23 +638,29 @@ const PRIMARY_TOOLS: &[ToolSpec] = &[
         "rect",
         "Rectangle",
         "R",
-        MoreAction::Insert("rect"),
+        MoreAction::Tool(Tool::Rect),
     ),
     (
         "tool-ellipse",
         "ellipse",
         "Ellipse",
         "O",
-        MoreAction::Insert("ellipse"),
+        MoreAction::Tool(Tool::Ellipse),
     ),
     (
         "tool-diamond",
         "diamond",
         "Diamond",
         "G",
-        MoreAction::Insert("diamond"),
+        MoreAction::Tool(Tool::Diamond),
     ),
-    ("tool-line", "line", "Line", "L", MoreAction::Insert("line")),
+    (
+        "tool-line",
+        "line",
+        "Line",
+        "L",
+        MoreAction::Tool(Tool::Line),
+    ),
     (
         "tool-arrow",
         "arrow",
@@ -670,14 +674,14 @@ const PRIMARY_TOOLS: &[ToolSpec] = &[
         "sticky",
         "Sticky note",
         "S",
-        MoreAction::Insert("sticky"),
+        MoreAction::Tool(Tool::Sticky),
     ),
     (
         "tool-frame",
         "frame",
         "Frame",
         "F",
-        MoreAction::Insert("frame"),
+        MoreAction::Tool(Tool::Frame),
     ),
     (
         "tool-pin",
@@ -697,7 +701,13 @@ const PRIMARY_TOOLS: &[ToolSpec] = &[
 
 const MORE_TOOLS: &[ToolSpec] = &[
     ("tool-image", "image", "Image", "I", MoreAction::Image),
-    ("tool-code", "code", "Code card", "`", MoreAction::Code),
+    (
+        "tool-code",
+        "code",
+        "Code card",
+        "`",
+        MoreAction::Tool(Tool::Code),
+    ),
     ("tool-stamps", "stamps", "Stamps", "", MoreAction::Stamps),
     ("tool-ui", "ui", "UI primitive", "U", MoreAction::Ui),
     (
@@ -736,11 +746,9 @@ fn run_more(s: &mut AppState, action: MoreAction, tx: &mut rune::Tx) {
     s.popover = None;
     match action {
         MoreAction::Tool(tool) => s.run(Command::SelectTool(tool), tx),
-        MoreAction::Insert(kind) => s.insert(kind),
         MoreAction::Text => s.run(Command::OpenText, tx),
         MoreAction::Image => s.run(Command::ImportImage, tx),
         MoreAction::Stamps => s.open_stamps(),
-        MoreAction::Code => s.insert("code"),
         MoreAction::Ui => {
             if s.modal == Modal::None {
                 s.modal = Modal::Picker

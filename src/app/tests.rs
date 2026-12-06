@@ -2484,7 +2484,9 @@ fn a_reading_that_does_not_fit_leaves_the_paste_in_place() {
     rt.frame(0.0);
     // Fill the drawing to one element short of the limit, so a one-element paste still fits.
     rt.state.insert("rect");
-    let template = rt.state.store.document.elements[0].clone();
+    let mut template = rt.state.store.document.elements[0].clone();
+    // Clean filler boxes so 9,999 of them do not spend minutes generating hand-ink outlines.
+    template.hand = None;
     while rt.state.store.document.elements.len() < 9_999 {
         let mut e = template.clone();
         e.id = format!("filler-{}", rt.state.store.document.elements.len());

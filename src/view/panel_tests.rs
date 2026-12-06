@@ -254,6 +254,118 @@ fn the_narrow_flyout_selects_laser_and_eyedropper_as_its_shortcuts_say() {
 }
 
 #[test]
+fn toolbar_shape_buttons_select_their_tool_without_inserting() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    for (key, tool) in [
+        ("tool-rect", Tool::Rect),
+        ("tool-ellipse", Tool::Ellipse),
+        ("tool-diamond", Tool::Diamond),
+        ("tool-line", Tool::Line),
+        ("tool-sticky", Tool::Sticky),
+        ("tool-frame", Tool::Frame),
+    ] {
+        click(&mut rt, key);
+        assert_eq!(rt.state.tool, tool, "{key} selects its tool");
+        assert!(
+            rt.state.store.document.elements.is_empty(),
+            "{key} only selects the tool; it inserts nothing"
+        );
+    }
+}
+
+#[test]
+fn a_click_with_the_rectangle_tool_places_a_rect_centred_on_the_point() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    click(&mut rt, "tool-rect");
+    assert_eq!(rt.state.tool, Tool::Rect);
+    rt.pointer_down(500.0, 400.0);
+    rt.pointer_up(500.0, 400.0);
+    rt.frame(0.02);
+    let e = rt
+        .state
+        .store
+        .document
+        .elements
+        .last()
+        .expect("the click places a rectangle");
+    assert_eq!(e.kind, "rect");
+    assert!(
+        (e.x + e.w / 2.0 - 500.0).abs() < 0.01,
+        "{:?}",
+        e.x + e.w / 2.0
+    );
+    assert!(
+        (e.y + e.h / 2.0 - 400.0).abs() < 0.01,
+        "{:?}",
+        e.y + e.h / 2.0
+    );
+    assert_eq!(rt.state.tool, Tool::Select);
+}
+
+#[test]
+fn a_drag_with_the_rectangle_tool_places_a_rect_of_that_size() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    click(&mut rt, "tool-rect");
+    drag(&mut rt, [400.0, 300.0], [560.0, 410.0]);
+    let e = rt
+        .state
+        .store
+        .document
+        .elements
+        .last()
+        .expect("the drag places a rectangle");
+    assert_eq!(e.kind, "rect");
+    assert!((e.x - 400.0).abs() < 0.01, "{:?}", e.x);
+    assert!((e.y - 300.0).abs() < 0.01, "{:?}", e.y);
+    assert!((e.w - 160.0).abs() < 0.01, "{:?}", e.w);
+    assert!((e.h - 110.0).abs() < 0.01, "{:?}", e.h);
+}
+
+#[test]
+fn insert_menu_labels_are_consistent_and_have_no_trailing_ellipsis() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    click(&mut rt, "diagram-menu-trigger");
+    let menu = rect_of(&rt, "diagram-menu");
+    for (key, label) in [
+        ("insert-horizontal-lanes", "Horizontal swimlanes"),
+        ("insert-vertical-lanes", "Vertical swimlanes"),
+        ("insert-database", "Database cylinder"),
+        ("insert-erd", "ERD table"),
+        ("insert-table", "Table"),
+        ("insert-timeline", "Timeline"),
+        ("insert-chart", "Chart"),
+        ("insert-markdown", "Markdown note"),
+        ("insert-code", "Code card"),
+        ("insert-ui", "UI components"),
+        ("insert-image", "Image"),
+    ] {
+        let item = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not in the Insert menu"));
+        assert_eq!(item.label.as_deref(), Some(label), "{key} accessible label");
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref() == Some(label)),
+            "{key} shows {label:?}"
+        );
+    }
+    for e in rt.elements() {
+        if !inside(e.rect, menu) {
+            continue;
+        }
+        for text in [e.label.as_deref(), e.text.as_deref()]
+            .into_iter()
+            .flatten()
+        {
+            assert!(!text.contains('…'), "Insert menu still shows {text:?}");
+        }
+    }
+}
+
+#[test]
 fn insert_diagram_menu_creates_editable_shapes() {
     let mut rt = rt_sized(state(), 900.0, 600.0);
     click(&mut rt, "diagram-menu-trigger");

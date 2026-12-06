@@ -94,7 +94,14 @@ fn gesture_preview(
             natural: true,
         });
         let zoom = context.viewport.zoom;
-        let color = theme.color(&s.defaults.stroke);
+        // The preview is drawn with the opacity the committed stroke will keep.
+        let opacity = if brush == crate::scene::Brush::Highlighter {
+            s.defaults.opacity.min(0.55)
+        } else {
+            s.defaults.opacity
+        };
+        let base = theme.color(&s.defaults.stroke);
+        let color = base.alpha(base.a * opacity);
         let mut shape = Shape::new();
         for pair in stroke.samples.windows(2) {
             if pair[0].width <= 0.0 || pair[1].width <= 0.0 {
@@ -117,9 +124,12 @@ fn gesture_preview(
             .iter()
             .map(|p| s.world_to_screen(p[0], p[1]))
             .collect();
-        let width = (2.0 * context.viewport.zoom).max(0.7);
+        // A connector preview matches the committed line's width, colour and opacity.
+        let width = (s.defaults.width * context.viewport.zoom).max(0.7);
+        let base = theme.color(&s.defaults.stroke);
+        let color = base.alpha(base.a * s.defaults.opacity);
         root = root.child(
-            canvas(Shape::new().stroke(points, width, theme.ink))
+            canvas(Shape::new().stroke(points, width, color))
                 .key("gesture-preview")
                 .size(w, h)
                 .absolute(0.0, 0.0),

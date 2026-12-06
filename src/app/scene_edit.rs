@@ -235,7 +235,17 @@ impl AppState {
         let boxes = scenes::suggest(&self.store.document, ASPECT);
         if boxes.is_empty() {
             self.scene_suggestions = None;
-            self.status = "Nothing to suggest yet".into();
+            let has_content = self
+                .store
+                .document
+                .elements
+                .iter()
+                .any(|e| !e.hidden && e.kind != "scene");
+            self.status = if has_content && !self.scene_ids().is_empty() {
+                "Everything is already in a scene".into()
+            } else {
+                "Nothing to suggest yet".into()
+            };
             return;
         }
         self.status = format!("{} suggested scenes · Apply or Discard", boxes.len());
@@ -623,6 +633,47 @@ mod tests {
         assert_eq!(orders(&s.store.document).len(), 2);
         s.undo(false);
         assert_eq!(s.store.document, before, "applying is one undo step");
+    }
+
+    #[test]
+    fn suggesting_after_a_scene_exists_adds_only_the_uncovered_content() {
+        let mut s = state();
+        s.store.document.elements.push(scene("s1", 1, 0.0, 0.0));
+        // Inside Scene 1 ([0, 0, 160, 100]): its centre is (100, 70).
+        s.store.document.elements.push(rect_at("inside", 20.0, 20.0));
+        // Outside Scene 1: new content of its own.
+        s.store.document.elements.push(rect_at("outside", 400.0, 0.0));
+        let scene_one = s.store.document.elements[0].clone();
+
+        s.suggest_scenes();
+        assert_eq!(
+            s.scene_suggestions.as_ref().map(Vec::len),
+            Some(1),
+            "only the uncovered content is suggested"
+        );
+        s.apply_scene_suggestions();
+
+        let order = orders(&s.store.document);
+        assert_eq!(order.len(), 2);
+        assert_eq!(order[0], ("s1".into(), 1));
+        assert_eq!(order[1].1, 2, "the new scene takes the next number");
+        assert_eq!(
+            s.store.document.elements[0], scene_one,
+            "Scene 1 is untouched"
+        );
+        let added = &s.store.document.elements[3];
+        assert_eq!(added.kind, "scene");
+        assert!(added.x <= 400.0 && added.x + added.w >= 560.0);
+    }
+
+    #[test]
+    fn suggesting_when_everything_is_in_a_scene_says_so() {
+        let mut s = state();
+        s.store.document.elements.push(scene("s1", 1, 0.0, 0.0));
+        s.store.document.elements.push(rect_at("inside", 20.0, 20.0));
+        s.suggest_scenes();
+        assert!(s.scene_suggestions.is_none());
+        assert_eq!(s.status, "Everything is already in a scene");
     }
 
     #[test]
