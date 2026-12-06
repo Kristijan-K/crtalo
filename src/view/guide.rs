@@ -89,6 +89,32 @@ fn union(rects: &[[f32; 4]]) -> Option<[f32; 4]> {
     }))
 }
 
+/// A step's spotlight: its first laid-out target, plus any neighbour within a toolbar row.
+/// A far-away fallback (the Scene tool at the top vs Layers at the bottom) is never folded in,
+/// so the spotlight never stretches across the whole window.
+fn spotlight_rects(targets: &[&str], cx: &Cx<AppState>) -> Vec<[f32; 4]> {
+    let mut rects: Vec<[f32; 4]> = Vec::new();
+    for key in targets {
+        let Some(rect) = cx.window_layout(key) else {
+            continue;
+        };
+        let rect = padded(rect, 5.0);
+        match rects.last_mut() {
+            None => rects.push(rect),
+            Some(cluster) => {
+                let near = rect[0] <= cluster[0] + cluster[2] + 120.0
+                    && cluster[0] <= rect[0] + rect[2] + 120.0
+                    && rect[1] <= cluster[1] + cluster[3] + 120.0
+                    && cluster[1] <= rect[1] + rect[3] + 120.0;
+                if near {
+                    *cluster = union(&[*cluster, rect]).unwrap_or(rect);
+                }
+            }
+        }
+    }
+    rects
+}
+
 /// Draws the active tour above the chrome. Called by the window view; a modal dialog hides it
 /// until the dialog closes, leaving the tour where it was.
 pub(super) fn tour(
@@ -108,25 +134,22 @@ pub(super) fn tour(
     let Some(step) = s.guide.current_step() else {
         return root;
     };
-    let spotlights: Vec<[f32; 4]> = step
-        .targets
-        .iter()
-        .filter_map(|key| cx.window_layout(key))
-        .map(|rect| padded(rect, 5.0))
-        .collect();
+    let spotlights = spotlight_rects(step.targets, cx);
     let bounds = union(&spotlights);
 
-    // A hands-on step never darkens the canvas it asks the person to draw on: only the top
-    // strip around the toolbar is dimmed, and the canvas below stays clean. Look-only steps keep
-    // a subtle shade all round. No shade takes input, so the real controls keep working.
+    // Every step dims and blurs the rest of the window the same way. Hands-on steps keep a bit
+    // more of the drawing readable (a lighter shade and a gentler blur), but no shade takes
+    // input, so the spotlighted control and the canvas below stay usable.
     let drawing = matches!(step.requirement, Requirement::Pen | Requirement::Mark);
+    let shade = Color::BLACK.alpha(if drawing { 0.34 } else { 0.48 });
+    let blur = if drawing { 2.0 } else { 4.0 };
     if let Some(b) = bounds {
         let right = (b[0] + b[2]).min(w);
         let bottom = (b[1] + b[3]).min(h);
-        let shade = Color::BLACK.alpha(if drawing { 0.22 } else { 0.28 });
         let top = b[1].max(0.0);
         let left = b[0].max(0.0);
-        let mut shades = vec![
+        // All four strips are always drawn, so the target is a clear hole in an even shade.
+        let shades = [
             ("guide-shade-top", 0.0, 0.0, w, top),
             ("guide-shade-left", 0.0, top, left, (bottom - top).max(0.0)),
             (
@@ -136,16 +159,15 @@ pub(super) fn tour(
                 (w - right).max(0.0),
                 (bottom - top).max(0.0),
             ),
+            ("guide-shade-bottom", 0.0, bottom, w, (h - bottom).max(0.0)),
         ];
-        if !drawing {
-            shades.push(("guide-shade-bottom", 0.0, bottom, w, (h - bottom).max(0.0)));
-        }
-        for (key, x, y, sw, sh) in shades.drain(..) {
+        for (key, x, y, sw, sh) in shades {
             root = root.child(
                 el().key(key)
                     .absolute(x, y)
                     .size(sw.max(0.0), sh.max(0.0))
-                    .fill(shade),
+                    .fill(shade)
+                    .backdrop_blur(blur),
             );
         }
         for (index, rect) in spotlights.iter().enumerate() {
@@ -153,25 +175,38 @@ pub(super) fn tour(
                 el().key(format!("guide-spotlight-{index}"))
                     .absolute(rect[0], rect[1])
                     .size(rect[2], rect[3])
-                    .radius(9.0)
-                    .border(2.0, p.accent),
+                    .radius(10.0)
+                    .border(2.5, p.accent)
+                    .shadow(0.0, 14.0, p.accent.alpha(0.55)),
             );
         }
     }
 
     let card_width = 320.0_f32.min((w - 32.0).max(260.0));
-    let estimate = 190.0_f32;
+    let estimate = 212.0_f32;
+    let gap = 14.0;
     let (x, y) = match bounds {
         Some(b) => {
-            // b is [x, y, w, h]: the card sits below the whole spotlight, never over it.
-            let bottom = b[1] + b[3];
+            // b is [x, y, w, h]. A target in the upper half gets the card below it and one in
+            // the lower half gets it above, so the card never covers the spotlight; either way
+            // it stays inside the window margins.
             let x = (b[0] + b[2] / 2.0 - card_width / 2.0)
                 .clamp(16.0, (w - card_width - 16.0).max(16.0));
-            if bottom + 14.0 + estimate <= h - 16.0 {
-                (x, bottom + 14.0)
+            let below = b[1] + b[3] + gap;
+            let above = b[1] - estimate - gap;
+            let prefer_below = b[1] + b[3] * 0.5 < h * 0.5;
+            let y = if prefer_below {
+                if below + estimate <= h - 16.0 {
+                    below
+                } else {
+                    above
+                }
+            } else if above >= 16.0 {
+                above
             } else {
-                (x, (b[1] - estimate - 14.0).max(16.0))
-            }
+                below
+            };
+            (x, y.clamp(16.0, (h - estimate - 16.0).max(16.0)))
         }
         None => (
             ((w - card_width) / 2.0).max(16.0),
@@ -183,6 +218,24 @@ pub(super) fn tour(
     let index = tour.step;
     let last = index + 1 == count;
     let done = tour.is_done(index);
+
+    let mut dots = row().gap(4.0).items_center();
+    for i in 0..count {
+        dots = dots.child(
+            el().w(if i == index { 14.0 } else { 6.0 })
+                .h(6.0)
+                .radius(3.0)
+                .fill(if i <= index { p.accent } else { p.wash }),
+        );
+    }
+    let progress = row()
+        .key("guide-progress")
+        .gap(8.0)
+        .items_center()
+        .w_full()
+        .child(small(p, format!("STEP {} OF {}", index + 1, count)))
+        .child(el().grow(1.0))
+        .child(dots);
 
     // A look-only step keeps the card quiet: no filler line at all.
     let hint = match step.requirement {
@@ -227,7 +280,7 @@ pub(super) fn tour(
         .gap(8.0)
         .role("dialog")
         .label("Guided tour")
-        .child(small(p, format!("STEP {} OF {}", index + 1, count)))
+        .child(progress)
         .child(title(p, step.title))
         .child(
             text(step.body)
