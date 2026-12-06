@@ -240,6 +240,9 @@ pub struct AppState {
     pub dark: Cell<bool>,
     /// The system's dark setting as the window last saw it. Settings lists its colours with it.
     pub system_dark: Cell<bool>,
+    /// Whether the window is in OS full screen as the last view saw it. A presentation enters and
+    /// leaves full screen through `Tx::set_full_screen`, and restores it only if it changed it.
+    pub full_screen: Cell<bool>,
     /// The colour themes, and the Omarchy theme they follow. See `theme.rs`.
     pub themes: Themes,
     /// When the window last checked Omarchy's theme.
@@ -484,6 +487,7 @@ impl AppState {
             assets,
             dark: Cell::new(false),
             system_dark: Cell::new(false),
+            full_screen: Cell::new(false),
             themes,
             theme_checked: None,
             chrome: std::cell::RefCell::new(Vec::new()),

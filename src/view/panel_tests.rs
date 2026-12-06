@@ -1475,8 +1475,59 @@ fn a_presentation_never_shows_the_scenes_layer_even_when_it_is_on() {
         .elements
         .push(scene_at("s", 1, 100.0, 100.0, 300.0, 188.0));
     s.scenes_layer = true;
-    s.start_presenting();
+    s.start_presenting(&mut rune::Tx::default());
     let rt = rt_sized(s, 1440.0, 900.0);
     assert!(!has(&rt, "scene-overlay"));
     assert!(!has(&rt, "scene-badge-1"));
+}
+
+#[test]
+fn the_presenter_hud_navigates_without_double_advancing() {
+    let mut s = state();
+    for (id, x) in [("a", 0.0f32), ("b", 400.0), ("c", 800.0)] {
+        let mut e = crate::scene::Element::new("frame", x, 0.0);
+        e.id = id.into();
+        e.x = x;
+        e.y = 0.0;
+        e.w = 300.0;
+        e.h = 200.0;
+        s.store.document.elements.push(e);
+    }
+    let mut rt = rt_sized(s, 1200.0, 800.0);
+    rt.key(key(rune::Key::Function(5)));
+    rt.frame(0.016);
+    assert!(rt.state.presenting());
+    assert!(has(&rt, "present-hud"));
+    assert!(has(&rt, "present-matte"), "the scene is focused");
+
+    click(&mut rt, "present-next");
+    assert_eq!(
+        rt.state.slideshow.as_ref().expect("presenting").slide,
+        1,
+        "one click moves one slide, not two"
+    );
+    click(&mut rt, "present-next");
+    assert_eq!(rt.state.slideshow.as_ref().expect("presenting").slide, 2);
+    click(&mut rt, "present-prev");
+    assert_eq!(rt.state.slideshow.as_ref().expect("presenting").slide, 1);
+
+    click(&mut rt, "present-replay");
+    assert!(matches!(rt.state.modal, Modal::Replay));
+    assert!(rt.state.presenting(), "replaying stays in the presentation");
+    rt.state.close_replay();
+    rt.frame(0.016);
+
+    click(&mut rt, "present-exit");
+    assert!(!rt.state.presenting());
+}
+
+#[test]
+fn a_whole_drawing_presentation_has_no_matte() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("box", 100.0, 100.0));
+    let mut rt = rt_sized(s, 1200.0, 800.0);
+    rt.key(key(rune::Key::Function(5)));
+    rt.frame(0.016);
+    assert!(rt.state.presenting());
+    assert!(!has(&rt, "present-matte"));
 }

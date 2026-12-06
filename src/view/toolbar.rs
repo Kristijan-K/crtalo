@@ -1196,9 +1196,9 @@ pub(super) fn file_menu(
             }),
         )
         .child(
-            item("menu-present", "Present").on_press(|s: &mut AppState| {
+            item("menu-present", "Present  F5").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
-                s.start_presenting();
+                s.start_presenting(tx);
             }),
         )
         .child(el().h(1.0).fill(p.border))

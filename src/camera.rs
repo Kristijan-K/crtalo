@@ -3,10 +3,13 @@
 use crate::scene::Viewport;
 use std::f32::consts::PI;
 
-/// Empty space kept around a fitted slide, in window points.
+/// Empty space kept around a fitted slide, in window points. Presentation now uses its own
+/// proportional margin, so this is kept for replay and export callers.
+#[allow(dead_code)]
 pub const MARGIN: f32 = 48.0;
 
 /// The viewport that shows `rect` in the middle of a window of `size` with a margin.
+#[allow(dead_code)]
 pub fn fit(rect: [f32; 4], size: [f32; 2]) -> Viewport {
     let w = (rect[2] - rect[0]).max(1.0);
     let h = (rect[3] - rect[1]).max(1.0);
@@ -43,6 +46,7 @@ pub fn ease(t: f32) -> f32 {
 }
 
 /// Linear interpolation between two viewports.
+#[allow(dead_code)]
 pub fn lerp(a: &Viewport, b: &Viewport, t: f32) -> Viewport {
     Viewport {
         pan_x: a.pan_x + (b.pan_x - a.pan_x) * t,

@@ -172,6 +172,13 @@ pub(super) fn section(s: &AppState, p: &Palette) -> El {
             .child(small(p, "SCENES"))
             .child(el().grow(1.0))
             .child(
+                button(p, "Present", false)
+                    .key("scenes-present")
+                    .label("Present")
+                    .help("Present from the first slide (F5)")
+                    .on_press_tx(|s: &mut AppState, tx| s.start_presenting(tx)),
+            )
+            .child(
                 button(p, "Suggest scenes", false)
                     .key("scenes-suggest")
                     .label("Suggest scenes")
@@ -259,6 +266,15 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
         .gap(4.0)
         .items_center()
         .child(el().grow(1.0).min_w(0.0).child(name_el))
+        .child(
+            glyph_button(
+                format!("scene-present-{n}"),
+                "scene",
+                "Present from here",
+                p,
+            )
+            .on_press_tx(move |s: &mut AppState, tx| s.start_presenting_at(n - 1, tx)),
+        )
         .child(
             glyph_button(format!("scene-up-{n}"), "chevron-up", "Move scene up", p)
                 .on_press(move |s: &mut AppState| s.move_scene(&up, -1)),
