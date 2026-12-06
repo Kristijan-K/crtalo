@@ -31,6 +31,10 @@ pub struct Headless {
     pub replay_captions: bool,
     /// With `--replay-rest`: what happens to the elements that belong to no scene.
     pub replay_rest: crate::scene_plan::Rest,
+    /// With `--replay-speed`: drawing speed relative to natural hand pace.
+    pub replay_speed: Option<f32>,
+    /// With `--replay-hold`: seconds that replace every scene's own hold.
+    pub replay_hold: Option<f32>,
     /// The picture size in pixels for exports and pictures. 1200x800 when absent.
     pub size: Option<[f32; 2]>,
     /// The dark theme for exports and pictures.
@@ -197,6 +201,30 @@ impl Headless {
                     })?;
                     i += 1;
                 }
+                "--replay-speed" => {
+                    let text = needed()?;
+                    let speed = text
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|s| s.is_finite() && (0.25..=10.0).contains(s));
+                    let Some(speed) = speed else {
+                        return Err(format!("--replay-speed is 0.25 to 10: {text}"));
+                    };
+                    out.replay_speed = Some(speed);
+                    i += 1;
+                }
+                "--replay-hold" => {
+                    let text = needed()?;
+                    let hold = text
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|h| h.is_finite() && (0.0..=30.0).contains(h));
+                    let Some(hold) = hold else {
+                        return Err(format!("--replay-hold is 0 to 30 seconds: {text}"));
+                    };
+                    out.replay_hold = Some(hold);
+                    i += 1;
+                }
                 "--hand-json" => {
                     let text = needed()?;
                     let hand = serde_json::from_str(&text)
@@ -303,6 +331,34 @@ mod tests {
         assert_eq!(fixed.replay_rest, crate::scene_plan::Rest::Overview);
         assert!(parse("--replay --replay-camera zoom").is_err());
         assert!(parse("--replay --replay-rest last").is_err());
+    }
+
+    #[test]
+    fn replay_speed_and_hold_parse_with_their_ranges() {
+        let parsed = parse("--replay --replay-speed 2.5 --replay-hold 10").unwrap();
+        assert_eq!(parsed.replay_speed, Some(2.5));
+        assert_eq!(parsed.replay_hold, Some(10.0));
+        assert_eq!(parse("--replay").unwrap().replay_speed, None);
+        assert_eq!(
+            parse("--replay-speed 0.25").unwrap().replay_speed,
+            Some(0.25)
+        );
+        assert_eq!(parse("--replay-speed 10").unwrap().replay_speed, Some(10.0));
+        assert_eq!(parse("--replay-hold 0").unwrap().replay_hold, Some(0.0));
+        assert_eq!(parse("--replay-hold 30").unwrap().replay_hold, Some(30.0));
+        for bad in [
+            "--replay-speed",
+            "--replay-speed 0.2",
+            "--replay-speed 11",
+            "--replay-speed fast",
+            "--replay-speed inf",
+            "--replay-hold",
+            "--replay-hold -1",
+            "--replay-hold 31",
+            "--replay-hold nan",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]

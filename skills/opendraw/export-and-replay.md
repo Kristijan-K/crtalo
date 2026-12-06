@@ -21,7 +21,9 @@ A replay is reconstructed from the drawing's elements and recorded strokes. It i
 - `width`, `height`: an exact output size, 16 to 4096 pixels on each side; give both. The crop is fitted into the output, centred and never distorted. A portrait video is `width` smaller than `height`. The answer's `frame.pixels` shows the result.
 - `theme`: `light` or `dark`. Pass it explicitly when the result must repeat.
 - `paper`: a colour such as `#fbf8f1`, or `none` for a transparent background (the PNG is RGBA).
-- `seconds`: the length of a replay, from 2 to 60 (default 8), for `mp4` and `gif`. With scenes it goes up to 180.
+- `seconds`: the length of a replay, from 2 to 60 (default 8), for `mp4` and `gif`. With scenes it goes up to 300.
+- `speed`: for `mp4` and `gif`, a drawing speed from 0.25 to 10 where 1 is natural hand pace. The length follows the drawing; give either `seconds` or `speed`, not both. A short drawing at a high speed can be under 2 seconds.
+- `scene_hold`: with scenes, hold on every scene for 0 to 30 seconds, replacing each scene's own hold.
 - `camera`: `auto`, `fixed` or `scenes`. `auto` (the default) uses the scenes when the drawing has any, or its frames, and otherwise a fixed camera. `fixed` frames the whole drawing (or `crop`) for the whole replay. `scenes` moves the camera between scenes in order.
 - `captions`: `true` shows the scene's label as a small lower-third while that scene is on screen. Off by default.
 - `rest`: `overview` (the default), `first` or `skip`. Elements outside every scene are drawn during the closing overview, at the start, or not at all.

@@ -254,6 +254,7 @@ pub fn export(
         ExportFormat::Mp4 => video(
             shot,
             request.seconds,
+            request.speed,
             request.show_tip,
             request.motion,
             out,
@@ -262,6 +263,7 @@ pub fn export(
         ExportFormat::Gif => gif(
             shot,
             request.seconds,
+            request.speed,
             request.show_tip,
             request.motion,
             out,
@@ -287,6 +289,7 @@ fn export_window(
         ExportFormat::Mp4 => chrome::video(
             shot,
             request.seconds,
+            request.speed,
             request.show_tip,
             request.motion,
             &request.script,
@@ -300,6 +303,7 @@ fn export_window(
             let result = chrome::video(
                 shot,
                 request.seconds,
+                request.speed,
                 request.show_tip,
                 request.motion,
                 &request.script,
@@ -334,10 +338,13 @@ pub fn picture(shot: &Shot, directory: &Path) -> Result<Vec<u8>, String> {
     result
 }
 
-/// An H.264 replay.
+/// An H.264 replay. With `speed`, the drawing is paced by that multiplier and `seconds` is the
+/// exact length the caller computed for it; otherwise `seconds` is a total length and its last
+/// half second holds the finished drawing.
 pub fn video(
     shot: &Shot,
     seconds: f64,
+    speed: Option<f32>,
     show_tip: bool,
     motion: Motion,
     out: &Path,
@@ -348,11 +355,25 @@ pub fn video(
     let part = scene.path.with_extension("mp4");
     let frames = (seconds * f64::from(FPS)).ceil() as usize;
     let mut command = program()?;
+    command.args(arguments(shot, &scene.path)).arg("--replay");
+    match speed {
+        Some(speed) => {
+            command.args(["--replay-speed"]);
+            command.arg(speed.to_string());
+        }
+        None => {
+            command.args(["--replay-duration"]);
+            // A scene plan already ends with its own hold; a fixed camera gets half a second on
+            // the finished drawing instead.
+            let duration = if motion.scenes {
+                seconds
+            } else {
+                (seconds - 0.5).max(1.0)
+            };
+            command.arg(duration.to_string());
+        }
+    }
     command
-        .args(arguments(shot, &scene.path))
-        .args(["--replay", "--replay-duration"])
-        // Hold the finished drawing briefly at the end.
-        .arg((seconds - 0.5).max(1.0).to_string())
         .arg("--video")
         .arg(&part)
         .args(["--fps", &FPS.to_string(), "--frames", &frames.to_string()])
@@ -375,6 +396,7 @@ pub fn video(
 pub fn gif(
     shot: &Shot,
     seconds: f64,
+    speed: Option<f32>,
     show_tip: bool,
     motion: Motion,
     out: &Path,
@@ -383,8 +405,16 @@ pub fn gif(
     let name = Uuid::new_v4().simple().to_string();
     let video_path = directory.join(format!("render-{name}.mp4"));
     let part = directory.join(format!("render-{name}.gif"));
-    let result = video(shot, seconds, show_tip, motion, &video_path, directory)
-        .and_then(|()| mp4_to_gif(&video_path, &part, out));
+    let result = video(
+        shot,
+        seconds,
+        speed,
+        show_tip,
+        motion,
+        &video_path,
+        directory,
+    )
+    .and_then(|()| mp4_to_gif(&video_path, &part, out));
     let _ = fs::remove_file(&video_path);
     let _ = fs::remove_file(&part);
     result
@@ -744,6 +774,7 @@ mod tests {
             chrome: true,
             script: Vec::new(),
             motion: Default::default(),
+            speed: None,
         };
         let root = scratch("chrome-svg");
         let error = export(&shot, &request, &root.join("out.svg"), &root).unwrap_err();

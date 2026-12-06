@@ -16,7 +16,7 @@ const MAX_IDS: usize = 500;
 /// Longest label, in characters.
 const MAX_LABEL: usize = 80;
 /// Longest hold a scene may ask for, in seconds.
-const MAX_HOLD: f32 = 10.0;
+const MAX_HOLD: f32 = crate::scenes::MAX_HOLD;
 /// Width over height of a suggested scene when the call names none: 1280 by 800.
 const DEFAULT_ASPECT: f32 = 1.6;
 
@@ -33,6 +33,7 @@ const SET_FIELDS: &[Field] = &[
     ("box", &["size", "wh", "dimensions"]),
     ("label", &["title", "text"]),
     ("hold", &["pause"]),
+    ("speed", &["pace"]),
     ("transition", &[]),
     ("order", &["number"]),
 ];
@@ -54,6 +55,7 @@ struct Wanted {
     size: Option<[f32; 2]>,
     label: Option<String>,
     hold: Option<f32>,
+    speed: Option<f32>,
     transition: Option<Transition>,
     order: Option<u32>,
 }
@@ -144,6 +146,11 @@ fn read_scene(item: &Value, i: usize, problems: &mut Problems) -> Option<Wanted>
         _ => None,
     };
     let hold = object.number("hold", 0.0..=MAX_HOLD, problems);
+    let speed = object.number(
+        "speed",
+        crate::scenes::MIN_SPEED..=crate::scenes::MAX_SPEED,
+        problems,
+    );
     let transition = object.one_of(
         "transition",
         &["glide", "cut"],
@@ -163,6 +170,7 @@ fn read_scene(item: &Value, i: usize, problems: &mut Problems) -> Option<Wanted>
         size,
         label,
         hold,
+        speed,
         transition,
         order: order.map(|n| n.round() as u32),
     })
@@ -208,6 +216,9 @@ fn apply_set(draft: &mut Draft, next: &mut Document, item: &Wanted, problems: &m
         if let Some(hold) = item.hold {
             settings.hold = Some(hold);
         }
+        if let Some(speed) = item.speed {
+            settings.speed = Some(speed);
+        }
         if let Some(transition) = item.transition {
             settings.transition = transition;
         }
@@ -231,6 +242,7 @@ fn apply_set(draft: &mut Draft, next: &mut Document, item: &Wanted, problems: &m
     e.scene = Some(SceneSettings {
         order,
         hold: item.hold,
+        speed: item.speed,
         transition: item.transition.unwrap_or_default(),
     });
     next.elements.push(e);
@@ -309,6 +321,7 @@ fn append_suggested(draft: &mut Draft, next: &mut Document, rects: &[Rect]) {
         e.scene = Some(SceneSettings {
             order: top,
             hold: None,
+            speed: None,
             transition: Transition::Glide,
         });
         next.elements.push(e);
@@ -388,7 +401,8 @@ pub fn listing(document: &Document) -> Vec<Value> {
                 "label": s.label,
                 "at": [geometry::round(l), geometry::round(t)],
                 "box": [geometry::round(r - l), geometry::round(b - t)],
-                "hold": geometry::round(s.hold),
+                "hold": geometry::round(s.hold.unwrap_or(crate::scenes::DEFAULT_HOLD)),
+                "speed": s.speed.map(geometry::round),
                 "transition": transition_name(s.transition),
                 "members": placed.members[i],
             })
@@ -508,7 +522,7 @@ mod tests {
             "scenes",
             json!({"set": [
                 {"at": [0, 0], "box": [300, 200]},
-                {"at": [400, 0], "box": [300, 200], "label": "Shapes", "hold": 1.5, "transition": "cut"},
+                {"at": [400, 0], "box": [300, 200], "label": "Shapes", "hold": 1.5, "speed": 2, "transition": "cut"},
             ]}),
         );
         let list = value["scenes"].as_array().unwrap();
@@ -520,6 +534,8 @@ mod tests {
         assert_eq!(list[0]["transition"], "glide");
         assert_eq!(list[1]["label"], "Shapes");
         assert_eq!(list[1]["hold"], 1.5);
+        assert_eq!(list[1]["speed"], 2.0);
+        assert_eq!(list[0]["speed"], serde_json::Value::Null);
         assert_eq!(list[1]["transition"], "cut");
         assert_eq!(value["revision"], 1);
         assert!(d.document.elements.iter().all(|e| e.kind == "scene"));
@@ -550,13 +566,30 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_speed_and_a_thirty_second_hold_are_kept() {
+        let mut d = tour();
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "a", "hold": 30, "speed": 0.5}]}),
+        );
+        let settings = d.element("a").unwrap().scene.clone().unwrap();
+        assert_eq!(settings.hold, Some(30.0));
+        assert_eq!(settings.speed, Some(0.5));
+        let listed = listing(&d.document);
+        assert_eq!(listed[0]["hold"], 30.0);
+        assert_eq!(listed[0]["speed"], 0.5);
+    }
+
+    #[test]
     fn bad_scenes_are_refused_and_change_nothing() {
         let mut d = tour();
         let before = d.document.clone();
         let long = "x".repeat(MAX_LABEL + 1);
         for args in [
             json!({"set": [{"at": [0, 0], "box": [0, 100]}]}),
-            json!({"set": [{"at": [0, 0], "box": [100, 100], "hold": 11}]}),
+            json!({"set": [{"at": [0, 0], "box": [100, 100], "hold": 31}]}),
+            json!({"set": [{"at": [0, 0], "box": [100, 100], "speed": 0.1}]}),
             json!({"set": [{"at": [0, 0], "box": [100, 100], "label": long}]}),
             json!({"set": [{"id": "inside_a", "box": [100, 100]}]}),
             json!({"set": [{"at": [0, 0]}]}),

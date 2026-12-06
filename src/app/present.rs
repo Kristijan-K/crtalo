@@ -591,6 +591,7 @@ mod tests {
         scene.scene = Some(SceneSettings {
             order: 1,
             hold: None,
+            speed: None,
             transition: Transition::Glide,
         });
         s.store.document.elements.push(scene);

@@ -17,9 +17,9 @@ use std::collections::HashSet;
 /// The shape of a new scene: 16:10, the default export size of 1280 by 800.
 pub const ASPECT: f32 = 1.6;
 /// The longest hold a scene can be given, in seconds.
-pub const MAX_HOLD: f32 = 5.0;
-/// The step of the hold stepper, in seconds.
-pub const HOLD_STEP: f32 = 0.2;
+pub const MAX_HOLD: f32 = 30.0;
+/// The speeds the scene speed stepper cycles through. 1.0 is natural pace and stays unset.
+pub const SPEEDS: [f32; 7] = [0.5, 0.75, 1.0, 1.5, 2.0, 3.0, 4.0];
 /// A drag shorter than this many screen points is a click, which makes no scene.
 const MIN_DRAG: f32 = 8.0;
 
@@ -51,6 +51,7 @@ pub fn new_scene(order: u32, rect: [f32; 4]) -> Element {
     e.scene = Some(SceneSettings {
         order,
         hold: None,
+        speed: None,
         transition: Transition::Glide,
     });
     e
@@ -325,8 +326,12 @@ impl AppState {
         self.commit(next);
     }
 
-    /// Lengthens (`steps` +1) or shortens (-1) a scene's hold by one step, between 0 and 5 seconds.
+    /// Lengthens (`steps` +1) or shortens (-1) a scene's hold between 0 and 30 seconds. The step
+    /// is 0.2 s below 2 s, 0.5 s below 10 s and 1 s above, so long holds stay quick to set.
     pub fn step_scene_hold(&mut self, id: &str, steps: i32) {
+        if steps == 0 {
+            return;
+        }
         let mut next = self.store.document.clone();
         let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
             return;
@@ -336,13 +341,43 @@ impl AppState {
             .as_ref()
             .and_then(|s| s.hold)
             .unwrap_or(DEFAULT_HOLD);
-        let top = (MAX_HOLD / HOLD_STEP).round() as i32;
-        let index = ((current / HOLD_STEP).round() as i32 + steps).clamp(0, top);
-        let hold = (index as f32 * HOLD_STEP * 10.0).round() / 10.0;
+        let step = if current < 2.0 {
+            0.2
+        } else if current < 10.0 {
+            0.5
+        } else {
+            1.0
+        };
+        let hold = ((current + step * steps as f32).clamp(0.0, MAX_HOLD) * 10.0).round() / 10.0;
         if (hold - current).abs() < 1e-6 {
             return;
         }
         e.scene.get_or_insert_with(SceneSettings::default).hold = Some(hold);
+        self.commit(next);
+    }
+
+    /// Cycles a scene's drawing speed through the presets. Steps +1 is faster, -1 slower. A
+    /// natural 1.0 is stored as None so a default scene stays clean.
+    pub fn step_scene_speed(&mut self, id: &str, steps: i32) {
+        if steps == 0 {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
+            return;
+        };
+        let current = e.scene.as_ref().and_then(|s| s.speed).unwrap_or(1.0);
+        let index = SPEEDS
+            .iter()
+            .position(|speed| (speed - current).abs() < 1e-4)
+            .unwrap_or(2);
+        let index = (index as i32 + steps).clamp(0, SPEEDS.len() as i32 - 1) as usize;
+        let value = SPEEDS[index];
+        let speed = (value != 1.0).then_some(value);
+        if speed == e.scene.as_ref().and_then(|s| s.speed) {
+            return;
+        }
+        e.scene.get_or_insert_with(SceneSettings::default).speed = speed;
         self.commit(next);
     }
 
@@ -492,20 +527,50 @@ mod tests {
     }
 
     #[test]
-    fn hold_steps_in_fifths_of_a_second_within_zero_and_five() {
+    fn hold_steps_adapt_and_stay_within_zero_and_thirty() {
         let mut s = state();
         s.store.document.elements.push(scene("a", 1, 0.0, 0.0));
         s.step_scene_hold("a", 1);
         let hold = |s: &AppState| s.store.document.elements[0].scene.as_ref().unwrap().hold;
         assert_eq!(hold(&s), Some(0.8));
-        for _ in 0..40 {
+        // From 2 s the step becomes 0.5 s, and from 10 s it becomes 1 s.
+        s.step_scene_hold("a", 6);
+        assert_eq!(hold(&s), Some(2.0));
+        s.step_scene_hold("a", 1);
+        assert_eq!(hold(&s), Some(2.5));
+        for _ in 0..100 {
             s.step_scene_hold("a", 1);
         }
-        assert_eq!(hold(&s), Some(5.0));
-        for _ in 0..60 {
+        assert_eq!(hold(&s), Some(30.0));
+        for _ in 0..200 {
             s.step_scene_hold("a", -1);
         }
         assert_eq!(hold(&s), Some(0.0));
+    }
+
+    #[test]
+    fn speed_steps_cycle_the_presets_and_store_natural_as_unset() {
+        let mut s = state();
+        s.store.document.elements.push(scene("a", 1, 0.0, 0.0));
+        let speed = |s: &AppState| s.store.document.elements[0].scene.as_ref().unwrap().speed;
+        assert_eq!(speed(&s), None);
+        s.step_scene_speed("a", 1);
+        assert_eq!(speed(&s), Some(1.5));
+        s.step_scene_speed("a", 1);
+        assert_eq!(speed(&s), Some(2.0));
+        for _ in 0..10 {
+            s.step_scene_speed("a", 1);
+        }
+        assert_eq!(speed(&s), Some(4.0));
+        for _ in 0..10 {
+            s.step_scene_speed("a", -1);
+        }
+        assert_eq!(speed(&s), Some(0.5));
+        s.step_scene_speed("a", 2);
+        assert_eq!(speed(&s), None, "1.0 stores as None");
+        s.step_scene_speed("a", 1);
+        s.step_scene_speed("a", -1);
+        assert_eq!(speed(&s), None, "1.0 stores as None");
     }
 
     #[test]

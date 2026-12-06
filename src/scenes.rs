@@ -10,6 +10,14 @@ use std::collections::HashMap;
 pub const DEFAULT_HOLD: f32 = 0.6;
 /// Seconds the camera holds on the last scene, and on the closing overview.
 pub const LAST_HOLD: f32 = 1.2;
+/// The longest hold a scene or a replay may ask for, in seconds.
+pub const MAX_HOLD: f32 = 30.0;
+/// The slowest a drawing may be played, as a multiplier of natural hand pace.
+pub const MIN_SPEED: f32 = 0.25;
+/// The fastest a drawing may be played, as a multiplier of natural hand pace.
+pub const MAX_SPEED: f32 = 10.0;
+/// The speed of a replay that does not ask for another, as a multiplier of natural hand pace.
+pub const DEFAULT_SPEED: f32 = 1.0;
 /// How far, in world units, a box grows on each side when suggested scenes are grouped.
 const GROUP_REACH: f32 = 120.0;
 /// Margin around a suggested scene, as a fraction of its size.
@@ -23,11 +31,31 @@ pub struct Scene {
     pub rect: [f32; 4],
     pub order: u32,
     pub label: Option<String>,
-    /// Seconds the camera holds on the scene.
-    pub hold: f32,
+    /// Seconds the camera holds on the scene, when the scene sets one explicitly.
+    pub hold: Option<f32>,
+    /// Drawing speed multiplier for this scene, when it sets one explicitly.
+    pub speed: Option<f32>,
     pub transition: Transition,
     /// True when the scene is a frame used as a scene because the drawing has no scene elements.
     pub from_frame: bool,
+}
+
+impl Scene {
+    /// Seconds the camera holds on this scene. A replay-level override wins, then the scene's own
+    /// hold, then LAST_HOLD for a last scene with no closing overview, else DEFAULT_HOLD.
+    pub fn effective_hold(
+        &self,
+        override_hold: Option<f32>,
+        is_last_without_overview: bool,
+    ) -> f32 {
+        override_hold
+            .or(self.hold)
+            .unwrap_or(if is_last_without_overview {
+                LAST_HOLD
+            } else {
+                DEFAULT_HOLD
+            })
+    }
 }
 
 /// The scenes of a drawing in replay order: scene elements sorted by their number, then by
@@ -56,6 +84,7 @@ pub fn scenes(doc: &Document) -> Vec<Scene> {
                 let settings = SceneSettings {
                     order,
                     hold: None,
+                    speed: None,
                     transition: Transition::Glide,
                 };
                 (order, index, scene_of(e, settings, true))
@@ -72,7 +101,8 @@ fn scene_of(e: &Element, settings: SceneSettings, from_frame: bool) -> Scene {
         rect: normalised(e),
         order: settings.order,
         label: e.label.clone().filter(|s| !s.trim().is_empty()),
-        hold: settings.hold.unwrap_or(DEFAULT_HOLD),
+        hold: settings.hold,
+        speed: settings.speed,
         transition: settings.transition,
         from_frame,
     }
@@ -223,6 +253,7 @@ mod tests {
         e.scene = Some(SceneSettings {
             order,
             hold: None,
+            speed: None,
             transition: Transition::Glide,
         });
         e
@@ -410,6 +441,39 @@ mod tests {
         // A plain element without replay settings writes no scene key at all.
         let plain = serde_json::to_string(&shape_for_round_trip()).unwrap();
         assert!(!plain.contains(r#""scene""#), "{plain}");
+    }
+
+    #[test]
+    fn effective_hold_prefers_an_override_then_the_scene_then_the_last_default() {
+        let mut scene = scenes(&doc(vec![scene_at("s", 1, 0.0, 0.0, 10.0, 10.0)]))
+            .pop()
+            .expect("a scene");
+        assert!((scene.effective_hold(None, false) - DEFAULT_HOLD).abs() < 1e-6);
+        assert!((scene.effective_hold(None, true) - LAST_HOLD).abs() < 1e-6);
+        scene.hold = Some(2.5);
+        assert!((scene.effective_hold(None, false) - 2.5).abs() < 1e-6);
+        assert!((scene.effective_hold(None, true) - 2.5).abs() < 1e-6);
+        assert!((scene.effective_hold(Some(7.0), true) - 7.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_scene_speed_is_optional_and_old_files_still_load() {
+        let d = doc(vec![scene_at("s", 1, 0.0, 0.0, 10.0, 10.0)]);
+        let saved = serde_json::to_string(&d).unwrap();
+        assert!(
+            !saved.contains(r#""speed""#),
+            "absent speed writes nothing: {saved}"
+        );
+        let loaded: Document = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.elements[0].scene.as_ref().unwrap().speed, None);
+        let mut fast = d.clone();
+        fast.elements[0].scene.as_mut().unwrap().speed = Some(2.0);
+        let saved = serde_json::to_string(&fast).unwrap();
+        assert!(saved.contains(r#""speed":2.0"#), "{saved}");
+        let loaded: Document = serde_json::from_str(&saved).unwrap();
+        assert_eq!(loaded.elements[0].scene.as_ref().unwrap().speed, Some(2.0));
+        let found = scenes(&loaded);
+        assert_eq!(found[0].speed, Some(2.0));
     }
 
     fn shape_for_round_trip() -> Element {

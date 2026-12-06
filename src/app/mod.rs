@@ -43,7 +43,7 @@ pub use replay_bar::{ReplayBar, Speed};
 #[allow(unused_imports)]
 pub use command::{Align2, Command, Defaults, Tool};
 pub use document::{ExportFormat, close, close_request};
-pub use export::{ExportSizeMode, ExportState};
+pub use export::{ExportPaceMode, ExportSizeMode, ExportState};
 pub use insert::{InsertKind, InsertOptions};
 pub use keys::on_key;
 #[allow(unused_imports)]
@@ -297,19 +297,29 @@ impl AppState {
             .or_else(|| arg_value("--file"))
             .map(PathBuf::from);
         let (document, opened, error) = startup_document(path);
-        let until = Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
-            .ok()
-            .and_then(|h| h.until);
+        let headless = Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
+            .unwrap_or_else(|e| {
+                eprintln!("OpenDraw: {e}");
+                std::process::exit(2);
+            });
+        let until = headless.until;
         let replay_settings = if std::env::args().any(|a| a == "--replay") || until.is_some() {
-            // "natural" keeps the hand's own unhurried pace; anything else is the wanted length.
-            let target = match arg_value("--replay-duration").as_deref() {
-                Some("natural") => None,
-                Some(v) => Some(v.parse::<f64>().unwrap_or(8.0).clamp(0.05, 24.0 * 3_600.0)),
-                None => Some(8.0),
+            // --replay-speed is a drawing multiplier; otherwise "natural" keeps the hand's own
+            // unhurried pace and anything else is the wanted total length.
+            let pace = match headless.replay_speed {
+                Some(speed) => crate::replay::ReplayPace::Speed(speed),
+                None => match arg_value("--replay-duration").as_deref() {
+                    Some("natural") => crate::replay::ReplayPace::Speed(1.0),
+                    Some(v) => crate::replay::ReplayPace::Duration(
+                        v.parse::<f64>().unwrap_or(8.0).clamp(0.05, 24.0 * 3_600.0) as f32,
+                    ),
+                    None => crate::replay::ReplayPace::Duration(8.0),
+                },
             };
             Some((
                 document.clone(),
-                target.map(|t| t as f32),
+                pace,
+                headless.replay_hold,
                 std::env::args().any(|a| a == "--replay-tip"),
             ))
         } else {
@@ -341,17 +351,12 @@ impl AppState {
             )),
             !snapshot_only && !canvas_only,
         );
-        let headless = Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
-            .unwrap_or_else(|e| {
-                eprintln!("OpenDraw: {e}");
-                std::process::exit(2);
-            });
         let mine_hand = headless.hand.or_else(hand::saved);
         let canvas = headless.size.unwrap_or([1200.0, 800.0]);
-        let replay = replay_settings.map(|(document, target, tip)| {
-            let prepared = crate::replay::ReplayPlan::only_themed(
+        let replay = replay_settings.map(|(document, pace, hold, tip)| {
+            let prepared = crate::replay::ReplayPlan::only_themed_pace(
                 &document,
-                target,
+                pace,
                 mine_hand.as_ref(),
                 headless.only.as_ref(),
                 headless.dark,
@@ -362,7 +367,8 @@ impl AppState {
                 .then(|| {
                     crate::scene_plan::ScenePlan::new(
                         &document,
-                        target,
+                        pace,
+                        hold,
                         mine_hand.as_ref(),
                         headless.dark,
                         canvas[0] / canvas[1],

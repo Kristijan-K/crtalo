@@ -110,6 +110,9 @@ pub struct SceneSettings {
     /// Seconds the camera holds on the scene after its ink is drawn. Absent means the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hold: Option<f32>,
+    /// Drawing speed multiplier for this scene, relative to the replay's pace. Absent means 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed: Option<f32>,
     /// How the camera reaches this scene from the previous one.
     #[serde(default)]
     pub transition: Transition,

@@ -3,7 +3,7 @@
 //! Controls that a format cannot use are not shown rather than accepted and thrown away. The app
 //! window option renders a window around the drawing; it is not a recording of UI activity.
 use super::{Palette, button, centred, panel, scroll_body, small, title};
-use crate::app::{AppState, ExportSizeMode};
+use crate::app::{AppState, ExportPaceMode, ExportSizeMode};
 use crate::export::spec::{self, Camera, Crop, Format, Orientation, Theme};
 use rune::tok::type_;
 use rune::{Color, El, col, el, row, text, text_input};
@@ -80,10 +80,60 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
     body = body.child(small(p, "THEME")).child(themes);
 
     if s.export.format.is_video() {
-        body = body.child(small(p, "REPLAY")).child(
-            row()
-                .gap(8.0)
-                .center_y()
+        let mut pace = row()
+            .gap(6.0)
+            .center_y()
+            .child(
+                button(p, "Speed", s.export.pace == ExportPaceMode::Speed)
+                    .key("export-pace-speed")
+                    .label("Pace the drawing by speed")
+                    .on_press(|s: &mut AppState| s.set_export_pace(ExportPaceMode::Speed)),
+            )
+            .child(
+                button(p, "Length", s.export.pace == ExportPaceMode::Length)
+                    .key("export-pace-length")
+                    .label("Pace the drawing by total length")
+                    .on_press(|s: &mut AppState| s.set_export_pace(ExportPaceMode::Length)),
+            );
+        if s.export.pace == ExportPaceMode::Speed {
+            for speed in [0.5_f32, 1.0, 2.0, 4.0] {
+                let active = s
+                    .export
+                    .speed
+                    .text
+                    .trim()
+                    .parse::<f32>()
+                    .is_ok_and(|v| (v - speed).abs() < 1e-4);
+                pace = pace.child(
+                    button(p, format!("{speed}×"), active)
+                        .key(format!("export-speed-{speed}"))
+                        .label(format!("Draw at {speed} times natural pace"))
+                        .on_press(move |s: &mut AppState| s.set_export_speed(speed)),
+                );
+            }
+            pace = pace.child(
+                text_input(&s.export.speed, type_::BODY)
+                    .key("export-speed")
+                    .label("Drawing speed, 1 is natural pace")
+                    .single_line()
+                    .on_edit(|s: &mut AppState| &mut s.export.speed)
+                    .caret(p.accent, p.wash)
+                    .color(p.ink)
+                    .w(58.0)
+                    .h(32.0)
+                    .padding(6.0)
+                    .radius(6.0)
+                    .fill(p.wash),
+            );
+            pace = pace.child(small(
+                p,
+                match s.export_speed_seconds() {
+                    Some(seconds) => format!("≈ {seconds:.1} s · 0.25 to 10"),
+                    None => "0.25 to 10".into(),
+                },
+            ));
+        } else {
+            pace = pace
                 .child(
                     text_input(&s.export.seconds, type_::BODY)
                         .key("export-seconds")
@@ -101,14 +151,16 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                 .child(small(
                     p,
                     format!("seconds · {} to {}", spec::MIN_SECONDS, s.export_longest()),
-                ))
-                .child(
-                    button(p, "Pen tip", s.export.show_tip)
-                        .key("export-pen")
-                        .label("Show the moving pen")
-                        .help("Widen the crop to keep the pen and its travel in the video")
-                        .on_press(|s: &mut AppState| s.toggle_export_tip()),
-                ),
+                ));
+        }
+        body = body.child(small(p, "REPLAY")).child(
+            pace.child(
+                button(p, "Pen tip", s.export.show_tip)
+                    .key("export-pen")
+                    .label("Show the moving pen")
+                    .help("Widen the crop to keep the pen and its travel in the video")
+                    .on_press(|s: &mut AppState| s.toggle_export_tip()),
+            ),
         );
     }
 
@@ -209,6 +261,22 @@ fn camera_row(s: &AppState, p: &Palette) -> El {
                 .help("A small label with the scene's number and name, shown while the camera is on that scene. Off by default.")
                 .on_press(|s: &mut AppState| s.toggle_export_captions()),
         );
+        line = line
+            .child(
+                text_input(&s.export.scene_hold, type_::BODY)
+                    .key("export-scene-hold")
+                    .label("Hold on each scene in seconds; blank keeps each scene's own")
+                    .single_line()
+                    .on_edit(|s: &mut AppState| &mut s.export.scene_hold)
+                    .caret(p.accent, p.wash)
+                    .color(p.ink)
+                    .w(58.0)
+                    .h(32.0)
+                    .padding(6.0)
+                    .radius(6.0)
+                    .fill(p.wash),
+            )
+            .child(small(p, "hold s · blank = per-scene"));
     }
     line
 }

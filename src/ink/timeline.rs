@@ -281,6 +281,26 @@ impl Track {
 }
 
 impl Timeline {
+    /// The same drawing played `factor` times as fast: every time is divided by `factor`, so
+    /// strokes, travel and pauses keep their proportions at any speed.
+    pub fn scaled(mut self, factor: f32) -> Self {
+        let factor = f64::from(factor.max(1e-6));
+        let scale = 1.0 / factor;
+        self.duration = (f64::from(self.duration) * scale) as f32;
+        self.natural = (f64::from(self.natural) * scale) as f32;
+        for t in &mut self.tracks {
+            t.left *= scale;
+            t.travel *= scale;
+            t.start *= scale;
+            t.end *= scale;
+        }
+        for stage in &mut self.stages {
+            stage.start = (f64::from(stage.start) * scale) as f32;
+            stage.end = (f64::from(stage.end) * scale) as f32;
+        }
+        self
+    }
+
     /// When stroke `i` is drawn, as start and end seconds.
     pub fn stroke(&self, i: usize) -> Option<(f32, f32)> {
         self.tracks.get(i).map(|t| (t.start as f32, t.end as f32))
