@@ -18,6 +18,12 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.modal == Modal::Files {
         return s.files_key(ev, tx);
     }
+    // Escape leaves the tour before a canvas shortcut sees it; the tour never traps the
+    // keyboard, so the real controls stay usable while it is open.
+    if s.modal == Modal::None && s.guide.tour.is_some() && matches!(ev.key, Key::Escape) {
+        s.skip_tour();
+        return true;
+    }
     if matches!(ev.key, Key::Escape) {
         if s.paste_choice.take().is_some() {
             return true;
@@ -43,6 +49,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Timeline => s.close_timeline_edit(),
             Modal::Chart => s.close_chart_edit(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
+            Modal::Welcome => s.welcome_skip(),
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
             Modal::None if s.presenting() => s.stop_presenting(),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),

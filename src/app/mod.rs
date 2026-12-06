@@ -11,6 +11,7 @@ mod edit;
 pub mod export;
 pub mod files;
 mod gesture;
+pub mod guide;
 pub mod hand;
 pub mod headless;
 pub mod history;
@@ -95,6 +96,8 @@ pub enum Modal {
     /// The "My hand" calibration view: the canvas is replaced by six prompts.
     Calibrate,
     Help,
+    /// The first-run welcome. See guide.rs.
+    Welcome,
     ConfirmDiscard,
     /// The replay bar is open; the canvas shows the replay and editing is off.
     Replay,
@@ -211,6 +214,8 @@ pub struct AppState {
     pub changes: changes::ChangeSet,
     /// Recovery copies of an untitled drawing, and the banner offering one. See recovery.rs.
     pub recovery: recovery::RecoveryState,
+    /// The first-run welcome and the guided tour. Window state only, and never in the drawing.
+    pub guide: guide::Guide,
     pub cursor: Option<[f32; 2]>,
     pub canvas_size: [f32; 2],
     pub status: String,
@@ -308,6 +313,21 @@ impl AppState {
         let recents_path = std::env::var_os("OPENDRAW_RECENT_FILE")
             .map(PathBuf::from)
             .or_else(|| (!snapshot_only && !canvas_only).then(|| app_data().join("recent.json")));
+        // First-run detection is decided here but the welcome is opened by setup(), after
+        // recovery detection. Every scripted, headless, replay or test invocation is quiet, and
+        // so is any run asked to open a document, even one that could not be loaded.
+        let argv: Vec<String> = std::env::args().skip(1).collect();
+        let has_work =
+            guide::requests_document(&argv) || file.is_some() || !document.elements.is_empty();
+        let scripted = guide::scripted_invocation(&argv) || rune::is_headless();
+        let guide = guide::Guide::start(
+            scripted,
+            has_work,
+            guide::has_existing_user_evidence(&guide::EvidencePaths::current(
+                recents_path.as_deref(),
+            )),
+            !snapshot_only && !canvas_only,
+        );
         let headless = Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
             .unwrap_or_else(|e| {
                 eprintln!("OpenDraw: {e}");
@@ -433,6 +453,7 @@ impl AppState {
             versions: Default::default(),
             changes: Default::default(),
             recovery: Default::default(),
+            guide,
             cursor: None,
             canvas_size: [1200.0, 800.0],
             status: status.into(),
@@ -600,6 +621,8 @@ impl AppState {
         if ends_run {
             self.cancel_ai();
         }
+        // A stroke or shape that just landed can complete the current tour step.
+        self.guide_tick();
         committed
     }
 }
@@ -667,7 +690,10 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());
+    // Recovery comes first: a waiting copy is a decision for the person, never something a
+    // first-run card covers.
     s.find_recovery_offer();
+    s.auto_welcome();
     if let Ok(mut slot) = s.waker.lock() {
         *slot = Some(waker);
     }

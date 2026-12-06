@@ -1,11 +1,14 @@
 //! Dialogs.
-use super::{Palette, button, centred, panel, scroll_body, small, title};
+use super::{Palette, button, centred, guide, panel, scroll_body, small, title};
 use crate::app::{AppState, Modal};
 use crate::themes::Row as ThemeRow;
 use rune::tok::type_;
 use rune::{Color, El, col, el, row, text, text_input};
 
 pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+    if s.modal == Modal::Welcome {
+        return guide::welcome(s, w, h, p);
+    }
     if s.modal == Modal::Picker {
         return component_picker(w, h, p);
     }
@@ -51,7 +54,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         | Modal::Export
         | Modal::Files
         | Modal::Timeline
-        | Modal::Chart => body,
+        | Modal::Chart
+        | Modal::Welcome => body,
         Modal::StampName => body
             .child(small(p, "STAMP"))
             .child(title(
@@ -217,6 +221,12 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             let buttons = row()
                 .gap(8.0)
                 .child(
+                    button(p, s.guide.tutorial_label(), false)
+                        .key("settings-tour")
+                        .on_press(|s: &mut AppState| s.start_tour()),
+                )
+                .child(el().grow(1.0))
+                .child(
                     button(p, "Cancel", false)
                         .on_press(|s: &mut AppState| s.modal = Modal::None),
                 )
@@ -267,12 +277,26 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         p,
                         "Space+drag  Pan          A / L  click, click: connector between two points",
                     ))
-                    .child(small(p, "Ctrl+Shift+S  Save as")),
+                    .child(small(p, "Ctrl+Shift+S  Save as"))
+                    .child(small(
+                        p,
+                        "The guided tour walks through the real Pen, shape, Region, AI and Export controls.",
+                    )),
             ))
             .child(
-                button(p, "Close", true)
-                    .key("help-close")
-                    .on_press(|s: &mut AppState| s.modal = Modal::None),
+                row()
+                    .gap(8.0)
+                    .child(
+                        button(p, s.guide.tutorial_label(), false)
+                            .key("help-tour")
+                            .on_press(|s: &mut AppState| s.start_tour()),
+                    )
+                    .child(el().grow(1.0))
+                    .child(
+                        button(p, "Close", true)
+                            .key("help-close")
+                            .on_press(|s: &mut AppState| s.modal = Modal::None),
+                    ),
             ),
         Modal::ConfirmDiscard => {
             let mut body = body

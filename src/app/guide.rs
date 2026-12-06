@@ -1,0 +1,753 @@
+//! The first-run welcome and the guided tour of the real controls.
+//!
+//! The tour is not a slide show: every step names keyed controls that the window actually
+//! lays out (`tool-pen`, `tool-rect`, `open-ai`, `file-menu-trigger`), and the view
+//! spotlights them from `Cx::window_layout`. Someone can use the real toolbar and draw on the
+//! real canvas while it is open; the overlay never puts a scrim over the target.
+//!
+//! Onboarding state is kept in `$XDG_CONFIG_HOME/opendraw/onboarding.json` and only ever
+//! writes that file. Nothing here touches settings, models, MCP or the drawing itself.
+use super::document::app_data;
+use super::{AppState, Modal, Tool};
+use crate::ai::Settings;
+use crate::app::hand;
+use crate::stamps;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+/// The onboarding file format this build understands. A newer file is left untouched.
+pub const VERSION: u32 = 1;
+
+/// What the person has to do for a tour step to count as tried.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Requirement {
+    /// Select the Pen and make a mark with it.
+    Pen,
+    /// Any new element or mark committed on the canvas.
+    Mark,
+    /// Mark a Region on the canvas.
+    Region,
+    /// A look-only step.
+    None,
+}
+
+/// One stop on the tour. `targets` are real element keys, in preference order; a target the
+/// responsive toolbar hid is skipped and the step becomes optional.
+#[derive(Clone, Copy)]
+pub struct Step {
+    pub title: &'static str,
+    pub body: &'static str,
+    pub targets: &'static [&'static str],
+    pub requirement: Requirement,
+}
+
+pub const STEPS: &[Step] = &[
+    Step {
+        title: "Start with the Pen",
+        body: "Click Pen in the toolbar, then draw a stroke anywhere on the canvas. \
+               Pressure, tilt and the eraser work with a tablet. Everything stays on this computer.",
+        targets: &["tool-pen"],
+        requirement: Requirement::Pen,
+    },
+    Step {
+        title: "Make a shape",
+        body: "Choose Rectangle, or Arrow, and drag one out on the canvas. \
+               Select can move and resize what you make.",
+        targets: &["tool-rect", "tool-arrow"],
+        requirement: Requirement::Mark,
+    },
+    Step {
+        title: "Mark a region",
+        body: "Region marks part of the canvas for Tidy or AI. On smaller windows it lives \
+               under More tools. This step is optional; press Next when you have had a look.",
+        targets: &["tool-region", "tool-more"],
+        requirement: Requirement::Region,
+    },
+    Step {
+        title: "AI, only when you ask",
+        body: "The AI button opens a chat that can draw here. OpenDraw sends nothing until \
+               you write a prompt and press Enter, and you can cancel a run at any time.",
+        targets: &["open-ai"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "Save and export",
+        body: "The File menu holds New, Open, Save and Export: PNG, SVG, PDF or a replay video. \
+               Drawings are ordinary files you choose the place for.",
+        targets: &["file-menu-trigger"],
+        requirement: Requirement::None,
+    },
+    Step {
+        title: "You are ready",
+        body: "Doodle, diagram, or annotate a screenshot. Reopen this tour any time from \
+               Help or Settings.",
+        targets: &[],
+        requirement: Requirement::None,
+    },
+];
+
+/// The tour's place: which step, which ones were tried, and the revision each started from.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tour {
+    pub step: usize,
+    done: [bool; STEPS.len()],
+    entry_revision: [u64; STEPS.len()],
+    entry_elements: [usize; STEPS.len()],
+}
+
+impl Tour {
+    fn new(revision: u64, elements: usize) -> Self {
+        let mut tour = Self {
+            step: 0,
+            done: [false; STEPS.len()],
+            entry_revision: [u64::MAX; STEPS.len()],
+            entry_elements: [usize::MAX; STEPS.len()],
+        };
+        tour.enter(0, revision, elements);
+        tour
+    }
+
+    fn enter(&mut self, step: usize, revision: u64, elements: usize) {
+        if step < STEPS.len() && self.entry_revision[step] == u64::MAX {
+            self.entry_revision[step] = revision;
+            self.entry_elements[step] = elements;
+            self.done[step] = STEPS[step].requirement == Requirement::None;
+        }
+    }
+
+    pub fn is_done(&self, step: usize) -> bool {
+        self.done.get(step).copied().unwrap_or(false)
+    }
+
+    fn mark(&mut self, step: usize) {
+        if let Some(done) = self.done.get_mut(step) {
+            *done = true;
+        }
+    }
+
+    fn baseline(&self, step: usize) -> (u64, usize) {
+        (
+            self.entry_revision.get(step).copied().unwrap_or(0),
+            self.entry_elements.get(step).copied().unwrap_or(0),
+        )
+    }
+}
+
+/// What a fresh start knows about the person. Missing settings alone is not evidence of a new
+/// user: a settings folder, recents, a taught hand, saved stamps or a recovery copy all count.
+#[derive(Clone, Debug, Default)]
+pub struct EvidencePaths {
+    pub config_dir: Option<PathBuf>,
+    pub settings: Option<PathBuf>,
+    pub recents: Option<PathBuf>,
+    pub hand: Option<PathBuf>,
+    pub stamps: Option<PathBuf>,
+}
+
+impl EvidencePaths {
+    /// The paths this run would use. `recents` is the already-resolved recent list, so an
+    /// OPENDRAW_RECENT_FILE override is honoured.
+    pub fn current(recents: Option<&Path>) -> Self {
+        let config_dir = config_dir();
+        Self {
+            settings: Some(Settings::path()),
+            recents: recents
+                .map(Path::to_path_buf)
+                .or_else(|| Some(app_data().join("recent.json"))),
+            hand: hand::default_path(),
+            stamps: stamps::dir(),
+            config_dir,
+        }
+    }
+}
+
+fn dir_has_entries(path: &Path) -> bool {
+    std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
+}
+
+/// Whether anything on disk says this person has used OpenDraw before.
+pub fn has_existing_user_evidence(paths: &EvidencePaths) -> bool {
+    let exists = |path: &Option<PathBuf>| path.as_deref().is_some_and(Path::exists);
+    paths
+        .config_dir
+        .as_deref()
+        .is_some_and(|p| p.exists() || dir_has_entries(p))
+        || exists(&paths.settings)
+        || exists(&paths.recents)
+        || exists(&paths.hand)
+        || paths.stamps.as_deref().is_some_and(dir_has_entries)
+}
+
+/// Everything the first-run decision needs. Kept plain so the policy can be tested without a
+/// window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct StartupFacts {
+    /// `--snap`, `--script`, `--video`, `--window-script`, `--replay`, `--headless-document`,
+    /// any Rune headless run, `--canvas-only`, and so on.
+    pub scripted: bool,
+    /// A test process must never be prompted or shown a welcome.
+    pub testing: bool,
+    /// A drawing was opened on the command line.
+    pub file_open: bool,
+    /// The untitled drawing already has content.
+    pub has_elements: bool,
+    /// A recovery copy is waiting for a decision.
+    pub recovery: bool,
+    /// The person has used OpenDraw before.
+    pub evidence: bool,
+    /// The welcome was already shown once.
+    pub welcome_seen: bool,
+    /// The onboarding file came from a newer build that this one must not overwrite.
+    pub foreign_state: bool,
+}
+
+/// A welcome is automatic only for a genuinely blank first start. Existing work, recovery and
+/// any scripted invocation win; the explicit Help/Settings entry keeps working regardless.
+pub fn should_show_welcome(f: &StartupFacts) -> bool {
+    !f.scripted
+        && !f.testing
+        && !f.file_open
+        && !f.has_elements
+        && !f.recovery
+        && !f.evidence
+        && !f.welcome_seen
+        && !f.foreign_state
+}
+
+/// The command-line mode the app is in. A flag that only changes the drawing's size is not
+/// scripted; anything that drives the window, renders offscreen or opens a file is.
+pub fn scripted_invocation(args: &[String]) -> bool {
+    const FLAGS: &[&str] = &[
+        "--snap",
+        "--tree",
+        "--video",
+        "--script",
+        "--trace",
+        "--strip",
+        "--html",
+        "--frames",
+        "--out",
+        "--window-script",
+        "--replay",
+        "--headless-document",
+        "--playground",
+        "--export",
+        "--canvas-only",
+        "--serve",
+    ];
+    args.iter().any(|arg| {
+        FLAGS.iter().any(|flag| {
+            arg == flag
+                || arg
+                    .strip_prefix(flag)
+                    .is_some_and(|rest| rest.starts_with('='))
+        })
+    })
+}
+
+/// Whether the command line asked for a document, even one that failed to load. A request is
+/// existing business, not a first run.
+pub fn requests_document(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        matches!(arg.as_str(), "--file" | "--headless-document")
+            || arg.starts_with("--file=")
+            || arg.starts_with("--headless-document=")
+    })
+}
+
+/// The on-disk record. New fields get defaults, and the version guards a file written by a
+/// newer build.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Record {
+    pub version: u32,
+    pub welcome_seen: bool,
+    pub tour_completed: bool,
+}
+
+impl Default for Record {
+    fn default() -> Self {
+        Self {
+            version: VERSION,
+            welcome_seen: false,
+            tour_completed: false,
+        }
+    }
+}
+
+impl Record {
+    /// Reads `path`. The bool is true for a file from a newer build, which is read but never
+    /// rewritten.
+    pub fn read(path: &Path) -> (Self, bool) {
+        let Ok(bytes) = std::fs::read(path) else {
+            return (Self::default(), false);
+        };
+        match serde_json::from_slice::<Self>(&bytes) {
+            Ok(record) if record.version > VERSION => (record, true),
+            Ok(record) => (record, false),
+            Err(_) => (Self::default(), false),
+        }
+    }
+
+    /// Writes `path` atomically, creating its folder. Only this record's fields are written.
+    pub fn write(&self, path: &Path) -> Result<(), String> {
+        let parent = path.parent().ok_or("Onboarding state has no folder")?;
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        let temp = path.with_extension("json.tmp");
+        let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
+        std::fs::write(&temp, bytes).map_err(|e| e.to_string())?;
+        std::fs::rename(&temp, path).map_err(|e| e.to_string())
+    }
+}
+
+/// `$XDG_CONFIG_HOME/opendraw`, or `~/.config/opendraw`.
+pub fn config_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME")
+                .filter(|v| !v.is_empty())
+                .map(|home| PathBuf::from(home).join(".config"))
+        })?;
+    Some(base.join("opendraw"))
+}
+
+/// Where onboarding state is kept. `OPENDRAW_ONBOARDING_FILE` is for scratch runs and demos;
+/// scripted runs never pass `persist`.
+pub fn state_path() -> Option<PathBuf> {
+    std::env::var_os("OPENDRAW_ONBOARDING_FILE")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .or_else(|| config_dir().map(|dir| dir.join("onboarding.json")))
+}
+
+/// The window's onboarding state, separate from the drawing and never part of an export.
+#[derive(Clone, Debug)]
+pub struct Guide {
+    pub tour: Option<Tour>,
+    /// The welcome was shown (or skipped) once; it will not open by itself again.
+    pub welcome_seen: bool,
+    /// The whole tour was finished at least once.
+    pub tour_completed: bool,
+    /// This invocation is a snapshot, script, replay, headless or test run.
+    pub scripted: bool,
+    /// A drawing was opened or the untitled canvas is not blank.
+    pub existing_work: bool,
+    /// Files on disk show a returning user.
+    pub evidence: bool,
+    /// A newer build wrote the state file; never overwrite it.
+    foreign_state: bool,
+    /// Unit-test helper state (a test process must not auto-open a welcome).
+    pub(crate) testing: bool,
+    path: Option<PathBuf>,
+}
+
+impl Default for Guide {
+    fn default() -> Self {
+        Self {
+            tour: None,
+            welcome_seen: false,
+            tour_completed: false,
+            scripted: false,
+            existing_work: false,
+            evidence: false,
+            foreign_state: false,
+            testing: true,
+            path: None,
+        }
+    }
+}
+
+impl Guide {
+    /// Reads state for a real window. `persist` is false for every scripted or headless run.
+    pub fn start(scripted: bool, existing_work: bool, evidence: bool, persist: bool) -> Self {
+        let path = (!scripted && persist).then(state_path).flatten();
+        let (record, foreign_state) = path
+            .as_deref()
+            .map(Record::read)
+            .unwrap_or((Record::default(), false));
+        Self {
+            tour: None,
+            welcome_seen: record.welcome_seen,
+            tour_completed: record.tour_completed,
+            scripted,
+            existing_work,
+            evidence,
+            foreign_state,
+            // A unit-test process must not pop a welcome if it builds a real AppState.
+            testing: cfg!(test),
+            path,
+        }
+    }
+
+    /// The label of the Help/Settings entry.
+    pub fn tutorial_label(&self) -> &'static str {
+        if self.tour_completed {
+            "Restart tutorial"
+        } else {
+            "Start tutorial"
+        }
+    }
+
+    pub fn current_step(&self) -> Option<&'static Step> {
+        self.tour.as_ref().and_then(|tour| STEPS.get(tour.step))
+    }
+
+    fn save(&mut self) {
+        let Some(path) = self.path.as_deref() else {
+            return;
+        };
+        if self.foreign_state {
+            return;
+        }
+        let record = Record {
+            version: VERSION,
+            welcome_seen: self.welcome_seen,
+            tour_completed: self.tour_completed,
+        };
+        let _ = record.write(path);
+    }
+}
+
+impl AppState {
+    /// Opens the welcome after recovery detection has run, and only for a blank first start.
+    pub fn auto_welcome(&mut self) {
+        let facts = StartupFacts {
+            scripted: self.guide.scripted,
+            testing: self.guide.testing,
+            file_open: self.file.is_some(),
+            has_elements: self.guide.existing_work || !self.store.document.elements.is_empty(),
+            recovery: self.recovery.offer.is_some(),
+            evidence: self.guide.evidence,
+            welcome_seen: self.guide.welcome_seen,
+            foreign_state: self.guide.foreign_state,
+        };
+        let quiet = self.modal != Modal::None
+            || self.snapshot_only
+            || self.canvas_only
+            || self.headless != crate::app::headless::Headless::default();
+        if quiet || !should_show_welcome(&facts) {
+            return;
+        }
+        self.modal = Modal::Welcome;
+        self.guide.welcome_seen = true;
+        self.guide.save();
+    }
+
+    /// The welcome's primary action: close it and start the hands-on tour.
+    pub fn welcome_start(&mut self) {
+        self.guide.welcome_seen = true;
+        self.guide.save();
+        self.start_tour();
+    }
+
+    /// The welcome's quiet way out. It never opens by itself again.
+    pub fn welcome_skip(&mut self) {
+        self.modal = Modal::None;
+        self.guide.welcome_seen = true;
+        self.guide.save();
+    }
+
+    /// Starts or restarts the tour. It never edits the drawing and never opens another dialog
+    /// over the canvas.
+    pub fn start_tour(&mut self) {
+        self.modal = Modal::None;
+        self.popover = None;
+        self.context_menu = None;
+        self.prompt.focused = false;
+        self.guide.tour = Some(Tour::new(
+            self.store.revision,
+            self.store.document.elements.len(),
+        ));
+    }
+
+    pub fn skip_tour(&mut self) {
+        if self.guide.tour.take().is_some() {
+            self.guide.save();
+        }
+    }
+
+    pub fn finish_tour(&mut self) {
+        self.guide.tour = None;
+        self.guide.tour_completed = true;
+        self.guide.save();
+    }
+
+    pub fn guide_back(&mut self) {
+        if let Some(tour) = self.guide.tour.as_mut()
+            && tour.step > 0
+        {
+            tour.step -= 1;
+        }
+    }
+
+    /// Marks the current step tried when its real action has happened. Called after a commit
+    /// and a region mark, so a stroke counts as soon as it lands.
+    pub fn guide_tick(&mut self) {
+        let Some(tour) = self.guide.tour.as_mut() else {
+            return;
+        };
+        let step = tour.step;
+        let Some(definition) = STEPS.get(step) else {
+            return;
+        };
+        let (revision, elements) = tour.baseline(step);
+        let done = match definition.requirement {
+            Requirement::Pen => {
+                self.tool == Tool::Pen
+                    && self.store.revision > revision
+                    && self.store.document.elements.len() > elements
+            }
+            Requirement::Mark => {
+                self.store.revision > revision && self.store.document.elements.len() > elements
+            }
+            Requirement::Region => self.region.is_some(),
+            Requirement::None => true,
+        };
+        if done {
+            tour.mark(step);
+        }
+    }
+
+    /// Whether Next may leave the current step. A required action is only ever required when its
+    /// keyed control is actually laid out; a hidden responsive control makes the step optional.
+    pub fn guide_can_advance(&self, target_available: bool) -> bool {
+        let Some(tour) = self.guide.tour.as_ref() else {
+            return false;
+        };
+        let Some(step) = STEPS.get(tour.step) else {
+            return false;
+        };
+        step.requirement == Requirement::None || !target_available || tour.is_done(tour.step)
+    }
+
+    pub fn guide_next(&mut self, target_available: bool) {
+        self.guide_tick();
+        if !self.guide_can_advance(target_available) {
+            return;
+        }
+        let Some(tour) = self.guide.tour.as_ref() else {
+            return;
+        };
+        if tour.step + 1 >= STEPS.len() {
+            self.finish_tour();
+            return;
+        }
+        let next = tour.step + 1;
+        let revision = self.store.revision;
+        let elements = self.store.document.elements.len();
+        if let Some(tour) = self.guide.tour.as_mut() {
+            tour.step = next;
+            tour.enter(next, revision, elements);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn facts() -> StartupFacts {
+        StartupFacts::default()
+    }
+
+    #[test]
+    fn a_welcome_is_only_automatic_for_a_blank_first_start() {
+        assert!(should_show_welcome(&facts()));
+        for changed in [
+            StartupFacts {
+                scripted: true,
+                ..facts()
+            },
+            StartupFacts {
+                testing: true,
+                ..facts()
+            },
+            StartupFacts {
+                file_open: true,
+                ..facts()
+            },
+            StartupFacts {
+                has_elements: true,
+                ..facts()
+            },
+            StartupFacts {
+                recovery: true,
+                ..facts()
+            },
+            StartupFacts {
+                evidence: true,
+                ..facts()
+            },
+            StartupFacts {
+                welcome_seen: true,
+                ..facts()
+            },
+            StartupFacts {
+                foreign_state: true,
+                ..facts()
+            },
+        ] {
+            assert!(
+                !should_show_welcome(&changed),
+                "one quiet reason must win: {changed:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn every_scripted_headless_window_flag_is_quiet() {
+        for flag in [
+            "--snap",
+            "--tree",
+            "--video",
+            "--script",
+            "--window-script",
+            "--replay",
+            "--headless-document",
+            "--trace",
+            "--strip",
+            "--html",
+            "--frames",
+            "--out",
+            "--playground",
+            "--export",
+            "--canvas-only",
+            "--serve",
+        ] {
+            let args = vec![flag.to_owned(), "value".to_owned()];
+            assert!(
+                scripted_invocation(&args),
+                "{flag} must suppress the welcome"
+            );
+            let joined = vec![format!("{flag}=value")];
+            assert!(
+                scripted_invocation(&joined),
+                "{flag}=value must suppress the welcome"
+            );
+        }
+        assert!(!scripted_invocation(&[]));
+        assert!(!scripted_invocation(&[
+            "--file".into(),
+            "drawing.json".into()
+        ]));
+        assert!(requests_document(&["--file".into(), "drawing.json".into()]));
+        assert!(requests_document(&["--file=drawing.json".into()]));
+        assert!(requests_document(&[
+            "--headless-document".into(),
+            "drawing.json".into()
+        ]));
+        assert!(!requests_document(&[]));
+    }
+
+    #[test]
+    fn onboarding_state_round_trips_with_a_version() {
+        let dir = std::env::temp_dir().join(format!(
+            "opendraw-onboarding-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let path = dir.join("onboarding.json");
+        let record = Record {
+            version: VERSION,
+            welcome_seen: true,
+            tour_completed: true,
+        };
+        record.write(&path).unwrap();
+        let (loaded, foreign) = Record::read(&path);
+        assert_eq!(loaded, record);
+        assert!(!foreign);
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(json.contains("\"version\": 1"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_newer_state_file_is_read_but_never_rewritten() {
+        let dir = std::env::temp_dir().join(format!(
+            "opendraw-onboarding-newer-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("onboarding.json");
+        let future = format!(
+            "{{\"version\": {}, \"welcome_seen\": false, \"tour_completed\": true, \"extra\": 7}}",
+            VERSION + 1
+        );
+        std::fs::write(&path, &future).unwrap();
+        let (loaded, foreign) = Record::read(&path);
+        assert!(foreign);
+        assert!(loaded.tour_completed);
+        let before = std::fs::read_to_string(&path).unwrap();
+        let mut guide = Guide::start(false, false, false, false);
+        guide.path = Some(path.clone());
+        guide.foreign_state = true;
+        guide.welcome_seen = true;
+        guide.save();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn existing_user_evidence_does_not_depend_on_settings_alone() {
+        let dir = std::env::temp_dir().join(format!(
+            "opendraw-evidence-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let none = EvidencePaths {
+            config_dir: Some(dir.join("config")),
+            settings: Some(dir.join("config/settings.json")),
+            recents: Some(dir.join("data/recent.json")),
+            hand: Some(dir.join("config/hand.json")),
+            stamps: Some(dir.join("data/stamps")),
+        };
+        assert!(!has_existing_user_evidence(&none));
+
+        // Recents alone are enough, even when settings were never written.
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        std::fs::write(dir.join("data/recent.json"), b"{}").unwrap();
+        assert!(has_existing_user_evidence(&none));
+        std::fs::remove_dir_all(dir).unwrap();
+
+        let dir = std::env::temp_dir().join(format!(
+            "opendraw-evidence-stamps-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(dir.join("stamps")).unwrap();
+        std::fs::write(dir.join("stamps/a.rune-canvas.json"), b"{}").unwrap();
+        let stamps = EvidencePaths {
+            config_dir: Some(dir.join("missing-config")),
+            settings: None,
+            recents: None,
+            hand: None,
+            stamps: Some(dir.join("stamps")),
+        };
+        assert!(has_existing_user_evidence(&stamps));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_scripted_run_never_opens_or_writes_onboarding_state() {
+        for (scripted, persist) in [(true, true), (true, false), (false, false)] {
+            let guide = Guide::start(scripted, false, false, persist);
+            assert!(
+                guide.path.is_none(),
+                "scripted={scripted} persist={persist} must be in-memory"
+            );
+            assert!(guide.tour.is_none());
+        }
+    }
+
+    #[test]
+    fn tour_records_the_entry_point_and_never_advances_a_required_step_alone() {
+        let mut tour = Tour::new(4, 2);
+        assert!(!tour.is_done(0));
+        tour.step = 1;
+        tour.enter(1, 7, 3);
+        assert_eq!(tour.baseline(1), (7, 3));
+        assert!(!tour.is_done(1));
+        tour.mark(1);
+        assert!(tour.is_done(1));
+    }
+}

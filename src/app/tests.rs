@@ -63,6 +63,7 @@ pub(crate) fn state() -> AppState {
         versions: Default::default(),
         changes: Default::default(),
         recovery: Default::default(),
+        guide: guide::Guide::default(),
         cursor: None,
         canvas_size: [1200.0, 800.0],
         status: String::new(),
@@ -4822,4 +4823,293 @@ fn code_and_table_source_editors_open_on_double_click_and_keep_the_element() {
         table, &before_table,
         "undo returns the whole table in one step"
     );
+}
+
+fn press_key(rt: &mut Runtime<AppState>, key: &str) {
+    let [x, y, w, h] = rect_on_screen(rt, key);
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(0.016);
+}
+
+fn first_run_state() -> AppState {
+    let mut s = state();
+    s.snapshot_only = false;
+    s.guide.testing = false;
+    s.guide.welcome_seen = false;
+    s.guide.evidence = false;
+    s.guide.existing_work = false;
+    s
+}
+
+#[test]
+fn welcome_waits_for_recovery_and_never_covers_existing_work_or_scripted_runs() {
+    let mut s = first_run_state();
+    s.auto_welcome();
+    assert_eq!(s.modal, Modal::Welcome, "a blank first start is welcomed");
+
+    // A waiting recovery copy is a decision for the person: the welcome must not cover it.
+    s.modal = Modal::None;
+    s.guide.welcome_seen = false;
+    s.recovery.offer = Some(super::recovery::Offer {
+        path: PathBuf::from("/tmp/recovery-copy.rune-canvas.json"),
+        when: chrono::NaiveDateTime::default(),
+    });
+    s.auto_welcome();
+    assert_eq!(s.modal, Modal::None, "recovery is handled first");
+
+    // Existing content and an opened document are never interrupted.
+    s.recovery.offer = None;
+    s.store
+        .document
+        .elements
+        .push(rect_at("keep", 100.0, 100.0));
+    s.auto_welcome();
+    assert_eq!(s.modal, Modal::None, "an existing drawing is left alone");
+
+    let mut s = first_run_state();
+    s.file = Some(PathBuf::from("/tmp/drawing.rune-canvas.json"));
+    s.auto_welcome();
+    assert_eq!(s.modal, Modal::None, "an opened document is left alone");
+
+    // A returning user is not a new user just because settings are missing.
+    let mut s = first_run_state();
+    s.guide.evidence = true;
+    s.auto_welcome();
+    assert_eq!(s.modal, Modal::None, "evidence of an existing user wins");
+
+    // Every scripted or headless invocation stays quiet.
+    let mut s = first_run_state();
+    s.guide.scripted = true;
+    s.auto_welcome();
+    assert_eq!(s.modal, Modal::None, "a scripted run is quiet");
+    s.guide.scripted = false;
+    s.snapshot_only = true;
+    s.auto_welcome();
+    assert_eq!(
+        s.modal,
+        Modal::None,
+        "--snap/--tree/--video/--script are quiet"
+    );
+    s.snapshot_only = false;
+    s.canvas_only = true;
+    s.auto_welcome();
+    assert_eq!(s.modal, Modal::None, "--canvas-only is quiet");
+    s.canvas_only = false;
+    s.headless.size = Some([1200.0, 800.0]);
+    s.auto_welcome();
+    assert_eq!(s.modal, Modal::None, "headless document flags are quiet");
+}
+
+#[test]
+fn the_welcome_card_can_start_the_tour_or_be_skipped_without_editing() {
+    let mut s = first_run_state();
+    s.modal = Modal::Welcome;
+    let mut rt = rt_for(s);
+    rt.frame(0.016);
+    for key in ["guide-welcome", "guide-welcome-start", "guide-welcome-skip"] {
+        assert!(on_screen(&rt, key), "{key} is on the welcome");
+    }
+    assert!(rt.state.store.document.elements.is_empty());
+    let revision = rt.state.store.revision;
+
+    press_key(&mut rt, "guide-welcome-skip");
+    assert_eq!(rt.state.modal, Modal::None);
+    assert!(rt.state.guide.tour.is_none());
+    assert_eq!(rt.state.store.revision, revision, "the welcome never edits");
+    assert!(rt.state.store.document.elements.is_empty());
+
+    rt.update(|s, _| s.modal = Modal::Welcome);
+    rt.frame(0.016);
+    press_key(&mut rt, "guide-welcome-start");
+    assert_eq!(rt.state.modal, Modal::None);
+    assert!(
+        rt.state.guide.tour.is_some(),
+        "Take the tour opens the tour"
+    );
+}
+
+#[test]
+fn the_tour_uses_real_toolbar_and_canvas_controls_and_repositions_from_layout() {
+    let mut s = state();
+    s.guide.testing = false;
+    s.start_tour();
+    let mut rt = rt_for(s);
+    rt.frame(0.016);
+
+    let pen = rect_on_screen(&rt, "tool-pen");
+    let spotlight = rect_on_screen(&rt, "guide-spotlight-0");
+    assert!(
+        spotlight[0] <= pen[0]
+            && spotlight[1] <= pen[1]
+            && spotlight[0] + spotlight[2] >= pen[0] + pen[2]
+            && spotlight[1] + spotlight[3] >= pen[1] + pen[3],
+        "the spotlight follows tool-pen's real layout: {spotlight:?} vs {pen:?}"
+    );
+
+    // The shade does not cover the highlighted button: the real Pen control still works.
+    press_key(&mut rt, "tool-pen");
+    assert_eq!(rt.state.tool, Tool::Pen);
+    assert!(rt.state.guide.tour.is_some(), "the tour stays open");
+
+    // The real canvas is usable while the tour is open. One stroke is one new mark.
+    rt.pointer_down(300.0, 300.0);
+    rt.pointer_move(350.0, 330.0);
+    rt.pointer_move(420.0, 360.0);
+    rt.pointer_up(420.0, 360.0);
+    rt.frame(0.016);
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+    assert_eq!(rt.state.store.document.elements[0].kind, "freehand");
+    let tour = rt.state.guide.tour.as_ref().unwrap();
+    assert!(
+        tour.is_done(0),
+        "the pen stroke completed the hands-on step"
+    );
+
+    press_key(&mut rt, "guide-next");
+    assert_eq!(rt.state.guide.tour.as_ref().unwrap().step, 1);
+
+    // The shape step spotlights the real Rectangle control and accepts a real drag.
+    let rect_button = rect_on_screen(&rt, "tool-rect");
+    let shape_spot = rect_on_screen(&rt, "guide-spotlight-0");
+    assert!(
+        shape_spot[0] <= rect_button[0] && shape_spot[1] <= rect_button[1],
+        "the shape step follows tool-rect"
+    );
+    press_key(&mut rt, "tool-rect");
+    rt.pointer_down(520.0, 380.0);
+    rt.pointer_move(650.0, 500.0);
+    rt.pointer_up(650.0, 500.0);
+    rt.frame(0.016);
+    assert_eq!(rt.state.store.document.elements.len(), 2);
+    assert!(rt.state.guide.tour.as_ref().unwrap().is_done(1));
+
+    // Keyboard Escape leaves the tour without touching the drawing or its settings.
+    let before_settings = rt.state.settings.clone();
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods::default(),
+    });
+    rt.frame(0.016);
+    assert!(rt.state.guide.tour.is_none());
+    assert_eq!(rt.state.settings.model, before_settings.model);
+    assert_eq!(rt.state.store.document.elements.len(), 2);
+}
+
+#[test]
+fn a_hidden_responsive_control_makes_its_step_optional_and_back_still_works() {
+    let mut s = state();
+    s.guide.testing = false;
+    s.start_tour();
+    s.guide_next(false); // no target laid out: a required step cannot trap the person
+    assert_eq!(s.guide.tour.as_ref().unwrap().step, 1);
+    s.guide_back();
+    assert_eq!(s.guide.tour.as_ref().unwrap().step, 0);
+
+    // A real required action does gate Next until it has happened.
+    s.guide_next(true);
+    assert_eq!(s.guide.tour.as_ref().unwrap().step, 0);
+    s.tool = Tool::Pen;
+    let mut marked = s.store.document.clone();
+    marked.elements.push(rect_at("pen-mark", 60.0, 60.0));
+    assert!(s.commit(marked));
+    s.guide_tick();
+    assert!(s.guide.tour.as_ref().unwrap().is_done(0));
+    s.guide_next(true);
+    assert_eq!(s.guide.tour.as_ref().unwrap().step, 1);
+}
+
+#[test]
+fn help_and_settings_offer_a_usable_start_tutorial_entry() {
+    let mut rt = rt_for({
+        let mut s = state();
+        s.guide.testing = false;
+        s.modal = Modal::Help;
+        s
+    });
+    rt.frame(0.016);
+    assert!(on_screen(&rt, "help-tour"));
+    press_key(&mut rt, "help-tour");
+    assert_eq!(rt.state.modal, Modal::None);
+    assert!(rt.state.guide.tour.is_some());
+
+    let mut rt = rt_for({
+        let mut s = state();
+        s.guide.testing = false;
+        s.modal = Modal::Settings;
+        s
+    });
+    rt.frame(0.016);
+    assert!(on_screen(&rt, "settings-tour"));
+    press_key(&mut rt, "settings-tour");
+    assert_eq!(rt.state.modal, Modal::None);
+    assert!(rt.state.guide.tour.is_some());
+}
+
+#[test]
+fn opening_a_document_does_not_get_marked_up_by_the_tour() {
+    let mut s = state();
+    s.guide.testing = false;
+    s.store
+        .document
+        .elements
+        .push(rect_at("existing", 100.0, 100.0));
+    s.file = Some(PathBuf::from("/tmp/opened.rune-canvas.json"));
+    let before = s.store.document.clone();
+    let revision = s.store.revision;
+    s.auto_welcome();
+    assert_eq!(s.modal, Modal::None, "an opened document is not welcomed");
+    s.start_tour();
+    s.guide_tick();
+    assert_eq!(s.store.document, before, "the tour adds no marks");
+    assert_eq!(s.store.revision, revision, "the tour is not an edit");
+}
+
+#[test]
+fn the_tour_follows_the_real_toolbar_at_each_window_size_and_guards_hidden_tools() {
+    for (size, wide) in [((1500.0, 800.0), true), ((960.0, 700.0), false)] {
+        let mut s = state();
+        s.guide.testing = false;
+        s.start_tour();
+        let mut rt = Runtime::new(
+            s,
+            view::view,
+            size,
+            Env {
+                system_dark: false,
+                scale: 1.0,
+            },
+        );
+        rt.on_key = Some(on_key);
+        rt.frame(0.0);
+        rt.frame(0.016);
+
+        let pen = rect_on_screen(&rt, "tool-pen");
+        let spotlight = rect_on_screen(&rt, "guide-spotlight-0");
+        assert!(
+            spotlight[0] <= pen[0] && spotlight[1] <= pen[1],
+            "the spotlight follows the toolbar at {size:?}"
+        );
+
+        // Move to the Region step without touching the drawing; the step is optional.
+        rt.update(|s, _| {
+            s.guide_next(false);
+            s.guide_next(false);
+        });
+        rt.frame(0.016);
+        let spotlight = rect_on_screen(&rt, "guide-spotlight-0");
+
+        // Region is a primary tool only in a wide toolbar; otherwise the step points at More.
+        let target = if wide { "tool-region" } else { "tool-more" };
+        assert!(on_screen(&rt, target), "{target} is laid out at {size:?}");
+        let target_rect = rect_on_screen(&rt, target);
+        assert!(
+            spotlight[0] <= target_rect[0]
+                && spotlight[0] + spotlight[2] >= target_rect[0] + target_rect[2],
+            "the step spotlights the control that is actually laid out: {spotlight:?} vs {target_rect:?}"
+        );
+        assert_eq!(rt.state.guide.tour.as_ref().unwrap().step, 2);
+    }
 }
