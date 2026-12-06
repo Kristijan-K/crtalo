@@ -585,6 +585,12 @@ impl AppState {
         if self.tick_replay() {
             changed = true;
         }
+        if self.tick_tutorial_demo() {
+            changed = true;
+        }
+        if self.modal == Modal::Tutorials && self.tutorials.demo_playing() && !self.snapshot_only {
+            tx.wake_after(Duration::from_millis(33));
+        }
         while let Ok(event) = self.rx.try_recv() {
             changed = true;
             match event {

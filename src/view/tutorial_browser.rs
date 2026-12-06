@@ -9,12 +9,18 @@
 //! are chosen from the panel's width (one at 420 px), and the panel itself always fits inside the
 //! window with a margin.
 //!
-//! The catalog's optional video path is repository documentation, not installed media: an
-//! installed build has no player and no demo folder, so this view never draws a play control or
-//! resolves those paths. Cards and written steps work entirely offline.
+//! Each tutorial's detail page also shows a live, looping demonstration built from a real
+//! OpenDraw document and played back with the app's own replay engine. A person can save the
+//! current canvas as that tutorial's demonstration; the recorded drawing then replaces the
+//! built-in one until it is reset. Everything works offline.
 
 use super::{Palette, button, panel, scroll_body, small, title};
 use crate::app::AppState;
+use crate::app::tutorial_state::TutorialDemoPlayer;
+use crate::assets::Assets;
+use crate::geometry;
+use crate::render::{self, RenderContext};
+use crate::scene::Viewport;
 use crate::tutorials::{self, Tutorial};
 use rune::tok::{self, type_};
 use rune::{Color, El, LineCap, Shape, TextEdit, canvas, col, el, row, text, text_input};
@@ -29,6 +35,29 @@ pub(super) type TutorialBack = fn(&mut AppState);
 pub(super) type TutorialClose = fn(&mut AppState);
 /// Pick a category chip, or `None` for every category.
 pub(super) type TutorialCategory = fn(&mut AppState, Option<&'static str>);
+/// Play or pause the selected tutorial's demonstration.
+pub(super) type TutorialDemoToggle = fn(&mut AppState);
+/// Start the demonstration again.
+pub(super) type TutorialDemoRestart = fn(&mut AppState);
+/// Save the canvas as this tutorial's demonstration.
+pub(super) type TutorialDemoRecord = fn(&mut AppState);
+/// Delete a recorded demonstration and go back to the built-in one.
+pub(super) type TutorialDemoReset = fn(&mut AppState);
+
+/// The looping demonstration shown beside a tutorial's steps, and the buttons that control it.
+#[derive(Clone, Copy)]
+pub(super) struct Demo<'a> {
+    /// The playing demonstration, when the app has one. Without it the built-in drawing is shown
+    /// as a still preview, which keeps the view testable and safe before a tutorial is opened.
+    pub player: Option<&'a TutorialDemoPlayer>,
+    pub assets: &'a Assets,
+    pub toggle: TutorialDemoToggle,
+    pub restart: TutorialDemoRestart,
+    pub record: TutorialDemoRecord,
+    pub reset: TutorialDemoReset,
+    /// Whether the canvas has anything to record.
+    pub can_record: bool,
+}
 
 /// The callbacks the browser needs. A plain function pointer can be passed for each; they are
 /// copied into the card and step handlers, which capture only stable ids.
@@ -55,6 +84,7 @@ struct Actions {
 ///         tutorial_back,
 ///         close_tutorials,
 ///         select_category,
+///         demo,
 ///     ))
 #[allow(clippy::too_many_arguments)]
 pub(super) fn browser(
@@ -69,6 +99,7 @@ pub(super) fn browser(
     back: TutorialBack,
     close: TutorialClose,
     select_category: TutorialCategory,
+    demo: Demo<'_>,
 ) -> El {
     let actions = Actions {
         query_edit,
@@ -101,7 +132,7 @@ pub(super) fn browser(
         .padding(18.0)
         .gap(10.0);
     let card = match detail {
-        Some(tutorial) => steps(card, tutorial, p, &actions, width),
+        Some(tutorial) => steps(card, tutorial, p, &actions, width, demo),
         None => cards(card, p, query, category, &actions, width, height),
     };
     // Escape is the one key that means the same thing everywhere: step back from a tutorial, or
@@ -605,7 +636,14 @@ fn empty(p: &Palette, inner: f32, needle: &str, category: Option<&str>, actions:
 // ---------------------------------------------------------------------------------------------
 // One tutorial's steps.
 
-fn steps(mut card: El, t: &Tutorial, p: &Palette, actions: &Actions, width: f32) -> El {
+fn steps(
+    mut card: El,
+    t: &Tutorial,
+    p: &Palette,
+    actions: &Actions,
+    width: f32,
+    demo: Demo<'_>,
+) -> El {
     let tint = tint(&t.category, p);
     let back = actions.back;
     let close = actions.close;
@@ -727,7 +765,25 @@ fn steps(mut card: El, t: &Tutorial, p: &Palette, actions: &Actions, width: f32)
         }
     }
 
-    let body = col().w_full().gap(10.0).child(hero).child(list);
+    // A wide panel puts the live demo beside the written steps; a narrow one stacks it between
+    // the summary and the list, so both stay inside the scrolling body.
+    let body = if width >= 600.0 {
+        let demo_width = (width * 0.34).clamp(220.0, 300.0);
+        row()
+            .w_full()
+            .items_start()
+            .gap(16.0)
+            .child(col().grow(1.0).min_w(0.0).gap(10.0).child(hero).child(list))
+            .child(demo_card(t, p, demo, demo_width))
+    } else {
+        let demo_width = (width - 36.0).max(200.0);
+        col()
+            .w_full()
+            .gap(10.0)
+            .child(hero)
+            .child(demo_card(t, p, demo, demo_width))
+            .child(list)
+    };
     card.child(
         col()
             .key("tutorial-details")
@@ -744,6 +800,184 @@ fn steps(mut card: El, t: &Tutorial, p: &Palette, actions: &Actions, width: f32)
             "Esc goes back"
         },
     ))
+}
+
+/// The looping demonstration: a live mini canvas, its progress and playback controls.
+fn demo_card(t: &Tutorial, p: &Palette, demo: Demo<'_>, width: f32) -> El {
+    let (id, frame, progress, playing, custom, elapsed, duration, dark) = match demo.player {
+        Some(player) => (
+            player.tutorial_id,
+            player.frame.clone(),
+            player.progress(),
+            player.playing,
+            player.custom,
+            player.elapsed(),
+            player.duration,
+            player.dark,
+        ),
+        None => (
+            t.id,
+            crate::tutorial_demo::demo_document(t.id),
+            1.0,
+            false,
+            false,
+            0.0,
+            0.0,
+            p.dark,
+        ),
+    };
+    let inner = (width - 16.0).max(60.0);
+    let preview_height = (inner * 0.55).clamp(96.0, 190.0);
+    let label = if custom {
+        "CUSTOM DEMO"
+    } else {
+        "DEMO PREVIEW"
+    };
+    let time = if duration > 0.0 {
+        format!("{} / {} · loop", clock(elapsed), clock(duration))
+    } else {
+        "loop".to_owned()
+    };
+
+    let toggle = demo.toggle;
+    let restart = demo.restart;
+    let record = demo.record;
+    let reset = demo.reset;
+
+    let mut controls = row()
+        .key("tutorial-demo-controls")
+        .w_full()
+        .items_center()
+        .gap(5.0)
+        .flex_wrap()
+        .child(
+            button(p, if playing { "Pause" } else { "Play" }, false)
+                .key("tutorial-demo-toggle")
+                .on_press(move |s: &mut AppState| toggle(s)),
+        )
+        .child(
+            button(p, "Replay", false)
+                .key("tutorial-demo-restart")
+                .on_press(move |s: &mut AppState| restart(s)),
+        );
+
+    if demo.can_record {
+        controls = controls.child(
+            button(p, "Record from canvas", false)
+                .key("tutorial-demo-record")
+                .label("Record from canvas: save your current drawing as this tutorial's demo")
+                .on_press(move |s: &mut AppState| record(s)),
+        );
+    } else {
+        controls = controls.child(
+            col()
+                .key("tutorial-demo-record")
+                .center()
+                .px(10.0)
+                .py(7.0)
+                .radius(7.0)
+                .fill(p.wash)
+                .role("note")
+                .label("Record from canvas: draw something first, then save it as this tutorial's demo")
+                .child(text("Record from canvas").font(type_::BODY).color(p.muted)),
+        );
+    }
+    if custom {
+        controls = controls.child(
+            button(p, "Reset", false)
+                .key("tutorial-demo-reset")
+                .label("Reset: delete the recorded demo and use the built-in one")
+                .on_press(move |s: &mut AppState| reset(s)),
+        );
+    }
+
+    let fill_width = (inner * progress).max(if progress > 0.0 { 2.0 } else { 0.0 });
+
+    col()
+        .key("tutorial-demo")
+        .w(width)
+        .padding(8.0)
+        .gap(7.0)
+        .radius(10.0)
+        .fill(p.wash)
+        .border(1.0, p.border)
+        .child(
+            row()
+                .w_full()
+                .center_y()
+                .gap(6.0)
+                .child(small(p, label))
+                .child(el().grow(1.0))
+                .child(small(p, time)),
+        )
+        .child(preview(
+            &frame,
+            id,
+            p,
+            dark,
+            demo.assets,
+            inner,
+            preview_height,
+        ))
+        .child(
+            col()
+                .key("tutorial-demo-progress")
+                .w_full()
+                .h(5.0)
+                .radius(3.0)
+                .fill(p.border)
+                .child(el().w(fill_width).h(5.0).radius(3.0).fill(p.accent)),
+        )
+        .child(controls)
+}
+
+/// The drawing at the current replay moment, fitted cleanly inside a clipped rounded box.
+fn preview(
+    frame: &crate::scene::Document,
+    id: &str,
+    p: &Palette,
+    dark: bool,
+    assets: &Assets,
+    width: f32,
+    height: f32,
+) -> El {
+    let pad = 10.0;
+    let mut document = frame.clone();
+    let mut viewport = Viewport::default();
+    if let Some(b) = geometry::content_bounds(&document, |_| true) {
+        let bw = (b[2] - b[0]).max(1.0);
+        let bh = (b[3] - b[1]).max(1.0);
+        let zoom = ((width - pad * 2.0) / bw)
+            .min((height - pad * 2.0) / bh)
+            .clamp(0.01, 2.0);
+        viewport.zoom = zoom;
+        viewport.pan_x = pad + (width - bw * zoom) / 2.0 - b[0] * zoom;
+        viewport.pan_y = pad + (height - bh * zoom) / 2.0 - b[1] * zoom;
+    }
+    document.viewport = viewport.clone();
+    let context = RenderContext::new(&viewport, [width, height], dark, assets);
+    let layer = render::document(
+        el().key(format!("tutorial-demo-canvas-{id}"))
+            .absolute(0.0, 0.0)
+            .size(width, height),
+        &document,
+        &context,
+    );
+    col()
+        .key("tutorial-demo-preview")
+        .w_full()
+        .h(height)
+        .radius(8.0)
+        .clip_rounded(8.0)
+        .fill(p.panel)
+        .border(1.0, p.border)
+        .child(layer)
+}
+
+/// Seconds as m:ss, so a short loop fits the card's top row.
+fn clock(seconds: f32) -> String {
+    let total = seconds.max(0.0).round() as u32;
+    format!("{}:{:02}", total / 60, total % 60)
 }
 
 /// A shortcut split into keycaps: Ctrl+Shift+Z reads as three keys, not one run of text. The
@@ -923,6 +1157,74 @@ mod tests {
         s.edit_id = picked.map(str::to_owned);
     }
 
+    fn demo_noop(_: &mut AppState) {}
+
+    fn demo_of(s: &AppState) -> Demo<'_> {
+        Demo {
+            player: None,
+            assets: &s.assets,
+            toggle: demo_noop,
+            restart: demo_noop,
+            record: demo_noop,
+            reset: demo_noop,
+            can_record: !s.store.document.elements.is_empty(),
+        }
+    }
+
+    /// A view of a chosen tutorial that renders the app's real demo player, so playback state and
+    /// the two-column detail layout are exercised together.
+    fn played_details(s: &AppState, _cx: &mut Cx<AppState>) -> El {
+        let player = s
+            .tutorials
+            .demo
+            .as_ref()
+            .expect("an opened tutorial has a demo");
+        let demo = Demo {
+            player: Some(player),
+            ..demo_of(s)
+        };
+        browser(
+            1200.0,
+            800.0,
+            &palette(),
+            &s.edit,
+            s.tutorials.selected,
+            None,
+            query_edit,
+            select,
+            back,
+            close,
+            category,
+            demo,
+        )
+    }
+
+    fn played_small(s: &AppState, _cx: &mut Cx<AppState>) -> El {
+        let player = s
+            .tutorials
+            .demo
+            .as_ref()
+            .expect("an opened tutorial has a demo");
+        let demo = Demo {
+            player: Some(player),
+            ..demo_of(s)
+        };
+        browser(
+            420.0,
+            350.0,
+            &palette(),
+            &s.edit,
+            s.tutorials.selected,
+            None,
+            query_edit,
+            select,
+            back,
+            close,
+            category,
+            demo,
+        )
+    }
+
     fn grid_view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
         browser(
             1200.0,
@@ -936,6 +1238,7 @@ mod tests {
             back,
             close,
             category,
+            demo_of(s),
         )
     }
 
@@ -952,6 +1255,7 @@ mod tests {
             back,
             close,
             category,
+            demo_of(s),
         )
     }
 
@@ -968,6 +1272,7 @@ mod tests {
             back,
             close,
             category,
+            demo_of(s),
         )
     }
 
@@ -995,6 +1300,7 @@ mod tests {
             back,
             close,
             category,
+            demo_of(s),
         )
     }
 
@@ -1011,6 +1317,7 @@ mod tests {
             back,
             close,
             category,
+            demo_of(s),
         )
     }
 
@@ -1027,6 +1334,7 @@ mod tests {
             back,
             close,
             category,
+            demo_of(s),
         )
     }
 
@@ -1047,6 +1355,7 @@ mod tests {
             back,
             close,
             category,
+            demo_of(s),
         )
     }
 
@@ -1067,6 +1376,7 @@ mod tests {
             back,
             close,
             category,
+            demo_of(s),
         )
     }
 
@@ -1448,5 +1758,182 @@ mod tests {
         let back = element(&rt, "tutorial-back");
         assert_eq!(back.role, "button");
         assert!(back.focusable);
+    }
+
+    #[test]
+    fn every_tutorial_has_a_valid_non_empty_demo_that_animates() {
+        use crate::replay::{ReplayPace, ReplayPlan};
+        let dir = std::env::temp_dir().join(format!(
+            "opendraw-demo-check-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        for tutorial in crate::tutorials::TUTORIALS {
+            let document = crate::tutorial_demo::demo_document_in(&dir, tutorial.id);
+            assert!(
+                !document.elements.is_empty(),
+                "{} has no demo elements",
+                tutorial.id
+            );
+            document
+                .validate()
+                .unwrap_or_else(|e| panic!("{} demo is invalid: {e}", tutorial.id));
+            let plan =
+                ReplayPlan::only_themed_pace(&document, ReplayPace::Speed(1.0), None, None, false);
+            let (duration, _) = plan
+                .schedule()
+                .unwrap_or_else(|| panic!("{} demo draws no ink", tutorial.id));
+            assert!(duration > 0.0, "{} demo has no duration", tutorial.id);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_highlighter_demo_sweeps_a_real_highlighter_band_over_text() {
+        let document = crate::tutorial_demo::demo_document("highlighter");
+        let bands = document
+            .elements
+            .iter()
+            .filter(|e| e.brush == Some(crate::scene::Brush::Highlighter))
+            .count();
+        assert!(bands >= 2, "the highlighter demo draws bands: {bands}");
+        assert!(
+            document
+                .elements
+                .iter()
+                .any(|e| e.kind == "text" && e.label.as_deref().is_some_and(|l| !l.is_empty())),
+            "the bands lie across readable text"
+        );
+    }
+
+    #[test]
+    fn the_demo_player_advances_through_frames_and_loops_cleanly() {
+        let mut s = state();
+        s.select_tutorial("highlighter");
+        let player = s.tutorials.demo.as_mut().expect("a demo player");
+        assert!(player.duration > 0.0);
+        assert!(player.playing);
+        assert_eq!(player.progress(), 0.0);
+        let empty = player.frame.elements.is_empty();
+        assert!(!empty, "the first frame already holds the title");
+
+        let duration = player.duration;
+        let first = player.frame.clone();
+        player.advance_for(duration * 0.5);
+        assert!(
+            (player.progress() - 0.5).abs() < 0.05,
+            "half way through: {}",
+            player.progress()
+        );
+        assert_ne!(player.frame, first, "the frame changed as it played");
+
+        player.advance_for(duration * 0.75);
+        assert!(player.playing, "playback loops instead of stopping");
+        assert!(
+            player.position < player.duration + 1.0,
+            "the position wrapped back into the loop: {}",
+            player.position
+        );
+        assert!((0.0..=1.0).contains(&player.progress()));
+
+        player.toggle(std::time::Instant::now());
+        assert!(!player.playing, "toggle pauses");
+        player.toggle(std::time::Instant::now());
+        assert!(player.playing, "toggle resumes");
+        player.restart(std::time::Instant::now());
+        assert_eq!(player.progress(), 0.0, "restart goes back to the start");
+        assert!(player.playing);
+    }
+
+    #[test]
+    fn the_detail_view_draws_the_live_demo_and_its_controls_at_both_sizes() {
+        for (w, h, view) in [
+            (
+                1200.0,
+                800.0,
+                played_details as fn(&AppState, &mut Cx<AppState>) -> El,
+            ),
+            (
+                420.0,
+                350.0,
+                played_small as fn(&AppState, &mut Cx<AppState>) -> El,
+            ),
+        ] {
+            let mut s = state();
+            s.select_tutorial("highlighter");
+            let rt = render(s, view, w, h);
+            let panel = rect_of(&rt, "tutorial-browser");
+            for key in [
+                "tutorial-demo",
+                "tutorial-demo-toggle",
+                "tutorial-demo-restart",
+                "tutorial-demo-progress",
+                "tutorial-details",
+            ] {
+                assert!(has(&rt, key), "{key} is missing at {w}x{h}");
+                if w >= 600.0 {
+                    assert!(
+                        inside(panel, rect_of(&rt, key)),
+                        "{key} is inside the panel at {w}x{h}"
+                    );
+                } else {
+                    // A narrow window scrolls the detail body; the card must still fit the
+                    // panel's width so nothing spills sideways.
+                    let rect = rect_of(&rt, key);
+                    assert!(
+                        rect[0] >= panel[0] - 0.5 && rect[0] + rect[2] <= panel[0] + panel[2] + 0.5,
+                        "{key} stays within the panel's width at {w}x{h}: {rect:?}"
+                    );
+                }
+            }
+            assert_eq!(element(&rt, "tutorial-demo-toggle").role, "button");
+            assert_eq!(element(&rt, "tutorial-demo-restart").role, "button");
+            assert!(
+                rt.elements().iter().any(|e| e
+                    .key
+                    .as_deref()
+                    .is_some_and(|k| k.starts_with("tutorial-demo-canvas"))),
+                "the mini canvas is drawn at {w}x{h}"
+            );
+            assert!(
+                rt.elements()
+                    .iter()
+                    .any(|e| e.key.as_deref().is_some_and(|k| k.starts_with("element-"))),
+                "the demo's own elements are drawn at {w}x{h}"
+            );
+            assert!(
+                element(&rt, "tutorial-demo").label.as_deref().is_none(),
+                "the demo card is a container, not a button"
+            );
+        }
+    }
+
+    #[test]
+    fn a_recorded_demo_saves_and_loads_back_from_a_folder() {
+        use crate::scene::{Document, Element};
+        let dir = std::env::temp_dir().join(format!(
+            "opendraw-demo-save-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let built_in = crate::tutorial_demo::demo_document_in(&dir, "highlighter");
+        let path = crate::tutorial_demo::save_demo_in(&dir, "highlighter", &built_in)
+            .expect("a demo saves");
+        assert!(path.is_file());
+
+        let loaded = crate::tutorial_demo::demo_document_in(&dir, "highlighter");
+        assert_eq!(loaded.elements.len(), built_in.elements.len());
+        assert_eq!(loaded.meta.title, built_in.meta.title);
+
+        let mut recorded = Document::default();
+        recorded.meta.title = "My recorded demo".into();
+        recorded.elements.push(Element::new("rect", 100.0, 100.0));
+        crate::tutorial_demo::save_demo_in(&dir, "highlighter", &recorded)
+            .expect("the recording replaces the demo");
+        let reloaded = crate::tutorial_demo::demo_document_in(&dir, "highlighter");
+        assert_eq!(
+            reloaded.meta.title, "My recorded demo",
+            "the saved demo wins over the built-in one"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
