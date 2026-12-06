@@ -465,8 +465,14 @@ pub fn make_pin(at: [f32; 2], number: u32, colour: &str) -> Element {
     e.h = PIN_SIZE;
     (e.x, e.y) = (at[0] - PIN_SIZE / 2.0, at[1] - PIN_SIZE / 2.0);
     e.label = Some(number.to_string());
-    e.style.fill = colour.into();
-    e.style.stroke = colour.into();
+    // Pins keep a red body when the stroke is theme-adaptive or see-through, so their white
+    // numbers stay readable on light and dark paper alike.
+    let ink = match colour {
+        "auto" | "transparent" => "#e03131",
+        colour => colour,
+    };
+    e.style.fill = ink.into();
+    e.style.stroke = ink.into();
     e.style.text_color = Some("#ffffff".into());
     e.pin = true;
     author(&mut e);

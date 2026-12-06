@@ -560,7 +560,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "duplicate lane",
         ],
         steps: &[
-            "Open Insert ▾ and choose Horizontal or Vertical swimlanes….",
+            "Open Insert ▾ and choose Horizontal or Vertical swimlanes.",
             "Set the number of lanes, then choose Insert.",
             "Double-click a lane name to rename it, and drag handles to resize.",
             "Drag a shape in to join a lane; right-click a lane to reorder.",
@@ -588,7 +588,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "edit text",
         ],
         steps: &[
-            "Open Insert ▾ > ERD table…, pick the field count, and place it.",
+            "Open Insert ▾ > ERD table, pick the field count, and place it.",
             "Double-click the table, or press Ctrl+E, and edit the title line.",
             "Keep each row's #number, and add fields as + name | type | PK.",
             "Drag an arrow end onto a row to bind the relationship.",
@@ -613,7 +613,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "chart this",
         ],
         steps: &[
-            "Open Insert ▾ > Table… and choose rows and columns.",
+            "Open Insert ▾ > Table and choose rows and columns.",
             "The first row is the header; double-click to edit the grid.",
             "One row per line, with as many cells as there are columns.",
             "Select a table and choose Chart this for a linked chart.",
@@ -639,7 +639,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "clock",
         ],
         steps: &[
-            "Open Insert ▾ > Timeline… and choose lanes and tracks.",
+            "Open Insert ▾ > Timeline and choose lanes and tracks.",
             "Lanes are columns, tracks are coloured lines, events are dots.",
             "Select it and use Edit timeline to add or rename parts.",
             "Ctrl+E edits the plain text source, and Ctrl+Enter saves.",
@@ -802,7 +802,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "image", "picture", "photo", "PNG", "JPEG", "WebP", "SVG", "import", "asset", "file",
         ],
         steps: &[
-            "Press I, or choose Image… in the toolbar's More menu.",
+            "Press I, or choose Image in the toolbar's More menu.",
             "Pick a PNG, JPEG, WebP, or SVG file.",
             "The picture lands centred on the pointer and joins the assets.",
             "Limits: 32 MB, 8,192 pixels a side, 48 million pixels total.",

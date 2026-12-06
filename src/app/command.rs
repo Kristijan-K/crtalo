@@ -82,13 +82,16 @@ impl Default for Defaults {
     fn default() -> Self {
         let s = Style::default();
         Self {
-            stroke: s.stroke,
+            // Theme-adaptive ink, so a new stroke is readable on light and dark paper alike.
+            stroke: "auto".into(),
             fill: s.fill,
             brush: Brush::Ink,
-            hand: Hand::Clean,
+            // Hand-drawn outlines by default; Clean stays available in the hand picker.
+            hand: Hand::Sketch,
             width: s.stroke_width,
             opacity: s.opacity,
-            fill_style: s.fill_style,
+            // Shapes start unfilled; picking a fill colour makes one visible immediately.
+            fill_style: FillStyle::None,
             font: Font::default(),
             font_size: 14.0,
             align: Align::default(),
@@ -101,15 +104,22 @@ impl Default for Defaults {
 }
 
 impl Defaults {
-    /// A new element at `x, y` (its centre, as `Element::new` takes it), keeping each kind's
-    /// own structural look (a sticky note's colour, auto ink on lines, text and frames, a
-    /// table's rule) but drawn with the current stroke, fill, width and other chosen style
-    /// wherever that kind draws with one.
+    /// A new element at `x, y` (its centre, as `Element::new` takes it). The current stroke
+    /// colour and width, opacity and fill style are applied wherever the kind draws with them:
+    /// boxes take the fill and the hand, while lines, arrows, text and freehand strokes take the
+    /// stroke colour. Each kind keeps its own structural look (a sticky note's colour, a table's
+    /// rule).
     pub fn element(&self, kind: &str, x: f32, y: f32) -> Element {
         let mut e = Element::new(kind, x, y);
         if matches!(kind, "rect" | "ellipse" | "diamond") {
-            e.style.stroke = self.stroke.clone();
             e.style.fill = self.fill.clone();
+            e.hand = (self.hand != Hand::Clean).then_some(self.hand);
+        }
+        if matches!(
+            kind,
+            "rect" | "ellipse" | "diamond" | "line" | "arrow" | "text" | "freehand"
+        ) {
+            e.style.stroke = self.stroke.clone();
         }
         e.style.stroke_width = self.width;
         e.style.opacity = self.opacity;
@@ -447,5 +457,46 @@ impl AppState {
         }
         self.popover = None;
         self.context_menu = Some(window_point);
+    }
+}
+
+
+#[cfg(test)]
+mod default_element_tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_theme_adaptive_hand_drawn_and_unfilled() {
+        let d = Defaults::default();
+        assert_eq!(d.stroke, "auto");
+        assert_eq!(d.hand, Hand::Sketch);
+        assert_eq!(d.fill_style, FillStyle::None);
+        assert_eq!(d.fill, "#eeebff");
+    }
+
+    #[test]
+    fn boxes_are_unfilled_hand_drawn_and_take_the_stroke() {
+        let d = Defaults {
+            stroke: "#123456".into(),
+            ..Defaults::default()
+        };
+        for kind in ["rect", "ellipse", "diamond"] {
+            let e = d.element(kind, 10.0, 20.0);
+            assert_eq!(e.style.stroke, "#123456", "{kind} stroke");
+            assert_eq!(e.style.fill, d.fill, "{kind} fill");
+            assert_eq!(e.style.fill_style, FillStyle::None, "{kind} fill_style");
+            assert_eq!(e.hand, Some(Hand::Sketch), "{kind} hand");
+        }
+    }
+
+    #[test]
+    fn text_lines_and_arrows_take_the_stroke() {
+        let d = Defaults {
+            stroke: "#123456".into(),
+            ..Defaults::default()
+        };
+        for kind in ["text", "line", "arrow", "freehand"] {
+            assert_eq!(d.element(kind, 0.0, 0.0).style.stroke, "#123456", "{kind}");
+        }
     }
 }

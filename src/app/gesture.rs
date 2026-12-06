@@ -213,6 +213,8 @@ impl Pen {
         }
         e.time_ms = self.time_ms;
         e.author = Some(Author::User);
+        // The colour seen during the live preview is the colour the committed stroke keeps.
+        e.style.stroke = defaults.stroke.clone();
         e.style.stroke_width = defaults.width;
         e.style.opacity = defaults.opacity;
         if self.highlighter {
@@ -571,7 +573,8 @@ impl AppState {
         }
         if let Some(kind) = self.tool.shape_kind() {
             let before = self.store.document.clone();
-            let element = self.defaults.element(kind, point[0], point[1]);
+            let mut element = self.defaults.element(kind, point[0], point[1]);
+            element.author = Some(Author::User);
             let id = element.id.clone();
             self.store.document.elements.push(element);
             self.gesture = Some(Gesture::ShapeDrag {
@@ -1514,6 +1517,7 @@ impl AppState {
             end_id,
         });
         e.author = Some(Author::User);
+        e.style.stroke = self.defaults.stroke.clone();
         e.style.stroke_width = self.defaults.width;
         e.style.opacity = self.defaults.opacity;
         e.style.dash = self.defaults.dash;
@@ -1818,5 +1822,43 @@ mod milestone_snap_tests {
             anchor_at(&doc, "life", [job[0] - 60.0, job[1] - 200.0]),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod stroke_default_tests {
+    use crate::app::command::Defaults;
+    use crate::app::tests::state;
+
+    use super::*;
+
+    fn pen(highlighter: bool) -> Pen {
+        let mut p = Pen::start([0.0, 0.0], highlighter);
+        p.move_to([10.0, 5.0]);
+        p.move_to([20.0, 10.0]);
+        p
+    }
+
+    #[test]
+    fn pen_strokes_keep_the_chosen_stroke_colour() {
+        let d = Defaults {
+            stroke: "#123456".into(),
+            ..Defaults::default()
+        };
+
+        let drawn = pen(false).element(&d);
+        assert_eq!(drawn.style.stroke, "#123456");
+
+        let highlighted = pen(true).element(&d);
+        assert_eq!(highlighted.style.stroke, "#123456");
+        assert_eq!(highlighted.brush, Some(Brush::Highlighter));
+    }
+
+    #[test]
+    fn connectors_keep_the_chosen_stroke_colour() {
+        let mut s = state();
+        s.defaults.stroke = "#123456".into();
+        let e = s.connector_element("line", ([0.0, 0.0], None), ([50.0, 50.0], None));
+        assert_eq!(e.style.stroke, "#123456");
     }
 }

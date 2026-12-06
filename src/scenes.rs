@@ -117,6 +117,21 @@ fn normalised(e: &Element) -> [f32; 4] {
     ]
 }
 
+/// The rectangles of the drawing's own scene elements, in document order. A drawing that only
+/// uses frames has none: frames are a fallback for replay, not areas that block new suggestions.
+fn explicit_scenes(doc: &Document) -> Vec<[f32; 4]> {
+    doc.elements
+        .iter()
+        .filter(|e| e.kind == "scene")
+        .map(normalised)
+        .collect()
+}
+
+/// Whether a point lies inside a normalised rectangle, edges included.
+fn rect_contains(rect: [f32; 4], [x, y]: [f32; 2]) -> bool {
+    x >= rect[0] && x <= rect[2] && y >= rect[1] && y <= rect[3]
+}
+
 /// The scene each element belongs to, one entry per element, as an index into `scenes`.
 ///
 /// An element belongs to the lowest-numbered scene that contains the centre of its bounds. A scene
@@ -182,17 +197,25 @@ pub fn renumber(doc: &mut Document) {
 
 /// Suggested scenes: the visible content grouped by gaps. Boxes closer than about 120 units are
 /// joined, the groups are ordered by their earliest element, and each is framed for `aspect`
-/// (the output's width over its height). Nothing is applied to the drawing.
+/// (the output's width over its height). Content already inside an existing scene is left out, so
+/// a scene is never suggested twice, and each suggested frame is shifted clear of existing scenes
+/// when the space allows, keeping its aspect and all of its content. Nothing is applied to the
+/// drawing.
 pub fn suggest(doc: &Document, aspect: f32) -> Vec<[f32; 4]> {
     let index = Index::new(doc);
+    let existing = explicit_scenes(doc);
     let mut groups: Vec<Group> = doc
         .elements
         .iter()
         .enumerate()
         .filter(|(_, e)| !e.hidden && e.kind != "scene")
-        .map(|(first, e)| Group {
-            first,
-            rect: geometry::bounds(&index, e),
+        .filter_map(|(first, e)| {
+            let rect = geometry::bounds(&index, e);
+            let centre = [(rect[0] + rect[2]) / 2.0, (rect[1] + rect[3]) / 2.0];
+            if existing.iter().any(|s| rect_contains(*s, centre)) {
+                return None;
+            }
+            Some(Group { first, rect })
         })
         .collect();
     while let Some((a, b)) = touching_pair(&groups) {
@@ -204,8 +227,87 @@ pub fn suggest(doc: &Document, aspect: f32) -> Vec<[f32; 4]> {
     groups.sort_by_key(|g| g.first);
     groups
         .iter()
-        .map(|g| camera::frame_rect(g.rect, aspect, SUGGEST_MARGIN, f32::INFINITY, 1.0))
+        .map(|g| {
+            let framed = camera::frame_rect(g.rect, aspect, SUGGEST_MARGIN, f32::INFINITY, 1.0);
+            avoid_existing_scenes(framed, g.rect, &existing)
+        })
         .collect()
+}
+
+/// Moves `rect` (the frame around `content`) clear of the existing scenes if it can, without
+/// changing its width or height and without losing any of `content`. The shifts tried are the
+/// smallest ones that put an edge of the frame on an edge of each scene it overlaps. A frame that
+/// cannot be freed of every scene keeps whatever overlap is smallest.
+fn avoid_existing_scenes(mut rect: [f32; 4], content: [f32; 4], existing: &[[f32; 4]]) -> [f32; 4] {
+    if existing.is_empty() || total_overlap(rect, existing) <= 0.0 {
+        return rect;
+    }
+    // Two passes: moving clear of one scene can touch another.
+    for _ in 0..2 {
+        // The range of shifts that keep all of the content inside the frame.
+        let dx_min = (content[2] - rect[2]).min(0.0);
+        let dx_max = (content[0] - rect[0]).max(0.0);
+        let dy_min = (content[3] - rect[3]).min(0.0);
+        let dy_max = (content[1] - rect[1]).max(0.0);
+        let mut candidates: Vec<(f32, f32)> = vec![(0.0, 0.0)];
+        for s in existing {
+            if overlap_area(rect, *s) <= 0.0 {
+                continue;
+            }
+            let xs = [
+                (s[2] - rect[0]).clamp(dx_min, dx_max),
+                (s[0] - rect[2]).clamp(dx_min, dx_max),
+            ];
+            let ys = [
+                (s[3] - rect[1]).clamp(dy_min, dy_max),
+                (s[1] - rect[3]).clamp(dy_min, dy_max),
+            ];
+            candidates.push((xs[0], 0.0));
+            candidates.push((xs[1], 0.0));
+            candidates.push((0.0, ys[0]));
+            candidates.push((0.0, ys[1]));
+            for x in xs {
+                for y in ys {
+                    candidates.push((x, y));
+                }
+            }
+        }
+        let mut best = (0.0, 0.0);
+        let mut best_overlap = total_overlap(rect, existing);
+        let mut best_distance = 0.0f32;
+        for (dx, dy) in candidates {
+            let overlap = total_overlap(shift_rect(rect, dx, dy), existing);
+            let distance = dx * dx + dy * dy;
+            let less_overlap = overlap < best_overlap - 1e-3;
+            let tied_and_closer =
+                (overlap - best_overlap).abs() <= 1e-3 && distance < best_distance;
+            if less_overlap || tied_and_closer {
+                best = (dx, dy);
+                best_overlap = overlap;
+                best_distance = distance;
+            }
+        }
+        rect = shift_rect(rect, best.0, best.1);
+        if (best.0 == 0.0 && best.1 == 0.0) || total_overlap(rect, existing) <= 1e-3 {
+            break;
+        }
+    }
+    rect
+}
+
+/// The area two rectangles share, zero when they do not meet.
+fn overlap_area(a: [f32; 4], b: [f32; 4]) -> f32 {
+    (a[2].min(b[2]) - a[0].max(b[0])).max(0.0) * (a[3].min(b[3]) - a[1].max(b[1])).max(0.0)
+}
+
+/// The area `r` shares with all of `existing` together.
+fn total_overlap(r: [f32; 4], existing: &[[f32; 4]]) -> f32 {
+    existing.iter().map(|s| overlap_area(r, *s)).sum()
+}
+
+/// `r` moved by `dx` and `dy`, keeping its size.
+fn shift_rect(r: [f32; 4], dx: f32, dy: f32) -> [f32; 4] {
+    [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy]
 }
 
 struct Group {
@@ -395,6 +497,88 @@ mod tests {
         // Each is framed for the aspect ratio.
         let first = suggested[0];
         assert!(((first[2] - first[0]) / (first[3] - first[1]) - 1.6).abs() < 1e-3);
+    }
+
+    #[test]
+    fn content_inside_an_existing_scene_is_not_suggested_again() {
+        let d = doc(vec![
+            scene_at("s1", 1, 0.0, 0.0, 200.0, 150.0),
+            element("a0", "rect", 20.0, 20.0, 40.0, 40.0),
+            element("a1", "rect", 80.0, 20.0, 40.0, 40.0),
+            // Within GROUP_REACH of a1, so an unfiltered grouping would join both clusters.
+            element("b0", "rect", 300.0, 0.0, 40.0, 40.0),
+        ]);
+        let suggested = suggest(&d, 1.6);
+        assert_eq!(suggested.len(), 1, "{suggested:?}");
+        let only = suggested[0];
+        // It holds all of the new content ...
+        assert!(only[0] <= 300.0 && only[1] <= 0.0, "{only:?}");
+        assert!(only[2] >= 340.0 && only[3] >= 40.0, "{only:?}");
+        // ... and none of the content already in Scene 1.
+        assert!(!rect_contains(only, [40.0, 40.0]), "{only:?}");
+        assert!(!rect_contains(only, [100.0, 40.0]), "{only:?}");
+        assert!(only[0] > 200.0, "it does not reach into Scene 1: {only:?}");
+    }
+
+    #[test]
+    fn a_suggested_frame_shifts_clear_of_an_existing_scene() {
+        let d = doc(vec![
+            scene_at("s1", 1, 0.0, 0.0, 200.0, 200.0),
+            // Tall and narrow: its centred 16:10 frame would reach back over Scene 1.
+            element("tall", "rect", 210.0, 0.0, 20.0, 200.0),
+        ]);
+        let suggested = suggest(&d, 1.6);
+        assert_eq!(suggested.len(), 1);
+        let only = suggested[0];
+        let scene = [0.0, 0.0, 200.0, 200.0];
+        assert!(
+            overlap_area(only, scene) <= 1e-3,
+            "it moved clear of Scene 1: {only:?}"
+        );
+        let aspect = (only[2] - only[0]) / (only[3] - only[1]);
+        assert!((aspect - 1.6).abs() < 1e-3, "aspect kept: {aspect}");
+        // All of the uncovered content stays inside the frame.
+        assert!(only[0] <= 210.0 && only[1] <= 0.0, "{only:?}");
+        assert!(only[2] >= 230.0 && only[3] >= 200.0, "{only:?}");
+    }
+
+    #[test]
+    fn content_sandwiched_between_scenes_still_gets_a_valid_frame() {
+        let scenes = [[0.0, 0.0, 1000.0, 1000.0], [1040.0, 0.0, 2040.0, 1000.0]];
+        let d = doc(vec![
+            scene_at("s1", 1, 0.0, 0.0, 1000.0, 1000.0),
+            scene_at("s2", 2, 1040.0, 0.0, 1000.0, 1000.0),
+            element("gap", "rect", 1005.0, 400.0, 30.0, 200.0),
+        ]);
+        let suggested = suggest(&d, 1.6);
+        assert_eq!(suggested.len(), 1);
+        let only = suggested[0];
+        let aspect = (only[2] - only[0]) / (only[3] - only[1]);
+        assert!((aspect - 1.6).abs() < 1e-3, "aspect kept: {aspect}");
+        // The 40-unit gap cannot hold the frame, so some overlap remains, but the content fits.
+        assert!(total_overlap(only, &scenes) > 0.0, "{only:?}");
+        assert!(only[0] <= 1005.0 && only[1] <= 400.0, "{only:?}");
+        assert!(only[2] >= 1035.0 && only[3] >= 600.0, "{only:?}");
+    }
+
+    #[test]
+    fn nothing_is_suggested_when_everything_is_already_in_a_scene() {
+        let d = doc(vec![
+            scene_at("s1", 1, 0.0, 0.0, 1000.0, 1000.0),
+            element("a", "rect", 100.0, 100.0, 40.0, 40.0),
+            element("b", "rect", 300.0, 100.0, 40.0, 40.0),
+        ]);
+        assert!(suggest(&d, 1.6).is_empty());
+    }
+
+    #[test]
+    fn frames_do_not_block_suggestions_the_way_scenes_do() {
+        let d = doc(vec![
+            element("f", "frame", 0.0, 0.0, 1000.0, 1000.0),
+            element("a", "rect", 100.0, 100.0, 40.0, 40.0),
+            element("b", "rect", 300.0, 100.0, 40.0, 40.0),
+        ]);
+        assert_eq!(suggest(&d, 1.6).len(), 1);
     }
 
     #[test]

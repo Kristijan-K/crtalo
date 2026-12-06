@@ -590,11 +590,9 @@ pub(super) fn placement(w: f32) -> ToolbarLayout {
 #[derive(Clone, Copy)]
 enum MoreAction {
     Tool(Tool),
-    Insert(&'static str),
     Text,
     Image,
     Stamps,
-    Code,
     Ui,
 }
 type ToolSpec = (
@@ -640,23 +638,29 @@ const PRIMARY_TOOLS: &[ToolSpec] = &[
         "rect",
         "Rectangle",
         "R",
-        MoreAction::Insert("rect"),
+        MoreAction::Tool(Tool::Rect),
     ),
     (
         "tool-ellipse",
         "ellipse",
         "Ellipse",
         "O",
-        MoreAction::Insert("ellipse"),
+        MoreAction::Tool(Tool::Ellipse),
     ),
     (
         "tool-diamond",
         "diamond",
         "Diamond",
         "G",
-        MoreAction::Insert("diamond"),
+        MoreAction::Tool(Tool::Diamond),
     ),
-    ("tool-line", "line", "Line", "L", MoreAction::Insert("line")),
+    (
+        "tool-line",
+        "line",
+        "Line",
+        "L",
+        MoreAction::Tool(Tool::Line),
+    ),
     (
         "tool-arrow",
         "arrow",
@@ -670,14 +674,14 @@ const PRIMARY_TOOLS: &[ToolSpec] = &[
         "sticky",
         "Sticky note",
         "S",
-        MoreAction::Insert("sticky"),
+        MoreAction::Tool(Tool::Sticky),
     ),
     (
         "tool-frame",
         "frame",
         "Frame",
         "F",
-        MoreAction::Insert("frame"),
+        MoreAction::Tool(Tool::Frame),
     ),
     (
         "tool-pin",
@@ -697,7 +701,13 @@ const PRIMARY_TOOLS: &[ToolSpec] = &[
 
 const MORE_TOOLS: &[ToolSpec] = &[
     ("tool-image", "image", "Image", "I", MoreAction::Image),
-    ("tool-code", "code", "Code card", "`", MoreAction::Code),
+    (
+        "tool-code",
+        "code",
+        "Code card",
+        "`",
+        MoreAction::Tool(Tool::Code),
+    ),
     ("tool-stamps", "stamps", "Stamps", "", MoreAction::Stamps),
     ("tool-ui", "ui", "UI primitive", "U", MoreAction::Ui),
     (
@@ -736,11 +746,9 @@ fn run_more(s: &mut AppState, action: MoreAction, tx: &mut rune::Tx) {
     s.popover = None;
     match action {
         MoreAction::Tool(tool) => s.run(Command::SelectTool(tool), tx),
-        MoreAction::Insert(kind) => s.insert(kind),
         MoreAction::Text => s.run(Command::OpenText, tx),
         MoreAction::Image => s.run(Command::ImportImage, tx),
         MoreAction::Stamps => s.open_stamps(),
-        MoreAction::Code => s.insert("code"),
         MoreAction::Ui => {
             if s.modal == Modal::None {
                 s.modal = Modal::Picker
@@ -988,14 +996,12 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
         .padding(6.0)
         .gap(1.0)
         .child(
-            item("insert-horizontal-lanes", "Horizontal swimlanes…").on_press(
-                |s: &mut AppState| {
-                    s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal))
-                },
-            ),
+            item("insert-horizontal-lanes", "Horizontal swimlanes").on_press(|s: &mut AppState| {
+                s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal))
+            }),
         )
         .child(
-            item("insert-vertical-lanes", "Vertical swimlanes…").on_press(|s: &mut AppState| {
+            item("insert-vertical-lanes", "Vertical swimlanes").on_press(|s: &mut AppState| {
                 s.configure_insert(InsertKind::Lanes(LaneOrientation::Vertical))
             }),
         )
@@ -1006,15 +1012,15 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
             }),
         )
         .child(
-            item("insert-erd", "ERD table…")
+            item("insert-erd", "ERD table")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Erd)),
         )
         .child(
-            item("insert-table", "Table…")
+            item("insert-table", "Table")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Table)),
         )
         .child(
-            item("insert-timeline", "Timeline…")
+            item("insert-timeline", "Timeline")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Timeline)),
         )
         .child(item("insert-chart", "Chart").on_press(|s: &mut AppState| {
@@ -1034,7 +1040,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
             }),
         )
         .child(
-            item("insert-ui", "UI components…").on_press(|s: &mut AppState| {
+            item("insert-ui", "UI components").on_press(|s: &mut AppState| {
                 s.popover = None;
                 if s.modal == Modal::None {
                     s.modal = Modal::Picker;
@@ -1042,7 +1048,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
             }),
         )
         .child(
-            item("insert-image", "Image…").on_press_tx(|s: &mut AppState, tx| {
+            item("insert-image", "Image").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
                 s.run(Command::ImportImage, tx);
             }),
