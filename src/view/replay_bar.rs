@@ -5,7 +5,7 @@ use crate::app::{AppState, Speed};
 use crate::scene::Stage;
 use rune::{Color, Drag, El, Tx, el, row};
 
-const BAR_W: f32 = 560.0;
+const BAR_W: f32 = 680.0;
 const PAD: f32 = 12.0;
 /// Where the style panel's right edge is: its left margin plus its width.
 const STYLE_EDGE: f32 = 256.0;
@@ -46,6 +46,30 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             format!("{} / {}", clock(bar.position), clock(bar.duration)),
         ))
         .child(speeds);
+    if bar.scene_plan.is_some() {
+        let hold = bar
+            .scene_hold
+            .map_or_else(|| "auto".to_owned(), |h| format!("{h:.1}s"));
+        controls = controls
+            .child(
+                button(p, "−", false)
+                    .key("replay-hold-less")
+                    .label("Shorter hold on every scene")
+                    .on_press(|s: &mut AppState| s.step_replay_hold(-1)),
+            )
+            .child(
+                button(p, format!("Hold: {hold}"), bar.scene_hold.is_some())
+                    .key("replay-hold-reset")
+                    .label("Reset to each scene's own hold")
+                    .on_press(|s: &mut AppState| s.set_replay_hold(None)),
+            )
+            .child(
+                button(p, "+", false)
+                    .key("replay-hold-more")
+                    .label("Longer hold on every scene")
+                    .on_press(|s: &mut AppState| s.step_replay_hold(1)),
+            );
+    }
     if bar.scene_plan.is_some() && !bar.following {
         controls = controls.child(
             button(p, "Follow", true)
@@ -127,17 +151,21 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
 
 fn speed_label(speed: Speed) -> &'static str {
     match speed {
-        Speed::Natural => "Natural",
+        Speed::Half => "0.5×",
         Speed::One => "1×",
+        Speed::OneHalf => "1.5×",
         Speed::Two => "2×",
+        Speed::Four => "4×",
     }
 }
 
 fn speed_key(speed: Speed) -> &'static str {
     match speed {
-        Speed::Natural => "natural",
+        Speed::Half => "half",
         Speed::One => "1x",
+        Speed::OneHalf => "1_5x",
         Speed::Two => "2x",
+        Speed::Four => "4x",
     }
 }
 

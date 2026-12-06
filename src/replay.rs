@@ -1357,6 +1357,40 @@ struct Solid {
     whole: bool,
 }
 
+/// How a replay is paced: either a drawing speed multiplier, or a total length in seconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ReplayPace {
+    /// Drawing speed relative to natural hand pace: 1 natural, 2 twice as fast, 0.5 half speed.
+    Speed(f32),
+    /// A wanted total replay length in seconds.
+    Duration(f32),
+}
+
+impl ReplayPace {
+    /// The clamped speed multiplier, when this pace is speed-driven.
+    pub fn speed(self) -> Option<f32> {
+        match self {
+            ReplayPace::Speed(speed) => {
+                Some(speed.clamp(crate::scenes::MIN_SPEED, crate::scenes::MAX_SPEED))
+            }
+            ReplayPace::Duration(_) => None,
+        }
+    }
+
+    /// The wanted total length, when this pace is duration-driven.
+    pub fn duration(self) -> Option<f32> {
+        match self {
+            ReplayPace::Duration(seconds) if seconds.is_finite() && seconds > 0.0 => Some(seconds),
+            _ => None,
+        }
+    }
+}
+
+/// The natural-pace replay of a plan built for a total length, or natural when it has none.
+fn pace_of(target: Option<f32>) -> ReplayPace {
+    target.map_or(ReplayPace::Speed(1.0), ReplayPace::Duration)
+}
+
 /// Cached, deterministic drawing instructions. Generating marker passes is expensive; do it once
 /// when replay starts, not once for every video or interactive frame.
 pub struct ReplayPlan {
@@ -1389,6 +1423,7 @@ impl ReplayPlan {
 
     /// A plan for a window in the light or dark look. The look decides the colour of a label while
     /// it is being written; the finished frame always takes the element's own style.
+    #[allow(dead_code)] // The paced constructor is used directly; this keeps the length-based call.
     pub fn only_themed(
         document: &Document,
         target: Option<f32>,
@@ -1396,7 +1431,28 @@ impl ReplayPlan {
         only: Option<&std::collections::HashSet<String>>,
         dark: bool,
     ) -> Self {
-        Self::build(document, target, mine, only, dark, None)
+        Self::build(document, pace_of(target), mine, only, dark, None)
+    }
+
+    /// A plan played at `pace`: a drawing speed multiplier, or a total length in seconds.
+    pub fn only_themed_pace(
+        document: &Document,
+        pace: ReplayPace,
+        mine: Option<&HandProfile>,
+        only: Option<&std::collections::HashSet<String>>,
+        dark: bool,
+    ) -> Self {
+        Self::build(document, pace, mine, only, dark, None)
+    }
+
+    /// A plan for the light look played at `pace`, with no window-only selection.
+    pub fn paced(
+        document: &Document,
+        pace: ReplayPace,
+        mine: Option<&HandProfile>,
+        dark: bool,
+    ) -> Self {
+        Self::build(document, pace, mine, None, dark, None)
     }
 
     /// A plan whose parts are stable-sorted by `key` of their source element before the ink
@@ -1411,12 +1467,12 @@ impl ReplayPlan {
         dark: bool,
         key: &[Option<u32>],
     ) -> Self {
-        Self::build(document, target, mine, only, dark, Some(key))
+        Self::build(document, pace_of(target), mine, only, dark, Some(key))
     }
 
     fn build(
         document: &Document,
-        target: Option<f32>,
+        pace: ReplayPace,
         mine: Option<&HandProfile>,
         only: Option<&std::collections::HashSet<String>>,
         dark: bool,
@@ -1445,7 +1501,15 @@ impl ReplayPlan {
                 }
             })
             .collect();
-        let line = timeline(&timed, target, &document.meta.title);
+        let line = if let Some(speed) = pace.speed() {
+            // Build the hand's own timeline, then play every moment of it faster or slower. This
+            // keeps pauses and strokes in proportion, unlike a total-length target, which
+            // compresses the pauses first.
+            timeline(&timed, None, &document.meta.title).scaled(speed)
+        } else {
+            let target = pace.duration().unwrap_or(8.0).max(0.05);
+            timeline(&timed, Some(target), &document.meta.title)
+        };
         let mut by_source = vec![Vec::new(); document.elements.len()];
         for (i, part) in parts.iter().enumerate() {
             by_source[part.source].push(i);
@@ -4026,5 +4090,62 @@ mod chart_replay_tests {
             checked += 1;
         }
         assert!(checked > 0, "at least one slice was checked");
+    }
+
+    fn a_stroke() -> Document {
+        let mut e = Element::new("freehand", 100.0, 100.0);
+        e.id = "stroke".into();
+        e.points = vec![
+            [0.0, 0.0],
+            [120.0, 0.0],
+            [120.0, 90.0],
+            [0.0, 90.0],
+            [0.0, 0.0],
+        ];
+        Document {
+            elements: vec![e],
+            ..Document::default()
+        }
+    }
+
+    #[test]
+    fn a_speed_plays_the_same_drawing_in_less_time_and_keeps_its_proportions() {
+        let doc = a_stroke();
+        let natural = ReplayPlan::paced(&doc, ReplayPace::Speed(1.0), None, false);
+        let fast = ReplayPlan::paced(&doc, ReplayPace::Speed(2.0), None, false);
+        let slow = ReplayPlan::paced(&doc, ReplayPace::Speed(0.5), None, false);
+        let (a, b, c) = (
+            natural.ink_duration(),
+            fast.ink_duration(),
+            slow.ink_duration(),
+        );
+        assert!((b - a / 2.0).abs() < 1e-3, "{b} vs {a}");
+        assert!((c - a * 2.0).abs() < 1e-3, "{c} vs {a}");
+        // The first stroke's share of the whole timeline is unchanged: only the clock is scaled.
+        let stroke = natural.line.stroke(0).expect("a stroke");
+        let fast_stroke = fast.line.stroke(0).expect("a stroke");
+        assert!((fast_stroke.1 - stroke.1 / 2.0).abs() < 1e-3);
+        assert!((fast_stroke.0 / b - stroke.0 / a).abs() < 1e-3);
+        // The schedule and the moment use the same clock.
+        let schedule = fast.schedule().expect("a schedule");
+        assert!((schedule.0 - b).abs() < 1e-3);
+        assert_eq!(fast.moment(&doc, b, false), doc, "the end shows everything");
+        let middle = (stroke.0 + stroke.1) / 2.0;
+        let fast_middle = (fast_stroke.0 + fast_stroke.1) / 2.0;
+        assert_eq!(
+            fast.moment(&doc, fast_middle, false),
+            natural.moment(&doc, middle, false)
+        );
+    }
+
+    #[test]
+    fn a_speed_is_clamped_to_the_supported_range() {
+        let doc = a_stroke();
+        let slowest = ReplayPlan::paced(&doc, ReplayPace::Speed(0.01), None, false);
+        let floor = ReplayPlan::paced(&doc, ReplayPace::Speed(0.25), None, false);
+        assert!((slowest.ink_duration() - floor.ink_duration()).abs() < 1e-3);
+        let fastest = ReplayPlan::paced(&doc, ReplayPace::Speed(100.0), None, false);
+        let ceiling = ReplayPlan::paced(&doc, ReplayPace::Speed(10.0), None, false);
+        assert!((fastest.ink_duration() - ceiling.ink_duration()).abs() < 1e-3);
     }
 }

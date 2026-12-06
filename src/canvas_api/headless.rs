@@ -1399,12 +1399,14 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             ("theme", &[]),
             ("paper", &[]),
             ("seconds", &[]),
+            ("speed", &[]),
             ("show_tip", &[]),
             ("chrome", &[]),
             ("ui_script", &[]),
             ("camera", &[]),
             ("captions", &[]),
             ("rest", &[]),
+            ("scene_hold", &[]),
         ],
         &mut p,
     );
@@ -1491,7 +1493,19 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             }
         }
     });
-    let seconds = a.number("seconds", 2.0..=180.0, &mut p).unwrap_or(8.0) as f64;
+    let seconds_given = a.number("seconds", 0.5..=spec::MAX_SCENE_SECONDS as f32, &mut p);
+    let seconds_explicit = args.get("seconds").is_some_and(|value| !value.is_null());
+    let speed = a.number(
+        "speed",
+        crate::scenes::MIN_SPEED..=crate::scenes::MAX_SPEED,
+        &mut p,
+    );
+    let scene_hold = a.number("scene_hold", 0.0..=crate::scenes::MAX_HOLD, &mut p);
+    // With a hold but no length or speed, play at natural pace so the hold is the only change.
+    let speed = speed.or_else(|| {
+        (scene_hold.is_some() && !seconds_explicit && seconds_given.is_none()).then_some(1.0)
+    });
+    let seconds = seconds_given.unwrap_or(8.0) as f64;
     let show_tip = a.flag("show_tip", &mut p).unwrap_or(false);
     let chrome = a.flag("chrome", &mut p).unwrap_or(false);
     let camera = a
@@ -1534,29 +1548,13 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     }
     // Scenes and frames are known only now, and a longer replay needs them.
     let has_scenes = !crate::scenes::scenes(&draft.document).is_empty();
-    let mut checked_options = Problems::default();
-    if let Some(format) = format {
-        let checks = spec::Checks {
-            format,
-            size,
-            scale,
-            seconds,
-            chrome,
-            camera,
-            has_scenes,
-            captions,
-        };
-        if let Err(problem) = spec::validate(&checks) {
-            checked_options.add(problem.field, &problem.message);
-        }
-    }
-    checked(checked_options)?;
     let scenes_used =
         format.is_some_and(ExportFormat::is_video) && camera.follows_scenes(has_scenes);
     let motion = spec::Motion {
         scenes: scenes_used,
         captions,
         rest,
+        scene_hold: scene_hold.filter(|_| scenes_used),
     };
     let mut notes: Vec<String> = Vec::new();
     if scenes_used && crop != "drawing" && args.get("crop").is_some() {
@@ -1621,16 +1619,69 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         }
         None => Vec::new(),
     };
+    let dark = theme.unwrap_or(draft.dark);
+    // A speed-driven video's exact length is known here, before the child renderer starts, so
+    // its frame count and the plan it plays agree to the last frame.
+    let (seconds, speed) = match speed {
+        Some(speed) => {
+            let pace = crate::replay::ReplayPace::Speed(speed);
+            let aspect = (frame.world[2] - frame.world[0]).max(1e-6)
+                / (frame.world[3] - frame.world[1]).max(1e-6);
+            let hand = crate::app::hand::saved();
+            let seconds = if scenes_used {
+                crate::scene_plan::ScenePlan::new(
+                    &draft.document,
+                    pace,
+                    scene_hold,
+                    hand.as_ref(),
+                    dark,
+                    aspect,
+                    frame.px[0] as f32,
+                    rest,
+                )
+                .map_or(seconds, |plan| plan.duration() as f64)
+            } else {
+                // A fixed camera holds the finished drawing for half a second at the end.
+                f64::from(
+                    crate::replay::ReplayPlan::paced(&draft.document, pace, hand.as_ref(), dark)
+                        .ink_duration(),
+                ) + 0.5
+            };
+            (seconds, Some(speed))
+        }
+        None => (seconds, None),
+    };
+    if let Some(format) = format {
+        let checks = spec::Checks {
+            format,
+            size,
+            scale,
+            seconds,
+            chrome,
+            camera,
+            has_scenes,
+            captions,
+            speed,
+            scene_hold,
+            seconds_explicit,
+        };
+        let mut checked_options = Problems::default();
+        if let Err(problem) = spec::validate(&checks) {
+            checked_options.add(problem.field, &problem.message);
+        }
+        checked(checked_options)?;
+    }
     let request = ExportRequest {
         format: format.unwrap(),
         frame,
-        dark: theme.unwrap_or(draft.dark),
+        dark,
         paper: paper.or(draft.paper.clone()),
         seconds,
         show_tip,
         chrome,
         script,
         motion,
+        speed,
     };
     let scene_count = crate::scenes::scenes(&draft.document).len();
     let camera_used = if scenes_used { "scenes" } else { "fixed" };
@@ -2931,6 +2982,46 @@ mod tests {
             )
             .unwrap_err();
         assert!(fixed.to_string().contains("60"), "{fixed}");
+    }
+
+    #[test]
+    fn speed_and_scene_hold_are_validated_before_a_render_starts() {
+        let plain = JobFixture::new();
+        plain.shape(0, "box").unwrap();
+        let both = plain
+            .call("export", json!({"format":"mp4","seconds":8,"speed":2}))
+            .unwrap_err();
+        assert!(
+            both.to_string().contains("either seconds or speed"),
+            "{both}"
+        );
+        for speed in [0.1_f64, 11.0] {
+            let error = plain
+                .call("export", json!({"format":"mp4","speed":speed}))
+                .unwrap_err();
+            assert!(error.to_string().contains("0.25–10"), "{error}");
+        }
+        let picture = plain
+            .call("export", json!({"format":"png","speed":2}))
+            .unwrap_err();
+        assert!(picture.to_string().contains("MP4 and GIF"), "{picture}");
+        let fixed_hold = plain
+            .call("export", json!({"format":"mp4","scene_hold":2}))
+            .unwrap_err();
+        assert!(
+            fixed_hold.to_string().contains("follows scenes"),
+            "{fixed_hold}"
+        );
+        let too_long = plain
+            .call("export", json!({"format":"mp4","scene_hold":31}))
+            .unwrap_err();
+        assert!(too_long.to_string().contains("0–30"), "{too_long}");
+        // A small drawing at 4x is under two seconds and is still a valid speed-driven video.
+        let started = plain
+            .call("export", json!({"format":"mp4","speed":4}))
+            .expect("a short speed-driven video starts");
+        assert_eq!(started["status"], "running");
+        let _ = plain.call("wait", json!({"seconds":30}));
     }
 
     #[test]

@@ -221,6 +221,7 @@ fn video_motion(video: &Video, doc: &crate::scene::Document) -> crate::export::s
             .as_deref()
             .and_then(spec::rest)
             .unwrap_or(crate::scene_plan::Rest::Overview),
+        scene_hold: None,
     }
 }
 fn default_duration() -> f64 {
@@ -457,6 +458,9 @@ fn validate(req: &JobRequest) -> Result<(), String> {
             camera,
             has_scenes,
             captions: video.captions,
+            speed: None,
+            scene_hold: None,
+            seconds_explicit: true,
         };
         if let Err(problem) = spec::validate(&checks) {
             return Err(if problem.field == "seconds" {

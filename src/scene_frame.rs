@@ -112,6 +112,7 @@ mod tests {
         e.scene = Some(SceneSettings {
             order,
             hold: None,
+            speed: None,
             transition: Transition::Glide,
         });
         e
@@ -133,7 +134,17 @@ mod tests {
     }
 
     fn plan(d: &Document) -> ScenePlan {
-        ScenePlan::new(d, Some(30.0), None, false, 1.6, 640.0, Rest::Overview).expect("scenes")
+        ScenePlan::new(
+            d,
+            crate::replay::ReplayPace::Duration(30.0),
+            None,
+            None,
+            false,
+            1.6,
+            640.0,
+            Rest::Overview,
+        )
+        .expect("scenes")
     }
 
     fn middle_of_scene(plan: &ScenePlan, scene: usize) -> f32 {

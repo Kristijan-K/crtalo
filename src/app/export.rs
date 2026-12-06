@@ -21,6 +21,16 @@ pub enum ExportSizeMode {
     Fixed,
 }
 
+/// Whether a video is paced by a drawing speed or by a total length.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ExportPaceMode {
+    /// A drawing speed multiplier; the length follows the drawing.
+    #[default]
+    Speed,
+    /// A total length in seconds.
+    Length,
+}
+
 /// Everything the Export dialog remembers between openings.
 #[derive(Clone)]
 pub struct ExportState {
@@ -31,6 +41,12 @@ pub struct ExportState {
     pub width: TextEdit,
     pub height: TextEdit,
     pub seconds: TextEdit,
+    /// Whether the video's time is set by a speed or by a length.
+    pub pace: ExportPaceMode,
+    /// The drawing speed multiplier, when pace is Speed.
+    pub speed: TextEdit,
+    /// A hold that replaces every scene's own, in seconds. Blank keeps per-scene defaults.
+    pub scene_hold: TextEdit,
     pub show_tip: bool,
     pub chrome: bool,
     /// Whether a replay of a drawing with scenes moves the camera between them.
@@ -63,6 +79,9 @@ impl ExportState {
             width: TextEdit::new("1280"),
             height: TextEdit::new("800"),
             seconds: TextEdit::new(spec::DEFAULT_SECONDS.to_string()),
+            pace: ExportPaceMode::Length,
+            speed: TextEdit::new("1"),
+            scene_hold: TextEdit::new(""),
             show_tip: true,
             chrome: false,
             camera: Camera::Scenes,
@@ -76,6 +95,21 @@ impl ExportState {
 fn parse_seconds(edit: &TextEdit) -> Option<f64> {
     let value = edit.text.trim().parse::<f64>().ok()?;
     value.is_finite().then_some(value)
+}
+
+fn parse_speed(edit: &TextEdit) -> Option<f32> {
+    let value = edit.text.trim().parse::<f32>().ok()?;
+    (value.is_finite() && (0.25..=10.0).contains(&value)).then_some(value)
+}
+
+/// A blank hold keeps each scene's own; otherwise it is seconds from 0 to 30.
+fn parse_hold(edit: &TextEdit) -> Option<f32> {
+    let text = edit.text.trim();
+    if text.is_empty() {
+        return None;
+    }
+    let value = text.parse::<f32>().ok()?;
+    (value.is_finite() && (0.0..=30.0).contains(&value)).then_some(value)
 }
 
 fn parse_side(edit: &TextEdit) -> Option<u32> {
@@ -109,20 +143,17 @@ impl AppState {
         let mut state = ExportState::new(format, theme);
         state.from_replay = from_replay;
         if let Some(bar) = self.replay_bar.as_ref().filter(|_| from_replay) {
-            let scene_count = bar.scene_plan.as_ref().map(|plan| plan.scenes().len());
-            let longest = if scene_count.is_some() {
+            let longest = if bar.scene_plan.is_some() {
                 spec::MAX_SCENE_SECONDS
             } else {
                 spec::MAX_SECONDS
             };
-            let wanted = scene_count
-                .and_then(|count| bar.speed.scene_target(count))
-                .or(bar.speed.target());
-            let seconds = wanted
-                .unwrap_or(bar.duration)
-                .max(spec::MIN_SECONDS as f32)
-                .min(longest as f32);
-            state.seconds = TextEdit::new(seconds_text(seconds as f64, longest));
+            state.pace = ExportPaceMode::Speed;
+            state.speed = TextEdit::new(format!("{}", bar.speed.multiplier()));
+            state.seconds = TextEdit::new(seconds_text(bar.duration as f64, longest));
+            if let Some(hold) = bar.scene_hold {
+                state.scene_hold = TextEdit::new(format!("{hold:.1}"));
+            }
             state.size = ExportSizeMode::Fixed;
             state.width = TextEdit::new("1280");
             state.height = TextEdit::new("800");
@@ -203,6 +234,65 @@ impl AppState {
         self.export.format.is_video() && self.export_has_scenes()
     }
 
+    /// The exact length the current speed-driven video would have, for the dialog's preview.
+    /// None when the dialog is not in speed mode or the field is not a valid speed.
+    pub fn export_speed_seconds(&self) -> Option<f64> {
+        if !self.export.format.is_video() || self.export.pace != ExportPaceMode::Speed {
+            return None;
+        }
+        let speed = parse_speed(&self.export.speed)?;
+        let document = if self.export.from_replay {
+            &self.replay_bar.as_ref()?.document
+        } else {
+            &self.store.document
+        };
+        let crop = if self.export.chrome {
+            Crop::Drawing
+        } else {
+            self.export.crop
+        };
+        let size = match self.export.size {
+            ExportSizeMode::Auto => None,
+            ExportSizeMode::Fixed => {
+                let width = parse_side(&self.export.width)?;
+                let height = parse_side(&self.export.height)?;
+                Some([width, height])
+            }
+        };
+        let selection = if crop == Crop::Selection {
+            self.selected.clone()
+        } else {
+            Vec::new()
+        };
+        let target = plan::content_target(document, crop, &selection, spec::PAGE);
+        let frame = if self.export.chrome {
+            render::chrome::frame(document, render::chrome::WINDOW)
+        } else {
+            plan::frame(target, size, None, 1600)
+        };
+        let offered = self.export_offers_scenes();
+        let scenes = offered && self.export.camera == Camera::Scenes;
+        let scene_hold = if scenes {
+            parse_hold(&self.export.scene_hold)
+        } else {
+            None
+        };
+        let motion = Motion {
+            scenes,
+            captions: scenes && self.export.captions,
+            rest: Rest::Overview,
+            scene_hold,
+        };
+        Some(crate::canvas_api::speed_duration(
+            document,
+            motion,
+            speed,
+            frame,
+            self.export.theme.is_dark(),
+            self.mine_hand.as_ref(),
+        ))
+    }
+
     /// The longest replay the dialog accepts: longer when the camera moves between scenes.
     pub fn export_longest(&self) -> f64 {
         if self.export_offers_scenes() && self.export.camera == Camera::Scenes {
@@ -214,6 +304,19 @@ impl AppState {
 
     pub fn set_export_camera(&mut self, camera: Camera) {
         self.export.camera = camera;
+        self.export.error = None;
+    }
+
+    /// Switches the video between a drawing speed and a total length.
+    pub fn set_export_pace(&mut self, pace: ExportPaceMode) {
+        self.export.pace = pace;
+        self.export.error = None;
+    }
+
+    /// Sets the speed field from a preset chip.
+    pub fn set_export_speed(&mut self, speed: f32) {
+        self.export.speed = TextEdit::new(format!("{speed}"));
+        self.export.pace = ExportPaceMode::Speed;
         self.export.error = None;
     }
 
@@ -266,7 +369,17 @@ impl AppState {
                 }
             }
         };
-        let seconds = if format.is_video() {
+        let speed_mode = format.is_video() && self.export.pace == ExportPaceMode::Speed;
+        let speed = if speed_mode {
+            let Some(speed) = parse_speed(&self.export.speed) else {
+                self.export.error = Some("Drawing speed must be 0.25 to 10.".into());
+                return;
+            };
+            Some(speed)
+        } else {
+            None
+        };
+        let seconds = if format.is_video() && !speed_mode {
             let Some(seconds) = parse_seconds(&self.export.seconds) else {
                 self.export.error = Some("Replay length must be a number of seconds.".into());
                 return;
@@ -275,6 +388,7 @@ impl AppState {
         } else {
             spec::DEFAULT_SECONDS
         };
+        let seconds_explicit = format.is_video() && !speed_mode;
         // The camera and captions apply only where the dialog offers them.
         let offered = self.export_offers_scenes();
         let camera = if offered {
@@ -283,10 +397,25 @@ impl AppState {
             Camera::Fixed
         };
         let scenes = offered && camera == Camera::Scenes;
+        let scene_hold = if scenes {
+            let text = self.export.scene_hold.text.trim();
+            if text.is_empty() {
+                None
+            } else {
+                let Some(hold) = parse_hold(&self.export.scene_hold) else {
+                    self.export.error = Some("Scene hold must be 0 to 30 seconds.".into());
+                    return;
+                };
+                Some(hold)
+            }
+        } else {
+            None
+        };
         let motion = Motion {
             scenes,
             captions: scenes && self.export.captions,
             rest: Rest::Overview,
+            scene_hold,
         };
         let checks = spec::Checks {
             format,
@@ -297,6 +426,9 @@ impl AppState {
             camera,
             has_scenes: self.export_has_scenes(),
             captions: motion.captions,
+            speed,
+            scene_hold,
+            seconds_explicit,
         };
         if let Err(problem) = spec::validate(&checks) {
             self.export.error = Some(problem.message);
@@ -371,6 +503,7 @@ impl AppState {
                         size,
                         dark,
                         seconds,
+                        speed,
                         show_tip,
                         chrome,
                         motion,
@@ -403,6 +536,7 @@ struct ExportJob {
     size: Option<[u32; 2]>,
     dark: bool,
     seconds: f64,
+    speed: Option<f32>,
     show_tip: bool,
     chrome: bool,
     motion: Motion,
@@ -410,16 +544,28 @@ struct ExportJob {
 
 impl ExportJob {
     fn request(&self, frame: crate::canvas_api::look::Frame) -> ExportRequest {
+        let seconds = match self.speed {
+            Some(speed) => crate::canvas_api::speed_duration(
+                &self.document,
+                self.motion,
+                speed,
+                frame,
+                self.dark,
+                self.mine.as_ref(),
+            ),
+            None => self.seconds,
+        };
         ExportRequest {
             format: self.format,
             frame,
             dark: self.dark,
             paper: self.document.meta.paper.clone(),
-            seconds: self.seconds,
+            seconds,
             show_tip: self.show_tip,
             chrome: self.chrome,
             script: Vec::new(),
             motion: self.motion,
+            speed: self.speed,
         }
     }
 
@@ -600,6 +746,66 @@ mod tests {
         assert_eq!(
             s.export.error.as_deref(),
             Some("Replay length must be 2 to 60 seconds.")
+        );
+    }
+
+    #[test]
+    fn the_dialog_starts_in_length_mode_and_offers_a_speed_mode() {
+        let mut s = state();
+        s.open_export(ExportFormat::Mp4);
+        assert_eq!(s.export.pace, ExportPaceMode::Length);
+        assert_eq!(s.export.speed.text, "1");
+        assert_eq!(s.export.scene_hold.text, "");
+        s.set_export_pace(ExportPaceMode::Speed);
+        s.set_export_speed(2.0);
+        assert_eq!(s.export.pace, ExportPaceMode::Speed);
+        assert_eq!(s.export.speed.text, "2");
+        assert!(s.export_speed_seconds().is_some());
+        s.export.speed = TextEdit::new("nonsense");
+        assert!(s.export_speed_seconds().is_none());
+    }
+
+    #[test]
+    fn an_invalid_speed_is_reported_and_a_valid_one_skips_the_length_check() {
+        let mut s = state();
+        s.open_export(ExportFormat::Mp4);
+        s.set_export_pace(ExportPaceMode::Speed);
+        s.export.speed = TextEdit::new("0.1");
+        s.start_export(&mut Tx::default());
+        assert_eq!(
+            s.export.error.as_deref(),
+            Some("Drawing speed must be 0.25 to 10.")
+        );
+        // A length outside the old minimum is irrelevant in speed mode.
+        s.export.speed = TextEdit::new("2");
+        s.export.seconds = TextEdit::new("0.1");
+        s.start_export(&mut Tx::default());
+        assert_eq!(s.export.error, None);
+        s.set_export_format(ExportFormat::Png);
+        s.start_export(&mut Tx::default());
+        assert_eq!(s.export.error, None, "a picture ignores the speed fields");
+    }
+
+    #[test]
+    fn a_scene_hold_is_checked_and_only_sent_with_scenes() {
+        let mut s = state();
+        s.store.document = framed();
+        s.open_export(ExportFormat::Mp4);
+        s.export.scene_hold = TextEdit::new("31");
+        s.start_export(&mut Tx::default());
+        assert_eq!(
+            s.export.error.as_deref(),
+            Some("Scene hold must be 0 to 30 seconds.")
+        );
+        s.export.scene_hold = TextEdit::new("2.5");
+        s.start_export(&mut Tx::default());
+        assert_eq!(s.export.error, None);
+        s.set_export_camera(Camera::Fixed);
+        s.export.scene_hold = TextEdit::new("31");
+        s.start_export(&mut Tx::default());
+        assert_eq!(
+            s.export.error, None,
+            "a fixed camera does not read the scene hold"
         );
     }
 

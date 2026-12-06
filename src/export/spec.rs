@@ -17,7 +17,7 @@ pub const MIN_SECONDS: f64 = 2.0;
 pub const MAX_SECONDS: f64 = 60.0;
 /// The longest replay that follows scenes, in seconds. Each scene needs its own share of the time,
 /// so a tour of a dozen scenes is longer than a plain replay can be.
-pub const MAX_SCENE_SECONDS: f64 = 180.0;
+pub const MAX_SCENE_SECONDS: f64 = 300.0;
 /// The replay length used when the caller does not choose one.
 pub const DEFAULT_SECONDS: f64 = 8.0;
 /// The page the window exports with crop `page`; the headless service keeps its own canvas.
@@ -72,7 +72,7 @@ pub fn rest(text: &str) -> Option<Rest> {
 }
 
 /// The options of a replay that depend on scenes. A plain replay uses the default.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Motion {
     /// The camera follows the scenes rather than staying on one frame.
     pub scenes: bool,
@@ -80,6 +80,8 @@ pub struct Motion {
     pub captions: bool,
     /// What happens to the elements that belong to no scene.
     pub rest: Rest,
+    /// A hold that replaces every scene's own, in seconds.
+    pub scene_hold: Option<f32>,
 }
 
 impl Motion {
@@ -98,6 +100,10 @@ impl Motion {
             .into();
         if self.captions {
             args.push("--replay-captions".into());
+        }
+        if let Some(hold) = self.scene_hold {
+            args.push("--replay-hold".into());
+            args.push(hold.to_string());
         }
         args
     }
@@ -258,6 +264,12 @@ pub struct Checks {
     pub has_scenes: bool,
     /// Whether the request asks for scene captions.
     pub captions: bool,
+    /// A drawing speed multiplier for a video: 1 is natural pace.
+    pub speed: Option<f32>,
+    /// A hold that replaces every scene's own, in seconds.
+    pub scene_hold: Option<f32>,
+    /// Whether the caller gave an explicit length, rather than a speed or the default.
+    pub seconds_explicit: bool,
 }
 
 /// A field name and a sentence a person can act on.
@@ -319,18 +331,56 @@ pub fn validate(checks: &Checks) -> Result<(), Problem> {
             "Captions label scenes in an MP4 or GIF replay of a drawing that has scenes.",
         ));
     }
+    if let Some(speed) = checks.speed {
+        if checks.seconds_explicit {
+            return Err(Problem::new(
+                "speed",
+                "Choose either seconds or speed, not both.",
+            ));
+        }
+        if !checks.format.is_video() {
+            return Err(Problem::new(
+                "speed",
+                "Speed applies to MP4 and GIF replays; PNG, SVG and PDF are single pictures.",
+            ));
+        }
+        if !speed.is_finite() || !(0.25..=10.0).contains(&speed) {
+            return Err(Problem::new("speed", "Speed must be 0.25 to 10."));
+        }
+    }
+    if let Some(hold) = checks.scene_hold {
+        if !hold.is_finite() || !(0.0..=30.0).contains(&hold) {
+            return Err(Problem::new(
+                "scene_hold",
+                "Scene hold must be 0 to 30 seconds.",
+            ));
+        }
+        if !scenes {
+            return Err(Problem::new(
+                "scene_hold",
+                "Scene hold needs an MP4 or GIF replay that follows scenes.",
+            ));
+        }
+    }
     let longest = if scenes {
         MAX_SCENE_SECONDS
     } else {
         MAX_SECONDS
     };
-    if checks.format.is_video()
-        && (!checks.seconds.is_finite() || !(MIN_SECONDS..=longest).contains(&checks.seconds))
-    {
-        return Err(Problem::new(
-            "seconds",
-            format!("Replay length must be {MIN_SECONDS} to {longest} seconds."),
-        ));
+    if checks.format.is_video() {
+        // A computed duration may be shorter than a chosen one: a two-second drawing at 4× is
+        // half a second. Only a length the caller typed has to clear MIN_SECONDS.
+        let too_short = checks.seconds_explicit && checks.seconds < MIN_SECONDS;
+        if !checks.seconds.is_finite()
+            || checks.seconds <= 0.0
+            || too_short
+            || checks.seconds > longest
+        {
+            return Err(Problem::new(
+                "seconds",
+                format!("Replay length must be {MIN_SECONDS} to {longest} seconds."),
+            ));
+        }
     }
     if checks.chrome {
         if !checks.format.supports_chrome() {
@@ -369,6 +419,9 @@ mod tests {
             camera: Camera::Auto,
             has_scenes: false,
             captions: false,
+            speed: None,
+            scene_hold: None,
+            seconds_explicit: true,
         }
     }
 
@@ -493,6 +546,7 @@ mod tests {
             scenes: true,
             captions: true,
             rest: Rest::First,
+            scene_hold: Some(1.5),
         };
         assert_eq!(
             motion.arguments(),
@@ -501,7 +555,9 @@ mod tests {
                 "scenes",
                 "--replay-rest",
                 "first",
-                "--replay-captions"
+                "--replay-captions",
+                "--replay-hold",
+                "1.5"
             ]
         );
     }
@@ -512,5 +568,67 @@ mod tests {
         assert_eq!(Orientation::Portrait.normalize([1200, 800]), [800, 1200]);
         assert_eq!(Orientation::Landscape.normalize([1600, 900]), [1600, 900]);
         assert_eq!(Orientation::Portrait.normalize([900, 1600]), [900, 1600]);
+    }
+
+    #[test]
+    fn speed_and_seconds_are_alternatives_for_a_video() {
+        let mut request = checks(Format::Mp4);
+        request.speed = Some(2.0);
+        request.seconds_explicit = false;
+        request.seconds = 4.0;
+        assert!(validate(&request).is_ok());
+        request.seconds_explicit = true;
+        let problem = validate(&request).unwrap_err();
+        assert_eq!(problem.field, "speed");
+        assert_eq!(problem.message, "Choose either seconds or speed, not both.");
+    }
+
+    #[test]
+    fn speed_must_be_in_range_and_only_for_video() {
+        let mut request = checks(Format::Mp4);
+        request.speed = Some(0.24);
+        request.seconds_explicit = false;
+        request.seconds = 4.0;
+        assert_eq!(validate(&request).unwrap_err().field, "speed");
+        request.speed = Some(10.1);
+        assert_eq!(validate(&request).unwrap_err().field, "speed");
+        request.speed = Some(f32::NAN);
+        assert_eq!(validate(&request).unwrap_err().field, "speed");
+        request.speed = Some(2.0);
+        request.format = Format::Png;
+        assert_eq!(validate(&request).unwrap_err().field, "speed");
+    }
+
+    #[test]
+    fn a_computed_speed_duration_may_be_shorter_than_the_minimum_length() {
+        let mut request = checks(Format::Mp4);
+        request.speed = Some(4.0);
+        request.seconds_explicit = false;
+        request.seconds = 0.5;
+        assert!(validate(&request).is_ok(), "a tiny drawing at 4x is valid");
+        request.seconds = 0.0;
+        assert_eq!(validate(&request).unwrap_err().field, "seconds");
+        request.seconds = 0.5;
+        request.speed = None;
+        request.seconds_explicit = true;
+        assert_eq!(validate(&request).unwrap_err().field, "seconds");
+    }
+
+    #[test]
+    fn scene_hold_is_checked_and_only_applies_to_scene_replays() {
+        let mut request = checks(Format::Mp4);
+        request.has_scenes = true;
+        request.camera = Camera::Scenes;
+        request.scene_hold = Some(30.0);
+        assert!(validate(&request).is_ok());
+        request.scene_hold = Some(30.1);
+        assert_eq!(validate(&request).unwrap_err().field, "scene_hold");
+        request.scene_hold = Some(-0.1);
+        assert_eq!(validate(&request).unwrap_err().field, "scene_hold");
+        request.scene_hold = Some(1.0);
+        request.camera = Camera::Fixed;
+        assert_eq!(validate(&request).unwrap_err().field, "scene_hold");
+        request.format = Format::Png;
+        assert_eq!(validate(&request).unwrap_err().field, "scene_hold");
     }
 }
