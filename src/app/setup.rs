@@ -14,7 +14,7 @@ use rune::{TextEdit, Tx};
 use std::sync::mpsc::{self, Receiver};
 
 /// The last page of the guide, shared with the view.
-pub const LAST_STEP: usize = 2;
+pub const LAST_STEP: usize = 1;
 
 enum Event {
     Report(Box<Report>),
@@ -35,6 +35,8 @@ pub struct SetupGuide {
     /// The verify review is open; no token has been sent yet.
     pub verify_confirmation: bool,
     verifying: bool,
+    /// The raw manual steps and JSON config are open on the chat page.
+    pub show_manual: bool,
     service: Option<RunningService>,
     events: Option<Receiver<Event>>,
 }
@@ -50,6 +52,7 @@ impl SetupGuide {
         self.starting = false;
         self.verify_confirmation = false;
         self.verifying = false;
+        self.show_manual = false;
         self.events = None;
     }
 
@@ -98,7 +101,7 @@ impl SetupGuide {
     pub fn mcp_status(&self) -> String {
         if let Some(service) = &self.service {
             return format!(
-                "OpenDraw started the local service on 127.0.0.1:{} (pid {}). No configuration was changed.",
+                "Local service running on 127.0.0.1:{} (pid {}).",
                 service.port(),
                 service.pid()
             );
@@ -116,21 +119,21 @@ impl SetupGuide {
             .map(|preview| preview.external_port)
             .unwrap_or(setup_assistant::DEFAULT_EXTERNAL_PORT);
         match &report.service_probe {
-            Some(ServiceReachability::Authenticated { server_name }) => format!(
-                "{server_name} answered an authenticated MCP handshake on 127.0.0.1:{port}; the token was accepted."
-            ),
-            Some(ServiceReachability::TokenRejected) => format!(
-                "127.0.0.1:{port} rejected the token in this computer's token file. The service may run with a different one."
-            ),
-            Some(ServiceReachability::AuthenticationUnverified { .. }) => format!(
-                "A program is listening on 127.0.0.1:{port} and requires a token; its identity was not verified. Use Verify with token if it is your OpenDraw service."
-            ),
-            Some(ServiceReachability::NotListening) => {
-                format!("Nothing is listening on 127.0.0.1:{port} yet.")
+            Some(ServiceReachability::Authenticated { server_name }) => {
+                format!("Connected to {server_name} on 127.0.0.1:{port}.")
             }
-            Some(ServiceReachability::PortOccupiedUnverified { reason }) => format!(
-                "127.0.0.1:{port} is used by something that did not identify as OpenDraw. {reason}"
-            ),
+            Some(ServiceReachability::TokenRejected) => {
+                format!("127.0.0.1:{port} rejected the token in your token file.")
+            }
+            Some(ServiceReachability::AuthenticationUnverified { .. }) => {
+                format!("A service is listening on 127.0.0.1:{port} (identity unverified).")
+            }
+            Some(ServiceReachability::NotListening) => {
+                format!("Local service is not running on 127.0.0.1:{port}.")
+            }
+            Some(ServiceReachability::PortOccupiedUnverified { .. }) => {
+                format!("127.0.0.1:{port} is used by another program.")
+            }
             Some(ServiceReachability::Failed { reason }) => {
                 format!("The connection check did not finish: {reason}")
             }
@@ -158,19 +161,16 @@ impl SetupGuide {
 
     /// The warning shown before the token is sent to the loopback listener.
     pub fn verify_warning(&self) -> String {
-        let Some(paths) = self.paths() else {
+        if self.paths().is_none() {
             return String::new();
-        };
+        }
         let port = self
             .report
             .as_ref()
             .and_then(|report| report.preview.as_ref())
             .map(|preview| preview.external_port)
             .unwrap_or(setup_assistant::DEFAULT_EXTERNAL_PORT);
-        format!(
-            "The token in {} will be sent to whatever program is listening on 127.0.0.1:{port}. Continue only if that is your OpenDraw service.",
-            paths.token_path.display()
-        )
+        format!("Send your local token to 127.0.0.1:{port} to verify it is OpenDraw?")
     }
 
     fn paths(&self) -> Option<&SetupPaths> {
@@ -208,19 +208,15 @@ impl SetupGuide {
 
     /// What the explicit start button will do, in plain words.
     pub fn start_info(&self) -> String {
-        let Some(paths) = self.paths() else {
+        if self.paths().is_none() {
             return String::new();
-        };
+        }
         let port = self
             .preview()
             .map(|preview| preview.external_port)
             .unwrap_or(setup_assistant::DEFAULT_EXTERNAL_PORT);
         format!(
-            "Create the token file {} if it does not exist (owner-only, mode 0600; an existing safe token is reused, never replaced), then start\n{} --serve --port {port} --token-file {} --data-dir {}\nas a child of this window. No OpenCode configuration is written and nothing starts at login. Closing OpenDraw leaves the service running.",
-            paths.token_path.display(),
-            paths.executable.display(),
-            paths.token_path.display(),
-            paths.data_dir.display()
+            "Creates an owner-only token file (0600, reused if present) and starts the local MCP service on 127.0.0.1:{port}. Does not edit OpenCode config."
         )
     }
 
@@ -287,6 +283,11 @@ impl AppState {
 
     pub fn setup_skip(&mut self) {
         self.close_setup_guide();
+    }
+
+    /// Show or hide the raw manual steps and JSON config on the chat page.
+    pub fn setup_toggle_manual(&mut self) {
+        self.setup.show_manual = !self.setup.show_manual;
     }
 
     pub fn setup_refresh_models(&mut self) {
@@ -498,6 +499,32 @@ mod tests {
     use super::*;
     use crate::app::tests::state;
 
+    fn report_with(probe: ServiceReachability) -> Report {
+        Report {
+            paths: None,
+            path_error: None,
+            checks: Vec::new(),
+            token: None,
+            config: None,
+            service_probe: Some(probe),
+            probe_authenticated: false,
+            preview: None,
+            preview_error: None,
+        }
+    }
+
+    fn test_paths() -> SetupPaths {
+        SetupPaths {
+            config_home: "/home/t/.config".into(),
+            data_home: "/home/t/.local/share".into(),
+            opencode_config_dir: "/home/t/.config/opencode".into(),
+            opencode_config_candidates: vec!["/home/t/.config/opencode/opencode.json".into()],
+            token_path: "/home/t/.config/opendraw/token".into(),
+            data_dir: "/home/t/.local/share/opendraw".into(),
+            executable: "/usr/bin/opendraw".into(),
+        }
+    }
+
     #[test]
     fn opening_from_another_dialog_does_nothing_and_escape_closes() {
         let mut s = state();
@@ -515,12 +542,84 @@ mod tests {
     #[test]
     fn pages_clamp_at_both_ends() {
         let mut s = state();
+        assert_eq!(LAST_STEP, 1, "the guide has two pages and no ready page");
         s.setup_previous_page();
         assert_eq!(s.setup.step, 0);
         for _ in 0..10 {
             s.setup_next_page();
         }
         assert_eq!(s.setup.step, LAST_STEP);
+    }
+
+    #[test]
+    fn the_chat_status_is_one_short_line() {
+        let mut s = state();
+        for (probe, expected) in [
+            (
+                ServiceReachability::Authenticated {
+                    server_name: "opendraw-headless".into(),
+                },
+                "Connected to opendraw-headless on 127.0.0.1:7332.",
+            ),
+            (
+                ServiceReachability::TokenRejected,
+                "127.0.0.1:7332 rejected the token in your token file.",
+            ),
+            (
+                ServiceReachability::AuthenticationUnverified {
+                    reason: "no token was sent".into(),
+                },
+                "A service is listening on 127.0.0.1:7332 (identity unverified).",
+            ),
+            (
+                ServiceReachability::NotListening,
+                "Local service is not running on 127.0.0.1:7332.",
+            ),
+            (
+                ServiceReachability::PortOccupiedUnverified {
+                    reason: "a web server answered".into(),
+                },
+                "127.0.0.1:7332 is used by another program.",
+            ),
+        ] {
+            s.setup.report = Some(report_with(probe));
+            assert_eq!(s.setup.mcp_status(), expected);
+        }
+    }
+
+    #[test]
+    fn the_consent_reviews_are_short_and_change_nothing() {
+        let mut s = state();
+        s.setup.report = Some(Report {
+            paths: Some(test_paths()),
+            ..report_with(ServiceReachability::NotListening)
+        });
+        let start = s.setup.start_info();
+        assert_eq!(
+            start,
+            "Creates an owner-only token file (0600, reused if present) and starts the local MCP service on 127.0.0.1:7332. Does not edit OpenCode config."
+        );
+        assert!(!start.contains("--token-file"), "no wall of CLI flags");
+        assert!(!start.contains("/usr/bin/opendraw"), "no raw paths");
+        assert_eq!(
+            s.setup.verify_warning(),
+            "Send your local token to 127.0.0.1:7332 to verify it is OpenDraw?"
+        );
+        assert!(!s.setup.starting(), "reviewing starts nothing");
+        assert!(!s.setup.verifying(), "reviewing sends nothing");
+    }
+
+    #[test]
+    fn the_manual_steps_start_hidden_and_the_toggle_flips_them() {
+        let mut s = state();
+        assert!(!s.setup.show_manual, "a visit opens on the short copy");
+        s.setup_toggle_manual();
+        assert!(s.setup.show_manual);
+        s.setup_toggle_manual();
+        assert!(!s.setup.show_manual);
+        s.setup.show_manual = true;
+        s.setup.reset_for_visit();
+        assert!(!s.setup.show_manual, "a new visit starts collapsed again");
     }
 
     #[test]

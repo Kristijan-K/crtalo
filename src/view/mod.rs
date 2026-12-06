@@ -416,6 +416,7 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         mcp_verify_confirmation: s.setup.verify_confirmation,
         mcp_verify_busy: s.setup.verifying(),
         notice: &notice,
+        show_manual: s.setup.show_manual,
         actions: setup_wizard::Actions {
             edit_model: setup_edit_model,
             edit_server: setup_edit_server,
@@ -434,6 +435,7 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
             cancel_verify: AppState::setup_cancel_verify,
             confirm_verify: AppState::setup_verify_connection,
             copy_instructions: AppState::setup_copy_instructions,
+            toggle_manual: AppState::setup_toggle_manual,
             previous_page: AppState::setup_previous_page,
             next_page: AppState::setup_next_page,
             skip: AppState::setup_skip,
