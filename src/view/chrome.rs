@@ -66,12 +66,14 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                         .child(
                             button(p, "AI", false)
                                 .key("open-ai")
+                                .help("Open AI panel (Ctrl+K) — draw, edit, or diagram with AI")
                                 .on_press(|s: &mut AppState| s.show_prompt(false)),
                         )
                         .child(
                             button(p, "⚙", false)
                                 .key("settings")
                                 .label("Settings")
+                                .help("Settings — theme, AI model & OpenCode connection")
                                 .on_press(|s: &mut AppState| s.open_settings()),
                         ),
                 ),
@@ -144,12 +146,14 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                         .child(
                             button(p, "Beautify", false)
                                 .key("beautify")
+                                .help("Tidy rough sketches & diagrams with AI (Ctrl+Enter)")
                                 .on_press(|s: &mut AppState| s.show_prompt(true)),
                         )
                         .child(
                             button(p, "?", false)
                                 .key("help")
                                 .label("Keyboard shortcuts")
+                                .help("Shortcuts, Tutorial library & Guided tour")
                                 .on_press(|s: &mut AppState| {
                                     if s.modal == crate::app::Modal::None {
                                         s.modal = crate::app::Modal::Help
