@@ -382,7 +382,11 @@ fn setup_wizard(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     let mcp_status = s.setup.mcp_status();
     let instructions = s.setup.instructions();
     let fragment = s.setup.fragment();
-    let start_info = s.setup.start_info();
+    let start_info = if s.setup.service_started() {
+        String::new()
+    } else {
+        s.setup.start_info()
+    };
     let verify_warning = if s.setup.can_verify() {
         s.setup.verify_warning()
     } else {

@@ -291,28 +291,41 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     )),
             ))
             .child(
-                row()
+                // Two rows so every entry stays inside the card at the smallest window.
+                col()
                     .gap(8.0)
-                    .flex_wrap()
+                    .w_full()
                     .child(
-                        button(p, "Tutorial library", false)
-                            .key("help-tutorials")
-                            .on_press(|s: &mut AppState| s.open_tutorial_library()),
+                        row()
+                            .gap(8.0)
+                            .w_full()
+                            .child(
+                                button(p, "Tutorial library", false)
+                                    .key("help-tutorials")
+                                    .on_press(|s: &mut AppState| s.open_tutorial_library()),
+                            )
+                            .child(
+                                button(p, s.guide.tutorial_label(), false)
+                                    .key("help-tour")
+                                    .on_press(|s: &mut AppState| s.start_tour()),
+                            )
+                            .child(el().grow(1.0)),
                     )
                     .child(
-                        button(p, s.guide.tutorial_label(), false)
-                            .key("help-tour")
-                            .on_press(|s: &mut AppState| s.start_tour()),
-                    )
-                    .child(
-                        button(p, "Set up AI and chat…", false)
-                            .key("help-setup")
-                            .on_press(|s: &mut AppState| s.open_setup_guide()),
-                    )
-                    .child(
-                        button(p, "Close", true)
-                            .key("help-close")
-                            .on_press(|s: &mut AppState| s.modal = Modal::None),
+                        row()
+                            .gap(8.0)
+                            .w_full()
+                            .child(
+                                button(p, "Set up AI and chat…", false)
+                                    .key("help-setup")
+                                    .on_press(|s: &mut AppState| s.open_setup_guide()),
+                            )
+                            .child(el().grow(1.0))
+                            .child(
+                                button(p, "Close", true)
+                                    .key("help-close")
+                                    .on_press(|s: &mut AppState| s.modal = Modal::None),
+                            ),
                     ),
             ),
         Modal::ConfirmDiscard => {

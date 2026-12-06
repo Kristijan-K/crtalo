@@ -75,6 +75,11 @@ impl SetupGuide {
         self.report.as_ref()
     }
 
+    /// Whether this window already started the local service.
+    pub fn service_started(&self) -> bool {
+        self.service.is_some()
+    }
+
     /// One line on the OpenCode installation. Empty until a check has run.
     pub fn opencode_status(&self) -> String {
         let Some(report) = &self.report else {

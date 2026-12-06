@@ -3537,8 +3537,21 @@ mod tests {
             startup_grace: Duration::from_millis(500),
             ..Default::default()
         };
-        let mut service =
-            start_service(&paths, &options, StartConsent::after_explicit_approval()).unwrap();
+        // A parallel test process can briefly hold the fresh script open for writing, which
+        // makes exec fail with ETXTBSY on Linux. Nothing has started in that case, so retry.
+        let mut attempt = 0;
+        let mut service = loop {
+            match start_service(&paths, &options, StartConsent::after_explicit_approval()) {
+                Ok(service) => break service,
+                Err(StartError::Spawn(error))
+                    if error.contains("Text file busy") && attempt < 20 =>
+                {
+                    attempt += 1;
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                Err(error) => panic!("cannot start the fake service: {error}"),
+            }
+        };
         assert!(service.pid() > 0);
         assert_eq!(service.port(), port);
         assert_eq!(service.url(), format!("http://127.0.0.1:{port}/mcp"));

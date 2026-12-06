@@ -745,6 +745,31 @@ mod tests {
         )
     }
 
+    fn dark_view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
+        browser(
+            1200.0,
+            800.0,
+            &dark_palette(),
+            &s.edit,
+            None,
+            query_edit,
+            select,
+            back,
+            close,
+        )
+    }
+
+    #[test]
+    fn the_library_draws_on_a_dark_window_too() {
+        let Some(first) = crate::tutorials::TUTORIALS.first() else {
+            return;
+        };
+        let rt = render(state(), dark_view, 1200.0, 800.0);
+        assert!(has(&rt, "tutorial-browser"));
+        assert!(has(&rt, "tutorial-search"));
+        assert!(has(&rt, &format!("tutorial-card-{}", first.id)));
+    }
+
     fn small_view(s: &AppState, _cx: &mut Cx<AppState>) -> El {
         browser(
             420.0,

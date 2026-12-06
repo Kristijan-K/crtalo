@@ -25,13 +25,15 @@ Run the tests with `cargo test --locked`. The GPU render tests and the headless 
 
 ## Getting started and tutorials
 
-On a new installation, the welcome guide introduces the canvas and offers optional AI and chat setup. You can skip it and draw locally without an account or a model. Reopen the guide later from Settings or Help; opening a drawing or responding to a recovery offer takes precedence over the first-run welcome.
+On a new installation, a one-time welcome introduces the canvas and offers a short hands-on tour. The tour finishes with optional AI and chat setup, and you can skip either part and draw locally without an account or a model. Reopen the tour or setup later from Settings or Help; opening a drawing or responding to a recovery offer takes precedence over the first-run welcome.
 
 The guided tour highlights the real controls in the editor. Its prompts are not drawing elements and do not appear in exports. If you choose to try a tool, the marks you make are ordinary editable, undoable drawing content.
 
 The in-app tutorial library has searchable visual cards with shortcuts and step-by-step instructions. It works offline. The same topics are indexed in [Tutorials](docs/tutorials.md); existing [replay demos](#replay-videos-and-the-window-frame) supplement the cards. For maintainers, [Tutorial authoring](docs/tutorial-authoring.md) explains how to keep the catalog and documentation in sync.
 
 AI setup uses an existing OpenCode service and shows enabled models that support tools. OpenCode handles provider sign-in; OpenDraw does not ask for provider credentials. Connecting a chat to the separate local MCP service is optional, as is allowing a chat to draw into a particular open window. Review the instructions and permissions before making either connection.
+
+Setup never rewrites your OpenCode configuration: it prepares a fragment to merge by hand, so comments and unrelated settings stay as they are. Checking the connection without approval sends no token; a separate, clearly labelled action can send the token to the local listener after you approve the exposure. Creating a token or starting the local service happens only after its own confirmation, never at startup or login.
 
 ## Feature tour
 
