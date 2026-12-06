@@ -19,6 +19,7 @@ mod recovery;
 mod region_bar;
 mod replay_bar;
 mod scenes;
+mod setup_wizard;
 mod stamps;
 mod style_panel;
 mod timeline_panel;

@@ -70,6 +70,12 @@ pub(super) struct SetupWizard<'a> {
     /// The entry the person can paste into their chat app, if the preflight prepared one. Empty
     /// hides the preview.
     pub(super) mcp_preview: &'a str,
+    /// What the optional service helper will create and start; empty hides the helper.
+    pub(super) mcp_start_info: &'a str,
+    /// The person has asked to review the helper's effects but has not approved them yet.
+    pub(super) mcp_start_confirmation: bool,
+    /// The explicitly approved start operation is still in progress.
+    pub(super) mcp_start_busy: bool,
     /// The app methods the buttons call.
     pub(super) actions: Actions,
 }
@@ -96,6 +102,12 @@ pub(super) struct Actions {
     pub(super) save_settings: fn(&mut AppState),
     /// Run the MCP preflight again and update the status the caller passes in.
     pub(super) check_mcp: fn(&mut AppState),
+    /// Review the optional helper's effects without creating anything.
+    pub(super) review_start: fn(&mut AppState),
+    /// Close the review without creating or starting anything.
+    pub(super) cancel_start: fn(&mut AppState),
+    /// Create or reuse a safe token and start the service after explicit approval.
+    pub(super) confirm_start: fn(&mut AppState),
     /// Put the setup instructions and the token-file reference on the clipboard; never a bearer token.
     pub(super) copy_instructions: fn(&mut AppState, &mut Tx),
     /// Show the previous page.
@@ -445,6 +457,45 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
     if let Some(status) = status_line(p, "setup-mcp-status", "Connection", wizard.mcp_status) {
         body = body.child(status);
     }
+    if !wizard.mcp_start_info.trim().is_empty() {
+        body = if wizard.mcp_start_busy {
+            body.child(note(p, "Starting the local service…"))
+        } else if wizard.mcp_start_confirmation {
+            body.child(
+                col()
+                    .key("setup-start-review")
+                    .gap(8.0)
+                    .w_full()
+                    .padding(10.0)
+                    .radius(8.0)
+                    .fill(p.wash)
+                    .border(1.0, p.border)
+                    .child(note(p, wizard.mcp_start_info.trim()))
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .w_full()
+                            .child(
+                                button(p, "Cancel", false)
+                                    .key("setup-start-cancel")
+                                    .on_press(wizard.actions.cancel_start),
+                            )
+                            .child(
+                                button(p, "Create token & start", true)
+                                    .key("setup-start-confirm")
+                                    .on_press(wizard.actions.confirm_start),
+                            ),
+                    ),
+            )
+        } else {
+            body.child(
+                button(p, "Set up local service…", false)
+                    .key("setup-start-review-button")
+                    .help("Review the token and local service before starting anything")
+                    .on_press(wizard.actions.review_start),
+            )
+        };
+    }
     body = body
         .child(section(p, "THIS WINDOW IS SEPARATE"))
         .child(note(p, window_note));
@@ -702,6 +753,19 @@ mod tests {
 
     fn nothing(_s: &mut AppState) {}
 
+    fn review_start(s: &mut AppState) {
+        s.edit_id = Some("review-start".into());
+    }
+
+    fn cancel_start(s: &mut AppState) {
+        s.edit_id = None;
+    }
+
+    fn confirm_start(s: &mut AppState) {
+        s.edit_id = None;
+        s.status = "start approved".into();
+    }
+
     fn model_field(s: &mut AppState) -> &mut rune::TextEdit {
         &mut s.settings_model
     }
@@ -722,6 +786,9 @@ mod tests {
             next_variant: nothing,
             save_settings: nothing,
             check_mcp: nothing,
+            review_start,
+            cancel_start,
+            confirm_start,
             copy_instructions: copied,
             previous_page,
             next_page,
@@ -742,6 +809,9 @@ mod tests {
             mcp_status: "Local service ready on 127.0.0.1:7332",
             mcp_instructions: "In your chat app, add a remote MCP server named opendraw.",
             mcp_preview: "{\"opendraw\":{\"url\":\"http://127.0.0.1:7332/mcp\"}}",
+            mcp_start_info: "Create or reuse a private token, then start the service. No config is changed.",
+            mcp_start_confirmation: s.edit_id.as_deref() == Some("review-start"),
+            mcp_start_busy: false,
             actions: actions(),
         }
     }
@@ -854,9 +924,13 @@ mod tests {
         ] {
             assert!(has(&rt, key), "{key} is on the connection page");
         }
-        assert!(rt.elements().iter().any(|e| e.text.as_deref().is_some_and(|t| {
-            t.contains("headless service") && t.contains("no editor window is open")
-        })));
+        assert!(
+            rt.elements()
+                .iter()
+                .any(|e| e.text.as_deref().is_some_and(|t| {
+                    t.contains("headless service") && t.contains("no editor window is open")
+                }))
+        );
         assert!(!has(&rt, "setup-save-model"), "the model controls are gone");
 
         click(&mut rt, "setup-next");
@@ -891,6 +965,24 @@ mod tests {
         });
         rt.frame(0.05);
         assert_eq!(rt.state.status, "wizard closed");
+    }
+
+    #[test]
+    fn starting_the_service_needs_a_separate_review_and_confirmation() {
+        let mut s = state();
+        s.model_index = 1;
+        let mut rt = rt_sized(s, 1200.0, 1100.0);
+
+        click(&mut rt, "setup-start-review-button");
+        assert!(has(&rt, "setup-start-review"));
+        assert_ne!(rt.state.status, "start approved");
+        click(&mut rt, "setup-start-cancel");
+        assert!(!has(&rt, "setup-start-review"));
+        assert_ne!(rt.state.status, "start approved");
+
+        click(&mut rt, "setup-start-review-button");
+        click(&mut rt, "setup-start-confirm");
+        assert_eq!(rt.state.status, "start approved");
     }
 
     #[test]
