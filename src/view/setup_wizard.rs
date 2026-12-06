@@ -463,7 +463,7 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette) -> El {
         .w_full();
     if start_ready {
         actions = actions.child(
-            button(p, "Start local service…", false)
+            button(p, "Start local service", false)
                 .fill(p.wash)
                 .key("setup-start-review-button")
                 .help("Review the token and local service before starting anything")
@@ -472,7 +472,7 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette) -> El {
     }
     if verify_ready {
         actions = actions.child(
-            button(p, "Verify with token…", false)
+            button(p, "Verify with token", false)
                 .fill(p.wash)
                 .key("setup-verify-review-button")
                 .help("Check the service by sending the token; review the exposure first")

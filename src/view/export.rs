@@ -217,7 +217,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                 .on_press(|s: &mut AppState| s.close_export()),
         )
         .child(
-            button(p, "Export…", true)
+            button(p, "Export", true)
                 .key("export-start")
                 .label("Choose a file and export")
                 .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.start_export(tx)),

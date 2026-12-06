@@ -1,5 +1,5 @@
 //! The Open and Save As dialog: recent drawings with previews, recent folders, the usual places
-//! and a folder browser. The desktop's own chooser stays one click away, behind "Other folder…".
+//! and a folder browser. The desktop's own chooser stays one click away, behind "Other folder".
 //!
 //! Recents live in recent.json in the app data folder. Only drawings opened or saved in the
 //! editor are remembered; the headless service and snapshot runs never write the list.
@@ -913,7 +913,7 @@ impl AppState {
         }
     }
 
-    /// "Other folder…": the desktop's own folder chooser, then the list shows that folder.
+    /// "Other folder": the desktop's own folder chooser, then the list shows that folder.
     pub fn files_other_folder(&mut self, tx: &mut Tx) {
         let directory = self
             .files
