@@ -55,6 +55,7 @@ pub(super) fn children_in_pen_order(owner: &Element, chart: &Chart, plan: &Plan)
 /// One child element for one part of a chart's plan, in the chart's own coordinates. `n` numbers it
 /// within the chart, for a stable id.
 fn element_for(owner: &Element, look: Look, n: usize, shape: Shape) -> Option<Element> {
+    let backdrop = matches!(shape, Shape::Backdrop { .. });
     let made = match &shape {
         Shape::Box { rect, colour, fill } => Some(base(
             owner,
@@ -63,6 +64,11 @@ fn element_for(owner: &Element, look: Look, n: usize, shape: Shape) -> Option<El
             *rect,
             box_style(look, colour, *fill),
         )),
+        Shape::Backdrop { rect } => {
+            let mut style = fill_only("auto", FillStyle::Solid);
+            style.corner_radius = 3.0;
+            Some(base(owner, n, "rect", *rect, style))
+        }
         Shape::Poly {
             points,
             closed,
@@ -144,7 +150,7 @@ fn element_for(owner: &Element, look: Look, n: usize, shape: Shape) -> Option<El
         }
     };
     made.map(|mut e| {
-        if look == Look::Hand {
+        if look == Look::Hand && !backdrop {
             e.hand = owner.hand;
             e.brush = owner.brush;
         }

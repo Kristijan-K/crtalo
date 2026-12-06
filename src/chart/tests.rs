@@ -1505,6 +1505,144 @@ fn segment_enters(a: [f32; 2], b: [f32; 2], rect: [f32; 4]) -> bool {
     })
 }
 
+/// A line value keeps a readable, theme-aware surface immediately underneath its text. Other
+/// series may be behind it (or be drawn later), so it must also be on top of all data geometry.
+#[test]
+fn line_value_labels_have_a_theme_aware_backing_above_the_data() {
+    for source in [
+        "chart line\nlabels values\nseries Rate #e03131\ndata\nQ,Rate\nQ1,1.25\nQ2,8.75\nQ3,2.25\n",
+        "chart bar\nlabels values\ny2 Rate min 0 max 10\nseries Rate #e03131 line axis right\ndata\nQ,Sales,Rate\nQ1,120,1.25\nQ2,130,8.75\nQ3,140,2.25\n",
+        "chart area\nlabels values\nseries Rate #e03131\ndata\nQ,Rate\nQ1,1.25\nQ2,8.75\nQ3,2.25\n",
+    ] {
+        let children = expand(&element(source), None);
+        let line = children
+            .iter()
+            .rposition(|c| {
+                matches!(c.kind.as_str(), "line" | "freehand") && c.style.stroke == "#e03131"
+            })
+            .expect("the series geometry");
+        for value in ["1.25", "8.75", "2.25"] {
+            let i = children
+                .iter()
+                .position(|c| c.kind == "text" && c.label.as_deref() == Some(value))
+                .unwrap_or_else(|| panic!("missing {value} in {source}"));
+            let label = &children[i];
+            let backing = i
+                .checked_sub(1)
+                .and_then(|j| children.get(j))
+                .expect("backing");
+            assert!(i > line, "{source}: {value} is behind its line");
+            assert_eq!(backing.kind, "rect", "{source}: {value} has no backing");
+            assert_eq!(
+                backing.style.fill, "auto",
+                "{source}: backing must follow the theme"
+            );
+            assert_eq!(backing.style.fill_style, FillStyle::Solid);
+            assert_eq!(
+                (backing.x, backing.y, backing.w, backing.h),
+                (label.x, label.y, label.w, label.h)
+            );
+            for dark in [false, true] {
+                let theme = crate::render::Theme::on_paper(None, dark);
+                let surface = theme.fill(backing).luminance();
+                let ink = theme.label(label).luminance();
+                let ratio = (surface.max(ink) + 0.05) / (surface.min(ink) + 0.05);
+                assert!(
+                    ratio >= 4.5,
+                    "{source}: {value} has contrast {ratio} in dark={dark}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn grow_replay_reveals_each_line_value_with_its_backing() {
+    let chart = element("chart line\nlabels values\ndata\nQ,Rate\nQ1,1.25\nQ2,8.75\nQ3,2.25\n");
+    for step in 0..=50 {
+        let children = expand(&chart, Some(step as f32 / 50.0));
+        for value in ["1.25", "8.75", "2.25"] {
+            if let Some(i) = children
+                .iter()
+                .position(|c| c.kind == "text" && c.label.as_deref() == Some(value))
+            {
+                assert!(i > 0);
+                let backing = &children[i - 1];
+                assert_eq!(
+                    (backing.kind.as_str(), backing.style.fill.as_str()),
+                    ("rect", "auto")
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn line_value_backings_are_painted_after_later_series() {
+    let chart = element(
+        "chart line\nlabels values\ndata\nQ,First,Second\nQ1,1.25,8\nQ2,8.75,2\nQ3,2.25,7\n",
+    );
+    let children = expand(&chart, None);
+    let last_line = children
+        .iter()
+        .rposition(|c| c.kind == "freehand" && c.style.fill == "transparent")
+        .expect("the final series line");
+    for value in ["1.25", "8.75", "2.25"] {
+        let label = children
+            .iter()
+            .position(|c| c.kind == "text" && c.label.as_deref() == Some(value))
+            .expect("the first series' value");
+        assert!(
+            label - 1 > last_line,
+            "{value}'s backing is below a later series"
+        );
+    }
+}
+
+/// Check the actual polyline, not just its two control points: smoothed curves can bend back into a
+/// label even when the straight line between the original data points would not.
+#[test]
+fn line_value_labels_clear_steep_and_smoothed_segments() {
+    for source in [
+        "chart line\nlabels values\ny min 0 max 20\nseries Rate #e03131\ndata\nQ,Rate\nQ1,1.25\nQ2,17.75\nQ3,3.25\nQ4,16.75\nQ5,4.25\n",
+        "chart line\nlabels values\nsmooth\ny min 0 max 20\nseries Rate #e03131\ndata\nQ,Rate\nQ1,1.25\nQ2,17.75\nQ3,3.25\nQ4,16.75\nQ5,4.25\n",
+        "chart bar\nlabels values\ny2 Rate min 0 max 20\nseries Rate #e03131 line axis right\ndata\nQ,Sales,Rate\nQ1,100,1.25\nQ2,130,17.75\nQ3,120,3.25\nQ4,110,16.75\nQ5,140,4.25\n",
+        "chart line\nlabels values\ny min 0 max 20\nseries Rate #e03131\ndata\nQ,Rate\nQ1,1.25\nQ2,2.25\nQ3,10.25\nQ4,16.75\nQ5,17.75\n",
+    ] {
+        let children = expand(&element(source), None);
+        let line = children
+            .iter()
+            .find(|c| c.kind == "freehand" && c.style.stroke == "#e03131")
+            .expect("the red series line");
+        let points: Vec<_> = line
+            .points
+            .iter()
+            .map(|p| [p[0] + line.x, p[1] + line.y])
+            .collect();
+        for value in if source.contains("Q2,2.25") {
+            ["1.25", "2.25", "10.25", "16.75", "17.75"]
+        } else {
+            ["1.25", "17.75", "3.25", "16.75", "4.25"]
+        } {
+            let label = children
+                .iter()
+                .find(|c| c.kind == "text" && c.label.as_deref() == Some(value))
+                .unwrap_or_else(|| panic!("missing {value} in {source}"));
+            // A small margin matters too: otherwise a wide stroke can still touch the text box.
+            let rect = [
+                label.x - 2.0,
+                label.y - 2.0,
+                label.x + label.w + 2.0,
+                label.y + label.h + 2.0,
+            ];
+            assert!(
+                !points.windows(2).any(|p| segment_enters(p[0], p[1], rect)),
+                "{source}: the line crosses value {value}'s box {rect:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_peak_at_the_axis_top_with_no_headroom_dodges_its_label_round_the_line() {
     // Q3's value equals the chart's auto-scaled max exactly, since no `y max` gives it headroom: the
