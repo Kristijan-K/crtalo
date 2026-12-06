@@ -140,6 +140,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     // The window's theme: Auto, System or a named one. Headless snapshots keep OpenDraw's palette.
     let system_dark = cx.env().system_dark;
     s.system_dark.set(system_dark);
+    s.full_screen.set(cx.is_full_screen());
     let resolved = s.resolved_theme(system_dark);
     let p = Palette::from_chrome(&resolved.chrome);
     // Where the panels were laid out last, so a drop over them can be placed on the canvas.
@@ -175,6 +176,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         .instant_changes()
         .on_layout(|s: &mut AppState, r| s.canvas_size = [r[2], r[3]])
         .on_pointer_move_local(|s: &mut AppState, p, tx| {
+            // While presenting, a moving pointer wakes the presenter HUD; nothing else in the
+            // drawing responds to it.
+            if s.presenting() {
+                s.present_pointer_move(p.window_x, p.window_y);
+                return;
+            }
             // A Space pan whose drag the toolkit ended goes on with the pointer.
             let panned = s.continue_space_pan(p.window_x, p.window_y, p.pressing);
             // Cursor position affects the next command, but is not rendered.

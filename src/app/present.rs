@@ -1,44 +1,70 @@
-//! Presentation mode: each frame of a drawing is a slide, fitted to the window and reached with
-//! the arrow keys, space or a click. A drawing without frames presents as one slide. The
-//! viewport the person was working in is never changed by a presentation, so leaving it
-//! restores it exactly.
-use super::{AppState, Modal};
-use crate::camera::{ease, fit, lerp};
+//! Presentation mode: each scene (or frame) of a drawing is a slide, fitted tightly to the
+//! full-screen window and reached with the arrow keys, space, a click or the presenter HUD. A
+//! drawing without scenes or frames presents as one slide. The viewport the person was working in
+//! is never changed by a presentation, so leaving it restores it exactly.
+use super::{AppState, Modal, Tool};
+use crate::camera::{ease, glide, viewport_for};
 use crate::geometry;
-use crate::scene::{Document, Element, Viewport};
+use crate::scene::{Document, Element, Transition, Viewport};
 use crate::scenes;
-use rune::{Drag, Key, KeyEvent, Phase};
+use rune::{Drag, Key, KeyEvent, Phase, Tx};
+use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-/// How long a move between slides takes.
-const MOVE: Duration = Duration::from_millis(450);
-/// The slide counter stays this long, then fades over the last part of it.
-const COUNTER_SHOWN: Duration = Duration::from_millis(1600);
-const COUNTER_FADE: Duration = Duration::from_millis(400);
+/// How long a glide between slides takes.
+const MOVE: Duration = Duration::from_millis(500);
+/// The presenter HUD stays this long after the pointer or a slide change.
+const HUD_SHOWN: Duration = Duration::from_millis(2600);
+/// It fades out over this long at the end of HUD_SHOWN.
+const HUD_FADE: Duration = Duration::from_millis(450);
+/// A pointer move smaller than this does not wake the HUD again.
+const HUD_POINTER_SLOP: f32 = 4.0;
+/// The shortest gap between HUD wakes from pointer movement.
+const HUD_POINTER_GAP: Duration = Duration::from_millis(150);
 /// A press that travels less than this is a click.
 const CLICK_SLOP: f32 = 4.0;
+/// Breathing room around a slide, as a fraction of its width and height on each side.
+pub const PRESENT_MARGIN: f32 = 0.03;
 
-/// Where a presentation is. The camera is computed from this each frame, so a resized window
-/// still fits the slide.
-#[derive(Clone, Debug)]
-pub struct Presenting {
-    pub slide: usize,
-    /// Where the camera was when the current move began.
-    from: Viewport,
-    moved_at: Option<Instant>,
-    counter_at: Option<Instant>,
+/// One slide of a presentation: a scene or frame, or the whole drawing when there is neither.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slide {
+    pub rect: [f32; 4],
+    pub order: u32,
+    pub label: Option<String>,
+    pub transition: Transition,
 }
 
-/// The slides of a drawing: its scenes in replay order (frames stand in for scenes when there are
-/// no scene elements), or the whole drawing as one slide when there are neither.
-pub fn slides(document: &Document) -> Vec<[f32; 4]> {
+/// The slides of a drawing in presentation order: its scenes (frames stand in when there are no
+/// scene elements), or the whole drawing as one slide when there are neither.
+pub fn slide_list(document: &Document) -> Vec<Slide> {
     let found = scenes::scenes(document);
     if !found.is_empty() {
-        return found.iter().map(|s| s.rect).collect();
+        return found
+            .into_iter()
+            .map(|s| Slide {
+                rect: s.rect,
+                order: s.order,
+                label: s.label,
+                transition: s.transition,
+            })
+            .collect();
     }
     geometry::content_bounds(document, |_| true)
+        .map(|rect| Slide {
+            rect,
+            order: 1,
+            label: None,
+            transition: Transition::Glide,
+        })
         .into_iter()
         .collect()
+}
+
+/// The slide rectangles, in presentation order. Kept as a small convenience for callers that only
+/// need the geometry.
+pub fn slides(document: &Document) -> Vec<[f32; 4]> {
+    slide_list(document).into_iter().map(|s| s.rect).collect()
 }
 
 fn rect_of(e: &Element) -> [f32; 4] {
@@ -50,20 +76,91 @@ fn rect_of(e: &Element) -> [f32; 4] {
     ]
 }
 
-/// The camera at `now` for `p` showing `rect` in a window of `size`.
-fn camera(p: &Presenting, rect: [f32; 4], size: [f32; 2], now: Instant) -> Viewport {
-    let target = fit(rect, size);
-    match p.moved_at {
+/// Whether the drawing has scenes or frames, so a presentation shows a focus matte. A drawing
+/// presented as one whole-drawing slide has nothing outside the slide to dim.
+fn has_scenes(document: &Document) -> bool {
+    !scenes::scenes(document).is_empty()
+}
+
+/// The world rectangle visible through v in a window of size.
+fn visible_rect(v: &Viewport, size: [f32; 2]) -> [f32; 4] {
+    [
+        (0.0 - v.pan_x) / v.zoom,
+        (0.0 - v.pan_y) / v.zoom,
+        (size[0] - v.pan_x) / v.zoom,
+        (size[1] - v.pan_y) / v.zoom,
+    ]
+}
+
+/// rect grown by PRESENT_MARGIN of its size on every side.
+fn breathing(rect: [f32; 4]) -> [f32; 4] {
+    let dx = (rect[2] - rect[0]).abs() * PRESENT_MARGIN;
+    let dy = (rect[3] - rect[1]).abs() * PRESENT_MARGIN;
+    [rect[0] - dx, rect[1] - dy, rect[2] + dx, rect[3] + dy]
+}
+
+fn lerp_rect(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
+    [
+        a[0] + (b[0] - a[0]) * t,
+        a[1] + (b[1] - a[1]) * t,
+        a[2] + (b[2] - a[2]) * t,
+        a[3] + (b[3] - a[3]) * t,
+    ]
+}
+
+/// A viewport fitting an already-expanded world rectangle in the whole window, zoom clamped.
+fn present_fit(rect: [f32; 4], size: [f32; 2]) -> Viewport {
+    let mut v = viewport_for(rect, size);
+    let zoom = v.zoom.clamp(0.05, 16.0);
+    if zoom != v.zoom {
+        let cx = (rect[0] + rect[2]) / 2.0;
+        let cy = (rect[1] + rect[3]) / 2.0;
+        v = Viewport {
+            pan_x: size[0] / 2.0 - cx * zoom,
+            pan_y: size[1] / 2.0 - cy * zoom,
+            zoom,
+        };
+    }
+    v
+}
+
+/// Where a presentation is. The camera is computed from the current slide each frame, so a
+/// resized window (including the resize just after entering full screen) still fits the slide.
+#[derive(Clone, Debug)]
+pub struct Presenting {
+    pub slide: usize,
+    /// The world rectangle visible when the current move began.
+    from_rect: [f32; 4],
+    /// The slide rectangle shown before the current move, for the matte's smooth transit.
+    from_slide: [f32; 4],
+    /// None when the move is a cut rather than a glide.
+    moved_at: Option<Instant>,
+    /// When the HUD was last shown; it fades from here.
+    pub hud_at: Option<Instant>,
+    /// Whether the window was already full screen before presenting, so it stays that way.
+    pub was_full_screen: bool,
+    /// The last pointer position that woke the HUD, and when, for throttling.
+    hud_pointer: Option<[f32; 2]>,
+    hud_pointer_at: Option<Instant>,
+    /// The HUD's screen rectangle from the last view, so a click on it never advances a slide.
+    pub hud_rect: Cell<Option<[f32; 4]>>,
+}
+
+/// The camera at now for p showing slide in a window of size.
+fn camera(p: &Presenting, slide: &Slide, size: [f32; 2], now: Instant) -> Viewport {
+    let target = breathing(slide.rect);
+    let rect = match p.moved_at {
         Some(started) => {
             let t = now.saturating_duration_since(started).as_secs_f32() / MOVE.as_secs_f32();
             if t >= 1.0 {
                 target
             } else {
-                lerp(&p.from, &target, ease(t.max(0.0)))
+                glide(p.from_rect, target, ease(t.max(0.0)))
             }
         }
         None => target,
-    }
+    };
+    present_fit(rect, size)
 }
 
 impl AppState {
@@ -71,79 +168,98 @@ impl AppState {
         self.slideshow.is_some()
     }
 
-    /// The slide shown and how many there are, with the counter's opacity at `now`.
-    pub fn slide_counter(&self, now: Instant) -> Option<(usize, usize, f32)> {
-        let p = self.slideshow.as_ref()?;
-        let shown = p
-            .counter_at
-            .map_or(Duration::MAX, |at| now.saturating_duration_since(at));
-        let alpha = if shown >= COUNTER_SHOWN {
-            return None;
-        } else if shown + COUNTER_FADE > COUNTER_SHOWN {
-            (COUNTER_SHOWN - shown).as_secs_f32() / COUNTER_FADE.as_secs_f32()
-        } else {
-            1.0
-        };
-        Some((p.slide, slides(&self.store.document).len(), alpha))
+    /// Starts a presentation from the first slide. Nothing to show leaves the editor as it was.
+    pub fn start_presenting(&mut self, tx: &mut Tx) {
+        self.start_presenting_at(0, tx);
     }
 
-    /// Starts a presentation from the first slide. Nothing to show leaves the editor as it was.
-    pub fn start_presenting(&mut self) {
+    /// Starts a presentation at slide (clamped to the slides there are), asking the window to go
+    /// full screen. The drawing and its viewport are never changed, so leaving restores the view.
+    pub fn start_presenting_at(&mut self, slide: usize, tx: &mut Tx) {
         if self.gesture.is_some() || self.modal != Modal::None || self.presenting() {
             return;
         }
-        if slides(&self.store.document).is_empty() {
+        let found = slide_list(&self.store.document);
+        if found.is_empty() {
             self.status = "Nothing to present yet".into();
             return;
         }
         let now = Instant::now();
+        let index = slide.min(found.len() - 1);
+        let target = &found[index];
         self.popover = None;
         self.context_menu = None;
         self.selected.clear();
         self.laser_trail.clear();
+        tx.set_full_screen(true);
         self.slideshow = Some(Presenting {
-            slide: 0,
-            from: self.store.document.viewport.clone(),
-            moved_at: Some(now),
-            counter_at: Some(now),
+            slide: index,
+            from_rect: visible_rect(&self.store.document.viewport, self.canvas_size),
+            from_slide: target.rect,
+            moved_at: match target.transition {
+                Transition::Cut => None,
+                Transition::Glide => Some(now),
+            },
+            hud_at: Some(now),
+            was_full_screen: self.full_screen.get(),
+            hud_pointer: None,
+            hud_pointer_at: None,
+            hud_rect: Cell::new(None),
         });
         self.status = "Presenting · Esc to stop".into();
     }
 
-    /// Leaves the presentation. The drawing's own viewport was never changed, so it is back as
-    /// it was before the presentation began.
-    pub fn stop_presenting(&mut self) {
-        if self.slideshow.take().is_some() {
+    /// Starts presenting from the selected scene when there is one, else from the first slide.
+    pub fn start_presenting_from_selection(&mut self, tx: &mut Tx) {
+        let index = self.selected.first().and_then(|id| {
+            scenes::scenes(&self.store.document)
+                .iter()
+                .position(|s| &s.id == id)
+        });
+        self.start_presenting_at(index.unwrap_or(0), tx);
+    }
+
+    /// Leaves the presentation. The drawing's own viewport was never changed, so it is back as it
+    /// was before the presentation began. Full screen is left only when the presentation entered it.
+    pub fn stop_presenting(&mut self, tx: &mut Tx) {
+        if let Some(p) = self.slideshow.take() {
+            if !p.was_full_screen {
+                tx.set_full_screen(false);
+            }
             self.status = "Presentation ended".into();
         }
     }
 
-    /// Shows slide `index` (clamped to the slides there are) with an eased camera move.
+    /// Shows slide index (clamped to the slides there are). A Cut scene snaps; a Glide scene
+    /// moves there smoothly.
     pub fn present_go(&mut self, index: usize) {
         let size = self.canvas_size;
-        let rects = slides(&self.store.document);
+        let found = slide_list(&self.store.document);
         let Some(current) = self.slideshow.clone() else {
             return;
         };
-        if rects.is_empty() {
+        if found.is_empty() {
             return;
         }
-        let index = index.min(rects.len() - 1);
+        let index = index.min(found.len() - 1);
         if index == current.slide {
             return;
         }
         let now = Instant::now();
-        let from = camera(
-            &current,
-            rects[current.slide.min(rects.len() - 1)],
-            size,
-            now,
-        );
+        let shown = &found[current.slide.min(found.len() - 1)];
+        let from = camera(&current, shown, size, now);
+        let cut = found[index].transition == Transition::Cut;
+        self.laser_trail.clear();
         self.slideshow = Some(Presenting {
             slide: index,
-            from,
-            moved_at: Some(now),
-            counter_at: Some(now),
+            from_rect: visible_rect(&from, size),
+            from_slide: shown.rect,
+            moved_at: if cut { None } else { Some(now) },
+            hud_at: Some(now),
+            was_full_screen: current.was_full_screen,
+            hud_pointer: current.hud_pointer,
+            hud_pointer_at: current.hud_pointer_at,
+            hud_rect: Cell::new(None),
         });
     }
 
@@ -161,15 +277,99 @@ impl AppState {
         }
     }
 
+    /// Switches between the laser pointer and selecting while presenting.
+    pub fn toggle_laser(&mut self) {
+        self.tool = if self.tool == Tool::Laser {
+            Tool::Select
+        } else {
+            Tool::Laser
+        };
+    }
+
     /// The viewport the canvas uses while presenting, or None when not presenting.
     pub(super) fn presented_viewport(&self, size: [f32; 2], now: Instant) -> Option<Viewport> {
         let p = self.slideshow.as_ref()?;
-        let rects = slides(&self.store.document);
-        let rect = *rects.get(p.slide.min(rects.len().checked_sub(1)?))?;
-        Some(camera(p, rect, size, now))
+        let found = slide_list(&self.store.document);
+        let slide = found.get(p.slide.min(found.len().checked_sub(1)?))?;
+        Some(camera(p, slide, size, now))
     }
 
-    /// Whether a presentation needs another frame: the camera is moving or the counter shows.
+    /// The active scene's rectangle in screen points, for the dimming matte around it. None when
+    /// presenting a whole drawing that has no scenes or frames, where everything is the slide.
+    pub fn presented_focus_rect(&self, size: [f32; 2], now: Instant) -> Option<[f32; 4]> {
+        let p = self.slideshow.as_ref()?;
+        if !has_scenes(&self.store.document) {
+            return None;
+        }
+        let found = slide_list(&self.store.document);
+        let slide = found.get(p.slide.min(found.len().checked_sub(1)?))?;
+        let rect = match p.moved_at {
+            Some(started) => {
+                let t = now.saturating_duration_since(started).as_secs_f32() / MOVE.as_secs_f32();
+                if t >= 1.0 {
+                    slide.rect
+                } else {
+                    lerp_rect(p.from_slide, slide.rect, ease(t.max(0.0)))
+                }
+            }
+            None => slide.rect,
+        };
+        let v = self.presented_viewport(size, now)?;
+        Some([
+            rect[0] * v.zoom + v.pan_x,
+            rect[1] * v.zoom + v.pan_y,
+            rect[2] * v.zoom + v.pan_x,
+            rect[3] * v.zoom + v.pan_y,
+        ])
+    }
+
+    /// How visible the presenter HUD is at now, from 0 (gone) to 1 (shown). None when not
+    /// presenting or fully faded.
+    pub fn hud_alpha(&self, now: Instant) -> Option<f32> {
+        let p = self.slideshow.as_ref()?;
+        let shown = p
+            .hud_at
+            .map_or(Duration::MAX, |at| now.saturating_duration_since(at));
+        if shown >= HUD_SHOWN {
+            return None;
+        }
+        let alpha = if shown + HUD_FADE > HUD_SHOWN {
+            (HUD_SHOWN - shown).as_secs_f32() / HUD_FADE.as_secs_f32()
+        } else {
+            1.0
+        };
+        if alpha <= 0.0 { None } else { Some(alpha) }
+    }
+
+    /// The slide shown, how many there are, and the slide's label, for the HUD's counter.
+    pub fn slide_position(&self) -> Option<(usize, usize, Option<String>)> {
+        let p = self.slideshow.as_ref()?;
+        let found = slide_list(&self.store.document);
+        let slide = found.get(p.slide.min(found.len().checked_sub(1)?))?;
+        Some((p.slide, found.len(), slide.label.clone()))
+    }
+
+    /// Wakes the HUD when the pointer moves while presenting, ignoring tiny movements and
+    /// movements sooner than HUD_POINTER_GAP so it does not request a frame for every pixel.
+    pub fn present_pointer_move(&mut self, x: f32, y: f32) {
+        let Some(p) = self.slideshow.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        let moved = p
+            .hud_pointer
+            .map_or(true, |q| (q[0] - x).hypot(q[1] - y) > HUD_POINTER_SLOP);
+        let waited = p.hud_pointer_at.map_or(true, |at| {
+            now.saturating_duration_since(at) > HUD_POINTER_GAP
+        });
+        if moved || waited {
+            p.hud_at = Some(now);
+            p.hud_pointer = Some([x, y]);
+            p.hud_pointer_at = Some(now);
+        }
+    }
+
+    /// Whether a presentation needs another frame: the camera is moving or the HUD is showing.
     pub(super) fn presentation_busy(&self, now: Instant) -> bool {
         let Some(p) = &self.slideshow else {
             return false;
@@ -177,37 +377,58 @@ impl AppState {
         let moving = p
             .moved_at
             .is_some_and(|at| now.saturating_duration_since(at) < MOVE);
-        moving || self.slide_counter(now).is_some()
+        moving || self.hud_alpha(now).is_some()
     }
 
-    /// Keys while presenting. Laser (Q) is the only tool key that still reaches the editor.
+    /// Keys while presenting. Laser (Q) toggles; the rest navigate or replay.
     pub(super) fn present_key(&mut self, ev: &KeyEvent) -> bool {
         match &ev.key {
-            Key::Right | Key::Down | Key::PageDown => self.present_next(),
+            Key::Right | Key::Down | Key::PageDown | Key::Enter => self.present_next(),
             Key::Left | Key::Up | Key::PageUp | Key::Backspace => self.present_previous(),
+            Key::Home => self.present_go(0),
+            Key::End => {
+                let last = slide_list(&self.store.document).len().saturating_sub(1);
+                self.present_go(last);
+            }
             Key::Text(c) if c == " " => self.present_next(),
-            Key::Function(5) => self.present_go(0),
             Key::Text(c) if c == "r" => self.replay_slide(),
+            Key::Text(c) if c == "q" => self.toggle_laser(),
+            Key::Text(c) if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() => {
+                let n = c.parse::<usize>().unwrap_or(1);
+                if (1..=9).contains(&n) {
+                    self.present_go(n - 1);
+                }
+            }
+            Key::Function(5) => self.present_go(0),
             _ => {}
         }
         true
     }
 
     /// Pointer input while presenting: a click advances, and the laser draws. Nothing else
-    /// (panning, selecting, editing) reaches the drawing.
+    /// (panning, selecting, editing) reaches the drawing, and a click on the HUD never advances.
     pub(super) fn present_drag(&mut self, drag: &Drag) -> bool {
         if !self.presenting() {
             return false;
         }
+        let on_hud = self
+            .slideshow
+            .as_ref()
+            .and_then(|p| p.hud_rect.get())
+            .is_some_and(|r| drag.x >= r[0] && drag.x <= r[2] && drag.y >= r[1] && drag.y <= r[3]);
         match self.tool {
             crate::app::Tool::Laser => {
                 if matches!(drag.phase, Phase::Down | Phase::Move) {
-                    let point = self.screen_to_world(drag.x, drag.y);
+                    let v = self
+                        .presented_viewport(self.canvas_size, Instant::now())
+                        .unwrap_or_default();
+                    let point = [(drag.x - v.pan_x) / v.zoom, (drag.y - v.pan_y) / v.zoom];
                     self.laser_trail.push((point, Instant::now()));
                 }
             }
             _ => {
-                if matches!(drag.phase, Phase::Up) && drag.dx.hypot(drag.dy) < CLICK_SLOP {
+                if matches!(drag.phase, Phase::Up) && !on_hud && drag.dx.hypot(drag.dy) < CLICK_SLOP
+                {
                     self.present_next();
                 }
             }
@@ -251,9 +472,9 @@ impl AppState {
 #[cfg(test)]
 mod tests {
     use crate::app::tests::{rect_at, rt_for, state};
-    use crate::app::{AppState, Modal};
+    use crate::app::{AppState, Modal, Tool};
     use crate::scene::{Document, Element, SceneSettings, Store, Transition};
-    use rune::{Key, KeyEvent, Mods};
+    use rune::{Key, KeyEvent, Mods, Tx};
     use std::time::{Duration, Instant};
 
     fn frame(id: &str, x: f32, y: f32) -> Element {
@@ -263,6 +484,29 @@ mod tests {
         e.y = y;
         e.w = 300.0;
         e.h = 200.0;
+        e
+    }
+
+    fn scene(
+        id: &str,
+        order: u32,
+        x: f32,
+        y: f32,
+        label: Option<&str>,
+        transition: Transition,
+    ) -> Element {
+        let mut e = Element::new("scene", x, y);
+        e.id = id.into();
+        e.x = x;
+        e.y = y;
+        e.w = 300.0;
+        e.h = 200.0;
+        e.label = label.map(str::to_string);
+        e.scene = Some(SceneSettings {
+            order,
+            hold: None,
+            transition,
+        });
         e
     }
 
@@ -278,6 +522,17 @@ mod tests {
         s
     }
 
+    fn scene_deck(scenes: Vec<Element>) -> AppState {
+        let mut s = state();
+        s.store = Store::new(Document {
+            elements: scenes,
+            ..Default::default()
+        })
+        .unwrap();
+        s.canvas_size = [1200.0, 800.0];
+        s
+    }
+
     fn key(key: Key) -> KeyEvent {
         KeyEvent {
             key,
@@ -289,6 +544,19 @@ mod tests {
         s.slideshow.as_ref().expect("presenting").slide
     }
 
+    /// The full-screen request a Tx carries, read from its debug form: Some(true) to enter,
+    /// Some(false) to leave, None to leave the window as it is.
+    fn full_screen_request(tx: &Tx) -> Option<bool> {
+        let text = format!("{tx:?}");
+        if text.contains("full_screen: Some(Set(true))") {
+            Some(true)
+        } else if text.contains("full_screen: Some(Set(false))") {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
     #[test]
     fn frames_are_slides_in_drawing_order_and_no_frames_means_one_slide() {
         let s = deck(&[("b", 900.0, 0.0), ("a", 0.0, 0.0), ("c", 0.0, 500.0)]);
@@ -297,12 +565,18 @@ mod tests {
         assert_eq!(rects.len(), 3);
         assert_eq!(rects[0][0], 900.0);
         assert_eq!(rects[1][0], 0.0);
+        let found = super::slide_list(&s.store.document);
+        assert_eq!(found[0].order, 1);
+        assert_eq!(found[2].order, 3);
 
         let mut doc = Document::default();
         doc.elements.push(rect_at("box", 10.0, 10.0));
         let whole = super::slides(&doc);
         assert_eq!(whole.len(), 1);
         assert!(whole[0][2] > whole[0][0]);
+        let one = super::slide_list(&doc);
+        assert_eq!(one[0].order, 1);
+        assert_eq!(one[0].label, None);
     }
 
     #[test]
@@ -327,18 +601,84 @@ mod tests {
     }
 
     #[test]
+    fn scenes_are_presented_in_their_numbered_order_and_follow_a_reorder() {
+        let mut s = scene_deck(vec![
+            scene("two", 2, 900.0, 0.0, Some("Shapes"), Transition::Glide),
+            scene("one", 1, 0.0, 0.0, Some("Intro"), Transition::Cut),
+        ]);
+        let found = super::slide_list(&s.store.document);
+        let ids: Vec<u32> = found.iter().map(|s| s.order).collect();
+        assert_eq!(ids, [1, 2]);
+        assert_eq!(found[0].label.as_deref(), Some("Intro"));
+        assert_eq!(found[0].rect, [0.0, 0.0, 300.0, 200.0]);
+        assert_eq!(found[0].transition, Transition::Cut);
+
+        // Reordering in the Scenes panel changes the presentation order.
+        for e in &mut s.store.document.elements {
+            if let Some(settings) = e.scene.as_mut() {
+                settings.order = if e.id == "one" { 2 } else { 1 };
+            }
+        }
+        let found = super::slide_list(&s.store.document);
+        let ids: Vec<u32> = found.iter().map(|s| s.order).collect();
+        assert_eq!(ids, [1, 2]);
+        assert_eq!(found[0].label.as_deref(), Some("Shapes"));
+    }
+
+    #[test]
+    fn starting_asks_for_full_screen_and_records_the_prior_state() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        let mut tx = Tx::default();
+        s.start_presenting(&mut tx);
+        assert!(s.presenting());
+        assert_eq!(full_screen_request(&tx), Some(true));
+        assert!(!s.slideshow.as_ref().unwrap().was_full_screen);
+    }
+
+    #[test]
+    fn leaving_full_screen_happens_only_when_the_presentation_entered_it() {
+        let mut s = deck(&[("a", 0.0, 0.0)]);
+        let mut tx = Tx::default();
+        s.start_presenting(&mut tx);
+        let mut out = Tx::default();
+        s.stop_presenting(&mut out);
+        assert_eq!(full_screen_request(&out), Some(false));
+        assert!(!s.presenting());
+
+        // Already full screen before presenting: leaving the presentation keeps it.
+        let mut s = deck(&[("a", 0.0, 0.0)]);
+        s.full_screen.set(true);
+        let mut tx = Tx::default();
+        s.start_presenting(&mut tx);
+        assert!(s.slideshow.as_ref().unwrap().was_full_screen);
+        let mut out = Tx::default();
+        s.stop_presenting(&mut out);
+        assert_eq!(full_screen_request(&out), None);
+        assert!(s.full_screen.get());
+    }
+
+    #[test]
     fn a_drawing_with_nothing_in_it_does_not_start_a_presentation() {
         let mut s = state();
-        s.start_presenting();
+        s.start_presenting(&mut Tx::default());
         assert!(!s.presenting());
         assert_eq!(s.status, "Nothing to present yet");
     }
 
     #[test]
-    fn next_and_previous_stop_at_the_ends_and_keys_drive_them() {
+    fn start_presenting_at_clamps_to_the_last_slide() {
         let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
-        s.start_presenting();
-        assert!(s.presenting());
+        s.start_presenting_at(9, &mut Tx::default());
+        assert_eq!(index_of(&s), 1);
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.start_presenting_at(1, &mut Tx::default());
+        assert_eq!(index_of(&s), 1);
+    }
+
+    #[test]
+    fn next_and_previous_stop_at_the_ends() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.start_presenting(&mut Tx::default());
         assert_eq!(index_of(&s), 0);
         s.present_previous();
         assert_eq!(index_of(&s), 0);
@@ -346,12 +686,118 @@ mod tests {
         assert_eq!(index_of(&s), 1);
         s.present_next();
         assert_eq!(index_of(&s), 1);
-        s.present_key(&key(Key::Left));
+    }
+
+    #[test]
+    fn keyboard_navigation_covers_every_direction_and_direct_jump() {
+        let mut s = deck(&[
+            ("a", 0.0, 0.0),
+            ("b", 400.0, 0.0),
+            ("c", 800.0, 0.0),
+            ("d", 1200.0, 0.0),
+        ]);
+        s.start_presenting(&mut Tx::default());
+        let press = |s: &mut AppState, k: Key| {
+            s.present_key(&key(k));
+        };
         assert_eq!(index_of(&s), 0);
-        s.present_key(&key(Key::Text(" ".into())));
+        press(&mut s, Key::Right);
         assert_eq!(index_of(&s), 1);
-        s.present_key(&key(Key::Function(5)));
+        press(&mut s, Key::Text(" ".into()));
+        assert_eq!(index_of(&s), 2);
+        press(&mut s, Key::Enter);
+        assert_eq!(index_of(&s), 3);
+        press(&mut s, Key::Right);
+        assert_eq!(index_of(&s), 3, "the last slide clamps");
+        press(&mut s, Key::Left);
+        assert_eq!(index_of(&s), 2);
+        press(&mut s, Key::Up);
+        assert_eq!(index_of(&s), 1);
+        press(&mut s, Key::PageUp);
         assert_eq!(index_of(&s), 0);
+        press(&mut s, Key::Backspace);
+        assert_eq!(index_of(&s), 0);
+        press(&mut s, Key::PageDown);
+        assert_eq!(index_of(&s), 1);
+        press(&mut s, Key::Down);
+        assert_eq!(index_of(&s), 2);
+        press(&mut s, Key::End);
+        assert_eq!(index_of(&s), 3);
+        press(&mut s, Key::Home);
+        assert_eq!(index_of(&s), 0);
+        press(&mut s, Key::Text("3".into()));
+        assert_eq!(index_of(&s), 2);
+        press(&mut s, Key::Text("9".into()));
+        assert_eq!(index_of(&s), 3, "a digit past the end clamps");
+        // F5 while presenting jumps to the first slide.
+        press(&mut s, Key::Function(5));
+        assert_eq!(index_of(&s), 0);
+        // The space key event with text is the one Rune sends.
+        press(&mut s, Key::Text(" ".into()));
+        assert_eq!(index_of(&s), 1);
+    }
+
+    #[test]
+    fn q_toggles_the_laser_and_r_replays_the_slide() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.start_presenting(&mut Tx::default());
+        s.present_key(&key(Key::Text("q".into())));
+        assert_eq!(s.tool, Tool::Laser);
+        s.present_key(&key(Key::Text("q".into())));
+        assert_eq!(s.tool, Tool::Select);
+        s.present_key(&key(Key::Text("r".into())));
+        assert!(matches!(s.modal, Modal::Replay));
+        assert!(s.presenting(), "a replay stays inside the presentation");
+    }
+
+    #[test]
+    fn shift_f5_starts_from_the_selected_scene_and_plain_f5_from_the_first() {
+        let mut s = scene_deck(vec![
+            scene("one", 1, 0.0, 0.0, None, Transition::Glide),
+            scene("two", 2, 400.0, 0.0, None, Transition::Glide),
+        ]);
+        s.selected = vec!["two".into()];
+        let mut tx = Tx::default();
+        assert!(crate::app::on_key(
+            &mut s,
+            &KeyEvent {
+                key: Key::Function(5),
+                mods: Mods {
+                    shift: true,
+                    ..Mods::default()
+                },
+            },
+            &mut tx,
+        ));
+        assert!(s.presenting());
+        assert_eq!(index_of(&s), 1);
+
+        let mut s = scene_deck(vec![
+            scene("one", 1, 0.0, 0.0, None, Transition::Glide),
+            scene("two", 2, 400.0, 0.0, None, Transition::Glide),
+        ]);
+        s.selected = vec!["two".into()];
+        crate::app::on_key(&mut s, &key(Key::Function(5)), &mut Tx::default());
+        assert_eq!(index_of(&s), 0);
+    }
+
+    #[test]
+    fn escape_leaves_the_presentation_but_closes_a_replay_first() {
+        let s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        let mut rt = rt_for(s);
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+        assert!(rt.state.presenting());
+        rt.key(key(Key::Text("r".into())));
+        rt.frame(0.016);
+        assert!(matches!(rt.state.modal, Modal::Replay));
+        rt.key(key(Key::Escape));
+        rt.frame(0.016);
+        assert!(matches!(rt.state.modal, Modal::None));
+        assert!(rt.state.presenting(), "Esc closed only the replay");
+        rt.key(key(Key::Escape));
+        rt.frame(0.016);
+        assert!(!rt.state.presenting());
     }
 
     #[test]
@@ -361,9 +807,9 @@ mod tests {
         s.store.document.viewport.pan_x = -30.0;
         let before = s.store.document.clone();
         let revision = s.store.revision;
-        s.start_presenting();
+        s.start_presenting(&mut Tx::default());
         s.present_next();
-        s.stop_presenting();
+        s.stop_presenting(&mut Tx::default());
         assert!(!s.presenting());
         assert_eq!(s.store.document, before);
         assert_eq!(s.store.revision, revision);
@@ -371,29 +817,72 @@ mod tests {
     }
 
     #[test]
-    fn the_camera_settles_on_the_slide_and_fits_it_with_a_margin() {
-        let mut s = deck(&[("a", 0.0, 0.0), ("b", 1000.0, 0.0)]);
-        s.start_presenting();
-        s.present_next();
+    fn the_camera_fits_each_scene_tightly_with_a_breathing_margin() {
+        let mut s = scene_deck(vec![scene("a", 1, 0.0, 0.0, None, Transition::Glide)]);
+        s.start_presenting(&mut Tx::default());
         let later = Instant::now() + Duration::from_secs(2);
         let v = s.presented_viewport([1200.0, 800.0], later).unwrap();
-        // The slide's centre (1150, 100) lands in the middle of the window.
-        let centre = (1150.0 * v.zoom + v.pan_x, 100.0 * v.zoom + v.pan_y);
-        assert!((centre.0 - 600.0).abs() < 0.5 && (centre.1 - 400.0).abs() < 0.5);
-        // The 300 wide slide fits inside the window minus the margins.
-        assert!(300.0 * v.zoom <= 1200.0 - 2.0 * crate::camera::MARGIN + 0.5);
+
+        // The 300 wide scene is the limiting side: it takes 1200 / 1.06 points.
+        let expected = 1200.0 / (1.0 + 2.0 * super::PRESENT_MARGIN);
+        assert!(
+            (300.0 * v.zoom - expected).abs() < 0.01,
+            "{}",
+            300.0 * v.zoom
+        );
+        // The 3% breathing room shows as 3% of the scene's own size, on each side.
+        let focus = s.presented_focus_rect([1200.0, 800.0], later).unwrap();
+        let gap = 300.0 * super::PRESENT_MARGIN * v.zoom;
+        assert!((focus[0] - gap).abs() < 0.01, "{}", focus[0]);
+        assert!((1200.0 - focus[2] - gap).abs() < 0.01);
+        assert!((focus[2] - focus[0] - 300.0 * v.zoom).abs() < 0.01);
+        // It is centred, with an equal margin top and bottom.
+        assert!(((focus[1] + focus[3]) / 2.0 - 400.0).abs() < 0.01);
+        assert!((focus[1] - (800.0 - focus[3])).abs() < 0.01);
     }
 
     #[test]
-    fn the_camera_moves_eased_between_slides_rather_than_jumping() {
+    fn a_whole_drawing_fallback_slide_has_no_matte() {
+        let mut s = state();
+        s.store.document.elements.push(rect_at("box", 100.0, 100.0));
+        s.canvas_size = [1200.0, 800.0];
+        s.start_presenting(&mut Tx::default());
+        assert_eq!(super::slide_list(&s.store.document).len(), 1);
+        assert!(
+            s.presented_focus_rect([1200.0, 800.0], Instant::now())
+                .is_none()
+        );
+        assert_eq!(
+            s.slide_position().map(|(i, n, l)| (i, n, l.is_none())),
+            Some((0, 1, true))
+        );
+    }
+
+    #[test]
+    fn the_transition_cut_snaps_while_glide_animates() {
+        // A cut scene is already at its final camera on the first frame.
+        let mut s = scene_deck(vec![
+            scene("a", 1, 0.0, 0.0, None, Transition::Glide),
+            scene("b", 2, 1000.0, 0.0, None, Transition::Cut),
+        ]);
+        s.start_presenting(&mut Tx::default());
+        s.present_go(1);
+        let now = Instant::now();
+        let immediate = s.presented_viewport([1200.0, 800.0], now).unwrap();
+        let settled = s
+            .presented_viewport([1200.0, 800.0], now + Duration::from_secs(2))
+            .unwrap();
+        assert_eq!(immediate, settled);
+
+        // A glide is part way between its endpoints mid-move and settles at the end.
         let mut s = deck(&[("a", 0.0, 0.0), ("b", 1000.0, 0.0)]);
-        s.start_presenting();
+        s.start_presenting(&mut Tx::default());
+        s.present_next();
         let start = s
             .presented_viewport([1200.0, 800.0], Instant::now())
             .unwrap();
-        s.present_next();
         let mid = s
-            .presented_viewport([1200.0, 800.0], Instant::now() + Duration::from_millis(100))
+            .presented_viewport([1200.0, 800.0], Instant::now() + Duration::from_millis(200))
             .unwrap();
         let end = s
             .presented_viewport([1200.0, 800.0], Instant::now() + Duration::from_secs(2))
@@ -404,12 +893,44 @@ mod tests {
     }
 
     #[test]
-    fn the_counter_shows_then_fades_away() {
+    fn the_focus_rect_moves_with_the_scene_during_a_glide() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 1000.0, 0.0)]);
+        s.start_presenting(&mut Tx::default());
+        let before = s
+            .presented_focus_rect([1200.0, 800.0], Instant::now())
+            .unwrap();
+        s.present_next();
+        let mid = s
+            .presented_focus_rect([1200.0, 800.0], Instant::now() + Duration::from_millis(200))
+            .unwrap();
+        let end = s
+            .presented_focus_rect([1200.0, 800.0], Instant::now() + Duration::from_secs(2))
+            .unwrap();
+        assert!(before[0] != end[0]);
+        assert!(mid[0] != end[0] && mid[0] != before[0]);
+    }
+
+    #[test]
+    fn the_hud_shows_then_fades_and_a_pointer_move_wakes_it() {
         let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
-        s.start_presenting();
+        s.start_presenting(&mut Tx::default());
         let now = Instant::now();
-        assert_eq!(s.slide_counter(now).map(|(i, n, _)| (i, n)), Some((0, 2)));
-        assert!(s.slide_counter(now + Duration::from_secs(3)).is_none());
+        assert!(s.hud_alpha(now).unwrap() > 0.9);
+        let fading = s.hud_alpha(now + Duration::from_millis(2400)).unwrap();
+        assert!(fading > 0.0 && fading < 1.0);
+        assert!(s.hud_alpha(now + Duration::from_secs(4)).is_none());
+
+        // A pointer move wakes it again.
+        s.slideshow.as_mut().unwrap().hud_at = Some(now - Duration::from_secs(4));
+        assert!(s.hud_alpha(Instant::now()).is_none());
+        s.present_pointer_move(100.0, 100.0);
+        assert!(s.hud_alpha(Instant::now()).unwrap() > 0.9);
+
+        // A one-pixel twitch within the throttle window does not wake it.
+        let stale = Instant::now() - Duration::from_secs(4);
+        s.slideshow.as_mut().unwrap().hud_at = Some(stale);
+        s.present_pointer_move(101.0, 100.0);
+        assert_eq!(s.slideshow.as_ref().unwrap().hud_at, Some(stale));
     }
 
     #[test]
@@ -434,7 +955,7 @@ mod tests {
     }
 
     #[test]
-    fn editing_keys_do_nothing_while_presenting_and_escape_leaves() {
+    fn editing_keys_do_nothing_while_presenting() {
         let s = deck(&[("a", 0.0, 0.0)]);
         let mut rt = rt_for(s);
         rt.key(key(Key::Function(5)));
@@ -453,10 +974,6 @@ mod tests {
         rt.frame(0.016);
         assert_eq!(rt.state.store.document, before);
         assert!(rt.state.presenting());
-        rt.key(key(Key::Escape));
-        rt.frame(0.016);
-        assert!(!rt.state.presenting());
-        assert!(matches!(rt.state.modal, Modal::None));
     }
 
     #[test]
@@ -482,7 +999,7 @@ mod tests {
             .document
             .elements
             .push(rect_at("outside", 900.0, 300.0));
-        s.start_presenting();
+        s.start_presenting(&mut Tx::default());
         s.replay_slide();
         assert!(matches!(s.modal, Modal::Replay));
         let shown: Vec<&str> = s

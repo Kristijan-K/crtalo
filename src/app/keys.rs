@@ -54,7 +54,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::Welcome => s.welcome_skip(),
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
-            Modal::None if s.presenting() => s.stop_presenting(),
+            Modal::None if s.presenting() => s.stop_presenting(tx),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.active_session.is_some() => s.cancel_ai(),
             Modal::None if s.region.is_some() => s.clear_region(),
@@ -110,8 +110,8 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.modal != Modal::None {
         return false;
     }
-    // While presenting, keys turn slides; only the laser key still reaches the editor.
-    if s.presenting() && !matches!(&ev.key, Key::Text(c) if c == "q") {
+    // While presenting, every key stays in the presentation: navigation, replay and the laser.
+    if s.presenting() {
         return s.present_key(ev);
     }
     // Space held pans on a drag. Space typed into a text field is still a space.
@@ -384,7 +384,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Function(5) => {
-            s.start_presenting();
+            if ev.mods.shift {
+                s.start_presenting_from_selection(tx);
+            } else {
+                s.start_presenting(tx);
+            }
             true
         }
         _ => false,
