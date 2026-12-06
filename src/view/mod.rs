@@ -320,6 +320,15 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(context_menu(s, point, w, h, &p));
     }
     if s.modal == Modal::Tutorials {
+        let demo = tutorial_browser::Demo {
+            player: s.tutorials.demo.as_ref(),
+            assets: &s.assets,
+            toggle: tutorial_demo_toggle,
+            restart: tutorial_demo_restart,
+            record: tutorial_demo_record,
+            reset: tutorial_demo_reset,
+            can_record: !s.store.document.elements.is_empty(),
+        };
         root = root.child(tutorial_browser::browser(
             w,
             h,
@@ -332,6 +341,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             tutorial_back,
             tutorial_close,
             tutorial_category,
+            demo,
         ));
     } else if s.modal == Modal::Text {
         root = inline_text::inline_text(root, s, w, h, &p);
@@ -360,7 +370,23 @@ fn tutorial_query_edit(s: &mut AppState) -> &mut rune::TextEdit {
 }
 
 fn tutorial_select(s: &mut AppState, id: &'static str) {
-    s.tutorials.selected = Some(id);
+    s.select_tutorial(id);
+}
+
+fn tutorial_demo_toggle(s: &mut AppState) {
+    s.toggle_tutorial_demo_play();
+}
+
+fn tutorial_demo_restart(s: &mut AppState) {
+    s.restart_tutorial_demo();
+}
+
+fn tutorial_demo_record(s: &mut AppState) {
+    s.record_canvas_as_tutorial_demo();
+}
+
+fn tutorial_demo_reset(s: &mut AppState) {
+    s.reset_tutorial_demo();
 }
 
 fn tutorial_category(s: &mut AppState, category: Option<&'static str>) {

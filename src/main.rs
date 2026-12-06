@@ -30,6 +30,7 @@ mod tablet;
 mod themes;
 mod timeline;
 mod timeline_source;
+mod tutorial_demo;
 pub mod tutorials;
 mod view;
 
