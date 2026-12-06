@@ -1374,6 +1374,20 @@ fn the_scenes_panel_changes_transition_and_hold_and_delete_renumbers() {
     assert_eq!(speed, Some(1.5));
     assert!(has(&rt, "scene-speed-1"));
 
+    let panel = rect_of(&rt, "layers-panel");
+    for key in [
+        "scenes-present",
+        "scenes-suggest",
+        "scene-hold-more-1",
+        "scene-speed-more-1",
+    ] {
+        let r = rect_of(&rt, key);
+        assert!(
+            r[0] >= panel[0] && r[0] + r[2] <= panel[0] + panel[2] + 0.5,
+            "{key} overflows layers-panel: {r:?} vs {panel:?}"
+        );
+    }
+
     click(&mut rt, "scene-delete-2");
     assert_eq!(scene_ids_of(&rt), ["a", "c"]);
     let orders: Vec<u32> = ["a", "c"]

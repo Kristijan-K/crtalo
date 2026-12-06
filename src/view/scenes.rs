@@ -165,26 +165,30 @@ fn glyph_button(key: String, glyph: &str, help: &'static str, p: &Palette) -> El
 
 /// The Scenes section of the Layers panel: Suggest scenes, then the scenes in replay order.
 pub(super) fn section(s: &AppState, p: &Palette) -> El {
-    let mut body = col().key("scenes-section").gap(6.0).w_full().child(
-        row()
-            .gap(6.0)
-            .items_center()
-            .child(small(p, "SCENES"))
-            .child(el().grow(1.0))
-            .child(
-                button(p, "Present", false)
-                    .key("scenes-present")
-                    .label("Present")
-                    .help("Present from the first slide (F5)")
-                    .on_press_tx(|s: &mut AppState, tx| s.start_presenting(tx)),
-            )
-            .child(
-                button(p, "Suggest scenes", false)
-                    .key("scenes-suggest")
-                    .label("Suggest scenes")
-                    .on_press(|s: &mut AppState| s.suggest_scenes()),
-            ),
-    );
+    let mut body = col()
+        .key("scenes-section")
+        .gap(6.0)
+        .w_full()
+        .child(row().gap(6.0).items_center().child(small(p, "SCENES")))
+        .child(
+            row()
+                .gap(6.0)
+                .items_center()
+                .child(
+                    button(p, "Present", false)
+                        .key("scenes-present")
+                        .label("Present")
+                        .help("Present from the first slide (F5)")
+                        .on_press_tx(|s: &mut AppState, tx| s.start_presenting(tx)),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    button(p, "Suggest scenes", false)
+                        .key("scenes-suggest")
+                        .label("Suggest scenes")
+                        .on_press(|s: &mut AppState| s.suggest_scenes()),
+                ),
+        );
     if s.scene_suggestions.is_some() {
         body = body.child(
             row()
@@ -299,7 +303,7 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
     let (toggle, less, more) = (id.clone(), id.clone(), id.clone());
     let (slower, faster) = (id.clone(), id.clone());
     let hold = settings.hold.unwrap_or(DEFAULT_HOLD);
-    let bottom = row()
+    let hold_row = row()
         .gap(4.0)
         .items_center()
         .child(
@@ -321,7 +325,12 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
                 .key(format!("scene-hold-more-{n}"))
                 .label("Longer hold")
                 .on_press(move |s: &mut AppState| s.step_scene_hold(&more, 1)),
-        )
+        );
+    let speed_row = row()
+        .gap(4.0)
+        .items_center()
+        .child(small(p, "Speed"))
+        .child(el().grow(1.0))
         .child(
             button(p, "−", false)
                 .key(format!("scene-speed-less-{n}"))
@@ -351,7 +360,8 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
         .radius(6.0)
         .fill(if selected { p.wash } else { Color::TRANSPARENT })
         .child(top)
-        .child(bottom)
+        .child(hold_row)
+        .child(speed_row)
         .on_press(move |s: &mut AppState| s.select_scene(&select))
         .on_double_press(move |s: &mut AppState| {
             let label = s
