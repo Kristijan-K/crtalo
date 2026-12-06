@@ -24,6 +24,7 @@ pub mod region;
 mod replay_bar;
 mod scene_edit;
 mod selection;
+mod setup;
 pub mod style;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -105,6 +106,8 @@ pub enum Modal {
     Files,
     /// Searchable, offline tutorials. The library never changes the drawing.
     Tutorials,
+    /// The optional AI and chat setup guide. It changes settings only when asked to.
+    Setup,
 }
 
 enum DocumentAction {
@@ -172,6 +175,8 @@ pub struct AppState {
     pub image_tool: annotate::ImageTool,
     /// Search and selection within the window-local tutorial library.
     pub tutorials: tutorial_state::TutorialState,
+    /// The optional setup guide's page, report and pending reviews.
+    pub setup: setup::SetupGuide,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     pub models: Vec<ai::Model>,
@@ -417,6 +422,7 @@ impl AppState {
             calibration: hand::Calibration::default(),
             image_tool: annotate::ImageTool::default(),
             tutorials: tutorial_state::TutorialState::default(),
+            setup: setup::SetupGuide::default(),
             settings_model: TextEdit::new(settings.model.clone()),
             settings_server: TextEdit::new(settings.server.clone()),
             models: Vec::new(),

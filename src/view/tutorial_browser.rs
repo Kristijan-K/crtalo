@@ -711,6 +711,10 @@ mod tests {
         Palette::from_chrome(&Chrome::opendraw(false))
     }
 
+    fn dark_palette() -> Palette {
+        Palette::from_chrome(&Chrome::opendraw(true))
+    }
+
     fn query_edit(s: &mut AppState) -> &mut TextEdit {
         &mut s.edit
     }

@@ -44,6 +44,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Chart => s.close_chart_edit(),
             Modal::Tutorials if s.tutorials.selected.is_some() => s.tutorials.back(),
             Modal::Tutorials => s.close_tutorial_library(),
+            Modal::Setup => s.close_setup_guide(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
             Modal::None if s.presenting() => s.stop_presenting(),

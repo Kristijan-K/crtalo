@@ -45,6 +45,7 @@ pub(crate) fn state() -> AppState {
         calibration: super::hand::Calibration::default(),
         image_tool: annotate::ImageTool::default(),
         tutorials: tutorial_state::TutorialState::default(),
+        setup: setup::SetupGuide::default(),
         settings_model: TextEdit::new(""),
         settings_server: TextEdit::new(""),
         models: Vec::new(),

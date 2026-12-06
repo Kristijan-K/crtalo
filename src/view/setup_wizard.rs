@@ -76,6 +76,14 @@ pub(super) struct SetupWizard<'a> {
     pub(super) mcp_start_confirmation: bool,
     /// The explicitly approved start operation is still in progress.
     pub(super) mcp_start_busy: bool,
+    /// The warning for the separate check that sends the token; empty hides the control.
+    pub(super) mcp_verify_warning: &'a str,
+    /// The person is reviewing what the token check exposes but has not approved it.
+    pub(super) mcp_verify_confirmation: bool,
+    /// The explicitly approved token check is still in progress.
+    pub(super) mcp_verify_busy: bool,
+    /// A result or refusal from an earlier action. Empty hides the line.
+    pub(super) notice: &'a str,
     /// The app methods the buttons call.
     pub(super) actions: Actions,
 }
@@ -108,6 +116,12 @@ pub(super) struct Actions {
     pub(super) cancel_start: fn(&mut AppState),
     /// Create or reuse a safe token and start the service after explicit approval.
     pub(super) confirm_start: fn(&mut AppState),
+    /// Review what sending the token to the listener exposes.
+    pub(super) review_verify: fn(&mut AppState),
+    /// Close the token-check review without sending anything.
+    pub(super) cancel_verify: fn(&mut AppState),
+    /// Send the token to the local listener after explicit approval.
+    pub(super) confirm_verify: fn(&mut AppState),
     /// Put the setup instructions and the token-file reference on the clipboard; never a bearer token.
     pub(super) copy_instructions: fn(&mut AppState, &mut Tx),
     /// Show the previous page.
@@ -146,6 +160,9 @@ pub(super) fn view(w: f32, h: f32, p: &Palette, wizard: &SetupWizard<'_>) -> El 
         .child(header(p, page, step, wizard.actions.close));
     if h >= 480.0 {
         card = card.child(progress(p, step));
+    }
+    if let Some(notice) = status_line(p, "setup-notice", "Status", wizard.notice) {
+        card = card.child(notice);
     }
     // The page scrolls; the progress row and the footer stay in view, and the edge fades
     // while more of the page is hidden below or above.
@@ -496,6 +513,45 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
             )
         };
     }
+    if !wizard.mcp_verify_warning.trim().is_empty() {
+        body = if wizard.mcp_verify_busy {
+            body.child(note(p, "Sending the token and checking the service…"))
+        } else if wizard.mcp_verify_confirmation {
+            body.child(
+                col()
+                    .key("setup-verify-review")
+                    .gap(8.0)
+                    .w_full()
+                    .padding(10.0)
+                    .radius(8.0)
+                    .fill(p.wash)
+                    .border(1.0, p.border)
+                    .child(note(p, wizard.mcp_verify_warning.trim()))
+                    .child(
+                        row()
+                            .gap(8.0)
+                            .w_full()
+                            .child(
+                                button(p, "Cancel", false)
+                                    .key("setup-verify-cancel")
+                                    .on_press(wizard.actions.cancel_verify),
+                            )
+                            .child(
+                                button(p, "Send token and verify", true)
+                                    .key("setup-verify-confirm")
+                                    .on_press(wizard.actions.confirm_verify),
+                            ),
+                    ),
+            )
+        } else {
+            body.child(
+                button(p, "Verify with token…", false)
+                    .key("setup-verify-review-button")
+                    .help("Check the service by sending the token; review the exposure first")
+                    .on_press(wizard.actions.review_verify),
+            )
+        };
+    }
     body = body
         .child(section(p, "THIS WINDOW IS SEPARATE"))
         .child(note(p, window_note));
@@ -766,6 +822,19 @@ mod tests {
         s.status = "start approved".into();
     }
 
+    fn review_verify(s: &mut AppState) {
+        s.edit_id = Some("review-verify".into());
+    }
+
+    fn cancel_verify(s: &mut AppState) {
+        s.edit_id = None;
+    }
+
+    fn confirm_verify(s: &mut AppState) {
+        s.edit_id = None;
+        s.status = "verify approved".into();
+    }
+
     fn model_field(s: &mut AppState) -> &mut rune::TextEdit {
         &mut s.settings_model
     }
@@ -789,6 +858,9 @@ mod tests {
             review_start,
             cancel_start,
             confirm_start,
+            review_verify,
+            cancel_verify,
+            confirm_verify,
             copy_instructions: copied,
             previous_page,
             next_page,
@@ -812,6 +884,10 @@ mod tests {
             mcp_start_info: "Create or reuse a private token, then start the service. No config is changed.",
             mcp_start_confirmation: s.edit_id.as_deref() == Some("review-start"),
             mcp_start_busy: false,
+            mcp_verify_warning: "The token will be sent to the program on 127.0.0.1:7332.",
+            mcp_verify_confirmation: s.edit_id.as_deref() == Some("review-verify"),
+            mcp_verify_busy: false,
+            notice: s.status.as_str(),
             actions: actions(),
         }
     }
@@ -983,6 +1059,24 @@ mod tests {
         click(&mut rt, "setup-start-review-button");
         click(&mut rt, "setup-start-confirm");
         assert_eq!(rt.state.status, "start approved");
+    }
+
+    #[test]
+    fn the_token_check_needs_its_own_review_and_confirmation() {
+        let mut s = state();
+        s.model_index = 1;
+        let mut rt = rt_sized(s, 1200.0, 1100.0);
+
+        click(&mut rt, "setup-verify-review-button");
+        assert!(has(&rt, "setup-verify-review"));
+        assert_ne!(rt.state.status, "verify approved");
+        click(&mut rt, "setup-verify-cancel");
+        assert!(!has(&rt, "setup-verify-review"));
+        assert_ne!(rt.state.status, "verify approved");
+
+        click(&mut rt, "setup-verify-review-button");
+        click(&mut rt, "setup-verify-confirm");
+        assert_eq!(rt.state.status, "verify approved");
     }
 
     #[test]

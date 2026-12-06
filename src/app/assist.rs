@@ -521,7 +521,7 @@ impl AppState {
             changed = true;
             match event {
                 Event::Models { server, result }
-                    if self.modal == Modal::Settings
+                    if matches!(self.modal, Modal::Settings | Modal::Setup)
                         && server == self.settings_server.text.trim() =>
                 {
                     match result {
@@ -705,6 +705,9 @@ impl AppState {
             client.resume(&id);
         }
         if self.active_session.is_some() && self.advance_spinner(Instant::now()) {
+            changed = true;
+        }
+        if self.poll_setup() {
             changed = true;
         }
         if !self.snapshot_only {

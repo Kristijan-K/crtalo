@@ -52,7 +52,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         | Modal::Files
         | Modal::Timeline
         | Modal::Chart
-        | Modal::Tutorials => body,
+        | Modal::Tutorials
+        | Modal::Setup => body,
         Modal::StampName => body
             .child(small(p, "STAMP"))
             .child(title(
@@ -154,6 +155,11 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         .fill(p.wash),
                 )
                 .child(small(p, &s.model_message))
+                .child(
+                    button(p, "Set up AI and chat…", false)
+                        .key("settings-setup")
+                        .on_press(|s: &mut AppState| s.open_setup_guide()),
+                )
                 .child(
                     button(p, "Teach OpenDraw your hand…", false)
                         .key("settings-calibrate")
@@ -277,6 +283,11 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         button(p, "Tutorial library", false)
                             .key("help-tutorials")
                             .on_press(|s: &mut AppState| s.open_tutorial_library()),
+                    )
+                    .child(
+                        button(p, "Set up AI and chat…", false)
+                            .key("help-setup")
+                            .on_press(|s: &mut AppState| s.open_setup_guide()),
                     )
                     .child(
                         button(p, "Close", true)
