@@ -86,15 +86,8 @@ pub enum Event {
 }
 
 enum Command {
-    /// A quiet save only moves the view; see `Persistence::save_quiet`.
-    Save {
-        document: Document,
-        revision: u64,
-        quiet: bool,
-    },
-    AcceptExternal {
-        revision: u64,
-    },
+    Save { document: Document, revision: u64 },
+    AcceptExternal { revision: u64 },
     RejectExternal,
     Flush(Sender<Result<(), String>>),
 }
@@ -120,21 +113,7 @@ impl Persistence {
         Self { tx, events }
     }
     pub fn save(&self, document: Document, revision: u64) {
-        let _ = self.tx.send(Command::Save {
-            document,
-            revision,
-            quiet: false,
-        });
-    }
-    /// Saves a drawing whose only change is its view (where it is panned or zoomed). It reports
-    /// nothing back, so the caller's status and saving flag stay as they are. A save that does
-    /// report back and is still waiting keeps reporting.
-    pub fn save_quiet(&self, document: Document, revision: u64) {
-        let _ = self.tx.send(Command::Save {
-            document,
-            revision,
-            quiet: true,
-        });
+        let _ = self.tx.send(Command::Save { document, revision });
     }
     pub fn accept_external(&self, revision: u64) {
         let _ = self.tx.send(Command::AcceptExternal { revision });
@@ -784,12 +763,11 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
-/// A save the worker has not written yet. A quiet one reports nothing back when written.
+/// A save the worker has not written yet.
 struct Pending {
     document: Document,
     revision: u64,
     at: Instant,
-    quiet: bool,
 }
 
 fn worker(
@@ -812,11 +790,7 @@ fn worker(
     let mut verified = CheckedAssets::default();
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(Command::Save {
-                document,
-                revision,
-                quiet,
-            }) => {
+            Ok(Command::Save { document, revision }) => {
                 if external.is_some() {
                     paused = true;
                     let _ = tx.send(Event::Conflict(
@@ -824,13 +798,10 @@ fn worker(
                     ));
                     wake(&waker);
                 }
-                // A quiet save replacing one that still reports back must not stop that report.
-                let quiet = quiet && pending.as_ref().is_none_or(|p| p.quiet);
                 pending = Some(Pending {
                     document,
                     revision,
                     at: Instant::now(),
-                    quiet,
                 });
             }
             Ok(Command::AcceptExternal { revision }) => {
@@ -863,10 +834,8 @@ fn worker(
                         Ok(bytes) => {
                             last_seen = Some(bytes);
                             last_saved_revision = saving.revision;
-                            if !saving.quiet {
-                                let _ = tx.send(Event::Saved(saving.revision));
-                                wake(&waker);
-                            }
+                            let _ = tx.send(Event::Saved(saving.revision));
+                            wake(&waker);
                             let _ = reply.send(Ok(()));
                         }
                         Err(e) => {
@@ -980,10 +949,8 @@ fn worker(
                 Ok(bytes) => {
                     last_seen = Some(bytes);
                     last_saved_revision = saving.revision;
-                    if !saving.quiet {
-                        let _ = tx.send(Event::Saved(saving.revision));
-                        wake(&waker);
-                    }
+                    let _ = tx.send(Event::Saved(saving.revision));
+                    wake(&waker);
                 }
                 Err(e) => {
                     pending = Some(Pending {
@@ -1578,48 +1545,6 @@ mod tests {
                     .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)),
             )
             .unwrap();
-    }
-
-    #[test]
-    fn a_quiet_save_writes_the_drawing_and_reports_nothing_back() {
-        let dir = private_test_dir("quiet-save");
-        let path = dir.join("drawing.rune-canvas.json");
-        let p = Persistence::start(
-            path.clone(),
-            None,
-            std::sync::Arc::new(std::sync::Mutex::new(None)),
-        );
-        let mut document = Document::default();
-        document.meta.title = "Panned".into();
-        p.save_quiet(document.clone(), 0);
-        p.flush().unwrap();
-        assert_eq!(load(&path).unwrap().0, document);
-        assert!(p.events.try_recv().is_err(), "a quiet save is not reported");
-        drop(p);
-        fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn a_quiet_save_replacing_a_reporting_save_still_reports_it() {
-        let dir = private_test_dir("quiet-merge");
-        let path = dir.join("drawing.rune-canvas.json");
-        let p = Persistence::start(
-            path.clone(),
-            None,
-            std::sync::Arc::new(std::sync::Mutex::new(None)),
-        );
-        let mut edited = Document::default();
-        edited.meta.title = "Edited".into();
-        p.save(edited.clone(), 1);
-        p.save_quiet(edited.clone(), 1);
-        p.flush().unwrap();
-        assert_eq!(load(&path).unwrap().0, edited);
-        assert!(
-            matches!(p.events.try_recv(), Ok(Event::Saved(1))),
-            "the edit's save still reports back"
-        );
-        drop(p);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     /// An image a save has checked is not read again while its length and time are unchanged; a
