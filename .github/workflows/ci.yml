@@ -1,0 +1,56 @@
+# Every push to main and every pull request: formatting, lints and the test suite on Linux.
+#
+# The other platforms (macOS and Windows) run in platforms.yml instead. They cost more CI minutes on a
+# private repository (macOS counts 10x and Windows 2x against the free allowance), so they only run for
+# release tags, weekly and on demand.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    env:
+      CARGO_TERM_COLOR: always
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@v4
+
+      # System packages for the build. Two crates in Cargo.lock look for system libraries with pkg-config
+      # when they build, unless their "dlopen" feature is on:
+      #   - yeslogic-fontconfig-sys links fontconfig (pkg-config, libfontconfig1-dev);
+      #   - wayland-sys probes wayland-client, wayland-cursor and wayland-egl (libwayland-dev).
+      # The other graphics and window crates load their libraries when the program runs, so they need
+      # nothing here. Vulkan or Mesa is only needed to run the GPU tests, which are opt-in.
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev
+
+      # rustup reads rust-toolchain.toml and installs the pinned toolchain with clippy and rustfmt.
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      # Not run with -D warnings yet: main still has about 38 existing clippy warnings (collapsible
+      # ifs, deprecated fetch_update, long argument lists and similar) that are outside this change.
+      # Errors still fail the job. Add "-- -D warnings" once those warnings are fixed.
+      - name: Clippy
+        run: cargo clippy --locked --all-targets
+
+      - name: Test
+        run: cargo test --locked

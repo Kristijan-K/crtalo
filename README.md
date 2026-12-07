@@ -1,8 +1,8 @@
 # OpenDraw
 
-OpenDraw is a desktop drawing app for Linux. It draws in a hand-drawn ink style or as clean diagrams, pastes almost anything into a drawing (a Mermaid chart, a screenshot, a table, code) and lets you annotate pictures. Drawings stay editable: every shape, stroke and label is a real element. An AI panel can draw into the open window, and OpenCode chats can draw stroke by stroke through a local service. OpenDraw is built with [Rune](https://github.com/anomalyco/rune).
+OpenDraw is a desktop drawing app for Linux, macOS and Windows. It draws in a hand-drawn ink style or as clean diagrams, pastes almost anything into a drawing (a Mermaid chart, a screenshot, a table, code) and lets you annotate pictures. Drawings stay editable: every shape, stroke and label is a real element. An AI panel can draw into the open window, and OpenCode chats can draw stroke by stroke through a local service. OpenDraw is built with [Rune](https://github.com/anomalyco/rune).
 
-**Status:** early Linux development build. Read [Current limitations](#current-limitations) before you use it for work that matters.
+**Status:** early development build, built from source. Linux is tested. macOS and Windows are compiled and checked in CI, but have not yet been run on real machines. Read [Current limitations](#current-limitations) before you use it for work that matters.
 
 ![A sleeping fox drawn in OpenDraw, in the light theme](demo/fox-light.png)
 
@@ -10,7 +10,9 @@ OpenDraw is a desktop drawing app for Linux. It draws in a hand-drawn ink style 
 
 ## Build and run
 
-You need Linux, Rust 1.98.1 or later, a Vulkan- or OpenGL-capable graphics stack, and an X11 or Wayland desktop. Open and Save dialogs use the XDG desktop portal.
+To install OpenDraw for everyday use (the launcher, updates and the background service), follow [INSTALL.md](INSTALL.md). It covers the tools for each system and the one-command install.
+
+The commands below run a development build from a checkout. You need Rust 1.98.1 (rustup installs it from `rust-toolchain.toml`), a Vulkan- or OpenGL-capable graphics stack and, on Linux, an X11 or Wayland desktop. Open and Save dialogs use the XDG desktop portal on Linux and the native dialogs elsewhere.
 
 ```bash
 cargo build --locked
@@ -368,6 +370,7 @@ Mouse and trackpad: scroll pans; Ctrl+scroll zooms at the pointer; the zoom butt
 | Command | Effect |
 |---|---|
 | `opendraw` | Start with a blank, unsaved drawing |
+| `opendraw --version` (or `-V`) | Print the version, commit and platform, then exit. No window opens |
 | `opendraw --file PATH` | Open a drawing |
 | `opendraw annotate FILE` | Open a picture as a new untitled drawing. `-` reads the picture from standard input |
 | `opendraw --serve --token-file PATH [--port N] [--data-dir DIR] [--import-root DIR]` | Run the headless service. Default port 7332; default data folder `$XDG_DATA_HOME/opendraw/jobs`. `--import-root` allows `import_copy` to read from that one folder; without it importing is off |
@@ -381,6 +384,20 @@ Environment variables:
 | `OPENDRAW_BACKEND=x11` | Force XWayland (or X11) |
 | `OPENDRAW_BACKEND=wayland` | Keep native Wayland |
 | `OPENDRAW_PRESSURE=1` | Read stylus pressure, tilt and the eraser end from XInput2. Needs XWayland (or X11) and a tablet. Off by default |
+
+### Installing, updating and services
+
+These run without a window and without a display. See [INSTALL.md](INSTALL.md) for the step-by-step guide.
+
+| Command | Effect |
+|---|---|
+| `opendraw install [--from-checkout DIR] [--channel stable\|edge\|checkout] [--skip-integration]` | Install a managed copy of the program, the launcher entry, icon and OpenCode skill, and record what was installed. `bin/install` and `bin\install.ps1` build first and then run this |
+| `opendraw update [--check] [--channel stable\|edge] [--to vX.Y.Z] [--yes] [--json]` | Check for a newer signed release, or build and install it. Your settings and drawings are kept. Nothing is installed without your go-ahead |
+| `opendraw rollback [--yes] [--json]` | Go back to the build before the last update, and restore the settings saved before its migrations |
+| `opendraw uninstall [--remove-data] [--yes]` | Remove the program and its launcher, icon, skill and service. Keeps your settings and data unless `--remove-data` is given. Drawings are not in those folders and are never removed |
+| `opendraw doctor [--json]` | Check the paths, installed and data versions, the service, the skill and the OpenCode entry, and say what to fix |
+| `opendraw service install [--port N] [--create-token]`, `uninstall`, `start`, `stop`, `restart`, `status` | Manage the background service for OpenCode chats: a systemd user unit on Linux, a LaunchAgent on macOS, a logon task on Windows. The service always runs the installed launcher |
+| `opendraw migrate [--status] [--dry-run] [--json]` | Show or apply upgrades of the settings files. This normally happens by itself at start; the snapshot is kept under `backups/` |
 
 ### Pictures and exports (no window)
 
@@ -427,9 +444,12 @@ The `--video`, `--script`, `--keys`, `--pointer` and `--duration` flags come fro
 - **Chats are not archived.** Each AI prompt runs in a fresh OpenCode session with only the three OpenDraw canvas tools allowed. OpenDraw archives that session after the prompt. It never archives your ordinary chat sessions.
 - **The service.** `--serve` listens on `127.0.0.1` only. Every route needs the bearer token. It rejects requests that carry a browser `Origin`. Keep the token in a file only you can read, outside version control. Do not put the service behind a network proxy or share the token. It accepts at most four jobs at once. Jobs stay on disk until you remove them; the service does not delete them. On restart, jobs whose process is gone are marked interrupted.
 - **Live drawing from chats.** OpenCode chats draw in an open window only when **Let OpenCode chats draw in this window** (Settings > OpenCode connection) is on. It is **off** by default, and you can turn it off at any time. The AI panel only runs when you send a prompt.
+- **Updates.** `opendraw update --check` and Help > Check for updates contact the git remote of your installation (by default the repository's `origin`) to list release tags, and `update` downloads the source from there to build it. They run only when you ask. Nothing else goes online for updates: there are no automatic checks, no installs without your go-ahead, and no telemetry.
 - **Images.** Images are stored beside the drawing, named by their SHA-256 hash, and are checked before they are stored. PNG, JPEG, WebP and SVG are accepted. Files up to 32 MB (SVG up to 4 MB), up to 8,192 pixels per side and 48 million pixels in total. Saving pauses if a referenced image is missing.
 
 ## Files and folders
+
+The paths below are for Linux. On macOS and Windows the same folders are under `~/Library/Application Support/OpenDraw` and `%APPDATA%\OpenDraw` / `%LOCALAPPDATA%\OpenDraw`, as [INSTALL.md](INSTALL.md) lists. Setting `OPENDRAW_HOME` moves all of them under one folder, which is how the tests and scratch installs run.
 
 | Path | What it is |
 |---|---|
@@ -448,15 +468,27 @@ The `--video`, `--script`, `--keys`, `--pointer` and `--duration` flags come fro
 | `~/.config/opendraw/settings.json` | Settings: the OpenCode server, the model, and `mcp_port` (default 7331) |
 | `~/.config/opendraw/hand.json` | Your calibrated hand, from Settings > My hand |
 | `~/.config/opendraw/service-token` | The service's bearer token (you create it; keep it private) |
+| `~/.config/opendraw/schema.json` | The data version the settings files were written for. Written by the app; a missing file means the oldest layout |
+| `~/.local/share/opendraw/install.json` | The install record: installed version and commit, channel, the source remote and the previous builds. Written by `opendraw install` and `update` |
+| `~/.local/share/opendraw/versions/` | Previous builds kept for rollback. The newest two are kept |
+| `~/.local/share/opendraw/backups/` | Copies of your settings, `recent.json`, stamps and recovery copies, taken before a settings upgrade. The newest three are kept |
+| `~/.local/share/opendraw/source/` | A clean clone of the repository that `opendraw update` builds from. Your own checkout is never touched |
+| `~/.local/state/opendraw/service.json` | How the background service was installed and last started |
+| `~/.local/state/opendraw/update.log` | A log of updates and rollbacks |
+| `~/.cache/opendraw/target/` | Build output of `opendraw update`. Safe to delete; the next update rebuilds it |
 
-Environment variables `XDG_CONFIG_HOME`, `XDG_DATA_HOME` and `HOME` change these locations as usual.
+Environment variables `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` change these locations as usual, and `HOME` sets where they start. `OPENDRAW_HOME` puts every folder under one directory instead.
+
+Settings files with a newer data version than this build knows are read where possible but not written. The app then says that they were upgraded by a newer OpenDraw, and that you can update or run `opendraw rollback`.
 
 Autosave replaces the file with a new one, so it does not follow a symlink. Open the real file directly.
+
+**Drawings from newer builds.** A drawing that uses a feature this build does not know opens read-only, with a note that says which version to update to. You can still view and export it. Autosave is off, and OpenCode chats cannot edit it, until you update.
 
 ## Current limitations
 
 - **Screen and workflow recording.** Not implemented. Replay MP4/GIF files are reconstructed from the drawing, and `chrome` or `ui_script` videos are drawn or scripted on a copy of the app. Recording a real workflow would need an external capture tool and explicit consent; OpenDraw does not read the screen or input devices for this.
-- **Platforms.** Linux is the only tested platform. macOS and Windows are untested at runtime. Process liveness for recovery has macOS/Unix and Windows code paths that type-check, but a full cross-build needs C cross-toolchains that were not available. This is not a packaged desktop release.
+- **Platforms.** Linux is the only platform tested by hand. macOS and Windows are built and tested by CI on each release tag, and their code type-checks on Linux, but neither has been run on a real machine yet, so window, GPU, file dialog and service behaviour are unconfirmed there. This is not a packaged desktop release: there are no signed installers, and macOS and Windows install from source with `bin/install` or `bin\install.ps1`.
 - **Tablets.** Rune's native Wayland backend does not receive tablet pen events yet. With a tablet connected at launch, OpenDraw uses XWayland so the stylus works as a pointer. Connect the tablet before you start the app, or restart it after you plug the tablet in. Pressure, tilt and the eraser end need XWayland (or X11) and `OPENDRAW_PRESSURE=1`. None of them has been tested on hardware. Tilt widens pencil and brush strokes as the pen leans. The eraser end is found by its device name containing "eraser" (the Wacom tool-type property is not read); while it is down it erases, whatever tool is selected.
 - **Drag and drop.** Rune is pinned to `d248a58a`, which includes native Wayland file drops (anomalyco/rune #1808, #1866, #1872). Native delivery has not been verified on a real Wayland compositor yet. Files land where they are dropped; a drop over a panel lands at the nearest free canvas point. Paste always works. Rune's `tooling` feature is on so release builds accept the headless render flags (without it, Rune #1775 makes the headless service need a display). Rune is not moved past `d248a58a`, because revisions from #2943 on paint marker colour outside its region.
 - **Fonts and scaling.** Fractional scaling and other XWayland behaviour may differ from native Wayland.
