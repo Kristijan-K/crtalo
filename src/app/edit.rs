@@ -498,6 +498,19 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        // Moving through history may not change what an AI job owns or is working on (design §4).
+        let target = if redo {
+            self.store.redo_target()
+        } else {
+            self.store.undo_target()
+        }
+        .cloned();
+        if let Some(target) = target
+            && let Some(message) = self.claim_refusal(&self.store.document, &target)
+        {
+            self.error = Some(message);
+            return;
+        }
         // The chooser refers to the paste's state; moving through history ends it.
         self.paste_choice = None;
         let changed = if redo {

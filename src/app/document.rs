@@ -6,6 +6,7 @@ use crate::persistence::{self, Persistence};
 use crate::scene::{Document, Store};
 use rune::{CloseResponse, Tx};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 pub(super) type OpenedDocument = (PathBuf, Vec<u8>);
 
@@ -133,6 +134,7 @@ impl AppState {
             Persistence::start(path.clone(), bytes.clone(), self.waker.clone())
         });
         self.file = opened.map(|(path, _)| path);
+        self.tick_lease(Instant::now());
         if let Some(path) = self.file.clone() {
             self.remember_recent(&path);
         }
@@ -206,6 +208,7 @@ impl AppState {
         self.assets = Assets::for_document(&path, self.store.document.embed_assets)
             .with_waker_of(&self.assets);
         self.file = Some(path.clone());
+        self.tick_lease(Instant::now());
         self.remember_recent(&path);
         self.forget_recovery();
         self.saving = false;
@@ -484,6 +487,7 @@ fn first_accepting<T>(
 /// Closing by a route that does not ask first (quitting, or a close the app asks for itself).
 /// Work the close request already kept is not copied again.
 pub fn close(s: &mut AppState, _: &mut Tx) {
+    s.release_lease();
     if !std::mem::take(&mut s.recovery.kept_for_close)
         && let Err(e) = keep_unsaved_work(s, &super::recovery::close_recovery_dirs())
     {

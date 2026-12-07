@@ -893,6 +893,11 @@ impl Store {
         self.undo.last()
     }
 
+    /// The document a redo would bring back, if any.
+    pub fn redo_target(&self) -> Option<&Document> {
+        self.redo.last()
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(mut previous) = self.undo.pop() else {
             return false;
@@ -916,6 +921,8 @@ impl Store {
         true
     }
 
+    /// Test-only: the app commits with `patch_rebased`.
+    #[cfg(test)]
     pub fn patch(
         &mut self,
         patch: &Patch,
@@ -926,6 +933,37 @@ impl Store {
             return Err("Canvas changed while AI was working".into());
         }
         let next = apply_patch(&self.document, patch, selected, generation)?;
+        self.commit(next)
+    }
+
+    /// Applies a patch drawn against `base`, the frozen document its run started from, to the
+    /// current document as one undo step. Only the elements the patch touches must still be as
+    /// `base` had them: an unrelated edit made meanwhile is kept, and the revision is not checked.
+    /// Returns whether anything changed.
+    pub fn patch_rebased(&mut self, patch: &Patch, base: &Document) -> Result<bool, String> {
+        let current: HashMap<&str, &Element> = self
+            .document
+            .elements
+            .iter()
+            .map(|e| (e.id.as_str(), e))
+            .collect();
+        let original: HashMap<&str, &Element> =
+            base.elements.iter().map(|e| (e.id.as_str(), e)).collect();
+        let edits = patch
+            .delete_ids
+            .iter()
+            .map(String::as_str)
+            .chain(patch.upsert_elements.iter().map(|e| e.id.as_str()));
+        for id in edits {
+            let before = original.get(id);
+            if before != current.get(id) {
+                return Err(match before {
+                    Some(_) => format!("{id} was changed while AI was working"),
+                    None => format!("{id} collides with an element added while AI was working"),
+                });
+            }
+        }
+        let next = apply_patch(&self.document, patch, &[], false)?;
         self.commit(next)
     }
 }

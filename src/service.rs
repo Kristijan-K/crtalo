@@ -272,8 +272,12 @@ struct Service {
     prompt_client: Arc<Mutex<Option<ai::Client>>>,
     canvas_lock: Arc<Mutex<()>>,
     live: Arc<Mutex<std::collections::HashMap<String, canvas_api::live::Registration>>>,
+    /// Where chat windows register: the live canvas folder, or a test's own.
+    live_directory: Arc<PathBuf>,
     /// The one folder `import_copy` may read from; absent means importing is off.
     import_root: Option<Arc<PathBuf>>,
+    /// Where drawing writers leave their claims, shared with the editor window. See file_lease.rs.
+    leases: crate::file_lease::Registry,
 }
 
 fn argument(name: &str) -> Option<String> {
@@ -349,11 +353,13 @@ pub fn run() -> Result<(), String> {
         token: Arc::new(token),
         root: Arc::new(root),
         import_root,
+        leases: crate::file_lease::Registry::user(),
         active: Arc::new(AtomicUsize::new(0)),
         prompt_lock: Arc::new(Mutex::new(())),
         prompt_client: Arc::new(Mutex::new(None)),
         canvas_lock: Arc::new(Mutex::new(())),
         live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+        live_directory: Arc::new(canvas_api::live::directory()),
     };
     let listener = std::net::TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("Cannot bind 127.0.0.1:{port}: {e}"))?;
@@ -1282,11 +1288,13 @@ mod tests {
             token: Arc::new(String::new()),
             root: Arc::new(dir.clone()),
             import_root: None,
+            leases: crate::file_lease::Registry::at(dir.join("leases")),
             active: Arc::new(AtomicUsize::new(0)),
             prompt_lock: Arc::new(Mutex::new(())),
             prompt_client: Arc::new(Mutex::new(None)),
             canvas_lock: Arc::new(Mutex::new(())),
             live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            live_directory: Arc::new(dir.join("live")),
         };
         let mut jobs = Vec::new();
         for (pid, status) in [

@@ -132,7 +132,7 @@ fn seconds_text(seconds: f64, longest: f64) -> String {
 impl AppState {
     /// Opens the Export dialog for the current drawing.
     pub fn open_export(&mut self, format: ExportFormat) {
-        if self.gesture.is_some() || self.active_session.is_some() {
+        if self.gesture.is_some() || self.working_jobs() > 0 {
             return;
         }
         let from_replay = self.modal == Modal::Replay && self.replay_bar.is_some();

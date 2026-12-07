@@ -184,15 +184,21 @@ impl Scope {
                 None => {}
             }
         }
-        if self.region.is_some() {
-            for e in &patch.upsert_elements {
-                if !self.allows_bounds(geometry::element_bounds(base, e)) {
-                    return Err(format!(
-                        "{} reaches outside the region this request is confined to: {}",
-                        e.id,
-                        self.describe()
-                    ));
-                }
+        self.check_region(base, patch)
+    }
+
+    /// Every added or changed element must lie inside the region, measured in `document`.
+    fn check_region(&self, document: &Document, patch: &Patch) -> Result<(), String> {
+        if self.region.is_none() {
+            return Ok(());
+        }
+        for e in &patch.upsert_elements {
+            if !self.allows_bounds(geometry::element_bounds(document, e)) {
+                return Err(format!(
+                    "{} reaches outside the region this request is confined to: {}",
+                    e.id,
+                    self.describe()
+                ));
             }
         }
         Ok(())
@@ -203,6 +209,7 @@ impl Scope {
         self.apply_with(base, patch, false)
     }
 
+    #[cfg(test)]
     fn apply_commit(&self, base: &Document, patch: &Patch) -> Result<Document, String> {
         self.apply_with(base, patch, true)
     }
@@ -221,6 +228,8 @@ impl Scope {
     }
 
     /// Commits a whole run as one undoable change, refusing a canvas that moved on meanwhile.
+    /// Test-only: the app commits with `commit_rebased`, which accepts unrelated edits.
+    #[cfg(test)]
     pub fn commit(&self, store: &mut Store, patch: &Patch) -> Result<bool, String> {
         if patch.base_revision != store.revision {
             return Err("Canvas changed while AI was working".into());
@@ -234,6 +243,21 @@ impl Scope {
             let next = self.apply_commit(&store.document, patch)?;
             store.commit(next)
         }
+    }
+
+    /// Commits a run's patch drawn against `base`, the frozen document the run started from, onto
+    /// the current store. Scope and locks are checked against `base`, the region against where
+    /// elements are now, and the store then takes only the elements the patch touches as they were
+    /// in `base`: see Store::patch_rebased. Returns whether anything changed.
+    pub fn commit_rebased(
+        &self,
+        store: &mut Store,
+        base: &Document,
+        patch: &Patch,
+    ) -> Result<bool, String> {
+        self.check_commit(base, patch)?;
+        self.check_region(&store.document, patch)?;
+        store.patch_rebased(patch, base)
     }
 
     pub fn describe(&self) -> String {
@@ -350,6 +374,8 @@ pub struct Draft {
     pub receipt: Option<Patch>,
     /// Original arguments, so an idempotent retry is stable even after later staged edits.
     pub receipt_source: Option<serde_json::Value>,
+    /// Live drawings only: the claim the window granted, for get_state.
+    pub claims: Option<super::live::ClaimView>,
     next: u32,
 }
 
@@ -389,6 +415,7 @@ impl Draft {
             asked_to_look: false,
             receipt: None,
             receipt_source: None,
+            claims: None,
             next: 0,
         }
     }
@@ -1060,5 +1087,150 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["a", "n2", "n1"]
         );
+    }
+
+    /// Changes the store the way the person would, as one step.
+    fn person(store: &mut Store, edit: impl FnOnce(&mut Document)) {
+        let mut next = store.document.clone();
+        edit(&mut next);
+        store.commit(next).unwrap();
+    }
+
+    #[test]
+    fn an_unrelated_edit_during_a_run_no_longer_fails_the_commit() {
+        let base = two_boxes();
+        let mut store = Store::new(base.clone()).unwrap();
+        let mut draft = editor(base.clone(), Mode::Draw, &[]);
+        run(
+            &mut draft,
+            "draw",
+            json!({"strokes":[{"points":[[1,2],[9,30]]}]}),
+        );
+        let patch = draft.patch("x").unwrap();
+        // The run was built against revision 7; the person moves b, which the patch does not touch.
+        person(&mut store, |d| d.elements[1].x += 50.0);
+        assert!(
+            draft
+                .scope
+                .commit_rebased(&mut store, &base, &patch)
+                .unwrap()
+        );
+        assert_eq!(store.document.elements.len(), 4);
+        assert!(
+            store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == "b" && e.x == base.elements[1].x + 50.0),
+            "the person's move is kept"
+        );
+        assert!(
+            store
+                .document
+                .elements
+                .iter()
+                .any(|e| e.id == patch.upsert_elements[0].id),
+            "the run's stroke lands"
+        );
+    }
+
+    #[test]
+    fn a_concurrent_change_to_an_element_the_patch_touches_fails_and_changes_nothing() {
+        let base = two_boxes();
+        let mut store = Store::new(base.clone()).unwrap();
+        let mut draft = editor(base.clone(), Mode::Tidy, &["a"]);
+        run(
+            &mut draft,
+            "revise",
+            json!({"style":[{"ids":["a"],"color":"#112233"}]}),
+        );
+        let patch = draft.patch("restyle a").unwrap();
+        person(&mut store, |d| d.elements[0].x += 10.0);
+        let before = store.document.clone();
+        let error = draft
+            .scope
+            .commit_rebased(&mut store, &base, &patch)
+            .unwrap_err();
+        assert!(
+            error.contains("a was changed while AI was working"),
+            "{error}"
+        );
+        assert_eq!(store.document, before);
+    }
+
+    #[test]
+    fn an_element_the_person_deleted_meanwhile_fails_a_patch_that_changes_it() {
+        let base = two_boxes();
+        let mut store = Store::new(base.clone()).unwrap();
+        let mut draft = editor(base.clone(), Mode::Tidy, &["a"]);
+        run(
+            &mut draft,
+            "revise",
+            json!({"style":[{"ids":["a"],"color":"#112233"}]}),
+        );
+        let patch = draft.patch("restyle a").unwrap();
+        person(&mut store, |d| {
+            d.elements.retain(|e| e.id != "a" && e.id != "ab")
+        });
+        let before = store.document.clone();
+        let error = draft
+            .scope
+            .commit_rebased(&mut store, &base, &patch)
+            .unwrap_err();
+        assert!(
+            error.contains("a was changed while AI was working"),
+            "{error}"
+        );
+        assert_eq!(store.document, before);
+    }
+
+    #[test]
+    fn a_new_element_the_run_adds_may_not_replace_one_the_person_added() {
+        let base = two_boxes();
+        let mut store = Store::new(base.clone()).unwrap();
+        let mut patch_element = Element::new("rect", 0.0, 0.0);
+        patch_element.id = "new-1".into();
+        let patch = Patch {
+            base_revision: 7,
+            operation_id: "run".into(),
+            summary: String::new(),
+            delete_ids: Vec::new(),
+            upsert_elements: vec![patch_element],
+        };
+        person(&mut store, |d| {
+            let mut own = Element::new("ellipse", 10.0, 10.0);
+            own.id = "new-1".into();
+            d.elements.push(own);
+        });
+        let error = Scope::everything()
+            .commit_rebased(&mut store, &base, &patch)
+            .unwrap_err();
+        assert!(error.contains("new-1 collides"), "{error}");
+    }
+
+    #[test]
+    fn a_rebased_commit_is_one_undo_step_on_top_of_the_persons_edit() {
+        let base = two_boxes();
+        let mut store = Store::new(base.clone()).unwrap();
+        let mut draft = editor(base.clone(), Mode::Draw, &[]);
+        run(
+            &mut draft,
+            "draw",
+            json!({"strokes":[{"points":[[1,2],[9,30]]}]}),
+        );
+        let patch = draft.patch("x").unwrap();
+        person(&mut store, |d| d.elements[1].x += 50.0);
+        let person_document = store.document.clone();
+        assert!(
+            draft
+                .scope
+                .commit_rebased(&mut store, &base, &patch)
+                .unwrap()
+        );
+        assert!(store.undo());
+        assert_eq!(store.document, person_document, "only the run is undone");
+        assert!(store.undo());
+        assert_eq!(store.document, base);
+        assert!(!store.undo(), "exactly one step for the run");
     }
 }
