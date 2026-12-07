@@ -7,6 +7,8 @@ pub mod tiles;
 mod cards;
 mod shapes;
 pub(crate) use cards::{CodeTheme, code_theme};
+#[cfg(test)]
+pub(crate) use ink::ink_builds;
 pub(crate) mod text;
 
 use crate::assets::{Assets, Picture};
@@ -672,6 +674,11 @@ pub(crate) fn render_element_into_tile(
     mine: Option<&crate::ink::HandProfile>,
     scroll: Option<f32>,
     link_error: Option<String>,
+    // The element's drawing, as `document` hashes it: the memo version.
+    fingerprint: u64,
+    // Where this copy is mounted, such as `tile-2-1`. An element can be drawn by more than one
+    // tile, and memo ids are not scoped by the tree, so each mounted copy needs its own.
+    memo_scope: &str,
 ) -> El {
     let b = fringe(geometry::painted_bounds(e, strokes), zoom);
     let live_size = [
@@ -693,13 +700,17 @@ pub(crate) fn render_element_into_tile(
         link_error,
         unit,
     };
-    let body = el().absolute(0.0, 0.0);
-    let body = if unit {
-        body.w_full().h_full()
-    } else {
-        body.size(local.size[0], local.size[1])
-    };
-    let body = body.children(element(&local, e, theme, strokes, picture, version, mine));
+    // The same memo key and version [`document`] uses, scoped by the tile's own keyed container,
+    // so a rebuilt tile reuses every element whose drawing did not change.
+    let body = rune::memo(format!("{memo_scope}-draw-{}", e.id), fingerprint, || {
+        let body = el().absolute(0.0, 0.0);
+        let body = if unit {
+            body.w_full().h_full()
+        } else {
+            body.size(local.size[0], local.size[1])
+        };
+        body.children(element(&local, e, theme, strokes, picture, version, mine))
+    });
     el().key(format!("element-{}", e.id))
         .absolute(
             (b[0] - tile_origin[0]) * zoom,

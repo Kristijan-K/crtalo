@@ -635,11 +635,10 @@ impl AppState {
         self.editor_view() && self.replay.is_none() && self.preview.is_none()
     }
 
-    /// Whether a pan can be drawn by moving the camera's live values alone. Anything the view
-    /// draws from the viewport that is not inside the pan-translatable overlay container, or any
-    /// gesture that rewrites the viewport as it mutates, must commit instead: Rune's debug
-    /// `live_only` self-check re-runs the view and compares the tree.
-    pub fn can_live_only_pan(&self) -> bool {
+    /// Whether the overlays and chrome are free of anything that places itself from the live
+    /// viewport or the live document, so a deferred view rebuilds them exactly where they already
+    /// are. Rune's debug `live_only` self-check re-runs the view and compares the tree.
+    fn live_overlays_clear(&self) -> bool {
         self.tiled_view()
             && self.modal == Modal::None
             && self.paste_choice.is_none()
@@ -647,7 +646,6 @@ impl AppState {
             && self.context_menu.is_none()
             && !self.connector_pending()
             && self.laser_trail.is_empty()
-            && (self.gesture.is_none() || matches!(self.gesture, Some(Gesture::Pan { .. })))
             // The floating bars and the chart tooltip place themselves with `world_to_screen`,
             // so a deferred view would leave them behind.
             && self.selected_picture().is_none()
@@ -661,8 +659,32 @@ impl AppState {
             && self.image_tool.draft.is_none()
             // An AI job's claim frame is drawn where its area lands on screen.
             && self.working_jobs() == 0
-            // A pan is only live once the tiles have a snapshot to shift.
+            // A live frame is only possible once the tiles have a snapshot to shift.
             && self.tiles.visible_range().is_some()
+    }
+
+    /// Whether a pan can be drawn by moving the camera's live values alone. Anything the view
+    /// draws from the viewport that is not inside the pan-translatable overlay container, or any
+    /// gesture that rewrites the viewport as it mutates, must commit instead.
+    pub fn can_live_only_pan(&self) -> bool {
+        self.live_overlays_clear()
+            && (self.gesture.is_none() || matches!(self.gesture, Some(Gesture::Pan { .. })))
+    }
+
+    /// Whether a rigid Move drag can be drawn by the camera's live values alone.
+    ///
+    /// The tiles keep the drag-start document with the moving ids excluded, the moving elements
+    /// are drawn by the active layer under one live offset, and the selection outlines and
+    /// handles ride the same delta in window points. A snap guide, a bound connector or pin, or
+    /// any overlay that reads the live document needs a real commit instead.
+    pub fn can_live_only_move(&self) -> bool {
+        self.live_overlays_clear()
+            && matches!(self.gesture, Some(Gesture::Move { .. }))
+            && !self.active_move_has_dependents()
+            && self.snap_guides.is_empty()
+            // Scene badges and change outlines follow their elements as they move.
+            && !self.scenes_layer
+            && !self.changes.shown
     }
 
     /// Whether a zoom can be drawn by scaling the camera's cached tiles alone. Selection handles,

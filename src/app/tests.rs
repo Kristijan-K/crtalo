@@ -7148,3 +7148,230 @@ fn dragging_a_bound_shape_draws_its_connector_in_the_active_layer() {
     run_until_settled(&mut rt);
     assert!(rt.state.active_move_layer().is_none());
 }
+
+/// A thousand elements: the drag target and a neighbour in the top-left of the drawing, then 250
+/// ink strokes and small boxes spread over four thousand points, so a zoom-out has real content in
+/// every tile it can reach.
+fn inked_thousand() -> AppState {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("target", 300.0, 300.0));
+    doc.elements.push(rect_at("mate", 1000.0, 900.0));
+    for n in 2..1_000usize {
+        let col = n % 40;
+        let row = n / 40;
+        let x = 700.0 + col as f32 * 80.0;
+        // Well clear of the drag target's edges, so a move never snaps to a background box.
+        let y = 900.0 + (row % 20) as f32 * 80.0;
+        let mut e = if n % 4 == 0 {
+            let mut stroke = Element::new("freehand", x, y);
+            stroke.w = 60.0;
+            stroke.h = 18.0;
+            stroke.points = (0..12)
+                .map(|k| {
+                    let t = k as f32;
+                    [t * 5.0, 9.0 + (t * 0.7).sin() * 6.0]
+                })
+                .collect();
+            stroke.brush = Some(crate::scene::Brush::Ink);
+            stroke.hand = Some(crate::scene::Hand::Sketch);
+            stroke.style.stroke = "#3a241a".into();
+            stroke.style.stroke_width = 2.0;
+            stroke
+        } else {
+            let mut boxed = Element::new("rect", x, y);
+            boxed.w = 22.0;
+            boxed.h = 16.0;
+            boxed.style.fill = "#4c6ef5".into();
+            boxed.style.stroke = "#1c3faa".into();
+            boxed
+        };
+        e.id = format!("bg{n}");
+        doc.elements.push(e);
+    }
+    assert_eq!(doc.elements.len(), 1_000);
+    s.store = Store::new(doc).unwrap();
+    s
+}
+
+#[test]
+fn a_rigid_drag_on_a_thousand_elements_with_ink_never_commits_a_drag_frame() {
+    let mut s = inked_thousand();
+    s.selected = vec!["target".into()];
+    let mut rt = editor_rt(s);
+    // The debug self-check commits one live-only event a quarter second after the last commit
+    // and compares what the view rebuilds; it must see the same tree.
+    rt.check_live_only(true);
+    run_until_settled(&mut rt);
+    quiet(&mut rt);
+
+    rt.pointer_down(380.0, 350.0);
+    run_until_settled(&mut rt);
+    assert!(
+        rt.state.active_move_layer().is_some(),
+        "the drag owns the moving element"
+    );
+    assert!(
+        !rt.state.active_move_has_dependents(),
+        "no connector or pin reshapes with it"
+    );
+    let commits = rt.stats.commits;
+    let snapshots = rt.state.tiles.content_gen();
+    let keys = rt.state.tiles.slice_keys();
+    let ink = crate::render::ink_builds();
+    for step in 1..=8 {
+        rt.pointer_move(380.0 + step as f32 * 9.0, 350.0 + step as f32 * 6.0);
+        rt.frame(1.0 / 120.0);
+        assert_eq!(
+            rt.stats.commits, commits,
+            "drag step {step} re-ran the view"
+        );
+    }
+    assert_eq!(
+        rt.state.tiles.content_gen(),
+        snapshots,
+        "no snapshot is taken mid-drag"
+    );
+    assert_eq!(rt.state.tiles.slice_keys(), keys, "no tile is rebuilt");
+    assert_eq!(
+        crate::render::ink_builds(),
+        ink,
+        "no ink is redrawn mid-drag"
+    );
+
+    // A quarter second later the debug check commits the same live-only frame. The selection and
+    // the active layer must rebuild exactly where their live offsets already put them.
+    quiet(&mut rt);
+    let commits = rt.stats.commits;
+    rt.pointer_move(452.0, 398.0);
+    rt.frame(1.0 / 120.0);
+    assert!(
+        rt.stats.commits > commits,
+        "the live-only check re-ran the view"
+    );
+    assert!(
+        rt.live_only_warnings().is_empty(),
+        "{:#?}",
+        rt.live_only_warnings()
+    );
+    assert!(
+        on_screen(&rt, "selection-outline-target"),
+        "the selection is still drawn through the drag"
+    );
+    assert!(on_screen(&rt, "active-layer"), "the moving shape is drawn");
+
+    // The frames after the check are live again until release.
+    let commits = rt.stats.commits;
+    for step in 1..=4 {
+        rt.pointer_move(452.0 - step as f32 * 5.0, 398.0 - step as f32 * 4.0);
+        rt.frame(1.0 / 120.0);
+        assert_eq!(rt.stats.commits, commits, "post-check step {step}");
+    }
+    rt.pointer_up(432.0, 382.0);
+    run_until_settled(&mut rt);
+    assert!(rt.state.active_move_layer().is_none());
+}
+
+#[test]
+fn a_bound_drag_commits_but_reuses_its_background_tiles_and_ink() {
+    let mut s = inked_thousand();
+    // An arrow bound to the moving target and a far neighbour: its route changes every frame, so
+    // the drag cannot ride one rigid offset and must commit.
+    let mut arrow = Element::new("arrow", 460.0, 350.0);
+    arrow.id = "bound-arrow".into();
+    (arrow.w, arrow.h) = (540.0, 550.0);
+    arrow.points = vec![[0.0, 0.0], [540.0, 550.0]];
+    arrow.bindings = Some(crate::scene::Bindings {
+        start_id: Some("target".into()),
+        end_id: Some("mate".into()),
+        ..Default::default()
+    });
+    arrow.style.stroke = "#000000".into();
+    s.store.document.elements.push(arrow);
+    s.selected = vec!["target".into()];
+
+    let mut rt = editor_rt(s);
+    run_until_settled(&mut rt);
+    rt.pointer_down(380.0, 350.0);
+    run_until_settled(&mut rt);
+    assert!(
+        rt.state.active_move_has_dependents(),
+        "the bound connector reshapes with the shape"
+    );
+    let snapshots = rt.state.tiles.content_gen();
+    let keys = rt.state.tiles.slice_keys();
+    let ink = crate::render::ink_builds();
+    let commits = rt.stats.commits;
+    for step in 1..=6 {
+        rt.pointer_move(380.0 + step as f32 * 8.0, 350.0 + step as f32 * 5.0);
+        rt.frame(1.0 / 120.0);
+        assert!(
+            rt.stats.commits > commits + step as u64 - 1,
+            "a bound drag commits every move"
+        );
+        assert_eq!(
+            rt.state.tiles.content_gen(),
+            snapshots,
+            "step {step}: the background tiles early-out"
+        );
+        assert_eq!(
+            rt.state.tiles.slice_keys(),
+            keys,
+            "step {step}: no background tile is rebuilt"
+        );
+        assert_eq!(
+            crate::render::ink_builds(),
+            ink,
+            "step {step}: the ink shapes are reused"
+        );
+    }
+    assert!(
+        on_screen(&rt, "element-bound-arrow"),
+        "the connector follows from the active layer"
+    );
+    rt.pointer_up(428.0, 380.0);
+    run_until_settled(&mut rt);
+    assert!(rt.state.active_move_layer().is_none());
+}
+
+#[test]
+fn zooming_out_to_a_quarter_keeps_the_live_tiles_bounded() {
+    let mut s = inked_thousand();
+    s.selected.clear();
+    let mut rt = editor_rt(s);
+    run_until_settled(&mut rt);
+    let mods = Mods {
+        ctrl: true,
+        ..Default::default()
+    };
+    let mut widest = 0usize;
+    let mut widest_keys = 0usize;
+    for _ in 0..40 {
+        rt.wheel_event(WheelEvent::new(0.0, -60.0).at(600.0, 400.0).mods(mods));
+        rt.frame(1.0 / 120.0);
+        if let Some([x0, y0, x1, y1]) = rt.state.tiles.visible_range() {
+            widest = widest.max(((x1 - x0 + 1) as usize) * ((y1 - y0 + 1) as usize));
+        }
+        widest_keys = widest_keys.max(rt.state.tiles.slice_keys().len());
+        assert!(
+            rt.state.tiles.slice_keys().len() <= 30,
+            "mounted {} slices while zooming out",
+            rt.state.tiles.slice_keys().len()
+        );
+        if rt.state.store.document.viewport.zoom <= 0.25 {
+            break;
+        }
+    }
+    let zoom = rt.state.store.document.viewport.zoom;
+    assert!(zoom <= 0.25, "the zoom reached {zoom}");
+    assert!(widest <= 28, "the live visible range covers {widest} tiles");
+    assert!(
+        widest_keys <= 30,
+        "the widest live mount was {widest_keys} slices"
+    );
+    // The settle lands on crisp tiles at the new zoom, with a margin again.
+    std::thread::sleep(std::time::Duration::from_millis(170));
+    rt.frame(0.02);
+    assert!(!rt.state.camera.is_zoom_settling());
+    assert!((rt.state.tiles.tile_zoom() - zoom).abs() < 1e-4);
+}

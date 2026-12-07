@@ -352,6 +352,17 @@ impl DocCache {
         }
     }
 
+    /// The document's structural fingerprint as one word, for callers that skip work when
+    /// nothing they draw has changed. Two documents that paint the same geometry give the same
+    /// word; any edit that moves, sizes, reorders or re-binds an element changes it.
+    pub fn fingerprint(&self) -> u64 {
+        let f = self.fingerprint;
+        let lanes = (f.hash as u64) ^ ((f.hash >> 64) as u64);
+        lanes.rotate_left(17)
+            ^ (f.len as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ (f.version as u64)
+    }
+
     /// Run f with the index for document, reusing a cached build when the document has not
     /// changed since the last call on this thread. The answer is not tied to the borrow of the
     /// document, so callers may use it for several queries in one frame.
