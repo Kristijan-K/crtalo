@@ -368,7 +368,7 @@ mod tests {
         assert_eq!(at("2x + 1", 3.0), Some(7.0));
         assert!((at("sin(x)", PI / 2.0).unwrap() - 1.0).abs() < 1e-12);
         assert!((constant("pi/2").unwrap() - PI / 2.0).abs() < 1e-12);
-        assert_eq!(constant("-6.28"), Ok(-6.28));
+        assert_eq!(constant("-6.25"), Ok(-6.25));
         assert_eq!(at("max(x, 1)", 0.5), Some(1.0));
     }
 

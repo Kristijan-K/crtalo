@@ -1,0 +1,37 @@
+# Changelog
+
+All notable changes to OpenDraw are recorded here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Each release has its own section, newest first, with these headings where they apply: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed** and **Security**.
+
+Every release section ends with **Upgrade notes**. Read them before you update. They list what the update changes outside the program itself: settings that are migrated, drawings that need this version, and anything you must do once, such as running `/reload` in OpenCode chats. A section with nothing to do says so.
+
+Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
+
+## [0.2.0] - Unreleased
+
+### Added
+
+- Install, update, rollback, doctor and uninstall commands. `opendraw install` puts a managed copy of the program in a fixed place and keeps the previous build for rollback. `opendraw update` builds and installs a signed release tag, `opendraw rollback` goes back to the previous build, `opendraw doctor` checks the installation, and `opendraw uninstall` removes the program and integration files and keeps your data unless you ask otherwise.
+- `bin/install` for Linux and macOS, and `bin\install.ps1` for Windows. Both build a release version and hand over to `opendraw install`.
+- `opendraw service install`, `uninstall`, `start`, `stop`, `restart` and `status`, for a background service that starts at login: a systemd user unit on Linux, a LaunchAgent on macOS and a logon task on Windows.
+- `opendraw migrate`, with `--status`, `--dry-run` and `--json`. Settings files carry a data version, and an upgrade takes a snapshot of your settings and recovery copies before it changes anything. Older builds do not write a file that a newer build has upgraded.
+- `opendraw --version` (and `-V`), which prints the version, the commit and the platform.
+- macOS and Windows builds. Both compile in CI, and their runtime behaviour is still to be confirmed on real machines.
+- Feature tags on drawings. A drawing that uses a feature an older build does not know opens read-only in that build, with a note that says what to update. Viewing and export still work, and autosave is off.
+- An OpenDraw app icon: SVG and PNG for Linux, with an `.icns` for the macOS app bundle and an `.ico` for the Windows program.
+- The Help menu's **Check for updates** entry. It checks only when you ask.
+
+### Changed
+
+- The data, config, state and cache folders are unified in one module, `src/paths.rs`, which every part of the app uses. On Windows and macOS they follow the usual system folders. On Linux the paths do not change, so an existing installation keeps its files where they are.
+- The install script is now a thin wrapper: the install logic lives in the program, so Linux, macOS and Windows share one implementation and its tests.
+- The launcher entry, the icon and the OpenCode skill are written from the installed program, not from the checkout, so they stay valid after the checkout moves or is cleaned.
+
+### Upgrade notes
+
+- Run `bin/install` once from your checkout to move to the managed install. After that, use `opendraw update` (or Help > Check for updates in the app).
+- If you already run the headless service from a hand-written systemd unit, `opendraw service install` adopts it: it writes the managed unit in its place and keeps the same port and token file. A unit you have customised is left alone, and the command tells you so.
+- The folder `~/.local/share/opendraw/previous` (written by the older install script, about 340 MB) is no longer used. It can be deleted. OpenDraw never deletes it for you.
+- OpenCode chats: run `/reload` after the update, so chats see the current tool list. Chats that were already open keep their old tools until you do.
+- Restart any open OpenDraw windows, and restart the service with `opendraw service restart`, to run the new version.
