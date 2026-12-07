@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::fs;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::mpsc::Sender;
@@ -1147,21 +1147,39 @@ fn api_at(
     if let Some(body) = body {
         command.arg("--data").arg(body.to_string());
     }
-    let output = output_with_timeout(&mut command, std::time::Duration::from_secs(20))
+    // A response goes to a file, not a pipe: the CLI writes large bodies asynchronously and
+    // exits before a pipe's tail is flushed, so a 254-model list arrived cut short every time.
+    let mut body = Body::new().map_err(|e| format!("Cannot run opencode: {e}"))?;
+    command
+        .stdout(Stdio::from(
+            body.handle()
+                .map_err(|e| format!("Cannot run opencode: {e}"))?,
+        ))
+        .stderr(Stdio::piped());
+    let mut child = command
+        .spawn()
         .map_err(|e| format!("Cannot run opencode: {e}"))?;
-    if !output.status.success() {
-        let error = String::from_utf8_lossy(&output.stderr);
+    let stderr = child.stderr.take().ok_or("Missing child stderr")?;
+    let stderr = std::thread::spawn(move || drain_limited(stderr, 8 * 1024 * 1024));
+    let status = wait_with_timeout(&mut child, std::time::Duration::from_secs(20))
+        .map_err(|e| format!("Cannot run opencode: {e}"))?;
+    let stderr = stderr.join().map_err(|_| "stderr reader failed")??;
+    if !status.success() {
+        let error = String::from_utf8_lossy(&stderr);
         let error = error
             .lines()
             .find(|line| !line.trim().is_empty())
             .unwrap_or("OpenCode request failed");
         return Err(error.chars().take(240).collect());
     }
-    if output.stdout.is_empty() {
+    let stdout = body
+        .read()
+        .map_err(|e| format!("Cannot run opencode: {e}"))?;
+    if stdout.is_empty() {
         return Ok(Value::Null);
     }
-    serde_json::from_slice(&output.stdout)
-        .map_err(|_| "OpenCode returned an invalid response".into())
+    serde_json::from_slice(&stdout)
+        .map_err(|e| format!("OpenCode returned an invalid response ({e})"))
 }
 
 pub(crate) fn output_with_timeout(
@@ -1179,7 +1197,22 @@ pub(crate) fn output_with_timeout(
     let stderr = child.stderr.take().ok_or("Missing child stderr")?;
     let out = std::thread::spawn(move || drain_limited(stdout, 64 * 1024 * 1024));
     let err = std::thread::spawn(move || drain_limited(stderr, 8 * 1024 * 1024));
-    let status = match child.wait_timeout(timeout) {
+    let status = wait_with_timeout(&mut child, timeout);
+    let stdout = out.join().map_err(|_| "stdout reader failed")??;
+    let stderr = err.join().map_err(|_| "stderr reader failed")??;
+    Ok(Output {
+        status: status?,
+        stdout,
+        stderr,
+    })
+}
+
+/// Waits for a child, killing it after the timeout.
+fn wait_with_timeout(
+    child: &mut std::process::Child,
+    timeout: std::time::Duration,
+) -> Result<std::process::ExitStatus, String> {
+    match child.wait_timeout(timeout) {
         Ok(Some(status)) => Ok(status),
         Ok(None) => {
             let _ = child.kill();
@@ -1191,14 +1224,54 @@ pub(crate) fn output_with_timeout(
             let _ = child.wait();
             Err(e.to_string())
         }
-    };
-    let stdout = out.join().map_err(|_| "stdout reader failed")??;
-    let stderr = err.join().map_err(|_| "stderr reader failed")??;
-    Ok(Output {
-        status: status?,
-        stdout,
-        stderr,
-    })
+    }
+}
+
+/// A private scratch file one response body goes into, deleted when it is dropped.
+struct Body {
+    path: PathBuf,
+    file: fs::File,
+}
+
+impl Body {
+    fn new() -> Result<Self, String> {
+        let path = std::env::temp_dir().join(format!(
+            "opendraw-response-{}.json",
+            Uuid::new_v4().simple()
+        ));
+        let mut options = fs::OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path).map_err(|e| e.to_string())?;
+        Ok(Self { path, file })
+    }
+
+    /// A second handle on the file, for the child's stdout.
+    fn handle(&self) -> Result<fs::File, String> {
+        self.file.try_clone().map_err(|e| e.to_string())
+    }
+
+    /// Everything the child wrote, from the start of the file.
+    fn read(&mut self) -> Result<Vec<u8>, String> {
+        self.file
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        self.file
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        Ok(bytes)
+    }
+}
+
+impl Drop for Body {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
 }
 
 fn drain_limited(mut input: impl Read, limit: usize) -> Result<Vec<u8>, String> {
@@ -1667,6 +1740,23 @@ mod tests {
         assert!(output.status.success());
         assert_eq!(output.stdout.len(), 2097152);
         assert_eq!(output.stderr.len(), 2097152);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_response_body_is_read_whole_from_its_own_file() {
+        // The CLI can exit before a piped body is flushed; a file keeps every byte.
+        let mut body = Body::new().unwrap();
+        let path = body.path.clone();
+        let mut command = Command::new("sh");
+        command.args(["-c", "head -c 2097152 /dev/zero"]);
+        command.stdout(Stdio::from(body.handle().unwrap()));
+        let mut child = command.spawn().unwrap();
+        let status = wait_with_timeout(&mut child, std::time::Duration::from_secs(10)).unwrap();
+        assert!(status.success());
+        assert_eq!(body.read().unwrap().len(), 2097152);
+        drop(body);
+        assert!(!path.exists(), "the scratch file is removed");
     }
 
     #[test]

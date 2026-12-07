@@ -3476,6 +3476,41 @@ fn follow_up_needs_a_finished_run_and_text() {
 }
 
 #[test]
+fn a_follow_up_appears_once_the_run_it_continues_succeeds() {
+    let mut s = state();
+    start_job_for(&mut s, "ses_ok");
+    s.ai_panel.last = Some(("ses_ok".into(), ai::Mode::Tidy));
+    assert!(
+        !s.can_follow_up(),
+        "a working request has nothing to continue yet"
+    );
+    s.tx.send(Event::Finished {
+        session_id: "ses_ok".into(),
+        patch: None,
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    assert!(s.can_follow_up(), "a finished request can be followed up");
+}
+
+#[test]
+fn a_failed_run_offers_no_follow_up() {
+    let mut s = state();
+    start_job_for(&mut s, "ses_broken");
+    s.ai_panel.last = Some(("ses_broken".into(), ai::Mode::Tidy));
+    s.tx.send(Event::Failed {
+        session_id: "ses_broken".into(),
+        message: "Cannot discover OpenCode models: OpenCode returned an invalid response".into(),
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    assert!(
+        !s.can_follow_up(),
+        "a failed request leaves nothing to continue; Run is the way back"
+    );
+}
+
+#[test]
 fn take_the_pen_and_pause_do_nothing_without_a_run() {
     let mut s = state();
     s.tool = Tool::Select;

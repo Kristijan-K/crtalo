@@ -121,13 +121,7 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         )
     };
 
-    let follow_up = if s
-        .ai_panel
-        .last
-        .as_ref()
-        .and_then(|(id, _)| s.job(id))
-        .is_some_and(|job| job.settled())
-    {
+    let follow_up = if s.can_follow_up() {
         Some(
             col()
                 .key("ai-follow-up")
