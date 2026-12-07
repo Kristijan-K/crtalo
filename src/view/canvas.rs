@@ -4,12 +4,25 @@ use crate::app::{AppState, Handle, HandleSet};
 use crate::geometry::{self, Index};
 use crate::ink::{self, StrokeInput};
 use crate::render::{self, RenderContext, Theme};
-use crate::scene::{Document, Hand};
+use crate::scene::{Document, Element, Hand, Viewport};
+use crate::spatial::DocCache;
 use rune::{Color, El, LineCap, Shape, canvas, el};
+use std::collections::HashSet;
 
-pub(super) fn grid(context: &RenderContext, p: &Palette) -> El {
-    let v = context.viewport;
+pub(super) fn grid(s: &AppState, context: &RenderContext, p: &Palette) -> El {
     let [w, h] = context.size;
+    if s.tiled_view() {
+        // One cached dot cell, tiled across the window and moved by the camera's live offset:
+        // a pan or a zoom gesture rebuilds nothing.
+        return s.dot_grid.borrow_mut().view(
+            w,
+            h,
+            s.camera.tile_zoom(),
+            p.border,
+            s.camera.grid_offset(),
+        );
+    }
+    let v = context.viewport;
     let version = (
         w.to_bits(),
         h.to_bits(),
@@ -28,10 +41,8 @@ pub(super) fn grid(context: &RenderContext, p: &Palette) -> El {
             while y < h {
                 let mut x = x_offset;
                 while x < w {
-                    grid = grid.fill(
-                        vec![[x, y], [x + 1.35, y], [x + 1.35, y + 1.35], [x, y + 1.35]],
-                        p.border,
-                    );
+                    // A rect op, not a triangulated fill: a full window of dots stays cheap.
+                    grid = grid.rect([x, y, 1.35, 1.35], p.border);
                     x += spacing;
                 }
                 y += spacing;
@@ -47,21 +58,117 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     // Without this boundary an inserted shape can be matched to a toolbar panel.
     let mut drawing = el().key("document-layer").size(w, h).absolute(0.0, 0.0);
     let doc = s.drawn_document();
-    drawing = render::document(drawing, doc, context);
-    if s.preview.is_none() {
-        drawing = selection(drawing, s, doc, p);
+    let tiled = s.tiled_view();
+    let mut exclude = HashSet::new();
+    if tiled {
+        // A Move drag draws its own elements; the tiles keep the frozen background. The
+        // document the drag started from never changes, so untouched tiles keep their keys.
+        let active = s.active_move_layer();
+        let base = active.map_or(doc, |(before, _, _)| before);
+        if active.is_some() {
+            exclude = s.active_move_excludes();
+        }
+        s.tiles.sync_content(
+            base,
+            context,
+            s.camera.tile_zoom(),
+            s.display_scale.get(),
+            &exclude,
+            context.viewport,
+            [w, h],
+        );
+        let camera = el()
+            .key("camera-viewport")
+            .absolute(0.0, 0.0)
+            .size(w, h)
+            .clip_soft(0.0)
+            .child(
+                el().key("camera-world")
+                    .absolute(0.0, 0.0)
+                    .size(w, h)
+                    .origin(0.0, 0.0)
+                    .live_offset(s.camera.pan())
+                    .live_scale(s.camera.scale())
+                    .virtual_items(
+                        std::rc::Rc::clone(&s.tiles) as std::rc::Rc<dyn rune::VirtualItems>
+                    ),
+            );
+        drawing = drawing.child(camera);
+        if !exclude.is_empty() {
+            // Bound connectors and pins reshape with the moving elements, so they are drawn
+            // from the live document; a plain drag rides one live offset.
+            let active_doc = if s.active_move_has_dependents() {
+                doc
+            } else {
+                base
+            };
+            let layer = crate::render::tiles::active_layer(
+                active_doc,
+                context,
+                s.camera.tile_zoom(),
+                &exclude,
+                s.camera.drag_offset(),
+            );
+            drawing = drawing.child(
+                el().key("active-viewport")
+                    .absolute(0.0, 0.0)
+                    .size(w, h)
+                    .clip_soft(0.0)
+                    .child(
+                        el().key("active-world")
+                            .absolute(0.0, 0.0)
+                            .size(w, h)
+                            .origin(0.0, 0.0)
+                            .live_offset(s.camera.pan())
+                            .live_scale(s.camera.scale())
+                            .child(layer),
+                    ),
+            );
+        }
+    } else {
+        drawing = render::document(drawing, doc, context);
     }
-    drawing = super::scenes::overlay(drawing, s, p, w, h);
-    drawing = changes(drawing, s, p, w, h);
-    drawing = gesture_preview(drawing, s, context, theme, w, h);
-    drawing = connector_preview(drawing, s, p, w, h);
-    drawing = marquee(drawing, s, p, w, h);
-    drawing = region(drawing, s, p, w, h);
-    drawing = claim_frames(drawing, s, p, w, h);
-    drawing = image_drag(drawing, s, p);
-    drawing = snap_guides(drawing, s, p, w, h);
-    drawing = laser(drawing, s, p, w, h);
-    drawing
+    // Overlays are laid out at the camera's committed pan; a live pan moves them by its delta.
+    // A view that runs between live frames rebuilds them at the same pan, so the deferred tree
+    // matches the one on screen.
+    let overlay_viewport = if tiled {
+        let [pan_x, pan_y] = s.camera.pan_origin();
+        Viewport {
+            pan_x,
+            pan_y,
+            zoom: context.viewport.zoom,
+        }
+    } else {
+        context.viewport.clone()
+    };
+    let mut overlays = el().key("canvas-overlays").absolute(0.0, 0.0).size(w, h);
+    if tiled {
+        overlays = overlays.live_offset(s.camera.pan_delta());
+    }
+    if s.preview.is_none() {
+        overlays = selection(overlays, s, doc, p, &overlay_viewport);
+    }
+    overlays = super::scenes::overlay(overlays, s, p, w, h, &overlay_viewport);
+    overlays = changes(overlays, s, p, w, h, &overlay_viewport);
+    overlays = gesture_preview(overlays, s, context, theme, w, h, &overlay_viewport);
+    overlays = connector_preview(overlays, s, p, w, h, &overlay_viewport);
+    overlays = marquee(overlays, s, p, w, h, &overlay_viewport);
+    overlays = region(overlays, s, p, w, h, &overlay_viewport);
+    overlays = claim_frames(overlays, s, p, w, h, &overlay_viewport);
+    overlays = image_drag(overlays, s, p, &overlay_viewport);
+    overlays = snap_guides(overlays, s, p, w, h, &overlay_viewport);
+    overlays = laser(overlays, s, p, w, h, &overlay_viewport);
+    drawing.child(overlays)
+}
+
+/// A world point in the overlay's screen space. The overlays are laid out at the camera's
+/// committed pan, so a view that runs between live frames rebuilds them where the last one did
+/// and the live pan delta moves the whole container from there.
+fn to_screen(viewport: &Viewport, x: f32, y: f32) -> [f32; 2] {
+    [
+        x * viewport.zoom + viewport.pan_x,
+        y * viewport.zoom + viewport.pan_y,
+    ]
 }
 
 /// What is being drawn right now: a hand-drawn stroke (through the same ink engine a finished
@@ -74,6 +181,7 @@ fn gesture_preview(
     theme: &Theme,
     w: f32,
     h: f32,
+    viewport: &Viewport,
 ) -> El {
     if let Some((points, time_ms)) = s.gesture_pen() {
         if points.len() < 2 {
@@ -108,8 +216,8 @@ fn gesture_preview(
             if pair[0].width <= 0.0 || pair[1].width <= 0.0 {
                 continue;
             }
-            let a = s.world_to_screen(pair[0].x, pair[0].y);
-            let b = s.world_to_screen(pair[1].x, pair[1].y);
+            let a = to_screen(viewport, pair[0].x, pair[0].y);
+            let b = to_screen(viewport, pair[1].x, pair[1].y);
             let width = ((pair[0].width + pair[1].width) / 2.0 * zoom).max(0.7);
             shape = shape.line(a, b, width, LineCap::Round, color);
         }
@@ -123,7 +231,7 @@ fn gesture_preview(
     if let Some(points) = s.gesture_points() {
         let points: Vec<[f32; 2]> = points
             .iter()
-            .map(|p| s.world_to_screen(p[0], p[1]))
+            .map(|p| to_screen(viewport, p[0], p[1]))
             .collect();
         // A connector preview matches the committed line's width, colour and opacity.
         let width = (s.defaults.width * context.viewport.zoom).max(0.7);
@@ -141,22 +249,29 @@ fn gesture_preview(
 
 /// The connector a drag or a waiting click is placing: a waiting click's line to the pointer, and
 /// an outline on each shape it would bind to, so the binding shows before the click or release.
-fn connector_preview(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+fn connector_preview(
+    mut root: El,
+    s: &AppState,
+    p: &Palette,
+    w: f32,
+    h: f32,
+    viewport: &Viewport,
+) -> El {
     let Some(draft) = s.connector_draft() else {
         return root;
     };
     let index = Index::new(&s.store.document);
     let mut shape = Shape::new();
     if draft.pending {
-        let a = s.world_to_screen(draft.start[0], draft.start[1]);
-        let b = s.world_to_screen(draft.end[0], draft.end[1]);
+        let a = to_screen(viewport, draft.start[0], draft.start[1]);
+        let b = to_screen(viewport, draft.end[0], draft.end[1]);
         shape = shape.line(a, b, 2.0, LineCap::Round, p.accent);
     }
     let mut outlined = false;
     for id in [&draft.start_id, &draft.end_id].into_iter().flatten() {
         if let Some(element) = s.store.document.elements.iter().find(|e| &e.id == id) {
             let rect = geometry::bounds(&index, element);
-            shape = outline(shape, s, rect, p.accent, false);
+            shape = outline(shape, viewport, rect, p.accent, false);
             outlined = true;
         }
     }
@@ -173,12 +288,12 @@ fn connector_preview(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) ->
 }
 
 /// The rectangle an image tool is drawing: a crop, redaction, spotlight or callout box.
-fn image_drag(mut root: El, s: &AppState, p: &Palette) -> El {
+fn image_drag(mut root: El, s: &AppState, p: &Palette, viewport: &Viewport) -> El {
     let Some([left, top, right, bottom]) = s.image_drag_rect().or(s.crop_draft()) else {
         return root;
     };
-    let [x, y] = s.world_to_screen(left, top);
-    let [x2, y2] = s.world_to_screen(right, bottom);
+    let [x, y] = to_screen(viewport, left, top);
+    let [x2, y2] = to_screen(viewport, right, bottom);
     let mut outline = el()
         .key("image-drag")
         .absolute(x, y)
@@ -191,12 +306,12 @@ fn image_drag(mut root: El, s: &AppState, p: &Palette) -> El {
     root
 }
 
-fn marquee(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+fn marquee(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &Viewport) -> El {
     let Some([left, top, right, bottom]) = s.marquee_world() else {
         return root;
     };
-    let [x, y] = s.world_to_screen(left, top);
-    let [x2, y2] = s.world_to_screen(right, bottom);
+    let [x, y] = to_screen(viewport, left, top);
+    let [x2, y2] = to_screen(viewport, right, bottom);
     root = root.child(
         canvas(Shape::new().fill(
             vec![[x, y], [x2, y], [x2, y2], [x, y2]],
@@ -216,13 +331,20 @@ fn marquee(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
 
 /// Each working AI job's claim: a dashed frame in the job's colour, with its caption at the
 /// top-left corner. A whole-drawing job frames the visible canvas edge.
-fn claim_frames(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+fn claim_frames(
+    mut root: El,
+    s: &AppState,
+    p: &Palette,
+    w: f32,
+    h: f32,
+    viewport: &Viewport,
+) -> El {
     for job in s.jobs.iter().filter(|j| j.working()) {
         let colour = rune::color::hex(job.hex()).unwrap_or(p.accent);
         let (x0, y0, x1, y1) = match job.area.rect() {
             Some([left, top, right, bottom]) => {
-                let [x0, y0] = s.world_to_screen(left, top);
-                let [x1, y1] = s.world_to_screen(right, bottom);
+                let [x0, y0] = to_screen(viewport, left, top);
+                let [x1, y1] = to_screen(viewport, right, bottom);
                 (x0, y0, x1, y1)
             }
             None => (0.0, 0.0, w, h),
@@ -288,12 +410,12 @@ fn dash_line(shape: Shape, a: [f32; 2], b: [f32; 2], colour: Color) -> Shape {
 
 /// The marked region: everything outside it is dimmed, and its edge is dashed with a handle at
 /// each corner. While the Region tool is dragging, the same picture follows the pointer.
-fn region(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+fn region(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &Viewport) -> El {
     let Some([left, top, right, bottom]) = s.region_world() else {
         return root;
     };
-    let [x0, y0] = s.world_to_screen(left, top);
-    let [x1, y1] = s.world_to_screen(right, bottom);
+    let [x0, y0] = to_screen(viewport, left, top);
+    let [x1, y1] = to_screen(viewport, right, bottom);
     let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(w), y1.min(h));
     if x1 <= x0 || y1 <= y0 {
         return root;
@@ -346,14 +468,14 @@ fn region(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     root
 }
 
-fn snap_guides(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+fn snap_guides(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &Viewport) -> El {
     if s.snap_guides.is_empty() {
         return root;
     }
     let mut shape = Shape::new();
     for g in &s.snap_guides {
-        let a = s.world_to_screen(g[0], g[1]);
-        let b = s.world_to_screen(g[2], g[3]);
+        let a = to_screen(viewport, g[0], g[1]);
+        let b = to_screen(viewport, g[2], g[3]);
         shape = shape.line(a, b, 1.0, LineCap::Butt, p.accent);
     }
     root = root.child(
@@ -365,7 +487,7 @@ fn snap_guides(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     root
 }
 
-fn laser(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+fn laser(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &Viewport) -> El {
     if s.laser_trail.len() < 2 {
         return root;
     }
@@ -377,8 +499,8 @@ fn laser(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         if age >= 1.0 {
             continue;
         }
-        let a = s.world_to_screen(pair[0].0[0], pair[0].0[1]);
-        let b = s.world_to_screen(pair[1].0[0], pair[1].0[1]);
+        let a = to_screen(viewport, pair[0].0[0], pair[0].0[1]);
+        let b = to_screen(viewport, pair[1].0[0], pair[1].0[1]);
         shape = shape.line(a, b, 4.0, LineCap::Round, p.accent.alpha(1.0 - age));
     }
     root = root.child(canvas(shape).key("laser").size(w, h).absolute(0.0, 0.0));
@@ -387,29 +509,34 @@ fn laser(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
 
 /// Outlines what the last AI run changed until the next edit: green for added elements, amber
 /// for changed ones, and faint dashed ghosts where removed elements were.
-fn changes(root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+fn changes(root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &Viewport) -> El {
     let set = &s.changes;
     if !set.shown || set.is_empty() {
         return root;
     }
     let doc = &s.store.document;
-    let index = Index::new(doc);
     let green = rune::color::hex("#2f9e44").unwrap();
     let amber = rune::color::hex("#e67700").unwrap();
+    // One cached index for the whole pass, instead of rebuilding a map of ids.
+    let mut outlined = Vec::new();
+    DocCache::with_cached(doc, |cache| {
+        for (index, element) in doc.elements.iter().enumerate() {
+            let colour = if set.added.contains(&element.id) {
+                green
+            } else if set.changed.contains(&element.id) {
+                amber
+            } else {
+                continue;
+            };
+            outlined.push((cache.bounds_of(index), colour));
+        }
+    });
     let mut shape = Shape::new();
-    for element in &doc.elements {
-        let colour = if set.added.contains(&element.id) {
-            green
-        } else if set.changed.contains(&element.id) {
-            amber
-        } else {
-            continue;
-        };
-        let rect = geometry::bounds(&index, element);
-        shape = outline(shape, s, rect, colour, false);
+    for (rect, colour) in outlined {
+        shape = outline(shape, viewport, rect, colour, false);
     }
     for ghost in &set.ghosts {
-        shape = outline(shape, s, *ghost, p.muted.alpha(0.6), true);
+        shape = outline(shape, viewport, *ghost, p.muted.alpha(0.6), true);
     }
     root.child(
         canvas(shape)
@@ -420,10 +547,16 @@ fn changes(root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
 }
 
 /// A rectangle's outline on screen, padded a little. Dashed outlines are for removed elements.
-fn outline(mut shape: Shape, s: &AppState, rect: [f32; 4], colour: Color, dashed: bool) -> Shape {
+fn outline(
+    mut shape: Shape,
+    viewport: &Viewport,
+    rect: [f32; 4],
+    colour: Color,
+    dashed: bool,
+) -> Shape {
     const PAD: f32 = 5.0;
-    let a = s.world_to_screen(rect[0], rect[1]);
-    let b = s.world_to_screen(rect[2], rect[3]);
+    let a = to_screen(viewport, rect[0], rect[1]);
+    let b = to_screen(viewport, rect[2], rect[3]);
     let (l, t, r, bottom) = (a[0] - PAD, a[1] - PAD, b[0] + PAD, b[1] + PAD);
     let corners = [[l, t], [r, t], [r, bottom], [l, bottom], [l, t]];
     for pair in corners.windows(2) {
@@ -447,24 +580,37 @@ fn outline(mut shape: Shape, s: &AppState, rect: [f32; 4], colour: Color, dashed
     shape
 }
 
-fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette) -> El {
+fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: &Viewport) -> El {
     if s.selected.is_empty() {
         return root;
     }
-    let zoom = s.store.document.viewport.zoom;
-    let index = Index::new(doc);
-    for element in doc.elements.iter().filter(|e| s.selected.contains(&e.id)) {
-        let [left, top, right, bottom] = if geometry::is_path(element) {
-            geometry::bounds(&index, element)
-        } else {
-            [
-                element.x,
-                element.y,
-                element.x + element.w,
-                element.y + element.h,
-            ]
-        };
-        let [x, y] = s.world_to_screen(left, top);
+    let zoom = viewport.zoom;
+    // Membership is asked once per element, not once per selected id per element.
+    let chosen: HashSet<&str> = s.selected.iter().map(String::as_str).collect();
+    let single = (s.selected.len() == 1).then(|| s.selected[0].as_str());
+    // Path bounds come from the cached spatial index, built once per document shape.
+    let mut boxes: Vec<(&Element, [f32; 4])> = Vec::with_capacity(s.selected.len());
+    DocCache::with_cached(doc, |cache| {
+        for (index, element) in doc.elements.iter().enumerate() {
+            if !chosen.contains(element.id.as_str()) {
+                continue;
+            }
+            let bounds = if geometry::is_path(element) {
+                cache.bounds_of(index)
+            } else {
+                [
+                    element.x,
+                    element.y,
+                    element.x + element.w,
+                    element.y + element.h,
+                ]
+            };
+            boxes.push((element, bounds));
+        }
+    });
+    let mut connector: Option<&Element> = None;
+    for (element, [left, top, right, bottom]) in boxes {
+        let [x, y] = to_screen(viewport, left, top);
         let width = (right - left) * zoom;
         let height = (bottom - top) * zoom;
         let mut outline = el()
@@ -477,15 +623,15 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette) -> El {
             outline = outline.rotate(element.rotation.to_radians());
         }
         root = root.child(outline);
+        if single == Some(element.id.as_str()) && geometry::is_connector(element) {
+            connector = Some(element);
+        }
     }
-    if let [ref id] = s.selected[..]
-        && let Some(e) = doc.elements.iter().find(|e| &e.id == id)
-        && geometry::is_connector(e)
-    {
+    if let Some(e) = connector {
         let path = geometry::arrow_points(doc, e);
         for (key, point) in [("start", path.first()), ("end", path.last())] {
             let Some(point) = point else { continue };
-            let [x, y] = s.world_to_screen(point[0], point[1]);
+            let [x, y] = to_screen(viewport, point[0], point[1]);
             root = root.child(
                 el().key(format!("connector-handle-{key}-{}", e.id))
                     .absolute(x - 5.0, y - 5.0)
@@ -498,15 +644,15 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette) -> El {
         return root;
     }
     if let Some(set) = crate::app::handles_for(doc, &s.selected) {
-        root = handles(root, s, p, &set);
+        root = handles(root, p, &set, viewport);
     }
     root
 }
 
-fn handles(mut root: El, s: &AppState, p: &Palette, set: &HandleSet) -> El {
+fn handles(mut root: El, p: &Palette, set: &HandleSet, viewport: &Viewport) -> El {
     for handle in crate::app::HANDLES {
         let world = set.point(handle);
-        let [x, y] = s.world_to_screen(world[0], world[1]);
+        let [x, y] = to_screen(viewport, world[0], world[1]);
         let key = format!("selection-handle-{}", handle_key(handle));
         root = if handle == Handle::Rotate {
             root.child(

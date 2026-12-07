@@ -9,6 +9,10 @@ pub(crate) fn state() -> AppState {
     let (tx, rx) = mpsc::channel();
     AppState {
         store: Store::new(Document::default()).unwrap(),
+        camera: crate::camera::InteractiveCamera::new(),
+        tiles: crate::render::tiles::TileSource::new(),
+        dot_grid: std::cell::RefCell::new(crate::render::tiles::DotGrid::new()),
+        display_scale: Cell::new(1.0),
         selected: Vec::new(),
         region: None,
         tool: Tool::Select,
@@ -6774,4 +6778,373 @@ fn the_guard_warning_clears_once_no_ai_job_holds_the_canvas() {
         },
     );
     assert_eq!(s.error, None, "the canvas is free again");
+}
+
+/// Runs frames until the window has nothing left to do, as a still window would.
+fn run_until_settled(rt: &mut Runtime<AppState>) {
+    for _ in 0..600 {
+        if !rt.frame(1.0 / 120.0) && !rt.has_pending_input() {
+            return;
+        }
+    }
+    panic!("the window never settled");
+}
+
+/// Advances the clock past Rune's live-only check window without committing, so the next
+/// live-only event is checked even if a settle had just committed.
+fn quiet(rt: &mut Runtime<AppState>) {
+    for _ in 0..10 {
+        let before = rt.stats.commits;
+        rt.frame(0.3);
+        if rt.stats.commits == before {
+            return;
+        }
+    }
+    panic!("the window never went quiet");
+}
+
+/// A runtime for the interactive editor, with the poll hook wired as main.rs wires it.
+fn editor_rt(mut s: AppState) -> Runtime<AppState> {
+    s.snapshot_only = false;
+    let mut rt = rt_for(s);
+    rt.poll = Some(crate::app::poll);
+    run_until_settled(&mut rt);
+    rt
+}
+
+#[test]
+fn the_interactive_editor_draws_through_the_camera_tiles_and_dot_grid() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 800.0, 300.0));
+    let rt = editor_rt(s);
+    assert!(
+        on_screen(&rt, "camera-viewport"),
+        "the clipped camera window is drawn"
+    );
+    assert!(on_screen(&rt, "camera-world"), "the camera world is drawn");
+    assert!(
+        on_screen(&rt, "canvas-grid-pattern"),
+        "the dot grid is one cached pixel quad"
+    );
+    assert!(
+        rt.state.tiles.visible_range().is_some(),
+        "the tiles have a snapshot to mount"
+    );
+    assert!(
+        !rt.state.tiles.slice_keys().is_empty(),
+        "the tiles mount at least one slice"
+    );
+    assert!(
+        on_screen(&rt, "element-a") && on_screen(&rt, "element-b"),
+        "the document elements are drawn inside the tiles"
+    );
+    assert_eq!(rt.state.tiles.tile_zoom(), 1.0);
+}
+
+#[test]
+fn a_wheel_pan_moves_the_camera_live_with_no_view_commit() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    let mut rt = editor_rt(s);
+    // The commit count is what proves the view never ran; the debug self-check would add one.
+    rt.check_live_only(false);
+    run_until_settled(&mut rt);
+    let commits = rt.stats.commits;
+    let before = rt.state.camera.pan().get();
+    rt.wheel_event(WheelEvent::new(-30.0, -20.0).at(600.0, 400.0));
+    rt.frame(1.0 / 120.0);
+    assert_eq!(
+        rt.stats.commits, commits,
+        "a pan frame never re-runs the view"
+    );
+    let pan = rt.state.camera.pan().get();
+    assert!((pan[0] - before[0] + 30.0).abs() < 1e-3, "{pan:?}");
+    assert!((pan[1] - before[1] + 20.0).abs() < 1e-3, "{pan:?}");
+    assert_eq!(
+        rt.state.camera.pan_delta().get(),
+        [pan[0] - before[0], pan[1] - before[1]],
+        "the overlay container follows by the pan delta"
+    );
+    let viewport = &rt.state.store.document.viewport;
+    assert!((viewport.pan_x - pan[0]).abs() < 1e-3);
+    assert!((viewport.pan_y - pan[1]).abs() < 1e-3);
+}
+
+#[test]
+fn a_pan_drag_moves_the_camera_live_with_no_view_commit() {
+    let mut s = state();
+    s.tool = Tool::Hand;
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    let mut rt = editor_rt(s);
+    rt.check_live_only(false);
+    run_until_settled(&mut rt);
+    // The press starts the pan gesture and commits once; its moves are live.
+    rt.pointer_down(600.0, 400.0);
+    run_until_settled(&mut rt);
+    let commits = rt.stats.commits;
+    let before = rt.state.camera.pan().get();
+    rt.pointer_move(640.0, 430.0);
+    rt.frame(1.0 / 120.0);
+    assert_eq!(
+        rt.stats.commits, commits,
+        "a pan-drag frame never re-runs the view"
+    );
+    let pan = rt.state.camera.pan().get();
+    assert!((pan[0] - before[0] - 40.0).abs() < 1e-3, "{pan:?}");
+    assert!((pan[1] - before[1] - 30.0).abs() < 1e-3, "{pan:?}");
+    rt.pointer_up(640.0, 430.0);
+    run_until_settled(&mut rt);
+}
+
+#[test]
+fn a_ctrl_wheel_zoom_scales_the_tiles_live_then_settles_crisp_after_the_quiet_period() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    let mut rt = editor_rt(s);
+    rt.check_live_only(false);
+    run_until_settled(&mut rt);
+    let commits = rt.stats.commits;
+    let mods = Mods {
+        ctrl: true,
+        ..Default::default()
+    };
+    rt.wheel_event(WheelEvent::new(0.0, -50.0).at(600.0, 400.0).mods(mods));
+    rt.frame(1.0 / 120.0);
+    assert_eq!(
+        rt.stats.commits, commits,
+        "the zoom gesture scales the cache live"
+    );
+    let zoom = rt.state.store.document.viewport.zoom;
+    assert!((zoom - 0.85).abs() < 1e-4, "{zoom}");
+    assert!(
+        (rt.state.camera.scale().get() - 0.85).abs() < 1e-4,
+        "the cached tiles are shown scaled"
+    );
+    assert_eq!(&*rt.state.camera.zoom_label().get(), "85%");
+    assert!(rt.state.camera.is_zoom_settling());
+
+    // Rest for longer than the settle period: poll rebuilds the tiles crisply at the new zoom.
+    std::thread::sleep(std::time::Duration::from_millis(170));
+    rt.frame(0.02);
+    assert!(!rt.state.camera.is_zoom_settling());
+    assert!((rt.state.camera.tile_zoom() - zoom).abs() < 1e-4);
+    assert!((rt.state.camera.scale().get() - 1.0).abs() < 1e-6);
+    assert!(
+        (rt.state.tiles.tile_zoom() - zoom).abs() < 1e-4,
+        "the tile source re-rasterized at the new zoom"
+    );
+    assert!(
+        rt.stats.commits > commits,
+        "the settle re-runs the view to build crisp tiles"
+    );
+}
+
+#[test]
+fn live_pan_and_zoom_frames_leave_no_stale_view_warnings() {
+    let mut s = state();
+    s.tool = Tool::Hand;
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.selected = vec!["a".into()];
+    let mut rt = editor_rt(s);
+    // A live-only event a quarter second after the last commit is checked by Rune: it commits
+    // anyway and compares the tree, so a stale view would print and record a warning naming the
+    // element that differed. The commit is the proof the check ran.
+    //
+    // The selection stays shown through the pans: its outline is laid out at the camera's
+    // committed pan and moved by the live delta, so a checked view must rebuild it in place.
+    quiet(&mut rt);
+    let commits = rt.stats.commits;
+    rt.wheel_event(WheelEvent::new(-12.0, -8.0).at(600.0, 400.0));
+    rt.frame(1.0 / 120.0);
+    assert!(
+        rt.stats.commits > commits,
+        "the debug self-check re-ran the view after the pan"
+    );
+    assert!(
+        on_screen(&rt, "selection-outline-a"),
+        "the selection stays drawn through the live pan"
+    );
+    quiet(&mut rt);
+    rt.pointer_down(600.0, 400.0);
+    run_until_settled(&mut rt);
+    quiet(&mut rt);
+    let commits = rt.stats.commits;
+    rt.pointer_move(620.0, 410.0);
+    rt.frame(1.0 / 120.0);
+    assert!(
+        rt.stats.commits > commits,
+        "the debug self-check re-ran the view after the pan-drag move"
+    );
+    rt.pointer_up(620.0, 410.0);
+    run_until_settled(&mut rt);
+
+    // A zoom is only live with no overlay that reads the zoom, so clear the selection first.
+    rt.update(|s, _| s.selected.clear());
+    run_until_settled(&mut rt);
+    quiet(&mut rt);
+    let mods = Mods {
+        ctrl: true,
+        ..Default::default()
+    };
+    let commits = rt.stats.commits;
+    rt.wheel_event(WheelEvent::new(0.0, -20.0).at(600.0, 400.0).mods(mods));
+    rt.frame(1.0 / 120.0);
+    assert!(
+        rt.stats.commits > commits,
+        "the debug self-check re-ran the view after the zoom"
+    );
+    assert!(
+        rt.live_only_warnings().is_empty(),
+        "{:#?}",
+        rt.live_only_warnings()
+    );
+}
+
+#[test]
+fn dragging_one_shape_keeps_a_thousand_element_background_tiles_cached() {
+    let mut s = state();
+    let (cols, rows) = (40usize, 25usize);
+    for n in 0..999usize {
+        let col = n % cols;
+        let row = (n / cols) % rows;
+        let x = 10.0 + col as f32 * 29.0;
+        let y = 10.0 + row as f32 * 31.0;
+        let mut e = Element::new("ellipse", x, y);
+        e.id = format!("bg{n}");
+        (e.w, e.h) = (20.0, 18.0);
+        e.style.fill = "#4c6ef5".into();
+        e.style.stroke = "#1c3faa".into();
+        s.store.document.elements.push(e);
+    }
+    let mut target = Element::new("rect", 560.0, 380.0);
+    target.id = "target".into();
+    (target.w, target.h) = (160.0, 100.0);
+    target.style.fill = "#e8590c".into();
+    target.style.stroke = "#a63a06".into();
+    s.store.document.elements.push(target);
+    assert_eq!(s.store.document.elements.len(), 1_000);
+
+    let mut rt = editor_rt(s);
+    rt.check_live_only(false);
+    run_until_settled(&mut rt);
+    let background = rt.state.tiles.slice_keys();
+    assert!(
+        background.len() > 1,
+        "a thousand elements span several tiles: {}",
+        background.len()
+    );
+
+    // Pick the target up. The press commits, and the tile holding it stops drawing it.
+    rt.pointer_down(600.0, 400.0);
+    run_until_settled(&mut rt);
+    assert!(
+        rt.state.active_move_layer().is_some(),
+        "the drag owns the moving element"
+    );
+    assert!(
+        rt.state.active_move_excludes().contains("target"),
+        "the moving element is drawn by the active layer, not the tiles"
+    );
+
+    // Every later move draws the active layer from the drag-start document, so the tiles'
+    // keys never change and no background tile is rebuilt.
+    rt.pointer_move(620.0, 415.0);
+    rt.frame(1.0 / 120.0);
+    let keys = rt.state.tiles.slice_keys();
+    let version = rt.state.tiles.version();
+    for step in 1..=8 {
+        rt.pointer_move(620.0 + step as f32 * 4.0, 415.0 + step as f32 * 3.0);
+        rt.frame(1.0 / 120.0);
+    }
+    assert_eq!(
+        rt.state.tiles.slice_keys(),
+        keys,
+        "the background tiles keep their exact slices"
+    );
+    assert_eq!(
+        rt.state.tiles.version(),
+        version,
+        "no tile is remounted mid-drag"
+    );
+    assert!(on_screen(&rt, "active-layer"), "the moving shape is drawn");
+    let moved = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == "target")
+        .unwrap();
+    assert!(
+        (moved.x - 560.0).abs() > 1.0 || (moved.y - 380.0).abs() > 1.0,
+        "the target followed the pointer (or snapped to a neighbour): {:?}",
+        (moved.x, moved.y)
+    );
+
+    // The release commits the drag and the target rejoins the tiles at its new place.
+    rt.pointer_up(660.0, 450.0);
+    run_until_settled(&mut rt);
+    assert!(rt.state.active_move_layer().is_none());
+    assert_eq!(
+        rt.state.tiles.version(),
+        version + 1,
+        "the release rebuilds only the tiles the move touched"
+    );
+    assert!(
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "target")
+            .is_some_and(|e| (e.x - 560.0).abs() > 1.0 || (e.y - 380.0).abs() > 1.0)
+    );
+}
+
+#[test]
+fn dragging_a_bound_shape_draws_its_connector_in_the_active_layer() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 800.0, 300.0));
+    let mut arrow = Element::new("arrow", 0.0, 0.0);
+    arrow.id = "arrow".into();
+    (arrow.x, arrow.y) = (460.0, 350.0);
+    (arrow.w, arrow.h) = (340.0, 0.0);
+    arrow.points = vec![[0.0, 0.0], [340.0, 0.0]];
+    arrow.bindings = Some(crate::scene::Bindings {
+        start_id: Some("a".into()),
+        end_id: Some("b".into()),
+        ..Default::default()
+    });
+    arrow.style.stroke = "#000000".into();
+    s.store.document.elements.push(arrow);
+
+    let mut rt = editor_rt(s);
+    rt.pointer_down(380.0, 350.0);
+    run_until_settled(&mut rt);
+    assert!(
+        rt.state.active_move_has_dependents(),
+        "a bound connector reshapes with the shape"
+    );
+    let excluded = rt.state.active_move_excludes();
+    assert!(excluded.contains("a"), "{excluded:?}");
+    assert!(
+        excluded.contains("arrow"),
+        "the connector is drawn by the active layer, not the tiles: {excluded:?}"
+    );
+    assert!(on_screen(&rt, "active-layer"));
+    assert!(
+        on_screen(&rt, "element-arrow"),
+        "the connector is drawn from the live document"
+    );
+    rt.pointer_move(430.0, 410.0);
+    rt.frame(1.0 / 120.0);
+    assert!(
+        on_screen(&rt, "element-arrow"),
+        "the connector keeps following the moved shape"
+    );
+    rt.pointer_up(430.0, 410.0);
+    run_until_settled(&mut rt);
+    assert!(rt.state.active_move_layer().is_none());
 }

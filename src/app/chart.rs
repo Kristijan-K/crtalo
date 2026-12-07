@@ -945,6 +945,27 @@ impl AppState {
         self.gesture.is_none() && self.versions.preview.is_none()
     }
 
+    /// Whether a chart's data-point tooltip would be drawn under the pointer. The tooltip is
+    /// placed with `world_to_screen`, so a live-only pan or a cursor-only frame would leave it
+    /// stale; callers commit instead. A superset of the tooltip's own hit test, so it is safe.
+    pub fn chart_tooltip_shown(&self) -> bool {
+        let Some(cursor) = self.cursor else {
+            return false;
+        };
+        if !self.chart_hover_allowed() {
+            return false;
+        }
+        let world = self.screen_to_world(cursor[0], cursor[1]);
+        self.store.document.elements.iter().rev().any(|e| {
+            e.kind == "chart"
+                && !e.hidden
+                && world[0] >= e.x
+                && world[0] <= e.x + e.w
+                && world[1] >= e.y
+                && world[1] <= e.y + e.h
+        })
+    }
+
     /// Shows the next page of grid rows.
     pub fn chart_show_more_rows(&mut self) {
         self.chart_edit.rows_shown = self.chart_edit.rows_shown.saturating_add(GRID_ROWS);

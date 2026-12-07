@@ -296,6 +296,7 @@ impl AppState {
         let viewport = &mut self.store.document.viewport;
         viewport.pan_x = w / 2.0 - cx * zoom;
         viewport.pan_y = h / 2.0 - cy * zoom;
+        self.camera.snap_tile_zoom(&self.store.document.viewport);
     }
 
     /// Moves a scene one place up (-1) or down (+1) in the replay order. The numbers stay 1 to n.
@@ -639,9 +640,15 @@ mod tests {
         let mut s = state();
         s.store.document.elements.push(scene("s1", 1, 0.0, 0.0));
         // Inside Scene 1 ([0, 0, 160, 100]): its centre is (100, 70).
-        s.store.document.elements.push(rect_at("inside", 20.0, 20.0));
+        s.store
+            .document
+            .elements
+            .push(rect_at("inside", 20.0, 20.0));
         // Outside Scene 1: new content of its own.
-        s.store.document.elements.push(rect_at("outside", 400.0, 0.0));
+        s.store
+            .document
+            .elements
+            .push(rect_at("outside", 400.0, 0.0));
         let scene_one = s.store.document.elements[0].clone();
 
         s.suggest_scenes();
@@ -669,7 +676,10 @@ mod tests {
     fn suggesting_when_everything_is_in_a_scene_says_so() {
         let mut s = state();
         s.store.document.elements.push(scene("s1", 1, 0.0, 0.0));
-        s.store.document.elements.push(rect_at("inside", 20.0, 20.0));
+        s.store
+            .document
+            .elements
+            .push(rect_at("inside", 20.0, 20.0));
         s.suggest_scenes();
         assert!(s.scene_suggestions.is_none());
         assert_eq!(s.status, "Everything is already in a scene");

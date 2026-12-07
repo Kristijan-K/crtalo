@@ -128,6 +128,8 @@ impl AppState {
         self.paste_choice = None;
         self.store = next;
         self.file_viewport = file_viewport;
+        // The tiles belong to the old drawing: move the camera to the new view at once.
+        self.camera.snap_tile_zoom(&self.store.document.viewport);
         // A drawing opened here is fitted to the window once the window has measured itself.
         self.fit_pending = opening && self.fits_opened_drawings;
         self.persistence = opened.as_ref().map(|(path, bytes)| {

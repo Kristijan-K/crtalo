@@ -20,8 +20,6 @@
 //! * A subtree containing an image (`El::pixels`) disables `El::cache` for every ancestor, so an
 //!   image is never part of a cached slice. It gets a slice of its own, uncached, and the vector
 //!   slices on either side of it keep their textures.
-// The editor wires this in with the camera state; until then the tests are its only caller.
-#![cfg_attr(not(test), allow(dead_code))]
 
 use super::{
     RenderContext, Theme, append_batched_vector, can_batch_vector, element_fingerprint,
@@ -71,6 +69,7 @@ fn sanitize_zoom(zoom: f32) -> f32 {
 
 /// One slice of a tile: a run of elements that share one cache texture.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct TileSliceInfo {
     /// The `VirtualItems` key. It carries the slice's content hash, so it changes exactly when
     /// something the slice draws changes.
@@ -201,27 +200,32 @@ impl TileSource {
     }
 
     /// The version Rune polls for changes. It moves only when mounted keys change.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn version(&self) -> u64 {
         self.version.get()
     }
 
     /// The zoom tiles are currently rasterized at.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn tile_zoom(&self) -> f32 {
         self.state.borrow().tile_zoom
     }
 
     /// The side of one tile in window points at that zoom.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn tile_px(&self) -> f32 {
         self.state.borrow().tile_px
     }
 
     /// The side of one tile in world units.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn world_tile(&self) -> f32 {
         self.state.borrow().world_tile
     }
 
     /// How many content snapshots have been taken. A caller can watch this to know when the
     /// document, theme, zoom, scroll, filter or images it passes actually changed.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn content_gen(&self) -> u64 {
         self.state.borrow().content_gen
     }
@@ -233,11 +237,13 @@ impl TileSource {
     }
 
     /// Every slice key in the order Rune mounts them.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn slice_keys(&self) -> Vec<String> {
         self.state.borrow().keys.clone()
     }
 
     /// The built tiles, with the slices each holds, for diagnostics and tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn tile_slices(&self) -> Vec<(i32, i32, Vec<TileSliceInfo>)> {
         let state = self.state.borrow();
         let mut out: Vec<(i32, i32, Vec<TileSliceInfo>)> = state
@@ -470,6 +476,7 @@ impl DotGrid {
     }
 
     /// The number of cached cells. Diagnostics and tests.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn cached(&self) -> usize {
         self.cells.borrow().len()
     }
@@ -502,7 +509,9 @@ impl DotGrid {
     ///
     /// The tiled quad is bigger than the window and moved by a `Live` offset, so it can slide under
     /// the camera for as long as the window lives. Below 0.35x the dots are denser than they are
-    /// useful, so the layer is empty.
+    /// useful, so the layer is empty. Kept for callers that have a viewport rather than a camera;
+    /// the editor uses [`Self::view`] with the camera's own live offset.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn el(&self, viewport: &Viewport, size: [f32; 2], color: Color) -> El {
         let [w, h] = size;
         if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
@@ -512,9 +521,23 @@ impl DotGrid {
             // Keep the layer's box so passing the threshold never starts a layout animation.
             return el().key("canvas-grid").absolute(0.0, 0.0).size(w, h);
         }
-        let spacing = grid_spacing(viewport.zoom);
         self.offset
             .set(grid_offset(viewport.pan_x, viewport.pan_y, viewport.zoom));
+        self.view(w, h, viewport.zoom, color, &self.offset)
+    }
+
+    /// The grid layer for the interactive editor: `w` by `h` points of window, dots spaced for
+    /// the zoom the tiles were rasterized at, moved by the camera's `offset`. One cached pixel
+    /// cell and one live quad, so a pan or a zoom gesture rebuilds nothing.
+    pub fn view(&self, w: f32, h: f32, zoom: f32, color: Color, offset: &Live<[f32; 2]>) -> El {
+        if !w.is_finite() || !h.is_finite() || w <= 0.0 || h <= 0.0 {
+            return el().key("canvas-grid");
+        }
+        if zoom < 0.35 {
+            // Keep the layer's box so passing the threshold never starts a layout animation.
+            return el().key("canvas-grid").absolute(0.0, 0.0).size(w, h);
+        }
+        let spacing = grid_spacing(zoom);
         let pixels = self.pixels(spacing as u32, color);
         el().key("canvas-grid")
             .absolute(0.0, 0.0)
@@ -524,7 +547,7 @@ impl DotGrid {
                 el().key("canvas-grid-pattern")
                     .absolute(0.0, 0.0)
                     .size(w + 2.0 * spacing, h + 2.0 * spacing)
-                    .live_offset(&self.offset)
+                    .live_offset(offset)
                     .pixels_tile(&pixels, [spacing, spacing]),
             )
     }
@@ -601,7 +624,8 @@ fn rgba(color: Color) -> u32 {
 /// moves it by a `Live` offset instead of rebuilding the tiles beneath it.
 ///
 /// `active_ids` are drawn in their exact paint order at `zoom` in the camera's rasterized space;
-/// any connector bound to one of them comes with it, since its route changes as they move. The
+/// any connector bound to one of them comes with it, since its route changes as they move, and
+/// so does any pin sitting on one. The
 /// caller hands the same `drag_offset` to the camera each frame, so a drag costs no rebuild.
 pub fn active_layer(
     document: &Document,
@@ -630,7 +654,14 @@ pub fn active_layer(
                         .as_ref()
                         .is_some_and(|id| active_ids.contains(id))
             });
-        if !active_ids.contains(&stored.id) && !bound {
+        // A pin sits on its host's mark, so it moves with the host too.
+        let pinned = stored.pin
+            && stored
+                .bindings
+                .as_ref()
+                .and_then(|bindings| bindings.start_id.as_ref())
+                .is_some_and(|id| active_ids.contains(id));
+        if !active_ids.contains(&stored.id) && !bound && !pinned {
             continue;
         }
         let (element, link_error) = resolve(&index, stored);

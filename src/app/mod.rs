@@ -127,6 +127,16 @@ enum DocumentAction {
 
 pub struct AppState {
     pub store: Store,
+    /// The live camera the interactive editor drives: the pan, zoom and drag offsets that move
+    /// the cached tiles without a view rebuild. See `camera.rs`.
+    pub camera: crate::camera::InteractiveCamera,
+    /// The spatial tiles the interactive canvas mounts. See `render::tiles`.
+    pub tiles: std::rc::Rc<crate::render::tiles::TileSource>,
+    /// The tiled dot grid: one cached cell, reused for every dot.
+    pub dot_grid: std::cell::RefCell<crate::render::tiles::DotGrid>,
+    /// The window's device scale as the last view saw it, so tiles stay a constant size in
+    /// device pixels on a HiDPI screen.
+    pub display_scale: Cell<f32>,
     pub selected: Vec<String>,
     /// A part of the canvas the person marked with the Region tool, `[left, top, right, bottom]`
     /// in world units. Tidy and AI work only inside it. Never saved. See region.rs.
@@ -459,6 +469,10 @@ impl AppState {
         let fit_pending = fits && file.is_some();
         let mut state = Self {
             store: Store::new(document).expect("loaded documents have already been validated"),
+            camera: crate::camera::InteractiveCamera::new(),
+            tiles: crate::render::tiles::TileSource::new(),
+            dot_grid: std::cell::RefCell::new(crate::render::tiles::DotGrid::new()),
+            display_scale: Cell::new(1.0),
             selected: Vec::new(),
             region: None,
             tool: Tool::Select,
@@ -569,6 +583,8 @@ impl AppState {
         if let Some(path) = state.file.clone().filter(|_| !state.snapshot_only) {
             state.remember_recent(&path);
         }
+        // The camera's cached tiles must agree with the view the document opened at.
+        state.camera.snap_tile_zoom(&state.store.document.viewport);
         state
     }
 
@@ -605,6 +621,55 @@ impl AppState {
             && self.replay.is_none()
             && self.replay_bar.is_none()
             && self.slideshow.is_none()
+    }
+
+    /// Whether the canvas draws through the live camera and cached tiles: the interactive editor
+    /// showing the drawing itself. Replays, presentations, previews and canvas-only pictures keep
+    /// the full renderer, which draws exactly to the window.
+    pub fn tiled_view(&self) -> bool {
+        self.editor_view() && self.replay.is_none() && self.preview.is_none()
+    }
+
+    /// Whether a pan can be drawn by moving the camera's live values alone. Anything the view
+    /// draws from the viewport that is not inside the pan-translatable overlay container, or any
+    /// gesture that rewrites the viewport as it mutates, must commit instead: Rune's debug
+    /// `live_only` self-check re-runs the view and compares the tree.
+    pub fn can_live_only_pan(&self) -> bool {
+        self.tiled_view()
+            && self.modal == Modal::None
+            && self.paste_choice.is_none()
+            && self.popover.is_none()
+            && self.context_menu.is_none()
+            && !self.connector_pending()
+            && self.laser_trail.is_empty()
+            && (self.gesture.is_none() || matches!(self.gesture, Some(Gesture::Pan { .. })))
+            // The floating bars and the chart tooltip place themselves with `world_to_screen`,
+            // so a deferred view would leave them behind.
+            && self.selected_picture().is_none()
+            && self.selected_timeline().is_none()
+            && self.selected_chart().is_none()
+            && !self.chart_tooltip_shown()
+            && self.guide.tour.is_none()
+            // The region's bar is placed beside the region with `world_to_screen`.
+            && self.region.is_none()
+            // A crop or redaction waiting for Enter reads the viewport too.
+            && self.image_tool.draft.is_none()
+            // An AI job's claim frame is drawn where its area lands on screen.
+            && self.working_jobs() == 0
+            // A pan is only live once the tiles have a snapshot to shift.
+            && self.tiles.visible_range().is_some()
+    }
+
+    /// Whether a zoom can be drawn by scaling the camera's cached tiles alone. Selection handles,
+    /// scene badges, change outlines and the region frame have screen-space sizes read from the
+    /// zoom, so every one of them must be hidden for the deferred view to match.
+    pub fn can_live_only_zoom(&self) -> bool {
+        self.can_live_only_pan()
+            && self.selected.is_empty()
+            && !self.scenes_layer
+            && !self.changes.shown
+            && self.region.is_none()
+            && self.scene_suggestions.is_none()
     }
 
     /// The viewport to draw with: the window's, or what headless flags ask for.
@@ -775,7 +840,13 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     }
     let theme_changed = s.theme_tick(now, tx);
     let previews = s.files_poll();
-    s.poll(tx) || expired || presenting || theme_changed || previews
+    let changed = s.poll(tx) || expired || presenting || theme_changed || previews;
+    // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
+    // so the view reruns and the tiles rasterize at the new zoom. See `camera::ZOOM_SETTLE`.
+    let settled = s.tiled_view()
+        && s.camera
+            .settle_if_due(&s.store.document.viewport, Instant::now());
+    changed || settled
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());
