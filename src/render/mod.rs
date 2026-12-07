@@ -544,7 +544,6 @@ fn markdown_scroll(context: &RenderContext, e: &Element) -> Option<f32> {
 
 /// Whether an element paints through Rune's pixel path. A cached subtree draws live while any
 /// descendant holds pixels (`El::cache`), so a tile containing one cannot be cached whole.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn is_pixels_element(e: &Element) -> bool {
     e.kind == "image"
 }
@@ -553,13 +552,11 @@ pub(crate) fn is_pixels_element(e: &Element) -> bool {
 /// carry their own alpha; `auto` and any name the parser does not know resolve to the theme's
 /// opaque ink or panel, and `transparent` paints nothing. A partly transparent colour needs a
 /// layer of its own, so it cannot be merged.
-#[cfg_attr(not(test), allow(dead_code))]
 fn opaque_text(text: &str) -> bool {
     rune::color::hex(text).is_none_or(|color| color.a >= 0.999 || color.a <= 0.0)
 }
 
 /// Whether every colour a filled or stroked element paints with can join an opaque batch.
-#[cfg_attr(not(test), allow(dead_code))]
 fn opaque_paint(style: &Style) -> bool {
     let fill = style.fill_style != FillStyle::Solid || opaque_text(&style.fill);
     let stroke = style.stroke_width <= 0.0 || opaque_text(&style.stroke);
@@ -570,7 +567,6 @@ fn opaque_paint(style: &Style) -> bool {
 /// pixel: an opaque vector drawn only with fill and stroke ops, in world points. Anything that
 /// needs its own layer, layout, text, image, texture or box shadow renders through
 /// [`render_element_into_tile`] instead. When in doubt, this says no.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn can_batch_vector(e: &Element) -> bool {
     // A faded element, a pinned number and a wash all composite in ways a single opaque canvas
     // cannot reproduce, and a label is laid out as text at the zoom.
@@ -611,7 +607,6 @@ pub(crate) fn can_batch_vector(e: &Element) -> bool {
 
 /// The tile-local `Local` a batch draws through. Size and scroll are not read by the shape
 /// builders; `origin` and `zoom` are what make the ops land where `element` puts them.
-#[cfg_attr(not(test), allow(dead_code))]
 fn batch_local(origin: Point, zoom: f32) -> Local {
     Local {
         origin,
@@ -627,7 +622,6 @@ fn batch_local(origin: Point, zoom: f32) -> Local {
 /// the tile's, so the ops land exactly where [`element`] would put them at that zoom. The
 /// element must pass [`can_batch_vector`]; anything else is left untouched.
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn append_batched_vector(
     shape: Shape,
     e: &Element,
@@ -656,7 +650,6 @@ pub(crate) fn append_batched_vector(
 
 /// A Markdown card's scroll as a tile sees it: the live window's value clamped to the content,
 /// and nothing for any other element or any caller that did not ask for scrolling.
-#[cfg_attr(not(test), allow(dead_code))]
 fn tile_scroll(e: &Element, scroll: Option<f32>) -> Option<f32> {
     if e.kind != "markdown" {
         return None;
@@ -668,7 +661,6 @@ fn tile_scroll(e: &Element, scroll: Option<f32>) -> Option<f32> {
 /// `tile_origin` and drawn at `zoom`. Elements that cannot join a batch (cards, text, labels,
 /// Rune boxes, translucent washes) use this and look exactly as they do in [`document`].
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn render_element_into_tile(
     e: &Element,
     strokes: &[Vec<Point>],
@@ -721,7 +713,6 @@ pub(crate) fn render_element_into_tile(
 /// The cache key for one element inside a tile: the same value [`document`] memoizes its
 /// drawing under, so a tile redraws exactly when the full render would.
 #[allow(clippy::too_many_arguments)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn element_fingerprint(
     e: &Element,
     theme: &Theme,

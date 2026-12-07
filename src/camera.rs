@@ -133,7 +133,6 @@ fn log_lerp(a: f32, b: f32, t: f32) -> f32 {
 /// How long the live zoom may rest before the cached tiles are rebuilt crisply at it. A wheel
 /// burst or a pinch scales the cache only; once the fingers rest for this long, `app::poll`
 /// re-rasterizes the tiles at the new zoom and the live scale returns to 1.
-#[cfg_attr(not(test), allow(dead_code))]
 pub const ZOOM_SETTLE: Duration = Duration::from_millis(150);
 
 /// The most the live zoom may stretch a cached tile before it is rebuilt at once, without
@@ -141,12 +140,10 @@ pub const ZOOM_SETTLE: Duration = Duration::from_millis(150);
 /// live zoom, so at 2.5 it is displayed at 250% of its raster size and reads visibly soft; the
 /// same limit applies when zooming out. Ordinary wheel steps stay well inside it, so a burst
 /// never rebuilds mid-gesture.
-#[cfg_attr(not(test), allow(dead_code))]
 pub const ZOOM_REBUILD_RATIO: f32 = 2.5;
 
 /// The spacing, in world points, of the tiled dot grid at `zoom`. The floor keeps the dots
 /// apart when the drawing is zoomed far out.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn grid_spacing(zoom: f32) -> f32 {
     (24.0 * zoom).max(10.0)
 }
@@ -154,7 +151,6 @@ pub fn grid_spacing(zoom: f32) -> f32 {
 /// Where a tiled dot grid anchored to a camera panned by `pan_x, pan_y` starts: the pan wrapped
 /// into one spacing tile and moved back a whole tile, so the first dot always sits just past the
 /// window's top-left corner and the grid scrolls exactly with the world.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn grid_offset_for(pan_x: f32, pan_y: f32, spacing: f32) -> [f32; 2] {
     [
         pan_x.rem_euclid(spacing) - spacing,
@@ -163,7 +159,6 @@ pub fn grid_offset_for(pan_x: f32, pan_y: f32, spacing: f32) -> [f32; 2] {
 }
 
 /// A zoom the camera can use: finite and positive, or 1.0.
-#[cfg_attr(not(test), allow(dead_code))]
 fn sane_zoom(zoom: f32) -> f32 {
     if zoom.is_finite() && zoom > 0.0 {
         zoom
@@ -194,7 +189,6 @@ fn sane_zoom(zoom: f32) -> f32 {
 /// dragged elements by exactly `[dx * zoom, dy * zoom]` on screen under the live scale.
 /// [`Self::pan_delta`] is in window points, which is what overlays laid out in screen space at
 /// the last committed view need in order to follow a pan without a new layout.
-#[cfg_attr(not(test), allow(dead_code))]
 pub struct InteractiveCamera {
     /// Live `[pan_x, pan_y]` of the world camera container, in window points.
     pan: Live<[f32; 2]>,
@@ -216,18 +210,19 @@ pub struct InteractiveCamera {
     zoom_changed_at: Cell<Option<Instant>>,
     /// `[pan_x, pan_y]` at the last committed view.
     pan_origin: Cell<[f32; 2]>,
+    /// The pan the last view was built at, so a view that runs between live frames (Rune's debug
+    /// check) keeps the overlays where the previous view laid them out.
+    last_view_pan: Cell<[f32; 2]>,
     /// The zoom [`Self::zoom_label`] was last formatted for, so a pan never formats a string.
     label_zoom: Cell<f32>,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl Default for InteractiveCamera {
     fn default() -> Self {
         Self::new()
     }
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
 impl InteractiveCamera {
     /// A camera showing `(0, 0)` at 100%, with its tiles built at 1.0 and no gesture in flight.
     pub fn new() -> Self {
@@ -243,6 +238,7 @@ impl InteractiveCamera {
             live_zoom: Cell::new(tile_zoom),
             zoom_changed_at: Cell::new(None),
             pan_origin: Cell::new([0.0, 0.0]),
+            last_view_pan: Cell::new([0.0, 0.0]),
             label_zoom: Cell::new(tile_zoom),
         }
     }
@@ -270,6 +266,13 @@ impl InteractiveCamera {
     /// The live pan since the last committed view, for overlays laid out in window points.
     pub fn pan_delta(&self) -> &Live<[f32; 2]> {
         &self.pan_delta
+    }
+
+    /// The pan the overlays laid out in window points were built at. They are drawn at this pan
+    /// plus [`Self::pan_delta`], so a view that runs between live frames can rebuild them in the
+    /// same place and leave the live offset to move them.
+    pub fn pan_origin(&self) -> [f32; 2] {
+        self.pan_origin.get()
     }
 
     /// The live zoom readout, such as `"100%"`.
@@ -359,8 +362,18 @@ impl InteractiveCamera {
     pub fn on_view(&self, viewport: &Viewport) {
         let zoom = sane_zoom(viewport.zoom);
         let pan = [viewport.pan_x, viewport.pan_y];
-        self.pan_origin.set(pan);
-        self.pan_delta.set([0.0, 0.0]);
+        // Overlays are laid out at `pan_origin` and moved by `pan_delta`. A view that runs
+        // between live frames (Rune's debug check) must rebuild them at the same origin, or the
+        // check would see a layout difference the live offset already accounts for. Only a view
+        // at the pan the last one was built at is a real commit, and can rebase.
+        if pan == self.last_view_pan.get() {
+            self.pan_origin.set(pan);
+        }
+        self.last_view_pan.set(pan);
+        self.pan_delta.set([
+            pan[0] - self.pan_origin.get()[0],
+            pan[1] - self.pan_origin.get()[1],
+        ]);
         self.pan.set(pan);
         self.publish_label(zoom);
         let tile_zoom = self.tile_zoom.get();
@@ -397,6 +410,7 @@ impl InteractiveCamera {
     /// * scale` is exactly what the camera container and [`Self::pan`] do to a world point, so a
     /// test can compare it with the viewport's own `world * zoom + pan` and prove the live path
     /// never drifts from a full view.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn world_to_screen_via_camera(&self, world: [f32; 2]) -> [f32; 2] {
         let pan = self.pan.get();
         let tile_zoom = self.tile_zoom.get();
@@ -656,7 +670,7 @@ mod tests {
     }
 
     #[test]
-    fn pan_delta_tracks_the_pan_until_the_next_committed_view() {
+    fn pan_delta_tracks_the_pan_until_a_view_at_the_new_pan_rebases_it() {
         let cam = InteractiveCamera::new();
         let viewport = camera_viewport(100.0, 50.0, 1.0);
         cam.snap_tile_zoom(&viewport);
@@ -667,9 +681,16 @@ mod tests {
         assert_eq!(cam.pan().get(), [140.0, 35.5]);
         let delta = cam.pan_delta().get();
         assert!(near(delta[0], 40.0) && near(delta[1], -14.5));
-        // A committed view moves the overlays themselves; it rebases the delta on the new pan.
+        // A view between live frames (Rune's debug check) keeps the overlays laid out where
+        // they were; the live delta still puts them on the new pan.
+        cam.on_view(&panned);
+        let delta = cam.pan_delta().get();
+        assert!(near(delta[0], 40.0) && near(delta[1], -14.5));
+        assert_eq!(cam.pan_origin(), [100.0, 50.0]);
+        // A second view at the same pan is a real commit, and rebases the delta.
         cam.on_view(&panned);
         assert_eq!(cam.pan_delta().get(), [0.0, 0.0]);
+        assert_eq!(cam.pan_origin(), [140.0, 35.5]);
         let again = camera_viewport(135.0, 35.5, 1.0);
         cam.sync_live(&again, Instant::now());
         let delta = cam.pan_delta().get();

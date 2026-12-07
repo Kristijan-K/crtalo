@@ -686,6 +686,7 @@ pub fn start(s: &mut AppState) {
     viewport.zoom = 1.0;
     viewport.pan_x = view_w / 2.0 - centre[0];
     viewport.pan_y = view_h / 2.0 - centre[1];
+    s.camera.snap_tile_zoom(&s.store.document.viewport);
     s.selected = vec![id];
     s.tool = Tool::Select;
     s.status = "Annotate: pick a tool above the picture · Ctrl+Shift+C copies it as PNG".into();

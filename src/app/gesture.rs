@@ -50,6 +50,10 @@ pub(super) struct MoveCache {
     snap_x: SnapAxis,
     /// The same for the top, centre and bottom edges.
     snap_y: SnapAxis,
+    /// Whether a connector or pin is bound to a moving element. Its route or mark then changes
+    /// as the host moves, so the active layer must be drawn from the live document rather than
+    /// riding one rigid `Live` offset.
+    dependents: bool,
 }
 
 impl MoveCache {
@@ -81,12 +85,28 @@ impl MoveCache {
         } else {
             [l, t, r, b]
         };
+        // A connector bound to a moving element reshapes, and a pin on one follows its mark:
+        // neither is a rigid translation, so the active layer must see the live document.
+        let dependents = document.elements.iter().any(|e| {
+            let bound = e.bindings.as_ref().is_some_and(|bindings| {
+                bindings
+                    .start_id
+                    .as_deref()
+                    .is_some_and(|id| moving_ids.contains(id))
+                    || bindings
+                        .end_id
+                        .as_deref()
+                        .is_some_and(|id| moving_ids.contains(id))
+            });
+            bound && (geometry::is_connector(e) || e.pin)
+        });
         Self {
             moving,
             bounds,
             anchor,
             snap_x: SnapAxis::new(document, &moving_ids, scenes_on, false),
             snap_y: SnapAxis::new(document, &moving_ids, scenes_on, true),
+            dependents,
         }
     }
 }
@@ -572,7 +592,20 @@ impl AppState {
         }
     }
 
+    /// A drag event from the window, with the `Tx` its live frames report through.
+    pub fn drag_tx(&mut self, drag: &mut Drag, tx: &mut rune::Tx) {
+        let mods = tx.mods();
+        self.drag_with(drag, mods, tx);
+    }
+
+    /// A drag event with the modifiers the caller already has. Kept for the tests and the
+    /// calibration view, which drive the state directly.
     pub fn drag(&mut self, drag: &mut Drag, mods: rune::Mods) {
+        let mut tx = rune::Tx::default();
+        self.drag_with(drag, mods, &mut tx);
+    }
+
+    fn drag_with(&mut self, drag: &mut Drag, mods: rune::Mods, tx: &mut rune::Tx) {
         if self.modal == Modal::Calibrate {
             self.calibrate_drag(drag);
             return;
@@ -587,7 +620,15 @@ impl AppState {
         let point = self.screen_to_world(drag.x, drag.y);
         match drag.phase {
             Phase::Down => self.drag_down(drag, mods, point),
-            Phase::Move => self.drag_move(mods, point),
+            Phase::Move => {
+                let live = self.drag_move(mods, point);
+                // A pan is a live frame: the camera moves the mounted tiles and the overlay
+                // container follows by the pan delta, so nothing re-runs the view. A tile-range
+                // change remounts tiles, which commits instead.
+                if live && self.can_live_only_pan() {
+                    tx.live_only();
+                }
+            }
             Phase::Up => self.drag_up(drag, point),
         }
     }
@@ -604,6 +645,8 @@ impl AppState {
 
     fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point) {
         self.space_pan = None;
+        // A new gesture starts with the active layer on its elements, never on a stale offset.
+        self.camera.clear_drag_offset();
         // Space held: a drag pans the view whatever the tool. Panning is not an edit.
         if self.space_held {
             self.gesture = Some(Gesture::Pan {
@@ -843,7 +886,10 @@ impl AppState {
                 annotate::continue_pins(&mut self.store.document, &new_ids);
                 self.selected = new_ids.clone();
                 self.drop_claimed_selection();
-                let cache = MoveCache::new(&self.store.document, &new_ids, self.scenes_layer);
+                let mut cache = MoveCache::new(&self.store.document, &new_ids, self.scenes_layer);
+                // The duplicates exist only in the working document, not in `before`, so the
+                // active layer must draw them from the live document.
+                cache.dependents = true;
                 self.gesture = Some(Gesture::Move {
                     before,
                     ids: new_ids,
@@ -872,9 +918,12 @@ impl AppState {
         }
     }
 
-    fn drag_move(&mut self, mods: rune::Mods, point: Point) {
+    /// One move of the active gesture. Returns whether the frame can be drawn by the camera's
+    /// live values alone: a pan whose tile range did not change.
+    fn drag_move(&mut self, mods: rune::Mods, point: Point) -> bool {
         self.snap_guides.clear();
         let scenes_on = self.scenes_layer;
+        let mut live = false;
         match &mut self.gesture {
             Some(Gesture::Move { cache, origin, .. }) => {
                 let grid = self.store.document.meta.grid_size;
@@ -897,6 +946,14 @@ impl AppState {
                         e.x = x0 + dx;
                         e.y = y0 + dy;
                     }
+                }
+                // The active layer is built from the drag-start document, so a rigid drag rides
+                // this one live offset. A bound connector or pin reshapes instead, and is drawn
+                // from the live document, so the offset stays at zero for it.
+                if cache.dependents {
+                    self.camera.clear_drag_offset();
+                } else {
+                    self.camera.set_drag_offset(dx, dy);
                 }
             }
             Some(Gesture::Marquee { current, .. }) => *current = point,
@@ -1043,9 +1100,18 @@ impl AppState {
                 self.store.document.viewport.pan_x += dx;
                 self.store.document.viewport.pan_y += dy;
                 *last = current;
+                self.camera
+                    .sync_live(&self.store.document.viewport, Instant::now());
+                // Only a changed set of mounted slices needs a commit; a wider visible range
+                // that holds no content changes no key, so the frame stays live.
+                let version = self.tiles.version();
+                self.tiles
+                    .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+                live = self.tiles.version() == version;
             }
             None => {}
         }
+        live
     }
 
     fn drag_up(&mut self, drag: &mut Drag, point: Point) {
@@ -1055,6 +1121,7 @@ impl AppState {
 
     fn drag_up_gesture(&mut self, drag: &mut Drag, point: Point) {
         self.snap_guides.clear();
+        self.camera.clear_drag_offset();
         let gesture = self.gesture.take();
         // Rune ends a held drag early when a key repeats on a native window, and holding Space
         // repeats it. A Space pan that ends that way goes on from pointer moves instead.
@@ -1326,7 +1393,8 @@ impl AppState {
         self.changes.shown = !self.changes.shown;
     }
 
-    pub fn wheel(&mut self, e: WheelEvent) -> bool {
+    /// A wheel event from the window, with the `Tx` its live frame reports through.
+    pub fn wheel_tx(&mut self, e: WheelEvent, tx: &mut rune::Tx) -> bool {
         // Never serialize the uncommitted geometry of a drag; a presentation has its own camera.
         if self.gesture.is_some() || self.modal != Modal::None || self.presenting() {
             return true;
@@ -1334,6 +1402,18 @@ impl AppState {
         if e.mods.cmd || e.mods.ctrl {
             let zoom = self.store.document.viewport.zoom * (1.0 + e.dy * 0.003);
             self.zoom_about([e.x, e.y], zoom);
+            let snapped = self
+                .camera
+                .sync_live(&self.store.document.viewport, Instant::now());
+            let version = self.tiles.version();
+            self.tiles
+                .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+            let remounted = self.tiles.version() != version;
+            // A zoom inside the cached range only scales the tiles. Stretching past the rebuild
+            // ratio or mounting a slice that carries content commits.
+            if !snapped && !remounted && self.can_live_only_zoom() {
+                tx.live_only();
+            }
         } else {
             // A card with more text than it shows takes the wheel before the canvas pans.
             if self.scroll_markdown_card(e.x, e.y, e.dy) {
@@ -1341,8 +1421,23 @@ impl AppState {
             }
             self.store.document.viewport.pan_x += e.dx;
             self.store.document.viewport.pan_y += e.dy;
+            self.camera
+                .sync_live(&self.store.document.viewport, Instant::now());
+            let version = self.tiles.version();
+            self.tiles
+                .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+            if self.tiles.version() == version && self.can_live_only_pan() {
+                tx.live_only();
+            }
         }
         true
+    }
+
+    /// A wheel event with no window behind it. Kept for the tests, which drive the state directly.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn wheel(&mut self, e: WheelEvent) -> bool {
+        let mut tx = rune::Tx::default();
+        self.wheel_tx(e, &mut tx)
     }
 
     /// Scrolls the Markdown card under a screen point by a wheel movement, if the card has more text
@@ -1414,6 +1509,8 @@ impl AppState {
         }
         let middle = [self.canvas_size[0] / 2.0, self.canvas_size[1] / 2.0];
         self.zoom_about(middle, zoom);
+        // A programmatic zoom has no gesture to scale the cache: the tiles move with it now.
+        self.camera.snap_tile_zoom(&self.store.document.viewport);
     }
 
     pub fn zoom_by(&mut self, factor: f32) {
@@ -1427,6 +1524,7 @@ impl AppState {
         }
         if let Some(next) = self.fitted_view(selection) {
             self.store.document.viewport = next;
+            self.camera.snap_tile_zoom(&self.store.document.viewport);
         }
     }
 
@@ -1455,9 +1553,11 @@ impl AppState {
         }
         self.fit_pending = false;
         self.store.document.viewport = self.fitted_view(false).unwrap_or_default();
+        self.camera.snap_tile_zoom(&self.store.document.viewport);
     }
 
     pub(super) fn cancel_gesture(&mut self) {
+        self.camera.clear_drag_offset();
         if let Some(
             Gesture::Move { before, .. }
             | Gesture::Resize { before, .. }
@@ -1533,10 +1633,70 @@ impl AppState {
         }
     }
 
+    /// The document a Move drag started from, the ids it moves, and the live offset so far in
+    /// camera points. `None` when the gesture is not a Move.
+    pub fn active_move_layer(&self) -> Option<(&Document, &[String], [f32; 2])> {
+        match &self.gesture {
+            Some(Gesture::Move { before, ids, .. }) => {
+                Some((before, ids, self.camera.drag_offset().get()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The ids a Move drag draws itself rather than leaving in the cached tiles: the moving
+    /// elements, every connector bound to one of them, and every pin sitting on one. Empty when
+    /// no Move drag is active.
+    pub fn active_move_excludes(&self) -> HashSet<String> {
+        let Some(Gesture::Move { before, ids, .. }) = &self.gesture else {
+            return HashSet::new();
+        };
+        let moving: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let mut out: HashSet<String> = ids.iter().cloned().collect();
+        for e in &before.elements {
+            let bound = e.bindings.as_ref().is_some_and(|bindings| {
+                bindings
+                    .start_id
+                    .as_deref()
+                    .is_some_and(|id| moving.contains(id))
+                    || bindings
+                        .end_id
+                        .as_deref()
+                        .is_some_and(|id| moving.contains(id))
+            });
+            if bound && (geometry::is_connector(e) || e.pin) {
+                out.insert(e.id.clone());
+            }
+        }
+        out
+    }
+
+    /// Whether a connector or pin bound to the moving elements reshapes with them, so the active
+    /// layer must be drawn from the live document instead of a rigid live offset.
+    pub fn active_move_has_dependents(&self) -> bool {
+        match &self.gesture {
+            Some(Gesture::Move { cache, .. }) => cache.dependents,
+            _ => false,
+        }
+    }
+
     /// Moves a Space pan whose drag ended early to the pointer at window point (x, y), while Space
     /// and a mouse button (`pressing`) are still down; otherwise ends it. Returns whether the view
     /// moved.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn continue_space_pan(&mut self, x: f32, y: f32, pressing: bool) -> bool {
+        let mut tx = rune::Tx::default();
+        self.continue_space_pan_tx(x, y, pressing, &mut tx)
+    }
+
+    /// The same, reporting a live frame through `tx` so the window does not re-run the view.
+    pub fn continue_space_pan_tx(
+        &mut self,
+        x: f32,
+        y: f32,
+        pressing: bool,
+        tx: &mut rune::Tx,
+    ) -> bool {
         let Some(last) = self.space_pan else {
             return false;
         };
@@ -1547,6 +1707,14 @@ impl AppState {
         self.store.document.viewport.pan_x += x - last[0];
         self.store.document.viewport.pan_y += y - last[1];
         self.space_pan = Some([x, y]);
+        self.camera
+            .sync_live(&self.store.document.viewport, Instant::now());
+        let version = self.tiles.version();
+        self.tiles
+            .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+        if self.tiles.version() == version && self.can_live_only_pan() {
+            tx.live_only();
+        }
         true
     }
 

@@ -133,6 +133,33 @@ pub(super) fn chrome_button(p: &Palette, label: impl Into<String>, active: bool)
         )
 }
 
+/// `chrome_button` whose text is a live value: the placeholder reserves the box, and the live
+/// text repaints it without a view run. Used by the zoom readout.
+pub(super) fn chrome_button_live(
+    p: &Palette,
+    placeholder: &str,
+    label: &rune::LiveText,
+    active: bool,
+) -> El {
+    col()
+        .center()
+        .px(10.0)
+        .py(7.0)
+        .radius(7.0)
+        .fill(if active { p.wash } else { Color::TRANSPARENT })
+        .hover_fill(if active { p.wash } else { p.wash.alpha(0.65) })
+        .cursor(Cursor::Pointer)
+        .role("button")
+        .label(placeholder)
+        .focusable(true)
+        .child(
+            text(placeholder)
+                .font(type_::BODY)
+                .color(if active { p.accent } else { p.ink })
+                .live_text(label),
+        )
+}
+
 /// Centres a dialog card in the window. The card keeps its own height, so it can size to its content.
 pub(super) fn centred(w: f32, h: f32, card: El) -> El {
     col().absolute(0.0, 0.0).size(w, h).center().child(card)
@@ -184,6 +211,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let system_dark = cx.env().system_dark;
     s.system_dark.set(system_dark);
     s.full_screen.set(cx.is_full_screen());
+    // Tiles are sized in device pixels, so the canvas needs the window's scale.
+    s.display_scale.set(cx.env().scale);
     let resolved = s.resolved_theme(system_dark);
     let p = Palette::from_chrome(&resolved.chrome);
     // Where the panels were laid out last, so a drop over them can be placed on the canvas.
@@ -208,9 +237,19 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if s.themed() {
         context.canvas = Some(resolved.chrome);
     }
-    // A frame that changes the zoom skips the margin: it would build every element twice over.
-    let zoomed = s.last_zoom.replace(viewport.zoom) != viewport.zoom;
-    context.overscan = s.editor_view() && !zoomed;
+    // The interactive editor hands its pan and zoom to the live camera; everything else keeps
+    // the full renderer and its overscan margin.
+    if s.editor_view() {
+        s.camera.on_view(&viewport);
+    }
+    if s.tiled_view() {
+        // The tiles keep their own ring of margin, so no element is built twice over.
+        context.overscan = false;
+    } else {
+        // A frame that changes the zoom skips the margin: it would build every element twice over.
+        let zoomed = s.last_zoom.replace(viewport.zoom) != viewport.zoom;
+        context.overscan = s.editor_view() && !zoomed;
+    }
     let theme = Theme::new(s.drawn_document(), &context);
     let mut root = el()
         .key("root")
@@ -232,18 +271,19 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 return;
             }
             // A Space pan whose drag the toolkit ended goes on with the pointer.
-            let panned = s.continue_space_pan(p.window_x, p.window_y, p.pressing);
+            let panned = s.continue_space_pan_tx(p.window_x, p.window_y, p.pressing, tx);
             // Cursor position affects the next command, but is not rendered.
             s.track_canvas_cursor(p.window_x, p.window_y);
-            // A waiting connector's line follows the pointer, so its view is redrawn with it.
-            if !panned && !s.connector_pending() {
+            // A waiting connector's line follows the pointer, and a chart's tooltip moves with
+            // it, so those views are redrawn. Everything else is live-only.
+            if !panned && !s.connector_pending() && !s.chart_tooltip_shown() {
                 tx.live_only();
             }
         })
-        .on_drag(|s: &mut AppState, d, tx| s.drag(d, tx.mods()))
+        .on_drag(|s: &mut AppState, d, tx| s.drag_tx(d, tx))
         .on_key_up(|s: &mut AppState, e, _| s.key_up(e))
         .on_window_focus(|s: &mut AppState, focused, _| s.window_focus(focused))
-        .on_wheel(|s: &mut AppState, e, _| s.wheel(e))
+        .on_wheel(|s: &mut AppState, e, tx| s.wheel_tx(e, tx))
         .on_secondary_press_local(|s: &mut AppState, p, _tx| {
             let world = s.screen_to_world(p.window_x, p.window_y);
             s.open_context_menu(world, [p.window_x, p.window_y]);
@@ -271,7 +311,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         Palette::from_chrome(&Chrome::opendraw(theme.dark))
     };
     if !(s.canvas_only && s.headless.plain) && !s.presenting() {
-        root = root.child(canvas::grid(&context, &canvas_palette));
+        root = root.child(canvas::grid(s, &context, &canvas_palette));
     }
     root = root.child(canvas::document(s, &context, &theme, &canvas_palette));
     if s.modal == Modal::Calibrate {

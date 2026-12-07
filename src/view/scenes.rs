@@ -6,7 +6,7 @@ use super::toolbar::icon;
 use super::{Palette, button, small};
 use crate::app::AppState;
 use crate::geometry::Point;
-use crate::scene::{Element, Transition};
+use crate::scene::{Element, Transition, Viewport};
 use crate::scenes::DEFAULT_HOLD;
 use rune::tok::type_;
 use rune::{Color, El, LineCap, Shape, canvas, col, el, row, text};
@@ -20,13 +20,22 @@ fn shown(s: &AppState) -> bool {
         && std::ptr::eq(s.drawn_document(), &s.store.document)
 }
 
-/// A scene's box on the screen, `[left, top, right, bottom]`.
-fn screen_box(s: &AppState, e: &Element) -> [f32; 4] {
+/// A scene's box on the screen, `[left, top, right, bottom]`, at the viewport the overlays are
+/// laid out at.
+fn screen_box(viewport: &Viewport, e: &Element) -> [f32; 4] {
     let (l, t) = (e.x.min(e.x + e.w), e.y.min(e.y + e.h));
     let (r, b) = (e.x.max(e.x + e.w), e.y.max(e.y + e.h));
-    let [x0, y0] = s.world_to_screen(l, t);
-    let [x1, y1] = s.world_to_screen(r, b);
+    let [x0, y0] = to_screen(viewport, l, t);
+    let [x1, y1] = to_screen(viewport, r, b);
     [x0, y0, x1, y1]
+}
+
+/// A world point in the overlay's screen space.
+fn to_screen(viewport: &Viewport, x: f32, y: f32) -> [f32; 2] {
+    [
+        x * viewport.zoom + viewport.pan_x,
+        y * viewport.zoom + viewport.pan_y,
+    ]
 }
 
 /// A dashed rectangle drawn as short segments, the way the Region tool draws its edge.
@@ -85,7 +94,14 @@ fn badge_at(corner: [f32; 2]) -> [f32; 2] {
 
 /// The scenes, their badges and the Suggest ghosts, drawn over the canvas. `root` is returned
 /// unchanged when they are not shown.
-pub(super) fn overlay(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+pub(super) fn overlay(
+    mut root: El,
+    s: &AppState,
+    p: &Palette,
+    w: f32,
+    h: f32,
+    viewport: &Viewport,
+) -> El {
     if !shown(s) {
         return root;
     }
@@ -96,7 +112,7 @@ pub(super) fn overlay(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -
             continue;
         };
         let settings = e.scene.clone().unwrap_or_default();
-        let rect = screen_box(s, e);
+        let rect = screen_box(viewport, e);
         shape = dashed(shape, rect, p.accent, 1.8);
         let at = badge_at([rect[0], rect[1]]);
         let label = badge_text(settings.order, e.label.as_deref());
@@ -113,16 +129,16 @@ pub(super) fn overlay(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -
     }
     // The scene being dragged out with the Scene tool, drawn as it will be.
     if let Some(rect) = s.scene_draft() {
-        let [x0, y0] = s.world_to_screen(rect[0], rect[1]);
-        let [x1, y1] = s.world_to_screen(rect[2], rect[3]);
+        let [x0, y0] = to_screen(viewport, rect[0], rect[1]);
+        let [x1, y1] = to_screen(viewport, rect[2], rect[3]);
         shape = dashed(shape, [x0, y0, x1, y1], p.accent, 1.8);
     }
     // The ghosts of Suggest scenes: faint, dashed, numbered as Apply would number them.
     let first = s.next_scene_order();
     for (i, rect) in s.scene_suggestions.iter().flatten().enumerate() {
         let number = first + i as u32;
-        let [x0, y0] = s.world_to_screen(rect[0], rect[1]);
-        let [x1, y1] = s.world_to_screen(rect[2], rect[3]);
+        let [x0, y0] = to_screen(viewport, rect[0], rect[1]);
+        let [x1, y1] = to_screen(viewport, rect[2], rect[3]);
         shape = dashed(shape, [x0, y0, x1, y1], p.accent.alpha(0.45), 1.2);
         let at = badge_at([x0, y0]);
         badges.push(

@@ -1,7 +1,7 @@
 //! Brand, file menu trigger, navigation and status panels. The icon toolbar itself lives in
 //! `toolbar.rs`.
 use super::toolbar;
-use super::{Palette, chrome_button, panel, small};
+use super::{Palette, chrome_button, chrome_button_live, panel, small};
 use crate::app::{AppState, Command, Popover};
 use rune::tok::type_;
 use rune::{El, row, text};
@@ -94,15 +94,14 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                             |s: &mut AppState, tx| s.run(Command::ZoomBy(1.0 / 1.2), tx),
                         ))
                         .child(
-                            chrome_button(
-                                p,
-                                format!("{:.0}%", s.store.document.viewport.zoom * 100.0),
-                                false,
-                            )
-                            .key("zoom-level")
-                            .label("Zoom level, click for 100%")
-                            .help("Click to reset the zoom to 100%")
-                            .on_press_tx(|s: &mut AppState, tx| s.run(Command::ZoomTo(1.0), tx)),
+                            // A live readout: a pan or zoom repaints it without a view run.
+                            chrome_button_live(p, "1000%", s.camera.zoom_label(), false)
+                                .key("zoom-level")
+                                .label("Zoom level, click for 100%")
+                                .help("Click to reset the zoom to 100%")
+                                .on_press_tx(|s: &mut AppState, tx| {
+                                    s.run(Command::ZoomTo(1.0), tx)
+                                }),
                         )
                         .child(
                             chrome_button(p, "+", false).key("zoom-in").on_press_tx(

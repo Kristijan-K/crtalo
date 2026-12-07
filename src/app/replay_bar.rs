@@ -258,6 +258,7 @@ impl AppState {
     pub fn close_replay(&mut self) {
         if let Some(bar) = self.replay_bar.take() {
             self.store.document.viewport = bar.original;
+            self.camera.snap_tile_zoom(&self.store.document.viewport);
             self.modal = Modal::None;
             self.status = "Replay closed".into();
         }

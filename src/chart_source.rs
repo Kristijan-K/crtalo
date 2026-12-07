@@ -716,9 +716,18 @@ mod tests {
         let edited = apply(
             &source,
             &[
-                Op::SetOption { key: "y2_max".into(), value: "80".into() },
-                Op::SetOption { key: "y2_log".into(), value: "false".into() },
-                Op::SetOption { key: "y2_title".into(), value: "Margin %".into() },
+                Op::SetOption {
+                    key: "y2_max".into(),
+                    value: "80".into(),
+                },
+                Op::SetOption {
+                    key: "y2_log".into(),
+                    value: "false".into(),
+                },
+                Op::SetOption {
+                    key: "y2_title".into(),
+                    value: "Margin %".into(),
+                },
             ],
         )
         .unwrap();
@@ -733,18 +742,33 @@ mod tests {
         });
         let plot_src = chart::from_json(&json_plot).unwrap();
         let plot = sample(&plot_src);
-        assert_eq!((plot.x.from, plot.x.to, plot.x.step), (Some(-6.0), Some(6.0), Some(2.0)));
+        assert_eq!(
+            (plot.x.from, plot.x.to, plot.x.step),
+            (Some(-6.0), Some(6.0), Some(2.0))
+        );
         let plot_edited = apply(
             &plot_src,
             &[
-                Op::SetOption { key: "x_from".into(), value: "-10".into() },
-                Op::SetOption { key: "x_to".into(), value: "10".into() },
-                Op::SetOption { key: "x_step".into(), value: "2.5".into() },
+                Op::SetOption {
+                    key: "x_from".into(),
+                    value: "-10".into(),
+                },
+                Op::SetOption {
+                    key: "x_to".into(),
+                    value: "10".into(),
+                },
+                Op::SetOption {
+                    key: "x_step".into(),
+                    value: "2.5".into(),
+                },
             ],
         )
         .unwrap();
         let plot = sample(&plot_edited);
-        assert_eq!((plot.x.from, plot.x.to, plot.x.step), (Some(-10.0), Some(10.0), Some(2.5)));
+        assert_eq!(
+            (plot.x.from, plot.x.to, plot.x.step),
+            (Some(-10.0), Some(10.0), Some(2.5))
+        );
     }
 
     #[test]

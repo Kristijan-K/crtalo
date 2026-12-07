@@ -284,7 +284,6 @@ mod hex_tests {
     }
 }
 
-
 #[cfg(test)]
 mod fill_tests {
     use crate::app::tests::state;
@@ -303,7 +302,14 @@ mod fill_tests {
     fn a_fill_colour_makes_a_selected_unfilled_shape_visible() {
         let mut s = state();
         s.insert("rect");
-        let id = s.store.document.elements.last().expect("inserted").id.clone();
+        let id = s
+            .store
+            .document
+            .elements
+            .last()
+            .expect("inserted")
+            .id
+            .clone();
         assert_eq!(
             s.store.document.elements[0].style.fill_style,
             FillStyle::None
