@@ -20,6 +20,7 @@ mod file_lease;
 mod geometry;
 mod import;
 mod ink;
+mod install;
 #[cfg(target_os = "linux")]
 mod linux_backend;
 mod mcp;
@@ -78,6 +79,14 @@ fn main() {
         }
         _ => {}
     }
+    // Install and its helpers print to the terminal and need no display, so they run before the window code.
+    if let Some(result) = install::run_cli(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        if let Err(e) = result {
+            eprintln!("OpenDraw install: {e}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if std::env::args().any(|a| a == "--serve") {
         if let Err(e) = service::run() {
             eprintln!("OpenDraw service: {e}");
@@ -127,6 +136,9 @@ fn main() {
     if tablet::enabled() && !tablet::start() {
         eprintln!("OpenDraw: no pen pressure, tilt or eraser (it needs an X server and a tablet)");
     }
+    // A Windows update moves the old executable aside; remove those copies now that this one is running.
+    #[cfg(windows)]
+    install::swap::cleanup_stale(&paths::launcher_path());
     rune::set_app_id("opendraw");
     // A transparent picture needs a transparent surface. Bad flags are reported by the app state.
     let transparent = rune::is_headless()

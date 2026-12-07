@@ -1,0 +1,189 @@
+//! The builds kept for rollback: `<data>/versions/<version>-<commit>/`, the newest two. Each folder holds
+//! the program and a `build.json` that records what it is and when it was set aside.
+
+use super::swap::{copy_executable, replace_file, staging_path, write_synced};
+use crate::paths::Dirs;
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+use wait_timeout::ChildExt;
+
+/// How many replaced builds stay on disk.
+pub const KEPT: usize = 2;
+
+/// The file beside each kept program that records its version and commit.
+const SIDECAR: &str = "build.json";
+
+/// A build kept for rollback.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PreviousBuild {
+    pub version: String,
+    pub commit: String,
+    /// The program itself. Not stored in `build.json`: it is worked out from the folder on read.
+    #[serde(default)]
+    pub path: PathBuf,
+    /// When the build was set aside, as an RFC 3339 time with nanoseconds, so that newer builds sort later.
+    pub installed_at: String,
+}
+
+/// The version and commit of the program at `launcher`, for a launcher that has no manifest.
+///
+/// It asks the program with `--version` and gives up after five seconds. When that fails, the version is
+/// "unknown" and the commit is the file's modification date as YYYYMMDD, so the folder name still
+/// tells builds apart.
+pub fn describe(launcher: &Path) -> (String, String) {
+    if let Some(found) = probe(launcher) {
+        return found;
+    }
+    let date = fs::metadata(launcher)
+        .and_then(|m| m.modified())
+        .map(|t| {
+            chrono::DateTime::<chrono::Local>::from(t)
+                .format("%Y%m%d")
+                .to_string()
+        })
+        .unwrap_or_else(|_| "unknown".to_string());
+    ("unknown".to_string(), date)
+}
+
+fn probe(launcher: &Path) -> Option<(String, String)> {
+    let mut child = Command::new(launcher)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let status = match child.wait_timeout(Duration::from_secs(5)) {
+        Ok(Some(status)) => status,
+        _ => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return None;
+        }
+    };
+    if !status.success() {
+        return None;
+    }
+    let mut text = String::new();
+    child.stdout.take()?.read_to_string(&mut text).ok()?;
+    parse_version_line(&text)
+}
+
+/// Reads `opendraw 0.1.0 (a1b2c3d, linux-x86_64)` into its version and commit.
+pub fn parse_version_line(text: &str) -> Option<(String, String)> {
+    let rest = text.trim().strip_prefix("opendraw ")?;
+    let (version, details) = rest.split_once(" (")?;
+    let commit = details.trim_end_matches(')').split(',').next()?.trim();
+    let version = version.trim();
+    (!version.is_empty() && !commit.is_empty()).then(|| (version.to_string(), commit.to_string()))
+}
+
+/// Keeps a copy of `binary` as the build `version`/`commit`, then prunes to the newest `KEPT` builds.
+pub fn keep_previous(
+    dirs: &Dirs,
+    binary: &Path,
+    version: &str,
+    commit: &str,
+) -> Result<PreviousBuild, String> {
+    let name = binary
+        .file_name()
+        .ok_or_else(|| format!("{} has no file name.", binary.display()))?
+        .to_owned();
+    let folder = versions_dir(dirs).join(folder_name(version, commit));
+    fs::create_dir_all(&folder)
+        .map_err(|e| format!("Could not create {}: {e}", folder.display()))?;
+    let target = folder.join(&name);
+    let staging = staging_path(&target);
+    copy_executable(binary, &staging)?;
+    if let Err(e) = replace_file(&staging, &target) {
+        let _ = fs::remove_file(&staging);
+        return Err(e);
+    }
+    let build = PreviousBuild {
+        version: version.to_string(),
+        commit: commit.to_string(),
+        path: target,
+        installed_at: now_stamp(),
+    };
+    let text = serde_json::to_string_pretty(&build)
+        .map_err(|e| format!("Could not record the kept build: {e}"))?;
+    write_synced(&folder.join(SIDECAR), text.as_bytes())?;
+    prune(dirs);
+    Ok(build)
+}
+
+/// The kept builds, newest first. Folders without a readable `build.json` are not listed.
+pub fn list(dirs: &Dirs) -> Vec<PreviousBuild> {
+    let Some(name) = dirs.launcher.file_name() else {
+        return Vec::new();
+    };
+    let Ok(entries) = fs::read_dir(versions_dir(dirs)) else {
+        return Vec::new();
+    };
+    let mut builds: Vec<PreviousBuild> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|folder| folder.is_dir())
+        .filter_map(|folder| {
+            let text = fs::read_to_string(folder.join(SIDECAR)).ok()?;
+            let mut build: PreviousBuild = serde_json::from_str(&text).ok()?;
+            build.path = folder.join(name);
+            Some(build)
+        })
+        .collect();
+    builds.sort_by(|a, b| b.installed_at.cmp(&a.installed_at));
+    builds
+}
+
+/// Deletes every build folder beyond the newest `KEPT`. Folders without a record count as oldest.
+/// A folder that cannot be deleted is left for the next install.
+fn prune(dirs: &Dirs) {
+    let Ok(entries) = fs::read_dir(versions_dir(dirs)) else {
+        return;
+    };
+    let mut folders: Vec<(String, PathBuf)> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|folder| folder.is_dir())
+        .map(|folder| {
+            let stamp = fs::read_to_string(folder.join(SIDECAR))
+                .ok()
+                .and_then(|text| serde_json::from_str::<PreviousBuild>(&text).ok())
+                .map(|build| build.installed_at)
+                .unwrap_or_default();
+            (stamp, folder)
+        })
+        .collect();
+    folders.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, folder) in folders.into_iter().skip(KEPT) {
+        let _ = fs::remove_dir_all(folder);
+    }
+}
+
+fn versions_dir(dirs: &Dirs) -> PathBuf {
+    dirs.data.join("versions")
+}
+
+/// A folder name from a version and commit. Anything outside letters, digits, dots, dashes and
+/// underscores becomes an underscore, so the name is always one plain path component.
+fn folder_name(version: &str, commit: &str) -> String {
+    format!("{version}-{commit}")
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
+/// The current time as an RFC 3339 string with nanoseconds. The fixed width makes text order match time order.
+fn now_stamp() -> String {
+    chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Nanos, true)
+}
