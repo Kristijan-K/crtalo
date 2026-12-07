@@ -2353,6 +2353,7 @@ impl std::error::Error for TokenError {}
 /// - uses a random 64-character hex secret;
 /// - returns metadata only, never the token.
 pub fn create_token(paths: &SetupPaths, _consent: UserConsent) -> Result<TokenOutcome, TokenError> {
+    crate::migrate::write_allowed().map_err(TokenError::Io)?;
     let parent = paths
         .token_path
         .parent()

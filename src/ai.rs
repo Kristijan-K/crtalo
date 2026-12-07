@@ -73,6 +73,7 @@ impl Settings {
             .unwrap_or_default()
     }
     pub fn save(&self) -> Result<(), String> {
+        crate::migrate::write_allowed()?;
         let path = Self::path();
         fs::create_dir_all(path.parent().ok_or("Missing settings directory")?)
             .map_err(|e| e.to_string())?;

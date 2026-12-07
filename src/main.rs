@@ -20,6 +20,7 @@ mod ink;
 #[cfg(target_os = "linux")]
 mod linux_backend;
 mod mcp;
+mod migrate;
 mod objects;
 mod paths;
 mod persistence;
@@ -58,6 +59,13 @@ fn main() {
             return;
         }
         _ => {}
+    }
+    if let Some(result) = migrate::run_cli(&std::env::args().skip(1).collect::<Vec<_>>()) {
+        if let Err(e) = result {
+            eprintln!("OpenDraw migrate: {e}");
+            std::process::exit(1);
+        }
+        return;
     }
     if std::env::args().any(|a| a == "--serve") {
         if let Err(e) = service::run() {
@@ -107,6 +115,10 @@ fn main() {
     linux_backend::prefer_tablet_backend();
     if tablet::enabled() && !tablet::start() {
         eprintln!("OpenDraw: no pen pressure, tilt or eraser (it needs an X server and a tablet)");
+    }
+    // Headless runs (snapshots, scripted runs) write no user files, so they do not upgrade them.
+    if !rune::is_headless() {
+        migrate::on_startup();
     }
     rune::set_app_id("opendraw");
     // A transparent picture needs a transparent surface. Bad flags are reported by the app state.
