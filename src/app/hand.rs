@@ -103,6 +103,7 @@ pub fn default_path() -> Option<PathBuf> {
 
 /// Writes the profile as JSON. The file is private to the person (0600 on Unix).
 pub fn save(path: &Path, profile: &HandProfile) -> Result<(), String> {
+    crate::migrate::write_allowed()?;
     let text = serde_json::to_string_pretty(profile).map_err(|e| e.to_string())?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;

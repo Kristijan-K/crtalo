@@ -24,6 +24,7 @@ mod install;
 #[cfg(target_os = "linux")]
 mod linux_backend;
 mod mcp;
+mod migrate;
 mod objects;
 mod paths;
 mod persistence;
@@ -35,6 +36,7 @@ mod scene_frame;
 mod scene_plan;
 mod scenes;
 mod service;
+mod service_manager;
 mod setup_assistant;
 mod shortcut_text;
 mod spatial;
@@ -79,13 +81,22 @@ fn main() {
         }
         _ => {}
     }
-    // Install and its helpers print to the terminal and need no display, so they run before the window code.
-    if let Some(result) = install::run_cli(&std::env::args().skip(1).collect::<Vec<_>>()) {
-        if let Err(e) = result {
-            eprintln!("OpenDraw install: {e}");
-            std::process::exit(1);
+    // Subcommands run before the window or the service starts, so they never need a display.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    type Subcommand = fn(&[String]) -> Option<Result<(), String>>;
+    let subcommands: [(&str, Subcommand); 3] = [
+        ("install", install::run_cli),
+        ("service", service_manager::run_cli),
+        ("migrate", migrate::run_cli),
+    ];
+    for (name, run) in subcommands {
+        if let Some(result) = run(&args) {
+            if let Err(e) = result {
+                eprintln!("OpenDraw {name}: {e}");
+                std::process::exit(1);
+            }
+            return;
         }
-        return;
     }
     if std::env::args().any(|a| a == "--serve") {
         if let Err(e) = service::run() {
@@ -94,7 +105,6 @@ fn main() {
         }
         return;
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(result) = canvas_api::segments::run(&args) {
         if let Err(e) = result {
             eprintln!("OpenDraw video: {e}");
@@ -139,6 +149,10 @@ fn main() {
     // A Windows update moves the old executable aside; remove those copies now that this one is running.
     #[cfg(windows)]
     install::swap::cleanup_stale(&paths::launcher_path());
+    // Headless runs (snapshots, scripted runs) write no user files, so they do not upgrade them.
+    if !rune::is_headless() {
+        migrate::on_startup();
+    }
     rune::set_app_id("opendraw");
     // A transparent picture needs a transparent surface. Bad flags are reported by the app state.
     let transparent = rune::is_headless()

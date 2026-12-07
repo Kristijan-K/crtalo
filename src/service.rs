@@ -309,7 +309,68 @@ fn private_dir(path: &FsPath) -> Result<(), String> {
     }
     Ok(())
 }
+/// The file a running service writes about itself, in the state folder. `opendraw service status`
+/// shows it. It never holds the token.
+pub const RECORD_FILE: &str = "service.json";
+
+/// The record of this process. It is removed on the way out, but only while the file still names
+/// this process, so a newer service's record is never deleted by an older one.
+struct Record {
+    path: PathBuf,
+    pid: u32,
+    started_at: String,
+}
+
+/// The JSON a running service records: its process id, port, version and start time.
+fn record_value(pid: u32, port: u16, version: &str, started_at: &str) -> Value {
+    json!({ "pid": pid, "port": port, "version": version, "started_at": started_at })
+}
+
+/// Whether a record still names the process that wrote it. Anything unreadable is not ours.
+fn record_is_ours(text: &str, pid: u32, started_at: &str) -> bool {
+    serde_json::from_str::<Value>(text).is_ok_and(|value| {
+        value.get("pid").and_then(Value::as_u64) == Some(u64::from(pid))
+            && value.get("started_at").and_then(Value::as_str) == Some(started_at)
+    })
+}
+
+impl Record {
+    /// Writes the record through a temporary file, so a reader never sees half of it.
+    fn write(state: &FsPath, port: u16) -> Result<Self, String> {
+        fs::create_dir_all(state).map_err(|e| e.to_string())?;
+        let pid = std::process::id();
+        let started_at = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let path = state.join(RECORD_FILE);
+        let temp = state.join(format!("{RECORD_FILE}.tmp"));
+        let value = record_value(pid, port, crate::version::VERSION, &started_at);
+        fs::write(&temp, value.to_string()).map_err(|e| e.to_string())?;
+        fs::rename(&temp, &path).map_err(|e| e.to_string())?;
+        Ok(Self {
+            path,
+            pid,
+            started_at,
+        })
+    }
+}
+
+impl Drop for Record {
+    fn drop(&mut self) {
+        let ours = fs::read_to_string(&self.path)
+            .is_ok_and(|text| record_is_ours(&text, self.pid, &self.started_at));
+        if ours {
+            let _ = fs::remove_file(&self.path);
+        }
+    }
+}
+
+/// The record a running service left in the state folder, if there is one and it parses.
+pub(crate) fn recorded_process(state: &FsPath) -> Option<Value> {
+    let text = fs::read_to_string(state.join(RECORD_FILE)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 pub fn run() -> Result<(), String> {
+    crate::migrate::on_startup();
     let file = argument("--token-file")
         .ok_or("--serve requires --token-file pointing to a private bearer token")?;
     #[cfg(unix)]
@@ -365,6 +426,16 @@ pub fn run() -> Result<(), String> {
         "OpenDraw service listening at http://127.0.0.1:{port}; jobs: {}",
         state.root.display()
     );
+    // The record is informational, so a folder that cannot hold it does not stop the service.
+    let _record = match Record::write(&crate::paths::state_dir(), port) {
+        Ok(record) => Some(record),
+        Err(error) => {
+            eprintln!(
+                "OpenDraw service: cannot record this process ({error}); status will not show it."
+            );
+            None
+        }
+    };
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -1349,5 +1420,56 @@ mod tests {
         bad.prompt = Some("also prompt".into());
         assert!(validate(&bad).is_err());
         assert!(!valid_id("../../escape"));
+    }
+}
+
+#[cfg(test)]
+mod record_tests {
+    use super::*;
+
+    #[test]
+    fn record_names_this_process_and_its_version() {
+        let value = record_value(4242, 7332, "0.2.0", "2026-12-07T10:00:00Z");
+        assert_eq!(value["pid"], 4242);
+        assert_eq!(value["port"], 7332);
+        assert_eq!(value["version"], "0.2.0");
+        assert_eq!(value["started_at"], "2026-12-07T10:00:00Z");
+        assert!(!value.to_string().contains("token"));
+    }
+
+    #[test]
+    fn record_is_only_ours_while_it_names_this_process_and_start() {
+        let text = record_value(4242, 7332, "0.2.0", "start-a").to_string();
+        assert!(record_is_ours(&text, 4242, "start-a"));
+        assert!(!record_is_ours(&text, 4243, "start-a"));
+        assert!(!record_is_ours(&text, 4242, "start-b"));
+        assert!(!record_is_ours("not json", 4242, "start-a"));
+        assert!(!record_is_ours("{}", 4242, "start-a"));
+    }
+
+    #[test]
+    fn a_stopping_service_removes_only_its_own_record() {
+        let root = std::env::temp_dir().join(format!("opendraw-record-{}", Uuid::new_v4()));
+        let path = root.join(RECORD_FILE);
+        {
+            let record = Record::write(&root, 7332).expect("write the record");
+            assert!(path.is_file());
+            assert_eq!(record.pid, std::process::id());
+            let text = fs::read_to_string(&path).expect("read the record");
+            assert!(record_is_ours(&text, record.pid, &record.started_at));
+        }
+        assert!(!path.exists(), "its own record is removed on the way out");
+
+        let other = record_value(1, 7332, "0.1.0", "someone-else").to_string();
+        fs::write(&path, &other).expect("write another record");
+        {
+            let _record = Record::write(&root, 7332).expect("write the record");
+            fs::write(&path, &other).expect("a newer service replaces the record");
+        }
+        assert_eq!(
+            fs::read_to_string(&path).expect("keeps the newer record"),
+            other
+        );
+        let _ = fs::remove_dir_all(&root);
     }
 }

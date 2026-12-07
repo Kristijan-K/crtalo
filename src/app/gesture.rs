@@ -621,11 +621,20 @@ impl AppState {
         match drag.phase {
             Phase::Down => self.drag_down(drag, mods, point),
             Phase::Move => {
+                // A guide cleared this frame is still mounted from the last commit, so the frame
+                // that drops it must commit to take it off screen.
+                let had_guides = !self.snap_guides.is_empty();
                 let live = self.drag_move(mods, point);
-                // A pan is a live frame: the camera moves the mounted tiles and the overlay
-                // container follows by the pan delta, so nothing re-runs the view. A tile-range
-                // change remounts tiles, which commits instead.
-                if live && self.can_live_only_pan() {
+                let has_guides = !self.snap_guides.is_empty();
+                // A pan or a rigid move is a live frame: the camera moves the mounted tiles and
+                // the overlays follow by live offsets, so nothing re-runs the view. A tile-range
+                // change remounts tiles, a snap guide appears or disappears, or a bound connector
+                // reshapes, and those commit instead.
+                if live
+                    && !had_guides
+                    && !has_guides
+                    && (self.can_live_only_pan() || self.can_live_only_move())
+                {
                     tx.live_only();
                 }
             }
@@ -956,6 +965,10 @@ impl AppState {
                 } else {
                     self.camera.set_drag_offset(dx, dy);
                 }
+                // A rigid move with no snap guide needs no commit: the tiles keep the drag-start
+                // document, the active layer holds the moving elements, and both it and the
+                // selection ride the live offset.
+                live = !cache.dependents && self.snap_guides.is_empty();
             }
             Some(Gesture::Marquee { current, .. }) => *current = point,
             Some(Gesture::Region { current, .. }) => *current = point,

@@ -62,6 +62,7 @@ impl Recents {
     }
 
     pub fn save(&self, path: &Path) -> Result<(), String> {
+        crate::migrate::write_allowed()?;
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
         persistence::atomic_write(path, &bytes)
     }

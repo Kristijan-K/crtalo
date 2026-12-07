@@ -149,6 +149,7 @@ pub fn save(
     elements: Vec<Element>,
     source: &Assets,
 ) -> Result<String, String> {
+    crate::migrate::write_allowed()?;
     if elements.is_empty() {
         return Err("Select something to save as a stamp".into());
     }
@@ -193,6 +194,7 @@ pub fn save(
 /// The images move first, then the new document is written, then the old document is removed. A
 /// failure at any step undoes the steps before it, so the stamp stays usable under its old name.
 pub fn rename(dir: &Path, slug: &str, name: &str) -> Result<String, String> {
+    crate::migrate::write_allowed()?;
     let mut stamp = load(dir, slug)?;
     let name = clean_name(name);
     stamp.document.meta.title = name.clone();
@@ -230,6 +232,7 @@ pub fn rename(dir: &Path, slug: &str, name: &str) -> Result<String, String> {
 
 /// Deletes a stamp and its images.
 pub fn delete(dir: &Path, slug: &str) -> Result<(), String> {
+    crate::migrate::write_allowed()?;
     let slug = checked(slug)?;
     std::fs::remove_file(file_of(dir, slug))
         .map_err(|e| format!("Cannot delete the stamp: {e}"))?;
