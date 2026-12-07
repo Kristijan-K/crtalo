@@ -9,6 +9,8 @@ mod chart;
 mod chart_source;
 #[allow(dead_code)]
 mod claims;
+#[cfg(test)]
+mod compat_tests;
 mod content;
 mod export;
 mod file_lease;
