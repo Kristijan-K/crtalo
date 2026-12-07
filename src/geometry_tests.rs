@@ -1,5 +1,6 @@
 use super::*;
-use crate::scene::{Bindings, CodeData, TableData, detach_deleted};
+use crate::scene::{Anchor, Bindings, CodeData, TableData, detach_deleted};
+use crate::spatial::DocCache;
 
 fn shape(id: &str, kind: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
     let mut e = Element::new(kind, 0.0, 0.0);
@@ -950,5 +951,531 @@ fn the_ink_cache_stays_bounded() {
     assert_eq!(
         remember(&mut cache, last, || unreachable!("cached")),
         Some([last as f32, 0.0, 1.0, 1.0])
+    );
+}
+
+// Spatial index
+
+/// The world box of each element as it is painted, computed one element at a time.
+fn plain_painted(index: &Index, e: &Element) -> [f32; 4] {
+    let e = resolved_pin(index, e);
+    let strokes = if is_path(&e) {
+        paths(index, &e)
+    } else {
+        Vec::new()
+    };
+    painted_bounds(&e, &strokes)
+}
+
+/// The stored box of an element, rotated, exactly as connectors select targets.
+fn plain_stored_box(e: &Element) -> [f32; 4] {
+    let about = centre(e);
+    let corners = [
+        [e.x, e.y],
+        [e.x + e.w, e.y],
+        [e.x + e.w, e.y + e.h],
+        [e.x, e.y + e.h],
+    ];
+    let points: Vec<Point> = corners
+        .into_iter()
+        .map(|p| rotate(p, about, e.rotation))
+        .collect();
+    [
+        points.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min),
+        points.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min),
+        points
+            .iter()
+            .map(|p| p[0])
+            .fold(f32::NEG_INFINITY, f32::max),
+        points
+            .iter()
+            .map(|p| p[1])
+            .fold(f32::NEG_INFINITY, f32::max),
+    ]
+}
+
+fn overlap(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
+fn draw_rank(d: &Document) -> Vec<usize> {
+    let mut rank = vec![0usize; d.elements.len()];
+    for (at, i) in draw_order(d).into_iter().enumerate() {
+        rank[i] = at;
+    }
+    rank
+}
+
+/// The painted box of every element, computed once for a whole test.
+fn plain_painted_boxes(d: &Document) -> Vec<[f32; 4]> {
+    let index = Index::new(d);
+    d.elements
+        .iter()
+        .map(|e| plain_painted(&index, e))
+        .collect()
+}
+
+fn plain_stored_boxes(d: &Document) -> Vec<[f32; 4]> {
+    d.elements.iter().map(plain_stored_box).collect()
+}
+
+fn brute_query_point(d: &Document, painted: &[[f32; 4]], p: Point, slack: f32) -> Vec<usize> {
+    let rect = [p[0] - slack, p[1] - slack, p[0] + slack, p[1] + slack];
+    let mut found: Vec<usize> = painted
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| overlap(**b, rect))
+        .map(|(i, _)| i)
+        .collect();
+    let rank = draw_rank(d);
+    found.sort_unstable_by_key(|i| std::cmp::Reverse(rank[*i]));
+    found
+}
+
+fn brute_query_rect(d: &Document, painted: &[[f32; 4]], rect: [f32; 4]) -> Vec<usize> {
+    let mut found: Vec<usize> = painted
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| overlap(**b, rect))
+        .map(|(i, _)| i)
+        .collect();
+    let rank = draw_rank(d);
+    found.sort_unstable_by_key(|i| rank[*i]);
+    found
+}
+
+fn brute_query_bindable(d: &Document, stored: &[[f32; 4]], p: Point, radius: f32) -> Vec<usize> {
+    let rect = [p[0] - radius, p[1] - radius, p[0] + radius, p[1] + radius];
+    let mut found: Vec<usize> = d
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(i, e)| {
+            !e.hidden
+                && !is_path(e)
+                && e.kind != "text"
+                && e.kind != "scene"
+                && overlap(stored[*i], rect)
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let rank = draw_rank(d);
+    found.sort_unstable_by_key(|i| std::cmp::Reverse(rank[*i]));
+    found
+}
+
+fn brute_hit_where(
+    d: &Document,
+    x: f32,
+    y: f32,
+    allowed: impl Fn(&Element) -> bool,
+) -> Option<String> {
+    let index = Index::new(d);
+    let slack = 8.0 / d.viewport.zoom;
+    draw_order(d)
+        .into_iter()
+        .rev()
+        .map(|i| &d.elements[i])
+        .find(|e| !e.hidden && allowed(e) && touches(&index, e, [x, y], slack))
+        .map(|e| e.id.clone())
+}
+
+fn brute_hit(d: &Document, x: f32, y: f32) -> Option<String> {
+    brute_hit_where(d, x, y, |_| true)
+}
+
+fn brute_bindable(d: &Document, x: f32, y: f32, radius: f32) -> Option<String> {
+    draw_order(d)
+        .into_iter()
+        .rev()
+        .map(|i| &d.elements[i])
+        .find(|e| {
+            !e.hidden
+                && !is_path(e)
+                && e.kind != "text"
+                && e.kind != "scene"
+                && contains(e, [x, y], radius)
+                && (!matches!(e.kind.as_str(), "frame" | "lane") || !contains(e, [x, y], -radius))
+        })
+        .map(|e| e.id.clone())
+}
+
+/// A document with one of everything the index has to understand: plain and rotated shapes,
+/// ink, text, a labelled connector, Markdown, nested frame and lane content, a mark-bound pin,
+/// hidden content and a frame too large for the cell grid.
+fn spatial_document() -> Document {
+    use crate::scene::{Brush, Hand, MarkdownData, TimelineData};
+    let mut elements = Vec::new();
+    // The giant frame is first so it sits behind everything, as a canvas backdrop would.
+    let mut giant = shape("giant", "frame", -6_000.0, -6_000.0, 12_000.0, 12_000.0);
+    giant.label = Some("Giant".into());
+    elements.push(giant);
+    elements.push(shape("rect", "rect", 40.0, 40.0, 200.0, 120.0));
+    elements.push(shape("ellipse", "ellipse", 300.0, 40.0, 200.0, 120.0));
+    elements.push(shape("diamond", "diamond", 560.0, 40.0, 200.0, 120.0));
+    elements.push(shape("sticky", "sticky", 820.0, 40.0, 160.0, 160.0));
+
+    let mut rotated = shape("rotated", "rect", 40.0, 260.0, 260.0, 60.0);
+    rotated.rotation = 37.0;
+    elements.push(rotated);
+
+    let mut ink = shape("ink", "freehand", 340.0, 250.0, 300.0, 180.0);
+    ink.points = vec![[0.0, 0.0], [60.0, 120.0], [170.0, 30.0], [280.0, 150.0]];
+    ink.style.stroke_width = 6.0;
+    ink.brush = Some(Brush::Ink);
+    ink.hand = Some(Hand::Sketch);
+    elements.push(ink);
+
+    let mut text = shape("text", "text", 700.0, 260.0, 180.0, 40.0);
+    text.label = Some("Hello".into());
+    elements.push(text);
+
+    // Zero-size text and a zero-box line: both are real, hittable content.
+    let mut zero_text = shape("zero-text", "text", 720.0, 400.0, 0.0, 0.0);
+    zero_text.label = Some("zero".into());
+    elements.push(zero_text);
+    let mut zero_line = shape("zero-line", "line", 500.0, 650.0, 0.0, 0.0);
+    zero_line.points = vec![[0.0, 0.0], [120.0, 0.0]];
+    elements.push(zero_line);
+
+    let mut link = arrow("link", Some("rect"), Some("ellipse"));
+    link.label = Some("goes here".into());
+    elements.push(link);
+
+    let mut card = shape("card", "markdown", 40.0, 500.0, 420.0, 320.0);
+    card.markdown = Some(MarkdownData {
+        text: "# Title\n\nBody text that is long enough to fill a card and scroll.".into(),
+        plain: false,
+    });
+    let mut hidden_card = card.clone();
+    elements.push(card);
+    hidden_card.id = "hidden-card".into();
+    hidden_card.x = 500.0;
+    hidden_card.hidden = true;
+    elements.push(hidden_card);
+
+    let mut frame = shape("frame", "frame", 1_000.0, 40.0, 600.0, 400.0);
+    frame.label = Some("Group".into());
+    elements.push(frame);
+    let mut child = shape("child", "ui_card", 1_100.0, 120.0, 280.0, 180.0);
+    child.parent = Some("frame".into());
+    elements.push(child);
+
+    let mut lane = shape("lane", "lane", 1_000.0, 500.0, 700.0, 200.0);
+    lane.label = Some("Lane".into());
+    elements.push(lane);
+    let mut boxed = shape("boxed", "rect", 1_100.0, 560.0, 120.0, 80.0);
+    boxed.parent = Some("lane".into());
+    elements.push(boxed);
+
+    let mut life = shape("life", "timeline", 1_800.0, 40.0, 700.0, 600.0);
+    life.timeline = Some(TimelineData {
+        text: crate::timeline::MILESTONE_EXAMPLE.into(),
+        until: None,
+    });
+    elements.push(life);
+    let mut pin = shape("pin", "ellipse", 1_810.0, 50.0, 26.0, 26.0);
+    pin.pin = true;
+    pin.bindings = Some(Bindings {
+        start_id: Some("life".into()),
+        start_anchor: Some(Anchor::Mark("job".into())),
+        end_id: None,
+        end_anchor: None,
+    });
+    elements.push(pin);
+
+    let mut hidden = shape("hidden", "rect", 900.0, 900.0, 80.0, 80.0);
+    hidden.hidden = true;
+    elements.push(hidden);
+    document(elements)
+}
+
+/// Points worth probing: every element's centre, corners and edge midpoints, the giant frame's
+/// border, and a fixed lattice that covers empty canvas as well as content.
+fn spatial_probe_points(d: &Document) -> Vec<Point> {
+    let mut points = Vec::new();
+    for e in &d.elements {
+        let c = centre(e);
+        points.push(c);
+        for [dx, dy] in [
+            [-0.5, -0.5],
+            [0.5, -0.5],
+            [0.5, 0.5],
+            [-0.5, 0.5],
+            [0.0, -0.5],
+            [0.5, 0.0],
+            [0.0, 0.5],
+            [-0.5, 0.0],
+        ] {
+            points.push([c[0] + e.w * dx, c[1] + e.h * dy]);
+        }
+    }
+    for x in (-6_100..6_100).step_by(1_163) {
+        for y in (-6_100..6_100).step_by(1_163) {
+            points.push([x as f32, y as f32]);
+        }
+    }
+    points
+}
+
+fn spatial_probe_rects(painted: &[[f32; 4]]) -> Vec<[f32; 4]> {
+    let mut rects = Vec::new();
+    for b in painted {
+        let b = *b;
+        rects.push(b);
+        rects.push([b[0] - 25.0, b[1] - 25.0, b[2] + 25.0, b[3] + 25.0]);
+        rects.push([b[0] - 900.0, b[1] - 900.0, b[2] + 900.0, b[3] + 900.0]);
+    }
+    rects.push([-10_000.0, -10_000.0, 10_000.0, 10_000.0]);
+    rects.push([123.0, 456.0, 789.0, 900.0]);
+    rects
+}
+
+fn assert_spatial_matches_brute(d: &Document) {
+    let cache = DocCache::build(d);
+    let painted = plain_painted_boxes(d);
+    let stored = plain_stored_boxes(d);
+    let mut got = Vec::new();
+    for rect in spatial_probe_rects(&painted) {
+        cache.query_rect(rect, &mut got);
+        assert_eq!(got, brute_query_rect(d, &painted, rect), "rect {rect:?}");
+    }
+    for p in spatial_probe_points(d) {
+        for slack in [0.0, 8.0, 30.0] {
+            cache.query_point(p, slack, &mut got);
+            assert_eq!(
+                got,
+                brute_query_point(d, &painted, p, slack),
+                "point {p:?} slack {slack}"
+            );
+        }
+        for radius in [12.0, 50.0] {
+            cache.query_bindable_point(p, radius, &mut got);
+            assert_eq!(
+                got,
+                brute_query_bindable(d, &stored, p, radius),
+                "bindable {p:?} radius {radius}"
+            );
+        }
+    }
+    for p in spatial_probe_points(d) {
+        let plain = brute_hit(d, p[0], p[1]);
+        assert_eq!(d.hit(p[0], p[1]), plain, "hit {p:?}");
+        assert_eq!(hit_where(d, p[0], p[1], |_| true), plain, "hit_where {p:?}");
+        let frames_off = |e: &Element| e.kind != "frame";
+        assert_eq!(
+            hit_where(d, p[0], p[1], frames_off),
+            brute_hit_where(d, p[0], p[1], frames_off),
+            "filtered hit_where {p:?}"
+        );
+        for radius in [12.0, 50.0] {
+            assert_eq!(
+                bindable_near(d, p[0], p[1], radius),
+                brute_bindable(d, p[0], p[1], radius),
+                "bindable near {p:?} radius {radius}"
+            );
+        }
+    }
+    // The last cached answer is the same as a fresh build, not a stale one.
+    let mut cached = Vec::new();
+    DocCache::with_cached(d, |c| {
+        c.query_rect([-6_000.0, -6_000.0, 6_000.0, 6_000.0], &mut cached)
+    });
+    let mut fresh = Vec::new();
+    DocCache::build(d).query_rect([-6_000.0, -6_000.0, 6_000.0, 6_000.0], &mut fresh);
+    assert_eq!(cached, fresh);
+}
+
+#[test]
+fn spatial_queries_match_brute_force_on_every_kind() {
+    assert_spatial_matches_brute(&spatial_document());
+}
+
+#[test]
+fn spatial_index_tracks_the_markdown_cards_that_scroll() {
+    let mut d = spatial_document();
+    let expected: Vec<usize> = d
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| !e.hidden && e.kind == "markdown")
+        .map(|(i, _)| i)
+        .collect();
+    DocCache::with_cached(&d, |cache| {
+        assert_eq!(cache.markdown_indices(), expected.as_slice());
+    });
+    let id = d.elements[expected[0]].id.clone();
+    d.elements[expected[0]].hidden = true;
+    DocCache::with_cached(&d, |cache| {
+        assert!(!cache.markdown_indices().contains(&expected[0]), "{id}");
+    });
+}
+
+#[test]
+fn spatial_cache_invalidates_after_every_kind_of_edit() {
+    let mut d = spatial_document();
+    assert_spatial_matches_brute(&d);
+
+    d.elements[1].x += 700.0;
+    assert_spatial_matches_brute(&d);
+
+    d.elements[2].w += 260.0;
+    d.elements[2].h += 90.0;
+    assert_spatial_matches_brute(&d);
+
+    d.elements[5].rotation = 128.0;
+    assert_spatial_matches_brute(&d);
+
+    d.elements[3].hidden = true;
+    assert_spatial_matches_brute(&d);
+
+    d.elements[4].style.stroke_width = 40.0;
+    assert_spatial_matches_brute(&d);
+
+    let mut added = shape("added", "diamond", 460.0, 620.0, 220.0, 120.0);
+    added.rotation = 12.0;
+    d.elements.push(added);
+    assert_spatial_matches_brute(&d);
+
+    let removed = d.elements.iter().position(|e| e.id == "text").unwrap();
+    d.elements.remove(removed);
+    assert_spatial_matches_brute(&d);
+
+    // Reordering changes which of two overlapping elements is on top.
+    let first = d.elements.iter().position(|e| e.id == "rect").unwrap();
+    let second = d.elements.iter().position(|e| e.id == "ellipse").unwrap();
+    d.elements.swap(first, second);
+    assert_spatial_matches_brute(&d);
+
+    // Re-binding and moving the new target both change the connector's route.
+    let link = d.elements.iter().position(|e| e.id == "link").unwrap();
+    d.elements[link].bindings.as_mut().unwrap().end_id = Some("diamond".into());
+    assert_spatial_matches_brute(&d);
+    let diamond = d.elements.iter().position(|e| e.id == "diamond").unwrap();
+    d.elements[diamond].y += 340.0;
+    assert_spatial_matches_brute(&d);
+
+    // A middle ink point moves paint without moving the box or its endpoints.
+    let ink = d.elements.iter().position(|e| e.id == "ink").unwrap();
+    d.elements[ink].points[1] = [260.0, -180.0];
+    assert_spatial_matches_brute(&d);
+
+    // Moving the pin's host moves the mark, and therefore the pin, without touching the pin.
+    let life = d.elements.iter().position(|e| e.id == "life").unwrap();
+    d.elements[life].y += 120.0;
+    assert_spatial_matches_brute(&d);
+
+    // A pin whose mark goes away falls back to its stored position.
+    if let Some(timeline) = d.elements[life].timeline.as_mut() {
+        timeline.until = Some(1_990.0);
+    }
+    assert_spatial_matches_brute(&d);
+}
+
+#[test]
+fn spatial_hit_parity_at_scale_is_exact_and_fast() {
+    use std::time::Instant;
+    let mut elements = Vec::with_capacity(1_200);
+    for i in 0..1_200 {
+        let column = i % 40;
+        let row = i / 40;
+        let x = column as f32 * 150.0;
+        let y = row as f32 * 95.0;
+        let kind = ["rect", "ellipse", "diamond", "sticky", "rect"][i % 5];
+        let mut e = shape(&format!("s{i}"), kind, x, y, 130.0, 78.0);
+        if i % 7 == 0 {
+            e.rotation = (i % 11) as f32 * 9.0;
+        }
+        if i % 13 == 0 {
+            e.hidden = true;
+        }
+        elements.push(e);
+    }
+    // Long connectors across the field, several of them in the large fallback bucket.
+    for i in 0..12 {
+        let mut e = arrow(&format!("a{i}"), Some("s0"), Some(&format!("s{}", 500 + i)));
+        e.points = vec![
+            [0.0, 0.0],
+            [3_000.0 + i as f32 * 400.0, 300.0 + i as f32 * 230.0],
+        ];
+        elements.push(e);
+    }
+    let d = document(elements);
+    let cache = DocCache::build(&d);
+
+    // A deterministic spread of sample points over the field and its edges.
+    let mut points = Vec::new();
+    for i in 0..60 {
+        let x = -200.0 + (i as f32 * 97.7) % 7_000.0;
+        let y = -200.0 + (i as f32 * 61.3) % 4_200.0;
+        points.push([x, y]);
+    }
+    let mut out = Vec::new();
+    let query_start = Instant::now();
+    for _ in 0..20 {
+        for p in &points {
+            cache.query_point(*p, 8.0, &mut out);
+        }
+    }
+    let query_time = query_start.elapsed();
+
+    let painted = plain_painted_boxes(&d);
+    for p in &points {
+        cache.query_point(*p, 8.0, &mut out);
+        assert_eq!(out, brute_query_point(&d, &painted, *p, 8.0), "point {p:?}");
+        assert_eq!(
+            hit_where(&d, p[0], p[1], |_| true),
+            brute_hit(&d, p[0], p[1]),
+            "hit {p:?}"
+        );
+    }
+    for rect in [
+        [0.0, 0.0, 1_000.0, 600.0],
+        [2_000.0, 500.0, 3_000.0, 1_400.0],
+        [-500.0, -500.0, 6_500.0, 4_500.0],
+    ] {
+        cache.query_rect(rect, &mut out);
+        assert_eq!(out, brute_query_rect(&d, &painted, rect), "rect {rect:?}");
+    }
+    // 1,200 queries of a 1,200-element document. A linear scan would take far longer; this is
+    // deliberately a loose bound so a slow CI machine does not make the test flaky.
+    assert!(
+        query_time.as_millis() < 1_000,
+        "1,200 spatial point queries took {query_time:?}"
+    );
+
+    // One cached build is reused across frames rather than rebuilt per query.
+    let start = Instant::now();
+    for _ in 0..200 {
+        cache.query_point([3_000.0, 400.0], 8.0, &mut out);
+    }
+    assert!(out.len() < 100, "too many candidates: {}", out.len());
+    assert!(
+        start.elapsed().as_millis() < 1_000,
+        "repeated queries were not fast"
+    );
+}
+
+#[test]
+fn a_giant_frame_stays_in_the_fallback_list_and_is_still_found() {
+    let d = spatial_document();
+    let cache = DocCache::build(&d);
+    let giant = cache.index_of("giant").unwrap();
+    // 12,000 square units covers far more than 32 cells of 256 units.
+    assert!(cache.is_large(giant), "the giant frame is not large");
+    assert!(
+        !cache.is_gridded(giant),
+        "the giant frame was copied into the grid"
+    );
+    let mut out = Vec::new();
+    cache.query_point([2_500.0, 2_500.0], 0.0, &mut out);
+    assert!(
+        out.contains(&giant),
+        "a point inside the giant frame missed it"
+    );
+    cache.query_rect([-5_999.0, -5_999.0, -5_990.0, -5_990.0], &mut out);
+    assert!(
+        out.contains(&giant),
+        "a corner of the giant frame missed it"
     );
 }
