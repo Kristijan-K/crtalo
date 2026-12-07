@@ -160,6 +160,8 @@ struct Canvas {
     note: TextEdit,
     /// The window's Markdown scroll, when the test is drawing the live window.
     scroll: Option<HashMap<String, f32>>,
+    /// Whether the test draws the editor's view, which builds past the window's edges.
+    overscan: bool,
 }
 
 impl Canvas {
@@ -171,6 +173,7 @@ impl Canvas {
             assets: Assets::at("/nonexistent/opendraw.assets".into()).blocking(),
             note: TextEdit::new(""),
             scroll: None,
+            overscan: false,
         }
     }
     fn runtime(self) -> Runtime<Canvas> {
@@ -194,6 +197,7 @@ fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     );
     context.only = s.only.as_ref();
     context.scroll = s.scroll.as_ref();
+    context.overscan = s.overscan;
     let root = el().key("root").w_full().h_full().instant_changes();
     super::document(root, &s.document, &context).child(rune::text(s.note.text.clone()).key("note"))
 }
@@ -752,4 +756,50 @@ fn the_window_theme_colours_the_canvas_only_when_the_paper_is_unset() {
         Theme::on_paper(Some("#fbf8f1"), true)
     );
     assert!(!context.follows_theme(&paper_doc));
+}
+
+#[test]
+fn the_editor_builds_half_a_window_past_its_edges_and_other_callers_do_not() {
+    let mut d = Document::default();
+    // 1400 is past the right edge of the 1200-wide window but inside its half-window margin.
+    for (id, x) in [("inside", 100.0), ("margin", 1_400.0), ("far", 5_000.0)] {
+        let mut e = Element::new("rect", x, 100.0);
+        e.id = id.into();
+        d.elements.push(e);
+    }
+    let mut editor = Canvas::new(d.clone());
+    editor.overscan = true;
+    let built = shown(&editor.runtime());
+    assert!(built.contains(&"margin".to_string()), "{built:?}");
+    assert!(!built.contains(&"far".to_string()), "{built:?}");
+    assert_eq!(shown(&Canvas::new(d).runtime()), ["inside"]);
+}
+
+#[test]
+fn a_zoom_change_rebuilds_no_freehand_drawing() {
+    let mut d = Document::default();
+    let mut stroke = Element::new("freehand", 100.0, 100.0);
+    stroke.id = "ink".into();
+    stroke.points = vec![[0.0, 0.0], [80.0, 30.0], [160.0, 10.0]];
+    stroke.brush = Some(Brush::Ink);
+    stroke.style.stroke = "#000000".into();
+    stroke.style.stroke_width = 3.0;
+    d.elements.push(stroke);
+    let mut rect = Element::new("rect", 400.0, 100.0);
+    rect.id = "box".into();
+    d.elements.push(rect);
+    let mut rt = Canvas::new(d).runtime();
+    let before = super::DRAWN.get();
+    rt.update(|s, _| s.viewport.zoom = 2.0);
+    rt.frame(0.016);
+    assert_eq!(
+        super::DRAWN.get() - before,
+        1,
+        "only the rectangle is rebuilt"
+    );
+    assert_eq!(
+        shown(&rt),
+        ["ink", "box"],
+        "the ink is still drawn at the new zoom"
+    );
 }

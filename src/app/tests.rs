@@ -80,6 +80,7 @@ pub(crate) fn state() -> AppState {
         assets: Assets::untitled(),
         dark: Cell::new(false),
         system_dark: Cell::new(false),
+        last_zoom: Cell::new(1.0),
         full_screen: Cell::new(false),
         themes: crate::themes::Themes::load(
             crate::themes::Roots::none(),

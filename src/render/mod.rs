@@ -34,6 +34,10 @@ pub struct RenderContext<'a> {
     /// The window's theme. Only the interactive window sets it, and the canvas uses it only when
     /// the paper is unset or `auto`. Exports and headless renders leave it None.
     pub canvas: Option<Chrome>,
+    /// Build the elements within half a window beyond each edge of the view, so that elements
+    /// scrolling in are already drawn. Only the editor's view sets it; exports and every other
+    /// caller cull exactly to the window.
+    pub overscan: bool,
 }
 
 impl<'a> RenderContext<'a> {
@@ -48,6 +52,7 @@ impl<'a> RenderContext<'a> {
             mine: None,
             scroll: None,
             canvas: None,
+            overscan: false,
         }
     }
 
@@ -188,6 +193,9 @@ struct Local {
     scroll: Option<f32>,
     /// Why a chart's link to a table does not resolve, so the chart draws an error card that says so.
     link_error: Option<String>,
+    /// Drawn in world units under a view box, so that the zoom sizes the wrapper and the drawing
+    /// does not depend on it. See `ink::zoom_free`.
+    unit: bool,
 }
 
 impl Local {
@@ -297,20 +305,35 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         let fringe = 2.0 / zoom.max(1e-9);
         b = [b[0] - fringe, b[1] - fringe, b[2] + fringe, b[3] + fringe];
         let [x, y] = context.to_screen([b[0], b[1]]);
+        // Where the element sits on screen now, and how big its wrapper is.
+        let live_size = [
+            ((b[2] - b[0]) * zoom).max(1.0),
+            ((b[3] - b[1]) * zoom).max(1.0),
+        ];
+        // Freehand ink is drawn in world units, so a zoom change rebuilds nothing for it.
+        let unit = ink::zoom_free(e);
+        let draw_zoom = if unit { 1.0 } else { zoom };
         let local = Local {
             origin: [b[0], b[1]],
-            zoom,
-            size: [
-                ((b[2] - b[0]) * zoom).max(1.0),
-                ((b[3] - b[1]) * zoom).max(1.0),
-            ],
+            zoom: draw_zoom,
+            size: if unit {
+                [(b[2] - b[0]).max(1e-3), (b[3] - b[1]).max(1e-3)]
+            } else {
+                live_size
+            },
             scroll: markdown_scroll(context, e),
             link_error,
+            unit,
         };
-        if x > context.size[0]
-            || y > context.size[1]
-            || x + local.size[0] < 0.0
-            || y + local.size[1] < 0.0
+        let margin = if context.overscan {
+            [context.size[0] * 0.5, context.size[1] * 0.5]
+        } else {
+            [0.0; 2]
+        };
+        if x > context.size[0] + margin[0]
+            || y > context.size[1] + margin[1]
+            || x + live_size[0] < -margin[0]
+            || y + live_size[1] < -margin[1]
         {
             continue;
         }
@@ -322,7 +345,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         // What else the drawing depends on: a connector's targets, and an image's state.
         let mut version = DefaultHasher::new();
         fingerprint(e, &mut version);
-        (theme, zoom.to_bits()).hash(&mut version);
+        (theme, draw_zoom.to_bits()).hash(&mut version);
         // A scrolled card is another drawing, so its scroll is part of what it was drawn from.
         local.scroll.map(f32::to_bits).hash(&mut version);
         if e.kind == "freehand" || e.kind == "timeline" || e.kind == "chart" {
@@ -343,22 +366,27 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         let body = rune::memo(format!("draw-{}", e.id), version.finish(), || {
             #[cfg(test)]
             DRAWN.set(DRAWN.get() + 1);
-            el().absolute(0.0, 0.0)
-                .size(local.size[0], local.size[1])
-                .children(element(
-                    &local,
-                    e,
-                    &theme,
-                    &strokes,
-                    picture.as_ref(),
-                    document.version,
-                    context.mine,
-                ))
+            let body = el().absolute(0.0, 0.0);
+            // A unit drawing takes the size its wrapper is, which the zoom sets.
+            let body = if unit {
+                body.w_full().h_full()
+            } else {
+                body.size(local.size[0], local.size[1])
+            };
+            body.children(element(
+                &local,
+                e,
+                &theme,
+                &strokes,
+                picture.as_ref(),
+                document.version,
+                context.mine,
+            ))
         });
         root = root.child(
             el().key(format!("element-{}", e.id))
                 .absolute(x, y)
-                .size(local.size[0], local.size[1])
+                .size(live_size[0], live_size[1])
                 .layer_opacity(e.style.opacity)
                 .child(body),
         );

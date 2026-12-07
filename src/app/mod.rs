@@ -244,6 +244,9 @@ pub struct AppState {
     pub dark: Cell<bool>,
     /// The system's dark setting as the window last saw it. Settings lists its colours with it.
     pub system_dark: Cell<bool>,
+    /// The zoom the editor last drew at. A frame that changes it skips the overscan margin, so a
+    /// zoom gesture does not build every element twice over. See `render::RenderContext::overscan`.
+    pub last_zoom: Cell<f32>,
     /// Whether the window is in OS full screen as the last view saw it. A presentation enters and
     /// leaves full screen through `Tx::set_full_screen`, and restores it only if it changed it.
     pub full_screen: Cell<bool>,
@@ -495,6 +498,7 @@ impl AppState {
             assets,
             dark: Cell::new(false),
             system_dark: Cell::new(false),
+            last_zoom: Cell::new(1.0),
             full_screen: Cell::new(false),
             themes,
             theme_checked: None,
@@ -549,6 +553,16 @@ impl AppState {
             (true, Some(size)) => size,
             _ => self.canvas_size,
         }
+    }
+
+    /// Whether the view is the editor's. The editor builds a little past its window so that
+    /// panning finds drawings ready. Exports, replays, presentations and canvas-only pictures draw
+    /// exactly to the window.
+    pub fn editor_view(&self) -> bool {
+        !self.canvas_only
+            && self.replay.is_none()
+            && self.replay_bar.is_none()
+            && self.slideshow.is_none()
     }
 
     /// The viewport to draw with: the window's, or what headless flags ask for.
