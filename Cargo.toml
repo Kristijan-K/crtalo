@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2024"
 description = "A local-first diagram and wireframe canvas"
 publish = false
+# `cargo run` keeps starting the app now that the package also builds the console shim `opendraw-cli`.
+default-run = "opendraw"
 
 [dependencies]
 # Rune is pinned to d248a58a (not dev 5b3a5561): dev, and every revision after 5cbe0f9c (#2943, device-pixel
@@ -48,6 +50,10 @@ debug = 0
 
 [profile.test]
 debug = 0
+
+# Stripped symbols make the installed binary smaller on every OS, so no separate strip step is needed.
+[profile.release]
+strip = true
 
 # Rune's `[patch.crates-io]` list at the same rev as `rune` and `rune-kit` (its README, "Add it"):
 # Cargo does not inherit a git dependency's patches. Every Rune line uses one URL and one rev.

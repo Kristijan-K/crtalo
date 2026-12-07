@@ -20,6 +20,7 @@ mod file_lease;
 mod geometry;
 mod import;
 mod ink;
+mod install;
 #[cfg(target_os = "linux")]
 mod linux_backend;
 mod mcp;
@@ -83,7 +84,8 @@ fn main() {
     // Subcommands run before the window or the service starts, so they never need a display.
     let args: Vec<String> = std::env::args().skip(1).collect();
     type Subcommand = fn(&[String]) -> Option<Result<(), String>>;
-    let subcommands: [(&str, Subcommand); 2] = [
+    let subcommands: [(&str, Subcommand); 3] = [
+        ("install", install::run_cli),
         ("service", service_manager::run_cli),
         ("migrate", migrate::run_cli),
     ];
@@ -144,6 +146,9 @@ fn main() {
     if tablet::enabled() && !tablet::start() {
         eprintln!("OpenDraw: no pen pressure, tilt or eraser (it needs an X server and a tablet)");
     }
+    // A Windows update moves the old executable aside; remove those copies now that this one is running.
+    #[cfg(windows)]
+    install::swap::cleanup_stale(&paths::launcher_path());
     // Headless runs (snapshots, scripted runs) write no user files, so they do not upgrade them.
     if !rune::is_headless() {
         migrate::on_startup();

@@ -31,7 +31,7 @@ pub mod scenes;
 mod schema;
 pub mod segments;
 mod shapes;
-mod skill;
+pub(crate) mod skill;
 mod stamp;
 mod state;
 pub mod tidy;
