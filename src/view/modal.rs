@@ -1,6 +1,7 @@
 //! Dialogs.
 use super::{Palette, button, centred, guide, panel, scroll_body, small, title};
 use crate::app::{AppState, Modal};
+use crate::shortcut_text::shortcut_label;
 use crate::themes::Row as ThemeRow;
 use rune::tok::type_;
 use rune::{Color, El, col, el, row, text, text_input};
@@ -269,7 +270,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                     .w(entry_w)
                     .center_y()
                     .gap(10.0)
-                    .child(keycap(keys))
+                    .child(keycap(&shortcut_label(keys)))
                     .child(text(label).font(type_::BODY).color(p.ink).truncate())
             };
             let group = |heading: &str, rows: &[(&str, &str)]| -> El {

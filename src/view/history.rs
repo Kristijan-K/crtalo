@@ -2,6 +2,7 @@
 //! Rename. It sits under the top bar on the right and lists the newest versions first.
 use super::{Palette, button, panel, small, title};
 use crate::app::AppState;
+use crate::shortcut_text::shortcut_label;
 use rune::tok::type_;
 use rune::{El, col, row, text};
 
@@ -23,7 +24,7 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         body = body.child(small(p, "Save this drawing to keep named versions of it."));
     } else {
         body = body.child(
-            button(p, "Save version (Ctrl+Alt+S)", false)
+            button(p, &*shortcut_label("Save version (Ctrl+Alt+S)"), false)
                 .key("history-save")
                 .w_full()
                 .on_press(|s: &mut AppState| s.save_version_now()),

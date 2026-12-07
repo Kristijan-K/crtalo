@@ -6,6 +6,7 @@
 use super::{Palette, button, centred, panel, small, title};
 use crate::app::guide::{Requirement, STEPS};
 use crate::app::{AppState, Modal};
+use crate::shortcut_text::shortcut_label;
 use rune::tok::type_;
 use rune::{Color, Cx, El, el, row, text};
 
@@ -283,7 +284,7 @@ pub(super) fn tour(
         .child(progress)
         .child(title(p, step.title))
         .child(
-            text(step.body)
+            text(shortcut_label(step.body).into_owned())
                 .font(type_::BODY)
                 .color(p.ink)
                 .w_full()
