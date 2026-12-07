@@ -388,6 +388,7 @@ mod tests {
         e
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_rename_that_cannot_move_the_images_leaves_the_stamp_as_it_was() {
         use std::os::unix::fs::PermissionsExt;

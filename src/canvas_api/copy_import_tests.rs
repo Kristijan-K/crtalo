@@ -1,5 +1,6 @@
 use super::*;
 use sha2::{Digest, Sha256};
+#[cfg(unix)]
 use std::os::unix::fs::symlink;
 use uuid::Uuid;
 
@@ -76,6 +77,7 @@ fn only_rune_canvas_json_names_are_imported() {
     fs::remove_dir_all(base).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_linked_file_or_a_linked_folder_is_refused() {
     let (base, root, outside) = setup();
@@ -92,6 +94,7 @@ fn a_linked_file_or_a_linked_folder_is_refused() {
     fs::remove_dir_all(base).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn the_import_folder_must_be_an_existing_absolute_folder_and_not_a_link() {
     let (base, root, _) = setup();
@@ -119,6 +122,7 @@ fn the_import_folder_must_be_an_existing_absolute_folder_and_not_a_link() {
     fs::remove_dir_all(base).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn the_import_folder_itself_cannot_be_swapped_for_a_link() {
     let (base, root, outside) = setup();
@@ -135,6 +139,7 @@ fn the_import_folder_itself_cannot_be_swapped_for_a_link() {
     fs::remove_dir_all(base).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn an_empty_overlong_or_special_file_is_refused() {
     use std::os::unix::net::UnixListener;
@@ -193,6 +198,7 @@ fn a_linked_drawing_keeps_its_elements_bindings_and_checked_images() {
     fs::remove_dir_all(base).unwrap();
 }
 
+#[cfg(unix)]
 #[test]
 fn a_missing_mismatched_or_linked_image_is_refused() {
     let (base, root, outside) = setup();

@@ -1,3 +1,6 @@
+// A release build on Windows is a GUI app, so the Start menu opens no console window (see attach_parent_console).
+#![cfg_attr(windows, windows_subsystem = "windows")]
+
 mod ai;
 mod app;
 mod architecture;
@@ -32,7 +35,9 @@ mod scene_frame;
 mod scene_plan;
 mod scenes;
 mod service;
+mod service_manager;
 mod setup_assistant;
+mod shortcut_text;
 mod spatial;
 mod stamps;
 mod tablet;
@@ -46,7 +51,22 @@ mod view;
 
 use rune::AppSpec;
 
+/// Connects this GUI-subsystem build to the terminal it was started from, so command-line output (`--version`,
+/// `install`, exports) still reaches that terminal. Started from the Start menu there is no parent console and
+/// the call does nothing, so the app opens without a console window.
+#[cfg(windows)]
+fn attach_parent_console() {
+    use windows_sys::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    // SAFETY: AttachConsole takes a process id and no pointers; it fails harmlessly without a parent console.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
 fn main() {
+    // Before any output, so that a terminal the program was started from receives it.
+    #[cfg(windows)]
+    attach_parent_console();
     // Answered before anything else, so neither flag starts Rune or needs a display.
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => {
@@ -60,12 +80,21 @@ fn main() {
         }
         _ => {}
     }
-    if let Some(result) = migrate::run_cli(&std::env::args().skip(1).collect::<Vec<_>>()) {
-        if let Err(e) = result {
-            eprintln!("OpenDraw migrate: {e}");
-            std::process::exit(1);
+    // Subcommands run before the window or the service starts, so they never need a display.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    type Subcommand = fn(&[String]) -> Option<Result<(), String>>;
+    let subcommands: [(&str, Subcommand); 2] = [
+        ("service", service_manager::run_cli),
+        ("migrate", migrate::run_cli),
+    ];
+    for (name, run) in subcommands {
+        if let Some(result) = run(&args) {
+            if let Err(e) = result {
+                eprintln!("OpenDraw {name}: {e}");
+                std::process::exit(1);
+            }
+            return;
         }
-        return;
     }
     if std::env::args().any(|a| a == "--serve") {
         if let Err(e) = service::run() {
@@ -74,7 +103,6 @@ fn main() {
         }
         return;
     }
-    let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(result) = canvas_api::segments::run(&args) {
         if let Err(e) = result {
             eprintln!("OpenDraw video: {e}");

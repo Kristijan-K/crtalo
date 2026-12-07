@@ -5,6 +5,7 @@ use super::Palette;
 use crate::app::text::font_family;
 use crate::app::{AppState, Modal};
 use crate::scene::{Align, Element, Font};
+use crate::shortcut_text::shortcut_label;
 use rune::{Color, El, Key, col, el, text, text_input};
 
 fn rune_align(align: Align) -> rune::Align {
@@ -170,7 +171,7 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
             .padding(8.0)
             .gap(6.0)
             .child(
-                text(hint)
+                text(shortcut_label(hint).into_owned())
                     .font(rune::tok::type_::LABEL)
                     .color(p.muted)
                     .w(width)
