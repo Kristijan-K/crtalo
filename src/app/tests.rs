@@ -1142,10 +1142,13 @@ fn ai_completion_during_a_gesture_lands_when_the_gesture_ends() {
     let mut doc = Document::default();
     doc.elements.push(rect_at("frozen", 100.0, 100.0));
     s.store = Store::new(doc.clone()).unwrap();
+    let ids = vec![doc.elements[0].id.clone()];
+    let cache = gesture::MoveCache::new(&doc, &ids, false);
     s.gesture = Some(Gesture::Move {
         before: doc.clone(),
-        ids: vec!["frozen".into()],
+        ids,
         origin: [0.0, 0.0],
+        cache,
     });
     s.store.document.elements[0].x += 50.0;
     start_job_for(&mut s, "ses_old");
@@ -1201,10 +1204,13 @@ fn wheel_during_cancelled_move_never_persists_intermediate_geometry() {
     s.persistence = Some(Persistence::start(path.clone(), None, s.waker.clone()));
     s.persistence.as_ref().unwrap().save(doc.clone(), 0);
     s.persistence.as_ref().unwrap().flush().unwrap();
+    let ids = vec![doc.elements[0].id.clone()];
+    let cache = gesture::MoveCache::new(&doc, &ids, false);
     s.gesture = Some(Gesture::Move {
         before: doc.clone(),
-        ids: vec![doc.elements[0].id.clone()],
+        ids,
         origin: [0.0, 0.0],
+        cache,
     });
     s.store.document.elements[0].x += 80.0;
     s.wheel(WheelEvent::new(0.0, 50.0));
@@ -5947,6 +5953,420 @@ fn jumping_to_a_scene_moves_the_view_without_saving_or_touching_the_status() {
     );
     drop(s);
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+// --- Interactive editing on large drawings ------------------------------------------------
+
+/// A drawing of `count` rectangles. `target` sits at (300, 300) with a neighbour whose left edge
+/// is at x = 500, so a rightward drag snaps exactly as it does on a small drawing; every other
+/// rectangle is far away, so it costs the document's size without changing the snap answer.
+fn crowded(count: usize) -> AppState {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("target", 300.0, 300.0));
+    doc.elements.push(rect_at("edge", 500.0, 3000.0));
+    doc.elements.push(rect_at("mate-a", 500.0, 500.0));
+    doc.elements.push(rect_at("mate-b", 500.0, 600.0));
+    for i in doc.elements.len()..count.max(4) {
+        let x = 2000.0 + (i % 20) as f32 * 400.0;
+        let y = 5000.0 + (i / 20) as f32 * 300.0;
+        doc.elements.push(rect_at(&format!("filler-{i}"), x, y));
+    }
+    s.store = Store::new(doc).unwrap();
+    s
+}
+
+#[test]
+fn moving_a_shape_snaps_its_edge_to_a_neighbour_and_shows_the_guide() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 500.0, 600.0));
+    s.selected = vec!["a".into()];
+    let mut rt = rt_for(s);
+    // 43 points right would put a's right edge at 503; b's left edge at 500 is 3 away.
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_move(423.0, 350.0);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.snap_guides,
+        vec![[340.0, 300.0, 500.0, 400.0]],
+        "the guide joins the two touching edges"
+    );
+    let a = element_named(&rt.state, "a");
+    assert_eq!((a.x, a.y), (340.0, 300.0), "the right edge lands on b");
+    rt.pointer_up(423.0, 350.0);
+    rt.frame(0.02);
+    assert!(rt.state.snap_guides.is_empty(), "the guide goes at release");
+    assert_eq!(element_named(&rt.state, "a").x, 340.0);
+    assert!(rt.state.store.undo(), "the move is one undo step");
+    assert_eq!(element_named(&rt.state, "a").x, 300.0);
+}
+
+#[test]
+fn ctrl_while_moving_rounds_the_first_selected_shape_to_the_grid() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.selected = vec!["a".into()];
+    let mut rt = rt_for(s);
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods {
+        ctrl: true,
+        ..Mods::default()
+    }));
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_move(423.0, 350.0);
+    rt.frame(0.016);
+    let a = element_named(&rt.state, "a");
+    assert_eq!(
+        (a.x, a.y),
+        (336.0, 304.0),
+        "round(343 / 16) * 16 = 336, round(300 / 16) * 16 = 304"
+    );
+    assert!(
+        rt.state.snap_guides.is_empty(),
+        "the grid replaces neighbour snapping"
+    );
+    rt.pointer_up(423.0, 350.0);
+    rt.frame(0.02);
+    rt.physical_input(rune::PhysicalInput::Modifiers(Mods::default()));
+}
+
+#[test]
+fn escape_cancels_a_move_and_restores_the_drawing_exactly() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.selected = vec!["a".into()];
+    let before = s.store.document.clone();
+    let mut rt = rt_for(s);
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_move(600.0, 500.0);
+    rt.frame(0.016);
+    assert_ne!(rt.state.store.document, before, "the drag moved the shape");
+    rt.key(key(Key::Escape));
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document, before, "Escape puts it back");
+    assert!(!rt.state.store.undo(), "a cancelled move leaves no history");
+}
+
+#[test]
+fn a_multi_selection_move_carries_every_selected_shape_by_the_same_delta() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 500.0, 300.0));
+    s.store.document.elements.push(rect_at("c", 700.0, 300.0));
+    s.selected = vec!["a".into(), "b".into(), "c".into()];
+    let mut rt = rt_for(s);
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_move(417.0, 373.0);
+    rt.frame(0.016);
+    for (id, x) in [("a", 300.0), ("b", 500.0), ("c", 700.0)] {
+        let e = element_named(&rt.state, id);
+        assert_eq!((e.x, e.y), (x + 37.0, 323.0), "{id} keeps its offset");
+    }
+    rt.pointer_up(417.0, 373.0);
+    rt.frame(0.02);
+}
+
+#[test]
+fn snapping_stays_exact_on_a_drawing_of_a_thousand_elements() {
+    let mut s = crowded(1000);
+    s.selected = vec!["target".into()];
+    let mut rt = rt_for(s);
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_move(423.0, 350.0);
+    rt.frame(0.016);
+    assert_eq!(
+        rt.state.snap_guides,
+        vec![[340.0, 300.0, 500.0, 400.0]],
+        "the cache finds the same neighbour among a thousand"
+    );
+    let target = element_named(&rt.state, "target");
+    assert_eq!((target.x, target.y), (340.0, 300.0));
+    rt.pointer_up(423.0, 350.0);
+    rt.frame(0.02);
+    assert!(rt.state.store.undo());
+    assert_eq!(element_named(&rt.state, "target").x, 300.0);
+}
+
+#[test]
+fn a_multi_selection_moves_exactly_on_a_drawing_of_a_thousand_elements() {
+    let mut s = crowded(1000);
+    s.selected = vec!["target".into(), "mate-a".into(), "mate-b".into()];
+    let mut rt = rt_for(s);
+    rt.pointer_down(380.0, 350.0);
+    rt.pointer_move(417.0, 373.0);
+    rt.frame(0.016);
+    for (id, x, y) in [
+        ("target", 300.0, 300.0),
+        ("mate-a", 500.0, 500.0),
+        ("mate-b", 500.0, 600.0),
+    ] {
+        let e = element_named(&rt.state, id);
+        assert_eq!((e.x, e.y), (x + 37.0, y + 23.0), "{id} moved by the drag");
+    }
+    rt.pointer_up(417.0, 373.0);
+    rt.frame(0.02);
+}
+
+/// The snapping scan as it was before the cache: every neighbour's three coordinates against
+/// every moving edge, in document order. The optimized search must agree with it exactly.
+fn slow_snap(
+    document: &Document,
+    ids: &[String],
+    dx: f32,
+    dy: f32,
+    reach: f32,
+    scenes_on: bool,
+) -> (f32, f32, Vec<[f32; 4]>) {
+    let moving: Vec<&Element> = document
+        .elements
+        .iter()
+        .filter(|e| ids.contains(&e.id))
+        .collect();
+    if moving.is_empty() {
+        return (dx, dy, Vec::new());
+    }
+    let (mut l, mut t, mut r, mut b) = (
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    );
+    for e in &moving {
+        l = l.min(e.x);
+        t = t.min(e.y);
+        r = r.max(e.x + e.w);
+        b = b.max(e.y + e.h);
+    }
+    let (l, t, r, b) = (l + dx, t + dy, r + dx, b + dy);
+    let cx = (l + r) / 2.0;
+    let cy = (t + b) / 2.0;
+    let others: Vec<&Element> = document
+        .elements
+        .iter()
+        .filter(|e| {
+            !ids.contains(&e.id) && !e.hidden && super::scene_edit::can_pick_with(scenes_on, e)
+        })
+        .collect();
+    let mut best_x: Option<(f32, f32)> = None;
+    let mut best_y: Option<(f32, f32)> = None;
+    for e in &others {
+        for target in [e.x, e.x + e.w / 2.0, e.x + e.w] {
+            for value in [l, cx, r] {
+                let d = (target - value).abs();
+                if d <= reach && best_x.is_none_or(|(_, bd)| d < bd) {
+                    best_x = Some((target - value, d));
+                }
+            }
+        }
+        for target in [e.y, e.y + e.h / 2.0, e.y + e.h] {
+            for value in [t, cy, b] {
+                let d = (target - value).abs();
+                if d <= reach && best_y.is_none_or(|(_, bd)| d < bd) {
+                    best_y = Some((target - value, d));
+                }
+            }
+        }
+    }
+    let mut guides = Vec::new();
+    let snapped_dx = dx + best_x.map_or(0.0, |(delta, _)| delta);
+    let snapped_dy = dy + best_y.map_or(0.0, |(delta, _)| delta);
+    if let Some((delta, _)) = best_x {
+        guides.push([l + delta, (t + dy).min(t), r + delta, (b + dy).max(b)]);
+    }
+    if let Some((delta, _)) = best_y {
+        guides.push([(l + dx).min(l), t + delta, (r + dx).max(r), b + delta]);
+    }
+    (snapped_dx, snapped_dy, guides)
+}
+
+/// A small deterministic generator, so a failure can be repeated exactly.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 33) as u32
+    }
+
+    fn below(&mut self, bound: u32) -> u32 {
+        self.next() % bound
+    }
+}
+
+#[test]
+fn cached_snapping_matches_the_full_scan_on_ties_and_duplicates() {
+    let mut rng = Lcg(0x5eed);
+    for _ in 0..300 {
+        let mut document = Document::default();
+        for i in 0..4 + rng.below(18) {
+            let mut e = Element::new("rect", 0.0, 0.0);
+            e.id = format!("e{i}");
+            // Multiples of four make coincident edges and equally distant targets common.
+            e.x = (rng.below(60) * 4) as f32;
+            e.y = (rng.below(60) * 4) as f32;
+            e.w = (1 + rng.below(20) * 4) as f32;
+            e.h = (1 + rng.below(20) * 4) as f32;
+            e.hidden = rng.below(8) == 0;
+            if rng.below(12) == 0 {
+                e.kind = "scene".into();
+            }
+            document.elements.push(e);
+        }
+        let ids: Vec<String> = document
+            .elements
+            .iter()
+            .filter(|_| rng.below(3) == 0)
+            .map(|e| e.id.clone())
+            .collect();
+        let ids = if ids.is_empty() {
+            vec![document.elements[0].id.clone()]
+        } else {
+            ids
+        };
+        let dx = rng.below(31) as f32 - 15.0;
+        let dy = rng.below(31) as f32 - 15.0;
+        let reach = 2.0 + rng.below(12) as f32;
+        let scenes_on = rng.below(2) == 0;
+        let cache = super::gesture::MoveCache::new(&document, &ids, scenes_on);
+        let fast = super::gesture::snap_delta(&cache, dx, dy, reach);
+        let slow = slow_snap(&document, &ids, dx, dy, reach, scenes_on);
+        assert_eq!(
+            (fast.0.to_bits(), fast.1.to_bits()),
+            (slow.0.to_bits(), slow.1.to_bits()),
+            "delta differs for ids {ids:?}, dx {dx}, dy {dy}, reach {reach}"
+        );
+        assert_eq!(fast.2.len(), slow.2.len(), "guide count differs");
+        for (a, b) in fast.2.iter().zip(&slow.2) {
+            assert_eq!(
+                a.map(f32::to_bits),
+                b.map(f32::to_bits),
+                "guide differs for ids {ids:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn resizing_a_multi_selection_scales_every_shape_and_escape_restores_it() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 600.0, 300.0));
+    s.selected = vec!["a".into(), "b".into()];
+    let before = s.store.document.clone();
+    let mut rt = rt_for(s);
+    // The shared box is [300, 300, 760, 400]; its south-east handle grows it to 500 by 140.
+    rt.pointer_down(760.0, 400.0);
+    rt.pointer_move(800.0, 440.0);
+    rt.frame(0.016);
+    let a = element_named(&rt.state, "a");
+    let b = element_named(&rt.state, "b");
+    let scale = 500.0 / 460.0;
+    assert!((a.w - 160.0 * scale).abs() < 0.01, "a keeps its share");
+    assert!((a.h - 140.0).abs() < 0.01);
+    assert!((b.x - (300.0 + 300.0 * scale)).abs() < 0.01, "b moves out");
+    assert!((b.w - 160.0 * scale).abs() < 0.01);
+    rt.key(key(Key::Escape));
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document, before, "Escape puts both back");
+    assert!(
+        !rt.state.store.undo(),
+        "a cancelled resize leaves no history"
+    );
+}
+
+#[test]
+fn rotating_a_multi_selection_turns_every_shape_around_the_shared_centre() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.store.document.elements.push(rect_at("b", 600.0, 300.0));
+    s.selected = vec!["a".into(), "b".into()];
+    let before = s.store.document.clone();
+    let mut rt = rt_for(s);
+    // The shared box is [300, 300, 760, 400], so its rotate handle is at (530, 274).
+    rt.pointer_down(530.0, 274.0);
+    rt.pointer_move(700.0, 350.0);
+    rt.frame(0.016);
+    let a = element_named(&rt.state, "a");
+    let b = element_named(&rt.state, "b");
+    assert!((a.rotation - 90.0).abs() < 0.01, "a turned 90 degrees");
+    assert!((a.x + a.w / 2.0 - 530.0).abs() < 0.01);
+    assert!((a.y + a.h / 2.0 - 200.0).abs() < 0.01, "a orbits the pivot");
+    assert!((b.rotation - 90.0).abs() < 0.01);
+    assert!((b.x + b.w / 2.0 - 530.0).abs() < 0.01);
+    assert!((b.y + b.h / 2.0 - 500.0).abs() < 0.01, "b orbits the pivot");
+    rt.key(key(Key::Escape));
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document, before, "Escape puts both back");
+    assert!(
+        !rt.state.store.undo(),
+        "a cancelled rotate leaves no history"
+    );
+}
+
+#[test]
+fn a_marquee_around_a_group_carries_every_member_on_a_large_drawing() {
+    let mut s = crowded(1000);
+    for e in &mut s.store.document.elements {
+        if e.id == "mate-a" || e.id == "mate-b" {
+            e.group = Some("g".into());
+        }
+    }
+    let mut rt = rt_for(s);
+    // Dragging up-left encloses mate-a only; its group must bring mate-b along.
+    rt.pointer_down(670.0, 690.0);
+    rt.pointer_move(490.0, 490.0);
+    rt.pointer_up(490.0, 490.0);
+    rt.frame(0.02);
+    let mut selected = rt.state.selected.clone();
+    selected.sort();
+    assert_eq!(selected, ["mate-a", "mate-b"]);
+}
+
+#[test]
+fn wheel_over_a_covered_markdown_card_pans_the_canvas() {
+    let mut s = wheel_state();
+    // A shape drawn above the card: the hit test must find it, not the card beneath.
+    s.store
+        .document
+        .elements
+        .push(rect_at("cover", 120.0, 120.0));
+    assert!(s.wheel(WheelEvent::new(4.0, -40.0).at(200.0, 180.0)));
+    assert_eq!(
+        s.store.document.viewport.pan_y, -40.0,
+        "the shape above blocks the card's scrolling"
+    );
+    assert_eq!(s.store.document.viewport.pan_x, 4.0);
+    assert!(s.md_scroll.is_empty());
+}
+
+#[test]
+fn the_wheel_only_prunes_stale_markdown_scrolls_when_a_card_is_under_the_pointer() {
+    let mut s = wheel_state();
+    s.md_scroll.insert("gone".into(), 30.0);
+    assert!(s.wheel(WheelEvent::new(0.0, -10.0).at(10.0, 10.0)));
+    assert_eq!(s.store.document.viewport.pan_y, -10.0);
+    assert!(
+        s.md_scroll.contains_key("gone"),
+        "with no card at the pointer the scroll map is not touched"
+    );
+    assert!(s.wheel(WheelEvent::new(0.0, -10.0).at(200.0, 180.0)));
+    assert!(
+        !s.md_scroll.contains_key("gone"),
+        "a card at the pointer prunes the map as before"
+    );
+    assert_eq!(s.md_scroll.get("md"), Some(&10.0));
+}
+
+#[test]
+fn wheel_pans_a_large_drawing_with_no_markdown_card_under_the_pointer() {
+    let mut s = crowded(1000);
+    assert!(s.wheel(WheelEvent::new(5.0, -40.0).at(180.0, 150.0)));
+    assert_eq!(s.store.document.viewport.pan_y, -40.0);
+    assert_eq!(s.store.document.viewport.pan_x, 5.0);
+    assert!(s.md_scroll.is_empty());
 }
 
 // ----- Concurrent jobs and claims (docs design §5 and §9) -----
