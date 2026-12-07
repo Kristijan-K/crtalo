@@ -172,6 +172,22 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 ),
         );
 
+    // The restart offer floats under the settings cluster, so it never covers the toolbar.
+    if s.updates.restart_needed() {
+        root = root.child(
+            panel(p)
+                .key("restart-to-update-panel")
+                .pin(None, Some(72.0), Some(21.0), None)
+                .padding(4.0)
+                .child(
+                    chrome_button(p, "Update installed · Restart", true)
+                        .key("restart-to-update")
+                        .help("An update is installed. Restart OpenDraw to use it; an unsaved drawing is saved first.")
+                        .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.restart_for_update(tx)),
+                ),
+        );
+    }
+
     if s.store.document.elements.is_empty()
         && s.modal == crate::app::Modal::None
         && s.guide.tour.is_none()

@@ -506,4 +506,9 @@ pub fn close(s: &mut AppState, _: &mut Tx) {
     s.cancel_ai();
     // Removes the private image folder of a drawing that was never saved.
     drop(std::mem::replace(&mut s.assets, Assets::untitled()));
+    // A restart from the Updates dialog starts the new build only now, after this window has let go
+    // of its drawing and its lease.
+    if let Some((launcher, args)) = s.updates.take_relaunch() {
+        super::updates::relaunch(&launcher, &args);
+    }
 }

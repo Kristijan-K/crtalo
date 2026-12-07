@@ -37,6 +37,7 @@ pub mod text;
 mod theme;
 pub mod timeline;
 pub(crate) mod tutorial_state;
+pub mod updates;
 
 use crate::scene_frame::{self, SceneReplay};
 pub use assist::{AiPanel, RunView};
@@ -103,6 +104,8 @@ pub enum Modal {
     /// The "My hand" calibration view: the canvas is replaced by six prompts.
     Calibrate,
     Help,
+    /// The Updates dialog, from Help or Settings. See updates.rs.
+    Updates,
     /// The first-run welcome. See guide.rs.
     Welcome,
     ConfirmDiscard,
@@ -198,6 +201,8 @@ pub struct AppState {
     pub tutorials: tutorial_state::TutorialState,
     /// The optional setup guide's page, report and pending reviews.
     pub setup: setup::SetupGuide,
+    /// The install manifest, the update check and any update in progress. See updates.rs.
+    pub updates: updates::UpdateState,
     pub settings_model: TextEdit,
     pub settings_server: TextEdit,
     /// Whether the Settings dialog's model picker is expanded.
@@ -376,6 +381,7 @@ impl AppState {
             None
         };
         let waker = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let updates = updates::UpdateState::new(crate::paths::current(), waker.clone());
         let persistence = opened.as_ref().and_then(|(path, bytes)| {
             (!snapshot_only)
                 .then(|| Persistence::start(path.clone(), Some(bytes.clone()), waker.clone()))
@@ -566,6 +572,7 @@ impl AppState {
             md_scroll: HashMap::new(),
             spinner: 0,
             waker,
+            updates,
             gesture: None,
             space_held: false,
             space_pan: None,
@@ -872,6 +879,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_after(wait);
     }
     let theme_changed = s.theme_tick(now, tx);
+    let updates = s.poll_updates(now, tx);
     let previews = s.files_poll();
     let changed = s.poll(tx) || expired || presenting || theme_changed || previews;
     // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
@@ -879,7 +887,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let settled = s.tiled_view()
         && s.camera
             .settle_if_due(&s.store.document.viewport, Instant::now());
-    changed || settled
+    changed || updates || settled
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());

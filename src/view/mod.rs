@@ -27,6 +27,9 @@ mod style_panel;
 mod timeline_panel;
 mod toolbar;
 mod tutorial_browser;
+mod updates;
+#[cfg(test)]
+mod updates_tests;
 
 use crate::app::{Align2, AppState, Command, Modal, Popover};
 use crate::render::{Theme, overlay};
