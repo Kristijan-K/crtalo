@@ -146,7 +146,21 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
         overlays = overlays.live_offset(s.camera.pan_delta());
     }
     if s.preview.is_none() {
-        overlays = selection(overlays, s, doc, p, &overlay_viewport);
+        // A rigid move draws the selection from the drag-start document, under the same live
+        // delta as the moving elements, so a deferred view rebuilds it exactly where it is on
+        // screen instead of at the live document's new positions.
+        let active = if tiled { s.active_move_layer() } else { None };
+        let rigid = active.is_some() && !s.active_move_has_dependents();
+        let mut layer = el().key("selection-layer").absolute(0.0, 0.0).size(w, h);
+        let selected_from = match active {
+            Some((before, _, _)) if rigid => {
+                layer = layer.live_offset(s.camera.drag_screen_offset());
+                before
+            }
+            _ => doc,
+        };
+        layer = selection(layer, s, selected_from, p, &overlay_viewport);
+        overlays = overlays.child(layer);
     }
     overlays = super::scenes::overlay(overlays, s, p, w, h, &overlay_viewport);
     overlays = changes(overlays, s, p, w, h, &overlay_viewport);

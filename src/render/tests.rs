@@ -1017,6 +1017,16 @@ fn a_tile_element_is_positioned_relative_to_its_tile() {
         theme: Theme,
     }
     fn tile_view(tile: &Tile, _cx: &mut Cx<Tile>) -> El {
+        let fingerprint = element_fingerprint(
+            &tile.element,
+            &tile.theme,
+            tile.zoom,
+            None,
+            &tile.strokes,
+            None,
+            2,
+            None,
+        );
         el().w_full().h_full().child(render_element_into_tile(
             &tile.element,
             &tile.strokes,
@@ -1028,6 +1038,8 @@ fn a_tile_element_is_positioned_relative_to_its_tile() {
             None,
             None,
             None,
+            fingerprint,
+            "test",
         ))
     }
     let mut element = Element::new("rect", 180.0, 150.0);
@@ -1908,5 +1920,269 @@ fn the_active_layer_draws_only_the_dragged_elements_and_moves_by_its_live_offset
     assert!(
         (after[1] - before[1] - 12.0).abs() < 0.01,
         "{before:?} -> {after:?}"
+    );
+}
+
+#[test]
+fn an_unchanged_commit_returns_before_rebuilding_any_tile() {
+    let mut doc = Document::default();
+    for (i, (x, y)) in [(40.0, 40.0), (700.0, 60.0), (60.0, 700.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut e = tile_node("ellipse", x, y, 60.0, 40.0);
+        e.id = format!("e{i}");
+        e.style.fill = "#4c6ef5".into();
+        e.style.stroke = "#1c3faa".into();
+        doc.elements.push(e);
+    }
+    let viewport = Viewport::default();
+    let size = [1200.0, 800.0];
+    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let source = TileSource::new();
+    let none = HashSet::new();
+    {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &none, &viewport, size);
+    }
+    let version = source.version();
+    let generation = source.content_gen();
+    let keys = source.slice_keys();
+    let tiles = source.tile_slices();
+    assert!(tiles.len() >= 3, "{tiles:?}");
+
+    // Repeat commits that hand the tiles exactly what they already hold: no snapshot, no key
+    // change, no rebuild. Before the input gate every one of these cloned the document and
+    // re-prepared every visible element.
+    for _ in 0..5 {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &none, &viewport, size);
+    }
+    assert_eq!(source.content_gen(), generation, "no snapshot is taken");
+    assert_eq!(source.version(), version, "nothing remounts");
+    assert_eq!(source.slice_keys(), keys, "the keys are untouched");
+    assert_eq!(source.tile_slices(), tiles, "every tile is untouched");
+
+    // A viewport shift inside the same tile range is the same content too.
+    let nudged = Viewport {
+        pan_x: -3.0,
+        pan_y: -2.0,
+        zoom: 1.0,
+    };
+    {
+        let context = RenderContext::new(&nudged, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &none, &nudged, size);
+    }
+    assert_eq!(source.content_gen(), generation, "a pan rebuilds no tile");
+
+    // One edit takes one snapshot, and only the tiles it touches change.
+    doc.elements[1].style.fill = "#e8590c".into();
+    doc.version += 1;
+    {
+        let context = RenderContext::new(&nudged, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &none, &nudged, size);
+    }
+    assert_eq!(source.content_gen(), generation + 1);
+    assert_ne!(source.version(), version);
+    let after = source.tile_slices();
+    let changed = after
+        .iter()
+        .zip(&tiles)
+        .filter(|(before, after)| before != after)
+        .count();
+    assert_eq!(changed, 1, "only the edited element's tile changes");
+
+    // The next identical commit is free again.
+    let version = source.version();
+    let generation = source.content_gen();
+    {
+        let context = RenderContext::new(&nudged, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &none, &nudged, size);
+    }
+    assert_eq!(source.content_gen(), generation);
+    assert_eq!(source.version(), version);
+}
+
+/// One element drawn into a tile, for tests that compare what two tiles mount.
+struct OneTileElement {
+    element: Element,
+    strokes: Vec<Vec<Point>>,
+    origin: Point,
+    zoom: f32,
+    theme: Theme,
+    fingerprint: u64,
+}
+
+fn one_tile_element_view(s: &OneTileElement, _cx: &mut Cx<OneTileElement>) -> El {
+    el().w_full().h_full().child(render_element_into_tile(
+        &s.element,
+        &s.strokes,
+        s.origin,
+        s.zoom,
+        &s.theme,
+        None,
+        2,
+        None,
+        None,
+        None,
+        s.fingerprint,
+        "test",
+    ))
+}
+
+/// Draw one element into a tile at `origin` and `zoom`, and return the number of nodes it builds
+/// and every node's rect relative to the element's wrapper, normalized by its size.
+fn drawn_in_tile(
+    element: &Element,
+    origin: Point,
+    zoom: f32,
+    theme: &Theme,
+) -> (usize, Vec<[f32; 4]>) {
+    let strokes: Vec<Vec<Point>> = Vec::new();
+    let fingerprint = element_fingerprint(element, theme, zoom, None, &strokes, None, 2, None);
+    let state = OneTileElement {
+        element: element.clone(),
+        strokes,
+        origin,
+        zoom,
+        theme: *theme,
+        fingerprint,
+    };
+    let env = Env {
+        system_dark: false,
+        scale: 1.0,
+    };
+    // Wide enough that no tile origin puts the element outside the window, where clipping
+    // would change its layout.
+    let mut rt = Runtime::new(state, one_tile_element_view, (3000.0, 1200.0), env);
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let nodes = rt.elements();
+    let wrapper = format!("element-{}", element.id);
+    let base = nodes
+        .iter()
+        .find(|node| node.key.as_deref() == Some(wrapper.as_str()))
+        .unwrap_or_else(|| panic!("{wrapper} is drawn"))
+        .rect;
+    let (w, h) = (base[2].max(1.0), base[3].max(1.0));
+    // The root container above the element moves with the tile, so compare only the element and
+    // what it draws.
+    let drawn: Vec<_> = nodes
+        .iter()
+        .filter(|node| !node.exiting && node.parent.is_some())
+        .collect();
+    let relative = drawn
+        .iter()
+        .map(|node| {
+            [
+                (node.rect[0] - base[0]) / w,
+                (node.rect[1] - base[1]) / h,
+                node.rect[2] / w,
+                node.rect[3] / h,
+            ]
+        })
+        .collect();
+    (drawn.len(), relative)
+}
+
+fn same_rects(a: &[[f32; 4]], b: &[[f32; 4]], tolerance: f32) -> bool {
+    a.len() == b.len()
+        && a.iter().zip(b).all(|(a, b)| {
+            a.iter()
+                .zip(b)
+                .all(|(a, b)| (a - b).abs() <= tolerance * b.abs().max(1.0))
+        })
+}
+
+#[test]
+fn a_freehand_stroke_is_inked_once_for_every_tile_and_zoom() {
+    let theme = theme(None, false);
+    let mut stroke = Element::new("freehand", 120.0, 80.0);
+    stroke.id = "ink-stroke".into();
+    (stroke.w, stroke.h) = (220.0, 140.0);
+    stroke.points = (0..24)
+        .map(|i| [i as f32 * 9.0, 70.0 + (i as f32 * 0.6).sin() * 30.0])
+        .collect();
+    stroke.brush = Some(Brush::Ink);
+    stroke.hand = Some(Hand::Sketch);
+    stroke.style.stroke = "#3a241a".into();
+    stroke.style.stroke_width = 3.0;
+
+    let before = super::ink::ink_builds();
+    let first = drawn_in_tile(&stroke, [0.0, 0.0], 1.0, &theme);
+    assert_eq!(
+        super::ink::ink_builds() - before,
+        1,
+        "the stroke is inked once"
+    );
+    assert!(first.1.len() > 2, "the ink draws its layers: {:?}", first.1);
+
+    // The next tile over draws the same stroke from the cache, at the same wrapper geometry.
+    let shifted = drawn_in_tile(&stroke, [512.0, 0.0], 1.0, &theme);
+    assert_eq!(
+        super::ink::ink_builds() - before,
+        1,
+        "the second tile reuses the ink"
+    );
+    assert_eq!(shifted.0, first.0);
+    assert!(
+        same_rects(&first.1, &shifted.1, 1e-4),
+        "the same stroke draws the same way in every tile: {:?} vs {:?}",
+        first.1,
+        shifted.1
+    );
+
+    // Zooming rebuilds no ink: the drawing is in world units under a view box.
+    let zoomed = drawn_in_tile(&stroke, [0.0, 0.0], 2.0, &theme);
+    assert_eq!(
+        super::ink::ink_builds() - before,
+        1,
+        "a zoom reuses the ink"
+    );
+    assert_eq!(
+        zoomed.0, first.0,
+        "the zoomed stroke keeps its layers and nodes"
+    );
+
+    // Recolouring it is a different drawing, and only then does the ink engine run again.
+    let mut recoloured = stroke.clone();
+    recoloured.style.stroke = "#1c3faa".into();
+    drawn_in_tile(&recoloured, [0.0, 0.0], 1.0, &theme);
+    assert_eq!(
+        super::ink::ink_builds() - before,
+        2,
+        "a new colour inks again"
+    );
+}
+
+#[test]
+fn a_hand_drawn_shape_is_inked_once_for_every_tile_at_one_zoom() {
+    let theme = theme(None, false);
+    let mut shape = Element::new("rect", 200.0, 120.0);
+    shape.id = "hand-rect".into();
+    (shape.w, shape.h) = (240.0, 150.0);
+    shape.hand = Some(Hand::Sketch);
+    shape.style.fill = "#f2e8d5".into();
+    shape.style.stroke = "#3a241a".into();
+    shape.style.stroke_width = 2.0;
+
+    let before = super::ink::ink_builds();
+    let first = drawn_in_tile(&shape, [0.0, 0.0], 1.0, &theme);
+    assert_eq!(super::ink::ink_builds() - before, 1);
+    let shifted = drawn_in_tile(&shape, [512.0, 256.0], 1.0, &theme);
+    assert_eq!(
+        super::ink::ink_builds() - before,
+        1,
+        "another tile at the same zoom reuses the sides"
+    );
+    assert_eq!(shifted.0, first.0);
+    assert!(same_rects(&first.1, &shifted.1, 1e-4));
+
+    // The sides are inked in wrapper points, so a zoom is a new drawing.
+    drawn_in_tile(&shape, [0.0, 0.0], 2.0, &theme);
+    assert_eq!(
+        super::ink::ink_builds() - before,
+        2,
+        "a zoom inks the sides at its own size"
     );
 }

@@ -10,7 +10,76 @@ use crate::geometry::{self, Point};
 use crate::ink::{self, BrushLook, HandProfile, StrokeInput};
 use crate::scene::{Brush, Element, FillStyle, Hand};
 use rune::{Color, El, LineCap, Shape};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
+
+/// Most ink drawings kept at once.
+///
+/// One entry is one freehand stroke or one hand-drawn shape: its already painted, already
+/// triangulated parts in the element's own wrapper. The same entry serves every tile the element
+/// crosses, every later frame and, for a drawing that does not depend on the zoom, every zoom the
+/// canvas settles at. The cache empties when full, as the expanded chart cache does.
+const INK_SHAPE_LIMIT: usize = 4096;
+
+thread_local! {
+    /// Ink drawings by input key, as templates of the element's parts. Cloning a template wraps
+    /// fresh nodes around the same shapes, so nothing is redrawn, filled or triangulated again.
+    static INK_SHAPES: RefCell<HashMap<u64, Rc<Vec<El>>>> = RefCell::default();
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Drawings built rather than reused, so a test can prove the cache is hit.
+    static INK_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many ink drawings have actually been drawn since the process started. Tests only.
+#[cfg(test)]
+pub(crate) fn ink_builds() -> usize {
+    INK_BUILDS.with(std::cell::Cell::get)
+}
+
+/// The key an ink drawing is cached under: the element's own fields, the theme, the zoom it is
+/// drawn at, the wrapper box and its origin, and the taught hand when the element asks for it.
+/// Where the element sits on the canvas is not part of it: paths are drawn in the wrapper, whose
+/// own position moves with the element.
+fn ink_key(e: &Element, local: &Local, theme: &Theme, mine: Option<&HandProfile>) -> u64 {
+    let mut key = DefaultHasher::new();
+    super::fingerprint(e, &mut key);
+    let unit = zoom_free(e);
+    let draw_zoom = if unit { 1.0 } else { local.zoom };
+    (theme, draw_zoom.to_bits(), local.unit).hash(&mut key);
+    if !unit {
+        // A world-unit drawing maps its box onto the wrapper, so the fringe the box carries for
+        // its zoom (and where the wrapper starts) cancels out. Only drawings measured in wrapper
+        // points need them in the key.
+        local.size.map(f32::to_bits).hash(&mut key);
+        local.origin.map(f32::to_bits).hash(&mut key);
+    }
+    if e.hand == Some(Hand::Mine) {
+        super::hand_bits(mine, &mut key);
+    }
+    key.finish()
+}
+
+/// The cached drawing under the key, built once by the closure.
+fn cached_ink(key: u64, build: impl FnOnce() -> Vec<El>) -> Rc<Vec<El>> {
+    INK_SHAPES.with_borrow_mut(|cache| {
+        if let Some(found) = cache.get(&key) {
+            return found.clone();
+        }
+        if cache.len() >= INK_SHAPE_LIMIT {
+            cache.clear();
+        }
+        #[cfg(test)]
+        INK_BUILDS.with(|n| n.set(n.get() + 1));
+        let built = Rc::new(build());
+        cache.insert(key, built.clone());
+        built
+    })
+}
 
 /// Whether a freehand element says enough about how it was drawn to go through the ink engine.
 /// Plain version 1 points with no brush, hand or recording keep the simple polyline they always
@@ -326,7 +395,24 @@ fn paint_polygons(shape: Shape, polygons: &[Vec<Point>], color: Color) -> Shape 
 }
 
 /// A freehand element with a brush, a hand, a `d` path or recorded timing: drawn by `src/ink`.
+///
+/// The drawing is cached against everything it reads, so drawing the same stroke into another
+/// tile, on another frame or at another zoom reuses its painted shapes, its decomposed fills
+/// and their triangulations instead of running the ink engine again.
 pub(super) fn freehand(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    mine: Option<&HandProfile>,
+) -> Vec<El> {
+    let key = ink_key(e, local, theme, mine);
+    cached_ink(key, || freehand_parts(local, e, theme, mine))
+        .as_ref()
+        .clone()
+}
+
+/// The drawing itself, built once per input key.
+fn freehand_parts(
     local: &Local,
     e: &Element,
     theme: &Theme,
@@ -397,7 +483,23 @@ pub(super) fn append_freehand(
 
 /// A rect, ellipse or diamond drawn as separate hand strokes for each side, instead of its exact
 /// outline. The fill still uses the shape's real outline: only the line looks hand drawn.
+///
+/// The drawing is cached against everything it reads, so the sides are inked and filled once for
+/// every tile and every frame at the same zoom, instead of once per tile build.
 pub(super) fn hand_shape(
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    mine: Option<&HandProfile>,
+) -> Vec<El> {
+    let key = ink_key(e, local, theme, mine);
+    cached_ink(key, || hand_shape_parts(local, e, theme, mine))
+        .as_ref()
+        .clone()
+}
+
+/// The drawing itself, built once per input key.
+fn hand_shape_parts(
     local: &Local,
     e: &Element,
     theme: &Theme,

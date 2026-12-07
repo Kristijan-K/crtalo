@@ -44,6 +44,15 @@ pub const TILE_PX: f32 = 512.0;
 /// past this a corrupted viewport would ask for millions of tiles.
 const MAX_TILE_SPAN: i32 = 64;
 
+/// The most tiles a live zoom gesture may mount.
+///
+/// A 512-point tile is about 2 MiB of `Rgba16Float` texture, and Rune's cache budget is 64 MiB, so
+/// zooming out while the tiles still carry the old tile zoom must not mount dozens of them: one
+/// long gesture would evict every cached slice and mount a screenful in a single frame. The live
+/// range keeps the tiles nearest the window up to this many; the settle rebuilds at the new tile
+/// zoom, where the same window needs a handful.
+const MAX_LIVE_ZOOM_TILES: usize = 28;
+
 /// The side of one tile in window points, for a window at `display_scale` (2 on a HiDPI screen).
 ///
 /// Tiles are sized in device pixels so every cached texture costs the same memory: 512 points at
@@ -120,6 +129,9 @@ struct Snapshot {
     world_tile: f32,
     /// For each document element, its rank in `paint_order`.
     paint_rank: Vec<usize>,
+    /// Everything this snapshot draws, without the filter or the visible range: a snapshot with
+    /// the same word can share every element the previous one prepared.
+    content_key: u64,
 }
 
 /// One slice of a tile, ready to build.
@@ -146,6 +158,12 @@ struct TileState {
     /// Every slice key in deterministic back-to-front order.
     keys: Vec<String>,
     snapshot: Option<Snapshot>,
+    /// Every element resolved for `snapshot`, shared by the tiles that draw it and kept across a
+    /// filter or range change that leaves the content alone.
+    prepared: HashMap<usize, Rc<Prepared>>,
+    /// The inputs of the last `sync_content`, as one word. A commit that sends the same inputs
+    /// again returns before rebuilding anything.
+    last_sync_key: Option<u64>,
     visible_range: [i32; 4],
     has_range: bool,
     content_gen: u64,
@@ -162,6 +180,8 @@ impl Default for TileState {
             by_tile: HashMap::new(),
             keys: Vec::new(),
             snapshot: None,
+            prepared: HashMap::new(),
+            last_sync_key: None,
             visible_range: [0; 4],
             has_range: false,
             content_gen: 0,
@@ -292,9 +312,10 @@ impl TileSource {
         let tile_px = tile_points(display_scale);
         let tile_zoom = sanitize_zoom(tile_zoom);
         let world_tile = tile_px / tile_zoom;
-        let range = tile_range(viewport, size, world_tile);
+        let range = live_range(viewport, size, world_tile, tile_zoom);
         let theme = Theme::new(document, context);
-        let paint_rank = paint_ranks(document);
+        // The images this document draws, looked up once: their load state is part of what the
+        // tiles show, so a picture that finishes decoding rebuilds the tiles that hold it.
         let mut pictures = HashMap::new();
         for element in &document.elements {
             if element.kind != "image" {
@@ -306,6 +327,22 @@ impl TileSource {
                     .or_insert_with(|| context.assets.picture(&image.asset));
             }
         }
+        // The gate. Most commits during a gesture re-send exactly what the last one did: a rigid
+        // drag keeps the drag-start document and the same excluded ids, a snap-guide frame only
+        // adds a line to the overlay, and a click elsewhere leaves the drawing alone. Comparing
+        // one word for all of it returns before any of the work below: no document clone, no
+        // element resolved, and no mounted key touched.
+        let content = content_key(document, context, &theme, tile_zoom, tile_px, &pictures);
+        let key = sync_key(content, exclude, range);
+        {
+            let mut state = self.state.borrow_mut();
+            if state.last_sync_key == Some(key) {
+                // The mount priority follows the viewport even when nothing is rebuilt.
+                state.viewport_center = viewport_center(viewport, size);
+                return;
+            }
+        }
+        let paint_rank = paint_ranks(document);
         let snapshot = Snapshot {
             document: document.clone(),
             theme,
@@ -318,13 +355,27 @@ impl TileSource {
             tile_px,
             world_tile,
             paint_rank,
+            content_key: content,
         };
         let coords = tile_coords(range);
-        let (tiles, by_tile) = build_tiles(&snapshot, &coords);
-        let keys = ordered_keys(&by_tile);
 
         let mut guard = self.state.borrow_mut();
         let state = &mut *guard;
+        // A filter or a visible range alone changed: every element is prepared exactly as it was,
+        // so reuse the resolved elements instead of resolving pins, charts and paths again.
+        let mut prepared = if state
+            .snapshot
+            .as_ref()
+            .is_some_and(|snapshot| snapshot.content_key == content)
+        {
+            std::mem::take(&mut state.prepared)
+        } else {
+            HashMap::new()
+        };
+        prepared.retain(|&index, _| index < document.elements.len());
+        let (tiles, by_tile) = build_tiles(&snapshot, &coords, &mut prepared);
+        let keys = ordered_keys(&by_tile);
+
         let first = state.snapshot.is_none();
         let changed = state.keys != keys;
         state.tile_px = tile_px;
@@ -335,8 +386,10 @@ impl TileSource {
         state.by_tile = by_tile;
         state.keys = keys;
         state.snapshot = Some(snapshot);
+        state.prepared = prepared;
         state.visible_range = range;
         state.has_range = true;
+        state.last_sync_key = Some(key);
         state.content_gen = state.content_gen.wrapping_add(1);
         drop(guard);
         if first || changed {
@@ -356,7 +409,7 @@ impl TileSource {
         if !state.has_range {
             return false;
         }
-        let range = tile_range(viewport, size, state.world_tile);
+        let range = live_range(viewport, size, state.world_tile, state.tile_zoom);
         let center = viewport_center(viewport, size);
         if range == state.visible_range {
             state.viewport_center = center;
@@ -371,7 +424,10 @@ impl TileSource {
             .filter(|coord| !state.by_tile.contains_key(coord))
             .collect();
         if !entering.is_empty() {
-            let (tiles, by_tile) = build_tiles(snapshot, &entering);
+            // Elements already resolved for this content generation are shared, so entering tiles
+            // do not resolve every pin, chart link and path in them again.
+            let prepared = &mut state.prepared;
+            let (tiles, by_tile) = build_tiles(snapshot, &entering, prepared);
             for (key, entry) in tiles {
                 state.tiles.insert(key, entry);
             }
@@ -397,6 +453,9 @@ impl TileSource {
         state.keys = keys;
         state.visible_range = range;
         state.viewport_center = center;
+        // The mounted window no longer matches what the last content sync built, so the next
+        // commit must rebuild even if it asks for the same content again.
+        state.last_sync_key = None;
         drop(guard);
         if changed {
             self.version.set(self.version.get().wrapping_add(1));
@@ -427,9 +486,11 @@ impl VirtualItems for TileSource {
     }
 
     /// Mount every tile of an ordinary viewport at once, and budget the long sweeps a very large
-    /// screen or a zoom-out can produce. A budgeted mount fills nearest-first on later frames.
+    /// screen or a zoom-out can produce. A budgeted mount fills nearest-first on later frames; a
+    /// zoom-out's wider ring mounts fewer per frame, so it never fills the cache in one frame.
     fn mount_budget(&self) -> Option<usize> {
-        (self.state.borrow().keys.len() > 24).then_some(12)
+        let keys = self.state.borrow().keys.len();
+        (keys > 24).then_some(if keys > MAX_LIVE_ZOOM_TILES { 8 } else { 12 })
     }
 
     fn mount_priority(&self, key: &str) -> f32 {
@@ -674,6 +735,16 @@ pub fn active_layer(
             .scroll
             .and_then(|scrolls| scrolls.get(&element.id).copied());
         let picture = drawable_picture(&element, |asset| context.assets.picture(asset));
+        let fingerprint = element_fingerprint(
+            &element,
+            &theme,
+            zoom,
+            scroll,
+            &strokes,
+            picture.as_ref(),
+            document.version,
+            context.mine,
+        );
         children.push(render_element_into_tile(
             &element,
             &strokes,
@@ -685,6 +756,8 @@ pub fn active_layer(
             context.mine,
             scroll,
             link_error,
+            fingerprint,
+            "active",
         ));
     }
     el().key("active-layer")
@@ -768,6 +841,16 @@ fn ordered_keys(by_tile: &HashMap<(i32, i32), Vec<String>>) -> Vec<String> {
 /// The world tile range the viewport shows, plus one tile of margin so content entering from an
 /// edge is already mounted.
 fn tile_range(viewport: &Viewport, size: [f32; 2], world_tile: f32) -> [i32; 4] {
+    tile_range_margin(viewport, size, world_tile, 1)
+}
+
+/// The world tile range the viewport shows, grown by `margin` tiles on every side.
+fn tile_range_margin(
+    viewport: &Viewport,
+    size: [f32; 2],
+    world_tile: f32,
+    margin: i32,
+) -> [i32; 4] {
     let zoom = if viewport.zoom.is_finite() && viewport.zoom > 0.0 {
         viewport.zoom
     } else {
@@ -782,16 +865,17 @@ fn tile_range(viewport: &Viewport, size: [f32; 2], world_tile: f32) -> [i32; 4] 
     let y0 = -viewport.pan_y / zoom / world_tile;
     let x1 = (size[0] - viewport.pan_x) / zoom / world_tile;
     let y1 = (size[1] - viewport.pan_y) / zoom / world_tile;
-    let (min_tx, max_tx) = span(x0, x1);
-    let (min_ty, max_ty) = span(y0, y1);
+    let (min_tx, max_tx) = span(x0, x1, margin);
+    let (min_ty, max_ty) = span(y0, y1, margin);
     [min_tx, min_ty, max_tx, max_ty]
 }
 
-/// The tile columns (or rows) a pair of world edges covers, with a one-tile margin and a
+/// The tile columns (or rows) a pair of world edges covers, with `margin` extra tiles and a
 /// defensive cap.
-fn span(a: f32, b: f32) -> (i32, i32) {
-    let low = tile_index(a.min(b)) - 1;
-    let high = tile_index(a.max(b)) + 1;
+fn span(a: f32, b: f32, margin: i32) -> (i32, i32) {
+    let margin = margin.max(0);
+    let low = tile_index(a.min(b)) - margin;
+    let high = tile_index(a.max(b)) + margin;
     let (low, high) = if high.saturating_sub(low) > MAX_TILE_SPAN {
         let centre = low + (high - low) / 2;
         (centre - MAX_TILE_SPAN / 2, centre + MAX_TILE_SPAN / 2)
@@ -801,12 +885,136 @@ fn span(a: f32, b: f32) -> (i32, i32) {
     (low.max(-1_000_000), high.min(1_000_000))
 }
 
+/// The tile range a viewport covers at the tiles' own zoom.
+///
+/// While a zoom gesture stretches the cache, the visible world covers more tiles than the zoom
+/// the tiles were built at. Leave the one-tile margin out then, and keep the ring to the tiles
+/// nearest the window: a long zoom-out must never mount dozens of tiles, and certainly must not
+/// overflow Rune's cache budget in one frame. The settle rebuilds the margin at the new tile zoom.
+fn live_range(viewport: &Viewport, size: [f32; 2], world_tile: f32, tile_zoom: f32) -> [i32; 4] {
+    let zoom = sanitize_zoom(viewport.zoom);
+    let tile_zoom = sanitize_zoom(tile_zoom);
+    if (zoom - tile_zoom).abs() > 1e-5 * tile_zoom.max(1.0) {
+        clamp_live_range(tile_range_margin(viewport, size, world_tile, 0))
+    } else {
+        tile_range(viewport, size, world_tile)
+    }
+}
+
 fn tile_index(value: f32) -> i32 {
     if value.is_finite() {
         value.floor().clamp(-1_000_000.0, 1_000_000.0) as i32
     } else {
         0
     }
+}
+
+/// Keep at most [`MAX_LIVE_ZOOM_TILES`] tiles, dropping rings from the edges of the range while a
+/// zoom gesture is in flight.
+fn clamp_live_range([mut x0, mut y0, mut x1, mut y1]: [i32; 4]) -> [i32; 4] {
+    let limit = MAX_LIVE_ZOOM_TILES as i64;
+    let count = |x0: i32, y0: i32, x1: i32, y1: i32| {
+        i64::from(x1 - x0 + 1).max(1) * i64::from(y1 - y0 + 1).max(1)
+    };
+    while count(x0, y0, x1, y1) > limit {
+        // Shrink the longer side first, one ring at a time, keeping the range centred.
+        let (cols, rows) = (x1 - x0, y1 - y0);
+        if rows >= cols && y1 > y0 {
+            y0 += 1;
+            if count(x0, y0, x1, y1) > limit && y1 > y0 {
+                y1 -= 1;
+            }
+        } else if x1 > x0 {
+            x0 += 1;
+            if count(x0, y0, x1, y1) > limit && x1 > x0 {
+                x1 -= 1;
+            }
+        } else {
+            break;
+        }
+    }
+    [x0, y0, x1, y1]
+}
+
+/// What a content snapshot draws, as one word: the document's geometry, the theme, the zoom and
+/// tile size it is rasterized at, the card scrolls, the caller's filter, the taught hand and the
+/// images' load states. It leaves out what only changes which tiles are mounted, `exclude` and the
+/// visible range, which [`sync_key`] folds in.
+#[allow(clippy::too_many_arguments)]
+fn content_key(
+    document: &Document,
+    context: &RenderContext,
+    theme: &Theme,
+    tile_zoom: f32,
+    tile_px: f32,
+    pictures: &HashMap<String, Picture>,
+) -> u64 {
+    let mut key = DefaultHasher::new();
+    DocCache::with_cached(document, |cache| cache.fingerprint()).hash(&mut key);
+    theme.hash(&mut key);
+    (tile_zoom.to_bits(), tile_px.to_bits()).hash(&mut key);
+    match context.only {
+        Some(only) => {
+            1u8.hash(&mut key);
+            hash_names(only, &mut key);
+        }
+        None => 0u8.hash(&mut key),
+    }
+    match context.scroll {
+        Some(scroll) => {
+            1u8.hash(&mut key);
+            let mut scrolled: Vec<(&str, u32)> = scroll
+                .iter()
+                .map(|(id, value)| (id.as_str(), value.to_bits()))
+                .collect();
+            scrolled.sort_unstable();
+            scrolled.hash(&mut key);
+        }
+        None => 0u8.hash(&mut key),
+    }
+    super::hand_bits(context.mine, &mut key);
+    let mut loaded: Vec<(&str, u64)> = pictures
+        .iter()
+        .map(|(asset, picture)| (asset.as_str(), picture_word(picture)))
+        .collect();
+    loaded.sort_unstable();
+    loaded.hash(&mut key);
+    key.finish()
+}
+
+/// Everything one `sync_content` call hands the tiles, as one word: the content, the ids the
+/// editor draws itself and the visible range. Equal keys mean the mounted tiles are already what
+/// this call would build.
+fn sync_key(content: u64, exclude: &HashSet<String>, range: [i32; 4]) -> u64 {
+    let mut key = DefaultHasher::new();
+    content.hash(&mut key);
+    hash_names(exclude, &mut key);
+    range.hash(&mut key);
+    key.finish()
+}
+
+/// Hash a set of names in sorted order, so a set's iteration order cannot change the word.
+fn hash_names(names: &HashSet<String>, state: &mut impl Hasher) {
+    let mut sorted: Vec<&str> = names.iter().map(String::as_str).collect();
+    sorted.sort_unstable();
+    sorted.hash(state);
+}
+
+/// One image's load state as a word.
+fn picture_word(picture: &Picture) -> u64 {
+    let mut word = DefaultHasher::new();
+    match picture {
+        Picture::Loading => 1u8.hash(&mut word),
+        Picture::Ready(image) => {
+            2u8.hash(&mut word);
+            image.id().hash(&mut word);
+        }
+        Picture::Broken(why) => {
+            3u8.hash(&mut word);
+            why.hash(&mut word);
+        }
+    }
+    word.finish()
 }
 
 fn viewport_center(viewport: &Viewport, size: [f32; 2]) -> [f32; 2] {
@@ -826,14 +1034,14 @@ fn viewport_center(viewport: &Viewport, size: [f32; 2]) -> [f32; 2] {
 fn build_tiles(
     snapshot: &Snapshot,
     coords: &[(i32, i32)],
+    prepared: &mut HashMap<usize, Rc<Prepared>>,
 ) -> (HashMap<String, TileEntry>, HashMap<(i32, i32), Vec<String>>) {
     let index = Index::new(&snapshot.document);
-    let mut prepared: HashMap<usize, Rc<Prepared>> = HashMap::new();
     DocCache::with_cached(&snapshot.document, |cache| {
         let mut tiles = HashMap::new();
         let mut by_tile = HashMap::new();
         for &(tx, ty) in coords {
-            let Some((keys, entries)) = build_tile(snapshot, &index, &mut prepared, cache, tx, ty)
+            let Some((keys, entries)) = build_tile(snapshot, &index, prepared, cache, tx, ty)
             else {
                 continue;
             };
@@ -1011,6 +1219,8 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
             snapshot.mine.as_ref(),
             prepared.scroll,
             prepared.link_error.clone(),
+            prepared.fingerprint,
+            &format!("tile-{}-{}", entry.tx, entry.ty),
         ));
     }
     if !batch.is_empty() {
