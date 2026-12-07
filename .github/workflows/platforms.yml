@@ -20,7 +20,8 @@ permissions:
 
 concurrency:
   group: platforms-${{ github.ref }}
-  cancel-in-progress: true
+  # Runs are started by hand or by a tag, so a second run waits for the first instead of cancelling it.
+  cancel-in-progress: false
 
 jobs:
   platforms:
@@ -42,8 +43,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev \
-            libvulkan1 mesa-vulkan-drivers ffmpeg
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev mesa-vulkan-drivers libvulkan1 libegl1 libgl1-mesa-dri ffmpeg
 
       # rustup reads rust-toolchain.toml. The GitHub runners already have rustup; on Windows the default
       # host toolchain is MSVC, which is what the build expects.
