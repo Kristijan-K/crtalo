@@ -920,6 +920,7 @@ impl AppState {
                 self.store.document.viewport.pan_x += dx;
                 self.store.document.viewport.pan_y += dy;
                 *last = current;
+                self.view_changed();
             }
             None => {}
         }
@@ -1203,7 +1204,7 @@ impl AppState {
             self.store.document.viewport.pan_x += e.dx;
             self.store.document.viewport.pan_y += e.dy;
         }
-        self.queue_save();
+        self.view_changed();
         true
     }
 
@@ -1270,7 +1271,7 @@ impl AppState {
         }
         let middle = [self.canvas_size[0] / 2.0, self.canvas_size[1] / 2.0];
         self.zoom_about(middle, zoom);
-        self.queue_save();
+        self.view_changed();
     }
 
     pub fn zoom_by(&mut self, factor: f32) {
@@ -1295,7 +1296,7 @@ impl AppState {
         next.pan_x = w / 2.0 - (world[0] + world[2]) / 2.0 * next.zoom;
         next.pan_y = h / 2.0 - (world[1] + world[3]) / 2.0 * next.zoom;
         self.store.document.viewport = next;
-        self.queue_save();
+        self.view_changed();
     }
 
     pub(super) fn cancel_gesture(&mut self) {
@@ -1417,6 +1418,7 @@ impl AppState {
         }
         self.store.document.viewport.pan_x += x - last[0];
         self.store.document.viewport.pan_y += y - last[1];
+        self.view_changed();
         self.space_pan = Some([x, y]);
         true
     }
