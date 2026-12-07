@@ -42,7 +42,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev \
+            libvulkan1 mesa-vulkan-drivers ffmpeg
 
       # rustup reads rust-toolchain.toml. The GitHub runners already have rustup; on Windows the default
       # host toolchain is MSVC, which is what the build expects.
