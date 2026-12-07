@@ -664,7 +664,7 @@ impl Svg {
         polygons: &[Vec<[f32; 2]>],
         color: &str,
         opacity: f32,
-        multiply: bool,
+        blend: Blend,
         grain: bool,
     ) {
         let mut d = String::new();
@@ -680,10 +680,10 @@ impl Svg {
             }
             d.push('Z');
         }
-        let blend = if multiply {
-            "style=\"mix-blend-mode:multiply\""
-        } else {
-            ""
+        let blend = match blend {
+            Blend::Over => "",
+            Blend::Multiply => "style=\"mix-blend-mode:multiply\"",
+            Blend::Screen => "style=\"mix-blend-mode:screen\"",
         };
         let filter = if grain { "filter=\"url(#grain)\"" } else { "" };
         let _ = write!(
@@ -701,7 +701,7 @@ impl Svg {
                 &[stroke.outline_polygon()],
                 color,
                 look.opacity,
-                look.blend_on(self.1) == Blend::Multiply,
+                look.blend_on(self.1),
                 look.grain > 0.3,
             );
         }
@@ -1009,7 +1009,7 @@ fn shapes() {
             }));
             svg.strokes(&strokes, Brush::Ink, INKY);
             if let Some(fill) = head.fill {
-                svg.polygons(&[fill], INKY, 1.0, false, false);
+                svg.polygons(&[fill], INKY, 1.0, Blend::Over, false);
             }
         }
     }
