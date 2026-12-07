@@ -132,9 +132,11 @@ pub fn list(folder: &Path) -> Vec<Version> {
 }
 
 /// Writes a new version into `folder` and returns its path. Never overwrites an existing file.
+/// Takes the document by value: it is the caller's own copy, so no second full clone is made just
+/// to put the version's name on it.
 fn write(
     folder: &Path,
-    document: &Document,
+    mut document: Document,
     name: &str,
     automatic: bool,
     when: chrono::NaiveDateTime,
@@ -147,9 +149,8 @@ fn write(
     loop {
         let path = folder.join(format!("{stamp}-{index}{suffix}{SUFFIX}"));
         if !path.exists() {
-            let mut copy = document.clone();
-            copy.meta.title = name.to_owned();
-            persistence::write_private(&path, &persistence::embedded(&copy, images)?)?;
+            document.meta.title = name.to_owned();
+            persistence::write_private(&path, &persistence::embedded(&document, images)?)?;
             return Ok(path);
         }
         index += 1;
@@ -226,8 +227,9 @@ impl AppState {
     }
 
     /// Writes `document` as a version and returns its name. Automatic versions are named by
-    /// what made them; named ones are "Version N, HH:MM".
-    fn save_version(&mut self, document: &Document, automatic: bool) -> Result<String, String> {
+    /// what made them; named ones are "Version N, HH:MM". The document is the caller's copy and
+    /// is written as given apart from the view: one clone per save, not one per step.
+    fn save_version(&mut self, mut document: Document, automatic: bool) -> Result<String, String> {
         let folder = self.version_folder()?;
         let now = chrono::Local::now().naive_local();
         let name = if automatic {
@@ -237,13 +239,10 @@ impl AppState {
             format!("Version {}, {}", named + 1, now.format("%H:%M"))
         };
         // A version keeps the view the file keeps, as the drawing itself does.
-        let kept = Document {
-            viewport: self.file_viewport.clone(),
-            ..document.clone()
-        };
+        document.viewport = self.file_viewport.clone();
         write(
             &folder,
-            &kept,
+            document,
             &name,
             automatic,
             now,
@@ -260,8 +259,7 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        let document = self.store.document.clone();
-        match self.save_version(&document, false) {
+        match self.save_version(self.store.document.clone(), false) {
             Ok(name) => self.status = format!("Saved {name}"),
             Err(e) => self.error = Some(e),
         }
@@ -321,15 +319,17 @@ impl AppState {
             return;
         }
         let current = self.store.document.clone();
-        if let Err(e) = self.save_version(&current, true) {
-            self.error = Some(e);
-            return;
-        }
         // The drawing keeps its own title, paper and palette; the version supplies the content.
         let mut next = version;
         next.meta = current.meta.clone();
         next.viewport = current.viewport.clone();
         next.embed_assets = current.embed_assets;
+        // The current content is kept as an automatic version first. `current` is handed over:
+        // it is no longer needed once its title and view are on `next`.
+        if let Err(e) = self.save_version(current, true) {
+            self.error = Some(e);
+            return;
+        }
         self.versions.preview = None;
         self.commit(next);
         self.refresh_versions();

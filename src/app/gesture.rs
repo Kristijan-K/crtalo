@@ -36,11 +36,145 @@ enum ChartDoubleClick {
     Legend(String),
 }
 
+/// Drag-start facts that keep moving a selection cheap on a large drawing: the moving
+/// elements by index, their union box, and the sorted neighbour coordinates to snap to. Built
+/// once when the drag begins, so no frame scans the whole document.
+pub(super) struct MoveCache {
+    /// Index into `document.elements` and the element's `(x, y)` when the drag began.
+    moving: Vec<(usize, f32, f32)>,
+    /// The union `[left, top, right, bottom]` of the moving boxes at drag start.
+    bounds: [f32; 4],
+    /// The first selected id's drag-start position, which Ctrl grid snapping follows.
+    anchor: Option<(f32, f32)>,
+    /// Neighbour coordinates to snap the left, centre and right edges against.
+    snap_x: SnapAxis,
+    /// The same for the top, centre and bottom edges.
+    snap_y: SnapAxis,
+}
+
+impl MoveCache {
+    pub(super) fn new(document: &Document, ids: &[String], scenes_on: bool) -> Self {
+        let moving_ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let anchor = ids
+            .first()
+            .and_then(|id| document.elements.iter().find(|e| &e.id == id))
+            .map(|e| (e.x, e.y));
+        let mut moving = Vec::with_capacity(moving_ids.len());
+        let (mut l, mut t, mut r, mut b) = (
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        );
+        for (index, e) in document.elements.iter().enumerate() {
+            if !moving_ids.contains(e.id.as_str()) {
+                continue;
+            }
+            moving.push((index, e.x, e.y));
+            l = l.min(e.x);
+            t = t.min(e.y);
+            r = r.max(e.x + e.w);
+            b = b.max(e.y + e.h);
+        }
+        let bounds = if moving.is_empty() {
+            [0.0; 4]
+        } else {
+            [l, t, r, b]
+        };
+        Self {
+            moving,
+            bounds,
+            anchor,
+            snap_x: SnapAxis::new(document, &moving_ids, scenes_on, false),
+            snap_y: SnapAxis::new(document, &moving_ids, scenes_on, true),
+        }
+    }
+}
+
+/// One axis of a move's snap targets: every neighbour's start, centre and end, sorted and
+/// deduplicated. Each coordinate keeps the place of the first neighbour that supplied it, so a
+/// tie between two equally close targets still picks the one the old scan over every element did.
+struct SnapAxis(Vec<(f32, u32)>);
+
+/// A snap coordinate found for one axis.
+#[derive(Clone, Copy)]
+struct SnapHit {
+    delta: f32,
+    distance: f32,
+    order: u32,
+}
+
+impl SnapAxis {
+    fn new(document: &Document, moving: &HashSet<&str>, scenes_on: bool, vertical: bool) -> Self {
+        let mut at: Vec<(f32, u32)> = Vec::with_capacity(document.elements.len() * 3);
+        for (index, e) in document.elements.iter().enumerate() {
+            if moving.contains(e.id.as_str())
+                || e.hidden
+                || !super::scene_edit::can_pick_with(scenes_on, e)
+            {
+                continue;
+            }
+            let (start, size) = if vertical { (e.y, e.h) } else { (e.x, e.w) };
+            let place = (index * 3) as u32;
+            at.push((start, place));
+            at.push((start + size / 2.0, place + 1));
+            at.push((start + size, place + 2));
+        }
+        at.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        at.dedup_by(|a, b| a.0.total_cmp(&b.0).is_eq());
+        Self(at)
+    }
+
+    /// The closest coordinate to `value`. A tie picks the coordinate whose neighbour comes
+    /// first in the document, as the old full scan did.
+    fn nearest(&self, value: f32) -> Option<SnapHit> {
+        let at = self
+            .0
+            .partition_point(|(target, _)| target.total_cmp(&value).is_lt());
+        let lower = at.checked_sub(1).and_then(|i| self.0.get(i)).copied();
+        let upper = self.0.get(at).copied();
+        [lower, upper]
+            .into_iter()
+            .flatten()
+            .map(|(target, order)| SnapHit {
+                delta: target - value,
+                distance: (target - value).abs(),
+                order,
+            })
+            .reduce(|a, b| {
+                if b.distance < a.distance || (b.distance == a.distance && b.order < a.order) {
+                    b
+                } else {
+                    a
+                }
+            })
+    }
+
+    /// The snap for one axis: the moving box's start, centre and end against the neighbours.
+    /// Returns how far to move and how close the match was. Ties keep the earliest target, then
+    /// the earliest moving edge, matching the old nested scan exactly.
+    fn best(&self, values: [f32; 3], reach: f32) -> Option<(f32, f32)> {
+        values
+            .into_iter()
+            .enumerate()
+            .filter_map(|(slot, value)| self.nearest(value).map(|hit| (hit, slot)))
+            .filter(|(hit, _)| hit.distance <= reach)
+            .min_by(|(a, a_slot), (b, b_slot)| {
+                a.distance
+                    .total_cmp(&b.distance)
+                    .then_with(|| a.order.cmp(&b.order))
+                    .then_with(|| a_slot.cmp(b_slot))
+            })
+            .map(|(hit, _)| (hit.delta, hit.distance))
+    }
+}
+
 pub(super) enum Gesture {
     Move {
         before: Document,
         ids: Vec<String>,
         origin: [f32; 2],
+        cache: MoveCache,
     },
     Marquee {
         start: [f32; 2],
@@ -60,14 +194,16 @@ pub(super) enum Gesture {
     },
     Resize {
         before: Document,
-        ids: Vec<String>,
+        /// The elements to rescale, by index, with the copy each frame starts from.
+        moving: Vec<(usize, Element)>,
         handle: Handle,
         bounds0: [f32; 4],
         rotation0: f32,
     },
     Rotate {
         before: Document,
-        ids: Vec<String>,
+        /// The elements to turn, by index, with the copy each frame starts from.
+        moving: Vec<(usize, Element)>,
         pivot: [f32; 2],
         start_angle: f32,
     },
@@ -590,19 +726,23 @@ impl AppState {
                 return;
             };
             if handle == Handle::Rotate {
+                let ids =
+                    crate::architecture::with_lane_members(&self.store.document, &self.selected);
+                let pivot = set.centre();
+                let start_angle = angle(pivot, point);
+                let before = self.store.document.clone();
                 self.gesture = Some(Gesture::Rotate {
-                    before: self.store.document.clone(),
-                    ids: crate::architecture::with_lane_members(
-                        &self.store.document,
-                        &self.selected,
-                    ),
-                    pivot: set.centre(),
-                    start_angle: angle(set.centre(), point),
+                    moving: moving_elements(&before, &ids),
+                    before,
+                    pivot,
+                    start_angle,
                 });
             } else {
+                let ids = annotate::with_marks(&self.store.document, &self.selected);
+                let before = self.store.document.clone();
                 self.gesture = Some(Gesture::Resize {
-                    before: self.store.document.clone(),
-                    ids: annotate::with_marks(&self.store.document, &self.selected),
+                    moving: moving_elements(&before, &ids),
+                    before,
                     handle,
                     bounds0: set.bounds,
                     rotation0: set.rotation,
@@ -704,16 +844,21 @@ impl AppState {
                 self.store.document.elements.extend(duplicates);
                 annotate::continue_pins(&mut self.store.document, &new_ids);
                 self.selected = new_ids.clone();
+                let cache = MoveCache::new(&before, &new_ids, self.scenes_layer);
                 self.gesture = Some(Gesture::Move {
                     before,
                     ids: new_ids,
                     origin: point,
+                    cache,
                 });
             } else {
+                let before = self.store.document.clone();
+                let cache = MoveCache::new(&before, &ids, self.scenes_layer);
                 self.gesture = Some(Gesture::Move {
-                    before: self.store.document.clone(),
+                    before,
                     ids,
                     origin: point,
+                    cache,
                 });
             }
             return;
@@ -732,39 +877,26 @@ impl AppState {
         self.snap_guides.clear();
         let scenes_on = self.scenes_layer;
         match &mut self.gesture {
-            Some(Gesture::Move {
-                before,
-                ids,
-                origin,
-                ..
-            }) => {
+            Some(Gesture::Move { cache, origin, .. }) => {
                 let grid = self.store.document.meta.grid_size;
                 let zoom = self.store.document.viewport.zoom;
                 let (mut dx, mut dy) = (point[0] - origin[0], point[1] - origin[1]);
                 if mods.ctrl {
-                    if let Some(id) = ids.first()
-                        && let Some(old) = before.elements.iter().find(|e| &e.id == id)
-                    {
-                        dx = ((old.x + dx) / grid).round() * grid - old.x;
-                        dy = ((old.y + dy) / grid).round() * grid - old.y;
+                    if let Some((x0, y0)) = cache.anchor {
+                        dx = ((x0 + dx) / grid).round() * grid - x0;
+                        dy = ((y0 + dy) / grid).round() * grid - y0;
                     }
                 } else {
-                    let (sx, sy, guides) =
-                        snap_delta(before, ids, dx, dy, SNAP_REACH / zoom, scenes_on);
+                    let (sx, sy, guides) = snap_delta(cache, dx, dy, SNAP_REACH / zoom);
                     dx = sx;
                     dy = sy;
                     self.snap_guides = guides;
                 }
-                for e in self
-                    .store
-                    .document
-                    .elements
-                    .iter_mut()
-                    .filter(|e| ids.contains(&e.id))
-                {
-                    if let Some(old) = before.elements.iter().find(|old| old.id == e.id) {
-                        e.x = old.x + dx;
-                        e.y = old.y + dy;
+                // Direct indexing, |selected| writes: no scan of the document or of its history.
+                for &(index, x0, y0) in &cache.moving {
+                    if let Some(e) = self.store.document.elements.get_mut(index) {
+                        e.x = x0 + dx;
+                        e.y = y0 + dy;
                     }
                 }
             }
@@ -778,15 +910,14 @@ impl AppState {
             Some(Gesture::Pin { .. }) => {}
             Some(Gesture::Callout { .. }) => {}
             Some(Gesture::Resize {
-                before,
-                ids,
+                moving,
                 handle,
                 bounds0,
                 rotation0,
+                ..
             }) => resize_selection(
                 &mut self.store.document,
-                before,
-                ids,
+                moving,
                 *handle,
                 *bounds0,
                 *rotation0,
@@ -794,10 +925,10 @@ impl AppState {
                 mods,
             ),
             Some(Gesture::Rotate {
-                before,
-                ids,
+                moving,
                 pivot,
                 start_angle,
+                ..
             }) => {
                 let delta = angle(*pivot, point) - *start_angle;
                 let step = if mods.shift {
@@ -810,23 +941,16 @@ impl AppState {
                 } else {
                     delta
                 };
-                for id in ids.iter() {
-                    let Some(e0) = before.elements.iter().find(|e| &e.id == id) else {
-                        continue;
-                    };
+                let degrees = delta.to_degrees();
+                // Direct indexing, |selected| writes: no scan of the document for each element.
+                for (index, e0) in moving.iter() {
                     let centre = geometry::centre(e0);
-                    let moved = geometry::rotate(centre, *pivot, delta.to_degrees());
+                    let moved = geometry::rotate(centre, *pivot, degrees);
                     let (w0, h0, rot0) = (e0.w, e0.h, e0.rotation);
-                    if let Some(e) = self
-                        .store
-                        .document
-                        .elements
-                        .iter_mut()
-                        .find(|e| &e.id == id)
-                    {
+                    if let Some(e) = self.store.document.elements.get_mut(*index) {
                         e.x = moved[0] - w0 / 2.0;
                         e.y = moved[1] - h0 / 2.0;
-                        e.rotation = (rot0 + delta.to_degrees()).rem_euclid(360.0);
+                        e.rotation = (rot0 + degrees).rem_euclid(360.0);
                     }
                 }
             }
@@ -1156,27 +1280,38 @@ impl AppState {
             .map(|e| e.id.clone())
             .collect();
         drop(index);
-        let groups: std::collections::HashSet<String> = self
+        // Membership in what the marquee found is asked once per element, not once per hit.
+        let hits: HashSet<&str> = hit.iter().map(String::as_str).collect();
+        let groups: HashSet<&str> = self
             .store
             .document
             .elements
             .iter()
-            .filter(|e| hit.contains(&e.id))
-            .filter_map(|e| e.group.clone())
+            .filter(|e| hits.contains(e.id.as_str()))
+            .filter_map(|e| e.group.as_deref())
             .collect();
-        if !groups.is_empty() {
-            for e in &self.store.document.elements {
-                if e.group.as_ref().is_some_and(|g| groups.contains(g)) && !hit.contains(&e.id) {
-                    hit.push(e.id.clone());
-                }
-            }
-        }
+        let members: Vec<String> = if groups.is_empty() {
+            Vec::new()
+        } else {
+            self.store
+                .document
+                .elements
+                .iter()
+                .filter(|e| e.group.as_deref().is_some_and(|g| groups.contains(g)))
+                .filter(|e| !hits.contains(e.id.as_str()))
+                .map(|e| e.id.clone())
+                .collect()
+        };
+        drop(hits);
+        hit.extend(members);
+        drop(groups);
         if additive {
-            for id in hit {
-                if !self.selected.contains(&id) {
-                    self.selected.push(id);
-                }
-            }
+            let known: HashSet<&str> = self.selected.iter().map(String::as_str).collect();
+            let added: Vec<String> = hit
+                .into_iter()
+                .filter(|id| !known.contains(id.as_str()))
+                .collect();
+            self.selected.extend(added);
         } else {
             self.selected = hit;
         }
@@ -1213,9 +1348,15 @@ impl AppState {
         if !self.scrolls_markdown() {
             return false;
         }
-        self.forget_stale_scrolls();
         let [wx, wy] = self.screen_to_world(x, y);
         let scenes_on = self.scenes_layer;
+        // Almost every wheel movement is over a drawing with no Markdown card under the
+        // pointer. One pass over the cards' own boxes answers that before the scroll map is
+        // pruned and a hit index is built over the whole document.
+        if !markdown_under(&self.store.document, [wx, wy], scenes_on) {
+            return false;
+        }
+        self.forget_stale_scrolls();
         let Some(id) = crate::geometry::hit_where(&self.store.document, wx, wy, |e| {
             super::scene_edit::can_pick_with(scenes_on, e)
         }) else {
@@ -1583,6 +1724,19 @@ fn travel(a: Point, b: Point) -> f32 {
     (a[0] - b[0]).abs() + (a[1] - b[1]).abs()
 }
 
+/// Whether a Markdown card's own box, turned with it, holds a world point. The wheel usually
+/// moves over drawings with no card at all; this cheap check keeps those from building a hit
+/// index. When a card does hold the point, the caller still hit-tests, so a shape above the card
+/// blocks its scrolling.
+fn markdown_under(document: &Document, point: Point, scenes_on: bool) -> bool {
+    document.elements.iter().any(|e| {
+        e.kind == "markdown" && !e.hidden && super::scene_edit::can_pick_with(scenes_on, e) && {
+            let local = geometry::rotate(point, geometry::centre(e), -e.rotation);
+            local[0] >= e.x && local[0] <= e.x + e.w && local[1] >= e.y && local[1] <= e.y + e.h
+        }
+    })
+}
+
 /// The anchor a connector end takes when it lands on an element at a point: the table row there, or
 /// the timeline milestone nearest the point when it is within 14 units.
 fn anchor_at(document: &Document, id: &str, point: Point) -> Option<crate::scene::Anchor> {
@@ -1649,66 +1803,25 @@ fn run_to_element(original: &Element, world: &[Point]) -> Element {
 }
 
 /// The delta that lines a moving selection's bounding box up with a neighbour's edge or centre
-/// within reach, plus the guide lines to draw for whichever axis snapped.
-fn snap_delta(
-    before: &Document,
-    ids: &[String],
+/// within reach, plus the guide lines to draw for whichever axis snapped. The neighbours' edges
+/// were sorted when the drag began, so each axis costs six binary searches, not a scan of the
+/// document per moving element.
+pub(super) fn snap_delta(
+    cache: &MoveCache,
     dx: f32,
     dy: f32,
     reach: f32,
-    scenes_on: bool,
 ) -> (f32, f32, Vec<[f32; 4]>) {
-    let moving: Vec<&Element> = before
-        .elements
-        .iter()
-        .filter(|e| ids.contains(&e.id))
-        .collect();
-    if moving.is_empty() {
+    if cache.moving.is_empty() {
         return (dx, dy, Vec::new());
     }
-    let (mut l, mut t, mut r, mut b) = (
-        f32::INFINITY,
-        f32::INFINITY,
-        f32::NEG_INFINITY,
-        f32::NEG_INFINITY,
-    );
-    for e in &moving {
-        l = l.min(e.x);
-        t = t.min(e.y);
-        r = r.max(e.x + e.w);
-        b = b.max(e.y + e.h);
-    }
-    let (l, t, r, b) = (l + dx, t + dy, r + dx, b + dy);
+    let [left, top, right, bottom] = cache.bounds;
+    let (l, t, r, b) = (left + dx, top + dy, right + dx, bottom + dy);
     let cx = (l + r) / 2.0;
     let cy = (t + b) / 2.0;
-    let others: Vec<&Element> = before
-        .elements
-        .iter()
-        .filter(|e| {
-            !ids.contains(&e.id) && !e.hidden && super::scene_edit::can_pick_with(scenes_on, e)
-        })
-        .collect();
-    let mut best_x: Option<(f32, f32)> = None;
-    let mut best_y: Option<(f32, f32)> = None;
-    for e in &others {
-        for target in [e.x, e.x + e.w / 2.0, e.x + e.w] {
-            for value in [l, cx, r] {
-                let d = (target - value).abs();
-                if d <= reach && best_x.is_none_or(|(_, bd)| d < bd) {
-                    best_x = Some((target - value, d));
-                }
-            }
-        }
-        for target in [e.y, e.y + e.h / 2.0, e.y + e.h] {
-            for value in [t, cy, b] {
-                let d = (target - value).abs();
-                if d <= reach && best_y.is_none_or(|(_, bd)| d < bd) {
-                    best_y = Some((target - value, d));
-                }
-            }
-        }
-    }
-    let mut guides = Vec::new();
+    let best_x = cache.snap_x.best([l, cx, r], reach);
+    let best_y = cache.snap_y.best([t, cy, b], reach);
+    let mut guides = Vec::with_capacity(2);
     let snapped_dx = dx + best_x.map_or(0.0, |(delta, _)| delta);
     let snapped_dy = dy + best_y.map_or(0.0, |(delta, _)| delta);
     if let Some((delta, _)) = best_x {
@@ -1720,11 +1833,22 @@ fn snap_delta(
     (snapped_dx, snapped_dy, guides)
 }
 
+/// The elements these ids name, by index, with the copy a resize or rotate frame starts from.
+fn moving_elements(document: &Document, ids: &[String]) -> Vec<(usize, Element)> {
+    let wanted: HashSet<&str> = ids.iter().map(String::as_str).collect();
+    document
+        .elements
+        .iter()
+        .enumerate()
+        .filter(|(_, e)| wanted.contains(e.id.as_str()))
+        .map(|(index, e)| (index, e.clone()))
+        .collect()
+}
+
 #[allow(clippy::too_many_arguments)]
 fn resize_selection(
     document: &mut Document,
-    before: &Document,
-    ids: &[String],
+    moving: &[(usize, Element)],
     handle: Handle,
     bounds0: [f32; 4],
     rotation0: f32,
@@ -1788,15 +1912,12 @@ fn resize_selection(
         (bounds0[3] - bounds0[1]).max(0.001),
     );
     let (nw, nh) = (right - left, bottom - top);
-    for id in ids {
-        let Some(e0) = before.elements.iter().find(|e| &e.id == id) else {
-            continue;
-        };
+    for (index, e0) in moving {
         let rx = (e0.x - bounds0[0]) / bw;
         let ry = (e0.y - bounds0[1]) / bh;
         let rw = e0.w / bw;
         let rh = e0.h / bh;
-        if let Some(e) = document.elements.iter_mut().find(|e| &e.id == id) {
+        if let Some(e) = document.elements.get_mut(*index) {
             selection::place_scaled(e, e0, left + rx * nw, top + ry * nh, rw * nw, rh * nh);
         }
     }
