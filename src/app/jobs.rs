@@ -488,6 +488,16 @@ impl AppState {
         }
     }
 
+    /// Whether the follow-up field under the panel has a successful request to continue.
+    /// A failed request gets no follow-up: there is nothing to continue, and Run is the way back.
+    pub fn can_follow_up(&self) -> bool {
+        self.ai_panel
+            .last
+            .as_ref()
+            .and_then(|(session, _)| self.job(session))
+            .is_some_and(|job| matches!(job.state, JobState::Done { .. }))
+    }
+
     /// Continues the last request with the follow-up field's text, re-claiming its area.
     pub fn send_follow_up(&mut self, tx: &mut Tx) {
         if self.gesture.is_some() {
