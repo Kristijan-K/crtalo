@@ -30,16 +30,18 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # System packages for the build. Two crates in Cargo.lock look for system libraries with pkg-config
-      # when they build, unless their "dlopen" feature is on:
+      # System packages for the build. Three crates in Cargo.lock need system libraries when they build or
+      # link, unless their "dlopen" feature is on:
       #   - yeslogic-fontconfig-sys links fontconfig (pkg-config, libfontconfig1-dev);
-      #   - wayland-sys probes wayland-client, wayland-cursor and wayland-egl (libwayland-dev).
+      #   - wayland-sys probes wayland-client, wayland-cursor and wayland-egl (libwayland-dev);
+      #   - xkbcommon (used by rune) links libxkbcommon at link time (libxkbcommon-dev). Clippy does not
+      #     link, so a missing libxkbcommon-dev only shows up in the Test step.
       # The other graphics and window crates load their libraries when the program runs, so they need
       # nothing here. Vulkan or Mesa is only needed to run the GPU tests, which are opt-in.
       - name: Install system build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev
 
       # rustup reads rust-toolchain.toml and installs the pinned toolchain with clippy and rustfmt.
       - name: Install the pinned Rust toolchain

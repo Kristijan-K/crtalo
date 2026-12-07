@@ -21,7 +21,7 @@ Install the build tools and the development libraries. Pick the line for your di
 
 ```bash
 # Debian and Ubuntu
-sudo apt install build-essential pkg-config git libfontconfig1-dev libwayland-dev libvulkan1 mesa-vulkan-drivers
+sudo apt install build-essential pkg-config git libfontconfig1-dev libwayland-dev libxkbcommon-dev libvulkan1 mesa-vulkan-drivers
 sudo apt install ffmpeg            # optional, for MP4 and GIF
 
 # Fedora
