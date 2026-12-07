@@ -2,9 +2,11 @@
 //!
 //! Rendering, hit-testing, bounds and replay all read this one description, so what is drawn,
 //! what is clickable and where connectors attach cannot drift apart. No Rune types.
-use crate::scene::{Align, Anchor, Arrowhead, Document, Element, Font, Route};
+use crate::scene::{Align, Anchor, Arrowhead, Document, Element, Font, Route, Style};
 use std::borrow::Cow;
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub type Point = [f32; 2];
 
@@ -1308,6 +1310,12 @@ fn bounds_with(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
 
 /// `bounds` including everything painted outside it: line width, heads, shadows and titles.
 pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
+    painted(e, strokes, true)
+}
+
+/// `painted_bounds`. `memo` says whether the ink outline may come from the cache; the uncached
+/// answer is the reference the tests compare against.
+fn painted(e: &Element, strokes: &[Vec<Point>], memo: bool) -> [f32; 4] {
     let mut b = bounds_with(e, strokes);
     let width = e.style.stroke_width;
     // An outline paints half its width beyond the path; a transparent one paints nothing.
@@ -1350,29 +1358,12 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
         && outlined
         && (e.brush.is_some() || e.hand.is_some() || e.d.is_some() || !e.time_ms.is_empty())
     {
-        use crate::ink::{self, StrokeInput};
-        use crate::scene::{Brush, Hand};
-        let hand = ink::profile(e.hand.unwrap_or(Hand::Clean));
-        let ink = ink::ink(&StrokeInput {
-            points: &e.points,
-            d: e.d.as_deref(),
-            closed: e.closed,
-            brush: e.brush.unwrap_or(Brush::Ink),
-            hand: &hand,
-            size: e.style.stroke_width,
-            pressure: &e.pressure,
-            tilt: &e.tilt,
-            time_ms: &e.time_ms,
-            seed: &e.id,
-            natural: !e.time_ms.is_empty(),
-        });
-        let outline: Vec<Point> = ink
-            .outlines()
-            .into_iter()
-            .flatten()
-            .map(|p| turned(e, [e.x + p[0], e.y + p[1]]))
-            .collect();
-        if let Some(ink) = bounds_of(&outline) {
+        let ink = if memo {
+            cached_ink_bounds(e)
+        } else {
+            ink_bounds(e)
+        };
+        if let Some(ink) = ink {
             b = union(b, ink);
         }
     }
@@ -1519,6 +1510,145 @@ pub fn painted_bounds(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
         );
     }
     b
+}
+
+/// The painted outline of a hand-drawn stroke from the ink engine, in world coordinates, rotation
+/// included. This is the uncached computation; `cached_ink_bounds` gives the same answer.
+fn ink_bounds(e: &Element) -> Option<[f32; 4]> {
+    use crate::ink::{self, StrokeInput};
+    use crate::scene::{Brush, Hand};
+    let hand = ink::profile(e.hand.unwrap_or(Hand::Clean));
+    let ink = ink::ink(&StrokeInput {
+        points: &e.points,
+        d: e.d.as_deref(),
+        closed: e.closed,
+        brush: e.brush.unwrap_or(Brush::Ink),
+        hand: &hand,
+        size: e.style.stroke_width,
+        pressure: &e.pressure,
+        tilt: &e.tilt,
+        time_ms: &e.time_ms,
+        seed: &e.id,
+        natural: !e.time_ms.is_empty(),
+    });
+    let outline: Vec<Point> = ink
+        .outlines()
+        .into_iter()
+        .flatten()
+        .map(|p| turned(e, [e.x + p[0], e.y + p[1]]))
+        .collect();
+    bounds_of(&outline)
+}
+
+/// Most ink outlines kept at once. The ink engine is the slow part of `painted_bounds`, and a
+/// canvas redraws every frame, so the answers are remembered between frames.
+const INK_CACHE_LIMIT: usize = 16_384;
+
+thread_local! {
+    static INK_BOUNDS: RefCell<HashMap<u64, Option<[f32; 4]>>> = RefCell::default();
+}
+
+/// `ink_bounds`, remembered under a hash of every input it reads.
+fn cached_ink_bounds(e: &Element) -> Option<[f32; 4]> {
+    let key = ink_key(e);
+    INK_BOUNDS.with_borrow_mut(|cache| remember(cache, key, || ink_bounds(e)))
+}
+
+/// The answer under `key`, computed and stored when missing. The store is emptied first when it
+/// is full, so it never grows past `INK_CACHE_LIMIT`.
+fn remember(
+    cache: &mut HashMap<u64, Option<[f32; 4]>>,
+    key: u64,
+    compute: impl FnOnce() -> Option<[f32; 4]>,
+) -> Option<[f32; 4]> {
+    if let Some(found) = cache.get(&key) {
+        return *found;
+    }
+    if cache.len() >= INK_CACHE_LIMIT {
+        cache.clear();
+    }
+    let bounds = compute();
+    cache.insert(key, bounds);
+    bounds
+}
+
+/// A 64-bit hash of every field `ink_bounds` reads. Destructured, so a new field cannot be
+/// left out without a decision here.
+fn ink_key(e: &Element) -> u64 {
+    let Element {
+        id,
+        kind,
+        x,
+        y,
+        w,
+        h,
+        label: _,
+        style,
+        points,
+        bindings: _,
+        rotation,
+        group: _,
+        parent: _,
+        pin: _,
+        locked: _,
+        hidden: _,
+        author: _,
+        stage: _,
+        // Replay settings only; a scene is never painted.
+        scene: _,
+        brush,
+        hand,
+        closed,
+        d,
+        pressure,
+        time_ms,
+        tilt,
+        image: _,
+        code: _,
+        table: _,
+        markdown: _,
+        lane: _,
+        timeline: _,
+        chart: _,
+        source: _,
+    } = e;
+    let Style {
+        stroke_width,
+        stroke: _,
+        fill: _,
+        corner_radius: _,
+        roughness: _,
+        opacity: _,
+        fill_style: _,
+        fill_angle: _,
+        dash: _,
+        route: _,
+        arrow_start: _,
+        arrow_end: _,
+        arrow_size: _,
+        font: _,
+        font_size: _,
+        align: _,
+        text_color: _,
+    } = style;
+    let mut state = DefaultHasher::new();
+    (id, kind, brush, hand, closed, d, time_ms).hash(&mut state);
+    [*x, *y, *w, *h, *rotation, *stroke_width]
+        .map(f32::to_bits)
+        .hash(&mut state);
+    points.len().hash(&mut state);
+    for p in points {
+        p.map(f32::to_bits).hash(&mut state);
+    }
+    pressure.len().hash(&mut state);
+    for v in pressure {
+        v.to_bits().hash(&mut state);
+    }
+    tilt.len().hash(&mut state);
+    for t in tilt {
+        t.map(f32::to_bits).hash(&mut state);
+    }
+    state.finish()
 }
 
 /// The world rectangle `[left, top, right, bottom]` around everything visible.
