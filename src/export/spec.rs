@@ -13,10 +13,11 @@ pub const MIN_SIDE: u32 = 16;
 pub const MAX_SIDE: u32 = 4096;
 /// The shortest replay an export may render, in seconds.
 pub const MIN_SECONDS: f64 = 2.0;
-/// The longest replay an export may render, in seconds.
-pub const MAX_SECONDS: f64 = 60.0;
+/// The longest replay an export may render, in seconds. Five minutes is the ceiling for a plain
+/// replay too, so a long walkthrough does not need scenes just to be longer than a minute.
+pub const MAX_SECONDS: f64 = 300.0;
 /// The longest replay that follows scenes, in seconds. Each scene needs its own share of the time,
-/// so a tour of a dozen scenes is longer than a plain replay can be.
+/// so a tour of a dozen scenes can reach the same ceiling.
 pub const MAX_SCENE_SECONDS: f64 = 300.0;
 /// The replay length used when the caller does not choose one.
 pub const DEFAULT_SECONDS: f64 = 8.0;
@@ -199,6 +200,39 @@ impl Crop {
             Crop::Drawing => "Drawing",
             Crop::Page => "Page",
             Crop::Selection => "Selection",
+        }
+    }
+}
+
+/// Which elements an export includes. The crop decides how they are framed; this decides which
+/// ones are drawn at all.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ExportScope {
+    /// Every element in the drawing.
+    #[default]
+    Everything,
+    /// Only the elements a scene holds: what a presentation shows.
+    Scenes,
+    /// Only the elements of the scene with this id.
+    Scene(String),
+    /// Only the elements no scene holds.
+    Outside,
+}
+
+impl ExportScope {
+    /// Whether the scope needs scenes to exist.
+    pub fn needs_scenes(&self) -> bool {
+        matches!(
+            self,
+            ExportScope::Scenes | ExportScope::Scene(_) | ExportScope::Outside
+        )
+    }
+
+    /// The id of the one scene this scope names, if it names one.
+    pub fn scene(&self) -> Option<&str> {
+        match self {
+            ExportScope::Scene(id) => Some(id),
+            _ => None,
         }
     }
 }
@@ -492,16 +526,16 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_replay_may_run_for_three_minutes_and_a_plain_one_for_one() {
+    fn a_replay_may_run_five_minutes_with_or_without_scenes() {
         let mut request = checks(Format::Mp4);
         request.has_scenes = true;
-        request.seconds = 120.0;
+        request.seconds = 300.0;
         assert!(validate(&request).is_ok());
         request.seconds = MAX_SCENE_SECONDS + 1.0;
         assert_eq!(validate(&request).unwrap_err().field, "seconds");
         request.camera = Camera::Fixed;
-        request.seconds = 120.0;
-        assert_eq!(validate(&request).unwrap_err().field, "seconds");
+        request.seconds = 300.0;
+        assert!(validate(&request).is_ok());
     }
 
     #[test]

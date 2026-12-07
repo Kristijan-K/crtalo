@@ -4,8 +4,8 @@
 //! element and its pen travel are framed the same way wherever the export starts.
 use super::geometry::{self, Rect};
 use super::look;
-use crate::export::spec::Crop;
-use crate::scene::Document;
+use crate::export::spec::{Crop, ExportScope};
+use crate::scene::{Document, Element};
 
 /// The target rectangle for a crop. `selection` holds the ids for [Crop::Selection]; `page` is the
 /// caller's page (the window's 1200×800 page, or a headless drawing's own canvas).
@@ -19,20 +19,97 @@ pub fn content_target(document: &Document, crop: Crop, selection: &[String], pag
     }
 }
 
-/// A video crop also takes in the pen's travel and its tip, as the replay draws them. The whole
-/// page keeps its edges instead: a page video is the page, not a moving crop.
-pub fn video_target(
+/// The ids a scope includes, in document order. None for [ExportScope::Everything], which applies
+/// no filter. Scene elements are never included: they are never painted.
+pub fn scope_ids(document: &Document, scope: &ExportScope) -> Option<Vec<String>> {
+    if scope == &ExportScope::Everything {
+        return None;
+    }
+    let scenes = crate::scenes::scenes(document);
+    let assigned = crate::scenes::assign(document, &scenes);
+    let chosen = scope
+        .scene()
+        .and_then(|id| scenes.iter().position(|scene| scene.id == id));
+    Some(
+        document
+            .elements
+            .iter()
+            .zip(&assigned)
+            .filter(|(e, _)| e.kind != "scene")
+            .filter(|(_, scene)| match scope {
+                ExportScope::Everything => true,
+                ExportScope::Scenes => scene.is_some(),
+                ExportScope::Scene(_) => chosen.is_some() && **scene == chosen,
+                ExportScope::Outside => scene.is_none(),
+            })
+            .map(|(e, _)| e.id.clone())
+            .collect(),
+    )
+}
+
+/// The part of the drawing a scope shows, before a crop: the scene's own rectangle for one scene,
+/// otherwise the ink of its elements with the usual air. The page stands in when there is no ink.
+pub fn scope_bounds(document: &Document, scope: &ExportScope, page: Rect) -> Rect {
+    if let Some(id) = scope.scene()
+        && let Some(rect) = super::scenes::frame_of(document, id)
+    {
+        return rect;
+    }
+    match scope_ids(document, scope) {
+        None => look::padded(look::ink_bounds(document).unwrap_or(page)),
+        Some(ids) => look::padded(
+            look::ink_selection(document, |e| ids.iter().any(|id| id == &e.id)).unwrap_or(page),
+        ),
+    }
+}
+
+/// The target rectangle for a scope and a crop. A drawing crop frames a scope's own ink; one scene
+/// keeps its own rectangle, exactly as the camera shows it.
+pub fn scope_target(
     document: &Document,
+    scope: &ExportScope,
+    crop: Crop,
+    selection: &[String],
+    page: Rect,
+) -> Rect {
+    match crop {
+        Crop::Drawing if scope != &ExportScope::Everything => scope_bounds(document, scope, page),
+        _ => content_target(document, crop, selection, page),
+    }
+}
+
+/// A video crop takes in the pen's travel and its tip, as the replay draws them, but only for the
+/// scope's own elements. The whole page keeps its edges; one scene keeps its own rectangle.
+pub fn scope_video_target(
+    document: &Document,
+    scope: &ExportScope,
     crop: Crop,
     target: Rect,
-    selection: Option<&[String]>,
+    selection: &[String],
     show_tip: bool,
     mine: Option<&crate::ink::HandProfile>,
 ) -> Rect {
-    if crop == Crop::Page {
+    if crop == Crop::Page || (crop == Crop::Drawing && scope.scene().is_some()) {
         return target;
     }
-    let keep = |e: &crate::scene::Element| selection.is_none_or(|ids| ids.contains(&e.id));
+    let ids = match (scope, crop) {
+        (ExportScope::Everything, Crop::Selection) => Some(selection.to_vec()),
+        _ => scope_ids(document, scope),
+    };
+    let keep = |e: &Element| {
+        ids.as_ref()
+            .is_none_or(|ids| ids.iter().any(|id| id == &e.id))
+    };
+    painted_target(document, target, keep, show_tip, mine)
+}
+
+fn painted_target(
+    document: &Document,
+    target: Rect,
+    keep: impl Fn(&Element) -> bool,
+    show_tip: bool,
+    mine: Option<&crate::ink::HandProfile>,
+) -> Rect {
     let painted = crate::replay::painted_bounds(document, mine, keep, show_tip);
     painted.map_or(target, |[x, y, right, bottom]| {
         geometry::union(target, look::padded([x, y, right - x, bottom - y]))
@@ -95,13 +172,91 @@ mod tests {
     fn a_video_crop_keeps_the_target_inside_the_painted_bounds() {
         let document = document();
         let target = content_target(&document, Crop::Drawing, &[], crate::export::spec::PAGE);
-        let painted = video_target(&document, Crop::Drawing, target, None, true, None);
+        let painted = scope_video_target(
+            &document,
+            &ExportScope::Everything,
+            Crop::Drawing,
+            target,
+            &[],
+            true,
+            None,
+        );
         assert!(geometry::inside(target, painted, 0.01));
         let page_target = content_target(&document, Crop::Page, &[], crate::export::spec::PAGE);
         assert_eq!(
-            video_target(&document, Crop::Page, page_target, None, true, None),
+            scope_video_target(
+                &document,
+                &ExportScope::Everything,
+                Crop::Page,
+                page_target,
+                &[],
+                true,
+                None
+            ),
             page_target,
             "a page video keeps the page"
+        );
+    }
+
+    /// Two boxes, one inside a scene and one outside it.
+    fn scoped() -> Document {
+        let mut document = document();
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s".into();
+        // Element::new places the box around its centre; this scene starts at the page corner.
+        (scene.x, scene.y, scene.w, scene.h) = (0.0, 0.0, 400.0, 250.0);
+        scene.scene = Some(crate::scene::SceneSettings {
+            order: 1,
+            ..Default::default()
+        });
+        document.elements.push(scene);
+        document
+    }
+
+    #[test]
+    fn a_scope_lists_the_elements_it_draws_and_never_the_scene_itself() {
+        let document = scoped();
+        assert_eq!(scope_ids(&document, &ExportScope::Everything), None);
+        assert_eq!(
+            scope_ids(&document, &ExportScope::Scenes),
+            Some(vec!["a".to_string()])
+        );
+        assert_eq!(
+            scope_ids(&document, &ExportScope::Outside),
+            Some(vec!["b".to_string()])
+        );
+        assert_eq!(
+            scope_ids(&document, &ExportScope::Scene("s".into())),
+            Some(vec!["a".to_string()])
+        );
+        assert_eq!(
+            scope_ids(&document, &ExportScope::Scene("ghost".into())),
+            Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn one_scene_keeps_its_own_frame_and_other_scopes_use_their_ink() {
+        let document = scoped();
+        let page = crate::export::spec::PAGE;
+        let scene = scope_target(
+            &document,
+            &ExportScope::Scene("s".into()),
+            Crop::Drawing,
+            &[],
+            page,
+        );
+        assert_eq!(scene, [0.0, 0.0, 400.0, 250.0]);
+        let scenes = scope_target(&document, &ExportScope::Scenes, Crop::Drawing, &[], page);
+        assert!(
+            scenes[0] < 100.0 && scenes[0] + scenes[2] < 400.0,
+            "{scenes:?}"
+        );
+        let outside = scope_target(&document, &ExportScope::Outside, Crop::Drawing, &[], page);
+        assert!(outside[0] > 400.0, "{outside:?}");
+        assert_eq!(
+            scope_target(&document, &ExportScope::Scenes, Crop::Page, &[], page),
+            page
         );
     }
 

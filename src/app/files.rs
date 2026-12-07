@@ -27,6 +27,10 @@ pub const THUMB_PIXELS: [u32; 2] = [300, 188];
 const THUMB_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// The extension Save As adds when a name has none.
 pub const EXTENSION: &str = ".rune-canvas.json";
+/// The folder drawings saved in a general folder go in.
+pub const DRAWINGS_FOLDER: &str = "Drawings";
+/// The folder exports go in, beside the drawings folder.
+pub const EXPORTS_FOLDER: &str = "Exports";
 
 /// Keys of the dialog's text fields, for focus.
 pub const FILTER_KEY: &str = "files-filter";
@@ -199,9 +203,10 @@ impl FilesDialog {
         }
     }
 
-    /// Save As: the full path the name stands for, or why it cannot be used.
+    /// Save As: the full path the name stands for, or why it cannot be used. Drawings keep to a
+    /// Drawings folder inside the one being browsed.
     pub fn target(&self) -> Result<PathBuf, String> {
-        Ok(self.folder.join(file_name(&self.name.text)?))
+        Ok(drawings_folder(&self.folder).join(file_name(&self.name.text)?))
     }
 
     /// The size the saved file and its images folder will take, in words.
@@ -388,6 +393,62 @@ pub fn display(path: &Path) -> String {
     path.display().to_string()
 }
 
+/// Whether this folder already is where drawings live: a Drawings folder, or OpenDraw's own.
+fn holds_drawings(folder: &Path) -> bool {
+    named(folder, DRAWINGS_FOLDER)
+        || super::document::drawings_directory().is_ok_and(|dir| dir == folder)
+}
+
+fn named(folder: &Path, name: &str) -> bool {
+    folder
+        .file_name()
+        .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case(name))
+}
+
+/// The folder called `name` inside `folder`, using an existing spelling of it when there is one, so
+/// a `drawings` folder made by hand is not joined by a second `Drawings`.
+fn subfolder(folder: &Path, name: &str) -> PathBuf {
+    if let Ok(read) = std::fs::read_dir(folder) {
+        for item in read.flatten() {
+            if item
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(name)
+                && item.path().is_dir()
+            {
+                return item.path();
+            }
+        }
+    }
+    folder.join(name)
+}
+
+/// Where a drawing saved in `folder` really goes: a Drawings folder inside it. A folder that is
+/// already a drawings folder, or OpenDraw's own, is used as it is.
+pub fn drawings_folder(folder: &Path) -> PathBuf {
+    if holds_drawings(folder) {
+        folder.to_path_buf()
+    } else {
+        subfolder(folder, DRAWINGS_FOLDER)
+    }
+}
+
+/// Where exports of a drawing at `file` go: Exports beside the drawing's Drawings folder. An
+/// unsaved drawing has no folder of its own yet, so it keeps the desktop chooser's own place.
+pub fn exports_folder(file: Option<&Path>) -> Option<PathBuf> {
+    let base = file.and_then(Path::parent)?.to_path_buf();
+    if named(&base, EXPORTS_FOLDER) {
+        return Some(base);
+    }
+    if named(&base, DRAWINGS_FOLDER) {
+        return Some(match base.parent() {
+            Some(parent) => subfolder(parent, EXPORTS_FOLDER),
+            None => base.join(EXPORTS_FOLDER),
+        });
+    }
+    Some(subfolder(&base, EXPORTS_FOLDER))
+}
+
 pub fn human_bytes(bytes: u64) -> String {
     const KB: f64 = 1024.0;
     let b = bytes as f64;
@@ -473,7 +534,7 @@ impl AppState {
             thumbs_seen: 0,
             selected: None,
             filter: TextEdit::new(""),
-            name: TextEdit::new(free_name(&folder, &stem)),
+            name: TextEdit::new(free_name(&drawings_folder(&folder), &stem)),
             path_edit: None,
             new_folder: None,
             embed,
@@ -1193,6 +1254,28 @@ mod tests {
         }
         assert_eq!(label(Path::new("/x/plan.rune-canvas.json")), "plan");
         assert_eq!(label(Path::new("/x/old.json")), "old");
+    }
+
+    #[test]
+    fn drawings_and_exports_keep_to_their_own_folders() {
+        let dir = temp("folders");
+        let drawings = dir.join("Drawings");
+        assert_eq!(drawings_folder(&dir), drawings);
+        std::fs::create_dir_all(&drawings).unwrap();
+        assert_eq!(drawings_folder(&drawings), drawings);
+        let nested = drawings.join("Nested");
+        assert_eq!(drawings_folder(&nested), nested.join("Drawings"));
+
+        let file = drawings.join("plan.rune-canvas.json");
+        assert_eq!(exports_folder(Some(&file)), Some(dir.join("Exports")));
+        let loose = dir.join("loose.rune-canvas.json");
+        assert_eq!(exports_folder(Some(&loose)), Some(dir.join("Exports")));
+        assert_eq!(exports_folder(None), None);
+
+        // A hand-made lowercase folder is used as it is, not joined by a second spelling.
+        std::fs::create_dir_all(dir.join("exports")).unwrap();
+        assert_eq!(exports_folder(Some(&loose)), Some(dir.join("exports")));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

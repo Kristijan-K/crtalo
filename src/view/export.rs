@@ -4,14 +4,14 @@
 //! window option renders a window around the drawing; it is not a recording of UI activity.
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::{AppState, ExportPaceMode, ExportSizeMode};
-use crate::export::spec::{self, Camera, Crop, Format, Orientation, Theme};
+use crate::export::spec::{self, Camera, Crop, ExportScope, Format, Orientation, Theme};
 use rune::tok::type_;
 use rune::{Color, El, col, el, row, text, text_input};
 
 pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let width = 640.0_f32.min(w - 32.0);
-    // The card sizes to its content, up to 540 px and the window. Long content scrolls.
-    let max_height = 540.0_f32.min(h - 32.0);
+    // The card sizes to its content, up to 640 px and the window. Long content scrolls.
+    let max_height = 640.0_f32.min(h - 32.0);
     let shade = el()
         .key("export-shade")
         .absolute(0.0, 0.0)
@@ -40,6 +40,8 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
     body = body.child(small(p, "FORMAT")).child(formats);
 
     if !s.export.chrome {
+        body = body.child(small(p, "CONTENT")).child(content_rows(s, p));
+
         let mut crops = row().gap(6.0);
         for crop in Crop::ALL {
             let active = s.export.crop == crop;
@@ -196,7 +198,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
     if s.export.chrome {
         body = body.child(small(
             p,
-            "The app window shows the whole drawing. Crop, size and orientation do not apply.",
+            "The app window shows the whole drawing. Content, crop, size and orientation do not apply.",
         ));
     }
     if let Some(error) = &s.export.error {
@@ -232,6 +234,116 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
         .child(actions);
 
     root.child(shade).child(centred(w, h, card))
+}
+
+/// Everything, the scenes, one scene or the elements outside them; with the scene scopes, a chip
+/// for all scenes and each numbered one.
+fn content_rows(s: &AppState, p: &Palette) -> El {
+    let choices = s.export_scene_choices();
+    let scope = &s.export.scope;
+    let mut scopes = row().gap(6.0).flex_wrap();
+    let offered = [
+        (
+            ExportScope::Everything,
+            "export-scope-everything",
+            "Everything",
+            "Draw every element in the drawing",
+        ),
+        (
+            ExportScope::Scenes,
+            "export-scope-scenes",
+            "Scenes",
+            "Only the elements a scene holds, as a presentation shows them",
+        ),
+        (
+            ExportScope::Outside,
+            "export-scope-outside",
+            "Outside scenes",
+            "Only the elements no scene holds, as a presentation's closing overview shows them",
+        ),
+    ];
+    for (candidate, key, label, help) in offered {
+        let active = match (&candidate, scope) {
+            (ExportScope::Everything, ExportScope::Everything) => true,
+            (ExportScope::Scenes, ExportScope::Scenes) => true,
+            (ExportScope::Outside, ExportScope::Outside) => true,
+            _ => false,
+        };
+        let no_scenes = candidate.needs_scenes() && choices.is_empty();
+        let mut control = button(p, label, active)
+            .key(key)
+            .label(help)
+            .on_press(move |s: &mut AppState| s.set_export_scope(candidate.clone()));
+        if no_scenes {
+            control = control.help("This drawing has no scenes").opacity(0.45);
+        }
+        scopes = scopes.child(control);
+    }
+    let hint = match scope {
+        ExportScope::Everything => "Every element",
+        ExportScope::Scenes => "What a presentation shows",
+        ExportScope::Scene(_) => "The scene's own frame",
+        ExportScope::Outside => "Elements no scene holds",
+    };
+    let mut lines = col().w_full().gap(6.0).child(
+        row()
+            .gap(10.0)
+            .center_y()
+            .child(scopes)
+            .child(small(p, hint)),
+    );
+    if matches!(scope, ExportScope::Scenes | ExportScope::Scene(_)) {
+        let mut scenes = row().w_full().gap(6.0).flex_wrap().child(
+            button(p, "All scenes", *scope == ExportScope::Scenes)
+                .key("export-scope-all-scenes")
+                .label("Every scene")
+                .help("All the scenes in order, framed together")
+                .on_press(|s: &mut AppState| s.set_export_scope(ExportScope::Scenes)),
+        );
+        for (i, (id, order, label, members)) in choices.into_iter().enumerate() {
+            let text = scene_chip_text(order, &label);
+            let help = format!(
+                "Scene {order}{}: {members} element{}",
+                if label.trim().is_empty() {
+                    String::new()
+                } else {
+                    format!(" · {label}")
+                },
+                if members == 1 { "" } else { "s" }
+            );
+            let chosen = scope == &ExportScope::Scene(id.clone());
+            scenes = scenes.child(
+                button(p, text, chosen)
+                    .key(format!("export-scope-scene-{i}"))
+                    .label(help.clone())
+                    .help(help)
+                    .on_press(move |s: &mut AppState| {
+                        s.set_export_scope(ExportScope::Scene(id.clone()))
+                    }),
+            );
+        }
+        lines = lines.child(
+            row()
+                .gap(8.0)
+                .center_y()
+                .child(small(p, "SCENE"))
+                .child(scenes),
+        );
+    }
+    lines
+}
+
+fn scene_chip_text(order: u32, label: &str) -> String {
+    let label = label.trim();
+    if label.is_empty() {
+        return format!("{order}");
+    }
+    let mut text = format!("{order} · {label}");
+    if text.chars().count() > 30 {
+        text = text.chars().take(29).collect::<String>();
+        text.push('…');
+    }
+    text
 }
 
 /// Fixed or Scenes, and with Scenes the captions choice.

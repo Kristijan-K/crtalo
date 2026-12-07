@@ -136,7 +136,7 @@ File > Replay drawing follows scenes (or frames) in order; the scrubber has numb
 Ctrl+O (File > Open…) and Ctrl+Shift+S (File > Save as…) open OpenDraw's own file dialog. On the left are your recent folders (up to 8) and the usual places: the OpenDraw folder, Home, Desktop, Documents, Downloads and Pictures. **Other folder…** opens the desktop's folder chooser for anything else. The right side lists the current folder's subfolders and drawings, with each drawing's date and size (its images included). Hidden files and `name.assets` folders are left out.
 
 - **Open** shows up to 8 recent drawings as preview cards above the folder list. Type to filter both. Double-click a drawing, or select it and press Enter. A recent drawing that was moved or deleted is greyed out with a **Remove** button.
-- **Save As** starts in the current drawing's folder, else the newest recent folder, and suggests a name that is free there. Drawings already in the folder are dimmed. A taken name is flagged as you type, and saving under it is refused. You can make a **New folder**. **Single file** puts the images inside the file, and the dialog estimates the size the drawing will take. File > *Save as single file…* opens the same dialog with Single file ticked.
+- **Save As** starts in the current drawing's folder, else the newest recent folder, and suggests a name that is free there. A drawing saved in a general folder goes into a **Drawings** folder inside it, made on the first save; the footer shows the full path. A folder that is already called Drawings, or OpenDraw's own folder, is used as it is. Drawings already in the folder are dimmed. A taken name is flagged as you type, and saving under it is refused. You can make a **New folder**. **Single file** puts the images inside the file, and the dialog estimates the size the drawing will take. File > *Save as single file…* opens the same dialog with Single file ticked.
 - **Keys.** ↑/↓ move through the list, Enter opens or saves, Alt+↑ goes up a folder, Alt+← goes back, Backspace in an empty Open filter goes up, Ctrl+L types a path (`~` works), and Esc closes the dialog.
 
 The File menu also lists the 5 most recent drawings. Recents are kept in `~/.local/share/opendraw/recent.json` and are written only by the editor window. Snapshot, video and headless runs never read or change them; `OPENDRAW_RECENT_FILE` points a run at another list. A preview is drawn once in the background at 300×188 and kept in `~/.local/share/opendraw/thumbnails/` (about 10–30 KB each). A preview is drawn again when the drawing or the theme changes, and previews older than 30 days are deleted. Drawings over 4 MB get no preview.
@@ -159,7 +159,7 @@ Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are r
 
 ### Export
 
-File > Export opens one dialog for PNG, SVG, PDF, MP4 and GIF. It can crop to the drawing, the page or the selection; choose light or dark; use the drawing's own proportions or an exact landscape/portrait size; set a replay length (2–60 seconds, or up to 180 seconds for a scene-following replay) and show the pen; and, for PNG, MP4 and GIF, render the app window around the drawing. The replay bar's **Export…** button opens the same dialog for the replay. `--export` (see [Command line](#command-line)) writes PNG, SVG and PDF, and the headless service writes all five formats. These formats are available:
+File > Export opens one dialog for PNG, SVG, PDF, MP4 and GIF. **Content** chooses everything, only the elements the scenes hold (what a presentation shows), one numbered scene, or only the elements outside every scene; **Crop** then frames it to the drawing, the page or the selection. Choose light or dark; use the drawing's own proportions or an exact landscape/portrait size; set a replay length (2–300 seconds) and show the pen; and, for PNG, MP4 and GIF, render the app window around the drawing. Exports of a saved drawing start in an **Exports** folder beside its Drawings folder. The replay bar's **Export…** button opens the same dialog for the replay. `--export` (see [Command line](#command-line)) writes PNG, SVG and PDF, and the headless service writes all five formats. These formats are available:
 
 - **PNG**: the chosen crop, in the chosen theme and without the dot grid. The output can be the drawing's own proportions or an exact size up to 4,096 pixels per side; the headless service defaults to 1,600 pixels on the longer side, while the command line keeps its 8,000-pixel limit. An empty drawing cannot be exported from the command line.
 - **SVG**: vector paths with pictures embedded. A picture with a crop or redaction is embedded as pixels with them applied, never as its original file. The drawing keeps the untouched source image in its assets folder, so a redacted export is not proof that the original is gone.
@@ -171,7 +171,7 @@ The **App window** option renders a 1280×800 window with the drawing and the ap
 
 Excalidraw drawings can still be pasted in; OpenDraw no longer writes them.
 
-Save As and every export need a new path, so they never replace an unrelated file. Rendering goes to a hidden file beside the destination and then links it into place, so a file created after the dialog closed is never overwritten.
+Save As and every export need a new path, so they never replace an unrelated file. Rendering goes to a hidden file beside the destination and then links it into place, so a file created after the dialog closed is never overwritten. Drawings saved in a general folder go into its `Drawings` folder, and exports of a saved drawing go into the `Exports` folder beside it.
 
 ### AI in the app
 
@@ -437,6 +437,8 @@ The `--video`, `--script`, `--keys`, `--pointer` and `--duration` flags come fro
 | `name.assets/` | Images for that drawing, named by SHA-256. Move or copy it with the JSON file, or save a single-file drawing instead |
 | `name.history/` | Named versions of that drawing. Automatic "Before restore" versions end in `-auto` |
 | `~/Pictures/OpenDraw/` | Default folder for Save, and the OpenDraw place in Open and Save As. Files are named with the date and an index, such as `2026-12-03-1.rune-canvas.json` |
+| `Drawings/` | Made inside a general folder when a drawing is saved there in Save As, so drawings do not mix with other files |
+| `Exports/` | Where an export of a saved drawing starts, beside its `Drawings` folder |
 | `~/.local/share/opendraw/recovery/` | Recovery copies of unsaved drawings. `trash/` holds discarded copies and is emptied after seven days |
 | `~/.local/share/opendraw/embedded-assets/` | Images read from single-file drawings, named by SHA-256. A drawing that uses one marks it as used; at start, one unused for 30 days is deleted and restored from its drawing the next time that opens |
 | `~/.local/share/opendraw/recent.json` | Recent drawings and folders for Open, Save As and the File menu |
