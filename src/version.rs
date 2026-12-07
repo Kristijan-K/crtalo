@@ -157,16 +157,6 @@ mod tests {
     }
 
     #[test]
-    fn shipped_signers_file_has_only_comments_yet() {
-        // The file is intentionally empty until the first signed release. This keeps the repo state honest.
-        assert!(
-            ALLOWED_SIGNERS
-                .lines()
-                .all(|l| l.trim().is_empty() || l.starts_with('#'))
-        );
-    }
-
-    #[test]
     fn sha256_matches_known_vector() {
         assert_eq!(
             sha256_hex("abc"),
