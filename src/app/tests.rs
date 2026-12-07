@@ -98,6 +98,7 @@ pub(crate) fn state() -> AppState {
         gesture: None,
         space_held: false,
         space_pan: None,
+        view_moved_at: None,
         pending_connector: None,
         snap_guides: Vec::new(),
         laser_trail: Vec::new(),
@@ -5407,4 +5408,160 @@ fn beautify_then_tidy_mode_sends_no_model_request() {
     assert!(s.active_session.is_none());
     assert!(s.error.is_none(), "{:?}", s.error);
     assert!(s.status.starts_with("Tidied"), "{}", s.status);
+}
+
+/// A drawing saved as a file with one rectangle. Its status is set to one that a view change must
+/// leave alone.
+fn saved_drawing(name: &str) -> (AppState, PathBuf, PathBuf) {
+    let dir = test_directory(name);
+    let path = dir.join("drawing.rune-canvas.json");
+    let mut s = state();
+    s.insert("rect");
+    s.save_named(path.clone(), false).unwrap();
+    s.status = "Opened".into();
+    (s, dir, path)
+}
+
+#[test]
+fn panning_zooming_and_fitting_do_not_save_or_touch_the_status() {
+    let (mut s, dir, path) = saved_drawing("view-quiet");
+    let saved = persistence::load(&path).unwrap().0;
+    s.wheel(WheelEvent::new(30.0, -20.0));
+    s.zoom_to(2.0);
+    s.zoom_by(0.5);
+    s.fit(false);
+    assert_eq!(s.status, "Opened");
+    assert!(!s.saving);
+    assert!(s.view_moved_at.is_some(), "the view is marked as moved");
+    s.poll(&mut Tx::default());
+    assert_eq!(s.status, "Opened");
+    let p = s.persistence.as_ref().unwrap();
+    assert!(p.events.try_recv().is_err(), "nothing is reported");
+    p.flush().unwrap();
+    assert_eq!(
+        persistence::load(&path).unwrap().0,
+        saved,
+        "nothing is written while the view is only moving"
+    );
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_moved_view_is_saved_once_quietly_when_it_has_been_still() {
+    let (mut s, dir, path) = saved_drawing("view-idle");
+    s.wheel(WheelEvent::new(40.0, -10.0));
+    let panned = s.store.document.viewport.clone();
+    let now = Instant::now();
+    let wait = s
+        .tick_view_save(now)
+        .expect("the view waits for the idle delay");
+    assert!(wait <= VIEW_SAVE_DELAY);
+    assert!(
+        s.tick_view_save(now + Duration::from_secs(1)).is_some(),
+        "still too soon after the last move"
+    );
+    assert!(
+        s.tick_view_save(now + VIEW_SAVE_DELAY).is_none(),
+        "the view is saved once it has been still"
+    );
+    assert!(s.view_moved_at.is_none());
+    let p = s.persistence.as_ref().unwrap();
+    p.flush().unwrap();
+    assert_eq!(persistence::load(&path).unwrap().0.viewport, panned);
+    assert!(p.events.try_recv().is_err(), "a quiet save is not reported");
+    s.poll(&mut Tx::default());
+    assert_eq!(s.status, "Opened");
+    assert!(!s.saving);
+    assert!(
+        s.tick_view_save(now + Duration::from_secs(9)).is_none(),
+        "one save for one stillness"
+    );
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_view_is_not_saved_while_a_drag_is_in_progress() {
+    let (mut s, dir, path) = saved_drawing("view-drag");
+    s.wheel(WheelEvent::new(5.0, 5.0));
+    let panned = s.store.document.viewport.clone();
+    s.gesture = Some(Gesture::Move {
+        before: s.store.document.clone(),
+        ids: Vec::new(),
+        origin: [0.0, 0.0],
+    });
+    let later = Instant::now() + Duration::from_secs(9);
+    assert!(
+        s.tick_view_save(later).is_some(),
+        "the save waits for the drag"
+    );
+    assert!(s.view_moved_at.is_some());
+    s.cancel_gesture();
+    assert!(s.tick_view_save(later).is_none());
+    s.persistence.as_ref().unwrap().flush().unwrap();
+    assert_eq!(persistence::load(&path).unwrap().0.viewport, panned);
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn a_real_edit_after_panning_saves_the_new_view_with_it() {
+    let (mut s, dir, path) = saved_drawing("view-edit");
+    s.wheel(WheelEvent::new(25.0, 35.0));
+    let panned = s.store.document.viewport.clone();
+    s.insert("ellipse");
+    assert!(
+        s.view_moved_at.is_none(),
+        "the edit's save carries the view"
+    );
+    assert_eq!(s.status, "Saving…");
+    s.persistence.as_ref().unwrap().flush().unwrap();
+    let saved = persistence::load(&path).unwrap().0;
+    assert_eq!(saved.viewport, panned);
+    assert_eq!(saved.elements.len(), 2);
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn switching_documents_writes_a_moved_view_of_the_old_one_first() {
+    let (mut s, dir, path) = saved_drawing("view-switch");
+    s.wheel(WheelEvent::new(-60.0, 15.0));
+    let panned = s.store.document.viewport.clone();
+    s.new_document();
+    assert!(s.file.is_none(), "the new drawing replaced the old one");
+    assert_eq!(persistence::load(&path).unwrap().0.viewport, panned);
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn closing_writes_a_moved_view_first() {
+    let (mut s, dir, path) = saved_drawing("view-close");
+    s.wheel(WheelEvent::new(12.0, 48.0));
+    let panned = s.store.document.viewport.clone();
+    let recovery = dir.join("recovery");
+    keep_unsaved_work(&mut s, std::slice::from_ref(&recovery)).unwrap();
+    assert_eq!(persistence::load(&path).unwrap().0.viewport, panned);
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn panning_an_untitled_drawing_leaves_its_status_alone() {
+    let mut s = state();
+    s.insert("rect");
+    s.status = "Exported the drawing".into();
+    s.wheel(WheelEvent::new(10.0, 10.0));
+    s.zoom_to(1.5);
+    assert_eq!(s.status, "Exported the drawing");
+    assert!(
+        s.view_moved_at.is_none(),
+        "an untitled drawing has no file to save"
+    );
+    assert!(
+        s.tick_view_save(Instant::now() + Duration::from_secs(9))
+            .is_none()
+    );
 }
