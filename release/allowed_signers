@@ -1,0 +1,11 @@
+# Allowed signers for OpenDraw release tags.
+#
+# Format (OpenSSH allowed_signers, read by `git verify-tag` through gpg.ssh.allowedSignersFile):
+#   <principal> <key-type> <base64-public-key> [comment]
+# Every release tag is signed with a key listed here, and the principal is "opendraw-release", e.g.
+#   opendraw-release ssh-ed25519 AAAA...base64... release key 2026
+#
+# Lines starting with # and blank lines are ignored.
+#
+# An empty file (only this header) means no signing key is trusted yet. Unsigned release tags are then
+# accepted with a warning, so the updater still works before the first signed release exists.

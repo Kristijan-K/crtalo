@@ -37,11 +37,25 @@ mod timeline;
 mod timeline_source;
 mod tutorial_demo;
 pub mod tutorials;
+mod version;
 mod view;
 
 use rune::AppSpec;
 
 fn main() {
+    // Answered before anything else, so neither flag starts Rune or needs a display.
+    match std::env::args().nth(1).as_deref() {
+        Some("--version" | "-V") => {
+            println!("opendraw {}", version::long());
+            return;
+        }
+        // Hidden: the release tooling compares this digest to decide whether chats need `/reload`.
+        Some("--mcp-tools-digest") => {
+            println!("{}", version::tools_digest());
+            return;
+        }
+        _ => {}
+    }
     if std::env::args().any(|a| a == "--serve") {
         if let Err(e) = service::run() {
             eprintln!("OpenDraw service: {e}");
