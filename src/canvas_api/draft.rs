@@ -374,6 +374,8 @@ pub struct Draft {
     pub receipt: Option<Patch>,
     /// Original arguments, so an idempotent retry is stable even after later staged edits.
     pub receipt_source: Option<serde_json::Value>,
+    /// Live drawings only: the claim the window granted, for get_state.
+    pub claims: Option<super::live::ClaimView>,
     next: u32,
 }
 
@@ -413,6 +415,7 @@ impl Draft {
             asked_to_look: false,
             receipt: None,
             receipt_source: None,
+            claims: None,
             next: 0,
         }
     }

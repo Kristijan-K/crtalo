@@ -3507,6 +3507,8 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
     s.handle_live(LiveEvent::Open {
         draft_id: "draft_1".into(),
         client: "test".into(),
+        scope: None,
+        wait: false,
         reply,
     });
     assert!(answer.recv().unwrap().is_ok());
@@ -3518,6 +3520,8 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
     s.handle_live(LiveEvent::Open {
         draft_id: "draft_2".into(),
         client: "test".into(),
+        scope: None,
+        wait: false,
         reply,
     });
     assert!(answer.recv().unwrap().is_err());
@@ -3551,6 +3555,8 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
     s.handle_live(LiveEvent::Open {
         draft_id: "draft_3".into(),
         client: "test".into(),
+        scope: None,
+        wait: false,
         reply,
     });
     s.set_live(false, |_| unreachable!());
@@ -6112,11 +6118,51 @@ fn a_chat_opens_beside_a_region_job_it_does_not_overlap() {
     s.handle_live(LiveEvent::Open {
         draft_id: "draft_beside".into(),
         client: "test".into(),
+        scope: None,
+        wait: false,
         reply,
     });
     assert!(answer.recv().unwrap().is_ok(), "a free region is not busy");
     assert_eq!(s.working_jobs(), 2);
     assert!(s.live_drawing());
+    s.cancel_ai();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_chat_scope_becomes_its_claim_and_an_overlapping_scope_is_refused() {
+    use crate::canvas_api::live::{ChatScope, LiveEvent, LiveScene};
+    use std::sync::mpsc::sync_channel;
+
+    let mut s = state();
+    let dir = test_directory("live-scoped");
+    s.set_live(true, |waker| {
+        crate::canvas_api::live::LiveBridge::in_directory(dir.clone(), waker)
+    });
+    start_job_in(
+        &mut s,
+        "ses_region",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+    let open = |s: &mut AppState, id: &str, region: [f32; 4]| {
+        let (reply, answer) = sync_channel::<Result<LiveScene, String>>(1);
+        s.handle_live(LiveEvent::Open {
+            draft_id: id.into(),
+            client: "test".into(),
+            scope: Some(ChatScope::Region(region)),
+            wait: false,
+            reply,
+        });
+        answer.recv().unwrap()
+    };
+    let busy = open(&mut s, "draft_over", [100.0, 100.0, 100.0, 100.0]).unwrap_err();
+    assert!(busy.contains("busy where you asked to draw"), "{busy}");
+    let scene = open(&mut s, "draft_free", [400.0, 400.0, 200.0, 100.0]).unwrap();
+    let claim = scene.claim.expect("the chat is told its claim");
+    assert_eq!(claim.rect, Some([400.0, 400.0, 200.0, 100.0]));
+    assert_eq!(claim.holder, "OpenCode chat");
+    assert_eq!(scene.other_claims.len(), 1, "the region job is reported");
+    assert_eq!(s.working_jobs(), 2);
     s.cancel_ai();
     let _ = std::fs::remove_dir_all(&dir);
 }

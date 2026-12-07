@@ -131,9 +131,12 @@ impl AppState {
             LiveEvent::Open {
                 draft_id,
                 client,
+                scope,
+                // Overlapping work refuses the chat; it may ask again for a free region.
+                wait: _,
                 reply,
             } => {
-                let answer = self.open_chat(draft_id, client);
+                let answer = self.open_chat(draft_id, client, scope.as_ref());
                 let _ = reply.send(answer);
             }
             // Progress from a chat is shown exactly like progress from an AI run.
@@ -166,14 +169,23 @@ impl AppState {
 
     /// A chat asks to draw. It takes a claim on the marked region, or the whole drawing, and is
     /// refused while another job's claim overlaps that.
-    fn open_chat(&mut self, draft_id: String, client: String) -> Result<LiveScene, String> {
+    fn open_chat(
+        &mut self,
+        draft_id: String,
+        client: String,
+        scope: Option<&crate::canvas_api::live::ChatScope>,
+    ) -> Result<LiveScene, String> {
         if self.live.is_none() {
             return Err("Drawing from chats is off in this window.".to_owned());
         }
         let base = self.store.document.clone();
-        let area = match self.region_for_ai() {
-            Some(rect) => Area::Region(rect),
-            None => Area::Whole,
+        // The scope the chat asked for, else the region the person marked, else the whole drawing.
+        let area = match scope {
+            Some(scope) => crate::canvas_api::live::chat_area(&base, scope)?,
+            None => match self.region_for_ai() {
+                Some(rect) => Area::Region(rect),
+                None => Area::Whole,
+            },
         };
         let claim = match self.claims.request(
             &base,
@@ -217,6 +229,13 @@ impl AppState {
             window: self.canvas_size,
             dark: self.dark.get(),
             assets: Some(self.assets.folder().to_path_buf()),
+            claim: self.claims.get(claim).map(claim_info),
+            other_claims: self
+                .claims
+                .iter()
+                .filter(|c| c.id != claim)
+                .map(claim_info)
+                .collect(),
         })
     }
 
@@ -626,5 +645,19 @@ impl AppState {
             tx.wake_after(Duration::from_millis(120));
         }
         changed
+    }
+}
+
+/// A claim as a chat is told about it. Rects go out as x, y, width, height.
+fn claim_info(claim: &crate::claims::Claim) -> crate::canvas_api::live::ClaimInfo {
+    crate::canvas_api::live::ClaimInfo {
+        holder: match claim.holder {
+            Holder::Chat { .. } => "OpenCode chat",
+            Holder::Run { .. } => "AI run",
+            Holder::Headless { .. } => "AI chat",
+        }
+        .to_owned(),
+        label: claim.label.clone(),
+        rect: claim.area.rect().map(|[l, t, r, b]| [l, t, r - l, b - t]),
     }
 }
