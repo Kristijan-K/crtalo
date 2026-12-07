@@ -615,6 +615,23 @@ fn remove_old_baseline(dir: &Path, previous: &Stored, new_revision: u64) {
         let _ = fs::remove_file(path);
     }
 }
+/// Before a write: refused while an OpenDraw window holds the drawing; otherwise this service leaves
+/// its own record, so the window can see that an AI chat has been editing it. See file_lease.rs.
+fn claim_for_writing(s: &Service, dir: &Path, label: &str) -> Result<(), String> {
+    let path = dir.join("drawing.rune-canvas.json");
+    if let Some(record) = s.leases.current(&path)
+        && record.holder == crate::file_lease::Holder::Window
+        && record.pid != std::process::id()
+    {
+        return Err(format!(
+            "This drawing is open in an OpenDraw window ({}). Use canvas_open with live:true to draw in that window, or close it there first.",
+            record.label
+        ));
+    }
+    s.leases
+        .record_activity(&path, crate::file_lease::Holder::Headless, label)
+}
+
 fn failure(e: impl Into<String>) -> Value {
     ToolResult::error(e).to_mcp()
 }
@@ -634,6 +651,7 @@ fn accept_external(
     approved_digest: &str,
 ) -> Result<Value, LoadError> {
     let dir = dir(s, id)?;
+    claim_for_writing(s, &dir, "")?;
     let mut job = read_job(s, id)?;
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err("The drawing is busy; wait for its job to finish".into());
@@ -1136,6 +1154,7 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
     let mut answer = canvas_api::call(&mut draft, name, &rest, &mut host);
     if !answer.error {
         if revision != draft.revision {
+            claim_for_writing(s, &dir, &draft.document.meta.title).map_err(failure)?;
             job.png = None;
             job.png_path = None;
             job.mp4 = None;
@@ -1901,6 +1920,7 @@ mod tests {
                 live: Arc::new(Mutex::new(std::collections::HashMap::new())),
                 live_directory: Arc::new(root.join("live")),
                 import_root: None,
+                leases: crate::file_lease::Registry::at(root.join("leases")),
             };
             let opened = run(&service, "canvas_open", json!({"title":"Original"})).unwrap();
             let id = opened["id"].as_str().unwrap().to_string();
@@ -2645,6 +2665,40 @@ mod tests {
                 "{name} is advertised but not routed"
             );
         }
+    }
+
+    #[test]
+    fn a_fresh_window_lease_refuses_writes_and_a_stale_one_does_not() {
+        use crate::file_lease::Holder;
+        let f = JobFixture::new();
+        let shape =
+            json!({"revision":0,"shapes":[{"id":"box","kind":"rect","at":[5,5],"box":[80,50]}]});
+        // A window in another live process (pid 1), refreshed just now.
+        f.service
+            .leases
+            .plant(&f.path, Holder::Window, 1, "Plan", 0);
+        let refused = f.call("shapes", shape.clone()).unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("open in an OpenDraw window (Plan)"),
+            "{refused}"
+        );
+        assert!(f.call("get_state", json!({})).is_ok(), "reads keep working");
+        // Nothing was written by the refused call.
+        let (doc, _) = crate::persistence::load(&f.path).unwrap();
+        assert!(doc.elements.is_empty());
+
+        // Once the window's record is stale, the write goes through and this service records itself.
+        f.service
+            .leases
+            .plant(&f.path, Holder::Window, 1, "Plan", 60);
+        let written = f.call("shapes", shape).unwrap();
+        assert_eq!(written["revision"], 1);
+        assert_eq!(
+            f.service.leases.current(&f.path).unwrap().holder,
+            Holder::Headless
+        );
     }
 
     #[test]

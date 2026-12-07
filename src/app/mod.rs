@@ -18,6 +18,7 @@ pub mod headless;
 pub mod history;
 mod insert;
 mod keys;
+mod lease;
 pub mod palette;
 pub mod paste;
 mod present;
@@ -294,6 +295,14 @@ pub struct AppState {
     pub laser_trail: Vec<([f32; 2], Instant)>,
     pending_action: Option<DocumentAction>,
     persistence: Option<Persistence>,
+    /// This window's writer lease on its file, with the path it is for. See lease.rs.
+    lease: Option<(PathBuf, crate::file_lease::Lease)>,
+    /// The lease the file is held by elsewhere, shown until Take over. See lease.rs.
+    pub lease_notice: Option<crate::file_lease::Held>,
+    /// When the lease was last refreshed, so the tick does not refresh it on every poll.
+    lease_checked: Option<Instant>,
+    /// The file the last look was for, so a retry while it is held elsewhere is throttled too.
+    lease_path_checked: Option<PathBuf>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
 }
@@ -528,6 +537,10 @@ impl AppState {
             snap_guides: Vec::new(),
             laser_trail: Vec::new(),
             pending_action: None,
+            lease: None,
+            lease_notice: None,
+            lease_checked: None,
+            lease_path_checked: None,
             persistence,
             tx,
             rx,
@@ -739,6 +752,9 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     s.tick_recovery(now);
     // A moved view is saved once it has been still for a while, so wake for that moment.
     if let Some(wait) = s.tick_view_save(now) {
+        tx.wake_after(wait);
+    }
+    if let Some(wait) = s.tick_lease(now) {
         tx.wake_after(wait);
     }
     let theme_changed = s.theme_tick(now, tx);

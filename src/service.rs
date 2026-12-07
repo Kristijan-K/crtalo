@@ -276,6 +276,8 @@ struct Service {
     live_directory: Arc<PathBuf>,
     /// The one folder `import_copy` may read from; absent means importing is off.
     import_root: Option<Arc<PathBuf>>,
+    /// Where drawing writers leave their claims, shared with the editor window. See file_lease.rs.
+    leases: crate::file_lease::Registry,
 }
 
 fn argument(name: &str) -> Option<String> {
@@ -351,6 +353,7 @@ pub fn run() -> Result<(), String> {
         token: Arc::new(token),
         root: Arc::new(root),
         import_root,
+        leases: crate::file_lease::Registry::user(),
         active: Arc::new(AtomicUsize::new(0)),
         prompt_lock: Arc::new(Mutex::new(())),
         prompt_client: Arc::new(Mutex::new(None)),
@@ -1285,6 +1288,7 @@ mod tests {
             token: Arc::new(String::new()),
             root: Arc::new(dir.clone()),
             import_root: None,
+            leases: crate::file_lease::Registry::at(dir.join("leases")),
             active: Arc::new(AtomicUsize::new(0)),
             prompt_lock: Arc::new(Mutex::new(())),
             prompt_client: Arc::new(Mutex::new(None)),
