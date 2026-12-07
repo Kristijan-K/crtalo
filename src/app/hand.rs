@@ -94,13 +94,11 @@ impl Calibration {
     }
 }
 
-/// `$XDG_CONFIG_HOME/opendraw/hand.json`, or the same under `~/.config`.
+/// The `hand.json` file in OpenDraw's config folder, or `None` when no home folder can be found.
 pub fn default_path() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-    Some(base.join("opendraw").join("hand.json"))
+    crate::paths::try_current()
+        .ok()
+        .map(|dirs| dirs.config.join("hand.json"))
 }
 
 /// Writes the profile as JSON. The file is private to the person (0600 on Unix).

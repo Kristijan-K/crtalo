@@ -745,10 +745,7 @@ fn export_worker(job: ExportJob, out: PathBuf) -> Result<PathBuf, String> {
         uuid::Uuid::new_v4().simple(),
         job.format.extension()
     ));
-    let directory = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("opendraw-export");
+    let directory = crate::paths::runtime_base().join("opendraw-export");
     render::private_directory(&directory)?;
     let assets = [job.folder.clone()];
     let frame = job.frame();

@@ -46,6 +46,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use uuid::Uuid;
 
+use crate::paths::{PathEnv, Platform};
+
 /// The external headless service's documented default port.
 pub const DEFAULT_EXTERNAL_PORT: u16 = 7332;
 /// The editor's private MCP port. Chats must never be pointed at it.
@@ -103,11 +105,13 @@ impl Environment {
     }
 }
 
-/// Resolved, absolute locations for the setup. Everything is derived from
-/// XDG_CONFIG_HOME, XDG_DATA_HOME and HOME; no location is written here.
+/// Resolved, absolute locations for the setup. They come from the paths module (see
+/// `crate::paths`); no location is written here.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SetupPaths {
+    /// OpenDraw's config folder, which holds the service token.
     pub config_home: PathBuf,
+    /// OpenDraw's data folder, which holds the jobs folder.
     pub data_home: PathBuf,
     pub opencode_config_dir: PathBuf,
     /// In precedence order. The first existing file is the one inspected.
@@ -119,19 +123,17 @@ pub struct SetupPaths {
 
 impl SetupPaths {
     pub fn resolve(env: &Environment) -> Result<Self, String> {
-        let config_home = xdg_root(
-            env.config_home.as_deref(),
-            env.home.as_deref(),
-            ".config",
-            "XDG_CONFIG_HOME",
-        )?;
-        let data_home = xdg_root(
-            env.data_home.as_deref(),
-            env.home.as_deref(),
-            ".local/share",
-            "XDG_DATA_HOME",
-        )?;
-        let opencode_config_dir = config_home.join("opencode");
+        // The folders come from the paths module, so the setup and the app always agree. Only the
+        // inputs this environment carries are passed; relative XDG values are ignored there.
+        let path_env = PathEnv {
+            xdg_config_home: env.config_home.clone(),
+            xdg_data_home: env.data_home.clone(),
+            home: env.home.clone(),
+            temp_dir: Some(std::env::temp_dir()),
+            ..Default::default()
+        };
+        let dirs = crate::paths::resolve(&path_env, Platform::current())?;
+        let opencode_config_dir = dirs.opencode_config.clone();
         let mut candidates = Vec::new();
         if let Some(explicit) = &env.opencode_config {
             if !explicit.is_absolute() {
@@ -153,10 +155,10 @@ impl SetupPaths {
             .clone()
             .unwrap_or_else(|| PathBuf::from("opendraw"));
         Ok(Self {
-            token_path: config_home.join("opendraw").join(TOKEN_FILE_NAME),
-            data_dir: data_home.join("opendraw/jobs"),
-            config_home,
-            data_home,
+            token_path: dirs.config.join(TOKEN_FILE_NAME),
+            data_dir: dirs.data.join("jobs"),
+            config_home: dirs.config,
+            data_home: dirs.data,
             opencode_config_dir,
             opencode_config_candidates: candidates,
             executable,
@@ -172,27 +174,6 @@ impl SetupPaths {
     pub fn external_url(&self, port: u16) -> String {
         format!("http://{LOOPBACK}:{port}/mcp")
     }
-}
-
-fn xdg_root(
-    explicit: Option<&Path>,
-    home: Option<&Path>,
-    fallback: &str,
-    variable: &str,
-) -> Result<PathBuf, String> {
-    if let Some(path) = explicit.filter(|p| p.is_absolute()) {
-        return Ok(path.to_path_buf());
-    }
-    let home = home.ok_or_else(|| {
-        format!("Cannot resolve {variable}: set it to an absolute path, or set HOME")
-    })?;
-    if !home.is_absolute() {
-        return Err(format!(
-            "HOME must be an absolute path to resolve {variable}, got {}",
-            home.display()
-        ));
-    }
-    Ok(home.join(fallback))
 }
 
 // ---------------------------------------------------------------------------

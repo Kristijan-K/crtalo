@@ -11,12 +11,7 @@ use std::time::Instant;
 pub(super) type OpenedDocument = (PathBuf, Vec<u8>);
 
 pub(crate) fn app_data() -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
-        })
-        .join("opendraw")
+    crate::paths::data_dir()
 }
 
 pub(super) fn startup_document(
@@ -343,10 +338,7 @@ pub(super) fn render_png(
     let shrink = (MAX_EXPORT_SIDE / w.max(h)).min(1.0);
     let size = [(w * shrink).round().max(1.0), (h * shrink).round().max(1.0)];
     let scale = (MAX_EXPORT_SIDE / size[0].max(size[1])).clamp(1.0, 2.0);
-    let temp_dir = std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(std::env::temp_dir)
-        .join("opendraw-export");
+    let temp_dir = crate::paths::runtime_base().join("opendraw-export");
     std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
     let scene = temp_dir.join(format!("{}.json", uuid::Uuid::new_v4().simple()));
     let png = temp_dir.join(format!("{}.png", uuid::Uuid::new_v4().simple()));

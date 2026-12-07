@@ -64,7 +64,7 @@ impl Default for Settings {
 }
 impl Settings {
     pub fn path() -> PathBuf {
-        config_dir().join("settings.json")
+        crate::paths::config_dir().join("settings.json")
     }
     pub fn load() -> Self {
         fs::read(Self::path())
@@ -210,24 +210,6 @@ fn choose_model(settings: &Settings, default: Model, models: Vec<Model>) -> Resu
     Ok(selected)
 }
 
-fn config_dir() -> PathBuf {
-    std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".config")
-        })
-        .join("opendraw")
-}
-
-pub(crate) fn state_dir() -> PathBuf {
-    std::env::var_os("XDG_STATE_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
-        })
-        .join("opendraw")
-}
-
 #[derive(Debug)]
 #[allow(dead_code)] // The editor split consumes the live progress events.
 pub enum Event {
@@ -337,7 +319,8 @@ impl Client {
     pub fn start(settings: Settings) -> Result<Self, String> {
         settings.model_ref()?;
         let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-        let location = state_dir().join(format!("instance-{}", Uuid::new_v4().simple()));
+        let location =
+            crate::paths::state_dir().join(format!("instance-{}", Uuid::new_v4().simple()));
         render::private_directory(&location)?;
         render::write_private(&location.join("token"), token.as_bytes())?;
         render::write_private(
@@ -1316,7 +1299,7 @@ fn archive(settings: &Settings, id: &str) -> Result<(), String> {
 
 /// Retry only markers written by a previous, no-longer-running OpenDraw instance.
 fn recover_owned_sessions(settings: &Settings) {
-    let Ok(dirs) = fs::read_dir(state_dir()) else {
+    let Ok(dirs) = fs::read_dir(crate::paths::state_dir()) else {
         return;
     };
     for entry in dirs.flatten() {

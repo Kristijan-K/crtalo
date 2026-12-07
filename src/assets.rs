@@ -584,18 +584,13 @@ impl Assets {
     /// A private folder for a drawing that has no file yet. Created when first used and removed
     /// with this value.
     pub fn untitled() -> Self {
-        let state = std::env::var_os("XDG_RUNTIME_DIR")
-            .or_else(|| std::env::var_os("XDG_STATE_HOME"))
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .unwrap_or_else(|| {
-                PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/state")
-            });
-        let mut assets = Self::at(
-            state
-                .join("opendraw")
-                .join(format!("session-{}.assets", Uuid::new_v4().simple())),
-        );
+        // The runtime folder is preferred when the system sets one; otherwise the state folder.
+        let folder = match crate::paths::PathEnv::current().xdg_runtime_dir {
+            Some(runtime) => runtime.join("opendraw"),
+            None => crate::paths::state_dir(),
+        };
+        let mut assets =
+            Self::at(folder.join(format!("session-{}.assets", Uuid::new_v4().simple())));
         assets.temporary = true;
         assets
     }
