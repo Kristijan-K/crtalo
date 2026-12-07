@@ -2959,6 +2959,7 @@ mod timeline_replay_tests {
         Document {
             embed_assets: false,
             embedded_assets: Default::default(),
+            requires: Default::default(),
             version: crate::scene::VERSION,
             meta: crate::scene::Meta {
                 title: "clock".into(),

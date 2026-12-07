@@ -945,6 +945,7 @@ fn expanded_parts(
     let document = Document {
         embed_assets: false,
         embedded_assets: Default::default(),
+        requires: Default::default(),
         version,
         meta: Meta {
             title: String::new(),
