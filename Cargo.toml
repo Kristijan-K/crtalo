@@ -61,3 +61,5 @@ accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "d248a58a
 accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2" }
 accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2" }
 
+[build-dependencies]
+embed-resource = "3.0.12"

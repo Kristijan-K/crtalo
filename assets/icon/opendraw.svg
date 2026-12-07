@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- A rounded tile: two diagram nodes joined by a connector, and a pencil about to draw the next line. -->
+  <rect x="0" y="0" width="512" height="512" rx="112" ry="112" fill="#1e2b4a"/>
+  <path d="M136 376 C 200 376 310 136 376 136" fill="none" stroke="#7fd1b9" stroke-width="24" stroke-linecap="round"/>
+  <circle cx="136" cy="376" r="56" fill="#7fd1b9"/>
+  <circle cx="376" cy="136" r="56" fill="#7fd1b9"/>
+  <g transform="translate(372 300) rotate(45)">
+    <rect x="-34" y="-150" width="68" height="220" rx="8" fill="#f5c542"/>
+    <rect x="-34" y="-150" width="68" height="28" fill="#c9d3e6"/>
+    <path d="M-34 70 L34 70 L0 136 Z" fill="#f3e3c3"/>
+    <path d="M-12 112 L12 112 L0 136 Z" fill="#1e2b4a"/>
+  </g>
+</svg>
