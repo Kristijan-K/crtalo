@@ -604,11 +604,8 @@ impl AppState {
 
     fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point) {
         self.space_pan = None;
-        // Space held: a drag pans the view whatever the tool. An AI run pauses, as for any gesture.
+        // Space held: a drag pans the view whatever the tool. Panning is not an edit.
         if self.space_held {
-            if let (Some(id), Some(client)) = (&self.active_session, &self.client) {
-                client.pause(id);
-            }
             self.gesture = Some(Gesture::Pan {
                 last: [drag.x, drag.y],
             });
@@ -617,11 +614,11 @@ impl AppState {
         if self.image_tool_down(point) {
             return;
         }
-        // A gesture mutates the working copy before it is committed. Invalidate any in-flight
-        // AI preview before that temporary state becomes visible, but let a pen stroke that
-        // does not touch the AI's own work merely pause it (see pause_or_cancel_ai).
-        if self.active_session.is_some() {
-            self.pause_or_cancel_ai(point);
+        // A change may not start on what an AI job owns or is working on (design §4). Panning, the
+        // hand, the laser, selecting and the eyedropper change nothing, so they still start there.
+        if drag_edits(self.tool, crate::tablet::eraser_down()) && self.claimed_at(point) {
+            self.error = Some(super::jobs::GUARD_MESSAGE.to_owned());
+            return;
         }
         // The eraser end of a pen erases whatever tool is selected. The tool is not changed, so it is
         // the selected tool again once the eraser end lifts. Without a pen's eraser this is never true.
@@ -815,6 +812,7 @@ impl AppState {
             }
             if !self.selected.contains(&id) {
                 self.selected = self.resolve_click(id);
+                self.drop_claimed_selection();
             }
             let ids = selection::with_descendants(&self.store.document, &self.selected);
             // A pin picked directly (not just carried along as a mark's host moves) comes free
@@ -844,7 +842,8 @@ impl AppState {
                 self.store.document.elements.extend(duplicates);
                 annotate::continue_pins(&mut self.store.document, &new_ids);
                 self.selected = new_ids.clone();
-                let cache = MoveCache::new(&before, &new_ids, self.scenes_layer);
+                self.drop_claimed_selection();
+                let cache = MoveCache::new(&self.store.document, &new_ids, self.scenes_layer);
                 self.gesture = Some(Gesture::Move {
                     before,
                     ids: new_ids,
@@ -1050,7 +1049,11 @@ impl AppState {
     }
 
     fn drag_up(&mut self, drag: &mut Drag, point: Point) {
-        self.resume_ai();
+        self.drag_up_gesture(drag, point);
+        self.apply_pending_commits();
+    }
+
+    fn drag_up_gesture(&mut self, drag: &mut Drag, point: Point) {
         self.snap_guides.clear();
         let gesture = self.gesture.take();
         // Rune ends a held drag early when a key repeats on a native window, and holding Space
@@ -1315,6 +1318,7 @@ impl AppState {
         } else {
             self.selected = hit;
         }
+        self.drop_claimed_selection();
     }
 
     /// Shows or hides the outlines of what the last AI run changed.
@@ -1526,36 +1530,6 @@ impl AppState {
                 start[1].max(current[1]),
             ]),
             _ => None,
-        }
-    }
-
-    /// The person takes the pen for a moment. A pen stroke on the AI's own work cancels the run,
-    /// as before. Every other gesture pauses it: the run resumes when the gesture ends, unless
-    /// the gesture changes something the run depends on, which AppState::commit cancels.
-    fn pause_or_cancel_ai(&mut self, point: Point) {
-        let Some(id) = self.active_session.clone() else {
-            return;
-        };
-        let on_ai_work = self.tool.is_pen()
-            && self
-                .preview
-                .as_ref()
-                .and_then(|p| geometry::content_bounds(p, |_| true))
-                .is_some_and(|b| {
-                    point[0] >= b[0] && point[0] <= b[2] && point[1] >= b[1] && point[1] <= b[3]
-                });
-        if on_ai_work {
-            self.cancel_ai();
-        } else if let Some(client) = &self.client {
-            client.pause(&id);
-        }
-    }
-
-    fn resume_ai(&mut self) {
-        if let Some(id) = &self.active_session
-            && let Some(client) = &self.client
-        {
-            client.resume(id);
         }
     }
 
@@ -1996,4 +1970,13 @@ mod stroke_default_tests {
         let e = s.connector_element("line", ([0.0, 0.0], None), ([50.0, 50.0], None));
         assert_eq!(e.style.stroke, "#123456");
     }
+}
+
+/// Whether a drag with this tool, or the pen's eraser end, changes the drawing.
+fn drag_edits(tool: Tool, eraser: bool) -> bool {
+    eraser
+        || !matches!(
+            tool,
+            Tool::Select | Tool::Hand | Tool::Laser | Tool::Eyedropper | Tool::Region
+        )
 }

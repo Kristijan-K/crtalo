@@ -57,7 +57,6 @@ pub(crate) fn state() -> AppState {
         settings: Settings::default(),
         ai_panel: AiPanel::default(),
         live: None,
-        live_draft: None,
         replay_bar: None,
         export: ExportState::default(),
         files: None,
@@ -90,11 +89,13 @@ pub(crate) fn state() -> AppState {
         chrome: std::cell::RefCell::new(Vec::new()),
         replay: None,
         client: None,
-        active_session: None,
+        jobs: Vec::new(),
+        claims: crate::claims::Claims::default(),
         preview: None,
+        pending_commits: Vec::new(),
+        preview_revision: None,
         md_scroll: HashMap::new(),
         spinner: 0,
-        spinner_started: None,
         waker: std::sync::Arc::new(std::sync::Mutex::new(None)),
         gesture: None,
         space_held: false,
@@ -106,10 +107,59 @@ pub(crate) fn state() -> AppState {
         snap_guides: Vec::new(),
         laser_trail: Vec::new(),
         pending_action: None,
+        lease: None,
+        lease_notice: None,
+        lease_checked: None,
+        lease_path_checked: None,
         persistence: None,
         tx,
         rx,
     }
+}
+
+/// Starts a running AI job for `session` over the whole drawing, as a submit would leave it, so a
+/// test can send it events. Returns its claim.
+fn start_job_for(s: &mut AppState, session: &str) -> u64 {
+    start_job_in(s, session, crate::claims::Area::Whole)
+}
+
+/// Starts a running AI job for `session` over `area`, holding its claim.
+pub(crate) fn start_job_in(s: &mut AppState, session: &str, area: crate::claims::Area) -> u64 {
+    use crate::claims::Holder;
+    let claim = s
+        .claims
+        .request(
+            &s.store.document,
+            Holder::Run {
+                session: session.to_owned(),
+            },
+            area.clone(),
+            "test",
+            true,
+        )
+        .expect("a queued claim is always taken");
+    let mut job = super::jobs::Job::new(
+        claim,
+        super::jobs::JobHolder::Run,
+        ai::Mode::Draw,
+        "test".to_owned(),
+        area,
+    );
+    job.session = Some(session.to_owned());
+    job.base = Some(s.store.document.clone());
+    job.state = super::jobs::JobState::Running;
+    job.started = Some(Instant::now());
+    s.jobs.push(job);
+    claim
+}
+
+/// The session of the newest job still working, as the old single-run field showed it.
+fn active_of(s: &AppState) -> Option<&str> {
+    s.jobs
+        .iter()
+        .rev()
+        .find(|j| j.working())
+        .and_then(|j| j.session.as_deref())
 }
 
 #[test]
@@ -497,7 +547,8 @@ fn new_warns_before_discard_and_does_not_autosave_the_new_canvas() {
 fn spinner_advances_by_elapsed_time_not_poll_frequency() {
     let mut s = state();
     let start = Instant::now();
-    s.spinner_started = Some(start);
+    start_job_for(&mut s, "ses_spin");
+    s.jobs[0].started = Some(start);
     for _ in 0..100 {
         assert!(!s.advance_spinner(start + Duration::from_millis(349)));
     }
@@ -1055,7 +1106,7 @@ fn tracking_pointer_does_not_rebuild_the_view() {
 #[test]
 fn switching_documents_invalidates_queued_ai_results() {
     let mut s = state();
-    s.active_session = Some("ses_old".into());
+    start_job_for(&mut s, "ses_old");
     let patch = crate::scene::Patch {
         base_revision: 0,
         operation_id: "old".into(),
@@ -1082,14 +1133,14 @@ fn switching_documents_invalidates_queued_ai_results() {
     .unwrap();
     s.poll(&mut Tx::default());
     assert_eq!(s.store.document, other);
-    assert!(s.active_session.is_none());
+    assert!(s.working_jobs() == 0);
 }
 
 #[test]
-fn ai_completion_during_a_gesture_is_discarded() {
+fn ai_completion_during_a_gesture_lands_when_the_gesture_ends() {
     let mut s = state();
     let mut doc = Document::default();
-    doc.elements.push(Element::new("rect", 100.0, 100.0));
+    doc.elements.push(rect_at("frozen", 100.0, 100.0));
     s.store = Store::new(doc.clone()).unwrap();
     let ids = vec![doc.elements[0].id.clone()];
     let cache = gesture::MoveCache::new(&doc, &ids, false);
@@ -1100,13 +1151,13 @@ fn ai_completion_during_a_gesture_is_discarded() {
         cache,
     });
     s.store.document.elements[0].x += 50.0;
-    s.active_session = Some("ses_old".into());
+    start_job_for(&mut s, "ses_old");
     let patch = crate::scene::Patch {
         base_revision: 0,
         operation_id: "p".into(),
         summary: "p".into(),
         delete_ids: vec![],
-        upsert_elements: vec![Element::new("rect", 300.0, 100.0)],
+        upsert_elements: vec![rect_at("ai-new", 300.0, 100.0)],
     };
     s.tx.send(Event::Finished {
         session_id: "ses_old".into(),
@@ -1114,9 +1165,31 @@ fn ai_completion_during_a_gesture_is_discarded() {
     })
     .unwrap();
     s.poll(&mut Tx::default());
-    assert_eq!(s.store.document.elements.len(), 1);
+    assert_eq!(
+        s.store.document.elements.len(),
+        1,
+        "the result waits for the gesture"
+    );
+    assert_eq!(s.pending_commits.len(), 1);
+    assert!(
+        s.jobs[0].base.is_none(),
+        "the run itself is over; its result waits"
+    );
+
     s.cancel_gesture();
-    assert_eq!(s.store.document, doc);
+    s.poll(&mut Tx::default());
+    assert!(s.pending_commits.is_empty());
+    assert_eq!(s.working_jobs(), 0, "the result landed and the job is done");
+    let ids: Vec<&str> = s
+        .store
+        .document
+        .elements
+        .iter()
+        .map(|e| e.id.as_str())
+        .collect();
+    assert_eq!(ids, ["frozen", "ai-new"]);
+    assert!(s.store.undo());
+    assert_eq!(s.store.document, doc, "the result is one undo step");
     assert!(!s.store.undo());
 }
 
@@ -3154,11 +3227,11 @@ fn ai_panel_opens_as_draw_or_tidy_and_escape_closes_it_without_stopping_a_run() 
     assert_eq!(rt.state.prompt.text, ai::CLEANUP);
 
     // Escape with a run in progress closes the panel but leaves the run alone.
-    rt.state.active_session = Some("ses_running".into());
+    start_job_for(&mut rt.state, "ses_running");
     rt.key(key(Key::Escape));
     rt.frame(0.016);
     assert!(!rt.state.ai_panel.open);
-    assert_eq!(rt.state.active_session.as_deref(), Some("ses_running"));
+    assert_eq!(active_of(&rt.state), Some("ses_running"));
 }
 
 #[test]
@@ -3167,7 +3240,7 @@ fn a_run_shows_its_strokes_on_the_canvas_before_it_finishes_and_commits_nothing(
     let mut doc = Document::default();
     doc.elements.push(rect_at("frozen", 0.0, 0.0));
     s.store = Store::new(doc).unwrap();
-    s.active_session = Some("ses_live".into());
+    start_job_for(&mut s, "ses_live");
     let mut stroke = rect_at("ai-1", 100.0, 100.0);
     stroke.stage = Some(crate::scene::Stage::Contour);
     s.tx.send(Event::Stage {
@@ -3200,8 +3273,8 @@ fn a_run_shows_its_strokes_on_the_canvas_before_it_finishes_and_commits_nothing(
         1,
         "nothing is committed yet"
     );
-    assert_eq!(s.ai_panel.run.stage, Some(crate::scene::Stage::Contour));
-    assert_eq!(s.ai_panel.run.looked, Some([100.0, 100.0, 240.0, 160.0]));
+    assert_eq!(s.jobs[0].run.stage, Some(crate::scene::Stage::Contour));
+    assert_eq!(s.jobs[0].run.looked, Some([100.0, 100.0, 240.0, 160.0]));
 
     // A later call that changes the same stroke replaces it rather than adding a second one.
     let mut moved = stroke.clone();
@@ -3231,7 +3304,7 @@ fn a_run_shows_its_strokes_on_the_canvas_before_it_finishes_and_commits_nothing(
     })
     .unwrap();
     s.poll(&mut Tx::default());
-    assert_eq!(s.ai_panel.run.stage, Some(crate::scene::Stage::Contour));
+    assert_eq!(s.jobs[0].run.stage, Some(crate::scene::Stage::Contour));
 
     // Failure ends the run's view: nothing staged is left, and nothing was committed.
     s.tx.send(Event::Failed {
@@ -3241,7 +3314,7 @@ fn a_run_shows_its_strokes_on_the_canvas_before_it_finishes_and_commits_nothing(
     .unwrap();
     s.poll(&mut Tx::default());
     assert!(s.preview.is_none());
-    assert!(s.ai_panel.run.staged.is_empty());
+    assert!(s.jobs[0].run.staged.is_empty());
     assert_eq!(s.store.document.elements.len(), 1);
 }
 
@@ -3253,28 +3326,140 @@ fn stop_and_a_change_to_what_the_run_depends_on_commit_nothing() {
     s.store = Store::new(doc.clone()).unwrap();
     let revision = s.store.revision;
 
-    // Stop: the run's work is dropped and the document keeps its revision.
-    s.active_session = Some("ses_stop".into());
+    // Stop: the job's work is dropped, its claim is released and the document keeps its revision.
+    let claim = start_job_for(&mut s, "ses_stop");
     s.preview = Some(doc.clone());
-    s.cancel_ai();
-    assert!(s.active_session.is_none());
+    s.stop_job(claim);
+    assert_eq!(s.working_jobs(), 0);
+    assert!(s.jobs.is_empty());
+    assert!(s.claims.iter().next().is_none());
     assert!(s.preview.is_none());
     assert_eq!(s.store.revision, revision);
 
-    // Adding elements while a run is going keeps the run.
-    s.active_session = Some("ses_add".into());
-    let mut added = doc.clone();
+    // A person's edit outside what the run owns goes ahead while it works.
+    let run = start_job_in(
+        &mut s,
+        "ses_add",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+    let mut added = s.store.document.clone();
     added.elements.push(rect_at("person", 300.0, 300.0));
-    s.commit(added);
-    assert_eq!(s.active_session.as_deref(), Some("ses_add"));
+    assert!(s.commit(added), "outside the run's region");
+    assert_eq!(s.working_jobs(), 1);
 
-    // Moving an element the run was drawing against cancels it.
+    // Moving an element the run owns is refused, the document is unchanged, and the run goes on.
     let mut moved = s.store.document.clone();
     moved.elements[0].x = 500.0;
+    assert!(!s.commit(moved));
+    assert_eq!(s.error.as_deref(), Some(super::jobs::GUARD_MESSAGE));
+    assert_eq!(s.store.document.elements[0].x, 0.0);
+    assert_eq!(s.working_jobs(), 1);
+
+    s.stop_job(run);
+    assert_eq!(s.status, "AI stopped");
+}
+
+#[test]
+fn an_edit_elsewhere_during_a_run_keeps_the_run_and_both_changes_land() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("frozen", 0.0, 0.0));
+    doc.elements.push(rect_at("other", 500.0, 0.0));
+    s.store = Store::new(doc.clone()).unwrap();
+    start_job_in(
+        &mut s,
+        "ses_run",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+
+    // The person moves "other" while the run works.
+    let mut moved = s.store.document.clone();
+    moved.elements[1].x = 600.0;
     s.commit(moved);
-    assert!(s.active_session.is_none());
-    assert_eq!(s.status, "AI cancelled");
-    assert_eq!(s.store.document.elements[0].x, 500.0);
+    assert_eq!(
+        active_of(&s),
+        Some("ses_run"),
+        "an unrelated edit keeps the run"
+    );
+
+    let patch = crate::scene::Patch {
+        base_revision: 0,
+        operation_id: "p".into(),
+        summary: "p".into(),
+        delete_ids: vec![],
+        upsert_elements: vec![rect_at("ai-new", 300.0, 300.0)],
+    };
+    s.tx.send(Event::Finished {
+        session_id: "ses_run".into(),
+        patch: Some(patch),
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    let ids: Vec<&str> = s
+        .store
+        .document
+        .elements
+        .iter()
+        .map(|e| e.id.as_str())
+        .collect();
+    assert_eq!(ids, ["frozen", "other", "ai-new"]);
+    assert_eq!(
+        s.store.document.elements[1].x, 600.0,
+        "the person's move is kept"
+    );
+    assert!(s.working_jobs() == 0);
+    assert_eq!(s.working_jobs(), 0);
+}
+
+#[test]
+fn space_pan_does_not_pause_a_running_run() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.tool = Tool::Rect;
+    start_job_for(&mut s, "ses_pan");
+    let mut rt = rt_for(s);
+    rt.key(space());
+    rt.frame(0.016);
+    rt.pointer_down(400.0, 400.0);
+    rt.pointer_move(460.0, 440.0);
+    assert_eq!(active_of(&rt.state), Some("ses_pan"));
+    rt.pointer_up(460.0, 440.0);
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document.viewport.pan_x, 60.0);
+    assert_eq!(
+        active_of(&rt.state),
+        Some("ses_pan"),
+        "the run goes on after the pan"
+    );
+}
+
+#[test]
+fn the_run_preview_follows_the_persons_edits_made_during_the_run() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("frozen", 0.0, 0.0));
+    doc.elements.push(rect_at("other", 500.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    start_job_in(
+        &mut s,
+        "ses_live",
+        crate::claims::Area::Region([-10.0, -10.0, 160.0, 160.0]),
+    );
+    s.jobs[0].run.staged.push(rect_at("ai-1", 100.0, 100.0));
+    s.rebuild_preview();
+    s.preview_revision = Some(s.store.revision);
+
+    let mut moved = s.store.document.clone();
+    moved.elements[1].x = 600.0;
+    s.commit(moved);
+    s.poll(&mut Tx::default());
+
+    let preview = s.preview.as_ref().expect("the run is still shown");
+    assert_eq!(
+        preview.elements.iter().find(|e| e.id == "other").unwrap().x,
+        600.0
+    );
+    assert!(preview.elements.iter().any(|e| e.id == "ai-1"));
 }
 
 #[test]
@@ -3287,18 +3472,17 @@ fn follow_up_needs_a_finished_run_and_text() {
         s.error.as_deref(),
         Some("Start a request before following up.")
     );
-    assert!(s.active_session.is_none());
+    assert!(s.working_jobs() == 0);
 }
 
 #[test]
 fn take_the_pen_and_pause_do_nothing_without_a_run() {
     let mut s = state();
     s.tool = Tool::Select;
-    s.take_the_pen();
-    s.toggle_pause();
+    s.take_over_job(999);
+    s.pause_job(999);
     assert_eq!(s.tool, Tool::Select);
-    assert!(!s.ai_panel.user_paused);
-    assert!(!s.ai_paused());
+    assert!(!s.job_paused(999));
 }
 
 #[test]
@@ -3335,17 +3519,21 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
     s.handle_live(LiveEvent::Open {
         draft_id: "draft_1".into(),
         client: "test".into(),
+        scope: None,
+        wait: false,
         reply,
     });
     assert!(answer.recv().unwrap().is_ok());
     assert!(s.live_drawing());
-    assert_eq!(s.active_session.as_deref(), Some("draft_1"));
+    assert_eq!(active_of(&s), Some("draft_1"));
 
     // A second chat is refused while this one draws.
     let (reply, answer) = sync_channel::<Result<LiveScene, String>>(1);
     s.handle_live(LiveEvent::Open {
         draft_id: "draft_2".into(),
         client: "test".into(),
+        scope: None,
+        wait: false,
         reply,
     });
     assert!(answer.recv().unwrap().is_err());
@@ -3371,7 +3559,7 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
     // Stop ends the chat's drawing and commits nothing.
     s.cancel_ai();
     assert!(!s.live_drawing());
-    assert!(s.active_session.is_none());
+    assert!(s.working_jobs() == 0);
     assert!(s.store.document.elements.is_empty());
 
     // Switching off while a chat is drawing drops its view.
@@ -3379,11 +3567,13 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
     s.handle_live(LiveEvent::Open {
         draft_id: "draft_3".into(),
         client: "test".into(),
+        scope: None,
+        wait: false,
         reply,
     });
     s.set_live(false, |_| unreachable!());
     assert!(!s.live_drawing());
-    assert!(s.active_session.is_none());
+    assert!(s.working_jobs() == 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -5388,7 +5578,7 @@ fn tidy_mode_with_an_empty_prompt_tidies_the_whole_canvas_without_ai() {
     assert!(s.client.is_none(), "no model connection is needed");
     let before = s.store.document.clone();
     s.submit_prompt(&mut Tx::default());
-    assert!(s.active_session.is_none(), "no AI session was started");
+    assert!(s.working_jobs() == 0, "no AI session was started");
     assert!(s.error.is_none(), "{:?}", s.error);
     assert!(s.status.starts_with("Tidied"), "{}", s.status);
     let (a, b) = (element_named(&s, "a"), element_named(&s, "b"));
@@ -5409,7 +5599,7 @@ fn tidy_mode_tidies_only_the_selection_or_the_marked_region() {
         s.ai_panel.mode = Some(ai::Mode::Tidy);
         let before = s.store.document.clone();
         s.submit_prompt(&mut Tx::default());
-        assert!(s.active_session.is_none(), "{scoped}: no AI session");
+        assert!(s.working_jobs() == 0, "{scoped}: no AI session");
         for id in ["c", "d"] {
             let old = before.elements.iter().find(|e| e.id == id).unwrap();
             assert_eq!(
@@ -5448,7 +5638,7 @@ fn beautify_then_tidy_mode_sends_no_model_request() {
     s.ai_panel.mode = Some(ai::Mode::Tidy);
     s.prompt = TextEdit::new("");
     s.submit_prompt(&mut Tx::default());
-    assert!(s.active_session.is_none());
+    assert!(s.working_jobs() == 0);
     assert!(s.error.is_none(), "{:?}", s.error);
     assert!(s.status.starts_with("Tidied"), "{}", s.status);
 }
@@ -6177,4 +6367,351 @@ fn wheel_pans_a_large_drawing_with_no_markdown_card_under_the_pointer() {
     assert_eq!(s.store.document.viewport.pan_y, -40.0);
     assert_eq!(s.store.document.viewport.pan_x, 5.0);
     assert!(s.md_scroll.is_empty());
+}
+
+// ----- Concurrent jobs and claims (docs design §5 and §9) -----
+
+/// An AI result that adds one 100-unit box, as a Finished patch.
+fn patch_adding(id: &str, x: f32, y: f32) -> crate::scene::Patch {
+    crate::scene::Patch {
+        base_revision: 0,
+        operation_id: id.into(),
+        summary: id.into(),
+        delete_ids: vec![],
+        upsert_elements: vec![rect_at(id, x, y)],
+    }
+}
+
+#[test]
+fn two_region_jobs_run_at_once_and_both_commit() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("left", 0.0, 0.0));
+    doc.elements.push(rect_at("right", 500.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    let a = start_job_in(
+        &mut s,
+        "ses_a",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+    let b = start_job_in(
+        &mut s,
+        "ses_b",
+        crate::claims::Area::Region([490.0, -10.0, 650.0, 150.0]),
+    );
+    assert_eq!(s.working_jobs(), 2);
+    assert!(s.job_by_claim(a).unwrap().running());
+    assert!(s.job_by_claim(b).unwrap().running());
+
+    for (session, id, x) in [("ses_a", "new-a", 0.0), ("ses_b", "new-b", 500.0)] {
+        s.tx.send(Event::Finished {
+            session_id: session.into(),
+            patch: Some(patch_adding(id, x, 200.0)),
+        })
+        .unwrap();
+    }
+    s.poll(&mut Tx::default());
+    let ids: Vec<&str> = s
+        .store
+        .document
+        .elements
+        .iter()
+        .map(|e| e.id.as_str())
+        .collect();
+    assert_eq!(ids, ["left", "right", "new-a", "new-b"]);
+    assert_eq!(s.working_jobs(), 0);
+    assert_eq!(
+        s.jobs
+            .iter()
+            .filter(|j| matches!(j.state, super::jobs::JobState::Done { changed: true, .. }))
+            .count(),
+        2
+    );
+    assert!(s.claims.iter().next().is_none(), "both claims are released");
+}
+
+#[test]
+fn an_overlapping_request_queues_and_starts_when_the_first_finishes() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("frozen", 0.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    let first = start_job_in(
+        &mut s,
+        "ses_1",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+    // The second request overlaps the first, so it waits in line rather than being refused.
+    let second = s
+        .claims
+        .request(
+            &s.store.document,
+            crate::claims::Holder::Run {
+                session: String::new(),
+            },
+            crate::claims::Area::Region([120.0, 0.0, 260.0, 100.0]),
+            "second",
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        s.claims.get(second).unwrap().state,
+        crate::claims::ClaimState::Queued
+    );
+    s.jobs.push({
+        let mut job = super::jobs::Job::new(
+            second,
+            super::jobs::JobHolder::Run,
+            ai::Mode::Draw,
+            "second".into(),
+            crate::claims::Area::Region([120.0, 0.0, 260.0, 100.0]),
+        );
+        job.state = super::jobs::JobState::Queued;
+        job
+    });
+
+    s.tx.send(Event::Finished {
+        session_id: "ses_1".into(),
+        patch: Some(patch_adding("new-1", 300.0, 300.0)),
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    assert!(s.job_by_claim(first).is_none_or(|j| j.settled()));
+    // Without a model connection the started job fails at once, and its claim is released. That
+    // shows the queued job was started rather than left waiting.
+    assert!(matches!(
+        s.job_by_claim(second).unwrap().state,
+        super::jobs::JobState::Failed { .. }
+    ));
+    assert!(s.claims.get(second).is_none());
+}
+
+#[test]
+fn a_selection_only_request_locks_its_padded_box() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("a", 0.0, 0.0));
+    doc.elements.push(rect_at("b", 400.0, 0.0));
+    s.store = Store::new(doc.clone()).unwrap();
+    s.selected = vec!["a".into()];
+    let expected = crate::claims::padded_selection(&doc, &["a".into()]).unwrap();
+    assert_eq!(s.area_for_ai(), expected);
+    assert!(matches!(
+        s.area_for_ai(),
+        crate::claims::Area::Elements { ref ids, .. } if ids == &["a".to_owned()]
+    ));
+}
+
+#[test]
+fn a_request_with_nothing_marked_locks_the_whole_drawing_and_the_next_waits() {
+    let mut s = state();
+    s.store = Store::new(Document::default()).unwrap();
+    assert_eq!(s.area_for_ai(), crate::claims::Area::Whole);
+    start_job_in(&mut s, "ses_all", crate::claims::Area::Whole);
+    let next = s
+        .claims
+        .request(
+            &s.store.document,
+            crate::claims::Holder::Run {
+                session: String::new(),
+            },
+            s.area_for_ai(),
+            "next",
+            true,
+        )
+        .unwrap();
+    assert_eq!(
+        s.claims.get(next).unwrap().state,
+        crate::claims::ClaimState::Queued
+    );
+}
+
+#[test]
+fn a_person_edit_inside_a_claimed_region_is_refused_and_one_outside_commits() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("in", 0.0, 0.0));
+    doc.elements.push(rect_at("out", 500.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    start_job_in(
+        &mut s,
+        "ses_r",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+
+    let mut inside = s.store.document.clone();
+    inside.elements[0].x = 40.0;
+    assert!(!s.commit(inside));
+    assert_eq!(s.error.as_deref(), Some(super::jobs::GUARD_MESSAGE));
+    assert_eq!(s.store.document.elements[0].x, 0.0);
+
+    // Dragging an unclaimed element into the claimed rectangle is refused too.
+    let mut into = s.store.document.clone();
+    into.elements[1].x = 20.0;
+    into.elements[1].y = 20.0;
+    assert!(
+        !s.commit(into),
+        "a change that lands inside the claim is refused"
+    );
+
+    let mut outside = s.store.document.clone();
+    outside.elements[1].x = 600.0;
+    s.error = None;
+    assert!(s.commit(outside));
+    assert!(s.error.is_none());
+    assert_eq!(s.store.document.elements[1].x, 600.0);
+}
+
+#[test]
+fn a_drag_that_would_edit_inside_a_claim_starts_no_gesture() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("a", 0.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    start_job_in(
+        &mut s,
+        "ses_d",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+    s.tool = Tool::Rect;
+    let mut rt = rt_for(s);
+    rt.frame(0.016);
+    let [x, y] = rt.state.world_to_screen(60.0, 60.0);
+    rt.pointer_down(x, y);
+    let [x2, y2] = rt.state.world_to_screen(90.0, 90.0);
+    rt.pointer_move(x2, y2);
+    rt.frame(0.02);
+    assert!(rt.state.gesture.is_none(), "no gesture starts on the claim");
+    assert_eq!(rt.state.error.as_deref(), Some(super::jobs::GUARD_MESSAGE));
+    assert_eq!(rt.state.store.document.elements.len(), 1);
+}
+
+#[test]
+fn an_undo_that_would_change_a_claimed_element_is_refused() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("a", 0.0, 0.0));
+    doc.elements.push(rect_at("b", 500.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    let mut moved = s.store.document.clone();
+    moved.elements[1].x = 520.0;
+    assert!(s.commit(moved));
+    // A job now owns b; undoing the move would put b back, which it may not do.
+    start_job_in(
+        &mut s,
+        "ses_u",
+        crate::claims::Area::Region([480.0, -10.0, 640.0, 150.0]),
+    );
+    s.undo(false);
+    assert_eq!(s.error.as_deref(), Some(super::jobs::GUARD_MESSAGE));
+    assert_eq!(
+        s.store.document.elements[1].x, 520.0,
+        "the undo did not happen"
+    );
+}
+
+#[test]
+fn a_selection_never_holds_an_element_an_ai_job_owns() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("a", 0.0, 0.0));
+    doc.elements.push(rect_at("b", 500.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    start_job_in(
+        &mut s,
+        "ses_s",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+    s.selected = vec!["a".into(), "b".into()];
+    s.drop_claimed_selection();
+    assert_eq!(s.selected, ["b"]);
+}
+
+#[test]
+fn a_finished_job_leaves_the_list_after_eight_seconds() {
+    let mut s = state();
+    s.store = Store::new(Document::default()).unwrap();
+    start_job_for(&mut s, "ses_done");
+    s.tx.send(Event::Finished {
+        session_id: "ses_done".into(),
+        patch: None,
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    assert_eq!(s.jobs.len(), 1);
+    assert!(s.jobs[0].settled(), "a job with no changes is done");
+    assert!(!s.expire_settled_jobs(Instant::now() + Duration::from_secs(7)));
+    assert_eq!(s.jobs.len(), 1);
+    assert!(s.expire_settled_jobs(Instant::now() + Duration::from_secs(9)));
+    assert!(s.jobs.is_empty());
+}
+
+#[test]
+fn a_chat_opens_beside_a_region_job_it_does_not_overlap() {
+    use crate::canvas_api::live::{LiveEvent, LiveScene};
+    use std::sync::mpsc::sync_channel;
+
+    let mut s = state();
+    let dir = test_directory("live-beside");
+    s.set_live(true, |waker| {
+        crate::canvas_api::live::LiveBridge::in_directory(dir.clone(), waker)
+    });
+    start_job_in(
+        &mut s,
+        "ses_region",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+    // The person marks a free part of the canvas for the chat to draw in.
+    s.set_region([400.0, 400.0, 600.0, 600.0]);
+    let (reply, answer) = sync_channel::<Result<LiveScene, String>>(1);
+    s.handle_live(LiveEvent::Open {
+        draft_id: "draft_beside".into(),
+        client: "test".into(),
+        scope: None,
+        wait: false,
+        reply,
+    });
+    assert!(answer.recv().unwrap().is_ok(), "a free region is not busy");
+    assert_eq!(s.working_jobs(), 2);
+    assert!(s.live_drawing());
+    s.cancel_ai();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_chat_scope_becomes_its_claim_and_an_overlapping_scope_is_refused() {
+    use crate::canvas_api::live::{ChatScope, LiveEvent, LiveScene};
+    use std::sync::mpsc::sync_channel;
+
+    let mut s = state();
+    let dir = test_directory("live-scoped");
+    s.set_live(true, |waker| {
+        crate::canvas_api::live::LiveBridge::in_directory(dir.clone(), waker)
+    });
+    start_job_in(
+        &mut s,
+        "ses_region",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+    let open = |s: &mut AppState, id: &str, region: [f32; 4]| {
+        let (reply, answer) = sync_channel::<Result<LiveScene, String>>(1);
+        s.handle_live(LiveEvent::Open {
+            draft_id: id.into(),
+            client: "test".into(),
+            scope: Some(ChatScope::Region(region)),
+            wait: false,
+            reply,
+        });
+        answer.recv().unwrap()
+    };
+    let busy = open(&mut s, "draft_over", [100.0, 100.0, 100.0, 100.0]).unwrap_err();
+    assert!(busy.contains("busy where you asked to draw"), "{busy}");
+    let scene = open(&mut s, "draft_free", [400.0, 400.0, 200.0, 100.0]).unwrap();
+    let claim = scene.claim.expect("the chat is told its claim");
+    assert_eq!(claim.rect, Some([400.0, 400.0, 200.0, 100.0]));
+    assert_eq!(claim.holder, "OpenCode chat");
+    assert_eq!(scene.other_claims.len(), 1, "the region job is reported");
+    assert_eq!(s.working_jobs(), 2);
+    s.cancel_ai();
+    let _ = std::fs::remove_dir_all(&dir);
 }

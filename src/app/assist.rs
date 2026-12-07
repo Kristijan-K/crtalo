@@ -1,9 +1,11 @@
-//! AI runs, their events, and the connection settings.
-use super::changes;
-use super::{AppState, Modal, SPINNER_FRAME, Tool};
-use crate::ai::Scope;
-use crate::ai::{self, Client, Event};
-use crate::canvas_api::live::{LiveBridge, LiveEvent};
+//! AI requests and chats in this window: the panel, the events they send, and the connection
+//! settings. A request or chat is a job, with its own claim on part of the drawing; the jobs
+//! themselves are in jobs.rs.
+use super::jobs::{Job, JobHolder, JobState};
+use super::{AppState, Modal, SPINNER_FRAME};
+use crate::ai::{self, Client, Event, Scope};
+use crate::canvas_api::live::{LiveBridge, LiveEvent, LiveScene};
+use crate::claims::{Area, Holder};
 use crate::persistence::Event as SaveEvent;
 use crate::scene::{Document, Element, Patch, Stage};
 use rune::{TextEdit, Tx};
@@ -16,17 +18,13 @@ pub struct AiPanel {
     pub open: bool,
     /// The mode the person picked; None means guess it from the prompt text.
     pub mode: Option<ai::Mode>,
-    /// What the current run has shown so far.
-    pub run: RunView,
-    /// The person pressed Pause; a gesture does not resume the run then.
-    pub user_paused: bool,
-    /// The last run's session and mode, for a follow-up.
+    /// The session and mode of the last request, for a follow-up.
     pub last: Option<(String, ai::Mode)>,
-    /// The follow-up field under a finished run.
+    /// The follow-up field under a finished request.
     pub follow_up: TextEdit,
 }
 
-/// The live view of one run: its stage, the strokes it has staged, and what it looked at.
+/// What one job has shown so far: its stage, the strokes it has staged, and what it looked at.
 #[derive(Default)]
 pub struct RunView {
     pub stage: Option<Stage>,
@@ -36,6 +34,16 @@ pub struct RunView {
     pub removed: Vec<String>,
     /// The last world rectangle the AI looked at: x, y, width, height.
     pub looked: Option<[f32; 4]>,
+}
+
+/// A finished run's result, waiting for the canvas gesture in progress to end before it lands.
+pub(super) struct PendingCommit {
+    /// The claim the job held; released when the result lands.
+    pub claim: u64,
+    pub scope: Scope,
+    /// The frozen document the run was built from.
+    pub base: Document,
+    pub patch: Patch,
 }
 
 impl AppState {
@@ -48,227 +56,38 @@ impl AppState {
         self.ai_panel.open = true;
         if tidy {
             self.ai_panel.mode = Some(ai::Mode::Tidy);
-            if self.active_session.is_none() {
+            if self.prompt.text.trim().is_empty() {
                 self.prompt = TextEdit::new(ai::CLEANUP);
             }
         } else if !was_open {
             self.ai_panel.mode = None;
             // Reopening after Beautify starts clean, not with the Tidy boilerplate.
-            if self.active_session.is_none() && self.prompt.text.trim() == ai::CLEANUP.trim() {
+            if self.prompt.text.trim() == ai::CLEANUP.trim() {
                 self.prompt = TextEdit::new("");
             }
         }
-        self.prompt.focused = self.active_session.is_none();
+        self.prompt.focused = true;
     }
 
     /// Picks a mode from the panel's tabs. Switching away from an untouched Beautify prompt
     /// clears it, and the prompt keeps the keyboard so typing works straight away.
     pub fn set_ai_mode(&mut self, mode: ai::Mode) {
         self.ai_panel.mode = Some(mode);
-        if self.active_session.is_none() {
-            if mode != ai::Mode::Tidy && self.prompt.text.trim() == ai::CLEANUP.trim() {
-                self.prompt = TextEdit::new("");
-            }
-            self.prompt.focused = true;
+        if mode != ai::Mode::Tidy && self.prompt.text.trim() == ai::CLEANUP.trim() {
+            self.prompt = TextEdit::new("");
         }
+        self.prompt.focused = true;
     }
 
-    /// Time since the current run started, while one is running.
-    pub fn run_elapsed(&self) -> Option<std::time::Duration> {
-        self.spinner_started.map(|started| started.elapsed())
-    }
-
-    /// The frozen document with this run's strokes applied: what the canvas shows while the AI works.
-    pub fn staged_document(&self) -> Document {
-        let run = &self.ai_panel.run;
-        let mut document = self.store.document.clone();
-        let mut elements: Vec<Element> = document
-            .elements
-            .into_iter()
-            .filter(|e| !run.removed.contains(&e.id))
-            .collect();
-        for staged in &run.staged {
-            match elements.iter_mut().find(|e| e.id == staged.id) {
-                Some(slot) => *slot = staged.clone(),
-                None => elements.push(staged.clone()),
-            }
-        }
-        document.elements = elements;
-        document
-    }
-
-    /// Records one accepted call of the run and shows it on the canvas (not committed).
-    fn stage_strokes(
-        &mut self,
-        elements: Vec<Element>,
-        removed_ids: Vec<String>,
-        stage: Option<Stage>,
-    ) {
-        let run = &mut self.ai_panel.run;
-        if let Some(stage) = stage {
-            run.stage = Some(stage);
-        }
-        for id in removed_ids {
-            let before = run.staged.len();
-            run.staged.retain(|e| e.id != id);
-            if run.staged.len() == before {
-                run.removed.push(id);
-            }
-        }
-        for element in elements {
-            match run.staged.iter_mut().find(|e| e.id == element.id) {
-                Some(slot) => *slot = element,
-                None => run.staged.push(element),
-            }
-        }
-        if self.gesture.is_none() {
-            self.preview = Some(self.staged_document());
-        }
-    }
-
-    /// A finished or failed run no longer has staged strokes; its stage list stays visible.
-    fn end_run_view(&mut self) {
-        self.ai_panel.run.staged.clear();
-        self.ai_panel.run.removed.clear();
+    /// Request text the AI would receive for the current marking, without submitting it.
+    #[cfg(test)]
+    pub(crate) fn request_for_test(&self, mode: ai::Mode, text: String) -> ai::Request {
+        self.request_for_area(&self.area_for_ai(), mode, text)
     }
 
     pub fn close_ai_panel(&mut self) {
         self.ai_panel.open = false;
         self.prompt.focused = false;
-    }
-
-    #[cfg(test)]
-    pub(crate) fn request_for_test(&self, mode: ai::Mode, text: String) -> ai::Request {
-        self.request(mode, text)
-    }
-
-    fn request(&self, mode: ai::Mode, text: String) -> ai::Request {
-        ai::Request {
-            document: self.store.document.clone(),
-            revision: self.store.revision,
-            // A marked region wins: the run is about what it holds, and stays inside it.
-            selection: self.scope_ids(),
-            region: self.region_for_ai(),
-            pointer: self.cursor_world(),
-            window: self.canvas_size,
-            dark: self.dark.get(),
-            text,
-            mode,
-            assets: Some(self.assets.folder().to_path_buf()),
-        }
-    }
-
-    fn begin_run(&mut self, id: String, tx: &mut Tx) {
-        self.active_session = Some(id);
-        self.ai_panel.run = RunView::default();
-        self.ai_panel.user_paused = false;
-        self.spinner = 0;
-        self.spinner_started = Some(Instant::now());
-        self.prompt.focused = false;
-        self.ai_panel.follow_up.focused = false;
-        self.status = "Working…".into();
-        self.error = None;
-        tx.wake_after(Duration::from_millis(100));
-    }
-
-    pub fn submit_prompt(&mut self, tx: &mut Tx) {
-        if self.gesture.is_some() || self.active_session.is_some() {
-            return;
-        }
-        let mode = self
-            .ai_panel
-            .mode
-            .unwrap_or_else(|| ai::Mode::guess(&self.prompt.text));
-        // Tidy with no prompt is the deterministic local tidy: no model, no connection needed.
-        if mode == ai::Mode::Tidy && self.prompt.text.trim().is_empty() {
-            self.tidy_now();
-            return;
-        }
-        let Some(client) = &self.client else {
-            self.error =
-                Some("AI is offline. Check the MCP port and OpenCode installation.".into());
-            return;
-        };
-        let request = client.submit(
-            self.request(mode, self.prompt.text.clone()),
-            self.tx.clone(),
-            self.waker.clone(),
-        );
-        match request {
-            Ok(id) => {
-                self.ai_panel.last = Some((id.clone(), mode));
-                self.begin_run(id, tx);
-            }
-            Err(e) => self.error = Some(e),
-        }
-    }
-
-    /// Continues the last run in the same conversation with the follow-up field's text.
-    pub fn send_follow_up(&mut self, tx: &mut Tx) {
-        if self.gesture.is_some() || self.active_session.is_some() {
-            return;
-        }
-        let text = self.ai_panel.follow_up.text.trim().to_owned();
-        if text.is_empty() {
-            return;
-        }
-        let Some((id, mode)) = self.ai_panel.last.clone() else {
-            self.error = Some("Start a request before following up.".into());
-            return;
-        };
-        let Some(client) = &self.client else {
-            self.error =
-                Some("AI is offline. Check the MCP port and OpenCode installation.".into());
-            return;
-        };
-        let request = client.follow_up(
-            &id,
-            self.request(mode, text),
-            self.tx.clone(),
-            self.waker.clone(),
-        );
-        match request {
-            Ok(()) => {
-                self.ai_panel.follow_up = TextEdit::new("");
-                self.begin_run(id, tx);
-            }
-            Err(e) => self.error = Some(e),
-        }
-    }
-
-    /// The person pauses or resumes the running AI.
-    pub fn toggle_pause(&mut self) {
-        let (Some(id), Some(client)) = (self.active_session.as_deref(), &self.client) else {
-            return;
-        };
-        if client.is_paused(id) {
-            client.resume(id);
-            self.ai_panel.user_paused = false;
-        } else {
-            client.pause(id);
-            self.ai_panel.user_paused = true;
-        }
-    }
-
-    /// The person takes the pen: the AI stops, and what it has drawn is committed as one step
-    /// through the usual Finished event.
-    pub fn take_the_pen(&mut self) {
-        let (Some(id), Some(client)) = (self.active_session.clone(), &self.client) else {
-            return;
-        };
-        if client.finish_now(&id) {
-            self.tool = Tool::Pen;
-            self.ai_panel.user_paused = false;
-            self.status = "Keeping what is drawn…".into();
-        }
-    }
-
-    /// Whether the running AI is paused, by the person or by a gesture on the canvas.
-    pub fn ai_paused(&self) -> bool {
-        match (&self.active_session, &self.client) {
-            (Some(id), Some(client)) => client.is_paused(id),
-            _ => false,
-        }
     }
 
     /// Switches drawing from OpenCode chats in this window on or off. Off by default, not saved.
@@ -281,13 +100,12 @@ impl AppState {
     pub(crate) fn set_live(&mut self, on: bool, make: impl FnOnce(ai::SharedWake) -> LiveBridge) {
         if !on {
             self.live = None;
-            if let Some(id) = self.live_draft.take() {
-                if self.active_session.as_deref() == Some(id.as_str()) {
-                    self.active_session = None;
-                    self.spinner_started = None;
-                }
-                self.end_run_view();
-                self.preview = None;
+            while let Some(index) = self
+                .jobs
+                .iter()
+                .position(|j| j.holder == JobHolder::Chat && j.working())
+            {
+                self.remove_job(index);
             }
             self.status = "Chats can no longer draw here".into();
             return;
@@ -307,45 +125,18 @@ impl AppState {
         }
     }
 
-    /// Whether a chat is drawing in this window now.
-    pub fn live_drawing(&self) -> bool {
-        self.live_draft.is_some()
-    }
-
-    /// Answers the bridge's requests and shows a chat's drawing as a run.
+    /// Answers the bridge's requests and shows a chat's drawing as a job.
     pub(crate) fn handle_live(&mut self, event: LiveEvent) {
         match event {
             LiveEvent::Open {
                 draft_id,
-                client: _,
+                client,
+                scope,
+                // Overlapping work refuses the chat; it may ask again for a free region.
+                wait: _,
                 reply,
             } => {
-                let answer = if self.live.is_none() {
-                    Err("Drawing from chats is off in this window.".to_owned())
-                } else if self.active_session.is_some() || self.gesture.is_some() {
-                    Err(
-                        "This window is busy with another drawing; try again when it is done."
-                            .to_owned(),
-                    )
-                } else {
-                    self.live_draft = Some(draft_id.clone());
-                    self.active_session = Some(draft_id);
-                    self.ai_panel.open = true;
-                    self.ai_panel.run = RunView::default();
-                    self.spinner = 0;
-                    self.spinner_started = Some(Instant::now());
-                    self.status = "OpenCode chat is drawing".into();
-                    self.error = None;
-                    Ok(crate::canvas_api::live::LiveScene {
-                        document: self.store.document.clone(),
-                        revision: self.store.revision,
-                        selection: self.selected.clone(),
-                        pointer: self.cursor_world(),
-                        window: self.canvas_size,
-                        dark: self.dark.get(),
-                        assets: Some(self.assets.folder().to_path_buf()),
-                    })
-                };
+                let answer = self.open_chat(draft_id, client, scope.as_ref());
                 let _ = reply.send(answer);
             }
             // Progress from a chat is shown exactly like progress from an AI run.
@@ -363,21 +154,92 @@ impl AppState {
                 let _ = reply.send(answer);
             }
             LiveEvent::Ended { draft_id, reason } => {
-                if self.live_draft.as_deref() == Some(draft_id.as_str()) {
-                    self.live_draft = None;
-                    if self.active_session.as_deref() == Some(draft_id.as_str()) {
-                        self.active_session = None;
-                    }
-                    self.spinner_started = None;
-                    self.end_run_view();
-                    self.preview = None;
+                let working = self.jobs.iter().position(|j| {
+                    j.holder == JobHolder::Chat
+                        && j.working()
+                        && j.session.as_deref() == Some(draft_id.as_str())
+                });
+                if let Some(index) = working {
+                    self.remove_job(index);
                     self.status = reason;
                 }
             }
         }
     }
 
-    /// Applies a chat's whole drawing as one undo step, if that drawing is still the current one.
+    /// A chat asks to draw. It takes a claim on the marked region, or the whole drawing, and is
+    /// refused while another job's claim overlaps that.
+    fn open_chat(
+        &mut self,
+        draft_id: String,
+        client: String,
+        scope: Option<&crate::canvas_api::live::ChatScope>,
+    ) -> Result<LiveScene, String> {
+        if self.live.is_none() {
+            return Err("Drawing from chats is off in this window.".to_owned());
+        }
+        let base = self.store.document.clone();
+        // The scope the chat asked for, else the region the person marked, else the whole drawing.
+        let area = match scope {
+            Some(scope) => crate::canvas_api::live::chat_area(&base, scope)?,
+            None => match self.region_for_ai() {
+                Some(rect) => Area::Region(rect),
+                None => Area::Whole,
+            },
+        };
+        let claim = match self.claims.request(
+            &base,
+            Holder::Chat {
+                draft: draft_id.clone(),
+                client,
+            },
+            area.clone(),
+            "OpenCode chat",
+            false,
+        ) {
+            Ok(claim) => claim,
+            Err(busy) => {
+                let labels: Vec<String> = busy
+                    .blocking
+                    .iter()
+                    .filter_map(|id| self.claims.get(*id))
+                    .map(|c| c.label.clone())
+                    .collect();
+                return Err(format!(
+                    "This window is busy where you asked to draw: {}. Ask for a region that is free, or wait.",
+                    labels.join(", ")
+                ));
+            }
+        };
+        let mut job = Job::new(claim, JobHolder::Chat, ai::Mode::Draw, String::new(), area);
+        job.session = Some(draft_id);
+        job.base = Some(base.clone());
+        job.state = JobState::Running;
+        job.started = Some(Instant::now());
+        job.progress = "Drawing…".into();
+        self.jobs.push(job);
+        self.ai_panel.open = true;
+        self.status = "OpenCode chat is drawing".into();
+        self.error = None;
+        Ok(LiveScene {
+            document: base,
+            revision: self.store.revision,
+            selection: self.selected.clone(),
+            pointer: self.cursor_world(),
+            window: self.canvas_size,
+            dark: self.dark.get(),
+            assets: Some(self.assets.folder().to_path_buf()),
+            claim: self.claims.get(claim).map(claim_info),
+            other_claims: self
+                .claims
+                .iter()
+                .filter(|c| c.id != claim)
+                .map(claim_info)
+                .collect(),
+        })
+    }
+
+    /// Applies a chat's whole drawing as one undo step, rebased onto the canvas as it is now.
     fn commit_live(
         &mut self,
         draft_id: &str,
@@ -385,25 +247,35 @@ impl AppState {
         scope: &Scope,
         images: &[PathBuf],
     ) -> Result<u64, String> {
-        if self.live.is_none() || self.live_draft.as_deref() != Some(draft_id) {
-            return Err("This drawing is no longer current.".to_owned());
+        let gone = || "This drawing is no longer current.".to_owned();
+        if self.live.is_none() {
+            return Err(gone());
         }
+        let Some(index) = self.jobs.iter().position(|j| {
+            j.holder == JobHolder::Chat && j.running() && j.session.as_deref() == Some(draft_id)
+        }) else {
+            return Err(gone());
+        };
         if self.gesture.is_some() {
             return Err("The canvas is being edited; try again in a moment.".to_owned());
         }
+        let Some(base) = self.jobs[index].base.clone() else {
+            return Err(gone());
+        };
+        let claim = self.jobs[index].claim;
         ai::install_assets(images, &self.assets)?;
-        let changed = scope.commit(&mut self.store, patch)?;
+        let changed = scope.commit_rebased(&mut self.store, &base, patch)?;
         if changed {
             self.selected.clear();
             self.queue_save();
         }
-        self.live_draft = None;
-        if self.active_session.as_deref() == Some(draft_id) {
-            self.active_session = None;
-        }
-        self.spinner_started = None;
-        self.end_run_view();
-        self.preview = None;
+        self.end_job(
+            claim,
+            JobState::Done {
+                at: Instant::now(),
+                changed,
+            },
+        );
         self.status = if changed {
             "Chat drawing added".into()
         } else {
@@ -415,30 +287,28 @@ impl AppState {
         Ok(self.store.revision)
     }
 
-    /// Whether a canvas gesture is in progress.
-    pub fn drawing_now(&self) -> bool {
-        self.gesture.is_some()
-    }
-
-    pub fn cancel_ai(&mut self) {
-        if let Some(id) = self.active_session.take() {
-            self.spinner_started = None;
-            self.end_run_view();
-            if self.live_draft.as_deref() == Some(id.as_str()) {
-                self.live_draft = None;
-                if let Some(live) = &self.live {
-                    live.end("Stopped in this window");
-                }
-            } else if let Some(client) = &self.client {
-                client.cancel(&id);
-            }
-            self.preview = None;
-            self.status = "AI cancelled".into();
+    /// Moves the spinner on while a job runs. Returns whether the frame changed.
+    pub(super) fn advance_spinner(&mut self, now: Instant) -> bool {
+        let Some(started) = self
+            .jobs
+            .iter()
+            .filter(|j| j.running())
+            .filter_map(|j| j.started)
+            .min()
+        else {
+            return false;
+        };
+        let frame = (now.saturating_duration_since(started).as_millis() / SPINNER_FRAME.as_millis()
+            % 4) as usize;
+        if frame == self.spinner {
+            return false;
         }
+        self.spinner = frame;
+        true
     }
 
     pub fn apply_settings(&mut self) {
-        if self.active_session.is_some() {
+        if self.working_jobs() > 0 {
             self.error = Some(
                 "Wait for the AI request to finish or cancel it before changing settings.".into(),
             );
@@ -653,17 +523,19 @@ impl AppState {
                 Event::Progress {
                     session_id,
                     message,
-                } if self.active_session.as_deref() == Some(&session_id) => self.status = message,
-                Event::Preview { session_id, patch }
-                    if self.active_session.as_deref() == Some(&session_id) =>
-                {
-                    if self.store.revision == patch.base_revision && self.gesture.is_none() {
-                        self.preview = self.client.as_ref().and_then(|client| {
-                            client
-                                .scope(&session_id)
-                                .apply(&self.store.document, &patch)
-                                .ok()
-                        });
+                } => {
+                    if let Some(index) = self.running_index(&session_id) {
+                        self.jobs[index].progress = message;
+                    }
+                }
+                // The patch is the job's whole drawing so far; it is shown from the next rebuild.
+                Event::Preview { session_id, patch } => {
+                    if let Some(index) = self.running_index(&session_id) {
+                        self.jobs[index].preview_patch = Some(patch);
+                        self.preview_revision = None;
+                        if self.gesture.is_none() {
+                            self.rebuild_preview();
+                        }
                     }
                 }
                 Event::Strokes {
@@ -671,77 +543,45 @@ impl AppState {
                     elements,
                     removed_ids,
                     stage,
-                } if self.active_session.as_deref() == Some(&session_id) => {
-                    self.stage_strokes(elements, removed_ids, stage);
+                } => {
+                    if let Some(index) = self.running_index(&session_id) {
+                        self.stage_strokes(index, elements, removed_ids, stage);
+                    }
                 }
-                Event::Stage { session_id, stage }
-                    if self.active_session.as_deref() == Some(&session_id) =>
-                {
-                    self.ai_panel.run.stage = Some(stage);
+                Event::Stage { session_id, stage } => {
+                    if let Some(index) = self.running_index(&session_id) {
+                        self.jobs[index].run.stage = Some(stage);
+                    }
                 }
-                Event::Look { session_id, world }
-                    if self.active_session.as_deref() == Some(&session_id) =>
-                {
-                    self.ai_panel.run.looked = Some(world);
+                Event::Look { session_id, world } => {
+                    if let Some(index) = self.running_index(&session_id) {
+                        self.jobs[index].run.looked = Some(world);
+                    }
                 }
-                Event::Assets { session_id, files }
-                    if self.active_session.as_deref() == Some(&session_id) =>
-                {
-                    if let Err(e) = ai::install_assets(&files, &self.assets) {
-                        self.cancel_ai();
+                Event::Assets { session_id, files } => {
+                    if let Some(index) = self.running_index(&session_id)
+                        && let Err(e) = ai::install_assets(&files, &self.assets)
+                    {
+                        let claim = self.jobs[index].claim;
+                        self.stop_job(claim);
                         self.error = Some(format!("AI image was not applied: {e}"));
                     }
                 }
                 // A chat's drawing is committed through LiveEvent::Commit, not here.
-                Event::Finished { session_id, patch }
-                    if self.active_session.as_deref() == Some(&session_id)
-                        && self.live_draft.as_deref() != Some(session_id.as_str()) =>
-                {
-                    self.active_session = None;
-                    self.spinner_started = None;
-                    self.preview = None;
-                    self.end_run_view();
-                    self.ai_panel.follow_up.focused = self.ai_panel.open;
-                    if self.gesture.is_some() {
-                        self.status = "No changes".into();
-                        self.error = Some(
-                            "The canvas was being edited; the AI result was discarded.".into(),
-                        );
-                        continue;
-                    }
-                    let before = self.store.document.clone();
-                    match patch {
-                        Some(patch) => match self
-                            .client
-                            .as_ref()
-                            .ok_or_else(|| "AI client unavailable".to_owned())
-                            .and_then(|client| {
-                                client.scope(&session_id).commit(&mut self.store, &patch)
-                            }) {
-                            Ok(true) => {
-                                self.changes = changes::between(&before, &self.store.document);
-                                self.selected.clear();
-                                self.queue_save();
-                            }
-                            Ok(false) => self.status = "No changes".into(),
-                            Err(e) => {
-                                self.status = "No changes".into();
-                                self.error = Some(e);
-                            }
-                        },
-                        None => self.status = "No changes".into(),
+                Event::Finished { session_id, patch } => {
+                    if let Some(index) = self.running_index(&session_id)
+                        && self.jobs[index].holder == JobHolder::Run
+                    {
+                        self.finish_job(index, patch);
                     }
                 }
                 Event::Failed {
                     session_id,
                     message,
-                } if self.active_session.as_deref() == Some(&session_id) => {
-                    self.active_session = None;
-                    self.spinner_started = None;
-                    self.preview = None;
-                    self.end_run_view();
-                    self.status = "AI unavailable".into();
-                    self.error = Some(message);
+                } => {
+                    if let Some(index) = self.running_index(&session_id) {
+                        self.fail_job(index, message);
+                    }
                 }
                 Event::Exported(Ok(path)) => self.status = format!("Exported {}", path.display()),
                 Event::Exported(Err(e)) => self.error = Some(e),
@@ -760,7 +600,7 @@ impl AppState {
                 SaveEvent::Saved(revision) => {
                     if revision == self.store.revision {
                         self.saving = false;
-                        if self.active_session.is_none() {
+                        if self.working_jobs() == 0 {
                             self.status = "Saved locally".into();
                         }
                     }
@@ -794,16 +634,12 @@ impl AppState {
                 }
             }
         }
-        // A gesture pauses the run; resume it once the gesture is over, unless the person paused it.
-        if let Some(id) = self.active_session.clone()
-            && self.gesture.is_none()
-            && !self.ai_panel.user_paused
-            && let Some(client) = &self.client
-            && client.is_paused(&id)
-        {
-            client.resume(&id);
+        self.apply_pending_commits();
+        self.refresh_run_preview();
+        if self.expire_settled_jobs(Instant::now()) {
+            changed = true;
         }
-        if self.active_session.is_some() && self.advance_spinner(Instant::now()) {
+        if self.working_jobs() > 0 && self.advance_spinner(Instant::now()) {
             changed = true;
         }
         if self.poll_setup() {
@@ -814,26 +650,18 @@ impl AppState {
         }
         changed
     }
-
-    pub(super) fn advance_spinner(&mut self, now: Instant) -> bool {
-        let Some(started) = self.spinner_started else {
-            return false;
-        };
-        let frame = (now.saturating_duration_since(started).as_millis() / SPINNER_FRAME.as_millis()
-            % 4) as usize;
-        if frame == self.spinner {
-            return false;
-        }
-        self.spinner = frame;
-        true
-    }
 }
 
-/// Whether a document change alters or removes an element that was there before. Adding new
-/// elements leaves a run's work intact; changing existing ones does not.
-pub(super) fn touches_existing(before: &Document, after: &Document) -> bool {
-    before
-        .elements
-        .iter()
-        .any(|old| after.elements.iter().find(|e| e.id == old.id) != Some(old))
+/// A claim as a chat is told about it. Rects go out as x, y, width, height.
+fn claim_info(claim: &crate::claims::Claim) -> crate::canvas_api::live::ClaimInfo {
+    crate::canvas_api::live::ClaimInfo {
+        holder: match claim.holder {
+            Holder::Chat { .. } => "OpenCode chat",
+            Holder::Run { .. } => "AI run",
+            Holder::Headless { .. } => "AI chat",
+        }
+        .to_owned(),
+        label: claim.label.clone(),
+        rect: claim.area.rect().map(|[l, t, r, b]| [l, t, r - l, b - t]),
+    }
 }

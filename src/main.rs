@@ -4,10 +4,14 @@ mod architecture;
 mod assets;
 mod camera;
 mod canvas_api;
+// Phase 1 builds the core and its tests; phase 2 takes claims in the running app.
 mod chart;
 mod chart_source;
+#[allow(dead_code)]
+mod claims;
 mod content;
 mod export;
+mod file_lease;
 mod geometry;
 mod import;
 mod ink;
@@ -25,6 +29,7 @@ mod scene_plan;
 mod scenes;
 mod service;
 mod setup_assistant;
+mod spatial;
 mod stamps;
 mod tablet;
 mod themes;

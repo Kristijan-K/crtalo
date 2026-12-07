@@ -2133,10 +2133,7 @@ fn the_tidy_button_runs_the_local_tidy_without_starting_a_session() {
     let before = s.store.document.clone();
     let mut rt = ai_rt(s);
     click(&mut rt, "prompt-tidy-local");
-    assert!(
-        rt.state.active_session.is_none(),
-        "no AI session was started"
-    );
+    assert!(rt.state.working_jobs() == 0, "no AI session was started");
     assert!(rt.state.error.is_none(), "{:?}", rt.state.error);
     assert!(rt.state.status.starts_with("Tidied"), "{}", rt.state.status);
     let find = |d: &crate::scene::Document, id: &str| {
@@ -2149,4 +2146,45 @@ fn the_tidy_button_runs_the_local_tidy_without_starting_a_session() {
     assert_eq!(a.y + a.h / 2.0, b.y + b.h / 2.0, "the boxes are level");
     assert!(rt.state.store.undo());
     assert_eq!(rt.state.store.document, before, "tidy is one undo step");
+}
+
+#[test]
+fn the_panel_counts_the_ai_jobs_working_and_a_job_can_be_stopped_from_its_row() {
+    use crate::app::tests::start_job_in;
+    use crate::claims::Area;
+    let mut s = state();
+    let mut doc = crate::scene::Document::default();
+    doc.elements.push(rect_at("a", 0.0, 0.0));
+    doc.elements.push(rect_at("b", 500.0, 0.0));
+    s.store = crate::scene::Store::new(doc).unwrap();
+    let first = start_job_in(
+        &mut s,
+        "ses_one",
+        Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+    let second = start_job_in(
+        &mut s,
+        "ses_two",
+        Area::Region([490.0, -10.0, 650.0, 150.0]),
+    );
+    s.show_prompt(false);
+    let mut rt = rt_sized(s, 1200.0, 900.0);
+    let texts: Vec<String> = rt
+        .elements()
+        .iter()
+        .filter_map(|e| e.text.clone())
+        .collect();
+    assert!(
+        texts.iter().any(|t| t == "2 AI jobs working"),
+        "the panel counts its jobs: {texts:?}"
+    );
+    assert!(has(&rt, &format!("job-{first}-stop")));
+    assert!(has(&rt, &format!("job-{second}-stop")));
+    // The prompt stays open while jobs work: a new request is never refused for that.
+    assert!(rt.state.ai_panel.open);
+
+    click(&mut rt, &format!("job-{first}-stop"));
+    assert_eq!(rt.state.working_jobs(), 1, "the stopped job is gone");
+    assert!(!has(&rt, &format!("job-{first}-stop")));
+    assert!(has(&rt, &format!("job-{second}-stop")));
 }

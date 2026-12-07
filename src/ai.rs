@@ -460,21 +460,24 @@ impl Client {
                     return Err("AI state unavailable".into());
                 }
             };
-            if active.is_some() {
+            if active.contains_key(&id) {
                 session.turn.store(false, Ordering::Release);
                 return Err("An AI request is already running".into());
             }
-            *active = Some(Run {
-                session_id: id.clone(),
-                settings: session.settings.clone(),
-                draft,
-                control,
-                serial: Arc::default(),
-                directory: self.location.clone(),
-                assets: self.location.join(format!("{id}.assets")),
-                tx: tx.clone(),
-                waker: waker.clone(),
-            });
+            active.insert(
+                id.clone(),
+                Run {
+                    session_id: id.clone(),
+                    settings: session.settings.clone(),
+                    draft,
+                    control,
+                    serial: Arc::default(),
+                    directory: self.location.clone(),
+                    assets: self.location.join(format!("{id}.assets")),
+                    tx: tx.clone(),
+                    waker: waker.clone(),
+                },
+            );
         }
         let mut client = self.clone();
         client.settings = session.settings.clone();
@@ -525,10 +528,10 @@ impl Client {
     /// Removes the active run, if it is this one. Afterwards no tool call can change it.
     fn take(&self, id: &str, control: Option<&Arc<Control>>) -> Option<Run> {
         let mut active = self.server.active.lock().ok()?;
-        let mine = active.as_ref().is_some_and(|r| {
-            r.session_id == id && control.is_none_or(|c| Arc::ptr_eq(c, &r.control))
-        });
-        if mine { active.take() } else { None }
+        let mine = active
+            .get(id)
+            .is_some_and(|r| control.is_none_or(|c| Arc::ptr_eq(c, &r.control)));
+        if mine { active.remove(id) } else { None }
     }
 
     /// Sends the finished drawing and remembers what it added.
@@ -603,10 +606,7 @@ impl Client {
 
     fn control(&self, session_id: &str) -> Option<Arc<Control>> {
         let active = self.server.active.lock().ok()?;
-        active
-            .as_ref()
-            .filter(|r| r.session_id == session_id)
-            .map(|r| r.control.clone())
+        active.get(session_id).map(|r| r.control.clone())
     }
 
     /// The person takes over: the AI stops and the strokes so far are kept, through the usual
@@ -720,7 +720,7 @@ impl Client {
             },
             |elapsed| {
                 if let Ok(active) = self.server.active.lock()
-                    && let Some(run) = active.as_ref().filter(|r| &r.session_id == id)
+                    && let Some(run) = active.get(id)
                 {
                     let message = if run.control.is_paused() {
                         "Paused".to_owned()
@@ -745,7 +745,7 @@ impl Client {
         let (snapshot, dark, paper, assets) = {
             let active = self.server.active.lock().map_err(|_| "AI unavailable")?;
             let run = active
-                .as_ref()
+                .get(&turn.id)
                 .filter(|r| Arc::ptr_eq(&r.control, &turn.control))
                 .ok_or("Cancelled")?;
             let d = &run.draft;
@@ -802,7 +802,7 @@ impl Client {
         }
         let mut active = self.server.active.lock().map_err(|_| "AI unavailable")?;
         let run = active
-            .as_mut()
+            .get_mut(&turn.id)
             .filter(|r| Arc::ptr_eq(&r.control, &turn.control))
             .ok_or("Cancelled")?;
         run.draft.vision = vision;
@@ -816,7 +816,7 @@ impl Client {
         let context = {
             let active = self.server.active.lock().map_err(|_| "AI unavailable")?;
             let run = active
-                .as_ref()
+                .get(&turn.id)
                 .filter(|r| Arc::ptr_eq(&r.control, &turn.control))
                 .ok_or("Cancelled")?;
             context(&run.draft, turn.follow_up)
@@ -851,7 +851,7 @@ impl Client {
     fn is_active(&self, turn: &Turn) -> bool {
         self.server.active.lock().is_ok_and(|active| {
             active
-                .as_ref()
+                .get(&turn.id)
                 .is_some_and(|r| Arc::ptr_eq(&r.control, &turn.control))
         })
     }
@@ -1592,7 +1592,7 @@ mod tests {
     #[test]
     fn follow_up_cannot_overlap_the_previous_turn_cleanup() {
         let (server, _) = crate::mcp::tests::state(Document::default(), Mode::Draw);
-        *server.active.lock().unwrap() = None;
+        server.active.lock().unwrap().clear();
         let client = Client {
             settings: Settings::default(),
             server,
@@ -1629,7 +1629,7 @@ mod tests {
             .follow_up("ses_own", request, tx, Arc::default())
             .unwrap_err();
         assert!(error.contains("previous turn"));
-        assert!(client.server.active.lock().unwrap().is_none());
+        assert!(client.server.active.lock().unwrap().is_empty());
     }
 
     #[test]

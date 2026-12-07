@@ -652,7 +652,7 @@ fn headless() -> Vec<Tool> {
             title: "Open a drawing",
             read_only: false,
             destructive: false,
-            description: r##"Start a drawing, or continue one by id. Put the request in brief so colours can be checked. live:true draws in an open window its owner allowed. Example: {"title":"Fox","brief":"an orange fox with brown socks","size":[1200,800],"paper":"#fbf8f1"}"##,
+            description: r##"Start a drawing, or continue one by id. Put the request in brief so colours can be checked. live:true draws in an open window its owner allowed; scope confines the chat to part of that canvas, so chats in different scopes can draw at once. Example: {"title":"Fox","brief":"an orange fox with brown socks","size":[1200,800],"paper":"#fbf8f1"}"##,
             schema: object(
                 &[],
                 json!({
@@ -665,6 +665,8 @@ fn headless() -> Vec<Tool> {
                     "mode": choice(&["draw", "annotate", "diagram", "tidy"]),
                     "live": {"type":"boolean"},
                     "window": text("Live window id from list"),
+                    "scope": {"description":"Live only: \"whole\", or one of {\"region\":[x,y,w,h]}, {\"scene\":\"id\"}, {\"elements\":[\"id\"]}. Default: the marked region, else whole.","anyOf":[{"const":"whole"},{"type":"object","properties":{"region":{"type":"array","items":{"type":"number"}},"scene":{"type":"string"},"elements":{"type":"array","items":{"type":"string"},"maxItems":500}},"additionalProperties":false}]},
+                    "wait": {"type":"boolean","description":"Live only: queue rather than refuse when the area is busy."},
                     "accept_external": {"type":"boolean","description":"Owner-approved conflict recovery: adopt this exact file without merging; requires id, revision and external_digest"},
                     "revision": {"type":"integer","description":"Recorded revision from the conflict, required with accept_external"},
                     "external_digest": {"type":"string","description":"Exact digest from the reviewed conflict, required with accept_external"},
@@ -1106,7 +1108,7 @@ mod tests {
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 35_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 42_500,
+            size(Profile::Headless) <= 43_100,
             "{}",
             size(Profile::Headless)
         );

@@ -234,7 +234,7 @@ impl AppState {
     /// Opens the replay of the current drawing, playing from the start. A drawing with scenes or
     /// frames follows them.
     pub fn open_replay(&mut self) {
-        if self.gesture.is_some() || self.active_session.is_some() || self.modal != Modal::None {
+        if self.gesture.is_some() || self.working_jobs() > 0 || self.modal != Modal::None {
             return;
         }
         let mut bar = ReplayBar::new(

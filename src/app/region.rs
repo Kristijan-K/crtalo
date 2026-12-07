@@ -172,7 +172,7 @@ impl AppState {
     pub fn ask_ai_in_scope(&mut self) {
         self.show_prompt(false);
         if self.ai_panel.open {
-            self.prompt.focused = self.active_session.is_none();
+            self.prompt.focused = true;
         }
     }
 }

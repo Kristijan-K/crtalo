@@ -56,6 +56,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `This is an ERD table; edit its rows in its own editor` | `edit_content` was sent a table with stable field ids | Use `diagram`, which keeps the field ids and relationships |
 | `The drawing is busy`, `The drawing is still being prepared` | A `create_drawing` job or an export is running | Call `wait` with the job id, then retry |
 | `Unknown drawing` | The `id` is wrong or the drawing was removed | Call `list` to find it |
+| `This drawing is open in an OpenDraw window (…)` | A window has the drawing open, so a change here would fight it | Use `canvas_open` with `live: true` to draw in that window, or ask the person to close it there. Reads (`get_state`, `look`, `export`) still work. |
 | `That image path is not allowed` | A hidden folder, or a folder of OpenDraw itself | Send the picture as base64 with `{"data": …}` |
 | `No window currently allows drawing from chats` | `live` is `true` but no window allows it | Omit `live`, or ask the person to allow chats in Settings |
 | `Several windows allow drawing; specify window` | More than one window allows it | Pass `window` with an id from `list` |
@@ -109,11 +110,15 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `mode` | `draw` (pen strokes, default), `annotate`, `diagram`, or `tidy`. |
 | `live` | `true` draws in an open window that allows chats to draw. Use only when the person has allowed it. |
 | `window` | Which window, an id from `list`, when several allow drawing. |
+| `scope` | Live only. The part of the window's canvas this chat draws in: `"whole"`, `{"region":[x,y,w,h]}`, `{"scene":"id"}` or `{"elements":["id", ...]}`. Give exactly one. Default: the region the person marked, else the whole canvas. |
+| `wait` | Live only. `true` queues behind overlapping work instead of being refused (default `false`). |
 | `accept_external` | Conflict recovery only. After the owner confirms, `true` adopts the validated editable file rather than merging it with the record. Requires `id`, the recorded `revision` and the exact `external_digest` from the error. The old record and a reopenable copy (with images embedded) are backed up; the file itself is not overwritten. |
 | `revision` | Recorded revision from the conflict, required with `accept_external:true`. |
 | `external_digest` | The exact 64-character digest from the conflict error, required with `accept_external:true`. It binds the approval to the reviewed bytes. If the file changed, the call is refused, reports the new digest, and the owner must confirm again. |
 
 Answer: `id`, `revision`, `title`, `canvas` (`[x, y, w, h]`), `document_path`.
+
+With `live`, `scope` names the part of the window's canvas you may draw in. Several chats can draw in one window at once, each in its own scope; a scope that overlaps work already running is refused and the refusal says what blocks it, unless `wait` is `true`. Your scope is also your limit: a change outside it is refused. The answer's `you_may` says what you may change, and `get_state` reports your `claim` and the `other_claims` held by others. Check `get_state` before you draw near an area someone else holds.
 
 If the editor saved the file, headless reads and edits report a conflict rather than silently
 replacing it. Ask the owner which version to keep; `open_in_editor` and Save As preserve the file.
