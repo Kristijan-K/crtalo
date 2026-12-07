@@ -1,7 +1,10 @@
 //! The camera shared by presentation, the replay and export. World rectangles are
 //! `[left, top, right, bottom]`; a viewport maps world points to window points.
 use crate::scene::Viewport;
+use rune::{Live, LiveText};
+use std::cell::Cell;
 use std::f32::consts::PI;
+use std::time::{Duration, Instant};
 
 /// Empty space kept around a fitted slide, in window points. Presentation now uses its own
 /// proportional margin, so this is kept for replay and export callers.
@@ -127,6 +130,306 @@ fn log_lerp(a: f32, b: f32, t: f32) -> f32 {
     (a.ln() + (b.ln() - a.ln()) * t).exp()
 }
 
+/// How long the live zoom may rest before the cached tiles are rebuilt crisply at it. A wheel
+/// burst or a pinch scales the cache only; once the fingers rest for this long, `app::poll`
+/// re-rasterizes the tiles at the new zoom and the live scale returns to 1.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const ZOOM_SETTLE: Duration = Duration::from_millis(150);
+
+/// The most the live zoom may stretch a cached tile before it is rebuilt at once, without
+/// waiting out [`ZOOM_SETTLE`]. A tile is rasterized at its tile zoom and shown scaled by the
+/// live zoom, so at 2.5 it is displayed at 250% of its raster size and reads visibly soft; the
+/// same limit applies when zooming out. Ordinary wheel steps stay well inside it, so a burst
+/// never rebuilds mid-gesture.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const ZOOM_REBUILD_RATIO: f32 = 2.5;
+
+/// The spacing, in world points, of the tiled dot grid at `zoom`. The floor keeps the dots
+/// apart when the drawing is zoomed far out.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn grid_spacing(zoom: f32) -> f32 {
+    (24.0 * zoom).max(10.0)
+}
+
+/// Where a tiled dot grid anchored to a camera panned by `pan_x, pan_y` starts: the pan wrapped
+/// into one spacing tile and moved back a whole tile, so the first dot always sits just past the
+/// window's top-left corner and the grid scrolls exactly with the world.
+#[cfg_attr(not(test), allow(dead_code))]
+pub fn grid_offset_for(pan_x: f32, pan_y: f32, spacing: f32) -> [f32; 2] {
+    [
+        pan_x.rem_euclid(spacing) - spacing,
+        pan_y.rem_euclid(spacing) - spacing,
+    ]
+}
+
+/// A zoom the camera can use: finite and positive, or 1.0.
+#[cfg_attr(not(test), allow(dead_code))]
+fn sane_zoom(zoom: f32) -> f32 {
+    if zoom.is_finite() && zoom > 0.0 {
+        zoom
+    } else {
+        1.0
+    }
+}
+
+/// The camera the interactive editor drives, split between the zoom its cached tiles were built
+/// for and the zoom shown on screen now.
+///
+/// A `view()` run lays out the whole drawing and rebuilds every command, so a pan drag or a
+/// wheel zoom must not go through it. Instead the window binds Rune [`Live`] values that move
+/// nodes it already has: [`Self::pan`] and [`Self::scale`] on the world camera container,
+/// [`Self::grid_offset`] on the tiled dot grid, [`Self::pan_delta`] on screen-space overlays,
+/// [`Self::drag_offset`] on the active drag, and [`Self::zoom_label`] on the zoom readout. A
+/// gesture then costs `tx.live_only()`, a few atomic stores and at most one formatted string,
+/// never a layout or a command rebuild.
+///
+/// Tiles are cached at [`Self::tile_zoom`] and the live zoom is shown by scaling the cache
+/// (`scale = zoom / tile_zoom`), so a gesture stays smooth while the tiles age. When the zoom
+/// rests for [`ZOOM_SETTLE`], or stretches past [`ZOOM_REBUILD_RATIO`], the caller re-rasterizes
+/// the tiles at the new zoom and [`Self::scale`] returns to 1.
+///
+/// The camera container is offset by [`Self::pan`] and scaled about its origin, so a world point
+/// `world` lands at `pan + world * tile_zoom * scale`. [`Self::drag_offset`] is published in
+/// that same camera-local space: a world drag of `[dx, dy]` multiplied by `tile_zoom` moves the
+/// dragged elements by exactly `[dx * zoom, dy * zoom]` on screen under the live scale.
+/// [`Self::pan_delta`] is in window points, which is what overlays laid out in screen space at
+/// the last committed view need in order to follow a pan without a new layout.
+#[cfg_attr(not(test), allow(dead_code))]
+pub struct InteractiveCamera {
+    /// Live `[pan_x, pan_y]` of the world camera container, in window points.
+    pan: Live<[f32; 2]>,
+    /// Live `zoom / tile_zoom`: how far the cached tiles are scaled.
+    scale: Live<f32>,
+    /// Live offset of the tiled dot grid inside the window.
+    grid_offset: Live<[f32; 2]>,
+    /// Live offset of the active-drag overlay, in camera-local points.
+    drag_offset: Live<[f32; 2]>,
+    /// Live pan since the last committed view, for overlays laid out in window points.
+    pan_delta: Live<[f32; 2]>,
+    /// Live zoom readout, such as `"100%"`.
+    zoom_label: LiveText,
+    /// The zoom the cached tiles were rasterized at.
+    tile_zoom: Cell<f32>,
+    /// The latest viewport zoom.
+    live_zoom: Cell<f32>,
+    /// When the live zoom last moved away from the tile zoom; cleared once they meet.
+    zoom_changed_at: Cell<Option<Instant>>,
+    /// `[pan_x, pan_y]` at the last committed view.
+    pan_origin: Cell<[f32; 2]>,
+    /// The zoom [`Self::zoom_label`] was last formatted for, so a pan never formats a string.
+    label_zoom: Cell<f32>,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl Default for InteractiveCamera {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl InteractiveCamera {
+    /// A camera showing `(0, 0)` at 100%, with its tiles built at 1.0 and no gesture in flight.
+    pub fn new() -> Self {
+        let tile_zoom = 1.0;
+        Self {
+            pan: Live::new([0.0, 0.0]),
+            scale: Live::new(1.0),
+            grid_offset: Live::new(grid_offset_for(0.0, 0.0, grid_spacing(tile_zoom))),
+            drag_offset: Live::new([0.0, 0.0]),
+            pan_delta: Live::new([0.0, 0.0]),
+            zoom_label: LiveText::new("100%"),
+            tile_zoom: Cell::new(tile_zoom),
+            live_zoom: Cell::new(tile_zoom),
+            zoom_changed_at: Cell::new(None),
+            pan_origin: Cell::new([0.0, 0.0]),
+            label_zoom: Cell::new(tile_zoom),
+        }
+    }
+
+    /// The live pan of the world camera container, in window points.
+    pub fn pan(&self) -> &Live<[f32; 2]> {
+        &self.pan
+    }
+
+    /// The live `zoom / tile_zoom` applied to the world camera container.
+    pub fn scale(&self) -> &Live<f32> {
+        &self.scale
+    }
+
+    /// The live offset of the tiled dot grid inside the window.
+    pub fn grid_offset(&self) -> &Live<[f32; 2]> {
+        &self.grid_offset
+    }
+
+    /// The live offset of the active-drag overlay, in camera-local points.
+    pub fn drag_offset(&self) -> &Live<[f32; 2]> {
+        &self.drag_offset
+    }
+
+    /// The live pan since the last committed view, for overlays laid out in window points.
+    pub fn pan_delta(&self) -> &Live<[f32; 2]> {
+        &self.pan_delta
+    }
+
+    /// The live zoom readout, such as `"100%"`.
+    pub fn zoom_label(&self) -> &LiveText {
+        &self.zoom_label
+    }
+
+    /// The zoom the cached tiles were rasterized at.
+    pub fn tile_zoom(&self) -> f32 {
+        self.tile_zoom.get()
+    }
+
+    /// Whether the live zoom has moved away from the zoom the tiles were built for, so a crisp
+    /// rebuild is still owed.
+    pub fn is_zoom_settling(&self) -> bool {
+        (self.live_zoom.get() - self.tile_zoom.get()).abs() > 1e-5
+    }
+
+    /// Publish `viewport` to the live bindings and say whether the tiles must be rebuilt.
+    ///
+    /// This is the whole per-event work of a pan drag, a wheel zoom or a pinch: atomic stores on
+    /// [`Self::pan`], [`Self::pan_delta`], [`Self::scale`] and [`Self::grid_offset`], no
+    /// allocation at all while the zoom is unchanged, and nothing else. `true` means the live zoom
+    /// stretched past [`ZOOM_REBUILD_RATIO`]: [`Self::tile_zoom`] has already snapped to it and
+    /// the caller should re-rasterize the tiles. `false` means the cached tiles still carry the
+    /// view, scaled by [`Self::scale`].
+    pub fn sync_live(&self, viewport: &Viewport, now: Instant) -> bool {
+        let zoom = sane_zoom(viewport.zoom);
+        let pan = [viewport.pan_x, viewport.pan_y];
+        let origin = self.pan_origin.get();
+        self.pan.set(pan);
+        self.pan_delta.set([pan[0] - origin[0], pan[1] - origin[1]]);
+        self.publish_label(zoom);
+        let tile_zoom = self.tile_zoom.get();
+        self.grid_offset
+            .set(grid_offset_for(pan[0], pan[1], grid_spacing(tile_zoom)));
+        if zoom != self.live_zoom.get() {
+            self.live_zoom.set(zoom);
+            self.zoom_changed_at.set(Some(now));
+        }
+        if zoom > tile_zoom * ZOOM_REBUILD_RATIO || zoom < tile_zoom / ZOOM_REBUILD_RATIO {
+            // Too far to keep stretching the cache: the tiles move to the new zoom at once.
+            self.align_tiles(zoom, pan);
+            return true;
+        }
+        self.scale.set(zoom / tile_zoom);
+        if (zoom - tile_zoom).abs() <= 1e-5 {
+            // Back on the tile zoom: there is nothing left to settle.
+            self.zoom_changed_at.set(None);
+            self.scale.set(1.0);
+        }
+        false
+    }
+
+    /// Rebuild owed? Called from `app::poll`. Once the zoom has rested for [`ZOOM_SETTLE`], the
+    /// tiles snap to it and this says `true` so the caller rasterizes them crisply; before that,
+    /// or with no zoom in flight, it says `false` and the gesture keeps scaling the cache.
+    pub fn settle_if_due(&self, viewport: &Viewport, now: Instant) -> bool {
+        let Some(changed_at) = self.zoom_changed_at.get() else {
+            return false;
+        };
+        if !self.is_zoom_settling() || now.duration_since(changed_at) < ZOOM_SETTLE {
+            return false;
+        }
+        let pan = [viewport.pan_x, viewport.pan_y];
+        self.align_tiles(self.live_zoom.get(), pan);
+        true
+    }
+
+    /// Make the tiles agree with `viewport` now, with no gesture in flight. Used when a document
+    /// opens or the camera jumps (Fit, Reset Zoom, a programmatic move), so a stale cache never
+    /// shows through.
+    pub fn snap_tile_zoom(&self, viewport: &Viewport) {
+        let zoom = sane_zoom(viewport.zoom);
+        let pan = [viewport.pan_x, viewport.pan_y];
+        self.pan.set(pan);
+        self.pan_origin.set(pan);
+        self.pan_delta.set([0.0, 0.0]);
+        self.publish_label(zoom);
+        self.align_tiles(zoom, pan);
+    }
+
+    /// Take note of a committed `view()`. Overlays positioned in window points at this viewport
+    /// (selection outlines, handles, the marquee) translate from here, so [`Self::pan_delta`]
+    /// restarts at zero. A zoom in flight is left alone: its cached tiles stay authoritative
+    /// until [`Self::settle_if_due`] (or the ratio snap) rebuilds them.
+    pub fn on_view(&self, viewport: &Viewport) {
+        let zoom = sane_zoom(viewport.zoom);
+        let pan = [viewport.pan_x, viewport.pan_y];
+        self.pan_origin.set(pan);
+        self.pan_delta.set([0.0, 0.0]);
+        self.pan.set(pan);
+        self.publish_label(zoom);
+        let tile_zoom = self.tile_zoom.get();
+        self.grid_offset
+            .set(grid_offset_for(pan[0], pan[1], grid_spacing(tile_zoom)));
+        if zoom != self.live_zoom.get() {
+            // A view that changed the zoom without a live gesture (a programmatic move that did
+            // not call `snap_tile_zoom`) still owes a crisp rebuild once it rests.
+            self.live_zoom.set(zoom);
+            self.zoom_changed_at.set(Some(Instant::now()));
+        }
+        if zoom > tile_zoom * ZOOM_REBUILD_RATIO || zoom < tile_zoom / ZOOM_REBUILD_RATIO {
+            self.align_tiles(zoom, pan);
+        } else {
+            self.scale.set(zoom / tile_zoom);
+        }
+    }
+
+    /// Move the active-drag overlay by a world `[dx, dy]`. The overlay sits inside the camera
+    /// container, which the live scale already multiplies, so the world delta is cached-tile
+    /// scaled here: `dx * tile_zoom * scale` is exactly `dx * zoom` on screen.
+    pub fn set_drag_offset(&self, world_dx: f32, world_dy: f32) {
+        let tile_zoom = self.tile_zoom.get();
+        self.drag_offset
+            .set([world_dx * tile_zoom, world_dy * tile_zoom]);
+    }
+
+    /// Put the active-drag overlay back on the elements themselves.
+    pub fn clear_drag_offset(&self) {
+        self.drag_offset.set([0.0, 0.0]);
+    }
+
+    /// Where `world` lands on screen through the live bindings alone. `pan + world * tile_zoom
+    /// * scale` is exactly what the camera container and [`Self::pan`] do to a world point, so a
+    /// test can compare it with the viewport's own `world * zoom + pan` and prove the live path
+    /// never drifts from a full view.
+    pub fn world_to_screen_via_camera(&self, world: [f32; 2]) -> [f32; 2] {
+        let pan = self.pan.get();
+        let tile_zoom = self.tile_zoom.get();
+        let scale = self.scale.get();
+        [
+            pan[0] + (world[0] * tile_zoom) * scale,
+            pan[1] + (world[1] * tile_zoom) * scale,
+        ]
+    }
+
+    /// Publish the zoom percentage, formatting it only when the zoom moved. `LiveText::set`
+    /// compares strings itself, so sub-percent changes format but never wake the readout unless
+    /// the rounded text changes too.
+    fn publish_label(&self, zoom: f32) {
+        if self.label_zoom.get() == zoom {
+            return;
+        }
+        self.label_zoom.set(zoom);
+        self.zoom_label.set(format!("{:.0}%", zoom * 100.0));
+    }
+
+    /// Move the tile cache to `zoom` and hand the whole transform to the tiles: the live scale
+    /// becomes exactly 1, the grid respaces, and no settle is owed.
+    fn align_tiles(&self, zoom: f32, pan: [f32; 2]) {
+        self.tile_zoom.set(zoom);
+        self.live_zoom.set(zoom);
+        self.zoom_changed_at.set(None);
+        self.scale.set(1.0);
+        self.grid_offset
+            .set(grid_offset_for(pan[0], pan[1], grid_spacing(zoom)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -212,5 +515,273 @@ mod tests {
         assert!(mid_width(far) > 300.0 * 1.5);
         // The zoom out is capped at three times the frame width.
         assert!(mid_width(far) <= 300.0 * 3.0 + 1e-3);
+    }
+
+    fn camera_viewport(pan_x: f32, pan_y: f32, zoom: f32) -> Viewport {
+        Viewport { pan_x, pan_y, zoom }
+    }
+
+    /// Tighter than close(): the live transform may differ from a viewport multiply only by
+    /// float rounding, about one part in a hundred thousand.
+    fn near(a: f32, b: f32) -> bool {
+        (a - b).abs() <= 1e-5 * b.abs().max(1.0)
+    }
+
+    #[test]
+    fn the_live_camera_reproduces_the_viewport_at_a_committed_zoom() {
+        let cam = InteractiveCamera::default();
+        let cases = [
+            (0.0, 0.0, 1.0),
+            (137.5, -412.25, 1.0),
+            (-0.5, 3.25, 0.4),
+            (960.0, 540.0, 3.7),
+            (12.0, -96.0, 2.5),
+        ];
+        let worlds = [[0.0, 0.0], [1.0, -1.0], [-320.5, 88.25], [4096.0, 2048.0]];
+        for (pan_x, pan_y, zoom) in cases {
+            let viewport = camera_viewport(pan_x, pan_y, zoom);
+            cam.snap_tile_zoom(&viewport);
+            assert!(near(cam.tile_zoom(), zoom) && near(cam.scale().get(), 1.0));
+            for world in worlds {
+                let got = cam.world_to_screen_via_camera(world);
+                let want = [world[0] * zoom + pan_x, world[1] * zoom + pan_y];
+                assert!(
+                    near(got[0], want[0]) && near(got[1], want[1]),
+                    "{world:?} at {viewport:?}: {got:?} != {want:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_live_camera_reproduces_a_viewport_while_cached_tiles_are_scaled() {
+        let cam = InteractiveCamera::new();
+        let mut viewport = camera_viewport(40.0, -20.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        for (pan_x, pan_y, zoom) in [(10.0, 30.0, 1.7), (-80.0, 65.5, 0.6), (300.0, -140.0, 2.3)] {
+            viewport = camera_viewport(pan_x, pan_y, zoom);
+            // All three stay inside the 2.5x limit, so the cached 1.0 tiles carry the view.
+            assert!(!cam.sync_live(&viewport, Instant::now()));
+            assert!(near(cam.tile_zoom(), 1.0) && near(cam.scale().get(), zoom));
+            for world in [[0.0, 0.0], [250.0, -75.0], [-13.5, 42.75]] {
+                let got = cam.world_to_screen_via_camera(world);
+                let want = [world[0] * zoom + pan_x, world[1] * zoom + pan_y];
+                assert!(
+                    near(got[0], want[0]) && near(got[1], want[1]),
+                    "{world:?} at {viewport:?}: {got:?} != {want:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn zooming_about_the_cursor_keeps_its_world_point_on_every_step() {
+        let cam = InteractiveCamera::new();
+        let cursor = [640.0, 360.0];
+        let mut viewport = camera_viewport(0.0, 0.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        // The world point under the cursor when the gesture starts; a zoom about the cursor must
+        // leave it on the same window point for every step.
+        let world = [
+            (cursor[0] - viewport.pan_x) / viewport.zoom,
+            (cursor[1] - viewport.pan_y) / viewport.zoom,
+        ];
+        let mut rebuilds = 0;
+        for factor in [1.1, 1.1, 1.1, 1.1, 1.1, 1.1, 1.1, 1.1, 1.1, 1.1, 0.5, 0.5] {
+            let zoom = viewport.zoom * factor;
+            viewport = camera_viewport(
+                cursor[0] - world[0] * zoom,
+                cursor[1] - world[1] * zoom,
+                zoom,
+            );
+            if cam.sync_live(&viewport, Instant::now()) {
+                rebuilds += 1;
+                assert!(near(cam.tile_zoom(), zoom) && near(cam.scale().get(), 1.0));
+            }
+            let under = cam.world_to_screen_via_camera(world);
+            assert!(
+                near(under[0], cursor[0]) && near(under[1], cursor[1]),
+                "step to {zoom}: {under:?} leaves the cursor at {cursor:?}"
+            );
+        }
+        // Ten 10% steps pass 2.5x and rebuild; the two halves afterwards cross back under 1/2.5
+        // on the way down. Two rebuilds, and the cursor never drifts.
+        assert_eq!(rebuilds, 2);
+        assert!(near(cam.tile_zoom(), viewport.zoom));
+    }
+
+    #[test]
+    fn a_wheel_burst_keeps_the_tiles_until_the_ratio_is_stretched() {
+        let cam = InteractiveCamera::new();
+        let mut viewport = camera_viewport(0.0, 0.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        let now = Instant::now();
+        // Ten 10% steps zoom in to about 2.0, still inside 2.5x of the cached 1.0.
+        for step in 1..=10 {
+            viewport.zoom = 1.0 + step as f32 * 0.1;
+            assert!(!cam.sync_live(&viewport, now), "step {step}");
+            assert!(near(cam.tile_zoom(), 1.0) && near(cam.scale().get(), viewport.zoom));
+        }
+        // The next event passes 2.5x and snaps the tiles immediately, in that same event.
+        viewport.zoom = 2.51;
+        assert!(cam.sync_live(&viewport, now));
+        assert!(near(cam.tile_zoom(), viewport.zoom) && near(cam.scale().get(), 1.0));
+        assert!(!cam.is_zoom_settling());
+        // Zooming back out far enough snaps on the way down too.
+        let tile = cam.tile_zoom();
+        viewport.zoom = tile / ZOOM_REBUILD_RATIO - 0.01;
+        assert!(cam.sync_live(&viewport, now));
+        assert!(near(cam.tile_zoom(), viewport.zoom) && near(cam.scale().get(), 1.0));
+    }
+
+    #[test]
+    fn a_zoom_settles_into_crisp_tiles_after_the_quiet_period() {
+        let cam = InteractiveCamera::new();
+        let mut viewport = camera_viewport(10.0, 20.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        let start = Instant::now();
+        viewport.zoom = 1.5;
+        assert!(!cam.sync_live(&viewport, start));
+        assert!(cam.is_zoom_settling());
+        // Nothing is due while the zoom is fresh.
+        assert!(!cam.settle_if_due(&viewport, start + ZOOM_SETTLE / 2));
+        assert!(!cam.settle_if_due(&viewport, start + ZOOM_SETTLE - Duration::from_millis(1)));
+        assert!(cam.is_zoom_settling());
+        // The quiet period passes: the tiles snap and the live scale hands back to them.
+        assert!(cam.settle_if_due(&viewport, start + ZOOM_SETTLE));
+        assert!(near(cam.tile_zoom(), 1.5) && near(cam.scale().get(), 1.0));
+        assert!(!cam.is_zoom_settling());
+        // One rebuild, not one per poll.
+        assert!(!cam.settle_if_due(&viewport, start + ZOOM_SETTLE * 2));
+    }
+
+    #[test]
+    fn pan_delta_tracks_the_pan_until_the_next_committed_view() {
+        let cam = InteractiveCamera::new();
+        let viewport = camera_viewport(100.0, 50.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        cam.on_view(&viewport);
+        assert_eq!(cam.pan_delta().get(), [0.0, 0.0]);
+        let panned = camera_viewport(140.0, 35.5, 1.0);
+        assert!(!cam.sync_live(&panned, Instant::now()));
+        assert_eq!(cam.pan().get(), [140.0, 35.5]);
+        let delta = cam.pan_delta().get();
+        assert!(near(delta[0], 40.0) && near(delta[1], -14.5));
+        // A committed view moves the overlays themselves; it rebases the delta on the new pan.
+        cam.on_view(&panned);
+        assert_eq!(cam.pan_delta().get(), [0.0, 0.0]);
+        let again = camera_viewport(135.0, 35.5, 1.0);
+        cam.sync_live(&again, Instant::now());
+        let delta = cam.pan_delta().get();
+        assert!(near(delta[0], -5.0) && near(delta[1], 0.0));
+    }
+
+    #[test]
+    fn the_zoom_label_reads_whole_percent() {
+        let cam = InteractiveCamera::new();
+        let mut viewport = camera_viewport(0.0, 0.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        assert_eq!(&*cam.zoom_label().get(), "100%");
+        viewport.zoom = 1.5;
+        cam.sync_live(&viewport, Instant::now());
+        assert_eq!(&*cam.zoom_label().get(), "150%");
+        viewport.zoom = 0.5;
+        cam.sync_live(&viewport, Instant::now());
+        assert_eq!(&*cam.zoom_label().get(), "50%");
+        // A sub-percent change formats the same text, so the readout does not move.
+        viewport.zoom = 0.5004;
+        cam.sync_live(&viewport, Instant::now());
+        assert_eq!(&*cam.zoom_label().get(), "50%");
+    }
+
+    #[test]
+    fn the_tiled_grid_wraps_one_spacing_behind_the_pan() {
+        let spacing = grid_spacing(1.0);
+        assert!(near(spacing, 24.0));
+        // Zoomed far out the spacing has a floor, so the dots stay apart.
+        assert!(near(grid_spacing(0.05), 10.0));
+        for pan in [
+            0.0, 1.0, 23.999, 24.0, 25.5, 1000.5, -0.001, -1.0, -24.0, -777.25,
+        ] {
+            let [x, y] = grid_offset_for(pan, -pan, spacing);
+            assert!(
+                x <= 0.0 && x >= -spacing && y <= 0.0 && y >= -spacing,
+                "{pan}: [{x}, {y}] outside [-{spacing}, 0]"
+            );
+            assert!(near(x + spacing, pan.rem_euclid(spacing)));
+            assert!(near(y + spacing, (-pan).rem_euclid(spacing)));
+        }
+        // The live grid follows the camera: it respaces for the tile zoom and moves with the pan.
+        let cam = InteractiveCamera::new();
+        let viewport = camera_viewport(30.0, -18.0, 2.0);
+        cam.snap_tile_zoom(&viewport);
+        let offset = cam.grid_offset().get();
+        let want = grid_offset_for(30.0, -18.0, grid_spacing(2.0));
+        assert!((offset[0] - want[0]).abs() < 1e-3 && (offset[1] - want[1]).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_drag_offset_is_the_world_delta_at_the_tile_zoom() {
+        let cam = InteractiveCamera::new();
+        let viewport = camera_viewport(0.0, 0.0, 2.0);
+        cam.snap_tile_zoom(&viewport);
+        cam.set_drag_offset(3.0, -4.5);
+        assert_eq!(cam.drag_offset().get(), [6.0, -9.0]);
+        cam.clear_drag_offset();
+        assert_eq!(cam.drag_offset().get(), [0.0, 0.0]);
+        // During a zoom in flight the world delta still goes through the tile zoom, and the live
+        // scale turns it into dx * zoom on screen.
+        let mut zoomed = viewport.clone();
+        zoomed.zoom = 3.0;
+        assert!(!cam.sync_live(&zoomed, Instant::now()));
+        cam.set_drag_offset(1.0, 1.0);
+        assert_eq!(cam.drag_offset().get(), [2.0, 2.0]);
+        assert!(near(cam.drag_offset().get()[0] * cam.scale().get(), 3.0));
+    }
+
+    #[test]
+    fn a_view_commit_keeps_the_tiles_while_a_zoom_is_in_flight() {
+        let cam = InteractiveCamera::new();
+        let mut viewport = camera_viewport(0.0, 0.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        viewport.zoom = 1.4;
+        assert!(!cam.sync_live(&viewport, Instant::now()));
+        cam.on_view(&viewport);
+        assert!(near(cam.tile_zoom(), 1.0) && near(cam.scale().get(), 1.4));
+        assert!(cam.is_zoom_settling());
+        // The settle still lands once the zoom has rested.
+        assert!(cam.settle_if_due(&viewport, Instant::now() + ZOOM_SETTLE));
+        assert!(near(cam.tile_zoom(), 1.4) && near(cam.scale().get(), 1.0));
+        assert!(!cam.is_zoom_settling());
+    }
+
+    #[test]
+    fn snapping_the_camera_forgets_a_gesture_in_flight() {
+        let cam = InteractiveCamera::new();
+        let mut viewport = camera_viewport(0.0, 0.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        viewport.zoom = 1.8;
+        cam.sync_live(&viewport, Instant::now());
+        assert!(cam.is_zoom_settling());
+        viewport = camera_viewport(500.0, 250.0, 0.75);
+        cam.snap_tile_zoom(&viewport);
+        assert!(!cam.is_zoom_settling());
+        assert!(near(cam.tile_zoom(), 0.75) && near(cam.scale().get(), 1.0));
+        assert_eq!(cam.pan().get(), [500.0, 250.0]);
+        assert_eq!(cam.pan_delta().get(), [0.0, 0.0]);
+        assert_eq!(&*cam.zoom_label().get(), "75%");
+        // Nothing is owed after a snap.
+        assert!(!cam.settle_if_due(&viewport, Instant::now() + ZOOM_SETTLE));
+    }
+
+    #[test]
+    fn an_invalid_zoom_falls_back_to_one() {
+        let cam = InteractiveCamera::new();
+        for bad in [f32::NAN, f32::INFINITY, 0.0, -2.0] {
+            let viewport = camera_viewport(5.0, 6.0, bad);
+            cam.snap_tile_zoom(&viewport);
+            assert!(near(cam.tile_zoom(), 1.0) && near(cam.scale().get(), 1.0));
+            assert_eq!(&*cam.zoom_label().get(), "100%");
+        }
     }
 }
