@@ -244,6 +244,9 @@ pub struct AppState {
     pub dark: Cell<bool>,
     /// The system's dark setting as the window last saw it. Settings lists its colours with it.
     pub system_dark: Cell<bool>,
+    /// Moves the element drawings on the interactive canvas as the view pans and zooms. See
+    /// render/layer.rs.
+    pub camera: crate::render::layer::Camera,
     /// Whether the window is in OS full screen as the last view saw it. A presentation enters and
     /// leaves full screen through `Tx::set_full_screen`, and restores it only if it changed it.
     pub full_screen: Cell<bool>,
@@ -493,6 +496,7 @@ impl AppState {
             assets,
             dark: Cell::new(false),
             system_dark: Cell::new(false),
+            camera: crate::render::layer::Camera::new(),
             full_screen: Cell::new(false),
             themes,
             theme_checked: None,
@@ -546,6 +550,16 @@ impl AppState {
             (true, Some(size)) => size,
             _ => self.canvas_size,
         }
+    }
+
+    /// Whether the interactive canvas scales its drawings with the camera. Exports, replays,
+    /// presentations and headless pictures draw every element at its own zoom, as they always have.
+    pub fn live_camera(&self) -> bool {
+        !self.snapshot_only
+            && !self.canvas_only
+            && self.replay.is_none()
+            && self.replay_bar.is_none()
+            && self.slideshow.is_none()
     }
 
     /// The viewport to draw with: the window's, or what headless flags ask for.
@@ -714,7 +728,9 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     s.tick_recovery(now);
     let theme_changed = s.theme_tick(now, tx);
     let previews = s.files_poll();
-    s.poll(tx) || expired || presenting || theme_changed || previews
+    // A zoom that has just stopped waits for its drawings to be rebuilt, so the window wakes then.
+    let settling = s.live_camera() && s.camera.settle_due(now);
+    s.poll(tx) || expired || presenting || theme_changed || previews || settling
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());

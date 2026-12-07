@@ -207,6 +207,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if s.themed() {
         context.canvas = Some(resolved.chrome);
     }
+    // The interactive canvas scales its drawings with the camera while a zoom settles; see
+    // render/layer.rs.
+    if s.live_camera() {
+        s.camera.sync(viewport.zoom, std::time::Instant::now());
+        context.camera = Some(&s.camera);
+    }
     let theme = Theme::new(s.drawn_document(), &context);
     let mut root = el()
         .key("root")

@@ -1,6 +1,7 @@
 //! Draws a document. Knows nothing about the editor.
 pub mod fill;
 mod ink;
+pub mod layer;
 pub mod overlay;
 
 mod cards;
@@ -12,6 +13,7 @@ use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
 use crate::scene::{Brush, Document, Element, FillStyle, Hand, Meta, Stage, Style, Viewport};
 use crate::themes::Chrome;
+use layer::Camera;
 use rune::{Color, El, el};
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -34,6 +36,9 @@ pub struct RenderContext<'a> {
     /// The window's theme. Only the interactive window sets it, and the canvas uses it only when
     /// the paper is unset or `auto`. Exports and headless renders leave it None.
     pub canvas: Option<Chrome>,
+    /// The interactive window's camera. When set, the drawings stay at the zoom they settled on and
+    /// the camera scales them to the live zoom; see layer.rs. Exports leave it None.
+    pub camera: Option<&'a Camera>,
 }
 
 impl<'a> RenderContext<'a> {
@@ -48,6 +53,7 @@ impl<'a> RenderContext<'a> {
             mine: None,
             scroll: None,
             canvas: None,
+            camera: None,
         }
     }
 
@@ -258,11 +264,21 @@ fn replay_cursor(e: &Element) -> bool {
         .is_some_and(|s| s.format == "opendraw-replay-cursor")
 }
 
-/// Draw every visible element onto `root`, in painting order.
-pub fn document(mut root: El, document: &Document, context: &RenderContext) -> El {
+/// Draw every visible element onto `root`, in painting order. With a camera, each drawing is made
+/// at the zoom the camera has settled on, and the camera scales it to the live zoom; see layer.rs.
+pub fn document(root: El, document: &Document, context: &RenderContext) -> El {
     let theme = Theme::new(document, context);
     let index = Index::new(document);
-    let zoom = context.viewport.zoom;
+    let camera = context.camera;
+    // The zoom the drawings are built at. Without a camera that is the live zoom.
+    let zoom = camera.map_or(context.viewport.zoom, Camera::draw_zoom);
+    // With a camera, culling keeps one more window on every side, so edges stay built while panning.
+    let margin = if camera.is_some() {
+        context.size
+    } else {
+        [0.0; 2]
+    };
+    let mut items = Vec::new();
     for i in paint_order(document) {
         let stored = &document.elements[i];
         let (linked, link_error) = match (stored.kind == "chart")
@@ -296,7 +312,20 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         // inside the per-element canvas even when the viewport is zoomed out.
         let fringe = 2.0 / zoom.max(1e-9);
         b = [b[0] - fringe, b[1] - fringe, b[2] + fringe, b[3] + fringe];
+        // Culling uses where the element is on screen now, at the live zoom.
+        let live = context.viewport.zoom;
         let [x, y] = context.to_screen([b[0], b[1]]);
+        let on_screen = [
+            ((b[2] - b[0]) * live).max(1.0),
+            ((b[3] - b[1]) * live).max(1.0),
+        ];
+        if x > context.size[0] + margin[0]
+            || y > context.size[1] + margin[1]
+            || x + on_screen[0] < -margin[0]
+            || y + on_screen[1] < -margin[1]
+        {
+            continue;
+        }
         let local = Local {
             origin: [b[0], b[1]],
             zoom,
@@ -307,13 +336,6 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
             scroll: markdown_scroll(context, e),
             link_error,
         };
-        if x > context.size[0]
-            || y > context.size[1]
-            || x + local.size[0] < 0.0
-            || y + local.size[1] < 0.0
-        {
-            continue;
-        }
         let picture = e
             .image
             .as_ref()
@@ -355,15 +377,21 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
                     context.mine,
                 ))
         });
-        root = root.child(
-            el().key(format!("element-{}", e.id))
-                .absolute(x, y)
-                .size(local.size[0], local.size[1])
-                .layer_opacity(e.style.opacity)
-                .child(body),
-        );
+        let mut wrapper = el()
+            .key(format!("element-{}", e.id))
+            .absolute(x, y)
+            .size(local.size[0], local.size[1])
+            .layer_opacity(e.style.opacity)
+            .child(body);
+        // Scaled about its own corner, so it stays where it is placed and grows to the live zoom.
+        // Only while scaling: a live scale keeps Rune from reusing the wrapper's paint, so at rest
+        // the wrappers are plain and paint as they would without a camera.
+        if let Some(camera) = camera.filter(|c| c.scaling()) {
+            wrapper = wrapper.origin(0.0, 0.0).live_scale(camera.scale());
+        }
+        items.push(wrapper);
     }
-    root
+    items.into_iter().fold(root, |root, item| root.child(item))
 }
 
 /// The scroll of a Markdown card in the live window, clamped to its content. None for every other
