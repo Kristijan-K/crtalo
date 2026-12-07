@@ -19,6 +19,7 @@ mod ink;
 mod linux_backend;
 mod mcp;
 mod objects;
+mod paths;
 mod persistence;
 mod process;
 mod render;

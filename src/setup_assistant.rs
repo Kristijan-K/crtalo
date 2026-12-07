@@ -46,6 +46,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use uuid::Uuid;
 
+use crate::paths::{PathEnv, Platform};
+
 /// The external headless service's documented default port.
 pub const DEFAULT_EXTERNAL_PORT: u16 = 7332;
 /// The editor's private MCP port. Chats must never be pointed at it.
@@ -72,7 +74,14 @@ const LOOPBACK: &str = "127.0.0.1";
 pub struct Environment {
     pub config_home: Option<PathBuf>,
     pub data_home: Option<PathBuf>,
+    /// HOME, else USERPROFILE on Windows.
     pub home: Option<PathBuf>,
+    /// OPENDRAW_HOME, the scratch root that moves every OpenDraw folder.
+    pub opendraw_home: Option<PathBuf>,
+    /// APPDATA (Windows).
+    pub appdata: Option<PathBuf>,
+    /// LOCALAPPDATA (Windows).
+    pub localappdata: Option<PathBuf>,
     /// OPENCODE_CONFIG, when the person has set it.
     pub opencode_config: Option<PathBuf>,
     /// PATH, used to find the OpenCode CLI.
@@ -84,16 +93,14 @@ pub struct Environment {
 impl Environment {
     /// Reads the process environment only. No file, process or network access.
     pub fn current() -> Self {
+        let paths = PathEnv::current();
         Self {
-            config_home: std::env::var_os("XDG_CONFIG_HOME")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from),
-            data_home: std::env::var_os("XDG_DATA_HOME")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from),
-            home: std::env::var_os("HOME")
-                .filter(|v| !v.is_empty())
-                .map(PathBuf::from),
+            config_home: paths.xdg_config_home,
+            data_home: paths.xdg_data_home,
+            home: paths.home,
+            opendraw_home: paths.opendraw_home,
+            appdata: paths.appdata,
+            localappdata: paths.localappdata,
             opencode_config: std::env::var_os("OPENCODE_CONFIG")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
@@ -103,11 +110,13 @@ impl Environment {
     }
 }
 
-/// Resolved, absolute locations for the setup. Everything is derived from
-/// XDG_CONFIG_HOME, XDG_DATA_HOME and HOME; no location is written here.
+/// Resolved, absolute locations for the setup. They come from the paths module (see
+/// `crate::paths`); no location is written here.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SetupPaths {
+    /// OpenDraw's config folder, which holds the service token.
     pub config_home: PathBuf,
+    /// OpenDraw's data folder, which holds the jobs folder.
     pub data_home: PathBuf,
     pub opencode_config_dir: PathBuf,
     /// In precedence order. The first existing file is the one inspected.
@@ -119,19 +128,26 @@ pub struct SetupPaths {
 
 impl SetupPaths {
     pub fn resolve(env: &Environment) -> Result<Self, String> {
-        let config_home = xdg_root(
-            env.config_home.as_deref(),
-            env.home.as_deref(),
-            ".config",
-            "XDG_CONFIG_HOME",
-        )?;
-        let data_home = xdg_root(
-            env.data_home.as_deref(),
-            env.home.as_deref(),
-            ".local/share",
-            "XDG_DATA_HOME",
-        )?;
-        let opencode_config_dir = config_home.join("opencode");
+        Self::resolve_for(env, Platform::current())
+    }
+
+    /// Resolves the setup folders for a given platform. The platform is a parameter so the
+    /// Windows layout can be tested on any machine.
+    pub fn resolve_for(env: &Environment, platform: Platform) -> Result<Self, String> {
+        // The folders come from the paths module, so the setup and the app always agree on every
+        // platform, including under OPENDRAW_HOME.
+        let path_env = PathEnv {
+            xdg_config_home: env.config_home.clone(),
+            xdg_data_home: env.data_home.clone(),
+            home: env.home.clone(),
+            opendraw_home: env.opendraw_home.clone(),
+            appdata: env.appdata.clone(),
+            localappdata: env.localappdata.clone(),
+            temp_dir: Some(std::env::temp_dir()),
+            ..Default::default()
+        };
+        let dirs = crate::paths::resolve(&path_env, platform)?;
+        let opencode_config_dir = dirs.opencode_config.clone();
         let mut candidates = Vec::new();
         if let Some(explicit) = &env.opencode_config {
             if !explicit.is_absolute() {
@@ -153,10 +169,10 @@ impl SetupPaths {
             .clone()
             .unwrap_or_else(|| PathBuf::from("opendraw"));
         Ok(Self {
-            token_path: config_home.join("opendraw").join(TOKEN_FILE_NAME),
-            data_dir: data_home.join("opendraw/jobs"),
-            config_home,
-            data_home,
+            token_path: dirs.config.join(TOKEN_FILE_NAME),
+            data_dir: dirs.data.join("jobs"),
+            config_home: dirs.config,
+            data_home: dirs.data,
             opencode_config_dir,
             opencode_config_candidates: candidates,
             executable,
@@ -172,27 +188,6 @@ impl SetupPaths {
     pub fn external_url(&self, port: u16) -> String {
         format!("http://{LOOPBACK}:{port}/mcp")
     }
-}
-
-fn xdg_root(
-    explicit: Option<&Path>,
-    home: Option<&Path>,
-    fallback: &str,
-    variable: &str,
-) -> Result<PathBuf, String> {
-    if let Some(path) = explicit.filter(|p| p.is_absolute()) {
-        return Ok(path.to_path_buf());
-    }
-    let home = home.ok_or_else(|| {
-        format!("Cannot resolve {variable}: set it to an absolute path, or set HOME")
-    })?;
-    if !home.is_absolute() {
-        return Err(format!(
-            "HOME must be an absolute path to resolve {variable}, got {}",
-            home.display()
-        ));
-    }
-    Ok(home.join(fallback))
 }
 
 // ---------------------------------------------------------------------------
@@ -2798,6 +2793,9 @@ mod tests {
                 config_home: Some(self.root.join("config")),
                 data_home: Some(self.root.join("data")),
                 home: Some(self.root.join("home")),
+                opendraw_home: None,
+                appdata: None,
+                localappdata: None,
                 opencode_config: None,
                 path: Some(OsString::new()),
                 executable: Some(self.root.join("bin/opendraw")),
@@ -2886,6 +2884,63 @@ mod tests {
             .iter()
             .find(|check| check.id == id)
             .unwrap_or_else(|| panic!("missing check {id:?}"))
+    }
+
+    #[test]
+    fn opendraw_home_moves_the_setup_folders_like_the_app() {
+        let env = Environment {
+            opendraw_home: Some(PathBuf::from("/scratch/od")),
+            config_home: Some(PathBuf::from("/xdg/config")),
+            home: Some(PathBuf::from("/home/me")),
+            ..Default::default()
+        };
+        let paths = SetupPaths::resolve_for(&env, Platform::Linux).unwrap();
+        assert_eq!(
+            paths.token_path,
+            PathBuf::from("/scratch/od/config/service-token")
+        );
+        assert_eq!(paths.data_dir, PathBuf::from("/scratch/od/data/jobs"));
+        assert_eq!(
+            paths.opencode_config_dir,
+            PathBuf::from("/scratch/od/integration/opencode")
+        );
+        assert_eq!(
+            paths.opencode_config_candidates,
+            vec![
+                PathBuf::from("/scratch/od/integration/opencode/opencode.jsonc"),
+                PathBuf::from("/scratch/od/integration/opencode/opencode.json")
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_paths_follow_appdata_and_localappdata() {
+        let appdata = PathBuf::from(r"C:\Users\u\AppData\Roaming");
+        let local = PathBuf::from(r"C:\Users\u\AppData\Local");
+        let env = Environment {
+            home: Some(PathBuf::from(r"C:\Users\u")),
+            appdata: Some(appdata.clone()),
+            localappdata: Some(local.clone()),
+            ..Default::default()
+        };
+        let paths = SetupPaths::resolve_for(&env, Platform::Windows).unwrap();
+        assert_eq!(
+            paths.token_path,
+            appdata
+                .join("OpenDraw")
+                .join("config")
+                .join(TOKEN_FILE_NAME)
+        );
+        assert_eq!(
+            paths.data_dir,
+            local.join("OpenDraw").join("data").join("jobs")
+        );
+        assert_eq!(
+            paths.opencode_config_dir,
+            PathBuf::from(r"C:\Users\u")
+                .join(".config")
+                .join("opencode")
+        );
     }
 
     #[test]

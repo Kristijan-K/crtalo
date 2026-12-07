@@ -285,12 +285,7 @@ fn argument(name: &str) -> Option<String> {
     args.windows(2).find(|a| a[0] == name).map(|a| a[1].clone())
 }
 fn data_dir() -> PathBuf {
-    std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".local/share")
-        })
-        .join("opendraw/jobs")
+    crate::paths::jobs_dir()
 }
 fn private_dir(path: &FsPath) -> Result<(), String> {
     let existed = path.exists();
