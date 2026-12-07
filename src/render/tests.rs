@@ -1,6 +1,10 @@
+use super::tiles::{DotGrid, TileSource, active_layer, grid_offset, tile_points};
 use super::*;
 use crate::scene::{Arrowhead, Bindings, Brush, Dash, FillStyle, Hand, Route};
-use rune::{Cx, Env, Runtime, TextEdit};
+use rune::render::{KIND_LAYER, KIND_LAYER_END};
+use rune::{Cx, Env, Live, Runtime, TextEdit};
+use std::cell::Cell;
+use std::rc::Rc;
 
 #[test]
 fn replay_cursor_is_painted_above_existing_filled_shapes() {
@@ -1268,5 +1272,641 @@ fn a_zoom_change_rebuilds_no_freehand_drawing() {
         shown(&rt),
         ["ink", "box"],
         "the ink is still drawn at the new zoom"
+    );
+}
+
+/// A camera over a `TileSource`, with the handles a test drives it by.
+struct Tiled {
+    source: Rc<TileSource>,
+    size: [f32; 2],
+    pan: Live<[f32; 2]>,
+    scale: Live<f32>,
+    views: Rc<Cell<usize>>,
+}
+
+impl Tiled {
+    fn new(source: Rc<TileSource>, size: [f32; 2]) -> Self {
+        Self {
+            source,
+            size,
+            pan: Live::new([0.0, 0.0]),
+            scale: Live::new(1.0),
+            views: Rc::new(Cell::new(0)),
+        }
+    }
+}
+
+fn tiled_view(s: &Tiled, _cx: &mut Cx<Tiled>) -> El {
+    s.views.set(s.views.get() + 1);
+    let [w, h] = s.size;
+    el().key("root").w_full().h_full().child(
+        el().key("tile-window")
+            .absolute(0.0, 0.0)
+            .size(w, h)
+            .clip_soft(0.0)
+            .child(
+                el().key("tile-camera")
+                    .absolute(0.0, 0.0)
+                    .size(w, h)
+                    .origin(0.0, 0.0)
+                    .live_offset(&s.pan)
+                    .live_scale(&s.scale)
+                    .virtual_items(s.source.clone()),
+            ),
+    )
+}
+
+fn tiled_runtime(state: Tiled) -> Runtime<Tiled> {
+    let size = state.size;
+    let env = Env {
+        system_dark: false,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new(state, tiled_view, (size[0], size[1]), env);
+    rt.frame(0.0);
+    rt.frame(0.016);
+    rt
+}
+
+fn mounted_tiles(rt: &Runtime<Tiled>) -> Vec<String> {
+    rt.elements()
+        .into_iter()
+        .filter_map(|e| e.key)
+        .filter(|key| key.starts_with("tile:") || key.starts_with("img:"))
+        .collect()
+}
+
+/// The number of cached subtrees that elided to a layer pair this frame.
+fn layer_pairs(rt: &Runtime<Tiled>) -> (usize, usize) {
+    let mut starts = 0;
+    let mut ends = 0;
+    for instance in &rt.instances {
+        if instance.params[1] == KIND_LAYER {
+            starts += 1;
+        } else if instance.params[1] == KIND_LAYER_END {
+            ends += 1;
+        }
+    }
+    (starts, ends)
+}
+
+fn tile_node(kind: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
+    let mut e = Element::new(kind, 0.0, 0.0);
+    (e.x, e.y, e.w, e.h) = (x, y, w, h);
+    e
+}
+
+#[test]
+fn a_thousand_elements_draw_in_sparse_batched_tiles_far_below_the_full_tree() {
+    let mut doc = Document::default();
+    let (cols, rows) = (40usize, 25usize);
+    for n in 0..1_000usize {
+        let col = n % cols;
+        let row = (n / cols) % rows;
+        let (x, y) = (10.0 + col as f32 * 29.0, 10.0 + row as f32 * 31.0);
+        let e = match n {
+            0..=649 => {
+                let mut e = tile_node("ellipse", x, y, 20.0, 18.0);
+                e.style.fill = "#4c6ef5".into();
+                e.style.stroke = "#1c3faa".into();
+                e.style.stroke_width = 1.5;
+                e
+            }
+            650..=749 => {
+                let mut e = tile_node("arrow", x, y, 20.0, 18.0);
+                e.points = vec![[0.0, 0.0], [16.0, 10.0]];
+                e.style.stroke = "#1c3faa".into();
+                e
+            }
+            750..=799 => {
+                let mut e = tile_node("freehand", x, y, 20.0, 18.0);
+                e.points = vec![[0.0, 0.0], [6.0, 4.0], [14.0, 9.0]];
+                e.brush = Some(Brush::Ink);
+                e.style.stroke = "#3a241a".into();
+                e.style.stroke_width = 2.0;
+                e
+            }
+            800..=899 => {
+                let mut e = tile_node("text", x, y, 20.0, 18.0);
+                e.label = Some(format!("Node {n}"));
+                e
+            }
+            _ => tile_node("ui_card", x, y, 20.0, 18.0),
+        };
+        doc.elements.push(e);
+    }
+    assert_eq!(doc.elements.len(), 1_000);
+
+    let viewport = Viewport::default();
+    let size = [1200.0, 800.0];
+    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let source = TileSource::new();
+    {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &HashSet::new(), &viewport, size);
+    }
+
+    assert_eq!(source.tile_px(), 512.0);
+    assert_eq!(source.tile_zoom(), 1.0);
+    assert_eq!(source.world_tile(), 512.0);
+    assert_eq!(source.content_gen(), 1);
+
+    // The viewport spans twenty tiles, but only the six holding elements emit a key.
+    let tiles = source.tile_slices();
+    assert!(
+        (4..10).contains(&tiles.len()),
+        "{} sparse tiles: {tiles:?}",
+        tiles.len()
+    );
+    let mut total = 0;
+    let mut widest = 0;
+    for (tx, ty, slices) in &tiles {
+        assert_eq!(slices.len(), 1, "no images: one cached slice at {tx},{ty}");
+        assert!(slices[0].cached);
+        assert!(slices[0].key.starts_with("tile:"), "{}", slices[0].key);
+        widest = widest.max(slices[0].elements);
+        total += slices[0].elements;
+    }
+    assert!(
+        widest > 100,
+        "the busiest tile batches {widest} vectors into one canvas"
+    );
+    assert!(
+        (1_000..=1_200).contains(&total),
+        "every visible element is drawn once, seams excepted: {total}"
+    );
+
+    struct Full {
+        document: Document,
+        viewport: Viewport,
+        assets: Assets,
+    }
+    fn full_view(s: &Full, cx: &mut Cx<Full>) -> El {
+        let context = RenderContext::new(
+            &s.viewport,
+            [1200.0, 800.0],
+            cx.env().system_dark,
+            &s.assets,
+        );
+        super::document(el().key("root").w_full().h_full(), &s.document, &context)
+    }
+
+    let tiled = tiled_runtime(Tiled::new(source, size));
+    let env = Env {
+        system_dark: false,
+        scale: 1.0,
+    };
+    let mut full = Runtime::new(
+        Full {
+            document: doc,
+            viewport,
+            assets: Assets::at("/nonexistent/opendraw.assets".into()).blocking(),
+        },
+        full_view,
+        (size[0], size[1]),
+        env,
+    );
+    full.frame(0.0);
+    full.frame(0.016);
+    let (tiled_count, full_count) = (tiled.elements().len(), full.elements().len());
+    assert!(
+        tiled_count * 2 < full_count,
+        "tiles keep {tiled_count} nodes, the full tree {full_count}"
+    );
+    assert_eq!(tile_points(1.0), 512.0);
+    assert_eq!(tile_points(2.0), 256.0);
+    assert_eq!(
+        tile_points(0.5),
+        512.0,
+        "a scale below 1x does not grow tiles"
+    );
+    assert_eq!(
+        tile_points(f32::INFINITY),
+        512.0,
+        "a non-finite scale falls back to 1x instead of shrinking tiles"
+    );
+}
+
+#[test]
+fn an_image_splits_a_tile_into_three_slices_and_only_the_vectors_are_cached() {
+    let mut doc = Document::default();
+    let mut below = tile_node("ellipse", 40.0, 40.0, 80.0, 60.0);
+    below.id = "below".into();
+    below.style.fill = "#4c6ef5".into();
+    below.style.stroke = "#1c3faa".into();
+    let mut picture = tile_node("image", 150.0, 40.0, 80.0, 60.0);
+    picture.id = "img".into();
+    picture.image = Some(crate::scene::ImageData {
+        asset: format!("sha256-{}.png", "0".repeat(64)),
+        natural: [10.0, 10.0],
+        ..Default::default()
+    });
+    let mut above = tile_node("ellipse", 260.0, 40.0, 80.0, 60.0);
+    above.id = "above".into();
+    above.style.fill = "#e8590c".into();
+    above.style.stroke = "#a63a06".into();
+    doc.elements = vec![below, picture, above];
+
+    let viewport = Viewport::default();
+    let size = [300.0, 300.0];
+    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let source = TileSource::new();
+    {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &HashSet::new(), &viewport, size);
+    }
+    let tiles = source.tile_slices();
+    assert_eq!(tiles.len(), 1, "{tiles:?}");
+    let slices = &tiles[0].2;
+    assert_eq!(slices.len(), 3, "vector, image, vector: {slices:?}");
+    assert_eq!(
+        slices.iter().map(|s| s.cached).collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    assert!(slices[0].key.starts_with("tile:"));
+    assert!(slices[1].key.starts_with("img:"), "{}", slices[1].key);
+    assert!(slices[2].key.starts_with("tile:"));
+    assert_ne!(slices[0].key, slices[2].key, "each run has its own key");
+
+    let state = Tiled::new(source, size);
+    let pan = state.pan.clone();
+    let mut rt = tiled_runtime(state);
+    pan.set([3.0, 0.0]);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(
+        layer_pairs(&rt),
+        (2, 2),
+        "the two vector slices elide; the image slice keeps drawing live"
+    );
+    let images = rt
+        .elements()
+        .into_iter()
+        .filter(|e| e.key.as_deref() == Some("element-img"))
+        .count();
+    assert_eq!(images, 1, "the image is drawn once, by its own slice");
+}
+
+#[test]
+fn a_pan_inside_a_tile_mounts_nothing_and_crossing_a_boundary_mounts_only_entering_tiles() {
+    let mut doc = Document::default();
+    let mut near = tile_node("ellipse", 40.0, 40.0, 80.0, 60.0);
+    near.id = "near".into();
+    near.style.fill = "#4c6ef5".into();
+    near.style.stroke = "#1c3faa".into();
+    let mut card = Element::new("ui_card", 0.0, 0.0);
+    card.id = "card".into();
+    (card.x, card.y) = (160.0, 120.0);
+    let mut far = tile_node("ellipse", 5240.0, 40.0, 80.0, 60.0);
+    far.id = "far".into();
+    far.style.fill = "#4c6ef5".into();
+    far.style.stroke = "#1c3faa".into();
+    doc.elements = vec![near, card, far];
+
+    let mut viewport = Viewport::default();
+    let size = [512.0, 512.0];
+    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let source = TileSource::new();
+    {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &HashSet::new(), &viewport, size);
+    }
+    let first = source.slice_keys();
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(first[0].starts_with("tile:0:0:"), "{}", first[0]);
+    let version = source.version();
+    assert_eq!(source.visible_range(), Some([-1, -1, 2, 2]));
+
+    let state = Tiled::new(source.clone(), size);
+    let pan = state.pan.clone();
+    let views = state.views.clone();
+    let mut rt = tiled_runtime(state);
+    let settled = views.get();
+    assert_eq!(mounted_tiles(&rt), first);
+    assert_eq!(layer_pairs(&rt), (1, 1), "the one cached tile has settled");
+
+    // A pan that stays inside the tile changes no key and no version.
+    viewport.pan_x = -4.0;
+    assert!(!source.sync_viewport_only(&viewport, size));
+    assert_eq!(source.version(), version);
+    pan.set([-4.0, 0.0]);
+    rt.frame(0.016);
+    assert_eq!(views.get(), settled, "an inside-tile pan never reruns view");
+    assert_eq!(mounted_tiles(&rt), first);
+    assert_eq!(layer_pairs(&rt), (1, 1));
+
+    // Crossing to the far cluster unmounts the old tile and mounts the new one, still without
+    // running view: Rune's virtual remount path does the work.
+    viewport.pan_x = -5200.0;
+    assert!(source.sync_viewport_only(&viewport, size));
+    assert_ne!(source.version(), version);
+    let far_keys = source.slice_keys();
+    assert_eq!(far_keys.len(), 1, "{far_keys:?}");
+    assert!(far_keys[0].starts_with("tile:10:0:"), "{}", far_keys[0]);
+    pan.set([-5200.0, 0.0]);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(
+        views.get(),
+        settled,
+        "the remount fast path never reruns view"
+    );
+    assert_eq!(mounted_tiles(&rt), far_keys);
+    assert!(!mounted_tiles(&rt).contains(&first[0]));
+    assert_eq!(layer_pairs(&rt), (1, 1));
+    assert!(
+        !source.sync_viewport_only(&viewport, size),
+        "same range now"
+    );
+
+    // Editing the far element changes only its tile's key.
+    doc.elements[2].style.fill = "#e8590c".into();
+    doc.version += 1;
+    let version = source.version();
+    let generation = source.content_gen();
+    {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &HashSet::new(), &viewport, size);
+    }
+    assert_ne!(source.version(), version);
+    assert_eq!(source.content_gen(), generation + 1);
+    let edited = source.slice_keys();
+    assert_eq!(edited.len(), 1);
+    assert_ne!(edited[0], far_keys[0], "the changed fill changes the key");
+    rt.frame(0.016);
+    rt.frame(0.016);
+    assert_eq!(
+        views.get(),
+        settled,
+        "a content edit does not rerun view either"
+    );
+    assert_eq!(mounted_tiles(&rt), edited);
+    assert_eq!(layer_pairs(&rt), (1, 1));
+    assert!(!source.sync_viewport_only(&viewport, size));
+}
+
+#[test]
+fn excluding_one_element_changes_only_the_tiles_that_contain_it() {
+    let mut doc = Document::default();
+    for (tile, (x, y)) in [
+        (0, (40.0_f32, 40.0_f32)),
+        (1, (600.0, 40.0)),
+        (2, (40.0, 600.0)),
+        (3, (600.0, 600.0)),
+    ] {
+        for n in 0..2 {
+            let mut e = tile_node("ellipse", x + n as f32 * 60.0, y, 40.0, 40.0);
+            e.id = format!("e{tile}-{n}");
+            e.style.fill = "#4c6ef5".into();
+            e.style.stroke = "#1c3faa".into();
+            doc.elements.push(e);
+        }
+    }
+
+    let viewport = Viewport::default();
+    let size = [1200.0, 800.0];
+    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let source = TileSource::new();
+    let none = HashSet::new();
+    {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &none, &viewport, size);
+    }
+    let before = source.tile_slices();
+    assert_eq!(before.len(), 4, "{before:?}");
+    let version = source.version();
+
+    let exclude: HashSet<String> = ["e0-0".to_owned()].into();
+    {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &exclude, &viewport, size);
+    }
+    assert_ne!(source.version(), version);
+    let after = source.tile_slices();
+    assert_eq!(after.len(), 4);
+    let mut changed = Vec::new();
+    for ((tx, ty, before), (_, _, after)) in before.iter().zip(&after) {
+        if before != after {
+            changed.push((*tx, *ty));
+        }
+    }
+    assert_eq!(
+        changed,
+        [(0, 0)],
+        "only the tile holding the element changes"
+    );
+    let drawn: usize = after
+        .iter()
+        .flat_map(|(_, _, slices)| slices)
+        .map(|s| s.elements)
+        .sum();
+    assert_eq!(
+        drawn, 7,
+        "the excluded element is gone, every other one stays"
+    );
+}
+
+#[test]
+fn the_dot_grid_is_one_cached_pixel_cell_and_moves_by_its_offset() {
+    let color = rune::color::hex("#8e9bb3").unwrap();
+    let grid = DotGrid::new();
+    let first = grid.pixels(24, color);
+    let again = grid.pixels(24, color);
+    assert_eq!(
+        format!("{first:?}"),
+        format!("{again:?}"),
+        "the same cell is reused, not rebuilt"
+    );
+    assert_eq!(first.size(), (24, 24), "a one-cell tile");
+    first
+        .with_rgba(|w, h, data| {
+            assert_eq!(data.len(), (w * h * 4) as usize);
+            assert!(data[3] > 0, "the dot starts in the cell's top-left pixel");
+            let far = ((12 * w + 12) * 4 + 3) as usize;
+            assert_eq!(data[far], 0, "the rest of the cell is transparent");
+            let lit = (0..(w * h) as usize)
+                .filter(|i| data[i * 4 + 3] > 0)
+                .count();
+            assert!((1..=4).contains(&lit), "{lit} lit pixels for a 1.35px dot");
+        })
+        .expect("a set cell reads back");
+    assert_eq!(grid.cached(), 1);
+    assert_ne!(
+        format!("{first:?}"),
+        format!("{:?}", grid.pixels(24, Color::WHITE))
+    );
+    assert_eq!(grid.cached(), 2, "a new colour is a new cell");
+
+    for (pan, zoom) in [
+        (0.0_f32, 1.0_f32),
+        (1.0, 1.0),
+        (23.9, 1.0),
+        (24.0, 1.0),
+        (-24.0, 1.0),
+        (24.0 * 7.0 + 5.0, 1.0),
+        (-1000.5, 1.0),
+        (0.0, 2.0),
+        (3.0, 0.4),
+    ] {
+        let spacing = (24.0 * zoom).max(10.0).round();
+        let offset = grid_offset(pan, 0.0, zoom);
+        assert!(
+            offset[0] >= -spacing && offset[0] < 0.0,
+            "{offset:?} at pan {pan}, zoom {zoom}"
+        );
+        let cells = (pan - offset[0]) / spacing;
+        assert!(
+            (cells - cells.round()).abs() < 0.001,
+            "a dot lands on every grid line: {offset:?} at {pan}"
+        );
+    }
+    assert_eq!(grid_offset(10.0, 10.0, 0.2), [0.0, 0.0]);
+    assert_eq!(grid_offset(f32::INFINITY, 0.0, 1.0), [0.0, 0.0]);
+
+    struct Grid {
+        grid: DotGrid,
+        viewport: Viewport,
+        size: [f32; 2],
+        color: Color,
+    }
+    fn grid_view(s: &Grid, _cx: &mut Cx<Grid>) -> El {
+        el().key("root")
+            .w_full()
+            .h_full()
+            .child(s.grid.el(&s.viewport, s.size, s.color))
+    }
+    let state = Grid {
+        grid: DotGrid::new(),
+        viewport: Viewport {
+            pan_x: 5.0,
+            pan_y: 7.0,
+            zoom: 1.0,
+        },
+        size: [300.0, 200.0],
+        color,
+    };
+    let env = Env {
+        system_dark: false,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new(state, grid_view, (300.0, 200.0), env);
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let pattern = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("canvas-grid-pattern"))
+        .expect("the tiled quad is drawn");
+    assert!(
+        (pattern.rect[2] - 348.0).abs() < 0.1,
+        "the quad is the window plus a cell on each side: {pattern:?}"
+    );
+    assert!((pattern.rect[3] - 248.0).abs() < 0.1, "{pattern:?}");
+
+    rt.update(|s, _| s.viewport.zoom = 0.2);
+    rt.frame(0.016);
+    rt.frame(0.016);
+    let left = rt.elements();
+    assert!(
+        left.iter()
+            .all(|e| e.key.as_deref() != Some("canvas-grid-pattern") || e.exiting),
+        "zoom below 0.35 builds no new grid: {left:?}"
+    );
+}
+
+#[test]
+fn the_active_layer_draws_only_the_dragged_elements_and_moves_by_its_live_offset() {
+    let mut doc = Document::default();
+    let mut active = tile_node("ellipse", 100.0, 100.0, 80.0, 60.0);
+    active.id = "active".into();
+    active.style.fill = "#4c6ef5".into();
+    active.style.stroke = "#1c3faa".into();
+    let mut other = tile_node("ellipse", 400.0, 100.0, 80.0, 60.0);
+    other.id = "other".into();
+    other.style.fill = "#4c6ef5".into();
+    other.style.stroke = "#1c3faa".into();
+    let mut bound = Element::new("arrow", 0.0, 0.0);
+    bound.id = "bound".into();
+    bound.bindings = Some(Bindings {
+        start_id: Some("active".into()),
+        end_id: Some("other".into()),
+        ..Default::default()
+    });
+    bound.style.stroke = "#000000".into();
+    let mut unbound = Element::new("arrow", 0.0, 0.0);
+    unbound.id = "unbound".into();
+    unbound.bindings = Some(Bindings {
+        start_id: Some("other".into()),
+        ..Default::default()
+    });
+    unbound.style.stroke = "#000000".into();
+    doc.elements = vec![active, other, bound, unbound];
+
+    struct Active {
+        document: Document,
+        viewport: Viewport,
+        assets: Assets,
+        ids: HashSet<String>,
+        drag: Live<[f32; 2]>,
+        views: Rc<Cell<usize>>,
+    }
+    fn active_view(s: &Active, cx: &mut Cx<Active>) -> El {
+        s.views.set(s.views.get() + 1);
+        let context =
+            RenderContext::new(&s.viewport, [800.0, 600.0], cx.env().system_dark, &s.assets);
+        let layer = active_layer(&s.document, &context, 1.0, &s.ids, &s.drag);
+        el().key("root").w_full().h_full().child(layer)
+    }
+    fn rect(rt: &Runtime<Active>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not drawn"))
+            .rect
+    }
+
+    let state = Active {
+        document: doc,
+        viewport: Viewport::default(),
+        assets: Assets::at("/nonexistent/opendraw.assets".into()).blocking(),
+        ids: ["active".to_owned()].into(),
+        drag: Live::new([0.0, 0.0]),
+        views: Rc::new(Cell::new(0)),
+    };
+    let drag = state.drag.clone();
+    let views = state.views.clone();
+    let env = Env {
+        system_dark: false,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new(state, active_view, (800.0, 600.0), env);
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let settled = views.get();
+    let keys: Vec<String> = rt.elements().into_iter().filter_map(|e| e.key).collect();
+    assert!(keys.iter().any(|k| k == "element-active"), "{keys:?}");
+    assert!(
+        keys.iter().any(|k| k == "element-bound"),
+        "a connector bound to the active element comes with it: {keys:?}"
+    );
+    assert!(!keys.iter().any(|k| k == "element-other"), "{keys:?}");
+    assert!(!keys.iter().any(|k| k == "element-unbound"), "{keys:?}");
+
+    let before = rect(&rt, "element-active");
+    drag.set([30.0, 12.0]);
+    rt.frame(0.016);
+    assert_eq!(
+        views.get(),
+        settled,
+        "moving an active layer reruns no view"
+    );
+    let after = rect(&rt, "element-active");
+    assert!(
+        (after[0] - before[0] - 30.0).abs() < 0.01,
+        "{before:?} -> {after:?}"
+    );
+    assert!(
+        (after[1] - before[1] - 12.0).abs() < 0.01,
+        "{before:?} -> {after:?}"
     );
 }
