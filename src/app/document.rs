@@ -6,6 +6,7 @@ use crate::persistence::{self, Persistence};
 use crate::scene::{Document, Store};
 use rune::{CloseResponse, Tx};
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 pub(super) type OpenedDocument = (PathBuf, Vec<u8>);
 

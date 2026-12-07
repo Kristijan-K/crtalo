@@ -1976,6 +1976,7 @@ mod tests {
             live: Arc::new(Mutex::new(std::collections::HashMap::new())),
             live_directory: Arc::new(windows.clone()),
             import_root: None,
+            leases: crate::file_lease::Registry::at(root.join("leases")),
         };
         (service, windows, root)
     }
