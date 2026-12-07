@@ -5565,3 +5565,36 @@ fn panning_an_untitled_drawing_leaves_its_status_alone() {
             .is_none()
     );
 }
+
+#[test]
+fn jumping_to_a_scene_moves_the_view_without_saving_or_touching_the_status() {
+    let (mut s, dir, path) = saved_drawing("scene-jump");
+    let id = s
+        .add_scene([400.0, 300.0, 600.0, 450.0])
+        .expect("a scene is added");
+    s.persistence.as_ref().unwrap().flush().unwrap();
+    s.poll(&mut Tx::default());
+    s.status = "Opened".into();
+    let saved = persistence::load(&path).unwrap().0;
+    let before = s.store.document.viewport.clone();
+
+    s.select_scene(&id);
+
+    assert_ne!(
+        s.store.document.viewport, before,
+        "the view moved to the scene"
+    );
+    assert_eq!(s.status, "Opened", "the status is unchanged");
+    assert!(!s.saving);
+    assert!(s.view_moved_at.is_some(), "the view is marked as moved");
+    let p = s.persistence.as_ref().unwrap();
+    assert!(p.events.try_recv().is_err(), "no save is reported");
+    p.flush().unwrap();
+    assert_eq!(
+        persistence::load(&path).unwrap().0,
+        saved,
+        "nothing is written yet"
+    );
+    drop(s);
+    std::fs::remove_dir_all(dir).unwrap();
+}
