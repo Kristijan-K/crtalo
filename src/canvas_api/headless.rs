@@ -2083,6 +2083,59 @@ mod tests {
         let _ = fs::remove_dir_all(root);
     }
 
+    #[test]
+    fn two_live_chats_in_one_window_get_separate_ids_that_route_to_their_own_drawings() {
+        let (service, windows, root) = live_service();
+        let mut bridge = live::LiveBridge::in_directory(windows, Arc::new(Mutex::new(None)));
+        bridge.enable("Fake window").unwrap();
+        let mut ids = Vec::new();
+        for label in ["Left", "Right"] {
+            let asked = std::thread::spawn({
+                let service = service.clone();
+                move || tool(&service, "canvas_open", &json!({"live":true})).unwrap()
+            });
+            match bridge.wait_event(Duration::from_secs(5)) {
+                Some(live::LiveEvent::Open { reply, .. }) => {
+                    reply
+                        .send(Ok(live::LiveScene {
+                            document: Document::default(),
+                            revision: 0,
+                            selection: vec![],
+                            pointer: [0.0, 0.0],
+                            window: [1200.0, 800.0],
+                            dark: false,
+                            assets: None,
+                            claim: Some(live::ClaimInfo {
+                                holder: "OpenCode chat".into(),
+                                label: label.into(),
+                                rect: Some([0.0, 0.0, 100.0, 100.0]),
+                            }),
+                            other_claims: vec![],
+                        }))
+                        .unwrap();
+                }
+                other => panic!("{other:?}"),
+            }
+            let opened = asked.join().unwrap();
+            assert!(opened.get("isError").is_none(), "{opened}");
+            ids.push(reply_json(&opened)["id"].as_str().unwrap().to_owned());
+        }
+        assert_ne!(ids[0], ids[1]);
+        assert_eq!(bridge.drawings(), 2);
+        for (id, label) in ids.iter().zip(["Left", "Right"]) {
+            let state = std::thread::spawn({
+                let service = service.clone();
+                let id = id.clone();
+                move || tool(&service, "get_state", &json!({"id": id})).unwrap()
+            })
+            .join()
+            .unwrap();
+            assert_eq!(reply_json(&state)["claim"]["label"], label);
+        }
+        bridge.disable();
+        let _ = fs::remove_dir_all(root);
+    }
+
     fn run(service: &Service, name: &str, args: Value) -> Result<Value, Value> {
         let response = tool(service, name, &args).unwrap();
         let value = serde_json::from_str(response["content"][0]["text"].as_str().unwrap()).unwrap();

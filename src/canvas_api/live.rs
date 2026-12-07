@@ -16,6 +16,7 @@ use crate::mcp::constant_time_equal;
 use crate::scene::{Document, Patch};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
@@ -200,12 +201,16 @@ struct LiveDraft {
     assets: PathBuf,
 }
 
+/// Most chats one window draws for at once.
+pub const MAX_DRAFTS: usize = 32;
+
 struct Shared {
     on: AtomicBool,
     secret: String,
     window: String,
     directory: PathBuf,
-    draft: Mutex<Option<LiveDraft>>,
+    /// Every chat drawing in this window, by draft id.
+    drafts: Mutex<HashMap<String, LiveDraft>>,
     tx: mpsc::Sender<LiveEvent>,
     waker: SharedWake,
     connections: AtomicUsize,
@@ -217,16 +222,35 @@ impl Shared {
         wake(&self.waker);
     }
 
-    fn end(&self, reason: &str) -> bool {
-        let ended = self.draft.lock().ok().and_then(|mut d| d.take());
+    /// Ends one chat's drawing, if it is still open.
+    fn end_draft(&self, id: &str, reason: &str) -> bool {
+        let ended = self.drafts.lock().ok().and_then(|mut d| d.remove(id));
         let Some(draft) = ended else { return false };
+        self.close(draft, reason);
+        true
+    }
+
+    /// Ends every chat's drawing.
+    fn end_all(&self, reason: &str) -> bool {
+        let ended: Vec<LiveDraft> = self
+            .drafts
+            .lock()
+            .map(|mut d| d.drain().map(|(_, draft)| draft).collect())
+            .unwrap_or_default();
+        let any = !ended.is_empty();
+        for draft in ended {
+            self.close(draft, reason);
+        }
+        any
+    }
+
+    fn close(&self, draft: LiveDraft, reason: &str) {
         draft.control.stop();
         let _ = fs::remove_dir_all(&draft.assets);
         self.send(LiveEvent::Ended {
             draft_id: draft.id,
             reason: reason.to_owned(),
         });
-        true
     }
 }
 
@@ -260,10 +284,18 @@ impl LiveBridge {
         self.shared.is_some()
     }
 
-    /// The draft a chat is drawing now.
+    /// A chat drawing in this window, if any.
     pub fn drawing(&self) -> Option<String> {
         let shared = self.shared.as_ref()?;
-        shared.draft.lock().ok()?.as_ref().map(|d| d.id.clone())
+        shared.drafts.lock().ok()?.keys().next().cloned()
+    }
+
+    /// How many chats are drawing in this window.
+    pub fn drawings(&self) -> usize {
+        self.shared
+            .as_ref()
+            .and_then(|s| s.drafts.lock().ok().map(|d| d.len()))
+            .unwrap_or(0)
     }
 
     /// The person allowed chats to draw in this window.
@@ -283,7 +315,7 @@ impl LiveBridge {
             secret: secret.clone(),
             window: window.clone(),
             directory: self.directory.clone(),
-            draft: Mutex::new(None),
+            drafts: Mutex::new(HashMap::new()),
             tx: self.tx.clone(),
             waker: self.waker.clone(),
             connections: AtomicUsize::new(0),
@@ -318,29 +350,61 @@ impl LiveBridge {
         };
         shared.on.store(false, Ordering::SeqCst);
         let _ = fs::remove_file(self.directory.join(format!("{}.json", shared.window)));
-        shared.end("Drawing from chats was switched off in this window");
+        shared.end_all("Drawing from chats was switched off in this window");
     }
 
-    /// Stops the current drawing but leaves the switch on.
+    /// Stops every chat's drawing but leaves the switch on.
     pub fn end(&self, reason: &str) -> bool {
-        self.shared.as_ref().is_some_and(|s| s.end(reason))
+        self.shared.as_ref().is_some_and(|s| s.end_all(reason))
     }
 
-    /// The person takes the pen: calls wait until resumed.
+    /// Stops one chat's drawing but leaves the switch on.
+    pub fn end_draft(&self, draft: &str, reason: &str) -> bool {
+        self.shared
+            .as_ref()
+            .is_some_and(|s| s.end_draft(draft, reason))
+    }
+
+    /// The person takes the pen in every drawing: calls wait until resumed.
     pub fn pause(&self) -> bool {
-        self.control().is_some_and(|c| c.pause())
+        let mut any = false;
+        for control in self.controls() {
+            any |= control.pause();
+        }
+        any
     }
     pub fn resume(&self) -> bool {
-        self.control().is_some_and(|c| c.resume())
+        let mut any = false;
+        for control in self.controls() {
+            any |= control.resume();
+        }
+        any
     }
-    fn control(&self) -> Option<Arc<Control>> {
+    /// The person takes the pen in one drawing.
+    pub fn pause_draft(&self, draft: &str) -> bool {
+        self.control(draft).is_some_and(|c| c.pause())
+    }
+    pub fn resume_draft(&self, draft: &str) -> bool {
+        self.control(draft).is_some_and(|c| c.resume())
+    }
+    fn control(&self, draft: &str) -> Option<Arc<Control>> {
         let shared = self.shared.as_ref()?;
         shared
-            .draft
+            .drafts
             .lock()
             .ok()?
-            .as_ref()
+            .get(draft)
             .map(|d| d.control.clone())
+    }
+    fn controls(&self) -> Vec<Arc<Control>> {
+        let Some(shared) = self.shared.as_ref() else {
+            return Vec::new();
+        };
+        shared
+            .drafts
+            .lock()
+            .map(|d| d.values().map(|d| d.control.clone()).collect())
+            .unwrap_or_default()
     }
 
     pub fn next_event(&self) -> Option<LiveEvent> {
@@ -380,12 +444,18 @@ fn serve(listener: &TcpListener, shared: &Arc<Shared>) {
         }
         if checked.elapsed() > Duration::from_secs(5) {
             checked = Instant::now();
-            let idle = shared.draft.lock().is_ok_and(|d| {
-                d.as_ref()
-                    .is_some_and(|d| d.used.elapsed() > IDLE && !d.control.is_paused())
-            });
-            if idle {
-                shared.end("The chat stopped drawing");
+            let idle: Vec<String> = shared
+                .drafts
+                .lock()
+                .map(|d| {
+                    d.values()
+                        .filter(|d| d.used.elapsed() > IDLE && !d.control.is_paused())
+                        .map(|d| d.id.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            for id in idle {
+                shared.end_draft(&id, "The chat stopped drawing");
             }
         }
     }
@@ -433,7 +503,10 @@ fn handle(shared: &Arc<Shared>, request: &Value) -> Result<Value, String> {
     }
     let text = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or("");
     match text("op") {
-        "ping" => Ok(json!({"drawing":shared.draft.lock().map_err(|_| "Unavailable")?.is_some()})),
+        "ping" => {
+            let drawings = shared.drafts.lock().map_err(|_| "Unavailable")?.len();
+            Ok(json!({"drawing": drawings > 0, "drawings": drawings}))
+        }
         "open" => {
             let scope = match request.get("scope") {
                 None | Some(Value::Null) => None,
@@ -465,16 +538,9 @@ fn handle(shared: &Arc<Shared>, request: &Value) -> Result<Value, String> {
             )
         }
         "close" => {
-            let mine = shared
-                .draft
-                .lock()
-                .map_err(|_| "Unavailable")?
-                .as_ref()
-                .is_some_and(|d| d.id == text("draft"));
-            if !mine {
+            if !shared.end_draft(text("draft"), "The chat stopped drawing") {
                 return Err("That live drawing has ended".into());
             }
-            shared.end("The chat stopped drawing");
             Ok(json!({}))
         }
         _ => Err("Unknown operation".into()),
@@ -489,8 +555,10 @@ fn open_draft(
     scope: Option<ChatScope>,
     wait: bool,
 ) -> Result<Value, String> {
-    if shared.draft.lock().map_err(|_| "Unavailable")?.is_some() {
-        return Err("Another chat is already drawing in that window".into());
+    let full =
+        format!("This window already has {MAX_DRAFTS} chats drawing; wait for one to finish.");
+    if shared.drafts.lock().map_err(|_| "Unavailable")?.len() >= MAX_DRAFTS {
+        return Err(full);
     }
     let mode = Mode::ALL
         .into_iter()
@@ -542,21 +610,34 @@ fn open_draft(
         "you_may": draft.scope.describe(),
         "canvas": super::state::summary(&draft),
     });
-    let mut slot = shared.draft.lock().map_err(|_| "Unavailable")?;
-    if slot.is_some() {
-        return Err("Another chat is already drawing in that window".into());
+    let mut drafts = shared.drafts.lock().map_err(|_| "Unavailable")?;
+    // The window said yes, so a chat that cannot start is told so: it gets an end, not a draft.
+    let refusal = if !shared.on.load(Ordering::SeqCst) {
+        OFF.to_owned()
+    } else if drafts.len() >= MAX_DRAFTS {
+        format!("This window already has {MAX_DRAFTS} chats drawing; wait for one to finish.")
+    } else {
+        String::new()
+    };
+    if !refusal.is_empty() {
+        drop(drafts);
+        shared.send(LiveEvent::Ended {
+            draft_id: id,
+            reason: refusal.clone(),
+        });
+        return Err(refusal);
     }
-    if !shared.on.load(Ordering::SeqCst) {
-        return Err(OFF.into());
-    }
-    *slot = Some(LiveDraft {
-        id,
-        draft,
-        used: Instant::now(),
-        control: Arc::new(Control::default()),
-        serial: Arc::new(Mutex::new(())),
-        assets,
-    });
+    drafts.insert(
+        id.clone(),
+        LiveDraft {
+            id,
+            draft,
+            used: Instant::now(),
+            control: Arc::new(Control::default()),
+            serial: Arc::new(Mutex::new(())),
+            assets,
+        },
+    );
     Ok(value)
 }
 
@@ -583,8 +664,8 @@ fn run_tool(
         if !shared.on.load(Ordering::SeqCst) {
             return Err(OFF.into());
         }
-        let mut slot = shared.draft.lock().map_err(|_| "Unavailable")?;
-        let live = slot.as_mut().filter(|d| d.id == id).ok_or(GONE)?;
+        let mut drafts = shared.drafts.lock().map_err(|_| "Unavailable")?;
+        let live = drafts.get_mut(id).ok_or(GONE)?;
         live.used = Instant::now();
         Ok((
             live.draft.clone(),
@@ -616,8 +697,8 @@ fn run_tool(
     }
     let finished = draft.finished.is_some();
     {
-        let mut slot = shared.draft.lock().map_err(|_| "Unavailable")?;
-        let live = slot.as_mut().filter(|d| d.id == id).ok_or(GONE)?;
+        let mut drafts = shared.drafts.lock().map_err(|_| "Unavailable")?;
+        let live = drafts.get_mut(id).ok_or(GONE)?;
         if !shared.on.load(Ordering::SeqCst) || live.control.stopped() {
             return Err(OFF.into());
         }
@@ -655,7 +736,7 @@ fn run_tool(
     if !finished {
         return Ok(json!({"result":result.to_mcp()}));
     }
-    // Finishing hands the whole drawing to the window, which applies it as one undoable change.
+    // Finishing hands this chat's drawing to the window, which applies it as one undoable change.
     let outcome = match draft.patch("Drawn from a chat") {
         None => Ok(draft.revision),
         Some(patch) => {
@@ -674,11 +755,15 @@ fn run_tool(
                 .and_then(|r| r)
         }
     };
-    shared.end(if outcome.is_ok() {
-        "Finished"
-    } else {
-        "The canvas changed, so nothing was applied"
-    });
+    // Only this chat ends; the others in the window keep drawing.
+    shared.end_draft(
+        id,
+        if outcome.is_ok() {
+            "Finished"
+        } else {
+            "The canvas changed, so nothing was applied"
+        },
+    );
     match outcome {
         Ok(revision) => Ok(
             json!({"result":ToolResult::ok(json!({"finished":true,"revision":revision,"say":"The drawing is on the person's canvas as one undo step."})).to_mcp()}),
@@ -1011,7 +1096,10 @@ mod tests {
         let second = serve_while(&w, &mut store, &mut seen, |r| {
             open(&r, "other", "", "draw", None, false)
         });
-        assert!(second.unwrap_err().contains("already drawing"));
+        assert!(
+            second.is_ok(),
+            "a second chat is the window's decision now: {second:?}"
+        );
         for stage in ["contour", "detail"] {
             let draft = id.clone();
             let reply = serve_while(&w, &mut store, &mut seen, move |r| {
@@ -1390,5 +1478,194 @@ mod tests {
             text.contains("did you mean `region`") && text.contains("scope.regoin"),
             "{text}"
         );
+    }
+
+    fn open_claimed(
+        w: &Window,
+        store: &mut Store,
+        seen: &mut Vec<String>,
+        label: &str,
+        rect: [f32; 4],
+    ) -> String {
+        let claim = ClaimInfo {
+            holder: "OpenCode chat".into(),
+            label: label.into(),
+            rect: Some(rect),
+        };
+        serve_with(
+            w,
+            store,
+            seen,
+            move |s| LiveScene {
+                claim: Some(claim.clone()),
+                ..scene(s)
+            },
+            |r| open(&r, "chat", "", "draw", None, false),
+        )
+        .unwrap()["id"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+
+    fn draw_at(
+        w: &Window,
+        store: &mut Store,
+        seen: &mut Vec<String>,
+        id: &str,
+        points: Value,
+    ) -> Value {
+        let id = id.to_owned();
+        serve_while(w, store, seen, move |r| {
+            call(&r, &id, "draw", &json!({"strokes":[{"points": points}]}))
+        })
+        .unwrap()
+    }
+
+    fn state_of(w: &Window, store: &mut Store, seen: &mut Vec<String>, id: &str) -> Value {
+        let id = id.to_owned();
+        let reply = serve_while(w, store, seen, move |r| {
+            call(&r, &id, "get_state", &json!({}))
+        })
+        .unwrap();
+        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn two_chats_draw_in_one_window_each_in_its_own_scope() {
+        let mut w = window();
+        w.bridge.enable("x").unwrap();
+        let mut store = Store::new(Document::default()).unwrap();
+        let mut seen = Vec::new();
+        let a = open_claimed(&w, &mut store, &mut seen, "Left", [0.0, 0.0, 200.0, 200.0]);
+        let b = open_claimed(
+            &w,
+            &mut store,
+            &mut seen,
+            "Right",
+            [500.0, 0.0, 200.0, 200.0],
+        );
+        assert_ne!(a, b);
+        assert_eq!(w.bridge.drawings(), 2);
+
+        let own = draw_at(&w, &mut store, &mut seen, &a, json!([[10, 10], [60, 60]]));
+        assert!(own.get("isError").is_none(), "{own}");
+        let own = draw_at(&w, &mut store, &mut seen, &b, json!([[510, 10], [560, 60]]));
+        assert!(own.get("isError").is_none(), "{own}");
+        // Each chat is refused outside its own scope, so every call reached its own drawing.
+        let wrong = draw_at(&w, &mut store, &mut seen, &a, json!([[510, 10], [560, 60]]));
+        assert_eq!(wrong["isError"], true, "{wrong}");
+        let wrong = draw_at(&w, &mut store, &mut seen, &b, json!([[10, 10], [60, 60]]));
+        assert_eq!(wrong["isError"], true, "{wrong}");
+
+        assert_eq!(
+            state_of(&w, &mut store, &mut seen, &a)["claim"]["label"],
+            "Left"
+        );
+        assert_eq!(
+            state_of(&w, &mut store, &mut seen, &b)["claim"]["label"],
+            "Right"
+        );
+    }
+
+    #[test]
+    fn committing_one_chat_does_not_end_the_other() {
+        let mut w = window();
+        w.bridge.enable("x").unwrap();
+        let mut store = Store::new(Document::default()).unwrap();
+        let mut seen = Vec::new();
+        let a = open_claimed(&w, &mut store, &mut seen, "Left", [0.0, 0.0, 200.0, 200.0]);
+        let b = open_claimed(
+            &w,
+            &mut store,
+            &mut seen,
+            "Right",
+            [500.0, 0.0, 200.0, 200.0],
+        );
+        assert!(
+            draw_at(&w, &mut store, &mut seen, &a, json!([[10, 10], [60, 60]]))
+                .get("isError")
+                .is_none()
+        );
+        assert!(
+            draw_at(&w, &mut store, &mut seen, &b, json!([[510, 10], [560, 60]]))
+                .get("isError")
+                .is_none()
+        );
+
+        // The first finish asks for a look; a blind second finish commits a's drawing.
+        let mut finished = Value::Null;
+        for _ in 0..2 {
+            let id = a.clone();
+            finished = serve_while(&w, &mut store, &mut seen, move |r| {
+                call(&r, &id, "finish", &json!({}))
+            })
+            .unwrap();
+        }
+        assert!(
+            finished.to_string().contains(r#"finished\":true"#),
+            "{finished}"
+        );
+        assert_eq!(seen.iter().filter(|s| *s == "commit").count(), 1);
+        assert!(!store.document.elements.is_empty());
+        assert_eq!(w.bridge.drawings(), 1, "only a has ended");
+        assert_eq!(w.bridge.drawing(), Some(b.clone()));
+        assert_eq!(
+            state_of(&w, &mut store, &mut seen, &b)["claim"]["label"],
+            "Right"
+        );
+    }
+
+    #[test]
+    fn disabling_the_window_ends_every_chat() {
+        let mut w = window();
+        w.bridge.enable("x").unwrap();
+        let mut store = Store::new(Document::default()).unwrap();
+        let mut seen = Vec::new();
+        let a = open_claimed(&w, &mut store, &mut seen, "Left", [0.0, 0.0, 200.0, 200.0]);
+        let b = open_claimed(
+            &w,
+            &mut store,
+            &mut seen,
+            "Right",
+            [500.0, 0.0, 200.0, 200.0],
+        );
+        let target = windows(&w.directory).pop().unwrap();
+        w.bridge.disable();
+        for id in [&a, &b] {
+            assert!(call(&target, id, "draw", &json!({})).is_err());
+        }
+        let mut ended = 0;
+        while let Some(event) = w.bridge.next_event() {
+            if let LiveEvent::Ended { reason, .. } = event {
+                assert!(reason.contains("switched off"), "{reason}");
+                ended += 1;
+            }
+        }
+        assert_eq!(ended, 2);
+    }
+
+    #[test]
+    fn a_window_takes_at_most_32_chats_at_once() {
+        let mut w = window();
+        w.bridge.enable("x").unwrap();
+        let mut store = Store::new(Document::default()).unwrap();
+        let mut seen = Vec::new();
+        let mut ids = Vec::new();
+        for _ in 0..MAX_DRAFTS {
+            ids.push(opened(&w, &mut store, &mut seen));
+        }
+        assert_eq!(w.bridge.drawings(), MAX_DRAFTS);
+        let refused = serve_while(&w, &mut store, &mut seen, |r| {
+            open(&r, "chat", "", "draw", None, false)
+        });
+        assert!(refused.unwrap_err().contains("already has 32 chats"));
+        assert_eq!(w.bridge.drawings(), MAX_DRAFTS);
+        // Ending one chat frees its place.
+        assert!(w.bridge.end_draft(&ids[0], "Stopped"));
+        let again = serve_while(&w, &mut store, &mut seen, |r| {
+            open(&r, "chat", "", "draw", None, false)
+        });
+        assert!(again.is_ok(), "{again:?}");
     }
 }
