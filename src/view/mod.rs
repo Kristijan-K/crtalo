@@ -220,7 +220,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         // A drawing is direct manipulation, not an animated layout transition.
         // Land inserts, removals and selection changes in the same frame.
         .instant_changes()
-        .on_layout(|s: &mut AppState, r| s.canvas_size = [r[2], r[3]])
+        .on_layout(|s: &mut AppState, r| {
+            s.canvas_size = [r[2], r[3]];
+            s.apply_pending_fit();
+        })
         .on_pointer_move_local(|s: &mut AppState, p, tx| {
             // While presenting, a moving pointer wakes the presenter HUD; nothing else in the
             // drawing responds to it.

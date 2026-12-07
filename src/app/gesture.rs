@@ -5,7 +5,7 @@ use super::headless::fitted;
 use super::selection::{self, HANDLES, Handle};
 use super::{AppState, Modal};
 use crate::geometry::{self, Point};
-use crate::scene::{Author, Bindings, Brush, Document, Element};
+use crate::scene::{Author, Bindings, Brush, Document, Element, Viewport};
 use rune::{Cursor, Drag, Phase, WheelEvent};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -919,7 +919,6 @@ impl AppState {
                 self.store.document.viewport.pan_x += dx;
                 self.store.document.viewport.pan_y += dy;
                 *last = current;
-                self.view_changed();
             }
             None => {}
         }
@@ -1208,7 +1207,6 @@ impl AppState {
             self.store.document.viewport.pan_x += e.dx;
             self.store.document.viewport.pan_y += e.dy;
         }
-        self.view_changed();
         true
     }
 
@@ -1275,7 +1273,6 @@ impl AppState {
         }
         let middle = [self.canvas_size[0] / 2.0, self.canvas_size[1] / 2.0];
         self.zoom_about(middle, zoom);
-        self.view_changed();
     }
 
     pub fn zoom_by(&mut self, factor: f32) {
@@ -1287,20 +1284,36 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
+        if let Some(next) = self.fitted_view(selection) {
+            self.store.document.viewport = next;
+        }
+    }
+
+    /// The view that shows the drawing, or only the selection, as large as the window allows. None
+    /// when there is nothing to show.
+    fn fitted_view(&self, selection: bool) -> Option<Viewport> {
         let selected = &self.selected;
-        let Some(world) = geometry::content_bounds(&self.store.document, |e| {
+        let world = geometry::content_bounds(&self.store.document, |e| {
             !selection || selected.contains(&e.id)
-        }) else {
-            return;
-        };
+        })?;
         let [w, h] = self.canvas_size;
         let margin = FIT_MARGIN.min(w / 4.0).min(h / 4.0);
         let mut next = fitted(world, [w - margin * 2.0, h - margin * 2.0], *ZOOM.end());
         next.zoom = next.zoom.max(*ZOOM.start());
         next.pan_x = w / 2.0 - (world[0] + world[2]) / 2.0 * next.zoom;
         next.pan_y = h / 2.0 - (world[1] + world[3]) / 2.0 * next.zoom;
-        self.store.document.viewport = next;
-        self.view_changed();
+        Some(next)
+    }
+
+    /// Fits a drawing that was just opened, once the window has measured its size: the first layout
+    /// calls this. An empty drawing takes the default view. It happens once per open.
+    pub fn apply_pending_fit(&mut self) {
+        let [w, h] = self.canvas_size;
+        if !self.fit_pending || w <= 0.0 || h <= 0.0 {
+            return;
+        }
+        self.fit_pending = false;
+        self.store.document.viewport = self.fitted_view(false).unwrap_or_default();
     }
 
     pub(super) fn cancel_gesture(&mut self) {
@@ -1392,7 +1405,6 @@ impl AppState {
         }
         self.store.document.viewport.pan_x += x - last[0];
         self.store.document.viewport.pan_y += y - last[1];
-        self.view_changed();
         self.space_pan = Some([x, y]);
         true
     }

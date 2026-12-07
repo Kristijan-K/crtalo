@@ -613,7 +613,11 @@ impl AppState {
                         && self.gesture.is_none()
                         && self.modal != Modal::Text
                     {
-                        self.commit_without_save(document);
+                        // The file now keeps the view it was reloaded with; the window keeps its own.
+                        self.file_viewport = document.viewport.clone();
+                        let mut next = document;
+                        next.viewport = self.store.document.viewport.clone();
+                        self.commit_without_save(next);
                         if let Some(p) = &self.persistence {
                             p.accept_external(self.store.revision);
                         }
