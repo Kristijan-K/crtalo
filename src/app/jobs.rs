@@ -428,7 +428,15 @@ impl AppState {
         for next in promoted {
             self.start_job(next);
         }
+        self.clear_stale_guard_warning();
         self.settle_preview();
+    }
+
+    /// The guard's warning was about a claim; once no claim is held it no longer applies.
+    fn clear_stale_guard_warning(&mut self) {
+        if self.claims.iter().next().is_none() && self.error.as_deref() == Some(GUARD_MESSAGE) {
+            self.error = None;
+        }
     }
 
     /// Removes a job from the list at once, releasing its claim and starting what it held back.
@@ -438,6 +446,7 @@ impl AppState {
         for next in promoted {
             self.start_job(next);
         }
+        self.clear_stale_guard_warning();
         self.settle_preview();
     }
 

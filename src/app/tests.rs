@@ -6715,3 +6715,28 @@ fn a_chat_scope_becomes_its_claim_and_an_overlapping_scope_is_refused() {
     s.cancel_ai();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn the_guard_warning_clears_once_no_ai_job_holds_the_canvas() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("a", 0.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    let claim = start_job_in(
+        &mut s,
+        "ses_w",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+    let mut moved = s.store.document.clone();
+    moved.elements[0].x = 20.0;
+    assert!(!s.commit(moved));
+    assert_eq!(s.error.as_deref(), Some(super::jobs::GUARD_MESSAGE));
+    s.end_job(
+        claim,
+        super::jobs::JobState::Done {
+            at: std::time::Instant::now(),
+            changed: false,
+        },
+    );
+    assert_eq!(s.error, None, "the canvas is free again");
+}
