@@ -36,12 +36,16 @@ jobs:
       #   - wayland-sys probes wayland-client, wayland-cursor and wayland-egl (libwayland-dev);
       #   - xkbcommon (used by rune) links libxkbcommon at link time (libxkbcommon-dev). Clippy does not
       #     link, so a missing libxkbcommon-dev only shows up in the Test step.
-      # The other graphics and window crates load their libraries when the program runs, so they need
-      # nothing here. Vulkan or Mesa is only needed to run the GPU tests, which are opt-in.
+      # The other graphics and window crates load their libraries when the program runs, so the build
+      # needs nothing more. The tests do: tests/headless_render.rs runs the render child the way the
+      # service does, which needs a GPU adapter and ffmpeg. The runner has no GPU, so mesa-vulkan-drivers
+      # brings lavapipe, a software Vulkan driver (libvulkan1 is the loader); ffmpeg is for the replay
+      # video tests. The golden picture test (tests/golden_render.rs) stays opt-in.
       - name: Install system build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev \
+            libvulkan1 mesa-vulkan-drivers ffmpeg
 
       # rustup reads rust-toolchain.toml and installs the pinned toolchain with clippy and rustfmt.
       - name: Install the pinned Rust toolchain
