@@ -593,22 +593,15 @@ fn hidden(path: &Path) -> bool {
     })
 }
 
-/// OpenDraw's own config, state and job folders, resolved as the app resolves them.
+/// OpenDraw's own config, state and job folders, and the account folders that hold other apps'
+/// data on macOS and Windows, resolved as the app resolves them.
 fn private_folders() -> Vec<PathBuf> {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let root = |var: &str, fallback: &str| {
-        std::env::var_os(var)
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home.join(fallback))
-    };
-    [
-        root("XDG_CONFIG_HOME", ".config").join("opendraw"),
-        root("XDG_STATE_HOME", ".local/state").join("opendraw"),
-        root("XDG_DATA_HOME", ".local/share").join("opendraw/jobs"),
-    ]
-    .into_iter()
-    .map(|folder| fs::canonicalize(&folder).unwrap_or(folder))
-    .collect()
+    let dirs = crate::paths::current();
+    let env = crate::paths::PathEnv::current();
+    crate::paths::private_folders(&env, crate::paths::Platform::current(), &dirs)
+        .into_iter()
+        .map(|folder| fs::canonicalize(&folder).unwrap_or(folder))
+        .collect()
 }
 
 pub fn private_directory(path: &Path) -> Result<(), String> {

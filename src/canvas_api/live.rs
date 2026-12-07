@@ -812,7 +812,7 @@ impl std::fmt::Debug for Registration {
 }
 
 pub fn directory() -> PathBuf {
-    ai::state_dir().join("live")
+    crate::paths::state_dir().join("live")
 }
 
 fn alive(pid: u32) -> bool {

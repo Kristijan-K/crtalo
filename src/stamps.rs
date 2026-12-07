@@ -1,7 +1,7 @@
 //! Stamps: a selection saved as a small drawing to place again, in any window.
 //!
 //! A stamp is a document with one JSON file (`<slug>.rune-canvas.json`, the title is its name)
-//! and a folder of the images it uses (`<slug>.assets`), in `$XDG_DATA_HOME/opendraw/stamps`.
+//! and a folder of the images it uses (`<slug>.assets`), in the stamps folder of OpenDraw's data folder.
 use crate::app::{AppState, Modal, Popover};
 use crate::assets::{Assets, referenced};
 use crate::canvas_api::render::{private_directory, replace_private};
@@ -30,15 +30,11 @@ pub struct Stamp {
     pub assets: Arc<Assets>,
 }
 
-/// `$XDG_DATA_HOME/opendraw/stamps`, or the same under `~/.local/share`.
+/// The stamps folder in OpenDraw's data folder, or `None` when no home folder can be found.
 pub fn dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local/share"))
-        })?;
-    Some(base.join("opendraw").join("stamps"))
+    crate::paths::try_current()
+        .ok()
+        .map(|dirs| dirs.data.join("stamps"))
 }
 
 /// A file-name safe name: lower case words joined by dashes.

@@ -1453,6 +1453,7 @@ mod timeline_export_tests {
         let document = Document {
             embed_assets: false,
             embedded_assets: Default::default(),
+            requires: Default::default(),
             version: crate::scene::VERSION,
             meta: Meta {
                 title: "Lives".into(),
@@ -1497,6 +1498,7 @@ mod chart_export_tests {
         let document = Document {
             embed_assets: false,
             embedded_assets: Default::default(),
+            requires: Default::default(),
             version: crate::scene::VERSION,
             meta: Meta {
                 title: "Sales".into(),

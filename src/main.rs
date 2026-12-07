@@ -12,6 +12,8 @@ mod chart;
 mod chart_source;
 #[allow(dead_code)]
 mod claims;
+#[cfg(test)]
+mod compat_tests;
 mod content;
 mod export;
 mod file_lease;
@@ -22,6 +24,7 @@ mod ink;
 mod linux_backend;
 mod mcp;
 mod objects;
+mod paths;
 mod persistence;
 mod process;
 mod render;
@@ -41,6 +44,7 @@ mod timeline;
 mod timeline_source;
 mod tutorial_demo;
 pub mod tutorials;
+mod version;
 mod view;
 
 use rune::AppSpec;
@@ -61,6 +65,19 @@ fn main() {
     // Before any output, so that a terminal the program was started from receives it.
     #[cfg(windows)]
     attach_parent_console();
+    // Answered before anything else, so neither flag starts Rune or needs a display.
+    match std::env::args().nth(1).as_deref() {
+        Some("--version" | "-V") => {
+            println!("opendraw {}", version::long());
+            return;
+        }
+        // Hidden: the release tooling compares this digest to decide whether chats need `/reload`.
+        Some("--mcp-tools-digest") => {
+            println!("{}", version::tools_digest());
+            return;
+        }
+        _ => {}
+    }
     if std::env::args().any(|a| a == "--serve") {
         if let Err(e) = service::run() {
             eprintln!("OpenDraw service: {e}");

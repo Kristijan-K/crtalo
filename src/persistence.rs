@@ -400,8 +400,24 @@ pub(crate) fn read_headless_bytes(path: &Path) -> Result<Option<Vec<u8>>, String
 
 // Every persisted canvas, including recovery files and the worker's disconnect path,
 // must satisfy the same validation and size limit as load().
-fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
+pub(crate) fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
     document.validate()?;
+    // A drawing that needs a newer build is never written by this one: that would drop what it
+    // needs. Its file stays as it is.
+    let unknown = crate::scene::unknown_features(document);
+    if !unknown.is_empty() {
+        return Err(format!(
+            "This drawing needs a newer OpenDraw ({}); this build does not save it, so nothing was written.",
+            unknown.join(", ")
+        ));
+    }
+    // The features this document uses are recorded, so an older build sees the tags it lacks.
+    let required = crate::scene::required_features(document);
+    if !required.is_subset(&document.requires) {
+        let mut copy = document.clone();
+        copy.requires.extend(required);
+        return document_bytes(&copy);
+    }
     check_embedded(document)?;
     if document.embed_assets && document.version != EMBEDDED_VERSION {
         // However it is held, an embedded drawing is written as the embedded version.

@@ -5,7 +5,7 @@
 //! spotlights them from `Cx::window_layout`. Someone can use the real toolbar and draw on the
 //! real canvas while it is open; the overlay never puts a scrim over the target.
 //!
-//! Onboarding state is kept in `$XDG_CONFIG_HOME/opendraw/onboarding.json` and only ever
+//! Onboarding state is kept in `onboarding.json` in OpenDraw's config folder and only ever
 //! writes that file. Nothing here touches settings, models, MCP or the drawing itself.
 use super::document::app_data;
 use super::{AppState, Modal, Tool};
@@ -316,17 +316,10 @@ impl Record {
     }
 }
 
-/// `$XDG_CONFIG_HOME/opendraw`, or `~/.config/opendraw`.
+/// OpenDraw's config folder, or `None` when no home folder can be found. Onboarding is then not
+/// saved, rather than being written to a guessed place.
 pub fn config_dir() -> Option<PathBuf> {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| {
-            std::env::var_os("HOME")
-                .filter(|v| !v.is_empty())
-                .map(|home| PathBuf::from(home).join(".config"))
-        })?;
-    Some(base.join("opendraw"))
+    crate::paths::try_current().ok().map(|dirs| dirs.config)
 }
 
 /// Where onboarding state is kept. `OPENDRAW_ONBOARDING_FILE` is for scratch runs and demos;

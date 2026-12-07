@@ -50,8 +50,8 @@ pub fn recovery_dir() -> PathBuf {
 /// private to this user, and the first that takes the copy is the one named on stderr.
 pub fn close_recovery_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![recovery_dir()];
-    if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()) {
-        dirs.push(PathBuf::from(runtime).join("opendraw-recovery"));
+    if let Some(runtime) = crate::paths::PathEnv::current().xdg_runtime_dir {
+        dirs.push(runtime.join("opendraw-recovery"));
     }
     dirs.push(std::env::temp_dir().join(format!("opendraw-recovery-{}", std::process::id())));
     dirs
@@ -91,7 +91,8 @@ fn owned_by_this_user(path: &Path) -> bool {
         return false;
     };
     let Ok(home) = std::fs::metadata(app_data()).or_else(|_| {
-        std::env::var_os("HOME")
+        crate::paths::current()
+            .home
             .map_or_else(|| Err(std::io::Error::other("no home")), std::fs::metadata)
     }) else {
         return false;
