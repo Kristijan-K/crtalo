@@ -203,6 +203,22 @@ pub(super) fn marker_overflows(e: &Element, mine: Option<&HandProfile>) -> bool 
     })
 }
 
+/// The painted polygons of a closed region's solid fill, in wrapper coordinates. Already simple
+/// polygons under the nonzero rule: nothing more to split.
+fn solid_polygons(local: &Local, e: &Element, loops: &[Vec<Point>]) -> Vec<Vec<Point>> {
+    ink::fill::solid_loops(loops)
+        .into_iter()
+        .map(|polygon| placed(local, e, &polygon))
+        .collect()
+}
+
+/// A solid fill's painted polygons, appended to `shape`.
+fn solid_fill(shape: Shape, polygons: &[Vec<Point>], color: Color) -> Shape {
+    polygons.iter().fold(shape, |shape, polygon| {
+        super::shapes::fill_polygon(shape, polygon.clone(), color)
+    })
+}
+
 /// The fill of a closed freehand region, drawn as a hand would colour it in: a flat wash for
 /// solid, or zig-zag and parallel passes of ink for hatch and marker.
 fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El> {
@@ -219,12 +235,9 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El
         return Vec::new();
     }
     if style == FillStyle::Solid {
-        // Already simple polygons under the nonzero rule: nothing more to split.
-        let polygons = ink::fill::solid_loops(&loops);
+        let polygons = solid_polygons(local, e, &loops);
         return layer(local, color, |color| {
-            polygons.into_iter().fold(Shape::new(), |shape, polygon| {
-                super::shapes::fill_polygon(shape, placed(local, e, &polygon), color)
-            })
+            solid_fill(Shape::new(), &polygons, color)
         })
         .into_iter()
         .collect();
@@ -289,6 +302,29 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El
     .collect()
 }
 
+/// The painted outline polygons of one ink stroke, in wrapper coordinates.
+fn stroke_polygons(
+    local: &Local,
+    e: &Element,
+    brush: Brush,
+    hand: &HandProfile,
+    size: f32,
+) -> Vec<Vec<Point>> {
+    let stroke = ink_stroke(e, brush, hand, size, &e.id);
+    stroke
+        .outlines()
+        .iter()
+        .map(|polygon| placed(local, e, polygon))
+        .collect()
+}
+
+/// Painted ink polygons, appended to `shape`.
+fn paint_polygons(shape: Shape, polygons: &[Vec<Point>], color: Color) -> Shape {
+    polygons
+        .iter()
+        .fold(shape, |shape, polygon| paint(shape, polygon, color))
+}
+
 /// A freehand element with a brush, a hand, a `d` path or recorded timing: drawn by `src/ink`.
 pub(super) fn freehand(
     local: &Local,
@@ -307,18 +343,11 @@ pub(super) fn freehand(
     if size > 0.0 {
         let color = theme.color(&e.style.stroke);
         if color.a > 0.0 {
-            let stroke = ink_stroke(e, brush, &hand, size, &e.id);
-            let on_screen: Vec<Vec<Point>> = stroke
-                .outlines()
-                .iter()
-                .map(|polygon| placed(local, e, polygon))
-                .collect();
+            let on_screen = stroke_polygons(local, e, brush, &hand, size);
             if !on_screen.is_empty() {
                 let look = ink::look(brush);
                 out.extend(layer(local, color.alpha(color.a * look.opacity), |color| {
-                    on_screen
-                        .iter()
-                        .fold(Shape::new(), |shape, polygon| paint(shape, polygon, color))
+                    paint_polygons(Shape::new(), &on_screen, color)
                 }));
                 for polygon in &on_screen {
                     out.extend(textured(local, e, polygon, &look, color));
@@ -327,6 +356,43 @@ pub(super) fn freehand(
         }
     }
     out
+}
+
+/// An ink freehand's solid fill and painted stroke, appended to an opaque batch. A brush paints
+/// through a layer at its own opacity and a grained brush adds a second translucent pass, so
+/// only a brush that is wholly opaque and grainless may be merged; every brush today is neither,
+/// and such an element is drawn as its own node instead.
+pub(super) fn append_freehand(
+    shape: Shape,
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    mine: Option<&HandProfile>,
+) -> Shape {
+    let brush = e.brush.unwrap_or(Brush::Ink);
+    let look = ink::look(brush);
+    if look.opacity < 0.999 || look.grain > 0.03 {
+        return shape;
+    }
+    let hand = hand_profile(e.hand.unwrap_or(Hand::Clean), mine);
+    let mut shape = shape;
+    if geometry::has_fill(e, 2) && e.closed && e.style.fill_style == FillStyle::Solid {
+        let color = theme.color(&e.style.fill);
+        let loops = ink::fill::region(&e.points, e.d.as_deref());
+        if color.a * look.opacity >= 0.999 && !loops.is_empty() {
+            let polygons = solid_polygons(local, e, &loops);
+            shape = solid_fill(shape, &polygons, color.alpha(1.0));
+        }
+    }
+    let size = e.style.stroke_width;
+    if size > 0.0 {
+        let color = theme.color(&e.style.stroke);
+        if color.a * look.opacity >= 0.999 {
+            let polygons = stroke_polygons(local, e, brush, &hand, size);
+            shape = paint_polygons(shape, &polygons, color.alpha(1.0));
+        }
+    }
+    shape
 }
 
 /// A rect, ellipse or diamond drawn as separate hand strokes for each side, instead of its exact

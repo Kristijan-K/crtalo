@@ -41,6 +41,26 @@ pub(super) fn layer(local: &Local, color: Color, build: impl FnOnce(Color) -> Sh
 const MARKER_GAP: f32 = 9.0;
 const MARKER_WIDTH: f32 = 10.0;
 
+/// A closed region under `FillStyle::Solid`, as shape ops. `convex` skips the
+/// self-intersection split; everything else is filled through [`fill`], which also repairs the
+/// seams between the polygons it decomposes a region into.
+pub(super) fn solid(mut shape: Shape, regions: &[Vec<Point>], convex: bool, color: Color) -> Shape {
+    if convex {
+        for r in regions {
+            shape = fill_polygon(shape, r.clone(), color);
+        }
+        return shape;
+    }
+    let filled = fill::fill(regions);
+    for [a, b] in filled.seams {
+        shape = shape.line(a, b, 1.6, LineCap::Butt, color);
+    }
+    for polygon in filled.polygons {
+        shape = fill_polygon(shape, polygon, color);
+    }
+    shape
+}
+
 /// Colour a closed region given in wrapper coordinates.
 pub(super) fn region(
     local: &Local,
@@ -53,21 +73,7 @@ pub(super) fn region(
     match e.style.fill_style {
         FillStyle::None => None,
         FillStyle::Solid => layer(local, color, |color| {
-            let mut shape = Shape::new();
-            if convex {
-                for r in regions {
-                    shape = fill_polygon(shape, r.clone(), color);
-                }
-                return shape;
-            }
-            let filled = fill::fill(regions);
-            for [a, b] in filled.seams {
-                shape = shape.line(a, b, 1.6, LineCap::Butt, color);
-            }
-            for polygon in filled.polygons {
-                shape = fill_polygon(shape, polygon, color);
-            }
-            shape
+            solid(Shape::new(), regions, convex, color)
         }),
         style => {
             let marker = style == FillStyle::Marker;
@@ -276,13 +282,20 @@ fn stroke(
     }
 }
 
+/// Whether an upright, solid, unbroken box is drawn as a Rune box rather than as an outline.
+/// Rune's box snaps its edges to device pixels, so such a box keeps its own node in a tile and
+/// cannot join a [`Shape`] batch without changing its edges.
+pub(super) fn plain_box(e: &Element) -> bool {
+    e.rotation == 0.0 && e.style.dash == Dash::Solid && e.style.fill_style == FillStyle::Solid
+}
+
 /// Rectangles and UI boxes.
 pub fn boxed(local: &Local, e: &Element, theme: &Theme) -> Vec<El> {
     let fill = theme.fill(e);
     let ink = theme.color(&e.style.stroke);
     let lw = line_width(e, local.zoom);
     // An ordinary box is a Rune box, whose edges snap to device pixels.
-    if e.rotation == 0.0 && e.style.dash == Dash::Solid && e.style.fill_style == FillStyle::Solid {
+    if plain_box(e) {
         let [x, y] = local.at([e.x, e.y]);
         return vec![
             el().absolute(x, y)
@@ -295,29 +308,58 @@ pub fn boxed(local: &Local, e: &Element, theme: &Theme) -> Vec<El> {
     outlined(local, e, fill, ink, lw)
 }
 
-/// An ellipse, diamond or turned box: its real outline, filled and stroked.
-pub fn outlined(local: &Local, e: &Element, fill: Color, ink: Color, lw: Option<f32>) -> Vec<El> {
+/// The outline an ellipse, diamond or turned box fills, and the inset line it strokes. Lines sit
+/// inside the bounds of boxes and ellipses, and on those of diamonds.
+fn outlines(local: &Local, e: &Element) -> (Vec<Point>, Option<Vec<Point>>) {
     let tolerance = 0.06 / local.zoom;
     let shape = local.all(&geometry::outline(e, tolerance));
+    if line_width(e, local.zoom).is_none() {
+        return (shape, None);
+    }
+    let line = if e.kind == "diamond" {
+        shape.clone()
+    } else {
+        let inset = (e.style.stroke_width / 2.0).min(e.w / 2.0).min(e.h / 2.0);
+        let mut inner = e.clone();
+        (inner.x, inner.y) = (e.x + inset, e.y + inset);
+        (inner.w, inner.h) = (e.w - inset * 2.0, e.h - inset * 2.0);
+        inner.style.corner_radius = (e.style.corner_radius - inset).max(0.0);
+        local.all(&geometry::outline(&inner, tolerance))
+    };
+    (shape, Some(line))
+}
+
+/// An ellipse, diamond or turned box: its real outline, filled and stroked.
+pub fn outlined(local: &Local, e: &Element, fill: Color, ink: Color, lw: Option<f32>) -> Vec<El> {
+    let (shape, line) = outlines(local, e);
     let mut out = Vec::new();
     out.extend(region(local, e, std::slice::from_ref(&shape), true, fill));
-    if let Some(lw) = lw {
-        // Lines sit inside the bounds of boxes and ellipses, and on those of diamonds.
-        let line = if e.kind == "diamond" {
-            shape
-        } else {
-            let inset = (e.style.stroke_width / 2.0).min(e.w / 2.0).min(e.h / 2.0);
-            let mut inner = e.clone();
-            (inner.x, inner.y) = (e.x + inset, e.y + inset);
-            (inner.w, inner.h) = (e.w - inset * 2.0, e.h - inset * 2.0);
-            inner.style.corner_radius = (e.style.corner_radius - inset).max(0.0);
-            local.all(&geometry::outline(&inner, tolerance))
-        };
+    if let (Some(lw), Some(line)) = (lw, line) {
         out.extend(layer(local, ink, |color| {
             stroke(Shape::new(), &line, true, e.style.dash, lw, color)
         }));
     }
     out
+}
+
+/// A plain (not hand-drawn) ellipse, diamond or turned box's fill and outline, appended to an
+/// opaque batch. The same [`solid`] and [`stroke`] ops [`outlined`] puts in their own layers;
+/// the caller has checked that both colours paint whole.
+pub(super) fn append_outlined(shape: Shape, local: &Local, e: &Element, theme: &Theme) -> Shape {
+    let fill = theme.fill(e);
+    let ink = theme.color(&e.style.stroke);
+    let lw = line_width(e, local.zoom);
+    let (outline, line) = outlines(local, e);
+    let mut shape = shape;
+    if e.style.fill_style == FillStyle::Solid && fill.a > 0.0 {
+        shape = solid(shape, std::slice::from_ref(&outline), true, fill.alpha(1.0));
+    }
+    if let (Some(lw), Some(line)) = (lw, line)
+        && ink.a > 0.0
+    {
+        shape = stroke(shape, &line, true, e.style.dash, lw, ink.alpha(1.0));
+    }
+    shape
 }
 
 pub fn freehand(
@@ -329,10 +371,7 @@ pub fn freehand(
 ) -> Vec<El> {
     let mut out = Vec::new();
     if geometry::has_fill(e, version) {
-        let regions: Vec<Vec<Point>> = geometry::regions_of(e, strokes)
-            .iter()
-            .map(|r| fill::thin(&local.all(r), STEP))
-            .collect();
+        let regions = freehand_regions(local, e, strokes);
         if !regions.is_empty() {
             out.extend(region(
                 local,
@@ -345,23 +384,80 @@ pub fn freehand(
     }
     if let Some(lw) = line_width(e, local.zoom) {
         out.extend(layer(local, theme.color(&e.style.stroke), |color| {
-            strokes.iter().fold(Shape::new(), |shape, s| {
-                let points = fill::thin(&local.all(s), STEP);
-                let points = if points.len() < 2 {
-                    local.all(s)
-                } else {
-                    points
-                };
-                stroke(shape, &points, false, e.style.dash, lw, color)
-            })
+            freehand_strokes(Shape::new(), local, e, strokes, lw, color)
         }));
     }
     out
 }
 
-pub fn connector(local: &Local, e: &Element, theme: &Theme, path: &[Point]) -> Vec<El> {
-    let total = geometry::path_length(path);
-    let label = text::place_on_line(e, geometry::along(path, total / 2.0));
+/// A plain freehand's fill regions in wrapper coordinates, thinned for drawing.
+fn freehand_regions(local: &Local, e: &Element, strokes: &[Vec<Point>]) -> Vec<Vec<Point>> {
+    geometry::regions_of(e, strokes)
+        .iter()
+        .map(|r| fill::thin(&local.all(r), STEP))
+        .collect()
+}
+
+/// A plain freehand's strokes in wrapper coordinates, thinned and dashed.
+fn freehand_strokes(
+    shape: Shape,
+    local: &Local,
+    e: &Element,
+    strokes: &[Vec<Point>],
+    lw: f32,
+    color: Color,
+) -> Shape {
+    strokes.iter().fold(shape, |shape, s| {
+        let points = fill::thin(&local.all(s), STEP);
+        let points = if points.len() < 2 {
+            local.all(s)
+        } else {
+            points
+        };
+        stroke(shape, &points, false, e.style.dash, lw, color)
+    })
+}
+
+/// A plain freehand's solid fill and stroke, appended to an opaque batch. The same
+/// [`solid`] and [`stroke`] ops [`freehand`] puts in their own layers.
+pub(super) fn append_freehand(
+    shape: Shape,
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    strokes: &[Vec<Point>],
+    version: u32,
+) -> Shape {
+    let mut shape = shape;
+    if geometry::has_fill(e, version) {
+        let regions = freehand_regions(local, e, strokes);
+        let fill = theme.color(&e.style.fill);
+        if !regions.is_empty() && e.style.fill_style == FillStyle::Solid && fill.a > 0.0 {
+            shape = solid(shape, &regions, false, fill.alpha(1.0));
+        }
+    }
+    if let Some(lw) = line_width(e, local.zoom) {
+        let ink = theme.color(&e.style.stroke);
+        if ink.a > 0.0 {
+            shape = freehand_strokes(shape, local, e, strokes, lw, ink.alpha(1.0));
+        }
+    }
+    shape
+}
+
+/// The shaft and heads of a connector, appended to `shape` in wrapper coordinates. A label
+/// leaves a gap in the shaft rather than being painted over.
+fn connector_into(
+    shape: Shape,
+    local: &Local,
+    e: &Element,
+    color: Color,
+    path: &[Point],
+    label: Option<&text::Placed>,
+) -> Shape {
+    let Some(lw) = line_width(e, local.zoom) else {
+        return shape;
+    };
     let kinds = geometry::heads(e);
     let mut back = path.to_vec();
     back.reverse();
@@ -369,44 +465,50 @@ pub fn connector(local: &Local, e: &Element, theme: &Theme, path: &[Point]) -> V
         geometry::element_head(e, kinds[0], &back),
         geometry::element_head(e, kinds[1], path),
     ];
+    let body = geometry::connector_shaft(path, kinds, [heads[0].trim, heads[1].trim]);
+    let gap = label.map(|l| {
+        let pad = 4.0;
+        [
+            l.at[0] - pad,
+            l.at[1] - pad / 2.0,
+            l.at[0] + l.width + pad,
+            l.at[1] + l.height() + pad / 2.0,
+        ]
+    });
+    let parts = match gap {
+        // Leave room for the label rather than painting over what is behind it.
+        Some(gap) => around(&body, gap),
+        None if body.len() >= 2 => vec![body],
+        None => Vec::new(),
+    };
+    let mut shape = shape;
+    for part in parts {
+        shape = stroke(shape, &local.all(&part), false, e.style.dash, lw, color);
+    }
+    for head in &heads {
+        for s in &head.strokes {
+            shape = shape.stroke(local.all(s), lw, color);
+        }
+        for f in &head.fills {
+            shape = fill_polygon(shape, local.all(f), color).stroke_with(
+                local.all(f),
+                true,
+                (lw * 0.4).min(1.5),
+                LineCap::Round,
+                color,
+            );
+        }
+    }
+    shape
+}
+
+pub fn connector(local: &Local, e: &Element, theme: &Theme, path: &[Point]) -> Vec<El> {
+    let total = geometry::path_length(path);
+    let label = text::place_on_line(e, geometry::along(path, total / 2.0));
     let mut out = Vec::new();
-    if let Some(lw) = line_width(e, local.zoom) {
+    if line_width(e, local.zoom).is_some() {
         out.extend(layer(local, theme.color(&e.style.stroke), |color| {
-            let body = geometry::connector_shaft(path, kinds, [heads[0].trim, heads[1].trim]);
-            let gap = label.as_ref().map(|l| {
-                let pad = 4.0;
-                [
-                    l.at[0] - pad,
-                    l.at[1] - pad / 2.0,
-                    l.at[0] + l.width + pad,
-                    l.at[1] + l.height() + pad / 2.0,
-                ]
-            });
-            let parts = match gap {
-                // Leave room for the label rather than painting over what is behind it.
-                Some(gap) => around(&body, gap),
-                None if body.len() >= 2 => vec![body],
-                None => Vec::new(),
-            };
-            let mut shape = Shape::new();
-            for part in parts {
-                shape = stroke(shape, &local.all(&part), false, e.style.dash, lw, color);
-            }
-            for head in &heads {
-                for s in &head.strokes {
-                    shape = shape.stroke(local.all(s), lw, color);
-                }
-                for f in &head.fills {
-                    shape = fill_polygon(shape, local.all(f), color).stroke_with(
-                        local.all(f),
-                        true,
-                        (lw * 0.4).min(1.5),
-                        LineCap::Round,
-                        color,
-                    );
-                }
-            }
-            shape
+            connector_into(Shape::new(), local, e, color, path, label.as_ref())
         }));
     }
     if let Some(label) = label {
@@ -417,6 +519,25 @@ pub fn connector(local: &Local, e: &Element, theme: &Theme, path: &[Point]) -> V
         ));
     }
     out
+}
+
+/// A connector's shaft and heads, appended to an opaque batch. Its label leaves a gap, so a
+/// labelled connector is not batchable and is drawn as its own element instead.
+pub(super) fn append_connector(
+    shape: Shape,
+    local: &Local,
+    e: &Element,
+    theme: &Theme,
+    path: &[Point],
+) -> Shape {
+    if e.label.is_some() || line_width(e, local.zoom).is_none() {
+        return shape;
+    }
+    let ink = theme.color(&e.style.stroke);
+    if ink.a <= 0.0 {
+        return shape;
+    }
+    connector_into(shape, local, e, ink.alpha(1.0), path, None)
 }
 
 /// The parts of a polyline outside a rectangle `[left, top, right, bottom]`.
@@ -468,6 +589,17 @@ fn around(path: &[Point], r: [f32; 4]) -> Vec<Vec<Point>> {
     out
 }
 
+/// Fills one simple polygon. Its triangles are made here, once, while the drawing is built, rather
+/// than each time it is painted: `Shape::fill` triangulates at every paint, so a pan would repeat
+/// that for every stroke. A polygon with fewer than three points fills nothing.
+pub(super) fn fill_polygon(shape: Shape, points: Vec<Point>, color: Color) -> Shape {
+    if points.len() < 3 {
+        return shape;
+    }
+    let area = Area::new(&Path::new().polygon(points), FillRule::NonZero);
+    shape.fill_area(&area, color)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -497,15 +629,4 @@ mod tests {
         assert_eq!(parts[0].last(), Some(&[50.0, 40.0]));
         assert!((parts[1][0][1] - 60.0).abs() < 0.01);
     }
-}
-
-/// Fills one simple polygon. Its triangles are made here, once, while the drawing is built, rather
-/// than each time it is painted: `Shape::fill` triangulates at every paint, so a pan would repeat
-/// that for every stroke. A polygon with fewer than three points fills nothing.
-pub(super) fn fill_polygon(shape: Shape, points: Vec<Point>, color: Color) -> Shape {
-    if points.len() < 3 {
-        return shape;
-    }
-    let area = Area::new(&Path::new().polygon(points), FillRule::NonZero);
-    shape.fill_area(&area, color)
 }
