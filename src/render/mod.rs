@@ -12,9 +12,11 @@ use crate::assets::{Assets, Picture};
 use crate::geometry::{self, Index, Point};
 use crate::scene::{Brush, Document, Element, FillStyle, Hand, Meta, Stage, Style, Viewport};
 use crate::themes::Chrome;
-use rune::{Color, El, el};
+use rune::{Color, El, Shape, el};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 
 pub struct RenderContext<'a> {
     pub viewport: &'a Viewport,
@@ -214,6 +216,45 @@ impl Local {
 thread_local! {
     /// Elements drawn rather than reused.
     static DRAWN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Charts and timelines whose parts were expanded rather than reused.
+    static EXPANDED_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Most expanded charts and timelines kept at once. A chart is parsed and laid out again only
+/// when its source, box, style, reveal or the drawing's own version changes, so a window that
+/// redraws while a pen moves reuses every unchanged chart.
+const EXPANDED_LIMIT: usize = 128;
+
+thread_local! {
+    static EXPANDED: RefCell<HashMap<u64, Rc<Vec<Element>>>> = RefCell::default();
+}
+
+/// The expanded children under `key`, built once and reused until any of its inputs change.
+/// Bounded: the cache empties when full, as the ink bounds cache does.
+fn expanded(key: u64, build: impl FnOnce() -> Vec<Element>) -> Rc<Vec<Element>> {
+    EXPANDED.with_borrow_mut(|cache| {
+        if let Some(found) = cache.get(&key) {
+            return found.clone();
+        }
+        if cache.len() >= EXPANDED_LIMIT {
+            cache.clear();
+        }
+        let built = Rc::new(build());
+        cache.insert(key, built.clone());
+        built
+    })
+}
+
+/// What an expansion depends on: the element's own fields (the fingerprint), where it sits,
+/// its opacity (which its children bake in), a chart's link error and the document's version.
+fn expanded_key(e: &Element, version: u32, link_error: Option<&str>) -> u64 {
+    let mut key = DefaultHasher::new();
+    fingerprint(e, &mut key);
+    [e.x, e.y].map(f32::to_bits).hash(&mut key);
+    e.style.opacity.to_bits().hash(&mut key);
+    link_error.hash(&mut key);
+    version.hash(&mut key);
+    key.finish()
 }
 
 /// Whether an element lays colour down under the ink: a marker or highlighter stroke, a hatch or
@@ -248,13 +289,19 @@ pub(crate) fn paint_order(document: &Document) -> Vec<usize> {
     let order = geometry::draw_order(document);
     // The cursor is an overlay, not a wash. Otherwise an already-finished opaque shape can
     // cover its nib and make the visible end of the pen appear far from the stroke head.
-    let (drawing, cursor): (Vec<usize>, Vec<usize>) = order
-        .into_iter()
-        .partition(|&i| !replay_cursor(&document.elements[i]));
-    let (mut back, front): (Vec<usize>, Vec<usize>) = drawing.into_iter().partition(|&i| {
+    let mut back = Vec::with_capacity(order.len());
+    let mut front = Vec::with_capacity(order.len());
+    let mut cursor = Vec::new();
+    for i in order {
         let e = &document.elements[i];
-        e.kind == "frame" || is_wash(e)
-    });
+        if replay_cursor(e) {
+            cursor.push(i);
+        } else if e.kind == "frame" || is_wash(e) {
+            back.push(i);
+        } else {
+            front.push(i);
+        }
+    }
     back.extend(front);
     back.extend(cursor);
     back
@@ -271,8 +318,54 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
     let theme = Theme::new(document, context);
     let index = Index::new(document);
     let zoom = context.viewport.zoom;
+    let margin = if context.overscan {
+        [context.size[0] * 0.5, context.size[1] * 0.5]
+    } else {
+        [0.0; 2]
+    };
     for i in paint_order(document) {
         let stored = &document.elements[i];
+        let cursor = replay_cursor(stored);
+        let replay_source = stored
+            .source
+            .as_ref()
+            .filter(|s| s.format == "opendraw-replay");
+        let filtered = context.only.is_some_and(|only| {
+            !only.contains(&stored.id)
+                && !cursor
+                && replay_source.is_none_or(|s| !only.contains(&s.text))
+        });
+        // A scene is a camera target for the replay, never ink.
+        if stored.hidden || filtered || stored.kind == "scene" {
+            continue;
+        }
+        // Cull on cheap bounds before the expensive work: a chart's link is parsed, a pin is
+        // placed against the mark it keeps, and a path is built from its bindings. Only paths
+        // have no cheap box that stands in for their strokes.
+        let mut known = None;
+        if stored.kind == "chart" && !stored.pin {
+            let bounds = chart_cull_bounds(stored);
+            if culled(context, margin, fringe(bounds, zoom)) {
+                continue;
+            }
+        } else if !stored.pin && !geometry::is_path(stored) {
+            // The strokes are not read for anything that is not a path, so this is the exact
+            // answer for a fraction of the cost of building them.
+            let bounds = geometry::painted_bounds(stored, &[]);
+            if culled(context, margin, fringe(bounds, zoom)) {
+                continue;
+            }
+            known = Some(bounds);
+        } else if stored.kind == "freehand"
+            && !stored.pin
+            && stored.d.is_none()
+            && let Some(bounds) = freehand_cull_bounds(stored)
+            && culled(context, margin, fringe(bounds, zoom))
+        {
+            // A freehand's path, its ink and its ink bounds are all recomputed from its points;
+            // skip all of that for a stroke far outside the view.
+            continue;
+        }
         let (linked, link_error) = match (stored.kind == "chart")
             .then(|| crate::chart::linked(stored, &|id| index.get(id)))
         {
@@ -283,33 +376,26 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         let e = linked.as_ref().unwrap_or(stored);
         let resolved_pin = geometry::resolved_pin(&index, e);
         let e = resolved_pin.as_ref();
-        let cursor = replay_cursor(e);
-        let replay_source = e.source.as_ref().filter(|s| s.format == "opendraw-replay");
-        let filtered = context.only.is_some_and(|only| {
-            !only.contains(&e.id)
-                && !cursor
-                && replay_source.is_none_or(|s| !only.contains(&s.text))
-        });
-        // A scene is a camera target for the replay, never ink.
-        if e.hidden || filtered || e.kind == "scene" {
-            continue;
-        }
         let strokes = if geometry::is_path(e) {
             geometry::paths(&index, e)
         } else {
             Vec::new()
         };
-        let mut b = geometry::painted_bounds(e, &strokes);
-        // Texture and antialiased seams are screen-space effects; keep their pixels
-        // inside the per-element canvas even when the viewport is zoomed out.
-        let fringe = 2.0 / zoom.max(1e-9);
-        b = [b[0] - fringe, b[1] - fringe, b[2] + fringe, b[3] + fringe];
-        let [x, y] = context.to_screen([b[0], b[1]]);
+        // Only a stored element that is not a path, a pin or a chart reaches here with known
+        // bounds, and resolving those changes neither the element nor its box.
+        let b = fringe(
+            known.unwrap_or_else(|| geometry::painted_bounds(e, &strokes)),
+            zoom,
+        );
         // Where the element sits on screen now, and how big its wrapper is.
+        let [x, y] = context.to_screen([b[0], b[1]]);
         let live_size = [
             ((b[2] - b[0]) * zoom).max(1.0),
             ((b[3] - b[1]) * zoom).max(1.0),
         ];
+        if culled(context, margin, b) {
+            continue;
+        }
         // Freehand ink is drawn in world units, so a zoom change rebuilds nothing for it.
         let unit = ink::zoom_free(e);
         let draw_zoom = if unit { 1.0 } else { zoom };
@@ -325,45 +411,18 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
             link_error,
             unit,
         };
-        let margin = if context.overscan {
-            [context.size[0] * 0.5, context.size[1] * 0.5]
-        } else {
-            [0.0; 2]
-        };
-        if x > context.size[0] + margin[0]
-            || y > context.size[1] + margin[1]
-            || x + live_size[0] < -margin[0]
-            || y + live_size[1] < -margin[1]
-        {
-            continue;
-        }
-        let picture = e
-            .image
-            .as_ref()
-            .filter(|_| e.kind == "image")
-            .map(|image| context.assets.picture(&image.asset));
-        // What else the drawing depends on: a connector's targets, and an image's state.
-        let mut version = DefaultHasher::new();
-        fingerprint(e, &mut version);
-        (theme, draw_zoom.to_bits()).hash(&mut version);
-        // A scrolled card is another drawing, so its scroll is part of what it was drawn from.
-        local.scroll.map(f32::to_bits).hash(&mut version);
-        if e.kind == "freehand" || e.kind == "timeline" || e.kind == "chart" {
-            document.version.hash(&mut version);
-        }
-        if e.hand == Some(Hand::Mine) {
-            format!("{:?}", context.mine).hash(&mut version);
-        }
-        if geometry::is_connector(e) {
-            points(&strokes, &mut version);
-        }
-        match &picture {
-            None => 0.hash(&mut version),
-            Some(Picture::Loading) => 1.hash(&mut version),
-            Some(Picture::Ready(image)) => image.id().hash(&mut version),
-            Some(Picture::Broken(why)) => why.hash(&mut version),
-        }
-        let body = rune::memo(format!("draw-{}", e.id), version.finish(), || {
+        let picture = picture_of(context, e);
+        let version = element_version(
+            e,
+            &theme,
+            zoom,
+            local.scroll,
+            &strokes,
+            picture.as_ref(),
+            document.version,
+            context.mine,
+        );
+        let body = rune::memo(format!("draw-{}", e.id), version, || {
             #[cfg(test)]
             DRAWN.set(DRAWN.get() + 1);
             let body = el().absolute(0.0, 0.0);
@@ -394,6 +453,83 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
     root
 }
 
+/// The picture an element draws: only an image reads one.
+fn picture_of(context: &RenderContext, e: &Element) -> Option<Picture> {
+    e.image
+        .as_ref()
+        .filter(|_| e.kind == "image")
+        .map(|image| context.assets.picture(&image.asset))
+}
+
+/// A world rectangle grown by two screen points, so texture and antialiased seams that are
+/// screen-space effects stay inside the element's wrapper even when the viewport is zoomed out.
+fn fringe(b: [f32; 4], zoom: f32) -> [f32; 4] {
+    let reach = 2.0 / zoom.max(1e-9);
+    [b[0] - reach, b[1] - reach, b[2] + reach, b[3] + reach]
+}
+
+/// Whether a world rectangle (already grown by [`fringe`]) lies wholly outside the view and
+/// its overscan margin.
+fn culled(context: &RenderContext, margin: [f32; 2], b: [f32; 4]) -> bool {
+    let zoom = context.viewport.zoom;
+    let [x, y] = context.to_screen([b[0], b[1]]);
+    let size = [
+        ((b[2] - b[0]) * zoom).max(1.0),
+        ((b[3] - b[1]) * zoom).max(1.0),
+    ];
+    x > context.size[0] + margin[0]
+        || y > context.size[1] + margin[1]
+        || x + size[0] < -margin[0]
+        || y + size[1] < -margin[1]
+}
+
+/// A conservative world bound for a freehand stroke with plain points, used to cull it before
+/// its path is built. It is a circle around the element's own centre, so its rotation cannot
+/// take any point outside it, grown by more than any brush, hand, taper, overshoot or grain can
+/// add. `None` when the points cannot give an answer, so the exact bounds are used instead.
+fn freehand_cull_bounds(e: &Element) -> Option<[f32; 4]> {
+    // With fewer than two points the path falls back to the element's box, whose corners this
+    // point-based circle would not cover.
+    if e.points.len() < 2 {
+        return None;
+    }
+    let centre = geometry::centre(e);
+    if !centre[0].is_finite() || !centre[1].is_finite() {
+        return None;
+    }
+    let mut furthest: f32 = 0.0;
+    for p in &e.points {
+        let (x, y) = (e.x + p[0], e.y + p[1]);
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        furthest = furthest.max((x - centre[0]).abs().max((y - centre[1]).abs()));
+    }
+    // The diagonal of the square `furthest` measures bounds every rotation of the points; the
+    // rest is more than the widest brush's half-width, the loosest hand's wobble and overshoot,
+    // and the grain pass can reach past them.
+    let reach = furthest * std::f32::consts::SQRT_2 + 200.0 + e.style.stroke_width.abs() * 2.0;
+    Some([
+        centre[0] - reach,
+        centre[1] - reach,
+        centre[0] + reach,
+        centre[1] + reach,
+    ])
+}
+
+/// A chart's generous world box for culling before its link is parsed: a circle around its
+/// centre covers any rotation, and the margin covers titles, labels and an error card.
+fn chart_cull_bounds(e: &Element) -> [f32; 4] {
+    let centre = geometry::centre(e);
+    let reach = e.w.abs().hypot(e.h.abs()) / 2.0 + 24.0;
+    [
+        centre[0] - reach,
+        centre[1] - reach,
+        centre[0] + reach,
+        centre[1] + reach,
+    ]
+}
+
 /// The scroll of a Markdown card in the live window, clamped to its content. None for every other
 /// element, and for every card where the caller did not ask for scrolling.
 fn markdown_scroll(context: &RenderContext, e: &Element) -> Option<f32> {
@@ -403,6 +539,208 @@ fn markdown_scroll(context: &RenderContext, e: &Element) -> Option<f32> {
     let scrolls = context.scroll?;
     let raw = scrolls.get(&e.id).copied().unwrap_or(0.0);
     Some(geometry::clamp_markdown_scroll(e, raw))
+}
+
+/// Whether an element paints through Rune's pixel path. A cached subtree draws live while any
+/// descendant holds pixels (`El::cache`), so a tile containing one cannot be cached whole.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn is_pixels_element(e: &Element) -> bool {
+    e.kind == "image"
+}
+
+/// Whether a style colour can join an opaque batch: painted whole, or not at all. Hex colours
+/// carry their own alpha; `auto` and any name the parser does not know resolve to the theme's
+/// opaque ink or panel, and `transparent` paints nothing. A partly transparent colour needs a
+/// layer of its own, so it cannot be merged.
+#[cfg_attr(not(test), allow(dead_code))]
+fn opaque_text(text: &str) -> bool {
+    rune::color::hex(text).is_none_or(|color| color.a >= 0.999 || color.a <= 0.0)
+}
+
+/// Whether every colour a filled or stroked element paints with can join an opaque batch.
+#[cfg_attr(not(test), allow(dead_code))]
+fn opaque_paint(style: &Style) -> bool {
+    let fill = style.fill_style != FillStyle::Solid || opaque_text(&style.fill);
+    let stroke = style.stroke_width <= 0.0 || opaque_text(&style.stroke);
+    fill && stroke
+}
+
+/// Whether an element can be merged into a tile's shared [`Shape`] canvas without changing a
+/// pixel: an opaque vector drawn only with fill and stroke ops, in world points. Anything that
+/// needs its own layer, layout, text, image, texture or box shadow renders through
+/// [`render_element_into_tile`] instead. When in doubt, this says no.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn can_batch_vector(e: &Element) -> bool {
+    // A faded element, a pinned number and a wash all composite in ways a single opaque canvas
+    // cannot reproduce, and a label is laid out as text at the zoom.
+    if e.hidden || e.pin || e.style.opacity < 0.999 || e.label.is_some() {
+        return false;
+    }
+    // An image is pixels; a hatch or marker fill is its own pass; a wash paints under the ink.
+    if is_pixels_element(e)
+        || matches!(e.style.fill_style, FillStyle::Hatch | FillStyle::Marker)
+        || is_wash(e)
+    {
+        return false;
+    }
+    match e.kind.as_str() {
+        // Laid out, painted as boxes, or made of other elements.
+        "image" | "table" | "code" | "markdown" | "sticky" | "frame" | "lane" | "text"
+        | "timeline" | "chart" | "database" | "ui_button" | "ui_input" | "ui_card" | "ui_modal"
+        | "ui_navbar" => false,
+        "freehand" if ink::wants_ink(e) => {
+            // The ink engine paints through a brush layer at the brush's own opacity (ink is
+            // 0.97) and a grained brush adds a second translucent pass; neither merges.
+            let look = crate::ink::look(e.brush.unwrap_or(Brush::Ink));
+            look.opacity >= 0.999 && look.grain <= 0.03 && opaque_paint(&e.style)
+        }
+        "freehand" => opaque_paint(&e.style),
+        "line" | "arrow" => e.style.stroke_width > 0.0 && opaque_text(&e.style.stroke),
+        "rect" | "ellipse" | "diamond" => {
+            // A Rune box snaps its edges to device pixels, and a hand-drawn outline goes through
+            // the brush layer; both keep their own node.
+            if (e.kind == "rect" && shapes::plain_box(e)) || ink::wants_hand_shape(e) {
+                return false;
+            }
+            opaque_paint(&e.style)
+        }
+        _ => false,
+    }
+}
+
+/// The tile-local `Local` a batch draws through. Size and scroll are not read by the shape
+/// builders; `origin` and `zoom` are what make the ops land where `element` puts them.
+#[cfg_attr(not(test), allow(dead_code))]
+fn batch_local(origin: Point, zoom: f32) -> Local {
+    Local {
+        origin,
+        zoom,
+        size: [0.0, 0.0],
+        scroll: None,
+        link_error: None,
+        unit: false,
+    }
+}
+
+/// Append an element's fill and stroke ops to a tile's shared shape. `origin` and `zoom` are
+/// the tile's, so the ops land exactly where [`element`] would put them at that zoom. The
+/// element must pass [`can_batch_vector`]; anything else is left untouched.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn append_batched_vector(
+    shape: Shape,
+    e: &Element,
+    strokes: &[Vec<Point>],
+    origin: Point,
+    zoom: f32,
+    theme: &Theme,
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+) -> Shape {
+    if !can_batch_vector(e) {
+        return shape;
+    }
+    let local = batch_local(origin, zoom);
+    match e.kind.as_str() {
+        "freehand" if ink::wants_ink(e) => ink::append_freehand(shape, &local, e, theme, mine),
+        "freehand" => shapes::append_freehand(shape, &local, e, theme, strokes, version),
+        "line" | "arrow" => match strokes.first() {
+            Some(path) => shapes::append_connector(shape, &local, e, theme, path),
+            None => shape,
+        },
+        "rect" | "ellipse" | "diamond" => shapes::append_outlined(shape, &local, e, theme),
+        _ => shape,
+    }
+}
+
+/// A Markdown card's scroll as a tile sees it: the live window's value clamped to the content,
+/// and nothing for any other element or any caller that did not ask for scrolling.
+#[cfg_attr(not(test), allow(dead_code))]
+fn tile_scroll(e: &Element, scroll: Option<f32>) -> Option<f32> {
+    if e.kind != "markdown" {
+        return None;
+    }
+    scroll.map(|scroll| geometry::clamp_markdown_scroll(e, scroll))
+}
+
+/// One element's [`El`], positioned inside a tile whose top-left corner is the world point
+/// `tile_origin` and drawn at `zoom`. Elements that cannot join a batch (cards, text, labels,
+/// Rune boxes, translucent washes) use this and look exactly as they do in [`document`].
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn render_element_into_tile(
+    e: &Element,
+    strokes: &[Vec<Point>],
+    tile_origin: Point,
+    zoom: f32,
+    theme: &Theme,
+    picture: Option<&Picture>,
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+    scroll: Option<f32>,
+    link_error: Option<String>,
+) -> El {
+    let b = fringe(geometry::painted_bounds(e, strokes), zoom);
+    let live_size = [
+        ((b[2] - b[0]) * zoom).max(1.0),
+        ((b[3] - b[1]) * zoom).max(1.0),
+    ];
+    // Freehand ink is drawn in world units, so a tile at any zoom shares its drawing.
+    let unit = ink::zoom_free(e);
+    let draw_zoom = if unit { 1.0 } else { zoom };
+    let local = Local {
+        origin: [b[0], b[1]],
+        zoom: draw_zoom,
+        size: if unit {
+            [(b[2] - b[0]).max(1e-3), (b[3] - b[1]).max(1e-3)]
+        } else {
+            live_size
+        },
+        scroll: tile_scroll(e, scroll),
+        link_error,
+        unit,
+    };
+    let body = el().absolute(0.0, 0.0);
+    let body = if unit {
+        body.w_full().h_full()
+    } else {
+        body.size(local.size[0], local.size[1])
+    };
+    let body = body.children(element(&local, e, theme, strokes, picture, version, mine));
+    el().key(format!("element-{}", e.id))
+        .absolute(
+            (b[0] - tile_origin[0]) * zoom,
+            (b[1] - tile_origin[1]) * zoom,
+        )
+        .size(live_size[0], live_size[1])
+        .layer_opacity(e.style.opacity)
+        .child(body)
+}
+
+/// The cache key for one element inside a tile: the same value [`document`] memoizes its
+/// drawing under, so a tile redraws exactly when the full render would.
+#[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn element_fingerprint(
+    e: &Element,
+    theme: &Theme,
+    zoom: f32,
+    scroll: Option<f32>,
+    strokes: &[Vec<Point>],
+    picture: Option<&Picture>,
+    doc_version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+) -> u64 {
+    element_version(
+        e,
+        theme,
+        zoom,
+        tile_scroll(e, scroll),
+        strokes,
+        picture,
+        doc_version,
+        mine,
+    )
 }
 
 /// The parts of one element, in painting order: an elevated box's shadow comes first.
@@ -572,8 +910,13 @@ fn timeline_parts(
     version: u32,
     mine: Option<&crate::ink::HandProfile>,
 ) -> Vec<El> {
-    let children = crate::timeline::expand(e, e.timeline.as_ref().and_then(|t| t.until));
-    expanded_parts(local, children, theme, version, mine)
+    let until = e.timeline.as_ref().and_then(|t| t.until);
+    let children = expanded(expanded_key(e, version, None), || {
+        #[cfg(test)]
+        EXPANDED_BUILDS.set(EXPANDED_BUILDS.get() + 1);
+        crate::timeline::expand(e, until)
+    });
+    expanded_parts(local, &children, theme, version, mine)
 }
 
 /// A chart's parts: the ordinary elements it expands to, drawn as a timeline's are.
@@ -584,17 +927,25 @@ fn chart_parts(
     version: u32,
     mine: Option<&crate::ink::HandProfile>,
 ) -> Vec<El> {
-    let children = match &local.link_error {
-        Some(message) => crate::chart::error_parts(e, message),
-        None => crate::chart::expand(e, e.chart.as_ref().and_then(|c| c.reveal)),
-    };
-    expanded_parts(local, children, theme, version, mine)
+    let reveal = e.chart.as_ref().and_then(|c| c.reveal);
+    let children = expanded(
+        expanded_key(e, version, local.link_error.as_deref()),
+        || {
+            #[cfg(test)]
+            EXPANDED_BUILDS.set(EXPANDED_BUILDS.get() + 1);
+            match &local.link_error {
+                Some(message) => crate::chart::error_parts(e, message),
+                None => crate::chart::expand(e, reveal),
+            }
+        },
+    );
+    expanded_parts(local, &children, theme, version, mine)
 }
 
 /// Draws each ordinary element a timeline or chart expands to, as that element would be drawn.
 fn expanded_parts(
     local: &Local,
-    children: Vec<Element>,
+    children: &[Element],
     theme: &Theme,
     version: u32,
     mine: Option<&crate::ink::HandProfile>,
@@ -610,10 +961,11 @@ fn expanded_parts(
             palette: Vec::new(),
         },
         viewport: Viewport::default(),
-        elements: children.clone(),
+        elements: children.to_vec(),
     };
     let index = Index::new(&document);
-    children
+    document
+        .elements
         .iter()
         .flat_map(|child| {
             let strokes = if geometry::is_path(child) {
@@ -655,6 +1007,74 @@ fn points(strokes: &[Vec<Point>], state: &mut impl Hasher) {
             (p[0].to_bits(), p[1].to_bits()).hash(state);
         }
     }
+}
+
+/// Hash a measured hand field by field. `Mine` used to hash its debug string, which allocated
+/// inside the element loop; the bits identify it just as well.
+fn hand_bits(profile: Option<&crate::ink::HandProfile>, state: &mut impl Hasher) {
+    match profile {
+        None => 0u8.hash(state),
+        Some(profile) => {
+            1u8.hash(state);
+            let crate::ink::HandProfile {
+                wobble,
+                tremor,
+                overshoot,
+                closure,
+                speed,
+                taper_in,
+                taper_out,
+                pressure,
+                slant,
+            } = *profile;
+            [
+                wobble, tremor, overshoot, closure, speed, taper_in, taper_out, pressure, slant,
+            ]
+            .map(f32::to_bits)
+            .hash(state);
+        }
+    }
+}
+
+/// The hash of everything one element's drawing depends on: its own fields (except where it
+/// sits, which only moves the wrapper), the theme, the zoom it draws at, a card's scroll, the
+/// taught hand, a connector's resolved points and an image's state. The memo key in
+/// [`document`] and the key a tiled canvas caches its element nodes under are the same value,
+/// so a tile redraws exactly when the full render would.
+#[allow(clippy::too_many_arguments)]
+fn element_version(
+    e: &Element,
+    theme: &Theme,
+    zoom: f32,
+    scroll: Option<f32>,
+    strokes: &[Vec<Point>],
+    picture: Option<&Picture>,
+    doc_version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+) -> u64 {
+    // Freehand ink is drawn in world units, so a zoom change rebuilds nothing for it.
+    let draw_zoom = if ink::zoom_free(e) { 1.0 } else { zoom };
+    let mut version = DefaultHasher::new();
+    fingerprint(e, &mut version);
+    (theme, draw_zoom.to_bits()).hash(&mut version);
+    // A scrolled card is another drawing, so its scroll is part of what it was drawn from.
+    scroll.map(f32::to_bits).hash(&mut version);
+    if e.kind == "freehand" || e.kind == "timeline" || e.kind == "chart" {
+        doc_version.hash(&mut version);
+    }
+    if e.hand == Some(Hand::Mine) {
+        hand_bits(mine, &mut version);
+    }
+    if geometry::is_connector(e) {
+        points(strokes, &mut version);
+    }
+    match picture {
+        None => 0.hash(&mut version),
+        Some(Picture::Loading) => 1.hash(&mut version),
+        Some(Picture::Ready(image)) => image.id().hash(&mut version),
+        Some(Picture::Broken(why)) => why.hash(&mut version),
+    }
+    version.finish()
 }
 
 /// Hash everything an element's picture depends on. Destructured so that a new field cannot be

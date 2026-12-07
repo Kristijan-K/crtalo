@@ -1,5 +1,5 @@
 use super::*;
-use crate::scene::{Arrowhead, Bindings, Brush, FillStyle, Hand, Route};
+use crate::scene::{Arrowhead, Bindings, Brush, Dash, FillStyle, Hand, Route};
 use rune::{Cx, Env, Runtime, TextEdit};
 
 #[test]
@@ -773,6 +773,473 @@ fn the_editor_builds_half_a_window_past_its_edges_and_other_callers_do_not() {
     assert!(built.contains(&"margin".to_string()), "{built:?}");
     assert!(!built.contains(&"far".to_string()), "{built:?}");
     assert_eq!(shown(&Canvas::new(d).runtime()), ["inside"]);
+}
+
+/// A tile's local transform for a test that draws at `zoom` from `origin`.
+fn test_local(origin: Point, zoom: f32) -> Local {
+    batch_local(origin, zoom)
+}
+
+#[test]
+fn batchable_vectors_are_opaque_shapes_strokes_and_connectors() {
+    let mut freehand = Element::new("freehand", 100.0, 100.0);
+    freehand.points = vec![[0.0, 0.0], [80.0, 30.0], [160.0, 10.0]];
+    freehand.style.stroke = "#000000".into();
+    assert!(
+        can_batch_vector(&freehand),
+        "a plain opaque freehand stroke is vector paint"
+    );
+    for kind in ["line", "arrow"] {
+        let mut e = Element::new(kind, 100.0, 100.0);
+        e.points = vec![[0.0, 0.0], [80.0, 30.0]];
+        assert!(can_batch_vector(&e), "{kind}");
+    }
+    for kind in ["ellipse", "diamond"] {
+        let e = Element::new(kind, 100.0, 100.0);
+        assert!(can_batch_vector(&e), "{kind}");
+    }
+    // A turned or dashed box draws as an outline, not a Rune box.
+    let mut turned = Element::new("rect", 100.0, 100.0);
+    turned.rotation = 12.0;
+    assert!(can_batch_vector(&turned), "a turned box");
+    let mut dashed = Element::new("rect", 100.0, 100.0);
+    dashed.style.dash = Dash::Dotted;
+    assert!(can_batch_vector(&dashed), "a dashed box");
+    let mut open = Element::new("rect", 100.0, 100.0);
+    open.style.fill_style = FillStyle::None;
+    assert!(can_batch_vector(&open), "an outlined box");
+}
+
+#[test]
+fn batch_refuses_anything_that_needs_its_own_layer_or_node() {
+    let mut image = Element::new("image", 0.0, 0.0);
+    image.image = Some(crate::scene::ImageData {
+        asset: format!("sha256-{}.png", "0".repeat(64)),
+        natural: [10.0, 10.0],
+        ..Default::default()
+    });
+    assert!(is_pixels_element(&image));
+    assert!(!can_batch_vector(&image));
+    for kind in [
+        "table",
+        "code",
+        "markdown",
+        "sticky",
+        "frame",
+        "lane",
+        "text",
+        "timeline",
+        "chart",
+        "database",
+        "ui_button",
+        "ui_input",
+        "ui_card",
+        "ui_modal",
+        "ui_navbar",
+    ] {
+        let e = Element::new(kind, 0.0, 0.0);
+        assert!(!can_batch_vector(&e), "{kind}");
+    }
+    // A plain box is a Rune box, whose edges snap to device pixels.
+    assert!(!can_batch_vector(&Element::new("rect", 0.0, 0.0)));
+    // A label, a pin and a fade each paint outside a single opaque canvas.
+    let mut labelled = Element::new("ellipse", 0.0, 0.0);
+    labelled.label = Some("x".into());
+    assert!(!can_batch_vector(&labelled));
+    let mut pin = Element::new("ellipse", 0.0, 0.0);
+    pin.pin = true;
+    assert!(!can_batch_vector(&pin));
+    let mut faded = Element::new("ellipse", 0.0, 0.0);
+    faded.style.opacity = 0.5;
+    assert!(!can_batch_vector(&faded));
+    let mut hidden = Element::new("ellipse", 0.0, 0.0);
+    hidden.hidden = true;
+    assert!(!can_batch_vector(&hidden));
+    // Any partial alpha needs its own layer.
+    let mut clear_ink = Element::new("ellipse", 0.0, 0.0);
+    clear_ink.style.stroke = "#00000080".into();
+    assert!(!can_batch_vector(&clear_ink));
+    let mut clear_fill = Element::new("ellipse", 0.0, 0.0);
+    clear_fill.style.fill = "#eeebff80".into();
+    assert!(!can_batch_vector(&clear_fill));
+    // Hatch and marker fills are passes of their own.
+    for style in [FillStyle::Hatch, FillStyle::Marker] {
+        let mut e = Element::new("ellipse", 0.0, 0.0);
+        e.style.fill_style = style;
+        assert!(!can_batch_vector(&e), "{style:?}");
+    }
+    // Ink is translucent and grained, and a hand-drawn outline goes through the brush layer.
+    let mut ink = Element::new("freehand", 0.0, 0.0);
+    ink.points = vec![[0.0, 0.0], [40.0, 40.0]];
+    ink.brush = Some(Brush::Ink);
+    assert!(
+        !can_batch_vector(&ink),
+        "ink paints at 0.97 through a layer"
+    );
+    let mut hand = Element::new("ellipse", 0.0, 0.0);
+    hand.hand = Some(Hand::Sketch);
+    assert!(!can_batch_vector(&hand), "a hand-drawn outline");
+    // A wash paints under the ink, before the batch.
+    let mut wash = Element::new("freehand", 0.0, 0.0);
+    wash.points = vec![[0.0, 0.0], [40.0, 40.0]];
+    wash.stage = Some(crate::scene::Stage::Colour);
+    assert!(!can_batch_vector(&wash));
+    let mut marker = Element::new("freehand", 0.0, 0.0);
+    marker.points = vec![[0.0, 0.0], [40.0, 40.0]];
+    marker.brush = Some(Brush::Marker);
+    assert!(!can_batch_vector(&marker));
+}
+
+/// The points of every stroke op, in order.
+fn stroke_ops(shape: &Shape) -> Vec<Vec<Point>> {
+    shape
+        .ops
+        .iter()
+        .filter_map(|op| match op {
+            rune::shape::Op::Stroke { points, .. } => Some(points.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_batched_vector_draws_the_same_ops_as_the_single_element_path() {
+    let theme = theme(None, false);
+    let origin = [10.0, 20.0];
+    let zoom = 1.0;
+
+    let mut freehand = Element::new("freehand", 0.0, 0.0);
+    freehand.id = "batch-freehand".into();
+    freehand.points = vec![[0.0, 0.0], [80.0, 30.0], [160.0, 10.0]];
+    freehand.style.stroke = "#000000".into();
+    freehand.style.stroke_width = 3.0;
+    let strokes = geometry::paths(&Index::new(&Document::default()), &freehand);
+    let local = test_local(origin, zoom);
+    let batched = append_batched_vector(
+        Shape::new(),
+        &freehand,
+        &strokes,
+        origin,
+        zoom,
+        &theme,
+        2,
+        None,
+    );
+    let expected = shapes::append_freehand(Shape::new(), &local, &freehand, &theme, &strokes, 2);
+    assert!(!batched.is_empty(), "a stroke draws something");
+    assert_eq!(batched, expected, "the tile batch is the element's own ops");
+
+    // The same stroke at the origin, unscaled, differs by exactly the tile transform.
+    let at_origin = append_batched_vector(
+        Shape::new(),
+        &freehand,
+        &strokes,
+        [0.0, 0.0],
+        1.0,
+        &theme,
+        2,
+        None,
+    );
+    let (tiled, world) = (stroke_ops(&batched), stroke_ops(&at_origin));
+    assert_eq!(tiled.len(), world.len());
+    for (tiled, world) in tiled.iter().zip(&world) {
+        assert_eq!(tiled.len(), world.len());
+        for (tiled, world) in tiled.iter().zip(world) {
+            assert!((tiled[0] - (world[0] - origin[0])).abs() < 0.01);
+            assert!((tiled[1] - (world[1] - origin[1])).abs() < 0.01);
+        }
+    }
+
+    // An arrow's shaft and heads land in the batch, all in opaque ink.
+    let mut arrow = Element::new("arrow", 0.0, 0.0);
+    arrow.id = "batch-arrow".into();
+    arrow.points = vec![[0.0, 0.0], [200.0, 120.0]];
+    arrow.style.stroke = "#000000".into();
+    arrow.style.arrow_end = Some(Arrowhead::Triangle);
+    let path = vec![vec![[0.0, 0.0], [200.0, 120.0]]];
+    let batched = append_batched_vector(Shape::new(), &arrow, &path, origin, zoom, &theme, 2, None);
+    assert!(!batched.is_empty(), "an arrow draws its shaft and heads");
+    assert!(!stroke_ops(&batched).is_empty(), "the shaft is stroked");
+    assert!(
+        batched
+            .ops
+            .iter()
+            .any(|op| matches!(op, rune::shape::Op::FillArea { .. })),
+        "an arrowhead is filled"
+    );
+    assert!(
+        batched.ops.iter().all(|op| match op {
+            rune::shape::Op::Stroke { color, .. }
+            | rune::shape::Op::Fill { color, .. }
+            | rune::shape::Op::FillArea { color, .. }
+            | rune::shape::Op::Rect { color, .. } => color.a >= 0.999,
+            _ => true,
+        }),
+        "a merged batch is opaque"
+    );
+
+    // A plain ellipse fills and outlines, in the same ops the element uses.
+    let mut ellipse = Element::new("ellipse", 0.0, 0.0);
+    ellipse.id = "batch-ellipse".into();
+    let batched = append_batched_vector(Shape::new(), &ellipse, &[], origin, zoom, &theme, 2, None);
+    assert!(!batched.is_empty());
+    assert!(
+        batched
+            .ops
+            .iter()
+            .any(|op| matches!(op, rune::shape::Op::FillArea { .. })),
+        "the fill is in the batch"
+    );
+    assert!(
+        stroke_ops(&batched).iter().any(|points| points.len() > 2),
+        "the outline is in the batch"
+    );
+
+    // Anything that cannot batch is left for its own node.
+    let card = Element::new("ui_card", 0.0, 0.0);
+    assert!(
+        append_batched_vector(Shape::new(), &card, &[], origin, zoom, &theme, 2, None).is_empty(),
+        "a card never joins a batch"
+    );
+}
+
+#[test]
+fn a_tile_element_is_positioned_relative_to_its_tile() {
+    struct Tile {
+        element: Element,
+        strokes: Vec<Vec<Point>>,
+        origin: Point,
+        zoom: f32,
+        theme: Theme,
+    }
+    fn tile_view(tile: &Tile, _cx: &mut Cx<Tile>) -> El {
+        el().w_full().h_full().child(render_element_into_tile(
+            &tile.element,
+            &tile.strokes,
+            tile.origin,
+            tile.zoom,
+            &tile.theme,
+            None,
+            2,
+            None,
+            None,
+            None,
+        ))
+    }
+    let mut element = Element::new("rect", 180.0, 150.0);
+    element.id = "tile-box".into();
+    (element.x, element.y) = (100.0, 100.0);
+    element.w = 160.0;
+    element.h = 100.0;
+    element.style.opacity = 0.5;
+    let tile = Tile {
+        element,
+        strokes: Vec::new(),
+        origin: [50.0, 50.0],
+        zoom: 2.0,
+        theme: theme(None, false),
+    };
+    let env = Env {
+        system_dark: false,
+        scale: 1.0,
+    };
+    let mut rt = Runtime::new(tile, tile_view, (400.0, 300.0), env);
+    rt.frame(0.0);
+    rt.frame(0.016);
+    let info = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("element-tile-box"))
+        .expect("the tile element is built");
+    // painted bounds [99, 99, 261, 201], grown by the 1-point fringe at zoom 2.
+    assert!((info.rect[0] - 96.0).abs() < 0.01, "{:?}", info.rect);
+    assert!((info.rect[1] - 96.0).abs() < 0.01, "{:?}", info.rect);
+    assert!((info.rect[2] - 328.0).abs() < 0.01, "{:?}", info.rect);
+    assert!((info.rect[3] - 208.0).abs() < 0.01, "{:?}", info.rect);
+    assert!(
+        (info.layer_opacity - 0.5).abs() < 0.01,
+        "the element keeps its own fade"
+    );
+}
+
+#[test]
+fn expanded_charts_and_timelines_are_reused_until_their_source_changes() {
+    let theme = theme(None, false);
+    let local = Local {
+        origin: [0.0, 0.0],
+        zoom: 1.0,
+        size: [100.0, 100.0],
+        scroll: None,
+        link_error: None,
+        unit: false,
+    };
+    let builds = || super::EXPANDED_BUILDS.with(|built| built.get());
+
+    let mut chart = Element::new("chart", 100.0, 100.0);
+    chart.id = "memo-chart".into();
+    let before = builds();
+    let first = chart_parts(&local, &chart, &theme, 2, None);
+    let second = chart_parts(&local, &chart, &theme, 2, None);
+    assert_eq!(builds() - before, 1, "the second draw reuses the expansion");
+    assert_eq!(first.len(), second.len());
+    let mut changed = chart.clone();
+    changed.chart.as_mut().unwrap().text.push('\n');
+    chart_parts(&local, &changed, &theme, 2, None);
+    assert_eq!(builds() - before, 2, "new source text re-expands");
+    let mut revealed = changed.clone();
+    revealed.chart.as_mut().unwrap().reveal = Some(0.5);
+    chart_parts(&local, &revealed, &theme, 2, None);
+    assert_eq!(builds() - before, 3, "a new reveal re-expands");
+    let mut moved = revealed.clone();
+    moved.x += 100.0;
+    chart_parts(&local, &moved, &theme, 2, None);
+    assert_eq!(builds() - before, 4, "a moved chart re-expands");
+
+    let mut timeline = Element::new("timeline", 100.0, 100.0);
+    timeline.id = "memo-timeline".into();
+    let before = builds();
+    let first = timeline_parts(&local, &timeline, &theme, 2, None);
+    let second = timeline_parts(&local, &timeline, &theme, 2, None);
+    assert_eq!(builds() - before, 1, "the second draw reuses the expansion");
+    assert_eq!(first.len(), second.len());
+    let mut earlier = timeline.clone();
+    earlier.timeline.as_mut().unwrap().until = Some(1995.0);
+    timeline_parts(&local, &earlier, &theme, 2, None);
+    assert_eq!(builds() - before, 2, "an earlier cut re-expands");
+    let mut later = earlier.clone();
+    later.timeline.as_mut().unwrap().until = Some(2000.0);
+    timeline_parts(&local, &later, &theme, 2, None);
+    assert_eq!(builds() - before, 3, "a later cut re-expands");
+}
+
+#[test]
+fn a_tile_fingerprint_changes_with_what_the_element_draws() {
+    let light = theme(None, false);
+    let dark = theme(None, true);
+    let mut e = Element::new("rect", 180.0, 150.0);
+    e.id = "fingerprint-tile".into();
+    let strokes = Vec::new();
+    let base = element_fingerprint(&e, &light, 1.0, None, &strokes, None, 2, None);
+    assert_eq!(
+        base,
+        element_fingerprint(&e, &light, 1.0, None, &strokes, None, 2, None)
+    );
+    let mut moved = e.clone();
+    moved.x += 40.0;
+    assert_eq!(
+        base,
+        element_fingerprint(&moved, &light, 1.0, None, &strokes, None, 2, None),
+        "moving only moves the wrapper"
+    );
+    let mut faded = e.clone();
+    faded.style.opacity = 0.4;
+    assert_eq!(
+        base,
+        element_fingerprint(&faded, &light, 1.0, None, &strokes, None, 2, None),
+        "the fade is applied by the wrapper"
+    );
+    assert_ne!(
+        base,
+        element_fingerprint(&e, &dark, 1.0, None, &strokes, None, 2, None),
+        "the theme is part of the drawing"
+    );
+    assert_ne!(
+        base,
+        element_fingerprint(&e, &light, 2.0, None, &strokes, None, 2, None),
+        "the tile's zoom is part of the drawing"
+    );
+    assert_ne!(
+        base,
+        element_fingerprint(
+            &e,
+            &light,
+            1.0,
+            None,
+            &strokes,
+            Some(&Picture::Loading),
+            2,
+            None
+        ),
+        "an image's state is part of the drawing"
+    );
+
+    // A card's scroll changes its picture, and only a Markdown card has one.
+    let mut card = long_card("fingerprint-card", 0.0, 0.0);
+    let top = element_fingerprint(&card, &light, 1.0, Some(0.0), &strokes, None, 2, None);
+    let down = element_fingerprint(&card, &light, 1.0, Some(40.0), &strokes, None, 2, None);
+    assert_ne!(top, down);
+    assert_ne!(
+        top,
+        element_fingerprint(&card, &light, 1.0, None, &strokes, None, 2, None),
+        "a windowed card draws its scroll thumb, an exported one does not"
+    );
+    assert_eq!(
+        element_fingerprint(&e, &light, 1.0, Some(40.0), &strokes, None, 2, None),
+        base,
+        "a non-card has no scroll"
+    );
+    card.kind = "text".into();
+    assert_ne!(
+        top,
+        element_fingerprint(&card, &light, 1.0, Some(0.0), &strokes, None, 2, None)
+    );
+
+    // A connector's resolved points are part of its drawing.
+    let mut arrow = Element::new("arrow", 0.0, 0.0);
+    arrow.id = "fingerprint-arrow".into();
+    let one = vec![vec![[0.0, 0.0], [100.0, 0.0]]];
+    let two = vec![vec![[0.0, 0.0], [100.0, 50.0]]];
+    assert_ne!(
+        element_fingerprint(&arrow, &light, 1.0, None, &one, None, 2, None),
+        element_fingerprint(&arrow, &light, 1.0, None, &two, None, 2, None)
+    );
+
+    // The taught hand is part of a `Mine` drawing.
+    let mut mine = Element::new("freehand", 0.0, 0.0);
+    mine.id = "fingerprint-mine".into();
+    mine.hand = Some(Hand::Mine);
+    mine.points = vec![[0.0, 0.0], [40.0, 40.0]];
+    let taught = crate::ink::HandProfile {
+        wobble: 4.0,
+        ..crate::ink::profile(Hand::Loose)
+    };
+    assert_ne!(
+        element_fingerprint(&mine, &light, 1.0, None, &strokes, None, 2, Some(&taught)),
+        element_fingerprint(
+            &mine,
+            &light,
+            1.0,
+            None,
+            &strokes,
+            None,
+            2,
+            Some(&crate::ink::profile(Hand::Sketch))
+        )
+    );
+}
+
+#[test]
+fn offscreen_freehand_is_culled_by_its_points_not_its_stale_box() {
+    let mut d = Document::default();
+    let mut near = Element::new("freehand", 100.0, 100.0);
+    near.id = "near-ink".into();
+    near.points = vec![[0.0, 0.0], [40.0, 10.0]];
+    // A box far from its own points must not decide: the points are the drawing.
+    let mut stale = Element::new("freehand", 0.0, 0.0);
+    stale.id = "stale-ink".into();
+    (stale.x, stale.y, stale.w, stale.h) = (-9_000.0, -9_000.0, 10.0, 10.0);
+    stale.points = vec![[9_100.0, 9_100.0], [9_160.0, 9_120.0]];
+    let mut far = Element::new("freehand", 5_000.0, 5_000.0);
+    far.id = "far-ink".into();
+    far.points = vec![[0.0, 0.0], [40.0, 10.0]];
+    d.elements = vec![near, stale, far];
+    let built = shown(&Canvas::new(d).runtime());
+    assert!(built.contains(&"near-ink".to_string()), "{built:?}");
+    assert!(
+        built.contains(&"stale-ink".to_string()),
+        "the points decide, not the box: {built:?}"
+    );
+    assert!(!built.contains(&"far-ink".to_string()), "{built:?}");
 }
 
 #[test]
