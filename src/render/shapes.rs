@@ -2,7 +2,7 @@
 use super::{Local, Theme, fill, text};
 use crate::geometry::{self, Point};
 use crate::scene::{Dash, Element, FillStyle};
-use rune::{Color, El, LineCap, Shape, canvas, el};
+use rune::{Area, Color, El, FillRule, LineCap, Path, Shape, canvas, el};
 
 /// Smallest distance between drawn points, in screen points.
 const STEP: f32 = 0.35;
@@ -21,10 +21,19 @@ pub(super) fn layer(local: &Local, color: Color, build: impl FnOnce(Color) -> Sh
     }
     let shape = build(color.alpha(1.0));
     (!shape.is_empty()).then(|| {
-        canvas(shape)
-            .size(local.size[0], local.size[1])
-            .absolute(0.0, 0.0)
-            .layer_opacity(color.a)
+        if local.unit {
+            // World units under a view box: the canvas fills its wrapper, which the zoom sizes.
+            canvas(shape.view_box(local.size[0], local.size[1]))
+                .w_full()
+                .h_full()
+                .absolute(0.0, 0.0)
+                .layer_opacity(color.a)
+        } else {
+            canvas(shape)
+                .size(local.size[0], local.size[1])
+                .absolute(0.0, 0.0)
+                .layer_opacity(color.a)
+        }
     })
 }
 
@@ -47,7 +56,7 @@ pub(super) fn region(
             let mut shape = Shape::new();
             if convex {
                 for r in regions {
-                    shape = shape.fill(r.clone(), color);
+                    shape = fill_polygon(shape, r.clone(), color);
                 }
                 return shape;
             }
@@ -56,7 +65,7 @@ pub(super) fn region(
                 shape = shape.line(a, b, 1.6, LineCap::Butt, color);
             }
             for polygon in filled.polygons {
-                shape = shape.fill(polygon, color);
+                shape = fill_polygon(shape, polygon, color);
             }
             shape
         }),
@@ -138,7 +147,7 @@ pub(super) fn clipped(
     color: Color,
 ) -> Result<Shape, fill::Exceeded> {
     for polygon in fill::clipped(region, mark, 0.8)? {
-        shape = shape.fill(polygon, color);
+        shape = fill_polygon(shape, polygon, color);
     }
     Ok(shape)
 }
@@ -158,9 +167,9 @@ pub(super) fn clipped_passes(
             pieces.extend(fill::clipped(region, polygon, 0.8).ok()?);
         }
         out.extend(layer(local, color, |color| {
-            pieces
-                .into_iter()
-                .fold(Shape::new(), |shape, piece| shape.fill(piece, color))
+            pieces.into_iter().fold(Shape::new(), |shape, piece| {
+                fill_polygon(shape, piece, color)
+            })
         }));
     }
     Some(out)
@@ -185,7 +194,7 @@ pub(super) fn plain_marker_overflows(regions: &[Vec<Point>], zoom: f32, angle: f
 /// for a marker whose passes cannot be clipped.
 pub(super) fn solid_wash(mut shape: Shape, region: &[Vec<Point>], color: Color) -> Shape {
     for polygon in crate::ink::fill::solid_loops(region) {
-        shape = shape.fill(polygon, color);
+        shape = fill_polygon(shape, polygon, color);
     }
     shape
 }
@@ -194,7 +203,7 @@ pub(super) fn wash_area(shape: Shape, region: &[Vec<Point>], color: Color) -> Sh
     match fill::area(region, 0.8) {
         Ok(polygons) => polygons
             .into_iter()
-            .fold(shape, |shape, polygon| shape.fill(polygon, color)),
+            .fold(shape, |shape, polygon| fill_polygon(shape, polygon, color)),
         Err(_) => solid_wash(shape, region, color),
     }
 }
@@ -388,7 +397,7 @@ pub fn connector(local: &Local, e: &Element, theme: &Theme, path: &[Point]) -> V
                     shape = shape.stroke(local.all(s), lw, color);
                 }
                 for f in &head.fills {
-                    shape = shape.fill(local.all(f), color).stroke_with(
+                    shape = fill_polygon(shape, local.all(f), color).stroke_with(
                         local.all(f),
                         true,
                         (lw * 0.4).min(1.5),
@@ -488,4 +497,15 @@ mod tests {
         assert_eq!(parts[0].last(), Some(&[50.0, 40.0]));
         assert!((parts[1][0][1] - 60.0).abs() < 0.01);
     }
+}
+
+/// Fills one simple polygon. Its triangles are made here, once, while the drawing is built, rather
+/// than each time it is painted: `Shape::fill` triangulates at every paint, so a pan would repeat
+/// that for every stroke. A polygon with fewer than three points fills nothing.
+pub(super) fn fill_polygon(shape: Shape, points: Vec<Point>, color: Color) -> Shape {
+    if points.len() < 3 {
+        return shape;
+    }
+    let area = Area::new(&Path::new().polygon(points), FillRule::NonZero);
+    shape.fill_area(&area, color)
 }

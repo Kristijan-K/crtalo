@@ -15,6 +15,16 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 /// Whether a freehand element says enough about how it was drawn to go through the ink engine.
 /// Plain version 1 points with no brush, hand or recording keep the simple polyline they always
 /// had, so old drawings are not redrawn pixel for pixel differently for no reason.
+/// Whether a freehand drawing depends on nothing but its own shape, so it can be drawn in world
+/// units and a zoom change rebuilds nothing for it. A label is laid out at the zoom, and a hatched
+/// or marker fill spaces its marks in screen points, so those keep the zoom.
+pub(super) fn zoom_free(e: &Element) -> bool {
+    e.kind == "freehand"
+        && wants_ink(e)
+        && e.label.is_none()
+        && !matches!(e.style.fill_style, FillStyle::Hatch | FillStyle::Marker)
+}
+
 pub(super) fn wants_ink(e: &Element) -> bool {
     e.brush.is_some() || e.hand.is_some() || e.d.is_some() || !e.time_ms.is_empty()
 }
@@ -50,10 +60,9 @@ fn paint(shape: Shape, polygon: &[Point], color: Color) -> Shape {
         return shape;
     }
     let found = super::fill::fill(std::slice::from_ref(&polygon.to_vec()));
-    let mut shape = found
-        .polygons
-        .into_iter()
-        .fold(shape, |shape, p| shape.fill(p, color));
+    let mut shape = found.polygons.into_iter().fold(shape, |shape, p| {
+        super::shapes::fill_polygon(shape, p, color)
+    });
     for [a, b] in found.seams {
         shape = shape.line(a, b, 1.6, LineCap::Butt, color);
     }
@@ -184,6 +193,7 @@ pub(super) fn marker_overflows(e: &Element, mine: Option<&HandProfile>) -> bool 
         size: [0.0, 0.0],
         scroll: None,
         link_error: None,
+        unit: false,
     };
     let (region, passes) = marker_passes(&unit, e, &hand, &loops);
     passes.iter().any(|polygons| {
@@ -213,7 +223,7 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El
         let polygons = ink::fill::solid_loops(&loops);
         return layer(local, color, |color| {
             polygons.into_iter().fold(Shape::new(), |shape, polygon| {
-                shape.fill(placed(local, e, &polygon), color)
+                super::shapes::fill_polygon(shape, placed(local, e, &polygon), color)
             })
         })
         .into_iter()

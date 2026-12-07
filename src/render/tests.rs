@@ -160,10 +160,8 @@ struct Canvas {
     note: TextEdit,
     /// The window's Markdown scroll, when the test is drawing the live window.
     scroll: Option<HashMap<String, f32>>,
-    /// The interactive canvas's camera, when the test is drawing the live window.
-    camera: Option<layer::Camera>,
-    /// The time the view is drawn at. Tests move it on to let a zoom settle.
-    clock: std::time::Instant,
+    /// Whether the test draws the editor's view, which builds past the window's edges.
+    overscan: bool,
 }
 
 impl Canvas {
@@ -175,15 +173,8 @@ impl Canvas {
             assets: Assets::at("/nonexistent/opendraw.assets".into()).blocking(),
             note: TextEdit::new(""),
             scroll: None,
-            camera: None,
-            clock: std::time::Instant::now(),
+            overscan: false,
         }
-    }
-    /// A canvas drawn through the live window's camera.
-    fn with_camera(document: Document) -> Self {
-        let mut canvas = Self::new(document);
-        canvas.camera = Some(layer::Camera::new());
-        canvas
     }
     fn runtime(self) -> Runtime<Canvas> {
         let env = Env {
@@ -206,10 +197,7 @@ fn view(s: &Canvas, cx: &mut Cx<Canvas>) -> El {
     );
     context.only = s.only.as_ref();
     context.scroll = s.scroll.as_ref();
-    if let Some(camera) = &s.camera {
-        camera.sync(s.viewport.zoom, s.clock);
-        context.camera = Some(camera);
-    }
+    context.overscan = s.overscan;
     let root = el().key("root").w_full().h_full().instant_changes();
     super::document(root, &s.document, &context).child(rune::text(s.note.text.clone()).key("note"))
 }
@@ -771,96 +759,47 @@ fn the_window_theme_colours_the_canvas_only_when_the_paper_is_unset() {
 }
 
 #[test]
-fn a_pan_rebuilds_no_drawing_with_a_camera() {
-    let mut rt = Canvas::with_camera(showcase()).runtime();
-    let settled = super::DRAWN.get();
-    assert!(settled > 0);
-    rt.update(|s, _| s.viewport.pan_x += 40.0);
-    rt.frame(0.016);
-    rt.update(|s, _| s.viewport.pan_y -= 25.0);
-    rt.frame(0.016);
-    assert_eq!(super::DRAWN.get(), settled, "panning redraws no element");
-}
-
-#[test]
-fn a_zoom_rebuilds_nothing_until_it_settles_then_rebuilds_what_is_visible() {
-    let mut rt = Canvas::with_camera(showcase()).runtime();
-    rt.update(|s, _| s.viewport.zoom = 2.0);
-    let before = super::DRAWN.get();
-    rt.frame(0.016);
-    assert_eq!(
-        super::DRAWN.get(),
-        before,
-        "a zoom step redraws nothing yet"
-    );
-    rt.update(|s, _| s.clock += std::time::Duration::from_millis(200));
-    rt.frame(0.016);
-    assert_eq!(super::DRAWN.get(), before, "one view still is not settled");
-    rt.update(|s, _| s.clock += std::time::Duration::from_millis(1));
-    rt.frame(0.016);
-    let built = super::DRAWN.get() - before;
-    assert!(built > 0);
-    assert_eq!(
-        built,
-        shown(&rt).len(),
-        "every visible element is rebuilt once"
-    );
-    rt.update(|s, _| s.viewport.zoom = 2.5);
-    rt.frame(0.016);
-    assert_eq!(
-        super::DRAWN.get(),
-        before + built,
-        "a zoom step after settling is a camera step"
-    );
-}
-
-#[test]
-fn elements_in_the_margin_around_the_window_are_built_with_a_camera() {
+fn the_editor_builds_half_a_window_past_its_edges_and_other_callers_do_not() {
     let mut d = Document::default();
-    for (id, x) in [("inside", 100.0), ("margin", 1_600.0), ("far", 5_000.0)] {
+    // 1400 is past the right edge of the 1200-wide window but inside its half-window margin.
+    for (id, x) in [("inside", 100.0), ("margin", 1_400.0), ("far", 5_000.0)] {
         let mut e = Element::new("rect", x, 100.0);
         e.id = id.into();
         d.elements.push(e);
     }
-    let with = shown(&Canvas::with_camera(d.clone()).runtime());
-    assert!(with.contains(&"inside".to_string()), "{with:?}");
-    assert!(with.contains(&"margin".to_string()), "{with:?}");
-    assert!(!with.contains(&"far".to_string()), "{with:?}");
-    let without = shown(&Canvas::new(d).runtime());
-    assert_eq!(without, ["inside"]);
+    let mut editor = Canvas::new(d.clone());
+    editor.overscan = true;
+    let built = shown(&editor.runtime());
+    assert!(built.contains(&"margin".to_string()), "{built:?}");
+    assert!(!built.contains(&"far".to_string()), "{built:?}");
+    assert_eq!(shown(&Canvas::new(d).runtime()), ["inside"]);
 }
 
 #[test]
-fn the_camera_waits_for_a_zoom_to_be_still_before_it_moves_the_drawings() {
-    let camera = layer::Camera::new();
-    let t0 = std::time::Instant::now();
-    let at = |ms: u64| t0 + std::time::Duration::from_millis(ms);
-    camera.sync(1.0, t0);
-    camera.sync(1.5, at(10));
-    camera.sync(1.6, at(100));
-    assert_eq!(camera.draw_zoom(), 1.0);
-    camera.sync(1.6, at(120));
-    assert_eq!(camera.draw_zoom(), 1.0, "one view still is not enough");
-    camera.sync(1.6, at(130));
+fn a_zoom_change_rebuilds_no_freehand_drawing() {
+    let mut d = Document::default();
+    let mut stroke = Element::new("freehand", 100.0, 100.0);
+    stroke.id = "ink".into();
+    stroke.points = vec![[0.0, 0.0], [80.0, 30.0], [160.0, 10.0]];
+    stroke.brush = Some(Brush::Ink);
+    stroke.style.stroke = "#000000".into();
+    stroke.style.stroke_width = 3.0;
+    d.elements.push(stroke);
+    let mut rect = Element::new("rect", 400.0, 100.0);
+    rect.id = "box".into();
+    d.elements.push(rect);
+    let mut rt = Canvas::new(d).runtime();
+    let before = super::DRAWN.get();
+    rt.update(|s, _| s.viewport.zoom = 2.0);
+    rt.frame(0.016);
     assert_eq!(
-        camera.draw_zoom(),
-        1.0,
-        "two views are not enough before SETTLE"
+        super::DRAWN.get() - before,
+        1,
+        "only the rectangle is rebuilt"
     );
-    assert!((camera.scale().get() - 1.6).abs() < 1e-6);
-    assert!(camera.scaling());
-    camera.sync(1.6, at(260));
-    assert_eq!(camera.draw_zoom(), 1.6);
-    assert_eq!(camera.scale().get(), 1.0);
-    assert!(!camera.scaling());
-}
-
-#[test]
-fn a_long_zoom_gesture_rebuilds_once_it_has_moved_far() {
-    let camera = layer::Camera::new();
-    let t0 = std::time::Instant::now();
-    camera.sync(1.0, t0);
-    camera.sync(5.0, t0 + std::time::Duration::from_millis(1));
-    assert_eq!(camera.draw_zoom(), 5.0);
-    assert_eq!(camera.scale().get(), 1.0);
+    assert_eq!(
+        shown(&rt),
+        ["ink", "box"],
+        "the ink is still drawn at the new zoom"
+    );
 }

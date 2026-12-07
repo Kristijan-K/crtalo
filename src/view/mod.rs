@@ -207,12 +207,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     if s.themed() {
         context.canvas = Some(resolved.chrome);
     }
-    // The interactive canvas scales its drawings with the camera while a zoom settles; see
-    // render/layer.rs.
-    if s.live_camera() {
-        s.camera.sync(viewport.zoom, std::time::Instant::now());
-        context.camera = Some(&s.camera);
-    }
+    // A frame that changes the zoom skips the margin: it would build every element twice over.
+    let zoomed = s.last_zoom.replace(viewport.zoom) != viewport.zoom;
+    context.overscan = s.editor_view() && !zoomed;
     let theme = Theme::new(s.drawn_document(), &context);
     let mut root = el()
         .key("root")
