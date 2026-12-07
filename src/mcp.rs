@@ -12,6 +12,7 @@ use axum::{
     routing::post,
 };
 use serde_json::{Value, json};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, mpsc::Sender};
 
@@ -21,7 +22,8 @@ const MAX_REQUEST_BYTES: usize = 24_000_000;
 #[derive(Clone)]
 pub struct ServerState {
     pub token: String,
-    pub active: Arc<Mutex<Option<Run>>>,
+    /// The AI runs in flight, by OpenCode session ID. Several may draw at once.
+    pub active: Arc<Mutex<HashMap<String, Run>>>,
 }
 
 /// The turn that may draw now.
@@ -53,7 +55,7 @@ pub fn start(token: String, port: u16) -> Result<ServerState, String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let state = ServerState {
         token,
-        active: Arc::new(Mutex::new(None)),
+        active: Arc::default(),
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -146,9 +148,11 @@ fn with_run<T>(
     f: impl FnOnce(&mut Run) -> T,
 ) -> Result<T, String> {
     let mut guard = state.active.lock().map_err(|_| "Canvas unavailable")?;
-    let run = guard.as_mut().ok_or("No active OpenDraw request")?;
+    let run = guard
+        .get_mut(session)
+        .ok_or("This session is not the active OpenDraw request")?;
     // A follow-up reuses the session, so a late call of an earlier turn must not reach it.
-    if run.session_id != session || control.is_some_and(|c| !Arc::ptr_eq(c, &run.control)) {
+    if control.is_some_and(|c| !Arc::ptr_eq(c, &run.control)) {
         return Err("This session is not the active OpenDraw request".into());
     }
     Ok(f(run))
@@ -245,17 +249,20 @@ pub(crate) mod tests {
         let directory = std::env::temp_dir();
         let state = ServerState {
             token: "secret".into(),
-            active: Arc::new(Mutex::new(Some(Run {
-                session_id: "ses_own".into(),
-                settings: crate::ai::Settings::default(),
-                draft,
-                control: Arc::default(),
-                serial: Arc::default(),
-                assets: directory.join("opendraw-no-assets"),
-                directory,
-                tx,
-                waker: Arc::new(Mutex::new(None)),
-            }))),
+            active: Arc::new(Mutex::new(HashMap::from([(
+                "ses_own".to_owned(),
+                Run {
+                    session_id: "ses_own".into(),
+                    settings: crate::ai::Settings::default(),
+                    draft,
+                    control: Arc::default(),
+                    serial: Arc::default(),
+                    assets: directory.join("opendraw-no-assets"),
+                    directory,
+                    tx,
+                    waker: Arc::new(Mutex::new(None)),
+                },
+            )]))),
         };
         (state, rx)
     }
@@ -290,7 +297,7 @@ pub(crate) mod tests {
             "a retry must not stage another mutation"
         );
         let guard = state.active.lock().unwrap();
-        assert!(guard.as_ref().unwrap().draft.base.elements.is_empty());
+        assert!(guard.get("ses_own").unwrap().draft.base.elements.is_empty());
     }
 
     #[test]
@@ -336,7 +343,7 @@ pub(crate) mod tests {
             .active
             .lock()
             .unwrap()
-            .as_ref()
+            .get("ses_own")
             .unwrap()
             .control
             .clone();
@@ -345,7 +352,7 @@ pub(crate) mod tests {
             call_tool(&state, &params("ses_own", "draw", stroke()))["isError"],
             true
         );
-        *state.active.lock().unwrap() = None;
+        state.active.lock().unwrap().clear();
         assert_eq!(
             call_tool(&state, &params("ses_own", "draw", stroke()))["isError"],
             true
@@ -360,11 +367,17 @@ pub(crate) mod tests {
             .active
             .lock()
             .unwrap()
-            .as_ref()
+            .get("ses_own")
             .unwrap()
             .control
             .clone();
-        state.active.lock().unwrap().as_mut().unwrap().control = Arc::default();
+        state
+            .active
+            .lock()
+            .unwrap()
+            .get_mut("ses_own")
+            .unwrap()
+            .control = Arc::default();
         assert!(with_run(&state, "ses_own", Some(&old), |_| ()).is_err());
         assert!(with_run(&state, "ses_own", None, |_| ()).is_ok());
     }
@@ -376,7 +389,7 @@ pub(crate) mod tests {
             .active
             .lock()
             .unwrap()
-            .as_ref()
+            .get("ses_own")
             .unwrap()
             .control
             .clone();

@@ -468,7 +468,7 @@ impl AppState {
 
     fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point) {
         self.space_pan = None;
-        // Space held: a drag pans the view whatever the tool. Panning is not an edit, so a run carries on.
+        // Space held: a drag pans the view whatever the tool. Panning is not an edit.
         if self.space_held {
             self.gesture = Some(Gesture::Pan {
                 last: [drag.x, drag.y],
@@ -478,9 +478,12 @@ impl AppState {
         if self.image_tool_down(point) {
             return;
         }
-        // A pen stroke that starts on the AI's own work cancels the run; other gestures leave it
-        // working (see cancel_run_under_pen).
-        self.cancel_run_under_pen(point);
+        // A change may not start on what an AI job owns or is working on (design §4). Panning, the
+        // hand, the laser, selecting and the eyedropper change nothing, so they still start there.
+        if drag_edits(self.tool, crate::tablet::eraser_down()) && self.claimed_at(point) {
+            self.error = Some(super::jobs::GUARD_MESSAGE.to_owned());
+            return;
+        }
         // The eraser end of a pen erases whatever tool is selected. The tool is not changed, so it is
         // the selected tool again once the eraser end lifts. Without a pen's eraser this is never true.
         if crate::tablet::eraser_down() {
@@ -669,6 +672,7 @@ impl AppState {
             }
             if !self.selected.contains(&id) {
                 self.selected = self.resolve_click(id);
+                self.drop_claimed_selection();
             }
             let ids = selection::with_descendants(&self.store.document, &self.selected);
             // A pin picked directly (not just carried along as a mark's host moves) comes free
@@ -698,6 +702,7 @@ impl AppState {
                 self.store.document.elements.extend(duplicates);
                 annotate::continue_pins(&mut self.store.document, &new_ids);
                 self.selected = new_ids.clone();
+                self.drop_claimed_selection();
                 self.gesture = Some(Gesture::Move {
                     before,
                     ids: new_ids,
@@ -1179,6 +1184,7 @@ impl AppState {
         } else {
             self.selected = hit;
         }
+        self.drop_claimed_selection();
     }
 
     /// Shows or hides the outlines of what the last AI run changed.
@@ -1370,25 +1376,6 @@ impl AppState {
                 start[1].max(current[1]),
             ]),
             _ => None,
-        }
-    }
-
-    /// A pen stroke that starts on the AI's own work cancels the run, as before. Nothing else
-    /// stops it: the person may draw, select and pan elsewhere while it works.
-    fn cancel_run_under_pen(&mut self, point: Point) {
-        if self.active_session.is_none() {
-            return;
-        }
-        let on_ai_work = self.tool.is_pen()
-            && self
-                .preview
-                .as_ref()
-                .and_then(|p| geometry::content_bounds(p, |_| true))
-                .is_some_and(|b| {
-                    point[0] >= b[0] && point[0] <= b[2] && point[1] >= b[1] && point[1] <= b[3]
-                });
-        if on_ai_work {
-            self.cancel_ai();
         }
     }
 
@@ -1850,4 +1837,13 @@ mod stroke_default_tests {
         let e = s.connector_element("line", ([0.0, 0.0], None), ([50.0, 50.0], None));
         assert_eq!(e.style.stroke, "#123456");
     }
+}
+
+/// Whether a drag with this tool, or the pen's eraser end, changes the drawing.
+fn drag_edits(tool: Tool, eraser: bool) -> bool {
+    eraser
+        || !matches!(
+            tool,
+            Tool::Select | Tool::Hand | Tool::Laser | Tool::Eyedropper | Tool::Region
+        )
 }

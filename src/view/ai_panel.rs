@@ -1,7 +1,7 @@
 //! The AI panel on the right: mode, prompt, scope and the run's controls.
 use super::{Palette, button, panel, small, title};
 use crate::ai;
-use crate::app::AppState;
+use crate::app::{AppState, Job, JobHolder, JobState};
 use crate::scene::Stage;
 use rune::tok::type_;
 use rune::{El, Key, col, row, text, text_input};
@@ -92,47 +92,9 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 .reveal_caret_on_focus(true),
         );
 
-    let active = s.active_session.is_some();
-    let actions = if active && s.live_drawing() {
-        row().gap(8.0).child(
-            button(p, "Stop", false)
-                .key("ai-stop")
-                .on_press(|s: &mut AppState| s.cancel_ai()),
-        )
-    } else if active {
-        let pause_label = if s.ai_paused() { "Resume" } else { "Pause" };
-        let mut controls = col().gap(8.0).w_full().child(
-            row()
-                .gap(8.0)
-                .child(
-                    button(p, pause_label, false)
-                        .key("ai-pause")
-                        .on_press(|s: &mut AppState| s.toggle_pause()),
-                )
-                .child(
-                    button(p, "Take the pen", false)
-                        .key("ai-take-pen")
-                        .on_press(|s: &mut AppState| s.take_the_pen()),
-                ),
-        );
-        let note = if s.drawing_now() {
-            "Paused while you draw"
-        } else if s.ai_paused() {
-            "Paused"
-        } else {
-            ""
-        };
-        if !note.is_empty() {
-            controls = controls.child(small(p, note));
-        }
-        controls.child(
-            row().gap(8.0).child(
-                button(p, "Stop", false)
-                    .key("ai-stop")
-                    .on_press(|s: &mut AppState| s.cancel_ai()),
-            ),
-        )
-    } else if local_tidy {
+    // The prompt is always open: a new request waits only for the area it needs, never for the
+    // jobs already working. Each job's controls are in the Jobs list below.
+    let actions = if local_tidy {
         row().gap(8.0).child(
             button(p, "Tidy  ↵", true)
                 .key("prompt-run")
@@ -159,7 +121,13 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         )
     };
 
-    let follow_up = if !active && s.ai_panel.last.is_some() {
+    let follow_up = if s
+        .ai_panel
+        .last
+        .as_ref()
+        .and_then(|(id, _)| s.job(id))
+        .is_some_and(|job| job.settled())
+    {
         Some(
             col()
                 .key("ai-follow-up")
@@ -264,7 +232,7 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
         Some(section) => body.child(section),
         None => body,
     };
-    let body = match run_section(s, p) {
+    let body = match jobs_section(s, p) {
         Some(run) => body.child(run),
         None => body,
     };
@@ -336,59 +304,116 @@ pub(super) fn stage_rows(run: &crate::app::RunView, active: bool) -> Vec<StageRo
         .collect()
 }
 
-/// The run's section of the panel: elapsed time, the stage list and what the AI last looked at.
-/// None before any run has started in this panel.
-fn run_section(s: &AppState, p: &Palette) -> Option<El> {
-    let active = s.active_session.is_some();
-    if !active && s.ai_panel.run.stage.is_none() {
+/// The Jobs section: how many AI jobs are working, and one row per job with its controls. None
+/// when no job has been started in this window.
+fn jobs_section(s: &AppState, p: &Palette) -> Option<El> {
+    if s.jobs.is_empty() {
         return None;
     }
-    let elapsed = s.run_elapsed().map_or(String::new(), |d| {
-        let secs = d.as_secs();
-        format!("{}:{:02}", secs / 60, secs % 60)
-    });
-    let label = if s.live_drawing() {
-        "OPENCODE CHAT"
-    } else if active {
-        "WORKING"
-    } else {
-        "LAST RUN"
+    let working = s.working_jobs();
+    let heading = match working {
+        0 => "AI JOBS".to_owned(),
+        1 => "1 AI job working".to_owned(),
+        n => format!("{n} AI jobs working"),
     };
-    let heading = row()
-        .gap(8.0)
-        .child(small(p, label))
-        .child(small(p, elapsed));
-    let mut list = col().key("ai-stages").gap(3.0).w_full();
-    for stage_row in stage_rows(&s.ai_panel.run, active) {
-        let (glyph, colour) = match stage_row.mark {
-            StageMark::Done => ("✓", p.muted),
-            StageMark::Current => ("●", p.accent),
-            StageMark::Waiting => ("○", p.muted),
-        };
-        let strokes = if stage_row.strokes == 0 {
-            String::new()
+    let mut list = col().key("ai-jobs").gap(10.0).w_full();
+    for job in &s.jobs {
+        list = list.child(job_row(s, job, p));
+    }
+    Some(
+        col()
+            .key("ai-run")
+            .gap(8.0)
+            .w_full()
+            .child(small(p, heading))
+            .child(list),
+    )
+}
+
+/// One job: its colour, what it was asked, where it stands, and the controls that apply to it.
+fn job_row(s: &AppState, job: &Job, p: &Palette) -> El {
+    const SPINNER: [&str; 4] = ["◴", "◷", "◶", "◵"];
+    let claim = job.claim;
+    let colour = rune::color::hex(job.hex()).unwrap_or(p.accent);
+    let state = match &job.state {
+        JobState::Queued => "Queued".to_owned(),
+        JobState::Running => {
+            let secs = job.elapsed().unwrap_or_default().as_secs();
+            format!("{} {}:{:02}", SPINNER[s.spinner % 4], secs / 60, secs % 60)
+        }
+        JobState::Done { changed: true, .. } => "✓ Done".to_owned(),
+        JobState::Done { changed: false, .. } => "✓ Done · no changes".to_owned(),
+        JobState::Failed { .. } => "✕ Failed".to_owned(),
+    };
+    let stage = if job.running() {
+        stage_rows(&job.run, true)
+            .into_iter()
+            .find(|r| r.mark == StageMark::Current)
+            .map(|r| format!(" · {}", r.label))
+            .unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let mut controls = row().gap(6.0).w_full();
+    if job.running() && job.holder == JobHolder::Run {
+        controls = if s.job_paused(claim) {
+            controls.child(
+                button(p, "Resume", false)
+                    .key(format!("job-{claim}-resume"))
+                    .on_press(move |s: &mut AppState| s.resume_job(claim)),
+            )
         } else {
-            format!("{} strokes", stage_row.strokes)
+            controls.child(
+                button(p, "Pause", false)
+                    .key(format!("job-{claim}-pause"))
+                    .on_press(move |s: &mut AppState| s.pause_job(claim)),
+            )
         };
-        list = list.child(
-            row()
-                .key(format!("ai-stage-{}", stage_row.label))
-                .gap(8.0)
-                .child(text(glyph).font(type_::BODY).color(colour))
-                .child(text(stage_row.label).font(type_::BODY).color(p.ink))
-                .child(small(p, strokes)),
+        controls = controls.child(
+            button(p, "Take over", false)
+                .key(format!("job-{claim}-take"))
+                .on_press(move |s: &mut AppState| s.take_over_job(claim)),
         );
     }
-    let mut section = col()
-        .key("ai-run")
-        .gap(8.0)
+    controls = if job.working() {
+        controls.child(
+            button(p, "Stop", false)
+                .key(format!("job-{claim}-stop"))
+                .on_press(move |s: &mut AppState| s.stop_job(claim)),
+        )
+    } else {
+        controls.child(
+            button(p, "Dismiss", false)
+                .key(format!("job-{claim}-dismiss"))
+                .on_press(move |s: &mut AppState| s.dismiss_job(claim)),
+        )
+    };
+    let mut card = col()
+        .key(format!("job-{claim}"))
+        .gap(6.0)
         .w_full()
-        .child(heading)
-        .child(list);
-    if let Some([_, _, w, h]) = s.ai_panel.run.looked {
-        section = section.child(small(p, format!("Looked at the canvas · {w:.0}×{h:.0}")));
+        .child(
+            row()
+                .gap(8.0)
+                .w_full()
+                .items_center()
+                .child(rune::el().w(10.0).h(10.0).radius(5.0).fill(colour))
+                .child(
+                    text(job.label.clone())
+                        .font(type_::BODY)
+                        .color(p.ink)
+                        .truncate()
+                        .grow(1.0),
+                ),
+        )
+        .child(small(p, format!("{} · {state}{stage}", job.mode_name())));
+    if let Some([_, _, w, h]) = job.run.looked {
+        card = card.child(small(p, format!("Looked at the canvas · {w:.0}×{h:.0}")));
     }
-    Some(section)
+    if let JobState::Failed { message, .. } = &job.state {
+        card = card.child(small(p, message.clone()).w_full().wrap());
+    }
+    card.child(controls)
 }
 
 /// Escape closes the panel; the field would otherwise only drop its focus.

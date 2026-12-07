@@ -57,6 +57,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     drawing = connector_preview(drawing, s, p, w, h);
     drawing = marquee(drawing, s, p, w, h);
     drawing = region(drawing, s, p, w, h);
+    drawing = claim_frames(drawing, s, p, w, h);
     drawing = image_drag(drawing, s, p);
     drawing = snap_guides(drawing, s, p, w, h);
     drawing = laser(drawing, s, p, w, h);
@@ -211,6 +212,78 @@ fn marquee(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
             .size((x2 - x).max(0.0), (y2 - y).max(0.0))
             .border(1.0, p.accent),
     )
+}
+
+/// Each working AI job's claim: a dashed frame in the job's colour, with its caption at the
+/// top-left corner. A whole-drawing job frames the visible canvas edge.
+fn claim_frames(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32) -> El {
+    for job in s.jobs.iter().filter(|j| j.working()) {
+        let colour = rune::color::hex(job.hex()).unwrap_or(p.accent);
+        let (x0, y0, x1, y1) = match job.area.rect() {
+            Some([left, top, right, bottom]) => {
+                let [x0, y0] = s.world_to_screen(left, top);
+                let [x1, y1] = s.world_to_screen(right, bottom);
+                (x0, y0, x1, y1)
+            }
+            None => (0.0, 0.0, w, h),
+        };
+        let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(w), y1.min(h));
+        if x1 <= x0 || y1 <= y0 {
+            continue;
+        }
+        let mut shape = Shape::new();
+        for (a, b) in [
+            ([x0, y0], [x1, y0]),
+            ([x1, y0], [x1, y1]),
+            ([x1, y1], [x0, y1]),
+            ([x0, y1], [x0, y0]),
+        ] {
+            shape = dash_line(shape, a, b, colour);
+        }
+        root = root.child(
+            canvas(shape)
+                .key(format!("claim-frame-{}", job.claim))
+                .size(w, h)
+                .absolute(0.0, 0.0),
+        );
+        root = root.child(
+            el().key(format!("claim-label-{}", job.claim))
+                .absolute(x0 + 6.0, y0 + 6.0)
+                .px(7.0)
+                .py(3.0)
+                .radius(6.0)
+                .fill(colour)
+                .child(
+                    rune::text(job.caption())
+                        .font(rune::tok::type_::LABEL)
+                        .color(Color::WHITE),
+                ),
+        );
+    }
+    root
+}
+
+/// One dashed straight edge, drawn as short segments like the Region tool's.
+fn dash_line(shape: Shape, a: [f32; 2], b: [f32; 2], colour: Color) -> Shape {
+    let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
+    let (ux, uy) = (
+        (b[0] - a[0]) / length.max(1.0),
+        (b[1] - a[1]) / length.max(1.0),
+    );
+    let mut shape = shape;
+    let mut at = 0.0;
+    while at < length {
+        let end = (at + 7.0).min(length);
+        shape = shape.line(
+            [a[0] + ux * at, a[1] + uy * at],
+            [a[0] + ux * end, a[1] + uy * end],
+            1.8,
+            LineCap::Butt,
+            colour,
+        );
+        at += 12.0;
+    }
+    shape
 }
 
 /// The marked region: everything outside it is dimmed, and its edge is dashed with a handle at

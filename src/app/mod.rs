@@ -6,6 +6,7 @@ pub mod chart;
 mod clipboard;
 mod command;
 mod document;
+mod jobs;
 pub(crate) use document::app_data;
 mod edit;
 pub mod export;
@@ -37,6 +38,7 @@ pub(crate) mod tutorial_state;
 use crate::scene_frame::{self, SceneReplay};
 pub use assist::{AiPanel, RunView};
 pub use clipboard::PasteIntent;
+pub use jobs::{Job, JobHolder, JobState};
 pub use replay_bar::{ReplayBar, Speed};
 // Command and Align2 are the chrome agent's entry point into this module; re-exported for a
 // bin crate, where unused_imports cannot see a consumer outside this tree.
@@ -208,8 +210,6 @@ pub struct AppState {
     pub ai_panel: AiPanel,
     /// The window's switch for chats drawing here, when on.
     pub live: Option<crate::canvas_api::live::LiveBridge>,
-    /// The chat drawing in this window now, if any; its session is also `active_session`.
-    pub live_draft: Option<String>,
     /// The replay being shown, while Modal::Replay is open.
     pub replay_bar: Option<ReplayBar>,
     /// The Export dialog's choices, kept between openings. See export.rs.
@@ -264,11 +264,11 @@ pub struct AppState {
         Option<SceneReplay>,
     )>,
     pub client: Option<Client>,
-    pub active_session: Option<String>,
+    /// The AI requests and chats working on this drawing, in the order they were made. See jobs.rs.
+    pub jobs: Vec<jobs::Job>,
+    /// Who holds which part of the drawing. See claims.rs.
+    pub claims: crate::claims::Claims,
     pub preview: Option<Document>,
-    /// The frozen document each run or chat was built from, by session ID. Its patch is rebased
-    /// onto the canvas as it is when the run finishes. See assist.rs.
-    run_bases: HashMap<String, Document>,
     /// Finished results waiting for a canvas gesture to end. See assist.rs.
     pending_commits: Vec<assist::PendingCommit>,
     /// The store revision the shown run preview was built from; None when it must be rebuilt.
@@ -277,7 +277,6 @@ pub struct AppState {
     /// it is not saved, not undone and not in any export. See `scrolls_markdown`.
     pub md_scroll: HashMap<String, f32>,
     pub spinner: usize,
-    spinner_started: Option<Instant>,
     waker: ai::SharedWake,
     gesture: Option<Gesture>,
     /// Space is held: a drag pans the view whatever the tool. See keys.rs.
@@ -418,7 +417,9 @@ impl AppState {
             Roots::from_env(),
             ThemeChoice::from_setting(&settings.theme),
         );
-        let client_result = if snapshot_only {
+        // A headless snapshot does not talk to OpenCode, unless OPENDRAW_SNAPSHOT_AI is set: the
+        // claims screenshot needs running AI jobs, and those need a client.
+        let client_result = if snapshot_only && std::env::var_os("OPENDRAW_SNAPSHOT_AI").is_none() {
             None
         } else {
             Some(Client::start(settings.clone()))
@@ -479,7 +480,6 @@ impl AppState {
             settings,
             ai_panel: AiPanel::default(),
             live: None,
-            live_draft: None,
             replay_bar: None,
             export: ExportState::default(),
             files: None,
@@ -512,14 +512,13 @@ impl AppState {
             chrome: std::cell::RefCell::new(Vec::new()),
             replay,
             client,
-            active_session: None,
+            jobs: Vec::new(),
+            claims: crate::claims::Claims::default(),
             preview: None,
-            run_bases: HashMap::new(),
             pending_commits: Vec::new(),
             preview_revision: None,
             md_scroll: HashMap::new(),
             spinner: 0,
-            spinner_started: None,
             waker,
             gesture: None,
             space_held: false,
@@ -653,9 +652,11 @@ impl AppState {
         }
         // Scenes that are added or removed keep their numbers in order. See scene_edit.rs.
         scene_edit::settle(&self.store.document, &mut document);
-        // A change to elements the run was drawing against ends the run once it is applied.
-        let ends_run = self.active_session.is_some()
-            && assist::touches_run(&self.store.document, &document, &self.ai_panel.run);
+        // A person's edit may not change what an AI job owns or is working on. See jobs.rs.
+        if let Some(message) = self.claim_refusal(&self.store.document, &document) {
+            self.error = Some(message);
+            return false;
+        }
         // Any edit ends the chooser; choosing again re-opens it after its own commit.
         self.paste_choice = None;
         // A crop waiting for Enter refers to the picture as it was.
@@ -673,9 +674,6 @@ impl AppState {
                 false
             }
         };
-        if ends_run {
-            self.cancel_ai();
-        }
         // A stroke or shape that just landed can complete the current tour step.
         self.guide_tick();
         committed

@@ -60,11 +60,16 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
             panel(p)
                 .key("chrome-settings")
                 .pin(None, Some(21.0), Some(20.0), None)
-                .child(
+                .child({
+                    // The AI button shows how many jobs are working, so the count is visible at a glance.
+                    let ai_label = match s.working_jobs() {
+                        0 => "AI".to_owned(),
+                        n => format!("AI · {n}"),
+                    };
                     row()
                         .padding(4.0)
                         .child(
-                            chrome_button(p, "AI", false)
+                            chrome_button(p, &ai_label, false)
                                 .key("open-ai")
                                 .help("Open AI panel (Ctrl+K) — draw, edit, or diagram with AI")
                                 .on_press(|s: &mut AppState| s.show_prompt(false)),
@@ -75,8 +80,8 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                                 .label("Settings")
                                 .help("Settings — theme, AI model & OpenCode connection")
                                 .on_press(|s: &mut AppState| s.open_settings()),
-                        ),
-                ),
+                        )
+                }),
         )
         .child(
             panel(p)
@@ -184,13 +189,19 @@ fn nav_divider(p: &Palette) -> El {
 }
 
 pub(super) fn status(mut root: El, s: &AppState, p: &Palette) -> El {
-    let status = if s.active_session.is_some() {
+    let status = if s.working_jobs() > 0 {
         let frame = ["◴", "◷", "◶", "◵"][s.spinner % 4];
+        let working = s.working_jobs();
+        let words = if working == 1 {
+            "1 AI job working".to_owned()
+        } else {
+            format!("{working} AI jobs working")
+        };
         row()
             .gap(8.0)
             .center_y()
             .child(text(frame).font(type_::TITLE).color(p.accent))
-            .child(small(p, "Working…"))
+            .child(small(p, &words))
             .child(
                 chrome_button(p, "Cancel", false)
                     .key("cancel-ai")

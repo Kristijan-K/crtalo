@@ -215,6 +215,7 @@ impl AppState {
             (None, true) => ids.len() - 1,
         };
         self.selected = vec![ids[next].to_owned()];
+        self.drop_claimed_selection();
     }
 
     /// Each selected element's id and world bounds, for alignment, distribution and flipping.

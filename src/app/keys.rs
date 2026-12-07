@@ -56,7 +56,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
             Modal::None if s.presenting() => s.stop_presenting(tx),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
-            Modal::None if s.active_session.is_some() => s.cancel_ai(),
+            Modal::None if s.working_jobs() > 0 => s.stop_newest_job(),
             Modal::None if s.region.is_some() => s.clear_region(),
             Modal::None => s.run(Command::Deselect, tx),
             _ => {

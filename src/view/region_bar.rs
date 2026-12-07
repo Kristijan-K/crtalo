@@ -15,7 +15,7 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let Some(region) = s.region else {
         return root;
     };
-    if s.modal != Modal::None || s.active_session.is_some() {
+    if s.modal != Modal::None {
         return root;
     }
     let [x0, y0] = s.world_to_screen(region[0], region[1]);

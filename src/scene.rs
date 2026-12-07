@@ -893,6 +893,11 @@ impl Store {
         self.undo.last()
     }
 
+    /// The document a redo would bring back, if any.
+    pub fn redo_target(&self) -> Option<&Document> {
+        self.redo.last()
+    }
+
     pub fn undo(&mut self) -> bool {
         let Some(mut previous) = self.undo.pop() else {
             return false;

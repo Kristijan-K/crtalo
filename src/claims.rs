@@ -161,6 +161,22 @@ impl Claims {
             .find(|c| c.area.rect().is_none() || ids.iter().any(|id| c.ids.contains(id)))
     }
 
+    /// The claim whose footprint overlaps `rect` (within the slack), if any. A whole-drawing claim
+    /// overlaps everything.
+    pub fn blocking_rect(&self, rect: Rect) -> Option<&Claim> {
+        self.claims.iter().find(|c| match c.area.rect() {
+            Some(theirs) => touches(theirs, rect),
+            None => true,
+        })
+    }
+
+    /// Records who holds a claim once the request it stands for has a session.
+    pub fn attach(&mut self, id: u64, holder: Holder) {
+        if let Some(claim) = self.claims.iter_mut().find(|c| c.id == id) {
+            claim.holder = holder;
+        }
+    }
+
     pub fn get(&self, id: u64) -> Option<&Claim> {
         self.claims.iter().find(|c| c.id == id)
     }
