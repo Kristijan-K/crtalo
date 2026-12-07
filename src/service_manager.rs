@@ -9,6 +9,7 @@
 //! With `OPENDRAW_HOME` set (a scratch install), only the definition files are written. No command
 //! runs, so a scratch run never touches the real service manager.
 
+use crate::install::integrate::MANAGED_MARKER;
 use crate::paths::Dirs;
 use crate::setup_assistant::{
     self, DEFAULT_EXTERNAL_PORT, Environment, SetupPaths, TOKEN_FILE_NAME, UserConsent,
@@ -18,8 +19,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The text every generated definition carries. Deleting it tells OpenDraw the file is customised.
-pub const MANAGED_MARKER: &str = "Managed by OpenDraw";
 /// What follows the marker in a systemd unit or a plist comment, so a person knows what deleting it means.
 const MARKER_TAIL: &str =
     "Delete this line to keep your own changes; updates will then leave this file alone.";
@@ -141,6 +140,12 @@ pub fn status(dirs: &Dirs) -> Status {
     status_with(&Ctx::current(dirs, &SystemRunner))
 }
 
+/// The same as `status`, but the commands go through `runner`. The updater and the doctor use this so
+/// their tests never reach a real service manager.
+pub fn status_using(dirs: &Dirs, runner: &dyn Runner) -> Status {
+    status_with(&Ctx::current(dirs, runner))
+}
+
 /// Writes the definition and registers the service so it starts at login and is running now.
 /// A customised definition is left alone, but the service is still registered and started.
 pub fn install(dirs: &Dirs, spec: &ServiceSpec) -> Result<String, String> {
@@ -155,6 +160,16 @@ pub fn uninstall(dirs: &Dirs) -> Result<String, String> {
 /// Restarts the service when it is installed. The updater calls this after it replaces the binary.
 pub fn restart_if_installed(dirs: &Dirs) -> Result<Restart, String> {
     restart_with(&Ctx::current(dirs, &SystemRunner))
+}
+
+/// The same as `restart_if_installed`, with the commands going through `runner`.
+pub fn restart_if_installed_using(dirs: &Dirs, runner: &dyn Runner) -> Result<Restart, String> {
+    restart_with(&Ctx::current(dirs, runner))
+}
+
+/// The same as `uninstall`, with the commands going through `runner`.
+pub fn uninstall_using(dirs: &Dirs, runner: &dyn Runner) -> Result<String, String> {
+    uninstall_with(&Ctx::current(dirs, runner))
 }
 
 /// Starts an installed service that is not running.

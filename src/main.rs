@@ -92,7 +92,10 @@ fn main() {
     for (name, run) in subcommands {
         if let Some(result) = run(&args) {
             if let Err(e) = result {
-                eprintln!("OpenDraw {name}: {e}");
+                // Name the command that was typed: install's handler also runs update, rollback,
+                // uninstall and doctor.
+                let typed = args.first().map(String::as_str).unwrap_or(name);
+                eprintln!("OpenDraw {typed}: {e}");
                 std::process::exit(1);
             }
             return;
