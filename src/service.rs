@@ -370,6 +370,7 @@ pub(crate) fn recorded_process(state: &FsPath) -> Option<Value> {
 }
 
 pub fn run() -> Result<(), String> {
+    crate::migrate::on_startup();
     let file = argument("--token-file")
         .ok_or("--serve requires --token-file pointing to a private bearer token")?;
     #[cfg(unix)]
