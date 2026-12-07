@@ -1,6 +1,6 @@
 # Installing OpenDraw
 
-OpenDraw is built from source. You clone the repository, and one command builds the program and installs it for your user account. Nothing needs administrator rights, and nothing is installed system-wide.
+OpenDraw is built from source. You clone the repository, and one command builds the program and installs it for your user account. The install itself needs no administrator rights, and it does not install anything system-wide.
 
 This guide assumes you have never built a Rust program before. Each step says what it does. If something fails, look at [Troubleshooting](#troubleshooting) at the end.
 
@@ -8,7 +8,7 @@ This guide assumes you have never built a Rust program before. Each step says wh
 
 ## 1. Install the tools
 
-You need four things on every system: Rust (through rustup), git, and a C compiler. Rust is pinned to one version by the repository's `rust-toolchain.toml`, and rustup downloads that version by itself the first time you build. You do not choose the version.
+You need three things on every system: Rust (through rustup), git, and a C compiler. Rust is pinned to one version by the repository's `rust-toolchain.toml`, and rustup downloads that version by itself the first time you build. You do not choose the version.
 
 Optional extras:
 
@@ -74,7 +74,7 @@ What these are for:
 
 ## 2. Get the code
 
-The repository is private for now. Ask the owner to add your GitHub account as a collaborator. You will get an email when it is done.
+The repository is private for now. Ask the owner to add your GitHub account as a collaborator, and wait until you have accepted the invitation.
 
 Then sign in to GitHub from a terminal. This lets git clone a private repository over HTTPS:
 
@@ -105,7 +105,7 @@ bin/install
 powershell -ExecutionPolicy Bypass -File bin\install.ps1
 ```
 
-The install builds a release version of OpenDraw. The first build can take 10 to 20 minutes and needs about 5 GB of free disk space. Later builds are much faster.
+The install builds a release version of OpenDraw. The first build takes a long time and needs several gigabytes of free disk space (about 5 GB is a safe amount). Later builds are much faster.
 
 When it finishes, the installer prints what it did. It copies the program to a fixed place, so the launcher keeps working after you update or delete the checkout.
 
@@ -116,7 +116,7 @@ When it finishes, the installer prints what it did. It copies the program to a f
 | The program (`opendraw`) | `~/.local/bin/opendraw` | `~/Applications/OpenDraw.app`, with a link at `~/.local/bin/opendraw` | `%LOCALAPPDATA%\Programs\OpenDraw\opendraw.exe` |
 | Start OpenDraw from | Your app launcher (the OpenDraw entry) | `~/Applications` (or Launchpad) | The Start menu (the OpenDraw shortcut) |
 | Settings and token | `~/.config/opendraw` | `~/Library/Application Support/OpenDraw/config` | `%APPDATA%\OpenDraw\config` |
-| Stamps, recents, recovery, jobs | `~/.local/share/opendraw` | `~/Library/Application Support/OpenDraw/data` | `%LOCALAPPDATA%\OpenDraw\data` |
+| Stamps, recent files, recovery copies, service jobs | `~/.local/share/opendraw` | `~/Library/Application Support/OpenDraw/data` | `%LOCALAPPDATA%\OpenDraw\data` |
 | Default drawings folder | `~/Pictures/OpenDraw` | `~/Pictures/OpenDraw` | `Pictures\OpenDraw` |
 
 Your drawings are not kept in these folders. They stay where you save them, and the default place for new ones is the drawings folder above.
@@ -141,6 +141,8 @@ The installer prints the exact folder when it is not on your PATH yet.
 ## 4. Optional: the background service for OpenCode chats
 
 OpenCode chats can draw through a small local service that runs in the background. You do not need it to use OpenDraw itself. Skip this section if you only draw in the app.
+
+On Windows, do this after you have added the install folder to your PATH (see [Running `opendraw` in a terminal on Windows](#running-opendraw-in-a-terminal-on-windows)). Otherwise use the full path to `opendraw.com`, which is in `%LOCALAPPDATA%\Programs\OpenDraw`.
 
 1. Install the service. This also creates the token file that only your user can read:
 
@@ -241,21 +243,21 @@ Drawings are never kept in those folders, so this command does not delete them e
 
 **"Repository not found" or "Authentication failed" when cloning.** GitHub does not accept your account password for git. Run `gh auth login` again, and choose HTTPS when it asks. "Repository not found" usually means you have not been added as a collaborator yet. Ask the owner to add you.
 
-**"linker `cc` not found" or "error: linker" on Linux.** The C compiler is missing. Install `build-essential` (Debian and Ubuntu), `gcc` (Fedora) or `base-devel` (Arch).
+**A build error that mentions the linker or `cc` on Linux.** The C compiler is missing. Install `build-essential` (Debian and Ubuntu), `gcc` (Fedora) or `base-devel` (Arch).
 
-**"The system library `fontconfig` was not found" or "pkg-config not found".** Install `pkg-config` and the fontconfig development files (`libfontconfig1-dev`, `fontconfig-devel` or `fontconfig` on Arch). The same applies to the Wayland development files listed in step 1.
+**A build error that mentions `pkg-config` or `fontconfig`.** Install `pkg-config` and the fontconfig development files (`libfontconfig1-dev`, `fontconfig-devel` or `fontconfig` on Arch). The same applies to the Wayland development files listed in step 1.
 
-**The window does not open, or it says no GPU or no adapter was found.** Install a Vulkan or OpenGL driver for your graphics card (see step 1). On a virtual machine, GPU acceleration is often missing. The app needs a real graphics driver.
+**The window does not open, or it fails when it starts with a graphics error.** Install a Vulkan or OpenGL driver for your graphics card (see step 1). On a virtual machine, GPU acceleration is often missing. The app needs a real graphics driver.
 
 **Rust is not found after installing rustup.** Open a new terminal, or run `source ~/.cargo/env` on Linux and macOS. On Windows, open a new terminal window.
 
-**The install is slow or runs out of disk space.** The first build needs about 5 GB free. Free some space and run `bin/install` again; it picks up where it stopped.
+**The install is slow or runs out of disk space.** The first build needs several gigabytes free. Free some space and run `bin/install` again.
 
 **Windows: antivirus locks `opendraw.exe` during an update.** Windows cannot replace a program that is running, so the updater renames the old file and puts the new one in its place. If your antivirus holds the file for a moment, the updater retries for a few seconds. If it still fails, close OpenDraw and run `opendraw update` again.
 
 **Windows: `opendraw` is not recognised in a terminal.** Add the install folder to your user PATH, as described in step 3, and open a new terminal.
 
-**macOS: "OpenDraw cannot be opened" or a security warning.** A program you built on your own Mac is not quarantined, so there is nothing to approve. If you copied the app from somewhere else, such as a download, open **System Settings > Privacy & Security** and choose **Open Anyway**, or rebuild it with `bin/install`.
+**macOS: refuses to open OpenDraw, or shows a security warning.** A program you built on your own Mac is not quarantined, so there is nothing to approve. If you copied the app from somewhere else, such as a download, open **System Settings > Privacy & Security** and choose **Open Anyway**, or rebuild it with `bin/install`.
 
 **The update stops with a signature error.** The updater builds only release tags that are signed by a key listed in `release/allowed_signers`, which is in the repository. Run `git pull` in your checkout to get the latest key list, then try again. If it still fails, tell the owner. Do not skip the check.
 
