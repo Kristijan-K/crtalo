@@ -31,6 +31,7 @@ mod scene_frame;
 mod scene_plan;
 mod scenes;
 mod service;
+mod service_manager;
 mod setup_assistant;
 mod spatial;
 mod stamps;
@@ -58,6 +59,16 @@ fn main() {
             return;
         }
         _ => {}
+    }
+    // `opendraw service ...` manages the autostart definition. It runs before the window or the
+    // service starts, so it never needs a display.
+    let service_args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(result) = service_manager::run_cli(&service_args) {
+        if let Err(e) = result {
+            eprintln!("OpenDraw service: {e}");
+            std::process::exit(1);
+        }
+        return;
     }
     if std::env::args().any(|a| a == "--serve") {
         if let Err(e) = service::run() {

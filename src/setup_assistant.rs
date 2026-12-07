@@ -105,8 +105,19 @@ impl Environment {
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
             path: std::env::var_os("PATH"),
-            executable: std::env::current_exe().ok(),
+            executable: preferred_executable(),
         }
+    }
+}
+
+/// The stable launcher when it is installed, else the running binary. Start commands and
+/// instructions must never point at a build folder, so the launcher wins whenever it exists.
+fn preferred_executable() -> Option<PathBuf> {
+    let launcher = crate::paths::launcher_path();
+    if launcher.is_file() {
+        Some(launcher)
+    } else {
+        std::env::current_exe().ok()
     }
 }
 
