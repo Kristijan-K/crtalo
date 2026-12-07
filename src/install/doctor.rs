@@ -320,12 +320,28 @@ fn skill_check(dirs: &Dirs) -> Check {
     }
 }
 
+/// Whether an OpenCode config names an OpenDraw MCP server, in either layout: servers listed under
+/// `mcp.servers` (OpenCode 2, which the setup assistant writes) or directly under `mcp` (OpenCode 1).
+fn names_opendraw(config: &serde_json::Value) -> bool {
+    let has = |servers: Option<&serde_json::Map<String, serde_json::Value>>| {
+        servers.is_some_and(|servers| servers.keys().any(|name| name.contains("opendraw")))
+    };
+    has(config["mcp"]["servers"].as_object()) || has(config["mcp"].as_object())
+}
+
 /// Whether the OpenCode config names an OpenDraw MCP server. Only the names are read; no token is read or sent.
+/// OPENCODE_CONFIG comes first when it is set, as it does for OpenCode itself.
 fn opencode_check(dirs: &Dirs) -> Check {
-    let candidates = [
-        dirs.opencode_config.join("opencode.json"),
-        dirs.opencode_config.join("opencode.jsonc"),
-    ];
+    let explicit = std::env::var_os("OPENCODE_CONFIG")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from);
+    let candidates: Vec<std::path::PathBuf> = explicit
+        .into_iter()
+        .chain([
+            dirs.opencode_config.join("opencode.jsonc"),
+            dirs.opencode_config.join("opencode.json"),
+        ])
+        .collect();
     let Some(file) = candidates.iter().find(|path| path.is_file()) else {
         return check(
             "opencode",
@@ -337,9 +353,7 @@ fn opencode_check(dirs: &Dirs) -> Check {
     let text = fs::read_to_string(file).unwrap_or_default();
     match setup_assistant::parse_jsonc(&text) {
         Ok(parsed) => {
-            let named = parsed.value["mcp"]
-                .as_object()
-                .is_some_and(|servers| servers.keys().any(|name| name.contains("opendraw")));
+            let named = names_opendraw(&parsed.value);
             if named {
                 check(
                     "opencode",
@@ -427,6 +441,24 @@ pub fn render(checks: &[Check]) -> Vec<String> {
         }
     }
     lines
+}
+
+#[cfg(test)]
+mod names_tests {
+    use super::names_opendraw;
+    use serde_json::json;
+
+    #[test]
+    fn finds_the_server_in_either_opencode_layout() {
+        assert!(names_opendraw(
+            &json!({"mcp": {"servers": {"opendraw-headless": {"type": "remote"}}}})
+        ));
+        assert!(names_opendraw(
+            &json!({"mcp": {"opendraw-headless": {"type": "remote"}}})
+        ));
+        assert!(!names_opendraw(&json!({"mcp": {"servers": {"slack": {}}}})));
+        assert!(!names_opendraw(&json!({"theme": "x"})));
+    }
 }
 
 #[cfg(test)]
