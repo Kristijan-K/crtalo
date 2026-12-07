@@ -576,3 +576,18 @@ fn every_progress_line_is_also_appended_to_the_log() {
     assert!(text.contains("[fetch] Fetching") && text.contains("[verify] Checking"));
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn pinned_channel_reads_a_plain_toolchain_name() {
+    let file = "[toolchain]\nchannel = \"1.98.1\"\ncomponents = [\"rustfmt\", \"clippy\"]\n";
+    assert_eq!(pinned_channel(file).as_deref(), Some("1.98.1"));
+    assert_eq!(
+        pinned_channel("[toolchain]\nchannel = \"stable\"\n").as_deref(),
+        Some("stable")
+    );
+    assert_eq!(pinned_channel("[toolchain]\ncomponents = []\n"), None);
+    assert_eq!(
+        pinned_channel("[toolchain]\nchannel = \"1.98; rm -rf\"\n"),
+        None
+    );
+}
