@@ -226,18 +226,16 @@ impl AppState {
             )),
         };
         let previous = self.recovery.path.replace(path.clone());
-        let written = persistence::embedded(&self.store.document, &self.assets.folders()).and_then(
-            |document| {
-                if !document.embed_assets {
-                    self.assets.copy_to(
-                        &assets::folder_for(&path),
-                        &self.store.document,
-                        self.store.history(),
-                    )?;
-                }
-                persistence::write_private(&path, &document)
-            },
-        );
+        let written = self.file_form(&self.store.document).and_then(|document| {
+            if !document.embed_assets {
+                self.assets.copy_to(
+                    &assets::folder_for(&path),
+                    &self.store.document,
+                    self.store.history(),
+                )?;
+            }
+            persistence::write_private(&path, &document)
+        });
         if let Err(e) = written {
             // The window keeps pointing at the copy it had, which is still on disk.
             self.recovery.path = previous;

@@ -278,8 +278,13 @@ pub struct AppState {
     /// A Space pan that outlived its drag: the toolkit can end a drag when a held key repeats, so
     /// the pan goes on from pointer moves while Space and a button stay down. See gesture.rs.
     space_pan: Option<crate::geometry::Point>,
-    /// When the view last moved and has not been saved yet. See `document.rs`.
-    view_moved_at: Option<Instant>,
+    /// The view the drawing's file keeps. Viewing never changes it: a save writes this view back,
+    /// not the one on screen. See `document.rs`.
+    file_viewport: Viewport,
+    /// Whether a drawing opened by this run is fitted to the window. See `fits_opened_drawings`.
+    fits_opened_drawings: bool,
+    /// A drawing was just opened and waits for the window's size before it is fitted.
+    fit_pending: bool,
     /// A connector whose first click was made and whose second is awaited. See gesture.rs.
     pending_connector: Option<gesture::PendingConnector>,
     /// World-space neighbour-snap guide lines to draw while a selection is being dragged.
@@ -290,6 +295,12 @@ pub struct AppState {
     persistence: Option<Persistence>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
+}
+
+/// Whether a drawing opened by this run is fitted to the window. Only an interactive window fits
+/// it. Scripted, headless, replay and canvas-only runs keep the view that the file stores.
+fn fits_opened_drawings(snapshot_only: bool, canvas_only: bool, headless_run: bool) -> bool {
+    !snapshot_only && !canvas_only && !headless_run
 }
 
 fn arg_value(flag: &str) -> Option<String> {
@@ -422,6 +433,13 @@ impl AppState {
             None => (None, None),
         };
         let (tx, rx) = mpsc::channel();
+        let file_viewport = document.viewport.clone();
+        let fits = fits_opened_drawings(
+            snapshot_only,
+            canvas_only,
+            replay.is_some() || rune::is_headless(),
+        );
+        let fit_pending = fits && file.is_some();
         let mut state = Self {
             store: Store::new(document).expect("loaded documents have already been validated"),
             selected: Vec::new(),
@@ -514,7 +532,9 @@ impl AppState {
             gesture: None,
             space_held: false,
             space_pan: None,
-            view_moved_at: None,
+            file_viewport,
+            fits_opened_drawings: fits,
+            fit_pending,
             pending_connector: None,
             snap_guides: Vec::new(),
             laser_trail: Vec::new(),
@@ -729,10 +749,6 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let now = Instant::now();
     let presenting = s.presentation_busy(now);
     s.tick_recovery(now);
-    // A moved view is saved once it has been still for a while, so wake for that moment.
-    if let Some(wait) = s.tick_view_save(now) {
-        tx.wake_after(wait);
-    }
     let theme_changed = s.theme_tick(now, tx);
     let previews = s.files_poll();
     s.poll(tx) || expired || presenting || theme_changed || previews

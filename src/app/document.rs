@@ -6,12 +6,6 @@ use crate::persistence::{self, Persistence};
 use crate::scene::{Document, Store};
 use rune::{CloseResponse, Tx};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
-
-/// How long the view must stay still before it is saved. Panning and zooming save nothing else.
-pub(super) const VIEW_SAVE_DELAY: Duration = Duration::from_secs(2);
-/// How soon to look again when a gesture is in progress and the view cannot be saved yet.
-const VIEW_SAVE_RETRY: Duration = Duration::from_millis(250);
 
 pub(super) type OpenedDocument = (PathBuf, Vec<u8>);
 
@@ -75,8 +69,6 @@ impl AppState {
             Ok(document) => {
                 self.saving = true;
                 self.status = "Saving…".into();
-                // This save carries the view as it is now.
-                self.view_moved_at = None;
                 if let Some(p) = &self.persistence {
                     p.save(document, self.store.revision);
                 }
@@ -86,57 +78,6 @@ impl AppState {
                 self.error = Some(e);
                 self.status = "Autosave paused".into();
             }
-        }
-    }
-
-    /// The view moved: a pan, a zoom or a fit. Nothing is written yet and the status stays as it
-    /// is. A file-backed drawing saves its view once the view has been still for a while. An
-    /// untitled drawing has no file, so it is not marked.
-    pub(super) fn view_changed(&mut self) {
-        if self.persistence.is_some() {
-            self.view_moved_at = Some(Instant::now());
-        }
-    }
-
-    /// Saves a moved view once it has been still for `VIEW_SAVE_DELAY`. Returns how long to wait
-    /// before looking again, or None when there is nothing left to wait for.
-    pub(super) fn tick_view_save(&mut self, now: Instant) -> Option<Duration> {
-        let moved = self.view_moved_at?;
-        if !self.view_saveable() {
-            return Some(VIEW_SAVE_RETRY);
-        }
-        let idle = now.saturating_duration_since(moved);
-        if idle < VIEW_SAVE_DELAY {
-            return Some(VIEW_SAVE_DELAY - idle);
-        }
-        self.queue_view_save();
-        None
-    }
-
-    /// Queues a moved view now, so that closing or switching documents writes it first.
-    pub(super) fn flush_view(&mut self) {
-        if self.view_moved_at.is_some() && self.view_saveable() {
-            self.queue_view_save();
-        }
-    }
-
-    /// Whether `store.document` is the drawing as the person sees it: not a drag in progress, and
-    /// not the frames of a replay.
-    fn view_saveable(&self) -> bool {
-        self.gesture.is_none() && self.replay.is_none()
-    }
-
-    /// Writes the drawing with its view, quietly: the status and the saving flag stay as they are.
-    /// A failure is shown, since the view is then not saved.
-    fn queue_view_save(&mut self) {
-        self.view_moved_at = None;
-        let written = self.written();
-        let Some(p) = &self.persistence else {
-            return;
-        };
-        match written {
-            Ok(document) => p.save_quiet(document, self.store.revision),
-            Err(e) => self.error = Some(e),
         }
     }
 
@@ -152,7 +93,15 @@ impl AppState {
                 self.assets = Assets::for_document(&path, embed).with_waker_of(&self.assets);
             }
         }
-        persistence::embedded(&self.store.document, &self.assets.folders())
+        self.file_form(&self.store.document)
+    }
+
+    /// The drawing as its file keeps it: its images embedded when the setting asks, and the view
+    /// the file had when it was opened. Viewing a drawing never changes what its file holds.
+    pub(super) fn file_form(&self, document: &Document) -> Result<Document, String> {
+        let mut copy = persistence::embedded(document, &self.assets.folders())?;
+        copy.viewport = self.file_viewport.clone();
+        Ok(copy)
     }
 
     pub(super) fn perform_document_action(&mut self, action: DocumentAction) -> Result<(), String> {
@@ -166,8 +115,9 @@ impl AppState {
                 bytes,
             } => (document, Some((path, bytes))),
         };
+        let opening = opened.is_some();
+        let file_viewport = document.viewport.clone();
         let next = Store::new(document)?;
-        self.flush_view();
         if let Some(p) = &self.persistence {
             p.flush()
                 .map_err(|e| format!("Save the current drawing as a copy before switching: {e}"))?;
@@ -176,6 +126,9 @@ impl AppState {
         self.cancel_ai();
         self.paste_choice = None;
         self.store = next;
+        self.file_viewport = file_viewport;
+        // A drawing opened here is fitted to the window once the window has measured itself.
+        self.fit_pending = opening && self.fits_opened_drawings;
         self.persistence = opened.as_ref().map(|(path, bytes)| {
             Persistence::start(path.clone(), bytes.clone(), self.waker.clone())
         });
@@ -196,7 +149,6 @@ impl AppState {
         self.versions.preview = None;
         self.versions.renaming = None;
         self.saving = false;
-        self.view_moved_at = None;
         self.error = None;
         self.status = if self.file.is_some() {
             "Opened"
@@ -256,8 +208,6 @@ impl AppState {
         self.file = Some(path.clone());
         self.remember_recent(&path);
         self.forget_recovery();
-        // The file was written with the view as it is now.
-        self.view_moved_at = None;
         self.saving = false;
         self.error = None;
         self.status = format!("Saved: {}", path.display());
@@ -298,7 +248,6 @@ impl AppState {
             };
             p.save(document, self.store.revision);
             p.flush()?;
-            self.view_moved_at = None;
             self.saving = false;
             self.error = None;
             self.status = "Saved locally".into();
@@ -333,7 +282,6 @@ impl AppState {
         if self.file.as_ref() == Some(&path) && embed == self.store.document.embed_assets {
             return self.save_current();
         }
-        self.flush_view();
         if let Some(p) = &self.persistence {
             // Save As is also the escape hatch for a conflicted original.
             let _ = p.flush();
@@ -344,7 +292,7 @@ impl AppState {
         let mut document = self.store.document.clone();
         document.embed_assets = embed;
         self.copy_assets(&path, embed)?;
-        let written = persistence::embedded(&document, &self.assets.folders())?;
+        let written = self.file_form(&document)?;
         let bytes = persistence::create_new(&path, &written)?
             .ok_or("Choose a new file to avoid overwriting an existing drawing.")?;
         if embed != self.store.document.embed_assets {
@@ -493,11 +441,13 @@ pub(super) fn keep_unsaved_work(s: &mut AppState, dirs: &[PathBuf]) -> Result<()
     }
     // A drawing with a file is saved by its autosave, which closing flushes. An untitled drawing is
     // never written until the user saves it.
-    s.flush_view();
     let flushed = s.persistence.as_ref().map_or(Ok(()), Persistence::flush);
     if let Err(e) = flushed {
+        // The recovery copy keeps the view the file keeps, as the file itself does.
+        let mut recovered = s.store.document.clone();
+        recovered.viewport = s.file_viewport.clone();
         match first_accepting(dirs, |dir| {
-            persistence::save_recovery(dir, &s.store.document, Some(&s.assets))
+            persistence::save_recovery(dir, &recovered, Some(&s.assets))
         }) {
             Ok(path) => eprintln!("OpenDraw: {e}; recovered the drawing to {}", path.display()),
             Err(recovery) => {

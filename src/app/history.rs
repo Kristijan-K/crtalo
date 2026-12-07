@@ -236,9 +236,14 @@ impl AppState {
             let named = list(&folder).iter().filter(|v| !v.automatic).count();
             format!("Version {}, {}", named + 1, now.format("%H:%M"))
         };
+        // A version keeps the view the file keeps, as the drawing itself does.
+        let kept = Document {
+            viewport: self.file_viewport.clone(),
+            ..document.clone()
+        };
         write(
             &folder,
-            document,
+            &kept,
             &name,
             automatic,
             now,
