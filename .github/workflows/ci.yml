@@ -1,14 +1,18 @@
-# Every push to main and every pull request: formatting, lints and the test suite on Linux.
+# Formatting, lints and the test suite on Linux.
 #
-# The other platforms (macOS and Windows) run in platforms.yml instead. They cost more CI minutes on a
-# private repository (macOS counts 10x and Windows 2x against the free allowance), so they only run for
-# release tags, weekly and on demand.
+# While the repository is private, every Actions minute counts against the account's monthly allowance,
+# and the local merge queue already runs the full test suite before anything reaches main. So this runs
+# for release tags and on demand only. When the repository is public (Actions minutes are then free),
+# add "push: branches: [main]" and "pull_request:" back under "on:".
+#
+# The other platforms (macOS and Windows) run in platforms.yml. On a private repository macOS minutes
+# count 10x and Windows 2x.
 name: CI
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    tags: ['v*']
+  workflow_dispatch:
 
 permissions:
   contents: read

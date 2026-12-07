@@ -9,3 +9,5 @@
 #
 # An empty file (only this header) means no signing key is trusted yet. Unsigned release tags are then
 # accepted with a warning, so the updater still works before the first signed release exists.
+
+opendraw-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAWNZLXPTfkoNxhOpNCDecUR479DpcP+v7IwtZhPKA6O
