@@ -8,6 +8,8 @@ mod command;
 mod document;
 mod jobs;
 pub(crate) use document::app_data;
+#[cfg(test)]
+mod compat_tests;
 mod edit;
 pub mod export;
 pub mod files;
@@ -116,6 +118,9 @@ pub enum Modal {
     Setup,
 }
 
+/// A drawing is moved once per open or new document, so boxing its document would only add an
+/// indirection to every read of it.
+#[allow(clippy::large_enum_variant)]
 enum DocumentAction {
     New,
     Open {
@@ -437,10 +442,10 @@ impl AppState {
         if snapshot_only {
             assets = assets.blocking();
         }
-        let status = if file.is_some() {
-            "Opened"
-        } else {
-            UNSAVED_STATUS
+        let status = match crate::scene::read_only_refusal(&document) {
+            Some(message) => message,
+            None if file.is_some() => "Opened".into(),
+            None => UNSAVED_STATUS.into(),
         };
         let settings = Settings::load();
         let themes = Themes::load(
@@ -536,7 +541,7 @@ impl AppState {
             guide,
             cursor: None,
             canvas_size: [1200.0, 800.0],
-            status: status.into(),
+            status,
             error: error.or(ai_error),
             saving: false,
             file,
@@ -743,6 +748,11 @@ impl AppState {
 
     /// Commit `document` as one step. Returns whether it is now the current document.
     pub fn commit(&mut self, mut document: Document) -> bool {
+        // A drawing a newer build wrote is read-only: viewing and exporting still work.
+        if let Some(message) = crate::scene::read_only_refusal(&self.store.document) {
+            self.status = message;
+            return false;
+        }
         // A version being previewed is read-only until the preview is closed.
         if self.versions.preview.is_some() {
             self.status = "Close the version preview to edit".into();
@@ -801,6 +811,7 @@ pub fn replay_frame(
             elements: Vec::new(),
             embed_assets: false,
             embedded_assets: Default::default(),
+            requires: document.requires.clone(),
         };
     }
     match scenes {

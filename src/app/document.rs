@@ -61,6 +61,12 @@ impl AppState {
     }
 
     pub(super) fn queue_save(&mut self) {
+        // Autosave is off for a drawing a newer build wrote; its file is left as it is.
+        if let Some(message) = crate::scene::read_only_refusal(&self.store.document) {
+            self.saving = false;
+            self.status = message;
+            return;
+        }
         if self.persistence.is_none() {
             self.saving = false;
             self.status = UNSAVED_STATUS.into();
@@ -160,6 +166,9 @@ impl AppState {
             UNSAVED_STATUS
         }
         .into();
+        if let Some(message) = crate::scene::read_only_refusal(&self.store.document) {
+            self.status = message;
+        }
         Ok(())
     }
 
@@ -246,6 +255,9 @@ impl AppState {
     }
 
     pub(super) fn save_current(&mut self) -> Result<(), String> {
+        if let Some(message) = crate::scene::read_only_refusal(&self.store.document) {
+            return Err(message);
+        }
         if self.persistence.is_some() {
             let document = self.written()?;
             let Some(p) = &self.persistence else {
@@ -284,6 +296,10 @@ impl AppState {
     /// Writes the drawing to `path`, a new file. `embed` says whether its images go in the file;
     /// the drawing takes that setting, and its images move to where it keeps them.
     pub(super) fn save_named(&mut self, path: PathBuf, embed: bool) -> Result<(), String> {
+        // Save As would write a copy without what a newer build added, so it is refused too.
+        if let Some(message) = crate::scene::read_only_refusal(&self.store.document) {
+            return Err(message);
+        }
         if self.file.as_ref() == Some(&path) && embed == self.store.document.embed_assets {
             return self.save_current();
         }
