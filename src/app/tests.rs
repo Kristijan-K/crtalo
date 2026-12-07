@@ -3448,6 +3448,8 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
     s.handle_live(LiveEvent::Open {
         draft_id: "draft_1".into(),
         client: "test".into(),
+        scope: None,
+        wait: false,
         reply,
     });
     assert!(answer.recv().unwrap().is_ok());
@@ -3459,6 +3461,8 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
     s.handle_live(LiveEvent::Open {
         draft_id: "draft_2".into(),
         client: "test".into(),
+        scope: None,
+        wait: false,
         reply,
     });
     assert!(answer.recv().unwrap().is_err());
@@ -3492,6 +3496,8 @@ fn a_chat_draws_only_while_the_window_is_free_and_its_drawing_commits_once() {
     s.handle_live(LiveEvent::Open {
         draft_id: "draft_3".into(),
         client: "test".into(),
+        scope: None,
+        wait: false,
         reply,
     });
     s.set_live(false, |_| unreachable!());

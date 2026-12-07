@@ -799,6 +799,8 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
             ("theme", &[]),
             ("mode", &[]),
             ("live", &[]),
+            ("scope", &[]),
+            ("wait", &[]),
             ("window", &[]),
             ("accept_external", &[]),
             ("revision", &[]),
@@ -845,12 +847,22 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
         )
         .unwrap_or(Mode::Draw);
     let is_live = a.flag("live", &mut p).unwrap_or(false);
+    let scope = a
+        .get("scope")
+        .and_then(|value| live::parse_scope(value, "scope", &mut p));
+    let wait = a.flag("wait", &mut p).unwrap_or(false);
     let window = a.text("window", 128, &mut p);
     let accept = a.flag("accept_external", &mut p).unwrap_or(false);
     let expected = a.integer("revision", 0..=u64::MAX - 1, &mut p);
     let external_digest = a.text("external_digest", 64, &mut p);
     if id.is_some() && is_live {
         p.add("id", "choose a saved id or live:true, not both");
+    }
+    if !is_live && a.has("scope") {
+        p.add("scope", "only used with live:true");
+    }
+    if !is_live && a.has("wait") {
+        p.add("wait", "only used with live:true");
     }
     if accept
         && (id.is_none()
@@ -871,7 +883,7 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
     }
     checked(p)?;
     if is_live {
-        let windows = live::windows(&live::directory());
+        let windows = live::windows(&s.live_directory);
         let selected = match window {
             Some(w) => windows.into_iter().find(|r| r.window == w),
             None if windows.len() == 1 => windows.into_iter().next(),
@@ -883,8 +895,15 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
             None => None,
         }
         .ok_or_else(|| failure("No window currently allows drawing from chats"))?;
-        let opened =
-            live::open(&selected, "OpenDraw headless", &brief, mode.name()).map_err(failure)?;
+        let opened = live::open(
+            &selected,
+            "OpenDraw headless",
+            &brief,
+            mode.name(),
+            scope.as_ref(),
+            wait,
+        )
+        .map_err(failure)?;
         let live_id = opened["id"]
             .as_str()
             .ok_or_else(|| failure("Invalid live window response"))?
@@ -1200,7 +1219,7 @@ fn list(s: &Service, args: &Value) -> Result<Value, Value> {
     }
     drawings.sort_by_key(|a| std::cmp::Reverse(a.0));
     let drawings: Vec<Value> = drawings.into_iter().take(limit).map(|(_, v)| v).collect();
-    let windows: Vec<Value> = live::windows(&live::directory())
+    let windows: Vec<Value> = live::windows(&s.live_directory)
         .into_iter()
         .map(|w| json!({"window":w.window,"title":w.title}))
         .collect();
@@ -1880,6 +1899,7 @@ mod tests {
                 prompt_client: Arc::new(Mutex::new(None)),
                 canvas_lock: Arc::new(Mutex::new(())),
                 live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+                live_directory: Arc::new(root.join("live")),
                 import_root: None,
             };
             let opened = run(&service, "canvas_open", json!({"title":"Original"})).unwrap();
@@ -1915,6 +1935,152 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.root).unwrap();
         }
+    }
+
+    /// A service whose chat windows register in their own folder, so a test can stand in for one.
+    /// Returns the service, the window folder and the data root, which the caller removes.
+    fn live_service() -> (Service, PathBuf, PathBuf) {
+        let root =
+            std::env::temp_dir().join(format!("opendraw-live-svc-{}", Uuid::new_v4().simple()));
+        private_dir(&root).unwrap();
+        let root = fs::canonicalize(root).unwrap();
+        let windows = root.join("live");
+        private_dir(&windows).unwrap();
+        let service = Service {
+            token: Arc::new(String::new()),
+            root: Arc::new(root.clone()),
+            active: Arc::new(AtomicUsize::new(0)),
+            prompt_lock: Arc::new(Mutex::new(())),
+            prompt_client: Arc::new(Mutex::new(None)),
+            canvas_lock: Arc::new(Mutex::new(())),
+            live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            live_directory: Arc::new(windows.clone()),
+            import_root: None,
+        };
+        (service, windows, root)
+    }
+
+    /// The JSON a tool reply carries in its first text item.
+    fn reply_json(reply: &Value) -> Value {
+        serde_json::from_str(reply["content"][0]["text"].as_str().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn canvas_open_scope_and_wait_are_checked_like_every_other_argument() {
+        let (service, _windows, root) = live_service();
+        let refused = |args: Value| run(&service, "canvas_open", args).unwrap_err().to_string();
+        // Only a live drawing has a scope or a wait.
+        assert!(refused(json!({"scope":"whole"})).contains("only used with live:true"));
+        assert!(refused(json!({"wait":true})).contains("only used with live:true"));
+        // Every problem is reported with its path; an unknown key gets a suggestion.
+        let typo = refused(json!({"live":true,"scope":{"regoin":[0,0,10,10]}}));
+        assert!(
+            typo.contains("scope.regoin") && typo.contains("did you mean"),
+            "{typo}"
+        );
+        let empty = refused(json!({"live":true,"scope":{"region":[0,0,0,10]}}));
+        assert!(empty.contains("scope.region"), "{empty}");
+        assert!(
+            refused(json!({"live":true,"scope":{"region":[0,0,5,5],"scene":"s"}}))
+                .contains("exactly one")
+        );
+        assert!(refused(json!({"live":true,"scope":"everything"})).contains("scope"));
+        assert!(refused(json!({"live":true,"scope":{"elements":[]}})).contains("scope.elements"));
+        // Valid arguments get as far as the window list: this test has no window.
+        let none = refused(json!({"live":true,"scope":{"scene":"s1"},"wait":true}));
+        assert!(
+            none.contains("No window currently allows drawing"),
+            "{none}"
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn canvas_open_passes_scope_and_wait_to_the_window_and_its_refusal_comes_back_unchanged() {
+        let (service, windows, root) = live_service();
+        let mut bridge =
+            live::LiveBridge::in_directory(windows.clone(), Arc::new(Mutex::new(None)));
+        bridge.enable("Fake window").unwrap();
+        let refusal = "This window is busy where you asked to draw: the left part is claimed by an AI run. Ask for a region that is free, or wait.";
+
+        let asked = std::thread::spawn({
+            let service = service.clone();
+            move || {
+                tool(
+                    &service,
+                    "canvas_open",
+                    &json!({"live":true,"scope":{"region":[0,0,100,100]},"wait":true}),
+                )
+                .unwrap()
+            }
+        });
+        match bridge.wait_event(Duration::from_secs(5)) {
+            Some(live::LiveEvent::Open {
+                scope, wait, reply, ..
+            }) => {
+                assert_eq!(
+                    scope,
+                    Some(live::ChatScope::Region([0.0, 0.0, 100.0, 100.0]))
+                );
+                assert!(wait);
+                reply.send(Err(refusal.into())).unwrap();
+            }
+            other => panic!("{other:?}"),
+        }
+        let refused = asked.join().unwrap();
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert_eq!(reply_json(&refused)["error"], refusal);
+
+        let scene = live::LiveScene {
+            document: Document::default(),
+            revision: 0,
+            selection: vec![],
+            pointer: [0.0, 0.0],
+            window: [1200.0, 800.0],
+            dark: false,
+            assets: None,
+            claim: Some(live::ClaimInfo {
+                holder: "AI run".into(),
+                label: "Left".into(),
+                rect: Some([0.0, 0.0, 200.0, 200.0]),
+            }),
+            other_claims: vec![live::ClaimInfo {
+                holder: "OpenCode chat".into(),
+                label: "Right".into(),
+                rect: Some([800.0, 0.0, 100.0, 100.0]),
+            }],
+        };
+        let opened = std::thread::spawn({
+            let service = service.clone();
+            move || tool(&service, "canvas_open", &json!({"live":true})).unwrap()
+        });
+        match bridge.wait_event(Duration::from_secs(5)) {
+            Some(live::LiveEvent::Open {
+                scope, wait, reply, ..
+            }) => {
+                assert_eq!((scope, wait), (None, false));
+                reply.send(Ok(scene)).unwrap();
+            }
+            other => panic!("{other:?}"),
+        }
+        let opened = opened.join().unwrap();
+        assert!(opened.get("isError").is_none(), "{opened}");
+        let id = reply_json(&opened)["id"].as_str().unwrap().to_owned();
+
+        // get_state on the live drawing reports the claim and the others, served by the window.
+        let state = std::thread::spawn({
+            let service = service.clone();
+            move || tool(&service, "get_state", &json!({"id":id})).unwrap()
+        })
+        .join()
+        .unwrap();
+        let state = reply_json(&state);
+        assert_eq!(state["claim"]["label"], "Left");
+        assert_eq!(state["other_claims"][0]["label"], "Right");
+        assert!(state["you_may"].as_str().unwrap().contains("region"));
+
+        bridge.disable();
+        let _ = fs::remove_dir_all(root);
     }
 
     fn run(service: &Service, name: &str, args: Value) -> Result<Value, Value> {

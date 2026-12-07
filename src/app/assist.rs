@@ -327,10 +327,20 @@ impl AppState {
             LiveEvent::Open {
                 draft_id,
                 client: _,
+                scope,
+                // Reserved: the window queues a wait once claims are taken here (phase 2).
+                wait: _,
                 reply,
             } => {
+                // Phase 2 keeps the requested area on the claim. Until then, a scope that names
+                // nothing on this canvas is refused rather than drawn somewhere else.
+                let requested = scope
+                    .as_ref()
+                    .map(|scope| crate::canvas_api::live::chat_area(&self.store.document, scope));
                 let answer = if self.live.is_none() {
                     Err("Drawing from chats is off in this window.".to_owned())
+                } else if let Some(Err(error)) = requested {
+                    Err(error)
                 } else if self.active_session.is_some() || self.gesture.is_some() {
                     Err(
                         "This window is busy with another drawing; try again when it is done."
@@ -355,6 +365,8 @@ impl AppState {
                         window: self.canvas_size,
                         dark: self.dark.get(),
                         assets: Some(self.assets.folder().to_path_buf()),
+                        claim: None,
+                        other_claims: Vec::new(),
                     })
                 };
                 let _ = reply.send(answer);

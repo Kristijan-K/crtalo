@@ -5,11 +5,13 @@
 //! closing the window ends it. Switching off removes the file, forgets the secret and drops the draft.
 #![allow(dead_code)] // The window-side switch and event consumer land with the editor split.
 
+use super::args::{Object, Problems};
 use super::control::{CALL_WAIT, Control, Gate, PEN_MESSAGE};
 use super::geometry::{self, Rect};
 use super::render::{LocalHost, private_directory, write_private};
 use super::{Draft, Mode, Profile, Scope, ToolResult, call as call_tool};
 use crate::ai::{self, SharedWake, wake};
+use crate::claims::{self, Area};
 use crate::mcp::constant_time_equal;
 use crate::scene::{Document, Patch};
 use serde::{Deserialize, Serialize};
@@ -44,6 +46,118 @@ pub struct LiveScene {
     pub dark: bool,
     /// The folder with the document's images.
     pub assets: Option<PathBuf>,
+    /// The claim the window granted this chat; None means the whole drawing.
+    pub claim: Option<ClaimInfo>,
+    /// Other claims on the window. Read-only for this chat.
+    pub other_claims: Vec<ClaimInfo>,
+}
+
+/// Part of the window's canvas a chat asks to draw in. As JSON it is the MCP argument: "whole",
+/// or {"region":[x,y,w,h]}, {"scene":"id"} or {"elements":["id"]}.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChatScope {
+    Whole,
+    /// x, y, w, h in world units.
+    Region([f32; 4]),
+    Scene(String),
+    Elements(Vec<String>),
+}
+
+/// A claim as a chat is told about it: who holds it, what it is called, and where it is.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ClaimInfo {
+    /// "AI run" or "OpenCode chat".
+    pub holder: String,
+    pub label: String,
+    /// x, y, w, h in world units; None for the whole drawing.
+    #[serde(default)]
+    pub rect: Option<[f32; 4]>,
+}
+
+/// The claims a live drawing reports through get_state: its own, and the others on the window.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct ClaimView {
+    pub claim: Option<ClaimInfo>,
+    pub others: Vec<ClaimInfo>,
+}
+
+/// Reads a canvas_open scope: "whole", or an object with exactly one of region, scene or elements.
+pub fn parse_scope(value: &Value, path: &str, problems: &mut Problems) -> Option<ChatScope> {
+    let place = if path.is_empty() { "scope" } else { path };
+    if value.as_str() == Some("whole") {
+        return Some(ChatScope::Whole);
+    }
+    if !value.is_object() {
+        problems.add(
+            place,
+            r#"expected "whole" or an object with one of region, scene or elements"#,
+        );
+        return None;
+    }
+    let a = Object::read(
+        value,
+        place,
+        &[("region", &[]), ("scene", &[]), ("elements", &[])],
+        problems,
+    );
+    let given = ["region", "scene", "elements"]
+        .into_iter()
+        .filter(|name| a.has(name))
+        .count();
+    if given != 1 {
+        problems.add(place, "give exactly one of region, scene or elements");
+        return None;
+    }
+    if a.has("region") {
+        return a.rect("region", problems).map(ChatScope::Region);
+    }
+    if a.has("scene") {
+        return a.id("scene", problems).map(ChatScope::Scene);
+    }
+    if a.get("elements")
+        .and_then(Value::as_array)
+        .is_some_and(Vec::is_empty)
+    {
+        problems.add(a.path("elements"), "needs at least one id");
+        return None;
+    }
+    Some(ChatScope::Elements(a.strings("elements", 500, problems)))
+}
+
+/// The area of a document a chat scope names, as a claim takes it. A scope that names nothing on
+/// this canvas is an error the chat is told about.
+pub fn chat_area(doc: &Document, scope: &ChatScope) -> Result<Area, String> {
+    match scope {
+        ChatScope::Whole => Ok(Area::Whole),
+        ChatScope::Region([x, y, w, h]) => {
+            if [x, y, w, h].iter().any(|n| !n.is_finite()) || *w <= 0.0 || *h <= 0.0 {
+                return Err("A region needs a finite position and a positive size".into());
+            }
+            Ok(Area::Region([*x, *y, x + w, y + h]))
+        }
+        ChatScope::Scene(id) => {
+            let scene = doc
+                .elements
+                .iter()
+                .find(|e| e.kind == "scene" && e.id == *id)
+                .ok_or_else(|| format!("No scene with id {id} on this canvas"))?;
+            let [x, y, w, h] = geometry::element_bounds(doc, scene);
+            Ok(Area::Scene {
+                id: id.clone(),
+                rect: [x, y, x + w, y + h],
+            })
+        }
+        ChatScope::Elements(ids) => {
+            if let Some(missing) = ids
+                .iter()
+                .find(|id| !doc.elements.iter().any(|e| e.id == **id))
+            {
+                return Err(format!("No element with id {missing} on this canvas"));
+            }
+            claims::padded_selection(doc, ids).ok_or_else(|| "Nothing to draw around".to_owned())
+        }
+    }
 }
 
 /// What the window has to handle. Reply senders that are dropped count as a refusal.
@@ -53,6 +167,10 @@ pub enum LiveEvent {
     Open {
         draft_id: String,
         client: String,
+        /// The part of the canvas asked for; None is the default (marked region, else whole).
+        scope: Option<ChatScope>,
+        /// Queue behind overlapping work instead of being refused. Reserved: passed through only.
+        wait: bool,
         reply: SyncSender<Result<LiveScene, String>>,
     },
     /// Progress to show, in the same form as an AI run; its session_id is the draft id.
@@ -316,7 +434,27 @@ fn handle(shared: &Arc<Shared>, request: &Value) -> Result<Value, String> {
     let text = |key: &str| request.get(key).and_then(Value::as_str).unwrap_or("");
     match text("op") {
         "ping" => Ok(json!({"drawing":shared.draft.lock().map_err(|_| "Unavailable")?.is_some()})),
-        "open" => open_draft(shared, text("client"), text("brief"), text("mode")),
+        "open" => {
+            let scope = match request.get("scope") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(
+                    serde_json::from_value::<ChatScope>(value.clone())
+                        .map_err(|_| "The window does not understand that scope")?,
+                ),
+            };
+            let wait = request
+                .get("wait")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            open_draft(
+                shared,
+                text("client"),
+                text("brief"),
+                text("mode"),
+                scope,
+                wait,
+            )
+        }
         "call" => {
             let empty = json!({});
             run_tool(
@@ -348,6 +486,8 @@ fn open_draft(
     client: &str,
     brief: &str,
     mode: &str,
+    scope: Option<ChatScope>,
+    wait: bool,
 ) -> Result<Value, String> {
     if shared.draft.lock().map_err(|_| "Unavailable")?.is_some() {
         return Err("Another chat is already drawing in that window".into());
@@ -365,6 +505,8 @@ fn open_draft(
             .filter(|c| !c.is_control())
             .take(80)
             .collect(),
+        scope,
+        wait,
         reply,
     });
     let scene = scene
@@ -373,7 +515,17 @@ fn open_draft(
     scene.document.validate()?;
     let view = view(&scene.document, scene.window);
     let mut draft = Draft::new(scene.document, scene.revision, Profile::Live, mode);
-    draft.scope = mode.scope(&scene.selection, &[]);
+    // The window's claim confines every change this chat makes; no claim means no region.
+    let rect = scene
+        .claim
+        .as_ref()
+        .and_then(|c| c.rect)
+        .map(|[x, y, w, h]| [x, y, x + w, y + h]);
+    draft.scope = mode.scope(&scene.selection, &[]).within(rect);
+    draft.claims = Some(ClaimView {
+        claim: scene.claim.clone(),
+        others: scene.other_claims.clone(),
+    });
     draft.selection = scene.selection;
     draft.pointer = Some(scene.pointer);
     draft.canvas = view;
@@ -657,10 +809,17 @@ fn send(window: &Registration, mut message: Value, timeout: Duration) -> Result<
 }
 
 /// Starts drawing in a window.
-pub fn open(window: &Registration, client: &str, brief: &str, mode: &str) -> Result<Value, String> {
+pub fn open(
+    window: &Registration,
+    client: &str,
+    brief: &str,
+    mode: &str,
+    scope: Option<&ChatScope>,
+    wait: bool,
+) -> Result<Value, String> {
     let mut reply = send(
         window,
-        json!({"op":"open","client":client,"brief":brief,"mode":mode}),
+        json!({"op":"open","client":client,"brief":brief,"mode":mode,"scope":scope,"wait":wait}),
         ANSWER + Duration::from_secs(5),
     )?;
     if let Some(map) = reply.as_object_mut() {
@@ -723,6 +882,8 @@ mod tests {
             window: [1200.0, 800.0],
             dark: false,
             assets: None,
+            claim: None,
+            other_claims: vec![],
         }
     }
 
@@ -733,6 +894,17 @@ mod tests {
         seen: &mut Vec<String>,
         request: impl FnOnce(Registration) -> T + Send + 'static,
     ) -> T {
+        serve_with(w, store, seen, scene, request)
+    }
+
+    /// serve_while, answering chats with the scene the answer function makes of the store.
+    fn serve_with<T: Send + 'static>(
+        w: &Window,
+        store: &mut Store,
+        seen: &mut Vec<String>,
+        answer: impl Fn(&Store) -> LiveScene,
+        request: impl FnOnce(Registration) -> T + Send + 'static,
+    ) -> T {
         let target = windows(&w.directory).pop().expect("a registered window");
         let client = std::thread::spawn(move || request(target));
         let mut base = store.document.clone();
@@ -741,7 +913,7 @@ mod tests {
                 Some(LiveEvent::Open { reply, .. }) => {
                     seen.push("open".into());
                     base = store.document.clone();
-                    let _ = reply.send(Ok(scene(store)));
+                    let _ = reply.send(Ok(answer(store)));
                 }
                 Some(LiveEvent::Commit {
                     patch,
@@ -768,7 +940,10 @@ mod tests {
     }
 
     fn opened(w: &Window, store: &mut Store, seen: &mut Vec<String>) -> String {
-        serve_while(w, store, seen, |r| open(&r, "chat", "a fox", "draw")).unwrap()["id"]
+        serve_while(w, store, seen, |r| {
+            open(&r, "chat", "a fox", "draw", None, false)
+        })
+        .unwrap()["id"]
             .as_str()
             .unwrap()
             .to_owned()
@@ -833,7 +1008,9 @@ mod tests {
         let mut seen = Vec::new();
         let id = opened(&w, &mut store, &mut seen);
         assert_eq!(w.bridge.drawing(), Some(id.clone()));
-        let second = serve_while(&w, &mut store, &mut seen, |r| open(&r, "other", "", "draw"));
+        let second = serve_while(&w, &mut store, &mut seen, |r| {
+            open(&r, "other", "", "draw", None, false)
+        });
         assert!(second.unwrap_err().contains("already drawing"));
         for stage in ["contour", "detail"] {
             let draft = id.clone();
@@ -961,7 +1138,7 @@ mod tests {
         let target = windows(&w.directory).pop().unwrap();
         let client = std::thread::spawn({
             let target = target.clone();
-            move || open(&target, "chat", "", "draw")
+            move || open(&target, "chat", "", "draw", None, false)
         });
         match w.bridge.wait_event(Duration::from_secs(5)) {
             Some(LiveEvent::Open { reply, .. }) => {
@@ -987,5 +1164,231 @@ mod tests {
             assert_eq!(windows(&w.directory).len(), 1);
             assert!(!w.directory.join("dead.json").exists());
         }
+    }
+
+    const REFUSED: &str = "This window is busy where you asked to draw: the left part is claimed by an AI run. Ask for a region that is free, or wait.";
+
+    #[test]
+    fn the_scope_and_wait_reach_the_window_and_older_requests_still_work() {
+        let mut w = window();
+        w.bridge.enable("x").unwrap();
+        let target = windows(&w.directory).pop().unwrap();
+        let asked = std::thread::spawn({
+            let target = target.clone();
+            move || {
+                open(
+                    &target,
+                    "chat",
+                    "",
+                    "draw",
+                    Some(&ChatScope::Elements(vec!["a".into()])),
+                    true,
+                )
+            }
+        });
+        match w.bridge.wait_event(Duration::from_secs(5)) {
+            Some(LiveEvent::Open {
+                scope, wait, reply, ..
+            }) => {
+                assert_eq!(scope, Some(ChatScope::Elements(vec!["a".into()])));
+                assert!(wait);
+                reply.send(Err(REFUSED.into())).unwrap();
+            }
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(asked.join().unwrap().unwrap_err(), REFUSED);
+
+        // A chat from before scopes sent neither field: the window sees the default.
+        let plain = std::thread::spawn({
+            let target = target.clone();
+            move || {
+                send(
+                    &target,
+                    json!({"op":"open","client":"old","brief":"","mode":"draw"}),
+                    Duration::from_secs(5),
+                )
+            }
+        });
+        match w.bridge.wait_event(Duration::from_secs(5)) {
+            Some(LiveEvent::Open {
+                scope, wait, reply, ..
+            }) => {
+                assert!(scope.is_none() && !wait);
+                reply.send(Err("busy".into())).unwrap();
+            }
+            other => panic!("{other:?}"),
+        }
+        assert!(plain.join().unwrap().is_err());
+
+        // A scope the window cannot read is refused before any event reaches the window.
+        let garbled = send(
+            &target,
+            json!({"op":"open","client":"bad","brief":"","mode":"draw","scope":{"nowhere":1}}),
+            Duration::from_secs(5),
+        );
+        assert!(garbled.unwrap_err().contains("does not understand"));
+        assert!(w.bridge.wait_event(Duration::from_millis(100)).is_none());
+    }
+
+    #[test]
+    fn a_granted_claim_confines_the_chat_and_get_state_says_where_it_may_work() {
+        let mut w = window();
+        w.bridge.enable("x").unwrap();
+        let mut store = Store::new(Document::default()).unwrap();
+        let mut seen = Vec::new();
+        let claim = ClaimInfo {
+            holder: "AI run".into(),
+            label: "Left".into(),
+            rect: Some([0.0, 0.0, 200.0, 200.0]),
+        };
+        let other = ClaimInfo {
+            holder: "OpenCode chat".into(),
+            label: "Right".into(),
+            rect: Some([800.0, 0.0, 100.0, 100.0]),
+        };
+        let opened = serve_with(
+            &w,
+            &mut store,
+            &mut seen,
+            move |s| LiveScene {
+                claim: Some(claim.clone()),
+                other_claims: vec![other.clone()],
+                ..scene(s)
+            },
+            |r| open(&r, "chat", "", "draw", None, false),
+        )
+        .unwrap();
+        let id = opened["id"].as_str().unwrap().to_owned();
+
+        let draft = id.clone();
+        let inside = serve_while(&w, &mut store, &mut seen, move |r| {
+            call(
+                &r,
+                &draft,
+                "draw",
+                &json!({"strokes":[{"points":[[10,10],[60,60]]}]}),
+            )
+        })
+        .unwrap();
+        assert!(inside.get("isError").is_none(), "{inside}");
+
+        let draft = id.clone();
+        let outside = serve_while(&w, &mut store, &mut seen, move |r| {
+            call(
+                &r,
+                &draft,
+                "draw",
+                &json!({"strokes":[{"points":[[500,500],[560,560]]}]}),
+            )
+        })
+        .unwrap();
+        assert_eq!(outside["isError"], true, "{outside}");
+
+        let draft = id.clone();
+        let state = serve_while(&w, &mut store, &mut seen, move |r| {
+            call(&r, &draft, "get_state", &json!({}))
+        })
+        .unwrap();
+        let state: Value =
+            serde_json::from_str(state["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(state["claim"]["label"], "Left");
+        assert_eq!(state["other_claims"][0]["label"], "Right");
+        assert!(state["you_may"].as_str().unwrap().contains("region"));
+        assert_eq!(
+            store.document,
+            Document::default(),
+            "nothing is applied yet"
+        );
+    }
+
+    #[test]
+    fn chat_areas_follow_the_scope_and_name_what_is_missing() {
+        let mut doc = Document::default();
+        // Element::new centres on the point, so the corner is set on its own.
+        let mut rect = Element::new("rect", 0.0, 0.0);
+        rect.x = 10.0;
+        rect.y = 20.0;
+        rect.id = "r1".into();
+        rect.w = 30.0;
+        rect.h = 40.0;
+        doc.elements.push(rect);
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s1".into();
+        scene.w = 300.0;
+        scene.h = 200.0;
+        doc.elements.push(scene);
+
+        assert_eq!(chat_area(&doc, &ChatScope::Whole), Ok(Area::Whole));
+        assert_eq!(
+            chat_area(&doc, &ChatScope::Region([10.0, 20.0, 30.0, 40.0])),
+            Ok(Area::Region([10.0, 20.0, 40.0, 60.0]))
+        );
+        assert!(chat_area(&doc, &ChatScope::Region([0.0, 0.0, 0.0, 5.0])).is_err());
+        assert!(chat_area(&doc, &ChatScope::Region([f32::NAN, 0.0, 5.0, 5.0])).is_err());
+        // A scene's area is its element's bounds, as the rest of the canvas measures them.
+        let [x, y, w, h] = geometry::element_bounds(&doc, &doc.elements[1]);
+        assert_eq!(
+            chat_area(&doc, &ChatScope::Scene("s1".into())),
+            Ok(Area::Scene {
+                id: "s1".into(),
+                rect: [x, y, x + w, y + h]
+            })
+        );
+        assert!(
+            chat_area(&doc, &ChatScope::Scene("r1".into())).is_err(),
+            "a rect is not a scene"
+        );
+        assert!(chat_area(&doc, &ChatScope::Scene("nope".into())).is_err());
+        let Ok(Area::Elements { ids, rect }) =
+            chat_area(&doc, &ChatScope::Elements(vec!["r1".into()]))
+        else {
+            panic!("a selection is an area");
+        };
+        assert_eq!(ids, vec!["r1".to_string()]);
+        // The box is the element's bounds, padded by the 80-unit minimum on every side.
+        assert_eq!(rect, [-70.0, -60.0, 120.0, 140.0]);
+        assert!(chat_area(&doc, &ChatScope::Elements(vec!["r1".into(), "nope".into()])).is_err());
+    }
+
+    #[test]
+    fn a_scope_argument_is_whole_or_exactly_one_known_way_to_name_an_area() {
+        let mut p = Problems::default();
+        assert_eq!(
+            parse_scope(&json!("whole"), "scope", &mut p),
+            Some(ChatScope::Whole)
+        );
+        assert_eq!(
+            parse_scope(&json!({"region":[1,2,3,4]}), "scope", &mut p),
+            Some(ChatScope::Region([1.0, 2.0, 3.0, 4.0]))
+        );
+        assert_eq!(
+            parse_scope(&json!({"scene":"s"}), "scope", &mut p),
+            Some(ChatScope::Scene("s".into()))
+        );
+        assert_eq!(
+            parse_scope(&json!({"elements":["a","b"]}), "scope", &mut p),
+            Some(ChatScope::Elements(vec!["a".into(), "b".into()]))
+        );
+        assert!(p.is_empty(), "{p}");
+        for bad in [
+            json!("everything"),
+            json!({}),
+            json!({"region":[1,2,3,4],"scene":"s"}),
+            json!({"elements":[]}),
+            json!({"region":[1,2,0,4]}),
+            json!({"regoin":[1,2,3,4]}),
+            json!(5),
+        ] {
+            let mut p = Problems::default();
+            assert_eq!(parse_scope(&bad, "scope", &mut p), None, "{bad}");
+            assert!(!p.is_empty(), "{bad}");
+        }
+        let mut p = Problems::default();
+        parse_scope(&json!({"regoin":[1,2,3,4]}), "scope", &mut p);
+        let text = p.to_string();
+        assert!(
+            text.contains("did you mean `region`") && text.contains("scope.regoin"),
+            "{text}"
+        );
     }
 }
