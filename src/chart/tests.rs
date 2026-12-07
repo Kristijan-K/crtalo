@@ -1123,6 +1123,9 @@ fn a_value_label_at_the_top_of_the_plot_stays_clear_of_the_axis_title() {
 }
 
 #[test]
+// The -6.28 and 6.28 literals below are the chart's own input values, the range the chart is asked to draw.
+// They are not TAU, but clippy's approx_constant lint reads them as one, so it is allowed for this test only.
+#[allow(clippy::approx_constant)]
 fn a_plot_x_axis_runs_exactly_from_to_and_its_ticks_sit_inside() {
     for source in [
         "chart plot\nx x from -6.28 to 6.28\nfn 0\npoint -6.28 0\npoint 6.28 0\n",
