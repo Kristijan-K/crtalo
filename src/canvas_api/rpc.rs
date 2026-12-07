@@ -36,7 +36,7 @@ pub fn respond(
             Ok(json!({
                 "protocolVersion": version,
                 "capabilities": capabilities,
-                "serverInfo": {"name":server.name,"title":"OpenDraw","version":env!("CARGO_PKG_VERSION")},
+                "serverInfo": {"name":server.name,"title":"OpenDraw","version":crate::version::VERSION},
                 "instructions": instructions(server.profile),
             }))
         }
