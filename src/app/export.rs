@@ -7,7 +7,7 @@
 use super::{AppState, Modal};
 use crate::ai::{self, Event};
 use crate::canvas_api::{ExportFormat, ExportRequest, plan, render};
-use crate::export::spec::{self, Camera, Crop, Motion, Orientation, Theme};
+use crate::export::spec::{self, Camera, Crop, ExportScope, Motion, Orientation, Theme};
 use crate::scene::Document;
 use crate::scene_plan::Rest;
 use rune::{FileDialogOptions, TextEdit, Tx};
@@ -36,6 +36,8 @@ pub enum ExportPaceMode {
 pub struct ExportState {
     pub format: ExportFormat,
     pub crop: Crop,
+    /// Which elements the export includes: everything, scenes, one scene, or what lies outside.
+    pub scope: ExportScope,
     pub theme: Theme,
     pub size: ExportSizeMode,
     pub width: TextEdit,
@@ -70,6 +72,7 @@ impl ExportState {
         Self {
             format,
             crop: Crop::Drawing,
+            scope: ExportScope::Everything,
             theme,
             size: if format.is_video() {
                 ExportSizeMode::Fixed
@@ -191,7 +194,66 @@ impl AppState {
 
     pub fn set_export_crop(&mut self, crop: Crop) {
         self.export.crop = crop;
+        // A selection is the whole subject of its own export; a content scope would only narrow it.
+        if crop == Crop::Selection {
+            self.export.scope = ExportScope::Everything;
+        }
         self.export.error = None;
+    }
+
+    /// Changes which elements the export includes. Scenes must exist for the scene scopes; a
+    /// selection crop drops back to the drawing when something narrower is chosen.
+    pub fn set_export_scope(&mut self, scope: ExportScope) {
+        if scope.needs_scenes() && self.export_scene_choices().is_empty() {
+            return;
+        }
+        if scope != ExportScope::Everything && self.export.crop == Crop::Selection {
+            self.export.crop = Crop::Drawing;
+        }
+        self.export.scope = scope;
+        self.export.error = None;
+    }
+
+    /// The document an export would draw: the replay's own copy while the replay is open, else the
+    /// drawing being edited.
+    pub fn export_document(&self) -> &Document {
+        if self.export.from_replay
+            && let Some(bar) = self.replay_bar.as_ref()
+        {
+            return &bar.document;
+        }
+        &self.store.document
+    }
+
+    /// The scenes a content scope can choose from, in replay order, with the elements each holds:
+    /// id, number, label and member count. Frames stand in when the drawing has no scene elements.
+    pub fn export_scene_choices(&self) -> Vec<(String, u32, String, usize)> {
+        let document = self.export_document();
+        let scenes = crate::scenes::scenes(document);
+        if scenes.is_empty() {
+            return Vec::new();
+        }
+        let assigned = crate::scenes::assign(document, &scenes);
+        let mut members = vec![0usize; scenes.len()];
+        for (e, at) in document.elements.iter().zip(&assigned) {
+            if e.kind != "scene"
+                && let Some(index) = at
+            {
+                members[*index] += 1;
+            }
+        }
+        scenes
+            .into_iter()
+            .enumerate()
+            .map(|(i, scene)| {
+                (
+                    scene.id,
+                    scene.order,
+                    scene.label.unwrap_or_default(),
+                    members[i],
+                )
+            })
+            .collect()
     }
 
     pub fn set_export_theme(&mut self, theme: Theme) {
@@ -229,9 +291,15 @@ impl AppState {
         !crate::scenes::scenes(&self.store.document).is_empty()
     }
 
-    /// Whether the dialog offers the camera and caption choices: an MP4 or GIF of scenes.
+    /// Whether the dialog offers the camera and caption choices: an MP4 or GIF that draws whole
+    /// scenes. One scene or the world outside them has no scene camera to follow.
     pub fn export_offers_scenes(&self) -> bool {
-        self.export.format.is_video() && self.export_has_scenes()
+        self.export.format.is_video()
+            && self.export_has_scenes()
+            && matches!(
+                self.export.scope,
+                ExportScope::Everything | ExportScope::Scenes
+            )
     }
 
     /// The exact length the current speed-driven video would have, for the dialog's preview.
@@ -264,7 +332,12 @@ impl AppState {
         } else {
             Vec::new()
         };
-        let target = plan::content_target(document, crop, &selection, spec::PAGE);
+        let scope = if self.export.chrome {
+            ExportScope::Everything
+        } else {
+            self.export.scope.clone()
+        };
+        let target = plan::scope_target(document, &scope, crop, &selection, spec::PAGE);
         let frame = if self.export.chrome {
             render::chrome::frame(document, render::chrome::WINDOW)
         } else {
@@ -350,6 +423,12 @@ impl AppState {
             Crop::Drawing
         } else {
             self.export.crop
+        };
+        // The app window draws the whole drawing, so content scopes apply to the canvas alone.
+        let scope = if self.export.chrome {
+            ExportScope::Everything
+        } else {
+            self.export.scope.clone()
         };
         let size = if self.export.chrome {
             None
@@ -459,11 +538,64 @@ impl AppState {
             self.export.error = Some("The selection is not part of this drawing.".into());
             return;
         }
+        if let ExportScope::Scene(id) = &scope
+            && !crate::scenes::scenes(&document)
+                .iter()
+                .any(|scene| &scene.id == id)
+        {
+            self.export.error =
+                Some("That scene is no longer in the drawing. Choose another.".into());
+            return;
+        }
+        // A content scope becomes the ids the renderer draws. An empty list would mean "no
+        // filter" to the renderer, so an empty scope is a clear error rather than a whole export.
+        let mut only = match plan::scope_ids(&document, &scope) {
+            None => Vec::new(),
+            Some(ids) => {
+                if ids.is_empty() {
+                    self.export.error = Some(match &scope {
+                        ExportScope::Scenes => "The scenes hold no elements to export.".into(),
+                        ExportScope::Scene(id) => {
+                            let named = self
+                                .export_scene_choices()
+                                .into_iter()
+                                .find(|(scene, ..)| scene == id)
+                                .map(|(_, order, label, _)| {
+                                    if label.trim().is_empty() {
+                                        format!("Scene {order}")
+                                    } else {
+                                        format!("Scene {order} ({label})")
+                                    }
+                                })
+                                .unwrap_or_else(|| "That scene".into());
+                            format!("{named} holds no elements to export.")
+                        }
+                        ExportScope::Outside => {
+                            "Every element is inside a scene; there is nothing outside them.".into()
+                        }
+                        ExportScope::Everything => "There is nothing to export.".into(),
+                    });
+                    return;
+                }
+                ids
+            }
+        };
+        // A scene camera still needs its (invisible) scene elements inside the filtered shot.
+        if !only.is_empty() && motion.scenes {
+            only.extend(
+                crate::scenes::scenes(&document)
+                    .into_iter()
+                    .map(|scene| scene.id),
+            );
+        }
         let folder = self.assets.folder().to_path_buf();
         let mine = self.mine_hand;
         let dark = self.export.theme.is_dark();
         let show_tip = self.export.show_tip;
         let chrome = self.export.chrome;
+        // Exports go beside the drawing in an Exports folder, made when the export starts.
+        let directory = super::files::exports_folder(self.file.as_deref())
+            .filter(|dir| std::fs::create_dir_all(dir).is_ok());
         let title = if from_replay {
             "Export replay"
         } else {
@@ -477,6 +609,7 @@ impl AppState {
         tx.save_file(
             FileDialogOptions {
                 title: title.into(),
+                directory,
                 file_name: Some(file_name),
                 ..Default::default()
             }
@@ -499,6 +632,8 @@ impl AppState {
                         mine,
                         format,
                         crop,
+                        scope,
+                        only,
                         selection,
                         size,
                         dark,
@@ -532,6 +667,9 @@ struct ExportJob {
     mine: Option<crate::ink::HandProfile>,
     format: ExportFormat,
     crop: Crop,
+    scope: ExportScope,
+    /// The ids the scope draws; empty when the scope is everything.
+    only: Vec<String>,
     selection: Vec<String>,
     size: Option<[u32; 2]>,
     dark: bool,
@@ -573,13 +711,20 @@ impl ExportJob {
         if self.chrome {
             return render::chrome::frame(&self.document, render::chrome::WINDOW);
         }
-        let target = plan::content_target(&self.document, self.crop, &self.selection, spec::PAGE);
+        let target = plan::scope_target(
+            &self.document,
+            &self.scope,
+            self.crop,
+            &self.selection,
+            spec::PAGE,
+        );
         let target = if self.format.is_video() {
-            plan::video_target(
+            plan::scope_video_target(
                 &self.document,
+                &self.scope,
                 self.crop,
                 target,
-                (self.crop == Crop::Selection).then_some(self.selection.as_slice()),
+                &self.selection,
                 self.show_tip,
                 self.mine.as_ref(),
             )
@@ -616,7 +761,7 @@ fn export_worker(job: ExportJob, out: PathBuf) -> Result<PathBuf, String> {
         paper: job.document.meta.paper.as_deref(),
         plain: true,
         grid: false,
-        only: &[],
+        only: &job.only,
         mine: job.mine.as_ref(),
     };
     let made = render::export(&shot, &request, &temporary, &directory);
@@ -703,7 +848,7 @@ mod tests {
         );
         assert_eq!(
             s.export.error.as_deref(),
-            Some("Replay length must be 2 to 60 seconds.")
+            Some("Replay length must be 2 to 300 seconds.")
         );
         assert!(s.error.is_none());
     }
@@ -732,21 +877,25 @@ mod tests {
     }
 
     #[test]
-    fn a_scene_replay_of_three_minutes_is_accepted_and_a_plain_one_is_not() {
+    fn a_five_minute_replay_is_accepted_and_a_longer_one_is_not() {
         let mut s = state();
-        s.store.document = framed();
         s.open_export(ExportFormat::Mp4);
-        assert_eq!(s.export_longest(), spec::MAX_SCENE_SECONDS);
-        s.export.seconds = TextEdit::new("180");
+        assert_eq!(s.export_longest(), spec::MAX_SECONDS);
+        s.export.seconds = TextEdit::new("300");
         s.start_export(&mut Tx::default());
         assert_eq!(s.export.error, None);
-        s.set_export_camera(Camera::Fixed);
-        assert_eq!(s.export_longest(), spec::MAX_SECONDS);
+        s.export.seconds = TextEdit::new("301");
         s.start_export(&mut Tx::default());
         assert_eq!(
             s.export.error.as_deref(),
-            Some("Replay length must be 2 to 60 seconds.")
+            Some("Replay length must be 2 to 300 seconds.")
         );
+        // A scene tour keeps the same ceiling.
+        s.store.document = framed();
+        s.export.seconds = TextEdit::new("300");
+        s.start_export(&mut Tx::default());
+        assert_eq!(s.export.error, None);
+        assert_eq!(s.export_longest(), spec::MAX_SCENE_SECONDS);
     }
 
     #[test]
@@ -840,5 +989,112 @@ mod tests {
         assert_eq!(s.modal, Modal::Replay, "closing returns to the replay");
         s.close_replay();
         assert_eq!(s.modal, Modal::None);
+    }
+
+    /// One box inside scene "s" and one box outside it.
+    fn scoped() -> crate::scene::Document {
+        let mut inside = crate::scene::Element::new("rect", 100.0, 100.0);
+        inside.id = "a".into();
+        let mut outside = crate::scene::Element::new("rect", 500.0, 300.0);
+        outside.id = "b".into();
+        let mut scene = crate::scene::Element::new("scene", 0.0, 0.0);
+        scene.id = "s".into();
+        (scene.w, scene.h) = (400.0, 250.0);
+        scene.label = Some("Ink".into());
+        scene.scene = Some(crate::scene::SceneSettings {
+            order: 1,
+            ..Default::default()
+        });
+        crate::scene::Document {
+            elements: vec![inside, outside, scene],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_content_scope_lists_scenes_with_their_members() {
+        let mut s = state();
+        s.store.document = scoped();
+        s.open_export(ExportFormat::Png);
+        assert_eq!(
+            s.export_scene_choices(),
+            vec![("s".into(), 1, "Ink".into(), 1)]
+        );
+        s.set_export_scope(ExportScope::Scenes);
+        assert_eq!(s.export.scope, ExportScope::Scenes);
+        s.set_export_crop(Crop::Selection);
+        assert_eq!(s.export.scope, ExportScope::Everything);
+    }
+
+    #[test]
+    fn a_scoped_export_frames_only_its_elements() {
+        let document = scoped();
+        let job = |scope: ExportScope, only: Vec<String>| ExportJob {
+            document: document.clone(),
+            folder: PathBuf::new(),
+            mine: None,
+            format: ExportFormat::Png,
+            crop: Crop::Drawing,
+            scope,
+            only,
+            selection: Vec::new(),
+            size: None,
+            dark: false,
+            seconds: spec::DEFAULT_SECONDS,
+            speed: None,
+            show_tip: false,
+            chrome: false,
+            motion: Motion::default(),
+        };
+        let all = job(ExportScope::Everything, Vec::new()).frame();
+        assert!(all.world[0] < 100.0 && all.world[0] + all.world[2] > 500.0);
+        // The scenes hold only "a"; the frame is its ink, not the outside element.
+        let scenes = job(ExportScope::Scenes, vec!["a".into()]).frame();
+        assert!(scenes.world[0] > all.world[0]);
+        assert!(scenes.world[0] + scenes.world[2] < 400.0);
+        // One scene keeps its own rectangle, exactly, rather than the ink inside it.
+        let one = job(ExportScope::Scene("s".into()), vec!["a".into()]).frame();
+        assert_eq!(one.world, [-80.0, -50.0, 320.0, 200.0]);
+        // Outside every scene is the other element.
+        let outside = job(ExportScope::Outside, vec!["b".into()]).frame();
+        assert!(outside.world[0] > 400.0);
+    }
+
+    #[test]
+    fn an_empty_content_scope_is_reported_before_any_file_dialog() {
+        let mut s = state();
+        s.store.document = scoped();
+        s.open_export(ExportFormat::Png);
+        s.set_export_scope(ExportScope::Scene("s".into()));
+        // The scene holds "a", so this one is fine.
+        s.start_export(&mut Tx::default());
+        assert_eq!(s.export.error, None);
+        s.set_export_scope(ExportScope::Scene("ghost".into()));
+        s.start_export(&mut Tx::default());
+        assert_eq!(s.export.scope, ExportScope::Scene("ghost".into()));
+        assert_eq!(
+            s.export.error.as_deref(),
+            Some("That scene is no longer in the drawing. Choose another.")
+        );
+        // A scene that holds nothing gets its own sentence.
+        s.close_export();
+        let mut empty = crate::scene::Element::new("scene", 0.0, 0.0);
+        empty.id = "e".into();
+        (empty.x, empty.y, empty.w, empty.h) = (0.0, 0.0, 300.0, 200.0);
+        empty.scene = Some(crate::scene::SceneSettings {
+            order: 1,
+            ..Default::default()
+        });
+        s.store.document = Document {
+            elements: vec![empty],
+            ..Default::default()
+        };
+        s.open_export(ExportFormat::Png);
+        s.set_export_scope(ExportScope::Scene("e".into()));
+        s.start_export(&mut Tx::default());
+        assert_eq!(
+            s.export.error.as_deref(),
+            Some("Scene 1 holds no elements to export.")
+        );
     }
 }

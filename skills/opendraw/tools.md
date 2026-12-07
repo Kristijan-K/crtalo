@@ -22,7 +22,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | Points per stroke | 4,000 |
 | `export` `scale` | 0.05 to 8 |
 | `export` `width` and `height` | 16 to 4096 pixels; give both |
-| `export` and `wait` `seconds` | 2 to 60 for export (default 8; up to 300 with scenes), 0 to 60 for wait (default 20) |
+| `export` and `wait` `seconds` | 2 to 300 for export (default 8), 0 to 60 for wait (default 20) |
 | `export` `speed` | 0.25 to 10; 1 is natural hand pace. Not with `seconds` |
 | `export` `scene_hold` | 0 to 30 seconds; with scenes, replaces each scene's own hold |
 | `list` `limit` | 1 to 200 (default 50) |
@@ -37,7 +37,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `edit_content` edits | 1 to 200 per call |
 | Ordinary table | 2,000 rows and 200 columns |
 | `create_drawing` plan | 1 to 500 elements |
-| `create_drawing` `video` `duration_seconds` | 2 to 60 (up to 300 with frames/scenes) |
+| `create_drawing` `video` `duration_seconds` | 2 to 300 |
 | Jobs running at once | 4; a fifth export is refused until one finishes |
 
 ## Errors and what to do
@@ -493,11 +493,12 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `id` | The drawing. |
 | `format` | `png`, `svg`, `pdf`, `mp4` or `gif`. |
 | `crop` | `drawing` (default), `page`, `all`, an element id, a group name, or a scene id (the scene's rectangle exactly). |
+| `scope` | `everything` (default), `scenes`, `outside`, or a scene id. `scenes` draws only the elements a scene holds, as a presentation shows them; `outside` draws only the elements no scene holds; a scene id draws only that scene's elements, framed to its rectangle. |
 | `scale` | Pixels per world unit (0.05 to 8). Default: the longer side is 1600 pixels. Not with `width`/`height` or `chrome`. |
 | `width`, `height` | An exact output size in pixels, 16 to 4096 on each side; give both. The target is fitted into it, never distorted. |
 | `theme` | `light` or `dark`. |
 | `paper` | A colour, or `none` for a transparent background. |
-| `seconds` | Length of a replay, 2 to 60 (default 8), for `mp4` and `gif`; up to 300 when the drawing has scenes. Not with `speed`. |
+| `seconds` | Length of a replay, 2 to 300 (default 8), for `mp4` and `gif`. Not with `speed`. |
 | `speed` | `mp4` and `gif`: drawing speed from 0.25 to 10, where 1 is natural hand pace and 2 draws twice as fast. The length follows the drawing; give either `seconds` or `speed`, not both. A short drawing may then be shorter than 2 seconds. |
 | `scene_hold` | With `camera` `scenes`: seconds to hold on every scene, 0 to 30, replacing each scene's own hold. |
 | `camera` | `mp4` and `gif`. `auto` (default): scenes when the drawing has scenes or frames, otherwise `fixed`. `scenes`: the camera glides from scene to scene, and needs scenes or frames; `crop` does not frame it. `fixed`: the whole drawing or `crop` in one frame. |
@@ -507,7 +508,7 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `chrome` | Off by default. `true` draws the app window frame with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. Not with a crop other than `drawing`, or with `scale`/`width`/`height`. A drawn frame, not a screen recording. |
 | `ui_script` | With `chrome`: up to 300 synthetic clicks, drags and keys replayed on a copy of the app, not recorded from a person. See `export-and-replay.md`. |
 
-Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.
+Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `scope`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.
 
 ### `wait`
 
@@ -549,7 +550,7 @@ Builds a whole simple diagram or hand drawing from one plan, in one call. The dr
 | Argument | Meaning |
 |---|---|
 | `plan` | `{title, elements}`. `elements` is a list of 1 to 500 items, each with `id`, `kind`, `x`, `y`, `w`, `h`, and optionally `label`, `points`, `d`, `style` (`stroke`, `fill`, `stroke_width`, `corner_radius`) and `bindings` (`start_id`, `end_id`). |
-| `video` | `{duration_seconds, show_tip, chrome, camera, captions, rest}`: makes a reconstructed replay video when given. `duration_seconds` is 2 to 60 (up to 300 when the plan has frames/scenes). `camera` is `auto`, `fixed` or `scenes`; `captions` labels scenes; `rest` is `overview`, `first` or `skip`. `chrome` (off by default) draws the app window frame, with its toolbar and panels, around the replay; it is not a screen recording. |
+| `video` | `{duration_seconds, show_tip, chrome, camera, captions, rest}`: makes a reconstructed replay video when given. `duration_seconds` is 2 to 300. `camera` is `auto`, `fixed` or `scenes`; `captions` labels scenes; `rest` is `overview`, `first` or `skip`. `chrome` (off by default) draws the app window frame, with its toolbar and panels, around the replay; it is not a screen recording. |
 
 Element kinds: `rect`, `ellipse`, `diamond`, `arrow`, `line`, `text`, `freehand`, `sticky`, `frame`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`. `points` are local to `x` and `y`; an arrow or line needs at least two. Arrows, labelled boxes, frames, sticky notes and UI kinds make a clean diagram; plain shapes and freehand strokes are a hand drawing. There is no fill unless `style.fill` is set.
 

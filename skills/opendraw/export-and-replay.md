@@ -17,11 +17,12 @@ A replay is reconstructed from the drawing's elements and recorded strokes. It i
 ## Options
 
 - `crop`: `drawing` (the default: the ink, with padding), `all` (the same as `drawing`), `page` (the whole canvas), or an element id or group name (that element's bounds). A video cropped to an element includes the pen's travel to it. A scene id frames that scene's rectangle exactly; a scene has no ink, so the ink is not used.
+- `scope`: `everything` (the default), `scenes`, `outside`, or a scene id. `scenes` draws only the elements the scenes hold, which is what a presentation shows; `outside` draws only the elements no scene holds, the closing overview; a scene id draws only that scene's elements and frames its own rectangle. A picture of a presentation is `{"format":"pdf","scope":"scenes"}`; everything on one large picture is the default `{"format":"png"}`.
 - `scale`: pixels per world unit, from 0.05 to 8. Without it the longer side of the picture is 1600 pixels; the answer's `frame.pixels` shows the size. Do not combine it with `width`/`height` or `chrome`.
 - `width`, `height`: an exact output size, 16 to 4096 pixels on each side; give both. The crop is fitted into the output, centred and never distorted. A portrait video is `width` smaller than `height`. The answer's `frame.pixels` shows the result.
 - `theme`: `light` or `dark`. Pass it explicitly when the result must repeat.
 - `paper`: a colour such as `#fbf8f1`, or `none` for a transparent background (the PNG is RGBA).
-- `seconds`: the length of a replay, from 2 to 60 (default 8), for `mp4` and `gif`. With scenes it goes up to 300.
+- `seconds`: the length of a replay, from 2 to 300 (default 8), for `mp4` and `gif`.
 - `speed`: for `mp4` and `gif`, a drawing speed from 0.25 to 10 where 1 is natural hand pace. The length follows the drawing; give either `seconds` or `speed`, not both. A short drawing at a high speed can be under 2 seconds.
 - `scene_hold`: with scenes, hold on every scene for 0 to 30 seconds, replacing each scene's own hold. When given without `seconds` or `speed`, the replay runs at natural pace (`speed: 1`) so the hold is the only timing change.
 - `camera`: `auto`, `fixed` or `scenes`. `auto` (the default) uses the scenes when the drawing has any, or its frames, and otherwise a fixed camera. `fixed` frames the whole drawing (or `crop`) for the whole replay. `scenes` moves the camera between scenes in order.
@@ -68,7 +69,7 @@ Rendering takes time and can be longer than one `wait`. A 12-second replay of th
 Each drawing has a folder, `jobs/<id>/`, inside the service's data folder. The default data folder is `$XDG_DATA_HOME/opendraw` (usually `~/.local/share/opendraw`); `--data-dir` changes it for the service. The folder holds:
 
 - `drawing.rune-canvas.json`: the document. The person can open it in the app.
-- `export-<crop>-001.png` (or `.svg`, `.pdf`, `.mp4`, `.gif`): one file per export, numbered so an earlier export is never overwritten.
+- `export-<crop>-001.png` (or `.svg`, `.pdf`, `.mp4`, `.gif`): one file per export, numbered so an earlier export is never overwritten. A scoped export names the scope too, as in `export-drawing-scenes-001.pdf`.
 - `preview.png`: the last picture that `look` made.
 - For a `create_drawing` plan with `video`: `replay.mp4` and `preview.png`.
 

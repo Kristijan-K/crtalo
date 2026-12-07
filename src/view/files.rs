@@ -648,7 +648,9 @@ fn footer(d: &FilesDialog, p: &Palette) -> El {
             None => "Double-click a drawing, or select it and press Enter".into(),
         }
     } else {
-        d.target().map(|t| files::display(&t)).unwrap_or_default()
+        d.target()
+            .map(|t| format!("Saves to {}", files::display(&t)))
+            .unwrap_or_default()
     };
     out.child(
         row()

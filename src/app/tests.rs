@@ -511,7 +511,8 @@ fn spinner_advances_by_elapsed_time_not_poll_frequency() {
 #[test]
 fn keyboard_and_dialogs_route_new_open_and_save_as() {
     let dir = test_directory("shortcuts");
-    let target = dir.join("named.rune-canvas.json");
+    let drawings = dir.join("Drawings");
+    let target = drawings.join("named.rune-canvas.json");
     let mut rt = Runtime::new(
         state(),
         view::view,
@@ -555,7 +556,7 @@ fn keyboard_and_dialogs_route_new_open_and_save_as() {
     assert!(target.exists());
     // The saved drawing and its folder are now the most recent.
     assert_eq!(rt.state.recents.files[0].path, target);
-    assert_eq!(rt.state.recents.folders[0].path, dir);
+    assert_eq!(rt.state.recents.folders[0].path, drawings);
     rt.key(command('n', false));
     rt.frame(0.016);
     assert_eq!(rt.state.store.document, Document::default());
@@ -569,7 +570,7 @@ fn keyboard_and_dialogs_route_new_open_and_save_as() {
         let dialog = rt.state.files.as_ref().unwrap();
         assert_eq!(dialog.mode, files::FilesMode::Open);
         // A new drawing starts in the most recent folder, with the recent drawing previewed.
-        assert_eq!(dialog.folder, dir);
+        assert_eq!(dialog.folder, drawings);
         assert_eq!(dialog.previews[0].path, target);
         assert!(!dialog.previews[0].missing);
         assert_eq!(dialog.entries[0].path, target);
@@ -637,7 +638,7 @@ fn the_files_dialog_browses_folders_refuses_taken_names_and_closes_on_escape() {
     rt.update(|s, _| s.files_confirm());
     rt.frame(0.016);
     assert!(rt.state.modal == Modal::None);
-    let first = dir.join("plan.rune-canvas.json");
+    let first = dir.join("Drawings").join("plan.rune-canvas.json");
     assert_eq!(rt.state.file.as_ref(), Some(&first));
     let before = std::fs::read(&first).unwrap();
     rt.update(|s, tx| s.save_as(tx));
@@ -659,8 +660,11 @@ fn the_files_dialog_browses_folders_refuses_taken_names_and_closes_on_escape() {
         s.files_confirm();
     });
     rt.frame(0.016);
-    assert!(dir.join("made").is_dir());
-    assert_eq!(rt.state.files.as_ref().unwrap().folder, dir.join("made"));
+    assert!(dir.join("Drawings").join("made").is_dir());
+    assert_eq!(
+        rt.state.files.as_ref().unwrap().folder,
+        dir.join("Drawings").join("made")
+    );
     // A typed path goes to a folder; Escape first leaves the path, then closes the dialog.
     let typed = dir.display().to_string();
     rt.update(move |s, tx| {
@@ -678,6 +682,36 @@ fn the_files_dialog_browses_folders_refuses_taken_names_and_closes_on_escape() {
     rt.key(key(Key::Escape));
     rt.frame(0.016);
     assert!(rt.state.modal == Modal::None && rt.state.files.is_none());
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn an_export_of_a_saved_drawing_starts_in_its_exports_folder() {
+    let dir = test_directory("export-folder");
+    let drawings = dir.join("Drawings");
+    std::fs::create_dir_all(&drawings).unwrap();
+    let file = drawings.join("plan.rune-canvas.json");
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.frame(0.0);
+    rt.update(move |s, _| {
+        s.save_named(file.clone(), false).unwrap();
+        s.open_export(ExportFormat::Png);
+    });
+    rt.frame(0.016);
+    rt.update(|s, tx| s.start_export(tx));
+    let (kind, options) = rt.file_dialog().expect("the export asks where to save");
+    assert_eq!(kind, rune::FileDialogKind::Save);
+    assert_eq!(options.directory, Some(dir.join("Exports")));
+    assert!(dir.join("Exports").is_dir());
     drop(rt);
     std::fs::remove_dir_all(dir).unwrap();
 }

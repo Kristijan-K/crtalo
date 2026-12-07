@@ -989,6 +989,9 @@ fn the_export_dialog_offers_every_supported_format_and_size_choice() {
         "export-format-pdf",
         "export-format-mp4",
         "export-format-gif",
+        "export-scope-everything",
+        "export-scope-scenes",
+        "export-scope-outside",
         "export-crop-drawing",
         "export-crop-page",
         "export-crop-selection",
@@ -1022,6 +1025,43 @@ fn the_export_dialog_offers_every_supported_format_and_size_choice() {
     );
     click(&mut rt, "export-cancel");
     assert_eq!(rt.state.modal, crate::app::Modal::None);
+}
+
+#[test]
+fn the_export_dialog_offers_a_content_scope_and_each_numbered_scene() {
+    let mut s = two_clusters();
+    for (i, (x, y)) in [(150.0, 250.0), (750.0, 250.0)].iter().enumerate() {
+        let mut scene = crate::scene::Element::new("scene", *x, *y);
+        scene.id = format!("s{i}");
+        scene.w = 300.0;
+        scene.h = 150.0;
+        scene.label = Some(format!("Part {}", i + 1));
+        scene.scene = Some(crate::scene::SceneSettings {
+            order: i as u32 + 1,
+            ..Default::default()
+        });
+        s.store.document.elements.push(scene);
+    }
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    rt.state.open_export(crate::app::ExportFormat::Png);
+    rt.frame(0.02);
+    click(&mut rt, "export-scope-scenes");
+    assert_eq!(
+        rt.state.export.scope,
+        crate::export::spec::ExportScope::Scenes
+    );
+    assert!(has(&rt, "export-scope-all-scenes"));
+    assert!(has(&rt, "export-scope-scene-0") && has(&rt, "export-scope-scene-1"));
+    click(&mut rt, "export-scope-scene-1");
+    assert_eq!(
+        rt.state.export.scope,
+        crate::export::spec::ExportScope::Scene("s1".into())
+    );
+    click(&mut rt, "export-scope-everything");
+    assert_eq!(
+        rt.state.export.scope,
+        crate::export::spec::ExportScope::Everything
+    );
 }
 
 #[test]

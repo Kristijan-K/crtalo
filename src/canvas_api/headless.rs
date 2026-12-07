@@ -1296,6 +1296,10 @@ struct ServiceHost {
     dir: PathBuf,
     /// The crop the export was asked for; it names the file.
     crop: String,
+    /// The content scope, which names the file when it is not everything.
+    scope: String,
+    /// The ids the scope draws; empty when the scope is everything.
+    only: Vec<String>,
 }
 
 impl ServiceHost {
@@ -1355,11 +1359,16 @@ impl Host for ServiceHost {
             paper: request.paper.as_deref(),
             plain: true,
             grid: false,
-            only: &[],
+            only: &self.only,
             mine: mine.as_ref(),
         };
         let extension = request.format.extension();
-        let path = export_file(&self.dir, &self.crop, extension);
+        let label = if self.scope == "everything" {
+            self.crop.clone()
+        } else {
+            format!("{}-{}", self.crop, self.scope)
+        };
+        let path = export_file(&self.dir, &label, extension);
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -1374,6 +1383,7 @@ impl Host for ServiceHost {
         if request.chrome {
             answer["chrome"] = json!(true);
         }
+        answer["scope"] = json!(self.scope);
         answer["camera"] = json!(if request.motion.scenes {
             "scenes"
         } else {
@@ -1393,6 +1403,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             ("id", &[]),
             ("format", &[]),
             ("crop", &[]),
+            ("scope", &[]),
             ("scale", &[]),
             ("width", &[]),
             ("height", &[]),
@@ -1428,6 +1439,9 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let crop = a
         .text("crop", 128, &mut p)
         .unwrap_or_else(|| "drawing".into());
+    let scope = a
+        .text("scope", 128, &mut p)
+        .unwrap_or_else(|| "everything".into());
     let scale = a.number("scale", 0.05..=8.0, &mut p);
     let width = a
         .number(
@@ -1508,7 +1522,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let seconds = seconds_given.unwrap_or(8.0) as f64;
     let show_tip = a.flag("show_tip", &mut p).unwrap_or(false);
     let chrome = a.flag("chrome", &mut p).unwrap_or(false);
-    let camera = a
+    let mut camera = a
         .one_of(
             "camera",
             &spec::Camera::NAMES,
@@ -1547,18 +1561,43 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         return Err(failure("The drawing is busy; wait first"));
     }
     // Scenes and frames are known only now, and a longer replay needs them.
-    let has_scenes = !crate::scenes::scenes(&draft.document).is_empty();
-    let scenes_used =
-        format.is_some_and(ExportFormat::is_video) && camera.follows_scenes(has_scenes);
-    let motion = spec::Motion {
-        scenes: scenes_used,
-        captions,
-        rest,
-        scene_hold: scene_hold.filter(|_| scenes_used),
+    let scene_list = crate::scenes::scenes(&draft.document);
+    let has_scenes = !scene_list.is_empty();
+    let mut late = Problems::default();
+    let scope = match scope.as_str() {
+        "everything" | "all" => spec::ExportScope::Everything,
+        "scenes" => spec::ExportScope::Scenes,
+        "outside" => spec::ExportScope::Outside,
+        id if scene_list.iter().any(|scene| scene.id == id) => {
+            spec::ExportScope::Scene(id.to_string())
+        }
+        _ => {
+            late.add(
+                "scope",
+                "expected everything, scenes, outside, or the id of a scene",
+            );
+            spec::ExportScope::Everything
+        }
     };
-    let mut notes: Vec<String> = Vec::new();
-    if scenes_used && crop != "drawing" && args.get("crop").is_some() {
-        notes.push("The camera follows the scenes, so crop does not frame the replay; it only sets the drawing's size.".into());
+    if scope != spec::ExportScope::Everything && scene_list.is_empty() {
+        late.add(
+            "scope",
+            "the drawing has no scenes; use scope \"everything\"",
+        );
+    }
+    let mut only = plan::scope_ids(&draft.document, &scope).unwrap_or_default();
+    if scope != spec::ExportScope::Everything && only.is_empty() {
+        late.add(
+            "scope",
+            match &scope {
+                spec::ExportScope::Scenes => "the scenes hold no elements to export".into(),
+                spec::ExportScope::Scene(id) => {
+                    format!("scene {id:?} holds no elements to export")
+                }
+                spec::ExportScope::Outside => "no element is outside every scene".into(),
+                spec::ExportScope::Everything => unreachable!(),
+            },
+        );
     }
     let (content, selected) = match crop.as_str() {
         "page" | "canvas" => (spec::Crop::Page, None),
@@ -1571,19 +1610,63 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         }
     };
     if chrome && content != spec::Crop::Drawing {
-        let mut late = Problems::default();
         late.add(
             "crop",
             "the app window shows the whole drawing; use crop \"drawing\"",
         );
-        checked(late)?;
+    }
+    if chrome && scope != spec::ExportScope::Everything {
+        late.add(
+            "scope",
+            "the app window shows the whole drawing; use scope \"everything\"",
+        );
+    }
+    checked(late)?;
+    // One scene or the world outside them has no scene camera to follow: stay on its frame.
+    let requested_camera = camera;
+    if matches!(
+        scope,
+        spec::ExportScope::Scene(_) | spec::ExportScope::Outside
+    ) {
+        camera = spec::Camera::Fixed;
+    }
+    let scenes_used =
+        format.is_some_and(ExportFormat::is_video) && camera.follows_scenes(has_scenes);
+    let motion = spec::Motion {
+        scenes: scenes_used,
+        captions,
+        rest,
+        scene_hold: scene_hold.filter(|_| scenes_used),
+    };
+    // A scene camera needs its (invisible) scene elements inside the filtered shot.
+    if !only.is_empty() && scenes_used {
+        only.extend(scene_list.iter().map(|scene| scene.id.clone()));
+    }
+    let scope_name = match &scope {
+        spec::ExportScope::Everything => "everything".to_string(),
+        spec::ExportScope::Scenes => "scenes".to_string(),
+        spec::ExportScope::Outside => "outside".to_string(),
+        spec::ExportScope::Scene(id) => id.clone(),
+    };
+    let mut notes: Vec<String> = Vec::new();
+    if scenes_used && crop != "drawing" && args.get("crop").is_some() {
+        notes.push("The camera follows the scenes, so crop does not frame the replay; it only sets the drawing's size.".into());
+    }
+    if camera != requested_camera
+        && matches!(
+            scope,
+            spec::ExportScope::Scene(_) | spec::ExportScope::Outside
+        )
+    {
+        notes.push("The content scope is one area, so the camera stays fixed on it.".into());
     }
     // A scene has no ink: its crop is its rectangle, exactly, and takes no video padding.
     let scene = crate::canvas_api::scenes::frame_of(&draft.document, &crop);
     let mut target = match scene {
         Some(rect) => rect,
-        None => plan::content_target(
+        None => plan::scope_target(
             &draft.document,
+            &scope,
             content,
             selected.as_deref().unwrap_or(&[]),
             draft.canvas,
@@ -1591,11 +1674,12 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     };
     if format.is_some_and(ExportFormat::is_video) && scene.is_none() {
         let hand = crate::app::hand::saved();
-        target = plan::video_target(
+        target = plan::scope_video_target(
             &draft.document,
+            &scope,
             content,
             target,
-            selected.as_deref(),
+            selected.as_deref().unwrap_or(&[]),
             show_tip,
             hand.as_ref(),
         );
@@ -1683,12 +1767,14 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         motion,
         speed,
     };
-    let scene_count = crate::scenes::scenes(&draft.document).len();
+    let scene_count = scene_list.len();
     let camera_used = if scenes_used { "scenes" } else { "fixed" };
     let host = || ServiceHost {
         local: render::LocalHost::new(dir.clone(), asset_dir(&dir), &draft.assets),
         dir: dir.clone(),
         crop: crop.clone(),
+        scope: scope_name.clone(),
+        only: only.clone(),
     };
     if matches!(
         request.format,
@@ -1728,6 +1814,8 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             local: render::LocalHost::new(dir.clone(), asset_dir(&dir), &draft.assets),
             dir: dir.clone(),
             crop,
+            scope: scope_name,
+            only,
         };
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             host.export(&draft.document, &request)
@@ -2018,6 +2106,8 @@ mod tests {
             local: render::LocalHost::new(dir.to_path_buf(), asset_dir(dir), &draft.assets),
             dir: dir.to_path_buf(),
             crop: "drawing".into(),
+            scope: "everything".into(),
+            only: Vec::new(),
         };
         let folders = host.image_folders();
         assert!(folders.contains(&embedded_cache(dir)));
@@ -2781,7 +2871,15 @@ mod tests {
         e.points = vec![[0.0, 0.0], [100.0, 0.0]];
         d.elements.push(e);
         let target = look::padded(look::ink_bounds(&d).unwrap());
-        let target = plan::video_target(&d, spec::Crop::Drawing, target, None, true, None);
+        let target = plan::scope_video_target(
+            &d,
+            &spec::ExportScope::Everything,
+            spec::Crop::Drawing,
+            target,
+            &[],
+            true,
+            None,
+        );
         let shown = plan::frame(target, None, None, 1600).world;
         for time in [0.05, 0.2, 0.4, 0.6, 0.8] {
             let moment = crate::replay::moment(&d, time, Some(1.0), true);
@@ -2810,7 +2908,15 @@ mod tests {
         }
         for show_tip in [false, true] {
             let target = look::padded(look::ink_bounds(&d).unwrap());
-            let target = plan::video_target(&d, spec::Crop::Drawing, target, None, show_tip, None);
+            let target = plan::scope_video_target(
+                &d,
+                &spec::ExportScope::Everything,
+                spec::Crop::Drawing,
+                target,
+                &[],
+                show_tip,
+                None,
+            );
             let shown = plan::frame(target, None, None, 1600).world;
             for step in 0..100 {
                 let time = step as f32 * 0.12;
@@ -2854,7 +2960,15 @@ mod tests {
         let target = look::padded(look::ink_bounds(&d).unwrap());
         let mut pieces = 0;
         for show_tip in [false, true] {
-            let target = plan::video_target(&d, spec::Crop::Drawing, target, None, show_tip, None);
+            let target = plan::scope_video_target(
+                &d,
+                &spec::ExportScope::Everything,
+                spec::Crop::Drawing,
+                target,
+                &[],
+                show_tip,
+                None,
+            );
             let shown = plan::frame(target, None, None, 1600).world;
             for step in 0..60 {
                 let time = step as f32 * 0.1;
@@ -2955,33 +3069,32 @@ mod tests {
     }
 
     #[test]
-    fn a_video_past_a_minute_needs_scenes_and_auto_picks_them_when_present() {
+    fn a_video_may_run_five_minutes_with_or_without_scenes() {
         let plain = JobFixture::new();
-        let error = plain
+        // A plain two-minute replay is accepted now: the camera stays fixed and the job starts.
+        let started = plain
             .call(
                 "export",
                 json!({"format":"mp4","seconds":120,"camera":"fixed"}),
             )
+            .unwrap();
+        assert_eq!(started["camera"], "fixed");
+        let _ = plain.call("wait", json!({"seconds":30}));
+        let long = plain
+            .call(
+                "export",
+                json!({"format":"mp4","seconds":301,"camera":"fixed"}),
+            )
             .unwrap_err();
-        assert!(error.to_string().contains("60"), "{error}");
+        assert!(long.to_string().contains("300"), "{long}");
 
         let framed = JobFixture::new();
         three_frames(&framed);
-        // Auto follows the frames, so 120 seconds is accepted and the reply names the camera.
-        let started = framed
-            .call("export", json!({"format":"mp4","seconds":120}))
-            .unwrap();
-        assert_eq!(started["camera"], "scenes");
-        assert_eq!(started["scenes"], 3);
-        // Let the render finish before the fixture is removed.
-        let _ = framed.call("wait", json!({"seconds":30}));
-        let fixed = framed
-            .call(
-                "export",
-                json!({"format":"mp4","seconds":120,"camera":"fixed"}),
-            )
+        // Scenes share the same five-minute ceiling.
+        let long = framed
+            .call("export", json!({"format":"mp4","seconds":301}))
             .unwrap_err();
-        assert!(fixed.to_string().contains("60"), "{fixed}");
+        assert!(long.to_string().contains("300"), "{long}");
     }
 
     #[test]
