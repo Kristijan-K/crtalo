@@ -1141,6 +1141,125 @@ fn a_long_layer_name_is_cut_before_the_row_buttons() {
     );
 }
 
+/// A drawing of `n` labelled boxes, the last one on top of the list.
+fn long_list(n: usize) -> AppState {
+    let mut s = state();
+    for i in 0..n {
+        s.store
+            .document
+            .elements
+            .push(labelled(&format!("e{i}"), &format!("Row {i}")));
+    }
+    s.layers_panel = true;
+    s
+}
+
+fn mounted_rows(rt: &Runtime<AppState>) -> usize {
+    rt.elements()
+        .iter()
+        .filter(|e| {
+            e.key
+                .as_deref()
+                .is_some_and(|k| k.starts_with("layer-row-"))
+        })
+        .count()
+}
+
+fn element_flags(rt: &Runtime<AppState>, id: &str) -> (bool, bool) {
+    let e = rt
+        .state
+        .store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == id)
+        .unwrap();
+    (e.locked, e.hidden)
+}
+
+#[test]
+fn a_long_layer_list_mounts_only_the_rows_on_screen() {
+    let rt = rt_sized(long_list(300), 1200.0, 800.0);
+    let mounted = mounted_rows(&rt);
+    assert!(
+        mounted > 0 && mounted < 100,
+        "{mounted} of 300 rows are mounted"
+    );
+    assert!(has(&rt, "layer-row-e299"), "the top row is on screen");
+    assert!(
+        !has(&rt, "layer-row-e0"),
+        "a row at the bottom is offscreen"
+    );
+}
+
+#[test]
+fn selecting_locking_and_hiding_work_on_a_long_list() {
+    let mut rt = rt_sized(long_list(300), 1200.0, 800.0);
+    click(&mut rt, "layer-name-e299");
+    assert_eq!(rt.state.selected, ["e299"]);
+    click(&mut rt, "layer-lock-e298");
+    click(&mut rt, "layer-hide-e297");
+    assert_eq!(
+        element_flags(&rt, "e298"),
+        (true, false),
+        "the lock toggle locks its row"
+    );
+    assert_eq!(
+        element_flags(&rt, "e297"),
+        (false, true),
+        "the hide toggle hides its row"
+    );
+    assert_eq!(element_flags(&rt, "e299"), (false, false));
+}
+
+#[test]
+fn renaming_a_row_of_a_long_list_saves_on_enter() {
+    let mut s = long_list(300);
+    s.renaming = Some(("e299".into(), rune::TextEdit::new("Old".to_string())));
+    let mut rt = rt_sized(s, 1200.0, 800.0);
+    click(&mut rt, "layer-rename-e299");
+    rt.key(key(rune::Key::Text("x".into())));
+    rt.frame(0.02);
+    rt.key(key(rune::Key::Enter));
+    rt.frame(0.02);
+    assert!(rt.state.renaming.is_none(), "Enter closes the rename");
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .elements
+            .last()
+            .unwrap()
+            .label
+            .as_deref(),
+        Some("Oldx")
+    );
+}
+
+#[test]
+fn a_row_still_acts_on_its_own_element_after_rows_are_added_above_it() {
+    let mut rt = rt_sized(long_list(300), 1200.0, 800.0);
+    // A click rebuilds the list; the new element then becomes the top row, above e298.
+    click(&mut rt, "layer-name-e299");
+    rt.state
+        .store
+        .document
+        .elements
+        .push(labelled("new", "New"));
+    click(&mut rt, "layer-name-e299");
+    click(&mut rt, "layer-lock-e298");
+    assert_eq!(
+        element_flags(&rt, "e298").0,
+        true,
+        "the row for e298 locks e298"
+    );
+    assert_eq!(
+        element_flags(&rt, "new").0,
+        false,
+        "the element added above is untouched"
+    );
+}
+
 fn inside(inner: [f32; 4], outer: [f32; 4]) -> bool {
     inner[0] >= outer[0]
         && inner[1] >= outer[1]

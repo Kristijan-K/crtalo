@@ -851,3 +851,104 @@ fn a_spot_on_a_picture_stays_on_its_pixel_through_a_crop() {
         [250.0, 250.0]
     ));
 }
+
+/// The painted bounds of `e` from the cache, and from the uncached computation.
+fn cached_and_plain(e: &Element) -> ([f32; 4], [f32; 4]) {
+    let doc = document([e.clone()]);
+    let strokes = paths(&Index::new(&doc), e);
+    (painted_bounds(e, &strokes), painted(e, &strokes, false))
+}
+
+fn same_bits(a: [f32; 4], b: [f32; 4]) -> bool {
+    a.map(f32::to_bits) == b.map(f32::to_bits)
+}
+
+#[test]
+fn cached_ink_bounds_match_the_uncached_ones_bit_for_bit() {
+    use crate::scene::{Brush, Hand};
+    let text = [
+        include_str!("../tests/fixtures/showcase.json"),
+        include_str!("../tests/fixtures/legacy-plan-fox.json"),
+        include_str!("../tests/fixtures/golden/strokes.json"),
+    ];
+    let mut elements: Vec<Element> = text
+        .into_iter()
+        .flat_map(|t| serde_json::from_str::<Document>(t).unwrap().elements)
+        .filter(|e| e.kind == "freehand")
+        .collect();
+    for hand in [Hand::Clean, Hand::Sketch, Hand::Mine] {
+        for brush in [Brush::Ink, Brush::Marker] {
+            let mut line = Element::new("freehand", 40.0, 60.0);
+            line.points = vec![[0.0, 0.0], [120.0, 30.0], [240.0, -10.0]];
+            line.style.stroke_width = 3.0;
+            (line.brush, line.hand) = (Some(brush), Some(hand));
+            let mut curve = line.clone();
+            curve.points.clear();
+            curve.d = Some("M0 0 C 50 -40 100 40 150 0".into());
+            elements.extend([line, curve]);
+        }
+    }
+    assert!(elements.len() > 20, "{} freehand strokes", elements.len());
+    for e in &elements {
+        let (first, plain) = cached_and_plain(e);
+        // The second call is a cache hit.
+        let (second, _) = cached_and_plain(e);
+        assert!(same_bits(first, plain), "{}: {first:?} != {plain:?}", e.id);
+        assert!(
+            same_bits(second, plain),
+            "{}: {second:?} != {plain:?}",
+            e.id
+        );
+    }
+}
+
+#[test]
+fn a_cached_ink_outline_is_not_reused_after_an_input_changes() {
+    use crate::scene::{Brush, Hand};
+    let mut base = Element::new("freehand", 30.0, 50.0);
+    base.id = "stale".into();
+    base.points = vec![[0.0, 0.0], [200.0, 40.0], [300.0, 0.0]];
+    base.style.stroke_width = 4.0;
+    base.brush = Some(Brush::Ink);
+    base.hand = Some(Hand::Sketch);
+    let changes: Vec<(&str, fn(&mut Element))> = vec![
+        ("points", |e| e.points[1][1] += 25.0),
+        ("d", |e| e.d = Some("M0 0 C 80 -60 160 60 240 0".into())),
+        ("stroke_width", |e| e.style.stroke_width = 30.0),
+        ("rotation", |e| e.rotation = 45.0),
+        ("x", |e| e.x += 90.0),
+        ("brush", |e| e.brush = Some(Brush::Marker)),
+        ("hand", |e| e.hand = Some(Hand::Loose)),
+        ("closed", |e| e.closed = true),
+    ];
+    // Fill the cache with the original first.
+    let (before, plain) = cached_and_plain(&base);
+    assert!(same_bits(before, plain));
+    for (name, change) in changes {
+        let mut e = base.clone();
+        change(&mut e);
+        let (cached, plain) = cached_and_plain(&e);
+        assert!(same_bits(cached, plain), "{name}: {cached:?} != {plain:?}");
+        assert!(!same_bits(plain, before), "{name} should move the outline");
+    }
+    // Going back to the original is still right.
+    let (again, _) = cached_and_plain(&base);
+    assert!(same_bits(again, before));
+}
+
+#[test]
+fn the_ink_cache_stays_bounded() {
+    let mut cache = HashMap::new();
+    let total = INK_CACHE_LIMIT as u64 * 2 + 5;
+    for key in 0..total {
+        let bounds = [key as f32, 0.0, 1.0, 1.0];
+        assert_eq!(remember(&mut cache, key, || Some(bounds)), Some(bounds));
+        assert!(cache.len() <= INK_CACHE_LIMIT, "{} entries", cache.len());
+    }
+    // A key still held is answered without computing it again.
+    let last = total - 1;
+    assert_eq!(
+        remember(&mut cache, last, || unreachable!("cached")),
+        Some([last as f32, 0.0, 1.0, 1.0])
+    );
+}

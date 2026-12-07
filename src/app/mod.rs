@@ -278,6 +278,8 @@ pub struct AppState {
     /// A Space pan that outlived its drag: the toolkit can end a drag when a held key repeats, so
     /// the pan goes on from pointer moves while Space and a button stay down. See gesture.rs.
     space_pan: Option<crate::geometry::Point>,
+    /// When the view last moved and has not been saved yet. See `document.rs`.
+    view_moved_at: Option<Instant>,
     /// A connector whose first click was made and whose second is awaited. See gesture.rs.
     pending_connector: Option<gesture::PendingConnector>,
     /// World-space neighbour-snap guide lines to draw while a selection is being dragged.
@@ -512,6 +514,7 @@ impl AppState {
             gesture: None,
             space_held: false,
             space_pan: None,
+            view_moved_at: None,
             pending_connector: None,
             snap_guides: Vec::new(),
             laser_trail: Vec::new(),
@@ -726,6 +729,10 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let now = Instant::now();
     let presenting = s.presentation_busy(now);
     s.tick_recovery(now);
+    // A moved view is saved once it has been still for a while, so wake for that moment.
+    if let Some(wait) = s.tick_view_save(now) {
+        tx.wake_after(wait);
+    }
     let theme_changed = s.theme_tick(now, tx);
     let previews = s.files_poll();
     // A zoom that has just stopped waits for its drawings to be rebuilt, so the window wakes then.

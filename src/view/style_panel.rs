@@ -173,12 +173,25 @@ fn choice_row<T: Copy + PartialEq + 'static>(
     r
 }
 
-/// A row of icon buttons (brush, fill style).
+/// What a brush is for, shown when the pointer rests on its button.
+fn brush_tip(brush: Brush) -> Option<&'static str> {
+    match brush {
+        Brush::Pencil => Some("Soft, grainy line that lets the paper show through"),
+        Brush::Ink => Some("Solid line that tapers to a fine point"),
+        Brush::Brush => Some("Swells and tapers dramatically with your stroke"),
+        Brush::Marker => Some("Flat, even felt-tip width; overlaps deepen the colour"),
+        _ => None,
+    }
+}
+
+/// A row of icon buttons (brush, hand, fill style). `tip` gives a longer explanation for an
+/// option; without one the button's own name is the tooltip.
 fn icon_choice_row<T: Copy + PartialEq + 'static>(
     key: &'static str,
     options: &'static [(T, &'static str, &'static str)],
     current: Mixed<T>,
     p: &Palette,
+    tip: impl Fn(T) -> Option<&'static str>,
     on: impl Fn(&mut AppState, T) + Clone + 'static,
 ) -> El {
     let mut r = row().key(key).gap(4.0);
@@ -186,6 +199,7 @@ fn icon_choice_row<T: Copy + PartialEq + 'static>(
         let active = current == Mixed::Value(*opt);
         let on = on.clone();
         let opt = *opt;
+        let help = tip(opt).unwrap_or(*name);
         r = r.child(
             col()
                 .key(format!("{key}-{name}"))
@@ -197,7 +211,7 @@ fn icon_choice_row<T: Copy + PartialEq + 'static>(
                 .role("button")
                 .label(*name)
                 .focusable(true)
-                .help(*name)
+                .help(help)
                 .child(icon(glyph, if active { p.accent } else { p.ink }))
                 .on_press(move |s: &mut AppState| on(s, opt)),
         );
@@ -559,6 +573,7 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 ],
                 s.brush_value(),
                 p,
+                brush_tip,
                 |s: &mut AppState, b: Brush| s.set_brush(b),
             ),
         ));
@@ -579,6 +594,7 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 ],
                 s.hand_value(),
                 p,
+                |_: Hand| None,
                 |s: &mut AppState, h: Hand| s.set_hand(h),
             ),
         ));
@@ -596,6 +612,7 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
             ],
             fill_style,
             p,
+            |_: FillStyle| None,
             |s: &mut AppState, f: FillStyle| s.set_fill_style(f),
         ));
         if matches!(

@@ -296,7 +296,7 @@ impl AppState {
         let viewport = &mut self.store.document.viewport;
         viewport.pan_x = w / 2.0 - cx * zoom;
         viewport.pan_y = h / 2.0 - cy * zoom;
-        self.queue_save();
+        self.view_changed();
     }
 
     /// Moves a scene one place up (-1) or down (+1) in the replay order. The numbers stay 1 to n.

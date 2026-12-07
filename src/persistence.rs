@@ -86,8 +86,15 @@ pub enum Event {
 }
 
 enum Command {
-    Save { document: Document, revision: u64 },
-    AcceptExternal { revision: u64 },
+    /// A quiet save only moves the view; see `Persistence::save_quiet`.
+    Save {
+        document: Document,
+        revision: u64,
+        quiet: bool,
+    },
+    AcceptExternal {
+        revision: u64,
+    },
     RejectExternal,
     Flush(Sender<Result<(), String>>),
 }
@@ -113,7 +120,21 @@ impl Persistence {
         Self { tx, events }
     }
     pub fn save(&self, document: Document, revision: u64) {
-        let _ = self.tx.send(Command::Save { document, revision });
+        let _ = self.tx.send(Command::Save {
+            document,
+            revision,
+            quiet: false,
+        });
+    }
+    /// Saves a drawing whose only change is its view (where it is panned or zoomed). It reports
+    /// nothing back, so the caller's status and saving flag stay as they are. A save that does
+    /// report back and is still waiting keeps reporting.
+    pub fn save_quiet(&self, document: Document, revision: u64) {
+        let _ = self.tx.send(Command::Save {
+            document,
+            revision,
+            quiet: true,
+        });
     }
     pub fn accept_external(&self, revision: u64) {
         let _ = self.tx.send(Command::AcceptExternal { revision });
@@ -622,6 +643,7 @@ fn save_if_unchanged(
     last_seen: &Option<Vec<u8>>,
     document: &Document,
     confirmed: &mut Option<FileStamp>,
+    checked: &mut CheckedAssets,
 ) -> Result<Vec<u8>, String> {
     let bytes = document_bytes(document)?;
     let _lock = lock_document(path)?;
@@ -630,22 +652,83 @@ fn save_if_unchanged(
     if read_bytes(path)? != *last_seen {
         return Err("File changed before save; autosave paused".into());
     }
-    ensure_assets(path, document)?;
+    ensure_assets_with(path, document, checked)?;
     atomic_write(path, &bytes)?;
     *confirmed = file_stamp(path);
     Ok(bytes)
 }
 
+/// The image files that saves have checked, by folder and name, with the length and time each had
+/// before it was read. While a file keeps them its bytes are the ones checked, so it is not read
+/// again. A new, changed or missing file is still checked, and so is one modified so recently that
+/// a later change could keep its length and time.
+#[derive(Default)]
+struct CheckedAssets {
+    files: HashMap<(PathBuf, String), FileStamp>,
+}
+
+/// A file modified this recently is not trusted to be unchanged by its time alone.
+const RECENT_IMAGE: Duration = Duration::from_secs(2);
+
+impl CheckedAssets {
+    /// Whether `name` in `folder` is still the file that was checked.
+    fn holds(&self, folder: &Path, name: &str) -> bool {
+        let Some(checked) = self.files.get(&(folder.to_path_buf(), name.to_owned())) else {
+            return false;
+        };
+        image_stamp(&folder.join(name)) == Some(*checked)
+    }
+
+    /// Records the stamp a file had before its check read it. Nothing is kept when the file was not
+    /// a regular file or was modified too recently to be trusted.
+    fn remember(&mut self, folder: &Path, name: &str, before: Option<FileStamp>) {
+        let key = (folder.to_path_buf(), name.to_owned());
+        match before {
+            Some((len, modified)) if modified + RECENT_IMAGE <= std::time::SystemTime::now() => {
+                self.files.insert(key, (len, modified));
+            }
+            _ => {
+                self.files.remove(&key);
+            }
+        }
+    }
+}
+
+/// The length and time of an image file, when it is a regular file and not a link.
+fn image_stamp(path: &Path) -> Option<FileStamp> {
+    let meta = fs::symlink_metadata(path).ok()?;
+    if !meta.is_file() {
+        return None;
+    }
+    Some((meta.len(), meta.modified().ok()?))
+}
+
 /// A saved document must not introduce or retain references to missing assets. A drawing that
 /// embeds its images has them checked by `check_embedded`.
 fn ensure_assets(path: &Path, document: &Document) -> Result<(), String> {
+    ensure_assets_with(path, document, &mut CheckedAssets::default())
+}
+
+/// `ensure_assets`, skipping the images `checked` already holds unchanged, and recording the ones
+/// it checks now.
+fn ensure_assets_with(
+    path: &Path,
+    document: &Document,
+    checked: &mut CheckedAssets,
+) -> Result<(), String> {
     if !document.embed_assets {
-        if !assets::missing(document, &assets::folder_for(path)).is_empty() {
+        let folder = assets::folder_for(path);
+        if !assets::missing(document, &folder).is_empty() {
             return Err("An image in this drawing is missing; save paused".into());
         }
         for name in assets::referenced(document) {
-            assets::load_from(&[assets::folder_for(path)], name)
+            if checked.holds(&folder, name) {
+                continue;
+            }
+            let before = image_stamp(&folder.join(name));
+            assets::load_from(std::slice::from_ref(&folder), name)
                 .map_err(|e| format!("An image in this drawing cannot be saved: {e}"))?;
+            checked.remember(&folder, name, before);
         }
     }
     Ok(())
@@ -701,6 +784,14 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
+/// A save the worker has not written yet. A quiet one reports nothing back when written.
+struct Pending {
+    document: Document,
+    revision: u64,
+    at: Instant,
+    quiet: bool,
+}
+
 fn worker(
     path: PathBuf,
     initial: Option<Vec<u8>>,
@@ -711,15 +802,21 @@ fn worker(
 ) {
     let mut last_seen = initial;
     let mut last_saved_revision = initial_revision;
-    let mut pending: Option<(Document, u64, Instant)> = None;
+    let mut pending: Option<Pending> = None;
     let mut external: Option<Vec<u8>> = None;
     let mut paused = false;
     // The size and time of the file when it was last read and found to be `last_seen`. While the
     // file keeps them it is not read again, so a large drawing is not re-read ten times a second.
     let mut confirmed: Option<FileStamp> = None;
+    // The images this worker's saves have checked, so an unchanged one is not read again.
+    let mut verified = CheckedAssets::default();
     loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(Command::Save { document, revision }) => {
+            Ok(Command::Save {
+                document,
+                revision,
+                quiet,
+            }) => {
                 if external.is_some() {
                     paused = true;
                     let _ = tx.send(Event::Conflict(
@@ -727,7 +824,14 @@ fn worker(
                     ));
                     wake(&waker);
                 }
-                pending = Some((document, revision, Instant::now()));
+                // A quiet save replacing one that still reports back must not stop that report.
+                let quiet = quiet && pending.as_ref().is_none_or(|p| p.quiet);
+                pending = Some(Pending {
+                    document,
+                    revision,
+                    at: Instant::now(),
+                    quiet,
+                });
             }
             Ok(Command::AcceptExternal { revision }) => {
                 last_seen = external.take();
@@ -748,17 +852,28 @@ fn worker(
                     ));
                     continue;
                 }
-                if let Some((document, revision, _)) = pending.take() {
-                    match save_if_unchanged(&path, &last_seen, &document, &mut confirmed) {
+                if let Some(saving) = pending.take() {
+                    match save_if_unchanged(
+                        &path,
+                        &last_seen,
+                        &saving.document,
+                        &mut confirmed,
+                        &mut verified,
+                    ) {
                         Ok(bytes) => {
                             last_seen = Some(bytes);
-                            last_saved_revision = revision;
-                            let _ = tx.send(Event::Saved(revision));
+                            last_saved_revision = saving.revision;
+                            if !saving.quiet {
+                                let _ = tx.send(Event::Saved(saving.revision));
+                                wake(&waker);
+                            }
                             let _ = reply.send(Ok(()));
-                            wake(&waker);
                         }
                         Err(e) => {
-                            pending = Some((document, revision, Instant::now()));
+                            pending = Some(Pending {
+                                at: Instant::now(),
+                                ..saving
+                            });
                             paused = true;
                             let _ = tx.send(Event::Error(e.clone()));
                             let _ = reply.send(Err(e));
@@ -771,9 +886,15 @@ fn worker(
                 continue;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
-                if let Some((doc, _, _)) = pending
+                if let Some(saving) = &pending
                     && !paused
-                    && let Err(e) = save_if_unchanged(&path, &last_seen, &doc, &mut confirmed)
+                    && let Err(e) = save_if_unchanged(
+                        &path,
+                        &last_seen,
+                        &saving.document,
+                        &mut confirmed,
+                        &mut verified,
+                    )
                 {
                     eprintln!("OpenDraw: could not save on worker shutdown: {e}");
                 }
@@ -844,20 +965,31 @@ fn worker(
         }
         if pending
             .as_ref()
-            .is_some_and(|(_, _, at)| at.elapsed() >= Duration::from_millis(300))
+            .is_some_and(|saving| saving.at.elapsed() >= Duration::from_millis(300))
         {
-            let Some((document, revision, _)) = pending.take() else {
+            let Some(saving) = pending.take() else {
                 continue;
             };
-            match save_if_unchanged(&path, &last_seen, &document, &mut confirmed) {
+            match save_if_unchanged(
+                &path,
+                &last_seen,
+                &saving.document,
+                &mut confirmed,
+                &mut verified,
+            ) {
                 Ok(bytes) => {
                     last_seen = Some(bytes);
-                    last_saved_revision = revision;
-                    let _ = tx.send(Event::Saved(revision));
-                    wake(&waker);
+                    last_saved_revision = saving.revision;
+                    if !saving.quiet {
+                        let _ = tx.send(Event::Saved(saving.revision));
+                        wake(&waker);
+                    }
                 }
                 Err(e) => {
-                    pending = Some((document, revision, Instant::now()));
+                    pending = Some(Pending {
+                        at: Instant::now(),
+                        ..saving
+                    });
                     paused = true;
                     let _ = tx.send(Event::Error(e));
                     wake(&waker);
@@ -1233,7 +1365,16 @@ mod tests {
         fs::write(&path, &bytes).unwrap();
         let mut huge = original;
         huge.meta.title = "a".repeat(MAX_DOCUMENT_BYTES as usize + 1);
-        assert!(save_if_unchanged(&path, &Some(bytes.clone()), &huge, &mut None).is_err());
+        assert!(
+            save_if_unchanged(
+                &path,
+                &Some(bytes.clone()),
+                &huge,
+                &mut None,
+                &mut CheckedAssets::default()
+            )
+            .is_err()
+        );
         assert_eq!(fs::read(&path).unwrap(), bytes);
         let _ = fs::remove_file(path);
         let _ = fs::remove_dir(dir);
@@ -1364,7 +1505,16 @@ mod tests {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
         assert!(read_bytes(&path).is_err(), "the file cannot be read");
         document.meta.title = "b".repeat(MIB as usize + 1);
-        assert!(save_if_unchanged(&path, &last_seen, &document, &mut confirmed).is_err());
+        assert!(
+            save_if_unchanged(
+                &path,
+                &last_seen,
+                &document,
+                &mut confirmed,
+                &mut CheckedAssets::default()
+            )
+            .is_err()
+        );
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let changed = document_bytes(&document).unwrap();
         assert_eq!(changed.len(), bytes.len());
@@ -1379,7 +1529,16 @@ mod tests {
         assert_eq!(file_stamp(&path), confirmed);
         let outside = fs::read(&path).unwrap();
         document.meta.title = "c".repeat(MIB as usize + 1);
-        assert!(save_if_unchanged(&path, &last_seen, &document, &mut confirmed).is_err());
+        assert!(
+            save_if_unchanged(
+                &path,
+                &last_seen,
+                &document,
+                &mut confirmed,
+                &mut CheckedAssets::default()
+            )
+            .is_err()
+        );
         assert_eq!(fs::read(&path).unwrap(), outside);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -1396,9 +1555,130 @@ mod tests {
         atomic_write(&path, &bytes).unwrap();
         let mut confirmed = file_stamp(&path);
         fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).unwrap();
-        assert!(save_if_unchanged(&path, &Some(bytes), &document, &mut confirmed).is_err());
+        assert!(
+            save_if_unchanged(
+                &path,
+                &Some(bytes),
+                &document,
+                &mut confirmed,
+                &mut CheckedAssets::default()
+            )
+            .is_err()
+        );
         fs::remove_dir_all(dir).unwrap();
     }
+    /// Ages a file's modification time past `RECENT_IMAGE`, so a save may trust it.
+    fn age(path: &Path) {
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(
+                fs::FileTimes::new()
+                    .set_modified(std::time::SystemTime::now() - Duration::from_secs(3600)),
+            )
+            .unwrap();
+    }
+
+    #[test]
+    fn a_quiet_save_writes_the_drawing_and_reports_nothing_back() {
+        let dir = private_test_dir("quiet-save");
+        let path = dir.join("drawing.rune-canvas.json");
+        let p = Persistence::start(
+            path.clone(),
+            None,
+            std::sync::Arc::new(std::sync::Mutex::new(None)),
+        );
+        let mut document = Document::default();
+        document.meta.title = "Panned".into();
+        p.save_quiet(document.clone(), 0);
+        p.flush().unwrap();
+        assert_eq!(load(&path).unwrap().0, document);
+        assert!(p.events.try_recv().is_err(), "a quiet save is not reported");
+        drop(p);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_quiet_save_replacing_a_reporting_save_still_reports_it() {
+        let dir = private_test_dir("quiet-merge");
+        let path = dir.join("drawing.rune-canvas.json");
+        let p = Persistence::start(
+            path.clone(),
+            None,
+            std::sync::Arc::new(std::sync::Mutex::new(None)),
+        );
+        let mut edited = Document::default();
+        edited.meta.title = "Edited".into();
+        p.save(edited.clone(), 1);
+        p.save_quiet(edited.clone(), 1);
+        p.flush().unwrap();
+        assert_eq!(load(&path).unwrap().0, edited);
+        assert!(
+            matches!(p.events.try_recv(), Ok(Event::Saved(1))),
+            "the edit's save still reports back"
+        );
+        drop(p);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// An image a save has checked is not read again while its length and time are unchanged; a
+    /// changed or missing image is caught, and so is one modified too recently to be trusted.
+    #[cfg(unix)]
+    #[test]
+    fn an_image_checked_by_a_save_is_not_read_again_until_it_changes() {
+        let (dir, _) = drawing_folder("assets-checked");
+        let path = dir.join("drawing.rune-canvas.json");
+        let folder = assets::folder_for(&path);
+        let name = Assets::at(folder.clone())
+            .add_bytes(&picture(210))
+            .unwrap()
+            .name;
+        let file = folder.join(&name);
+        let mut document = embedding_drawing(std::slice::from_ref(&name));
+        document.embed_assets = false;
+        let mut checked = CheckedAssets::default();
+
+        ensure_assets_with(&path, &document, &mut checked).unwrap();
+        assert!(
+            !checked.holds(&folder, &name),
+            "a picture written just now is not trusted"
+        );
+        age(&file);
+        ensure_assets_with(&path, &document, &mut checked).unwrap();
+        assert!(checked.holds(&folder, &name));
+
+        // Same length and time, different bytes: a read would fail, so the save must not read it.
+        let stamp = image_stamp(&file).unwrap();
+        let mut other = picture(210);
+        other[0] ^= 0xff;
+        fs::write(&file, &other).unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(stamp.1))
+            .unwrap();
+        assert_eq!(image_stamp(&file), Some(stamp));
+        ensure_assets_with(&path, &document, &mut checked)
+            .expect("an unchanged file is not read again");
+
+        // A longer file is changed: it is read, and its bytes no longer match the name.
+        let mut longer = picture(210);
+        longer.push(0);
+        fs::write(&file, &longer).unwrap();
+        assert!(ensure_assets_with(&path, &document, &mut checked).is_err());
+        assert!(!checked.holds(&folder, &name));
+
+        // A deleted file is reported as missing, whatever the cache holds.
+        fs::write(&file, picture(210)).unwrap();
+        age(&file);
+        ensure_assets_with(&path, &document, &mut checked).unwrap();
+        fs::remove_file(&file).unwrap();
+        assert!(ensure_assets_with(&path, &document, &mut checked).is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
     #[test]
     fn an_embedded_drawing_is_written_as_version_three_and_any_other_as_version_two() {
         let (dir, _) = drawing_folder("version-write");
