@@ -19,7 +19,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Runs are started by hand or by a tag, so a second run waits for the first instead of cancelling it.
+  cancel-in-progress: false
 
 jobs:
   linux:
@@ -36,16 +37,14 @@ jobs:
       #   - wayland-sys probes wayland-client, wayland-cursor and wayland-egl (libwayland-dev);
       #   - xkbcommon (used by rune) links libxkbcommon at link time (libxkbcommon-dev). Clippy does not
       #     link, so a missing libxkbcommon-dev only shows up in the Test step.
-      # The other graphics and window crates load their libraries when the program runs, so the build
-      # needs nothing more. The tests do: tests/headless_render.rs runs the render child the way the
-      # service does, which needs a GPU adapter and ffmpeg. The runner has no GPU, so mesa-vulkan-drivers
-      # brings lavapipe, a software Vulkan driver (libvulkan1 is the loader); ffmpeg is for the replay
-      # video tests. The golden picture test (tests/golden_render.rs) stays opt-in.
+      # The other graphics and window crates load their libraries when the program runs, so they need
+      # nothing to build. The runners have no GPU, so the tests/headless_render.rs tests (the service's
+      # picture and video renders) draw on Mesa's software Vulkan (lavapipe) and GL (llvmpipe), which Rune
+      # accepts as a software adapter, and their video tests need ffmpeg with libx264.
       - name: Install system build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev \
-            libvulkan1 mesa-vulkan-drivers ffmpeg
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev libxkbcommon-dev mesa-vulkan-drivers libvulkan1 libegl1 libgl1-mesa-dri ffmpeg
 
       # rustup reads rust-toolchain.toml and installs the pinned toolchain with clippy and rustfmt.
       - name: Install the pinned Rust toolchain
