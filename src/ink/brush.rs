@@ -12,7 +12,11 @@ use crate::scene::Brush;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Blend {
     Over,
+    /// Darkens where colour overlaps, as ink soaks into paper. Suits light paper.
     Multiply,
+    /// Brightens where colour overlaps: the mirror of `Multiply`, for dark paper. The colour
+    /// never goes darker than the paper or the colour itself.
+    Screen,
 }
 
 /// The shape of the tip.
@@ -42,11 +46,14 @@ pub struct BrushLook {
 }
 
 impl BrushLook {
-    /// Blend intent for the paper. Multiplication is appropriate on light paper,
-    /// but makes coloured markers almost black on dark paper. Source-over keeps
-    /// the specified colour visible there without changing it.
+    /// Blend intent for the paper. Multiplication darkens overlaps, which suits light paper but
+    /// makes coloured markers almost black on dark paper. On dark paper it becomes `Screen`, which
+    /// keeps the overlap pooling a marker is known for but brightens it instead.
     pub const fn blend_on(&self, dark: bool) -> Blend {
-        if dark { Blend::Over } else { self.blend }
+        match (dark, self.blend) {
+            (true, Blend::Multiply) => Blend::Screen,
+            _ => self.blend,
+        }
     }
 }
 
@@ -59,7 +66,7 @@ pub const INK: BrushLook = BrushLook {
     pool: 0.0,
 };
 pub const PENCIL: BrushLook = BrushLook {
-    opacity: 0.55,
+    opacity: 0.42,
     grain: 0.55,
     blend: Blend::Over,
     nib: Nib::Round,
@@ -67,7 +74,7 @@ pub const PENCIL: BrushLook = BrushLook {
     pool: 0.0,
 };
 pub const BRUSH: BrushLook = BrushLook {
-    opacity: 0.95,
+    opacity: 0.78,
     grain: 0.12,
     blend: Blend::Over,
     nib: Nib::Round,
@@ -75,7 +82,7 @@ pub const BRUSH: BrushLook = BrushLook {
     pool: 0.0,
 };
 pub const MARKER: BrushLook = BrushLook {
-    opacity: 0.5,
+    opacity: 0.6,
     grain: 0.14,
     blend: Blend::Multiply,
     nib: Nib::Round,
@@ -565,8 +572,22 @@ mod tests {
         for brush in [Brush::Marker, Brush::Highlighter] {
             let look = look(brush);
             assert_eq!(look.blend_on(false), Blend::Multiply);
-            assert_eq!(look.blend_on(true), Blend::Over);
+            // Screen brightens overlaps and never darkens, so coloured markers stay coloured.
+            assert_eq!(look.blend_on(true), Blend::Screen);
+            assert_ne!(look.blend_on(true), Blend::Multiply);
         }
         assert_eq!(look(Brush::Ink).blend_on(true), Blend::Over);
+        assert_eq!(look(Brush::Pencil).blend_on(true), Blend::Over);
+    }
+
+    #[test]
+    fn brush_opacities_are_clearly_apart() {
+        let all = [Brush::Pencil, Brush::Ink, Brush::Brush, Brush::Marker];
+        for (i, a) in all.iter().enumerate() {
+            for b in &all[i + 1..] {
+                let gap = (look(*a).opacity - look(*b).opacity).abs();
+                assert!(gap >= 0.15, "{a:?} and {b:?} differ by only {gap}");
+            }
+        }
     }
 }
