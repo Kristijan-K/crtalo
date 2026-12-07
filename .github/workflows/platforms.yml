@@ -1,0 +1,114 @@
+# Release tags, a weekly run and on demand: builds and smoke-tests OpenDraw on Linux, macOS and Windows.
+#
+# This is deliberately not part of every push. The repository is private, so macOS minutes count 10x and
+# Windows minutes 2x against the free allowance. ci.yml covers every push on Linux.
+#
+# Each platform builds a release binary, runs the test suite, and then installs into a scratch folder
+# (OPENDRAW_HOME) to check the install, service, migration, rollback and doctor commands. Nothing is
+# written to the runner's real home or config folders, and no service manager is called: with
+# OPENDRAW_HOME set, the service commands only write their definition files.
+name: Platforms
+
+on:
+  push:
+    tags: ['v*']
+  schedule:
+    # Mondays at 06:17 UTC.
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  platforms:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      CARGO_TERM_COLOR: always
+      # Never stop to ask for credentials. A private repository then fails fast instead of hanging.
+      GIT_TERMINAL_PROMPT: '0'
+    steps:
+      - uses: actions/checkout@v4
+
+      # Same system packages as ci.yml (see the comment there for why).
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libfontconfig1-dev libwayland-dev
+
+      # rustup reads rust-toolchain.toml. The GitHub runners already have rustup; on Windows the default
+      # host toolchain is MSVC, which is what the build expects.
+      - name: Install the pinned Rust toolchain
+        run: rustup show
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build release
+        run: cargo build --locked --release
+
+      - name: Test
+        run: cargo test --locked
+
+      # Linux and macOS: the release binary installs itself into the scratch folder.
+      - name: Scratch install, service and migration (Linux and macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          export OPENDRAW_HOME="$RUNNER_TEMP/odh"
+          launcher="$OPENDRAW_HOME/bin/opendraw"
+
+          ./target/release/opendraw install --from-checkout . --skip-integration
+          "$launcher" --version
+
+          "$launcher" service install --create-token
+          test -f "$OPENDRAW_HOME/config/service-token"
+          "$launcher" service status
+
+          "$launcher" migrate --status --json
+
+          # A second install keeps the first build for rollback; then roll back to it.
+          ./target/release/opendraw install --from-checkout . --skip-integration
+          "$launcher" rollback --yes
+
+          "$launcher" doctor --json
+
+      # Windows: bin\install.ps1 uses the console shim to run the GUI program and wait for it. The shim is
+      # built beside opendraw.exe, and the install copies it into the folder as opendraw.com.
+      - name: Scratch install, service and migration (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:OPENDRAW_HOME = Join-Path $env:RUNNER_TEMP 'odh'
+          $launcher = Join-Path $env:OPENDRAW_HOME 'bin\opendraw.com'
+
+          function Invoke-Checked {
+            param([string]$Exe, [string[]]$Arguments)
+            & $Exe @Arguments
+            if ($LASTEXITCODE -ne 0) { throw "$Exe $($Arguments -join ' ') failed with exit code $LASTEXITCODE" }
+          }
+
+          Invoke-Checked '.\target\release\opendraw-cli.exe' @('install', '--from-checkout', '.', '--skip-integration')
+          Invoke-Checked $launcher @('--version')
+
+          Invoke-Checked $launcher @('service', 'install', '--create-token')
+          if (-not (Test-Path (Join-Path $env:OPENDRAW_HOME 'config\service-token'))) { throw 'service token was not created' }
+          Invoke-Checked $launcher @('service', 'status')
+
+          Invoke-Checked $launcher @('migrate', '--status', '--json')
+
+          Invoke-Checked '.\target\release\opendraw-cli.exe' @('install', '--from-checkout', '.', '--skip-integration')
+          Invoke-Checked $launcher @('rollback', '--yes')
+
+          Invoke-Checked $launcher @('doctor', '--json')
