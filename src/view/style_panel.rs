@@ -6,6 +6,7 @@ use super::{Palette, panel, small};
 use crate::app::style::Mixed;
 use crate::app::{AppState, Popover, Tool};
 use crate::scene::{Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, Route};
+use crate::shortcut_text::shortcut_label;
 use rune::tok::type_;
 use rune::{Color, El, Phase, canvas, col, el, row, text, text_input};
 
@@ -392,7 +393,9 @@ fn edit_source_button(p: &Palette) -> El {
         .border(1.0, p.border)
         .role("button")
         .label("Edit text")
-        .help("Edit the selected timeline, ERD table or Markdown source (Ctrl+E)")
+        .help(shortcut_label(
+            "Edit the selected timeline, ERD table or Markdown source (Ctrl+E)",
+        ))
         .focusable(true)
         .child(icon("text", p.ink))
         .child(text("Edit text").font(type_::LABEL).color(p.ink))

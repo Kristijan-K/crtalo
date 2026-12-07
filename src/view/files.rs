@@ -7,6 +7,7 @@ use crate::app::files::{
     self, Entry, FILTER_KEY, FilesDialog, FilesMode, NAME_KEY, NEW_FOLDER_KEY, PATH_KEY, Preview,
 };
 use crate::assets::{Assets, Picture};
+use crate::shortcut_text::shortcut_label;
 use rune::tok::type_;
 use rune::{Color, El, TextEdit, col, el, row, text, text_input};
 use std::path::{Path, PathBuf};
@@ -49,7 +50,10 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                     },
                 )),
         )
-        .child(small(p, "Ctrl+L types a path · Alt+↑ goes up"));
+        .child(small(
+            p,
+            &*shortcut_label("Ctrl+L types a path · Alt+↑ goes up"),
+        ));
 
     let mut card = panel(p)
         .key("files-dialog")
@@ -146,13 +150,13 @@ fn nav_row(d: &FilesDialog, p: &Palette) -> El {
     let back = button(p, "‹", false)
         .key("files-back")
         .label("Back")
-        .help("Back (Alt+←)")
+        .help(shortcut_label("Back (Alt+←)"))
         .opacity(if d.back.is_empty() { 0.4 } else { 1.0 })
         .on_press(|s: &mut AppState| s.files_back());
     let up = button(p, "↑", false)
         .key("files-up")
         .label("Up a folder")
-        .help("Up a folder (Alt+↑)")
+        .help(shortcut_label("Up a folder (Alt+↑)"))
         .opacity(if d.folder.parent().is_some() {
             1.0
         } else {
@@ -177,7 +181,7 @@ fn nav_row(d: &FilesDialog, p: &Palette) -> El {
         line = line.child(breadcrumb(&d.folder, p)).child(
             button(p, "Type path", false)
                 .key("files-type-path")
-                .help("Type a folder or a drawing's path (Ctrl+L)")
+                .help(shortcut_label("Type a folder or a drawing's path (Ctrl+L)"))
                 .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.files_edit_path(tx)),
         );
     }

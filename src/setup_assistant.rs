@@ -694,6 +694,24 @@ fn mode_of(_meta: &Metadata) -> Option<u32> {
     None
 }
 
+/// The note that stands in for a Unix mode in the token checks. Windows has no mode bits here, so the user
+/// profile's permissions protect the token folder and file instead.
+pub const WINDOWS_PROFILE_NOTE: &str = "Windows: protected by your user profile's permissions";
+
+/// Whether a token file or folder is private enough: no bit in `forbidden` may be set. Without a mode (Windows)
+/// the check passes, because the per-user profile is what keeps the file private there.
+fn mode_is_private(mode: Option<u32>, forbidden: u32) -> bool {
+    mode.is_none_or(|mode| mode & forbidden == 0)
+}
+
+/// How a privacy check is described to the person: the checked mode on Unix, or the Windows profile note.
+fn privacy_label(mode: Option<u32>) -> &'static str {
+    match mode {
+        Some(_) => "owner-only",
+        None => WINDOWS_PROFILE_NOTE,
+    }
+}
+
 fn inspect_config(paths: &SetupPaths, env: &Environment, external_port: u16) -> ConfigInspection {
     let preferred_new = paths.opencode_config_dir.join("opencode.json");
     let candidates: Vec<ConfigCandidate> = paths
@@ -1665,8 +1683,9 @@ fn token_check(token: &TokenFacts) -> Check {
             "A private token file is ready.",
         )
         .detail(format!(
-            "{} (regular file, owner-only, {} characters)",
+            "{} (regular file, {}, {} characters)",
             path,
+            privacy_label(token.mode),
             token.characters.unwrap_or(0)
         )),
         TokenState::Missing => Check::new(
@@ -1722,7 +1741,10 @@ fn token_folder_check(paths: &SetupPaths, facts: &DirFacts) -> Check {
             CheckStatus::Ready,
             "The token folder is private.",
         )
-        .detail(path),
+        .detail(match facts.mode {
+            Some(_) => path,
+            None => format!("{path} ({WINDOWS_PROFILE_NOTE})"),
+        }),
         DirState::Missing => Check::new(
             CheckId::TokenFolder,
             "Token folder",
@@ -2248,45 +2270,116 @@ pub fn shell_quote(value: &str) -> String {
 // Finding the CLI
 // ---------------------------------------------------------------------------
 
-fn is_executable_file(path: &Path) -> bool {
-    let Ok(meta) = fs::metadata(path) else {
-        return false;
-    };
-    if !meta.is_file() {
-        return false;
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        true
-    }
+/// The extensions Windows treats as programs when a name is looked up without one. Windows
+/// uses the PATHEXT variable for this; the default is the list Windows ships with.
+const DEFAULT_PATHEXT: &str = ".COM;.EXE;.BAT;.CMD";
+
+/// What the file system says about one candidate path: whether it is a regular file and, on Unix, its mode.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileFacts {
+    /// True for a regular file; directories and other entries are never programs.
+    pub is_file: bool,
+    /// The Unix permission bits, or None where the platform has none (Windows).
+    pub unix_mode: Option<u32>,
 }
 
-/// Finds a program on PATH without running it. Directories and non-executable
-/// files are skipped.
-pub fn find_program(path: Option<&OsStr>, program: &str) -> Option<PathBuf> {
+/// Splits a PATHEXT value such as `.COM;.EXE` into lower-case extensions with their dot. An unset or empty
+/// value falls back to the Windows default, so a lookup always has extensions to try.
+pub fn parse_pathext(value: Option<&OsStr>) -> Vec<String> {
+    let text = value
+        .map(|v| v.to_string_lossy().into_owned())
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| DEFAULT_PATHEXT.to_owned());
+    text.split(';')
+        .map(|ext| ext.trim().to_ascii_lowercase())
+        .filter(|ext| ext.len() > 1 && ext.starts_with('.'))
+        .collect()
+}
+
+/// Whether a file is a program the operating system will run. On Windows the file name must end in one of
+/// the PATHEXT extensions, whatever its mode; elsewhere the file needs an execute bit.
+pub fn is_program_file(
+    facts: FileFacts,
+    file_name: &OsStr,
+    pathext: &[String],
+    windows: bool,
+) -> bool {
+    if !facts.is_file {
+        return false;
+    }
+    if windows {
+        let name = file_name.to_string_lossy().to_ascii_lowercase();
+        return pathext.iter().any(|ext| name.ends_with(ext.as_str()));
+    }
+    facts.unix_mode.is_some_and(|mode| mode & 0o111 != 0)
+}
+
+/// The file names to try for `program` inside one directory, in order. On Windows the name as typed comes
+/// first, then the name with each PATHEXT extension appended (so `opencode` finds `opencode.cmd`).
+pub fn candidate_names(program: &str, pathext: &[String], windows: bool) -> Vec<String> {
+    let mut names = vec![program.to_owned()];
+    if windows {
+        names.extend(pathext.iter().map(|ext| format!("{program}{ext}")));
+    }
+    names
+}
+
+/// Finds a program in the directories of `path` without running it. The file facts come from `facts`, so
+/// the lookup can be tested with made-up files on any platform.
+pub fn find_program_with(
+    path: Option<&OsStr>,
+    program: &str,
+    pathext: Option<&OsStr>,
+    windows: bool,
+    facts: impl Fn(&Path) -> Option<FileFacts>,
+) -> Option<PathBuf> {
     let path = path?;
+    let pathext = parse_pathext(pathext);
     for directory in std::env::split_paths(path) {
         if directory.as_os_str().is_empty() {
             continue;
         }
-        let candidate = directory.join(program);
-        if is_executable_file(&candidate) {
-            return Some(candidate);
-        }
-        #[cfg(windows)]
-        {
-            let exe = directory.join(format!("{program}.exe"));
-            if is_executable_file(&exe) {
-                return Some(exe);
+        for name in candidate_names(program, &pathext, windows) {
+            let candidate = directory.join(&name);
+            if let Some(found) = facts(&candidate)
+                && is_program_file(found, OsStr::new(&name), &pathext, windows)
+            {
+                return Some(candidate);
             }
         }
     }
     None
+}
+
+/// Whether a path is a program the operating system will run, checked on this file system.
+fn is_executable_file(path: &Path) -> bool {
+    let Some(facts) = file_facts(path) else {
+        return false;
+    };
+    let name = path.file_name().unwrap_or_default();
+    let pathext = parse_pathext(std::env::var_os("PATHEXT").as_deref());
+    is_program_file(facts, name, &pathext, cfg!(windows))
+}
+
+/// The facts of a path on this file system, or None when it does not exist or cannot be read.
+fn file_facts(path: &Path) -> Option<FileFacts> {
+    let meta = fs::metadata(path).ok()?;
+    Some(FileFacts {
+        is_file: meta.is_file(),
+        unix_mode: mode_of(&meta),
+    })
+}
+
+/// Finds a program on PATH without running it. Directories and non-executable
+/// files are skipped. On Windows PATHEXT decides which file names are programs.
+pub fn find_program(path: Option<&OsStr>, program: &str) -> Option<PathBuf> {
+    find_program_with(
+        path,
+        program,
+        std::env::var_os("PATHEXT").as_deref(),
+        cfg!(windows),
+        file_facts,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -2453,9 +2546,7 @@ fn regular_token_file(path: &Path) -> Result<Option<usize>, TokenError> {
         ConfigFileKind::Symlink => Err(TokenError::Symlink(path.to_path_buf())),
         ConfigFileKind::Other => Err(TokenError::NotRegularFile(path.to_path_buf())),
         ConfigFileKind::Regular => {
-            if let Some(mode) = mode_of(&meta)
-                && mode & 0o077 != 0
-            {
+            if !mode_is_private(mode_of(&meta), 0o077) {
                 return Err(TokenError::Permissions(path.to_path_buf()));
             }
             let characters = read_token_characters(path)
@@ -4181,5 +4272,230 @@ mod tests {
         assert_eq!(mcp_server_name(sse).as_deref(), Some(SERVER_NAME));
         assert_eq!(mcp_server_name("{\"result\":{}}"), None);
         assert_eq!(mcp_server_name("not mcp"), None);
+    }
+}
+
+#[cfg(test)]
+mod platform_tests {
+    use super::*;
+
+    fn exts(value: Option<&str>) -> Vec<String> {
+        parse_pathext(value.map(OsStr::new))
+    }
+
+    #[test]
+    fn pathext_defaults_to_the_windows_list_when_unset_or_blank() {
+        let defaults = vec![".com", ".exe", ".bat", ".cmd"];
+        assert_eq!(exts(None), defaults);
+        assert_eq!(exts(Some("  ")), defaults);
+    }
+
+    #[test]
+    fn pathext_is_lower_cased_and_ignores_junk_entries() {
+        assert_eq!(
+            exts(Some(".EXE; .CMD ;;PS1;.Bat")),
+            vec![".exe", ".cmd", ".bat"]
+        );
+    }
+
+    #[test]
+    fn windows_programs_are_files_with_a_pathext_extension_whatever_their_mode() {
+        let pathext = exts(None);
+        let file = FileFacts {
+            is_file: true,
+            unix_mode: None,
+        };
+        assert!(is_program_file(
+            file,
+            OsStr::new("opencode.cmd"),
+            &pathext,
+            true
+        ));
+        assert!(is_program_file(
+            file,
+            OsStr::new("ffmpeg.EXE"),
+            &pathext,
+            true
+        ));
+        assert!(is_program_file(file, OsStr::new("run.bat"), &pathext, true));
+        assert!(!is_program_file(
+            file,
+            OsStr::new("notes.txt"),
+            &pathext,
+            true
+        ));
+        assert!(!is_program_file(
+            file,
+            OsStr::new("opencode"),
+            &pathext,
+            true
+        ));
+        // A mode without execute bits does not stop a Windows program.
+        let plain = FileFacts {
+            is_file: true,
+            unix_mode: Some(0o644),
+        };
+        assert!(is_program_file(
+            plain,
+            OsStr::new("opencode.exe"),
+            &pathext,
+            true
+        ));
+    }
+
+    #[test]
+    fn directories_are_never_programs() {
+        let pathext = exts(None);
+        let dir = FileFacts {
+            is_file: false,
+            unix_mode: Some(0o755),
+        };
+        assert!(!is_program_file(
+            dir,
+            OsStr::new("opencode.cmd"),
+            &pathext,
+            true
+        ));
+        assert!(!is_program_file(
+            dir,
+            OsStr::new("opencode"),
+            &pathext,
+            false
+        ));
+    }
+
+    #[test]
+    fn unix_programs_need_an_execute_bit() {
+        let pathext = exts(None);
+        let runnable = FileFacts {
+            is_file: true,
+            unix_mode: Some(0o755),
+        };
+        let readable = FileFacts {
+            is_file: true,
+            unix_mode: Some(0o644),
+        };
+        let unknown = FileFacts {
+            is_file: true,
+            unix_mode: None,
+        };
+        assert!(is_program_file(
+            runnable,
+            OsStr::new("opencode"),
+            &pathext,
+            false
+        ));
+        assert!(!is_program_file(
+            readable,
+            OsStr::new("opencode"),
+            &pathext,
+            false
+        ));
+        assert!(!is_program_file(
+            unknown,
+            OsStr::new("opencode"),
+            &pathext,
+            false
+        ));
+    }
+
+    #[test]
+    fn windows_candidates_try_the_name_as_typed_then_each_extension() {
+        let pathext = exts(Some(".EXE;.CMD"));
+        assert_eq!(
+            candidate_names("opencode", &pathext, true),
+            vec!["opencode", "opencode.exe", "opencode.cmd"]
+        );
+        assert_eq!(
+            candidate_names("opencode", &pathext, false),
+            vec!["opencode"]
+        );
+    }
+
+    fn fake_files(files: &[(PathBuf, FileFacts)]) -> impl Fn(&Path) -> Option<FileFacts> + use<> {
+        let table: Vec<(PathBuf, FileFacts)> = files.to_vec();
+        move |path: &Path| {
+            table
+                .iter()
+                .find(|(p, _)| p == path)
+                .map(|(_, facts)| *facts)
+        }
+    }
+
+    #[test]
+    fn find_program_with_finds_a_cmd_shim_on_windows_and_skips_other_directories() {
+        // Relative folders keep the list valid on every platform: a colon in a drive letter would
+        // split on Unix.
+        let dirs = ["tools", "npm", "bin"];
+        let joined = std::env::join_paths(dirs.map(PathBuf::from)).unwrap();
+        let file = FileFacts {
+            is_file: true,
+            unix_mode: None,
+        };
+        let dir = FileFacts {
+            is_file: false,
+            unix_mode: None,
+        };
+        let facts = fake_files(&[
+            (Path::new("tools").join("opencode"), file),
+            (Path::new("npm").join("opencode.cmd"), file),
+            (Path::new("npm").join("notes"), file),
+            (Path::new("bin").join("opencode.exe"), dir),
+        ]);
+        let found = find_program_with(Some(&joined), "opencode", None, true, &facts);
+        assert_eq!(found, Some(Path::new("npm").join("opencode.cmd")));
+        assert_eq!(
+            find_program_with(Some(&joined), "missing", None, true, &facts),
+            None
+        );
+        assert_eq!(
+            find_program_with(None, "opencode", None, true, &facts),
+            None
+        );
+    }
+
+    #[test]
+    fn find_program_with_uses_the_unix_execute_bit_off_windows() {
+        let dirs = ["/a", "/b"];
+        let joined = std::env::join_paths(dirs.map(PathBuf::from)).unwrap();
+        let facts = fake_files(&[
+            (
+                Path::new("/a").join("opencode"),
+                FileFacts {
+                    is_file: true,
+                    unix_mode: Some(0o644),
+                },
+            ),
+            (
+                Path::new("/b").join("opencode"),
+                FileFacts {
+                    is_file: true,
+                    unix_mode: Some(0o755),
+                },
+            ),
+        ]);
+        assert_eq!(
+            find_program_with(Some(&joined), "opencode", None, false, &facts),
+            Some(Path::new("/b").join("opencode"))
+        );
+    }
+
+    #[test]
+    fn a_private_mode_check_passes_without_a_mode_and_fails_on_shared_bits() {
+        assert!(mode_is_private(None, 0o077));
+        assert!(mode_is_private(Some(0o600), 0o077));
+        assert!(mode_is_private(Some(0o700), 0o077));
+        assert!(!mode_is_private(Some(0o640), 0o077));
+        assert!(!mode_is_private(Some(0o775), 0o077));
+        // The token folder may be read by its group, but not written by others.
+        assert!(mode_is_private(Some(0o750), 0o022));
+        assert!(!mode_is_private(Some(0o757), 0o022));
+    }
+
+    #[test]
+    fn privacy_is_described_by_the_mode_or_by_the_windows_profile() {
+        assert_eq!(privacy_label(Some(0o600)), "owner-only");
+        assert_eq!(privacy_label(None), WINDOWS_PROFILE_NOTE);
+        assert!(WINDOWS_PROFILE_NOTE.starts_with("Windows:"));
     }
 }

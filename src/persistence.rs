@@ -1551,6 +1551,7 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
     /// Ages a file's modification time past `RECENT_IMAGE`, so a save may trust it.
+    #[cfg(unix)]
     fn age(path: &Path) {
         fs::OpenOptions::new()
             .write(true)

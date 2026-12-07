@@ -288,6 +288,7 @@ fn data_dir() -> PathBuf {
     crate::paths::jobs_dir()
 }
 fn private_dir(path: &FsPath) -> Result<(), String> {
+    #[cfg(unix)]
     let existed = path.exists();
     fs::create_dir_all(path).map_err(|e| e.to_string())?;
     #[cfg(unix)]
@@ -1079,8 +1080,11 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::PathBuf};
+    use std::fs;
+    #[cfg(unix)]
+    use std::path::PathBuf;
 
+    #[cfg(unix)]
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
             "opendraw-service-{name}-{}",

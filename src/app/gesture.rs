@@ -929,7 +929,8 @@ impl AppState {
                 let grid = self.store.document.meta.grid_size;
                 let zoom = self.store.document.viewport.zoom;
                 let (mut dx, mut dy) = (point[0] - origin[0], point[1] - origin[1]);
-                if mods.ctrl {
+                // The primary modifier (Ctrl, or Command on macOS) snaps the move to the grid.
+                if mods.cmd || mods.ctrl {
                     if let Some((x0, y0)) = cache.anchor {
                         dx = ((x0 + dx) / grid).round() * grid - x0;
                         dy = ((y0 + dy) / grid).round() * grid - y0;

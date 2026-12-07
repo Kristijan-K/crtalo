@@ -733,6 +733,7 @@ mod tests {
         root
     }
 
+    #[cfg(unix)]
     fn png_at(path: &Path) {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let bytes = super::super::look::encode(&image::RgbaImage::new(2, 2)).unwrap();
@@ -833,6 +834,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn image_paths_must_be_plain_absolute_files_outside_private_folders() {
         let root = scratch("paths");

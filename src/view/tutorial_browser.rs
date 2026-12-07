@@ -21,6 +21,7 @@ use crate::assets::Assets;
 use crate::geometry;
 use crate::render::{self, RenderContext};
 use crate::scene::Viewport;
+use crate::shortcut_text::{keycap_label, shortcut_label};
 use crate::tutorials::{self, Tutorial};
 use rune::tok::{self, type_};
 use rune::{Color, El, LineCap, Shape, TextEdit, canvas, col, el, row, text, text_input};
@@ -570,11 +571,12 @@ fn compact_shortcut(shortcut: &str) -> String {
     if parts.is_empty() {
         return String::new();
     }
-    if parts.iter().all(|part| part.chars().count() <= 3) {
+    let short = if parts.iter().all(|part| part.chars().count() <= 3) {
         parts.join("/")
     } else {
         parts[0].to_owned()
-    }
+    };
+    shortcut_label(&short).into_owned()
 }
 
 /// What an empty result says. When a category is hiding matches, it offers the one press that
@@ -1004,7 +1006,7 @@ fn shortcut(p: &Palette, shortcut: &str) -> El {
                 .fill(p.panel)
                 .border(1.0, p.border)
                 .child(
-                    text(*part)
+                    text(keycap_label(part).into_owned())
                         .font(tok::TextStyle::new(11.5, 600.0).mono())
                         .color(p.ink),
                 ),
@@ -1110,7 +1112,7 @@ fn category_glyph(category: &str) -> &'static str {
 /// The catalog writes paths and commands in Markdown backticks for the repository index. The
 /// card draws plain text, so it drops the markers rather than showing them literally.
 fn plain(s: &str) -> String {
-    s.replace('`', "")
+    shortcut_label(&s.replace('`', "")).into_owned()
 }
 
 /// A toolbar icon at a larger size for the tutorial's hero tile.
