@@ -17,7 +17,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - `opendraw service install`, `uninstall`, `start`, `stop`, `restart` and `status`, for a background service that starts at login: a systemd user unit on Linux, a LaunchAgent on macOS and a logon task on Windows.
 - `opendraw migrate`, with `--status`, `--dry-run` and `--json`. Settings files carry a data version, and an upgrade takes a snapshot of your settings and recovery copies before it changes anything. Older builds do not write a file that a newer build has upgraded.
 - `opendraw --version` (and `-V`), which prints the version, the commit and the platform.
-- macOS and Windows builds. Both compile in CI, and their runtime behaviour is still to be confirmed on real machines.
+- macOS and Windows support in the code. It type-checks on Linux; building and running it on real machines is still to be confirmed.
 - Feature tags on drawings. A drawing that uses a feature an older build does not know opens read-only in that build, with a note that says what to update. Viewing and export still work, and autosave is off.
 - An OpenDraw app icon: SVG and PNG for Linux, with an `.icns` for the macOS app bundle and an `.ico` for the Windows program.
 - The Help menu's **Check for updates** entry. It checks only when you ask.

@@ -29,7 +29,7 @@ Tags are signed with your SSH key. You only do this once per machine.
 
 ## Cutting a release
 
-1. **Make sure `main` is green.** The Linux CI workflow must pass on the commit you want to release. CI does not start by itself; run it with `gh workflow run CI --ref main` and wait for it with `gh run watch`.
+1. **Make sure `main` is green.** Everything on `main` has passed the test suite in the local merge queue. There is no CI (no GitHub Actions), so if you want a fresh check, run `cargo test --locked` in a clean checkout of the commit you want to release.
 
 2. **Bump the version** in `Cargo.toml` (`version = "X.Y.Z"`). Then run `cargo check` once so that `Cargo.lock` picks up the new version. Commit both files.
 
@@ -69,9 +69,9 @@ Tags are signed with your SSH key. You only do this once per machine.
    git push origin main vX.Y.Z
    ```
 
-7. **Run the platforms workflow on the tag and wait for it.** It does not start by itself: run `gh workflow run Platforms --ref vX.Y.Z`, then `gh run watch`. It checks Linux, macOS and Windows: a release build, the tests, and a scratch-folder install, service, migrate, rollback and doctor run. Do not announce the release until all three platforms pass. If a platform fails, fix it on `main`, then cut the next patch release. Do not move a tag that friends may already have fetched.
+   Only Linux is tested before a release. Nothing builds or tests macOS or Windows, so if someone uses one of them, ask them to report how `opendraw update` went. If a release turns out broken, fix it on `main` and cut the next patch release. Do not move a tag that friends may already have fetched.
 
-8. **Tell the people who use it.** Point them at the Upgrade notes in the changelog section, and at `opendraw update`.
+7. **Tell the people who use it.** Point them at the Upgrade notes in the changelog section, and at `opendraw update`.
 
 ## Testing an update locally first
 

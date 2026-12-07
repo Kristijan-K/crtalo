@@ -1,6 +1,6 @@
 # Distribution and updates: build on Linux, macOS and Windows, ship updates, keep everyone's setup
 
-Status: approved 2026-12-07, being built (section 16 holds the implementation contracts). Decisions: repo stays private for testing (public later); releases are tagged by hand; macOS and Windows are built together; update checks are manual only.
+Status: approved 2026-12-07, being built (section 16 holds the implementation contracts). Decisions: repo stays private for testing (public later); releases are tagged by hand; macOS and Windows are built together; update checks are manual only. GitHub Actions dropped on 2026-12-07: there is no CI; the local merge queue's `cargo test --locked` on Linux is the only test gate, and the CI plans below (sections 10 and 13) are not in use.
 
 ## 1. Goal
 
@@ -157,7 +157,7 @@ Code work needed before macOS/Windows actually work (on top of `src/paths.rs`):
 - **Themes:** Omarchy watching is Linux-only and already falls back. "System" mode should read the OS dark/light setting on macOS/Windows.
 - **Icons:** add `assets/icon/` with SVG (Linux), `.icns` (macOS bundle) and `.ico` (embedded in the `.exe` via `build.rs`).
 
-**CI (GitHub Actions)** keeps the three platforms honest, since you only run Linux:
+**CI (GitHub Actions)**, dropped on 2026-12-07 and not in use, was planned to keep the three platforms honest, since you only run Linux:
 - Every push: Linux `cargo test --locked` + clippy (GPU tests stay opt-in).
 - Tags, weekly and manual runs: the same on `macos-latest` and `windows-latest`, plus a scratch-folder `install` → `update` from the previous tag → `rollback` run. On a private repo, macOS minutes count 10× and Windows 2× against the free 2,000 a month, so they don't run on every push.
 - Release gate: a tag is only "stable" once all three pass. The updater skips tags without a passing marker (a `release-ok` tag note, or simply cut the tag after CI on main is green).
