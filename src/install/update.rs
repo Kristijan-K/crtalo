@@ -974,10 +974,37 @@ pub fn prepare(
         "build",
         "Building the release (this can take a few minutes)...",
     );
-    let args: Vec<String> = ["build", "--locked", "--release"]
+    let mut args: Vec<String> = ["build", "--locked", "--release"]
         .iter()
         .map(|s| s.to_string())
         .collect();
+    // Build with the Rust the release pins. A tool such as mise can force another toolchain through
+    // RUSTUP_TOOLCHAIN, and rustup's `+toolchain` argument is the one thing that still wins over it.
+    if let Some(channel) = fs::read_to_string(plan.build_dir.join("rust-toolchain.toml"))
+        .ok()
+        .and_then(|text| pinned_channel(&text))
+        && setup_assistant::find_program(std::env::var_os("PATH").as_deref(), "rustup").is_some()
+    {
+        let install = exec::plain(
+            exec,
+            "rustup",
+            &[
+                "toolchain",
+                "install",
+                &channel,
+                "--profile",
+                "minimal",
+                "--no-self-update",
+            ],
+        );
+        if install.is_ok_and(|out| out.success) {
+            args.insert(0, format!("+{channel}"));
+        } else {
+            reporter.warn(&format!(
+                "Rust {channel}, which this release pins, could not be installed, so the build uses your default Rust."
+            ));
+        }
+    }
     let env = vec![(
         "CARGO_TARGET_DIR".to_string(),
         target.to_string_lossy().into_owned(),
@@ -1014,6 +1041,23 @@ pub fn prepare(
         return Err(format!("The build did not produce {}.", binary.display()).into());
     }
     verify_binary(dirs, plan, candidate, &binary, exec, reporter)
+}
+
+/// The `channel` of a rust-toolchain.toml, when it is a plain toolchain name (letters, digits, dots,
+/// dashes and underscores), so it can be passed to cargo as `+channel`.
+pub fn pinned_channel(text: &str) -> Option<String> {
+    text.lines().find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        if key.trim() != "channel" {
+            return None;
+        }
+        let value = value.trim().trim_matches('"');
+        let plain = !value.is_empty()
+            && value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        plain.then(|| value.to_string())
+    })
 }
 
 /// The free bytes available where `dir` lives, or `None` when the system does not say.
