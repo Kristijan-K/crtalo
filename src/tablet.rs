@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 /// A sample this close to a point, in time, belongs to that point.
 const MATCH: Duration = Duration::from_millis(40);
 /// Samples older than this are dropped, so the buffers stay small.
+#[cfg(any(target_os = "linux", test))]
 const KEEP: Duration = Duration::from_secs(5);
 
 static PRESSURE: Mutex<Vec<(Instant, f32)>> = Mutex::new(Vec::new());
@@ -22,9 +23,18 @@ thread_local! {
     static ERASER_FOR_TEST: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
 }
 
-/// Whether the environment asked for pressure, tilt and the eraser end.
+/// Whether the environment asked for pressure, tilt and the eraser end. Only Linux reads them, through
+/// XInput2, so every other platform reports false and never starts the reader.
+#[cfg(target_os = "linux")]
 pub fn enabled() -> bool {
     std::env::var_os("OPENDRAW_PRESSURE").is_some_and(|v| v == "1")
+}
+
+/// Whether the environment asked for pressure, tilt and the eraser end. Always false off Linux, where no
+/// reader exists for them.
+#[cfg(not(target_os = "linux"))]
+pub fn enabled() -> bool {
+    false
 }
 
 /// Whether the eraser end of a pen is touching the tablet. Always false without a pen's eraser end.
@@ -70,23 +80,27 @@ fn gap(a: Instant, b: Instant) -> Duration {
 }
 
 /// The pressure a sample keeps: clamped to 0 to 1. A value that is not finite keeps nothing.
+#[cfg(any(target_os = "linux", test))]
 fn pressure_value(pressure: f32) -> Option<f32> {
     pressure.is_finite().then(|| pressure.clamp(0.0, 1.0))
 }
 
 /// The tilt a sample keeps: each axis clamped to -1 to 1. Any value that is not finite keeps nothing.
+#[cfg(any(target_os = "linux", test))]
 fn tilt_value(tilt: [f32; 2]) -> Option<[f32; 2]> {
     tilt.iter()
         .all(|c| c.is_finite())
         .then(|| tilt.map(|c| c.clamp(-1.0, 1.0)))
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn push<T>(samples: &mut Vec<(Instant, T)>, at: Instant, value: T) {
     samples.retain(|(when, _)| at.saturating_duration_since(*when) <= KEEP);
     samples.push((at, value));
 }
 
 /// Keeps a pressure sample from the pen.
+#[cfg(target_os = "linux")]
 pub fn record(at: Instant, pressure: f32) {
     if let (Some(value), Ok(mut samples)) = (pressure_value(pressure), PRESSURE.lock()) {
         push(&mut samples, at, value);
@@ -94,6 +108,7 @@ pub fn record(at: Instant, pressure: f32) {
 }
 
 /// Keeps a tilt sample from the pen.
+#[cfg(target_os = "linux")]
 pub fn record_tilt(at: Instant, tilt: [f32; 2]) {
     if let (Some(value), Ok(mut samples)) = (tilt_value(tilt), TILT.lock()) {
         push(&mut samples, at, value);
@@ -119,6 +134,7 @@ pub fn tilt_for(times: &[Instant]) -> Vec<[f32; 2]> {
 
 /// Where a valuator reads from the device's values, given the valuator mask (one bit per axis, 32 to
 /// a word) and the values present, in axis order.
+#[cfg(any(target_os = "linux", test))]
 pub fn axis_value(mask: &[u32], values: &[f64], axis: u32) -> Option<f64> {
     let word = *mask.get(axis as usize / 32)?;
     let bit = axis % 32;
@@ -135,6 +151,7 @@ pub fn axis_value(mask: &[u32], values: &[f64], axis: u32) -> Option<f64> {
 }
 
 /// A device value scaled to 0 to 1 between its range.
+#[cfg(any(target_os = "linux", test))]
 pub fn normalise(value: f64, min: f64, max: f64) -> Option<f32> {
     if max.partial_cmp(&min) != Some(std::cmp::Ordering::Greater) || !value.is_finite() {
         return None;
@@ -143,12 +160,14 @@ pub fn normalise(value: f64, min: f64, max: f64) -> Option<f32> {
 }
 
 /// A tilt value scaled to -1 to 1, where 0 is upright.
+#[cfg(any(target_os = "linux", test))]
 pub fn normalise_tilt(value: f64, min: f64, max: f64) -> Option<f32> {
     normalise(value, min, max).map(|t| t * 2.0 - 1.0)
 }
 
 /// One axis of an XInput2 device: its number in an event's axis order, and its range.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(any(target_os = "linux", test))]
 pub struct Axis {
     pub number: u16,
     pub min: f64,
@@ -157,6 +176,7 @@ pub struct Axis {
 
 /// One valuator of an XInput2 device, named by its label atom.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(any(target_os = "linux", test))]
 pub struct Valuator {
     pub label: u32,
     pub axis: Axis,
@@ -164,6 +184,7 @@ pub struct Valuator {
 
 /// An XInput2 device as the pen needs it: its id, its name and its valuators.
 #[derive(Clone, Debug, PartialEq)]
+#[cfg(any(target_os = "linux", test))]
 pub struct Device {
     pub id: u16,
     pub name: String,
@@ -172,6 +193,7 @@ pub struct Device {
 
 /// The label atoms of the valuators the pen reports. Atom 0 means the server has no such label.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(any(target_os = "linux", test))]
 pub struct Labels {
     pub pressure: u32,
     pub tilt_x: u32,
@@ -180,6 +202,7 @@ pub struct Labels {
 
 /// The pen's tip: its pressure axis, and its tilt axes when the tablet reports both.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(any(target_os = "linux", test))]
 pub struct PenDevice {
     pub id: u16,
     pub pressure: Axis,
@@ -188,6 +211,7 @@ pub struct PenDevice {
 
 /// The eraser end of a pen: its device, and its pressure axis when it has one.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg(any(target_os = "linux", test))]
 pub struct EraserDevice {
     pub id: u16,
     pub pressure: Option<Axis>,
@@ -195,6 +219,7 @@ pub struct EraserDevice {
 
 /// The pen and eraser devices among the server's devices.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg(any(target_os = "linux", test))]
 pub struct Found {
     pub pen: Option<PenDevice>,
     pub eraser: Option<EraserDevice>,
@@ -202,12 +227,14 @@ pub struct Found {
 
 /// Whether an XInput2 device is the eraser end of a pen. The Wacom driver names it "<tablet> Pen
 /// eraser", so the name is what identifies it; the Wacom tool-type property is not read.
+#[cfg(any(target_os = "linux", test))]
 pub fn is_eraser(name: &str) -> bool {
     name.to_ascii_lowercase().contains("eraser")
 }
 
 /// Finds the pen (the first device that is not an eraser and has a pressure axis) and the eraser (the
 /// first device named as one). Tilt is only taken when both of its axes are there.
+#[cfg(any(target_os = "linux", test))]
 pub fn find_devices(devices: &[Device], labels: Labels) -> Found {
     let pen = devices
         .iter()
@@ -235,6 +262,7 @@ pub fn find_devices(devices: &[Device], labels: Labels) -> Found {
 }
 
 /// The axis a device has for a label, when the label exists and the range is not empty.
+#[cfg(any(target_os = "linux", test))]
 fn axis(device: &Device, label: u32) -> Option<Axis> {
     if label == 0 {
         return None;
@@ -248,12 +276,14 @@ fn axis(device: &Device, label: u32) -> Option<Axis> {
 
 /// What one raw motion event says about the pen: its pressure and tilt, where its mask has them.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[cfg(any(target_os = "linux", test))]
 pub struct Reading {
     pub pressure: Option<f32>,
     pub tilt: Option<[f32; 2]>,
 }
 
 /// Reads the pen's pressure and tilt from a raw motion event's valuator mask and values.
+#[cfg(any(target_os = "linux", test))]
 pub fn read_pen(pen: &PenDevice, mask: &[u32], values: &[f64]) -> Reading {
     let pressure = scaled(mask, values, pen.pressure);
     let tilt = pen.tilt.and_then(|[x, y]| {
@@ -265,16 +295,19 @@ pub fn read_pen(pen: &PenDevice, mask: &[u32], values: &[f64]) -> Reading {
 }
 
 /// Whether the eraser end's tip is down, from its pressure. None when it reports no pressure.
+#[cfg(any(target_os = "linux", test))]
 pub fn eraser_touching(eraser: &EraserDevice, mask: &[u32], values: &[f64]) -> Option<bool> {
     let pressure = scaled(mask, values, eraser.pressure?)?;
     Some(pressure > 0.0)
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn scaled(mask: &[u32], values: &[f64], axis: Axis) -> Option<f32> {
     let raw = axis_value(mask, values, u32::from(axis.number))?;
     normalise(raw, axis.min, axis.max)
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn signed(mask: &[u32], values: &[f64], axis: Axis) -> Option<f32> {
     let raw = axis_value(mask, values, u32::from(axis.number))?;
     normalise_tilt(raw, axis.min, axis.max)
@@ -282,6 +315,7 @@ fn signed(mask: &[u32], values: &[f64], axis: Axis) -> Option<f32> {
 
 /// Starts reading the pen and its eraser end from X11 on a thread. Returns false when there is no X
 /// server, or no pen and no eraser; the app then runs exactly as before.
+#[cfg(target_os = "linux")]
 pub fn start() -> bool {
     use x11rb::connection::Connection;
     use x11rb::protocol::Event;
@@ -387,7 +421,14 @@ pub fn start() -> bool {
     true
 }
 
+/// Off Linux there is no XInput2 to read, so the reader never starts and the app runs as before.
+#[cfg(not(target_os = "linux"))]
+pub fn start() -> bool {
+    false
+}
+
 /// The server's id for an atom name, or 0 when it cannot be had.
+#[cfg(target_os = "linux")]
 fn atom(conn: &x11rb::rust_connection::RustConnection, name: &[u8]) -> u32 {
     use x11rb::protocol::xproto::ConnectionExt as _;
     conn.intern_atom(false, name)
@@ -396,6 +437,7 @@ fn atom(conn: &x11rb::rust_connection::RustConnection, name: &[u8]) -> u32 {
         .map_or(0, |reply| reply.atom)
 }
 
+#[cfg(target_os = "linux")]
 fn fixed(value: &x11rb::protocol::xinput::Fp3232) -> f64 {
     f64::from(value.integral) + f64::from(value.frac) / 4_294_967_296.0
 }
