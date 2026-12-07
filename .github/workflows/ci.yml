@@ -1,17 +1,17 @@
 # Formatting, lints and the test suite on Linux.
 #
 # While the repository is private, every Actions minute counts against the account's monthly allowance,
-# and the local merge queue already runs the full test suite before anything reaches main. So this runs
-# for release tags and on demand only. When the repository is public (Actions minutes are then free),
-# add "push: branches: [main]" and "pull_request:" back under "on:".
+# and the local merge queue already runs the full test suite before anything reaches main. So nothing
+# starts this automatically: run it by hand when it is needed, for example before a release:
+#   gh workflow run CI --ref main
+# When the repository is public (Actions minutes are then free), add "push: branches: [main]",
+# "pull_request:" and "push: tags: ['v*']" back under "on:".
 #
 # The other platforms (macOS and Windows) run in platforms.yml. On a private repository macOS minutes
 # count 10x and Windows 2x.
 name: CI
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -19,7 +19,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  # Runs are started by hand or by a tag, so a second run waits for the first instead of cancelling it.
+  # Runs are started by hand, so a second run waits for the first instead of cancelling it.
   cancel-in-progress: false
 
 jobs:

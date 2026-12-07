@@ -1,8 +1,11 @@
-# Release tags and on demand: builds and smoke-tests OpenDraw on Linux, macOS and Windows.
+# On demand only: builds and smoke-tests OpenDraw on Linux, macOS and Windows. Nothing starts it
+# automatically; run it by hand for a release tag:
+#   gh workflow run Platforms --ref vX.Y.Z
 #
 # This is deliberately not part of every push. While the repository is private, macOS minutes count 10x and
 # Windows minutes 2x against the account's monthly allowance, so one run costs a few hundred minutes. When
-# the repository is public (minutes are then free), a weekly "schedule:" can be added back under "on:".
+# the repository is public (minutes are then free), "push: tags: ['v*']" and a weekly "schedule:" can be
+# added back under "on:".
 #
 # Each platform builds a release binary, runs the test suite, and then installs into a scratch folder
 # (OPENDRAW_HOME) to check the install, service, migration, rollback and doctor commands. Nothing is
@@ -11,8 +14,6 @@
 name: Platforms
 
 on:
-  push:
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -20,7 +21,7 @@ permissions:
 
 concurrency:
   group: platforms-${{ github.ref }}
-  # Runs are started by hand or by a tag, so a second run waits for the first instead of cancelling it.
+  # Runs are started by hand, so a second run waits for the first instead of cancelling it.
   cancel-in-progress: false
 
 jobs:
