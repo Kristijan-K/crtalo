@@ -19,6 +19,7 @@ impl AppState {
         }
         self.lease_notice = None;
         self.lease_checked = None;
+        self.lease_path_checked = None;
     }
 
     /// Keeps the lease in step with the open file: refreshes it, moves it when the file changed,
@@ -29,7 +30,9 @@ impl AppState {
             return None;
         };
         let held_here = self.lease.as_ref().is_some_and(|(held, _)| *held == path);
-        if held_here
+        // Throttle both the refresh and, while another holder has the file, the retry: this runs
+        // on every poll, and each look takes a file lock.
+        if (held_here || (self.lease.is_none() && self.lease_path_checked.as_ref() == Some(&path)))
             && let Some(checked) = self.lease_checked
             && now.saturating_duration_since(checked) < HEARTBEAT
         {
@@ -39,6 +42,7 @@ impl AppState {
             // A lease, if there is one, was for the file this window had before.
             self.release_lease();
         }
+        self.lease_path_checked = Some(path.clone());
         self.lease_checked = Some(now);
         match self.lease.as_mut().map(|(_, lease)| lease.heartbeat()) {
             Some(Ok(())) => return Some(HEARTBEAT),

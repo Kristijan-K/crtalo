@@ -107,6 +107,7 @@ pub(crate) fn state() -> AppState {
         lease: None,
         lease_notice: None,
         lease_checked: None,
+        lease_path_checked: None,
         persistence: None,
         tx,
         rx,

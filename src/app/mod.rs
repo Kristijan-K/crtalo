@@ -295,6 +295,8 @@ pub struct AppState {
     pub lease_notice: Option<crate::file_lease::Held>,
     /// When the lease was last refreshed, so the tick does not refresh it on every poll.
     lease_checked: Option<Instant>,
+    /// The file the last look was for, so a retry while it is held elsewhere is throttled too.
+    lease_path_checked: Option<PathBuf>,
     tx: Sender<Event>,
     rx: Receiver<Event>,
 }
@@ -529,6 +531,7 @@ impl AppState {
             lease: None,
             lease_notice: None,
             lease_checked: None,
+            lease_path_checked: None,
             persistence,
             tx,
             rx,
