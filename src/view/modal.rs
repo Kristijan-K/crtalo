@@ -16,6 +16,9 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     if s.modal == Modal::InsertOptions {
         return insert_options_dialog(s, w, h, p);
     }
+    if s.modal == Modal::Updates {
+        return super::updates::dialog(s, w, h, p);
+    }
     let mut shade = el()
         .key("modal-shade")
         .absolute(0.0, 0.0)
@@ -101,7 +104,8 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             .on_press(|s: &mut AppState| s.confirm_stamp_name()),
                     ),
             ),
-        Modal::Picker | Modal::InsertOptions => body,
+        // The Updates dialog is returned by its own view above.
+        Modal::Picker | Modal::InsertOptions | Modal::Updates => body,
         Modal::Settings => {
             let mut ai_section = col()
                 .gap(8.0)
@@ -218,6 +222,15 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                                 .h(38.0)
                                 .on_press(|s: &mut AppState| s.start_calibration()),
                         ),
+                )
+                .child(
+                    row().w_full().gap(8.0).child(
+                        button(p, "Check for updates…", false)
+                            .key("settings-check-updates")
+                            .grow(1.0)
+                            .h(38.0)
+                            .on_press(|s: &mut AppState| s.open_updates()),
+                    ),
                 );
             // The fields scroll; the buttons stay in view below them.
             let buttons = row()
@@ -347,6 +360,11 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                                 button(p, "AI & chat setup", false)
                                     .key("help-setup")
                                     .on_press(|s: &mut AppState| s.open_setup_guide()),
+                            )
+                            .child(
+                                button(p, "Check for updates…", false)
+                                    .key("check-updates")
+                                    .on_press(|s: &mut AppState| s.open_updates()),
                             )
                             .child(el().grow(1.0))
                             .child(

@@ -14,6 +14,10 @@ const USAGE: &str = "Usage: opendraw install [--from-checkout DIR] [--channel st
 pub fn run_cli(args: &[String]) -> Option<Result<(), String>> {
     match args.first().map(String::as_str) {
         Some("install") => Some(run_install(&args[1..])),
+        Some("update") => Some(super::update::run(&args[1..])),
+        Some("rollback") => Some(super::rollback::run(&args[1..])),
+        Some("uninstall") => Some(super::uninstall::run(&args[1..])),
+        Some("doctor") => Some(super::doctor::run(&args[1..])),
         _ => None,
     }
 }
@@ -60,7 +64,7 @@ pub fn parse_install_args(args: &[String]) -> Result<InstallArgs, String> {
 }
 
 /// The value of a flag: either the text after `=`, or the next argument. Moves `i` onto that argument.
-fn take_value(
+pub fn take_value(
     args: &[String],
     i: &mut usize,
     inline: Option<String>,

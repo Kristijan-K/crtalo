@@ -8,6 +8,7 @@ use rune::{Env, Key, KeyEvent, Mods, Runtime, WheelEvent};
 pub(crate) fn state() -> AppState {
     let (tx, rx) = mpsc::channel();
     AppState {
+        updates: crate::app::updates::UpdateState::offline(),
         store: Store::new(Document::default()).unwrap(),
         camera: crate::camera::InteractiveCamera::new(),
         tiles: crate::render::tiles::TileSource::new(),

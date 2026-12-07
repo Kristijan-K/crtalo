@@ -5,9 +5,15 @@
 //! `OPENDRAW_HOME` and never touch the real system. The command line lives in `cli`.
 
 pub mod cli;
+pub mod doctor;
+pub mod exec;
 pub mod integrate;
 pub mod manifest;
+pub mod report;
+pub mod rollback;
 pub mod swap;
+pub mod uninstall;
+pub mod update;
 pub mod versions;
 
 #[cfg(test)]
@@ -329,7 +335,7 @@ fn git_output(checkout: &Path, args: &[&str]) -> Option<String> {
 }
 
 /// The total size of the files under `path`. Unreadable entries count as zero.
-fn dir_size(path: &Path) -> u64 {
+pub fn dir_size(path: &Path) -> u64 {
     let Ok(entries) = fs::read_dir(path) else {
         return 0;
     };
