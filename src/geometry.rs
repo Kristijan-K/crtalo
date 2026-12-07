@@ -1292,7 +1292,7 @@ pub fn bounds(index: &Index, e: &Element) -> [f32; 4] {
     }
 }
 
-fn bounds_with(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
+pub(crate) fn bounds_with(e: &Element, strokes: &[Vec<Point>]) -> [f32; 4] {
     let found = if is_path(e) {
         bounds_of(strokes.iter().flatten())
     } else {
@@ -1771,11 +1771,20 @@ pub fn hit_where(
     y: f32,
     allowed: impl Fn(&Element) -> bool,
 ) -> Option<String> {
-    let index = Index::new(document);
     let slack = 8.0 / document.viewport.zoom;
-    draw_order(document)
+    // Only elements whose painted box reaches the point can be touched. The cache walks the
+    // grid cells around it instead of the whole document, and returns them in the exact order
+    // a reverse scan of draw_order would.
+    let mut candidates = Vec::new();
+    crate::spatial::DocCache::with_cached(document, |cache| {
+        cache.query_point([x, y], slack, &mut candidates);
+    });
+    if candidates.is_empty() {
+        return None;
+    }
+    let index = Index::new(document);
+    candidates
         .into_iter()
-        .rev()
         .map(|i| &document.elements[i])
         .find(|e| !e.hidden && allowed(e) && touches(&index, e, [x, y], slack))
         .map(|e| e.id.clone())
@@ -1783,9 +1792,14 @@ pub fn hit_where(
 
 /// The topmost element a connector can attach to within `radius` of a point.
 pub fn bindable_near(document: &Document, x: f32, y: f32, radius: f32) -> Option<String> {
-    draw_order(document)
+    // Targets are selected by their stored boxes, which is what `contains` tests here; a pin
+    // bound to a mark still attaches where it was stored.
+    let mut candidates = Vec::new();
+    crate::spatial::DocCache::with_cached(document, |cache| {
+        cache.query_bindable_point([x, y], radius, &mut candidates);
+    });
+    candidates
         .into_iter()
-        .rev()
         .map(|i| &document.elements[i])
         .find(|e| {
             // A scene is never a connector's end: it is not painted.

@@ -1,0 +1,610 @@
+//! A fast spatial index over one document's painted geometry.
+//!
+//! Every query in the editor starts with "which elements can this rectangle possibly touch?".
+//! Answering that by scanning every element is what makes a 1,000-element drawing slow, and
+//! rebuilding a hash map of ids for every such scan makes it slower still. A DocCache is built
+//! once per document shape: it remembers each element's world box, its painted box (stroke width,
+//! arrowheads, shadows and ink included), a uniform grid of those boxes, and the document's paint
+//! order. Queries then look at a handful of cells instead of the whole document.
+//!
+//! The cache is kept per thread and bounded, keyed by a structural fingerprint of the document,
+//! so the renderer, hit-testing, selection, snapping and the wheel can share one build per frame.
+use crate::geometry::{self, Index};
+use crate::scene::{Anchor, Document, Element};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+/// Side of one square grid cell, in world units.
+pub const CELL_SIZE: f32 = 256.0;
+
+/// An element may occupy at most this many cells before it goes to the fallback list. Giant
+/// frames, lanes and long arrows would otherwise be copied into thousands of cell buckets.
+const MAX_CELLS: i64 = 32;
+
+/// Caches kept at once per thread. A handful covers the editor's live document plus the one or
+/// two documents a hover preview or an undo comparison may touch.
+const CACHE_SLOTS: usize = 4;
+
+/// A structural fingerprint of everything in a document that can change its painted geometry.
+///
+/// It is two independent 64-bit hashes over every element's id, kind, box, rotation, parent,
+/// visibility, bindings, anchors, path data, ink settings and geometry-bearing data. Comparing it
+/// costs a few microseconds for a thousand simple elements, and any added, removed, moved,
+/// resized, rotated, hidden, re-bound or reordered element changes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Fingerprint {
+    len: usize,
+    version: u32,
+    hash: u128,
+}
+
+/// A small, fast hash. Two lanes keep accidental collisions negligible while every word costs a
+/// single multiply, so hashing a whole document stays far below the cost of rebuilding the grid.
+struct Fp {
+    a: u64,
+    b: u64,
+}
+
+impl Fp {
+    fn new() -> Self {
+        Self {
+            a: 0xcbf2_9ce4_8422_2325,
+            b: 0x9e37_79b9_7f4a_7c15,
+        }
+    }
+
+    fn word(&mut self, value: u64) {
+        self.a = (self.a ^ value).wrapping_mul(0x0000_0100_0000_01b3);
+        self.b = (self.b ^ value.rotate_left(29)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+
+    fn u32(&mut self, value: u32) {
+        self.word(value as u64);
+    }
+
+    fn f32(&mut self, value: f32) {
+        self.u32(value.to_bits());
+    }
+
+    fn opt_f32(&mut self, value: Option<f32>) {
+        match value {
+            Some(value) => {
+                self.word(1);
+                self.f32(value);
+            }
+            None => self.word(0),
+        }
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.word(bytes.len() as u64);
+        let mut chunks = bytes.chunks_exact(8);
+        for chunk in &mut chunks {
+            let mut word = [0u8; 8];
+            word.copy_from_slice(chunk);
+            self.word(u64::from_le_bytes(word));
+        }
+        let rest = chunks.remainder();
+        if !rest.is_empty() {
+            let mut word = [0u8; 8];
+            word[..rest.len()].copy_from_slice(rest);
+            self.word(u64::from_le_bytes(word) ^ (rest.len() as u64) << 56);
+        }
+    }
+
+    fn string(&mut self, text: &str) {
+        self.bytes(text.as_bytes());
+    }
+
+    fn opt_string(&mut self, text: Option<&str>) {
+        match text {
+            Some(text) => {
+                self.word(1);
+                self.string(text);
+            }
+            None => self.word(0),
+        }
+    }
+
+    fn bool(&mut self, value: bool) {
+        self.word(value as u64);
+    }
+}
+
+/// The fingerprint of a document. Cheap to recompute and certain to change for every edit that
+/// moves, sizes, reorders or re-binds what is drawn.
+fn fingerprint(document: &Document) -> Fingerprint {
+    let mut f = Fp::new();
+    f.u32(document.version);
+    f.word(document.elements.len() as u64);
+    for e in &document.elements {
+        hash_element(&mut f, e);
+    }
+    Fingerprint {
+        len: document.elements.len(),
+        version: document.version,
+        hash: ((f.a as u128) << 64) | f.b as u128,
+    }
+}
+
+fn hash_element(f: &mut Fp, e: &Element) {
+    f.string(&e.id);
+    f.string(&e.kind);
+    for value in [e.x, e.y, e.w, e.h, e.rotation] {
+        f.f32(value);
+    }
+    f.opt_string(e.label.as_deref());
+    f.opt_string(e.parent.as_deref());
+    f.bool(e.hidden);
+    f.bool(e.pin);
+
+    // Paths and ink: the exact points, the SVG source and the ink settings all shape what is
+    // painted, so each is part of the fingerprint. Length plus endpoints is not enough: a point
+    // dragged in the middle of a stroke moves paint without moving the box or the endpoints.
+    f.word(e.points.len() as u64);
+    for p in &e.points {
+        f.word((p[0].to_bits() as u64) | ((p[1].to_bits() as u64) << 32));
+    }
+    f.word(e.pressure.len() as u64);
+    for v in &e.pressure {
+        f.f32(*v);
+    }
+    f.word(e.tilt.len() as u64);
+    for t in &e.tilt {
+        f.f32(t[0]);
+        f.f32(t[1]);
+    }
+    f.word(e.time_ms.len() as u64);
+    for t in &e.time_ms {
+        f.u32(*t);
+    }
+    f.opt_string(e.d.as_deref());
+    f.bool(e.closed);
+    f.opt_string(e.brush.map(|b| b.name()));
+    f.opt_string(e.hand.map(|h| h.name()));
+
+    let style = &e.style;
+    f.f32(style.stroke_width);
+    f.string(&style.stroke);
+    f.string(&style.fill);
+    f.string(style.fill_style.name());
+    f.f32(style.corner_radius);
+    f.string(style.route.name());
+    f.opt_string(style.arrow_start.map(|a| a.name()));
+    f.opt_string(style.arrow_end.map(|a| a.name()));
+    f.opt_f32(style.arrow_size);
+    f.opt_f32(style.font_size);
+
+    match &e.bindings {
+        Some(bindings) => {
+            f.word(1);
+            f.opt_string(bindings.start_id.as_deref());
+            f.opt_string(bindings.end_id.as_deref());
+            hash_anchor(f, bindings.start_anchor.as_ref());
+            hash_anchor(f, bindings.end_anchor.as_ref());
+        }
+        None => f.word(0),
+    }
+
+    if let Some(image) = &e.image {
+        match image.crop {
+            Some(crop) => {
+                f.word(1);
+                for v in crop {
+                    f.f32(v);
+                }
+            }
+            None => f.word(0),
+        }
+    }
+    if let Some(code) = &e.code {
+        f.word(1);
+        f.string(&code.text);
+        f.bool(code.line_numbers);
+        f.u32(code.start_line);
+    }
+    if let Some(table) = &e.table {
+        f.word(1);
+        f.word(table.rows.len() as u64);
+        for row in &table.rows {
+            f.word(row.len() as u64);
+            for cell in row {
+                f.string(cell);
+            }
+        }
+    }
+    if let Some(timeline) = &e.timeline {
+        f.word(1);
+        f.string(&timeline.text);
+        f.opt_f32(timeline.until);
+    }
+    if let Some(chart) = &e.chart {
+        f.word(1);
+        f.string(&chart.text);
+        f.opt_f32(chart.reveal);
+    }
+    if let Some(lane) = &e.lane {
+        f.word(1);
+        f.string(lane.orientation.name());
+    }
+}
+
+fn hash_anchor(f: &mut Fp, anchor: Option<&Anchor>) {
+    match anchor {
+        None => f.word(0),
+        Some(Anchor::At([x, y])) => {
+            f.word(1);
+            f.f32(*x);
+            f.f32(*y);
+        }
+        Some(Anchor::Line(line)) => {
+            f.word(2);
+            f.u32(*line);
+        }
+        Some(Anchor::Row(row)) => {
+            f.word(3);
+            f.u32(*row);
+        }
+        Some(Anchor::Mark(mark)) => {
+            f.word(4);
+            f.string(mark);
+        }
+        Some(Anchor::Spot([x, y])) => {
+            f.word(5);
+            f.f32(*x);
+            f.f32(*y);
+        }
+    }
+}
+
+/// One document's spatial index and cached geometry.
+///
+/// Some accessors and the `build` constructor are the wider API the renderer, selection and
+/// snapping will use; hit-testing and connectors use the rest today.
+#[allow(dead_code)]
+pub struct DocCache {
+    fingerprint: Fingerprint,
+    id_to_index: HashMap<String, usize>,
+    /// Element indices in geometry::draw_order, the order hit-testing walks backwards.
+    draw_order: Vec<usize>,
+    /// For each element index, its position in draw_order.
+    paint_rank: Vec<usize>,
+    /// World AABB from geometry::bounds, per element index.
+    bounds: Vec<[f32; 4]>,
+    /// The stored (unresolved) rotated box per element, which is what connector targets use.
+    stored_bounds: Vec<[f32; 4]>,
+    /// World AABB including everything painted, per element index.
+    painted_bounds: Vec<[f32; 4]>,
+    /// Grid cells holding the indices of elements whose painted box intersects the cell.
+    cells: HashMap<(i32, i32), Vec<usize>>,
+    /// Elements too large for the cell grid, or with non-finite bounds.
+    large: Vec<usize>,
+    /// Grid cells holding the stored (unresolved) boxes of connector targets.
+    bindable_cells: HashMap<(i32, i32), Vec<usize>>,
+    /// Bindable elements too large for the grid.
+    bindable_large: Vec<usize>,
+    /// Visible Markdown cards, so a wheel event need not scan the document.
+    markdown_indices: Vec<usize>,
+}
+
+#[allow(dead_code)]
+impl DocCache {
+    /// Build the index for document.
+    pub fn build(document: &Document) -> Self {
+        Self::build_with(document, fingerprint(document))
+    }
+
+    fn build_with(document: &Document, fingerprint: Fingerprint) -> Self {
+        let elements = &document.elements;
+        let count = elements.len();
+        let index = Index::new(document);
+        let draw_order = geometry::draw_order(document);
+        let mut paint_rank = vec![0usize; count];
+        for (rank, &i) in draw_order.iter().enumerate() {
+            paint_rank[i] = rank;
+        }
+        let mut id_to_index = HashMap::with_capacity(count);
+        let mut bounds = Vec::with_capacity(count);
+        let mut stored_bounds = Vec::with_capacity(count);
+        let mut painted_bounds = Vec::with_capacity(count);
+        let mut cells: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let mut large = Vec::new();
+        let mut bindable_cells: HashMap<(i32, i32), Vec<usize>> = HashMap::new();
+        let mut bindable_large = Vec::new();
+        let mut markdown_indices = Vec::new();
+        for (i, stored) in elements.iter().enumerate() {
+            id_to_index.insert(stored.id.clone(), i);
+            // Pins bound to a mark paint where the mark is, and connectors paint along their
+            // resolved route, so both boxes must be measured from the resolved element.
+            let e = geometry::resolved_pin(&index, stored);
+            let strokes = if geometry::is_path(&e) {
+                geometry::paths(&index, &e)
+            } else {
+                Vec::new()
+            };
+            let painted = geometry::painted_bounds(&e, &strokes);
+            bounds.push(geometry::bounds_with(&e, &strokes));
+            let stored_rect = stored_box(stored);
+            stored_bounds.push(stored_rect);
+            painted_bounds.push(painted);
+            insert(&mut cells, &mut large, i, painted);
+            if !stored.hidden && stored.kind == "markdown" {
+                markdown_indices.push(i);
+            }
+            if !stored.hidden && is_bindable(stored) {
+                insert(&mut bindable_cells, &mut bindable_large, i, stored_rect);
+            }
+        }
+        Self {
+            fingerprint,
+            id_to_index,
+            draw_order,
+            paint_rank,
+            bounds,
+            stored_bounds,
+            painted_bounds,
+            cells,
+            large,
+            bindable_cells,
+            bindable_large,
+            markdown_indices,
+        }
+    }
+
+    /// Run f with the index for document, reusing a cached build when the document has not
+    /// changed since the last call on this thread. The answer is not tied to the borrow of the
+    /// document, so callers may use it for several queries in one frame.
+    pub fn with_cached<R>(document: &Document, f: impl FnOnce(&DocCache) -> R) -> R {
+        let wanted = fingerprint(document);
+        let cached = CACHED.with_borrow_mut(|entries| {
+            entries
+                .iter()
+                .position(|entry| entry.fingerprint == wanted)
+                .map(|at| {
+                    let entry = entries.remove(at);
+                    let cache = Rc::clone(&entry.cache);
+                    entries.insert(0, entry);
+                    cache
+                })
+        });
+        let cache = match cached {
+            Some(cache) => cache,
+            None => {
+                let cache = Rc::new(Self::build_with(document, wanted));
+                CACHED.with_borrow_mut(|entries| {
+                    if entries.len() >= CACHE_SLOTS {
+                        entries.truncate(CACHE_SLOTS - 1);
+                    }
+                    entries.insert(
+                        0,
+                        Cached {
+                            fingerprint: wanted,
+                            cache: Rc::clone(&cache),
+                        },
+                    );
+                });
+                cache
+            }
+        };
+        f(&cache)
+    }
+
+    /// The element index for an id, if the document has it.
+    pub fn index_of(&self, id: &str) -> Option<usize> {
+        self.id_to_index.get(id).copied()
+    }
+
+    /// Element indices in painting order.
+    pub fn draw_order(&self) -> &[usize] {
+        &self.draw_order
+    }
+
+    /// The world AABB of an element, without stroke width or decorations.
+    pub fn bounds_of(&self, index: usize) -> [f32; 4] {
+        self.bounds[index]
+    }
+
+    /// The world AABB of an element including everything it paints.
+    pub fn painted_bounds_of(&self, index: usize) -> [f32; 4] {
+        self.painted_bounds[index]
+    }
+
+    /// Indices of the visible Markdown cards, in document order.
+    pub fn markdown_indices(&self) -> &[usize] {
+        &self.markdown_indices
+    }
+
+    /// Whether an element went to the large-element fallback list instead of the grid.
+    pub fn is_large(&self, index: usize) -> bool {
+        self.large.contains(&index)
+    }
+
+    /// Whether the painted grid holds an element. A large element is not copied into it.
+    pub fn is_gridded(&self, index: usize) -> bool {
+        self.cells.values().any(|bucket| bucket.contains(&index))
+    }
+
+    /// Element indices whose painted box intersects rect, deduplicated and in draw_order.
+    pub fn query_rect(&self, rect: [f32; 4], out: &mut Vec<usize>) {
+        out.clear();
+        gather(&self.cells, &self.large, rect, out);
+        out.retain(|&i| intersects(self.painted_bounds[i], rect));
+        self.order(out, false);
+    }
+
+    /// Element indices whose painted box, grown by slack, contains p. They are deduplicated
+    /// and in reverse draw_order, matching the order geometry::hit_where inspects elements.
+    pub fn query_point(&self, p: [f32; 2], slack: f32, out: &mut Vec<usize>) {
+        let slack = slack.max(0.0);
+        let rect = [p[0] - slack, p[1] - slack, p[0] + slack, p[1] + slack];
+        out.clear();
+        gather(&self.cells, &self.large, rect, out);
+        out.retain(|&i| intersects(self.painted_bounds[i], rect));
+        self.order(out, true);
+    }
+
+    /// Element indices a connector could attach to near p, deduplicated and in reverse
+    /// draw_order. This is a superset of geometry::bindable_near's answer: the caller applies
+    /// the exact shape test.
+    pub fn query_bindable_point(&self, p: [f32; 2], radius: f32, out: &mut Vec<usize>) {
+        let radius = radius.max(0.0);
+        let rect = [p[0] - radius, p[1] - radius, p[0] + radius, p[1] + radius];
+        out.clear();
+        gather(&self.bindable_cells, &self.bindable_large, rect, out);
+        out.retain(|&i| intersects(self.stored_bounds[i], rect));
+        self.order(out, true);
+    }
+
+    fn order(&self, out: &mut Vec<usize>, reverse: bool) {
+        out.sort_unstable();
+        out.dedup();
+        if reverse {
+            out.sort_unstable_by_key(|&i| std::cmp::Reverse(self.paint_rank[i]));
+        } else {
+            out.sort_unstable_by_key(|&i| self.paint_rank[i]);
+        }
+    }
+}
+
+struct Cached {
+    fingerprint: Fingerprint,
+    cache: Rc<DocCache>,
+}
+
+thread_local! {
+    static CACHED: RefCell<Vec<Cached>> = RefCell::new(Vec::new());
+}
+
+fn is_bindable(e: &Element) -> bool {
+    !geometry::is_path(e) && e.kind != "text" && e.kind != "scene"
+}
+
+/// The element's own box, rotated, without resolving any pin binding. bindable_near tests the
+/// stored element, not where a bound pin happens to paint.
+fn stored_box(e: &Element) -> [f32; 4] {
+    let about = geometry::centre(e);
+    let corners = [
+        [e.x, e.y],
+        [e.x + e.w, e.y],
+        [e.x + e.w, e.y + e.h],
+        [e.x, e.y + e.h],
+    ];
+    let mut b = [
+        f32::INFINITY,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NEG_INFINITY,
+    ];
+    for p in corners {
+        let p = geometry::rotate(p, about, e.rotation);
+        b = [
+            b[0].min(p[0]),
+            b[1].min(p[1]),
+            b[2].max(p[0]),
+            b[3].max(p[1]),
+        ];
+    }
+    b
+}
+
+/// The cells an AABB overlaps. None when the box is not finite or lies too far out to be
+/// trusted (a corrupted document): such an element goes to the fallback list.
+fn cell_span(b: [f32; 4]) -> Option<(i32, i32, i32, i32)> {
+    if b.iter().any(|v| !v.is_finite()) {
+        return None;
+    }
+    // Keep the world inside a range where an f32 cell index still means something and where a
+    // corrupted box cannot make us walk millions of buckets.
+    const LIMIT: f64 = 1_000_000.0;
+    let (x0, x1) = (b[0].min(b[2]) as f64, b[0].max(b[2]) as f64);
+    let (y0, y1) = (b[1].min(b[3]) as f64, b[1].max(b[3]) as f64);
+    let span = [
+        (x0 / CELL_SIZE as f64).floor(),
+        (y0 / CELL_SIZE as f64).floor(),
+        (x1 / CELL_SIZE as f64).floor(),
+        (y1 / CELL_SIZE as f64).floor(),
+    ];
+    if span
+        .iter()
+        .any(|v| !v.is_finite() || *v < -LIMIT || *v > LIMIT)
+    {
+        return None;
+    }
+    Some((
+        span[0] as i32,
+        span[1] as i32,
+        span[2] as i32,
+        span[3] as i32,
+    ))
+}
+
+fn cell_count(span: (i32, i32, i32, i32)) -> i64 {
+    let (x0, y0, x1, y1) = span;
+    (x1 as i64 - x0 as i64 + 1) * (y1 as i64 - y0 as i64 + 1)
+}
+
+/// Put an element in every cell its box overlaps, or in the fallback list when it would flood
+/// thousands of buckets.
+fn insert(
+    cells: &mut HashMap<(i32, i32), Vec<usize>>,
+    large: &mut Vec<usize>,
+    index: usize,
+    bounds: [f32; 4],
+) {
+    match cell_span(bounds) {
+        Some(span) if cell_count(span) <= MAX_CELLS => {
+            let (x0, y0, x1, y1) = span;
+            for cy in y0..=y1 {
+                for cx in x0..=x1 {
+                    cells.entry((cx, cy)).or_default().push(index);
+                }
+            }
+        }
+        _ => large.push(index),
+    }
+}
+
+/// Collect every element in a cell overlapping rect, plus the fallback list. It is a superset:
+/// callers filter by the precise box before returning.
+fn gather(
+    cells: &HashMap<(i32, i32), Vec<usize>>,
+    large: &[usize],
+    rect: [f32; 4],
+    out: &mut Vec<usize>,
+) {
+    match cell_span(rect) {
+        Some(span) => {
+            let count = cell_count(span);
+            // Walking the occupied buckets is cheaper than walking an enormous empty range (a
+            // zoomed-far viewport can span millions of cells).
+            if count <= 65_536 && count <= (cells.len() as i64).max(8) * 2 {
+                let (x0, y0, x1, y1) = span;
+                for cy in y0..=y1 {
+                    for cx in x0..=x1 {
+                        if let Some(bucket) = cells.get(&(cx, cy)) {
+                            out.extend_from_slice(bucket);
+                        }
+                    }
+                }
+            } else {
+                let (x0, y0, x1, y1) = span;
+                for (&(cx, cy), bucket) in cells {
+                    if cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1 {
+                        out.extend_from_slice(bucket);
+                    }
+                }
+            }
+        }
+        None => {
+            for bucket in cells.values() {
+                out.extend_from_slice(bucket);
+            }
+        }
+    }
+    out.extend_from_slice(large);
+}
+
+fn intersects(a: [f32; 4], b: [f32; 4]) -> bool {
+    a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}

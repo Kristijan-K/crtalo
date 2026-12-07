@@ -25,6 +25,7 @@ mod scene_plan;
 mod scenes;
 mod service;
 mod setup_assistant;
+mod spatial;
 mod stamps;
 mod tablet;
 mod themes;
