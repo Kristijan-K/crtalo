@@ -56,6 +56,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `This is an ERD table; edit its rows in its own editor` | `edit_content` was sent a table with stable field ids | Use `diagram`, which keeps the field ids and relationships |
 | `The drawing is busy`, `The drawing is still being prepared` | A `create_drawing` job or an export is running | Call `wait` with the job id, then retry |
 | `Unknown drawing` | The `id` is wrong or the drawing was removed | Call `list` to find it |
+| `This drawing is open in an OpenDraw window (…)` | A window has the drawing open, so a change here would fight it | Use `canvas_open` with `live: true` to draw in that window, or ask the person to close it there. Reads (`get_state`, `look`, `export`) still work. |
 | `That image path is not allowed` | A hidden folder, or a folder of OpenDraw itself | Send the picture as base64 with `{"data": …}` |
 | `No window currently allows drawing from chats` | `live` is `true` but no window allows it | Omit `live`, or ask the person to allow chats in Settings |
 | `Several windows allow drawing; specify window` | More than one window allows it | Pass `window` with an id from `list` |

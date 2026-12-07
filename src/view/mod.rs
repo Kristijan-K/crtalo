@@ -11,6 +11,7 @@ mod history;
 mod image_tools;
 mod inline_text;
 mod layers;
+mod lease;
 mod modal;
 #[cfg(test)]
 mod panel_tests;
@@ -298,6 +299,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = ai_panel::panel_view(root, s, w, h, &p);
     root = region_bar::bar(root, s, w, h, &p);
     root = recovery::banner(root, s, w, &p);
+    root = lease::banner(root, s, w, &p);
     root = chrome::status(root, s, &p);
     // Above the chrome, so the picture's tools are never hidden behind the title or toolbar.
     if s.modal == Modal::None
