@@ -5,11 +5,7 @@ use super::swap::{copy_executable, replace_file, staging_path, write_synced};
 use crate::paths::Dirs;
 use serde::{Deserialize, Serialize};
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::Duration;
-use wait_timeout::ChildExt;
 
 /// How many replaced builds stay on disk.
 pub const KEPT: usize = 2;
@@ -34,6 +30,11 @@ pub struct PreviousBuild {
 /// It asks the program with `--version` and gives up after five seconds. When that fails, the version is
 /// "unknown" and the commit is the file's modification date as YYYYMMDD, so the folder name still
 /// tells builds apart.
+///
+/// A launcher without a manifest may be a build from before `--version` existed, and such a build
+/// ignores the flag and opens its window. So the probe runs only on Linux, with no display and a
+/// throwaway home: an old build then fails to open a window and exits, and it cannot touch the
+/// person's files. macOS and Windows never had a build without a manifest, so they skip the probe.
 pub fn describe(launcher: &Path) -> (String, String) {
     if let Some(found) = probe(launcher) {
         return found;
@@ -49,9 +50,38 @@ pub fn describe(launcher: &Path) -> (String, String) {
     ("unknown".to_string(), date)
 }
 
+#[cfg(not(target_os = "linux"))]
+fn probe(_launcher: &Path) -> Option<(String, String)> {
+    None
+}
+
+#[cfg(target_os = "linux")]
 fn probe(launcher: &Path) -> Option<(String, String)> {
+    let scratch =
+        std::env::temp_dir().join(format!("opendraw-probe-{}", uuid::Uuid::new_v4().simple()));
+    fs::create_dir_all(&scratch).ok()?;
+    let found = probe_in(launcher, &scratch);
+    let _ = fs::remove_dir_all(&scratch);
+    found
+}
+
+#[cfg(target_os = "linux")]
+fn probe_in(launcher: &Path, scratch: &Path) -> Option<(String, String)> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::Duration;
+    use wait_timeout::ChildExt;
     let mut child = Command::new(launcher)
         .arg("--version")
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .env("HOME", scratch)
+        .env("OPENDRAW_HOME", scratch)
+        .env("XDG_CONFIG_HOME", scratch.join("config"))
+        .env("XDG_DATA_HOME", scratch.join("data"))
+        .env("XDG_STATE_HOME", scratch.join("state"))
+        .env("XDG_CACHE_HOME", scratch.join("cache"))
+        .env("XDG_RUNTIME_DIR", scratch.join("runtime"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
