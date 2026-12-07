@@ -2,6 +2,7 @@
 pub mod fill;
 mod ink;
 pub mod overlay;
+pub mod tiles;
 
 mod cards;
 mod shapes;
