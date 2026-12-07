@@ -313,6 +313,11 @@ impl AppState {
                 return;
             }
         };
+        // A version a newer build wrote would bring in what this build cannot keep.
+        if let Some(message) = crate::scene::read_only_refusal(&version) {
+            self.error = Some(message);
+            return;
+        }
         let missing = assets::missing_in(&version, &self.assets.folders());
         if !missing.is_empty() {
             self.error = Some("An image in this version is missing; restore paused".into());

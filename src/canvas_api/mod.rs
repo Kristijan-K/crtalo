@@ -447,6 +447,13 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
             draft.mode.allowed().join(", ")
         ));
     }
+    // A drawing that a newer build wrote is viewable, never editable: the same refusal the editor
+    // gives, so an edit cannot drop what this build does not know.
+    if !matches!(name, "get_state" | "look" | "canvas_get_state")
+        && let Some(message) = crate::scene::read_only_refusal(&draft.document)
+    {
+        return ToolResult::error(message);
+    }
     let before = draft.clone();
     let result = match name {
         "draw" => draw::draw(draft, &arguments, host),
@@ -489,6 +496,9 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
 }
 
 type Outcome = Result<ToolResult, Problems>;
+
+#[cfg(test)]
+mod compat_tests;
 
 #[cfg(test)]
 pub(crate) mod testing {

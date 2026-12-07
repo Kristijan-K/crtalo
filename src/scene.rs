@@ -2,7 +2,7 @@
 use crate::geometry;
 pub use crate::geometry::arrow_points;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use uuid::Uuid;
 
 const MAX_ELEMENTS: usize = 10_000;
@@ -18,6 +18,43 @@ pub const VERSION: u32 = 2;
 /// open such a file as a drawing without its images. In memory such a drawing is still [`VERSION`]:
 /// the version only tells the file format apart.
 pub const EMBEDDED_VERSION: u32 = 3;
+
+/// The feature tags this build understands. A feature is a field, or a value of a field, that an
+/// older build would silently drop when it writes the drawing back. Such a field gets a tag here.
+/// Whenever a document uses the field, [`required_features`] adds the tag to `requires`, so an
+/// older build refuses to edit the drawing instead of losing data. Everything that exists today is
+/// baseline, which older builds keep intact, so no tag is needed and the list starts empty.
+pub const KNOWN_FEATURES: &[&str] = &[];
+
+/// The feature tags a document needs because it uses a field that an older build would drop. This
+/// is the only place those tags are computed, and the save path adds them to `requires`. It is
+/// empty while every field is baseline.
+pub fn required_features(_document: &Document) -> BTreeSet<String> {
+    BTreeSet::new()
+}
+
+/// The tags in a document's `requires` that this build does not know. A drawing with any of them
+/// was written by a newer build: it opens read-only and this build never saves it.
+pub fn unknown_features(document: &Document) -> Vec<String> {
+    document
+        .requires
+        .iter()
+        .filter(|tag| !KNOWN_FEATURES.contains(&tag.as_str()))
+        .cloned()
+        .collect()
+}
+
+/// The message shown for a drawing that a newer build wrote, or `None` when this build may edit
+/// it. Viewing and exporting always work; only editing and saving are refused.
+pub fn read_only_refusal(document: &Document) -> Option<String> {
+    let unknown = unknown_features(document);
+    (!unknown.is_empty()).then(|| {
+        format!(
+            "Made with a newer OpenDraw (needs: {}). Update OpenDraw to edit this drawing. Viewing and exporting still work.",
+            unknown.join(", ")
+        )
+    })
+}
 
 /// Every element kind the document format accepts.
 pub const KINDS: &[&str] = &[
@@ -143,6 +180,10 @@ pub struct Document {
     /// written or read; it is never kept in the drawing's own state or its history.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub embedded_assets: BTreeMap<String, String>,
+    /// Feature tags a build must understand to edit this drawing without losing data. See
+    /// [`KNOWN_FEATURES`]. Absent for a drawing that uses no feature.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub requires: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -193,6 +234,7 @@ impl Default for Document {
             elements: Vec::new(),
             embed_assets: false,
             embedded_assets: BTreeMap::new(),
+            requires: BTreeSet::new(),
         }
     }
 }
@@ -1486,6 +1528,7 @@ mod timeline_serde_tests {
         let document = Document {
             embed_assets: false,
             embedded_assets: Default::default(),
+            requires: Default::default(),
             version: VERSION,
             meta: Meta {
                 title: String::new(),
