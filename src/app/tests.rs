@@ -92,6 +92,9 @@ pub(crate) fn state() -> AppState {
         client: None,
         active_session: None,
         preview: None,
+        run_bases: std::collections::HashMap::new(),
+        pending_commits: Vec::new(),
+        preview_revision: None,
         md_scroll: HashMap::new(),
         spinner: 0,
         spinner_started: None,
@@ -1084,24 +1087,25 @@ fn switching_documents_invalidates_queued_ai_results() {
 }
 
 #[test]
-fn ai_completion_during_a_gesture_is_discarded() {
+fn ai_completion_during_a_gesture_lands_when_the_gesture_ends() {
     let mut s = state();
     let mut doc = Document::default();
-    doc.elements.push(Element::new("rect", 100.0, 100.0));
+    doc.elements.push(rect_at("frozen", 100.0, 100.0));
     s.store = Store::new(doc.clone()).unwrap();
     s.gesture = Some(Gesture::Move {
         before: doc.clone(),
-        ids: vec![doc.elements[0].id.clone()],
+        ids: vec!["frozen".into()],
         origin: [0.0, 0.0],
     });
     s.store.document.elements[0].x += 50.0;
     s.active_session = Some("ses_old".into());
+    s.run_bases.insert("ses_old".into(), doc.clone());
     let patch = crate::scene::Patch {
         base_revision: 0,
         operation_id: "p".into(),
         summary: "p".into(),
         delete_ids: vec![],
-        upsert_elements: vec![Element::new("rect", 300.0, 100.0)],
+        upsert_elements: vec![rect_at("ai-new", 300.0, 100.0)],
     };
     s.tx.send(Event::Finished {
         session_id: "ses_old".into(),
@@ -1109,9 +1113,27 @@ fn ai_completion_during_a_gesture_is_discarded() {
     })
     .unwrap();
     s.poll(&mut Tx::default());
-    assert_eq!(s.store.document.elements.len(), 1);
+    assert_eq!(
+        s.store.document.elements.len(),
+        1,
+        "the result waits for the gesture"
+    );
+    assert_eq!(s.pending_commits.len(), 1);
+    assert!(s.active_session.is_none(), "the run itself is over");
+
     s.cancel_gesture();
-    assert_eq!(s.store.document, doc);
+    s.poll(&mut Tx::default());
+    assert!(s.pending_commits.is_empty());
+    let ids: Vec<&str> = s
+        .store
+        .document
+        .elements
+        .iter()
+        .map(|e| e.id.as_str())
+        .collect();
+    assert_eq!(ids, ["frozen", "ai-new"]);
+    assert!(s.store.undo());
+    assert_eq!(s.store.document, doc, "the result is one undo step");
     assert!(!s.store.undo());
 }
 
@@ -3260,13 +3282,112 @@ fn stop_and_a_change_to_what_the_run_depends_on_commit_nothing() {
     s.commit(added);
     assert_eq!(s.active_session.as_deref(), Some("ses_add"));
 
-    // Moving an element the run was drawing against cancels it.
+    // Moving an element the run is showing cancels it.
+    s.ai_panel.run.staged.push(rect_at("frozen", 0.0, 0.0));
     let mut moved = s.store.document.clone();
     moved.elements[0].x = 500.0;
     s.commit(moved);
     assert!(s.active_session.is_none());
     assert_eq!(s.status, "AI cancelled");
     assert_eq!(s.store.document.elements[0].x, 500.0);
+}
+
+#[test]
+fn an_edit_elsewhere_during_a_run_keeps_the_run_and_both_changes_land() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("frozen", 0.0, 0.0));
+    doc.elements.push(rect_at("other", 500.0, 0.0));
+    s.store = Store::new(doc.clone()).unwrap();
+    s.active_session = Some("ses_run".into());
+    s.run_bases.insert("ses_run".into(), doc.clone());
+
+    // The person moves "other" while the run works.
+    let mut moved = s.store.document.clone();
+    moved.elements[1].x = 600.0;
+    s.commit(moved);
+    assert_eq!(
+        s.active_session.as_deref(),
+        Some("ses_run"),
+        "an unrelated edit keeps the run"
+    );
+
+    let patch = crate::scene::Patch {
+        base_revision: 0,
+        operation_id: "p".into(),
+        summary: "p".into(),
+        delete_ids: vec![],
+        upsert_elements: vec![rect_at("ai-new", 300.0, 300.0)],
+    };
+    s.tx.send(Event::Finished {
+        session_id: "ses_run".into(),
+        patch: Some(patch),
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    let ids: Vec<&str> = s
+        .store
+        .document
+        .elements
+        .iter()
+        .map(|e| e.id.as_str())
+        .collect();
+    assert_eq!(ids, ["frozen", "other", "ai-new"]);
+    assert_eq!(
+        s.store.document.elements[1].x, 600.0,
+        "the person's move is kept"
+    );
+    assert!(s.active_session.is_none());
+    assert!(s.run_bases.is_empty());
+}
+
+#[test]
+fn space_pan_does_not_pause_a_running_run() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s.tool = Tool::Rect;
+    s.active_session = Some("ses_pan".into());
+    let mut rt = rt_for(s);
+    rt.key(space());
+    rt.frame(0.016);
+    rt.pointer_down(400.0, 400.0);
+    rt.pointer_move(460.0, 440.0);
+    assert_eq!(rt.state.active_session.as_deref(), Some("ses_pan"));
+    assert!(!rt.state.ai_panel.user_paused, "nothing paused the run");
+    rt.pointer_up(460.0, 440.0);
+    rt.frame(0.02);
+    assert_eq!(rt.state.store.document.viewport.pan_x, 60.0);
+    assert_eq!(
+        rt.state.active_session.as_deref(),
+        Some("ses_pan"),
+        "the run goes on after the pan"
+    );
+    assert!(!rt.state.ai_panel.user_paused);
+}
+
+#[test]
+fn the_run_preview_follows_the_persons_edits_made_during_the_run() {
+    let mut s = state();
+    let mut doc = Document::default();
+    doc.elements.push(rect_at("frozen", 0.0, 0.0));
+    doc.elements.push(rect_at("other", 500.0, 0.0));
+    s.store = Store::new(doc).unwrap();
+    s.active_session = Some("ses_live".into());
+    s.ai_panel.run.staged.push(rect_at("ai-1", 100.0, 100.0));
+    s.preview = Some(s.staged_document());
+    s.preview_revision = Some(s.store.revision);
+
+    let mut moved = s.store.document.clone();
+    moved.elements[1].x = 600.0;
+    s.commit(moved);
+    s.poll(&mut Tx::default());
+
+    let preview = s.preview.as_ref().expect("the run is still shown");
+    assert_eq!(
+        preview.elements.iter().find(|e| e.id == "other").unwrap().x,
+        600.0
+    );
+    assert!(preview.elements.iter().any(|e| e.id == "ai-1"));
 }
 
 #[test]

@@ -468,11 +468,8 @@ impl AppState {
 
     fn drag_down(&mut self, drag: &Drag, mods: rune::Mods, point: Point) {
         self.space_pan = None;
-        // Space held: a drag pans the view whatever the tool. An AI run pauses, as for any gesture.
+        // Space held: a drag pans the view whatever the tool. Panning is not an edit, so a run carries on.
         if self.space_held {
-            if let (Some(id), Some(client)) = (&self.active_session, &self.client) {
-                client.pause(id);
-            }
             self.gesture = Some(Gesture::Pan {
                 last: [drag.x, drag.y],
             });
@@ -481,12 +478,9 @@ impl AppState {
         if self.image_tool_down(point) {
             return;
         }
-        // A gesture mutates the working copy before it is committed. Invalidate any in-flight
-        // AI preview before that temporary state becomes visible, but let a pen stroke that
-        // does not touch the AI's own work merely pause it (see pause_or_cancel_ai).
-        if self.active_session.is_some() {
-            self.pause_or_cancel_ai(point);
-        }
+        // A pen stroke that starts on the AI's own work cancels the run; other gestures leave it
+        // working (see cancel_run_under_pen).
+        self.cancel_run_under_pen(point);
         // The eraser end of a pen erases whatever tool is selected. The tool is not changed, so it is
         // the selected tool again once the eraser end lifts. Without a pen's eraser this is never true.
         if crate::tablet::eraser_down() {
@@ -927,7 +921,11 @@ impl AppState {
     }
 
     fn drag_up(&mut self, drag: &mut Drag, point: Point) {
-        self.resume_ai();
+        self.drag_up_gesture(drag, point);
+        self.apply_pending_commits();
+    }
+
+    fn drag_up_gesture(&mut self, drag: &mut Drag, point: Point) {
         self.snap_guides.clear();
         let gesture = self.gesture.take();
         // Rune ends a held drag early when a key repeats on a native window, and holding Space
@@ -1375,13 +1373,12 @@ impl AppState {
         }
     }
 
-    /// The person takes the pen for a moment. A pen stroke on the AI's own work cancels the run,
-    /// as before. Every other gesture pauses it: the run resumes when the gesture ends, unless
-    /// the gesture changes something the run depends on, which AppState::commit cancels.
-    fn pause_or_cancel_ai(&mut self, point: Point) {
-        let Some(id) = self.active_session.clone() else {
+    /// A pen stroke that starts on the AI's own work cancels the run, as before. Nothing else
+    /// stops it: the person may draw, select and pan elsewhere while it works.
+    fn cancel_run_under_pen(&mut self, point: Point) {
+        if self.active_session.is_none() {
             return;
-        };
+        }
         let on_ai_work = self.tool.is_pen()
             && self
                 .preview
@@ -1392,16 +1389,6 @@ impl AppState {
                 });
         if on_ai_work {
             self.cancel_ai();
-        } else if let Some(client) = &self.client {
-            client.pause(&id);
-        }
-    }
-
-    fn resume_ai(&mut self) {
-        if let Some(id) = &self.active_session
-            && let Some(client) = &self.client
-        {
-            client.resume(id);
         }
     }
 

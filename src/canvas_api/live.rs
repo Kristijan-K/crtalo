@@ -735,10 +735,12 @@ mod tests {
     ) -> T {
         let target = windows(&w.directory).pop().expect("a registered window");
         let client = std::thread::spawn(move || request(target));
+        let mut base = store.document.clone();
         loop {
             match w.bridge.wait_event(Duration::from_millis(20)) {
                 Some(LiveEvent::Open { reply, .. }) => {
                     seen.push("open".into());
+                    base = store.document.clone();
                     let _ = reply.send(Ok(scene(store)));
                 }
                 Some(LiveEvent::Commit {
@@ -748,7 +750,11 @@ mod tests {
                     ..
                 }) => {
                     seen.push("commit".into());
-                    let _ = reply.send(scope.commit(store, &patch).map(|_| store.revision));
+                    let _ = reply.send(
+                        scope
+                            .commit_rebased(store, &base, &patch)
+                            .map(|_| store.revision),
+                    );
                 }
                 Some(LiveEvent::Canvas(ai::Event::Strokes { elements, .. })) => {
                     seen.push(format!("strokes {}", elements.len()))
@@ -872,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn a_canvas_that_moved_on_gets_nothing() {
+    fn a_canvas_that_moved_on_keeps_the_persons_edit_and_the_chat_lands() {
         let mut w = window();
         w.bridge.enable("x").unwrap();
         let mut store = Store::new(Document::default()).unwrap();
@@ -891,16 +897,25 @@ mod tests {
         let mut edited = store.document.clone();
         edited.elements.push(Element::new("rect", 1.0, 1.0));
         store.commit(edited.clone()).unwrap();
-        let mut last = Value::Null;
+        // The person's edit is elsewhere, so the chat's stroke lands on top of it as one step. The
+        // first finish asks for a look; a blind second finish is accepted, as in the test above.
+        let mut finished = Value::Null;
         for _ in 0..2 {
             let draft = id.clone();
-            last = serve_while(&w, &mut store, &mut seen, move |r| {
+            finished = serve_while(&w, &mut store, &mut seen, move |r| {
                 call(&r, &draft, "finish", &json!({}))
             })
             .unwrap();
         }
-        assert_eq!(last["isError"], true);
-        assert_eq!(store.document, edited);
+        assert!(
+            finished.to_string().contains(r#"finished\":true"#),
+            "{finished}"
+        );
+        assert_eq!(store.document.elements.len(), edited.elements.len() + 1);
+        assert_eq!(
+            store.document.elements[..edited.elements.len()],
+            edited.elements[..]
+        );
         assert!(w.bridge.drawing().is_none());
     }
 

@@ -266,6 +266,13 @@ pub struct AppState {
     pub client: Option<Client>,
     pub active_session: Option<String>,
     pub preview: Option<Document>,
+    /// The frozen document each run or chat was built from, by session ID. Its patch is rebased
+    /// onto the canvas as it is when the run finishes. See assist.rs.
+    run_bases: HashMap<String, Document>,
+    /// Finished results waiting for a canvas gesture to end. See assist.rs.
+    pending_commits: Vec<assist::PendingCommit>,
+    /// The store revision the shown run preview was built from; None when it must be rebuilt.
+    preview_revision: Option<u64>,
     /// How far each Markdown card is scrolled in the window, by element ID. Window state only:
     /// it is not saved, not undone and not in any export. See `scrolls_markdown`.
     pub md_scroll: HashMap<String, f32>,
@@ -507,6 +514,9 @@ impl AppState {
             client,
             active_session: None,
             preview: None,
+            run_bases: HashMap::new(),
+            pending_commits: Vec::new(),
+            preview_revision: None,
             md_scroll: HashMap::new(),
             spinner: 0,
             spinner_started: None,
@@ -645,7 +655,7 @@ impl AppState {
         scene_edit::settle(&self.store.document, &mut document);
         // A change to elements the run was drawing against ends the run once it is applied.
         let ends_run = self.active_session.is_some()
-            && assist::touches_existing(&self.store.document, &document);
+            && assist::touches_run(&self.store.document, &document, &self.ai_panel.run);
         // Any edit ends the chooser; choosing again re-opens it after its own commit.
         self.paste_choice = None;
         // A crop waiting for Enter refers to the picture as it was.

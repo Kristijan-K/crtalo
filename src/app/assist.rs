@@ -18,7 +18,7 @@ pub struct AiPanel {
     pub mode: Option<ai::Mode>,
     /// What the current run has shown so far.
     pub run: RunView,
-    /// The person pressed Pause; a gesture does not resume the run then.
+    /// The person pressed Pause; the run stays paused until they resume it.
     pub user_paused: bool,
     /// The last run's session and mode, for a follow-up.
     pub last: Option<(String, ai::Mode)>,
@@ -36,6 +36,14 @@ pub struct RunView {
     pub removed: Vec<String>,
     /// The last world rectangle the AI looked at: x, y, width, height.
     pub looked: Option<[f32; 4]>,
+}
+
+/// A finished run's result, waiting for the canvas gesture in progress to end before it lands.
+pub(super) struct PendingCommit {
+    pub scope: Scope,
+    /// The frozen document the run was built from.
+    pub base: Document,
+    pub patch: Patch,
 }
 
 impl AppState {
@@ -123,6 +131,9 @@ impl AppState {
         }
         if self.gesture.is_none() {
             self.preview = Some(self.staged_document());
+            self.preview_revision = Some(self.store.revision);
+        } else {
+            self.preview_revision = None;
         }
     }
 
@@ -189,14 +200,13 @@ impl AppState {
                 Some("AI is offline. Check the MCP port and OpenCode installation.".into());
             return;
         };
-        let request = client.submit(
-            self.request(mode, self.prompt.text.clone()),
-            self.tx.clone(),
-            self.waker.clone(),
-        );
+        let request = self.request(mode, self.prompt.text.clone());
+        let base = request.document.clone();
+        let request = client.submit(request, self.tx.clone(), self.waker.clone());
         match request {
             Ok(id) => {
                 self.ai_panel.last = Some((id.clone(), mode));
+                self.run_bases.insert(id.clone(), base);
                 self.begin_run(id, tx);
             }
             Err(e) => self.error = Some(e),
@@ -221,15 +231,13 @@ impl AppState {
                 Some("AI is offline. Check the MCP port and OpenCode installation.".into());
             return;
         };
-        let request = client.follow_up(
-            &id,
-            self.request(mode, text),
-            self.tx.clone(),
-            self.waker.clone(),
-        );
+        let request = self.request(mode, text);
+        let base = request.document.clone();
+        let request = client.follow_up(&id, request, self.tx.clone(), self.waker.clone());
         match request {
             Ok(()) => {
                 self.ai_panel.follow_up = TextEdit::new("");
+                self.run_bases.insert(id.clone(), base);
                 self.begin_run(id, tx);
             }
             Err(e) => self.error = Some(e),
@@ -282,6 +290,7 @@ impl AppState {
         if !on {
             self.live = None;
             if let Some(id) = self.live_draft.take() {
+                self.run_bases.remove(&id);
                 if self.active_session.as_deref() == Some(id.as_str()) {
                     self.active_session = None;
                     self.spinner_started = None;
@@ -328,6 +337,8 @@ impl AppState {
                             .to_owned(),
                     )
                 } else {
+                    let base = self.store.document.clone();
+                    self.run_bases.insert(draft_id.clone(), base.clone());
                     self.live_draft = Some(draft_id.clone());
                     self.active_session = Some(draft_id);
                     self.ai_panel.open = true;
@@ -337,7 +348,7 @@ impl AppState {
                     self.status = "OpenCode chat is drawing".into();
                     self.error = None;
                     Ok(crate::canvas_api::live::LiveScene {
-                        document: self.store.document.clone(),
+                        document: base,
                         revision: self.store.revision,
                         selection: self.selected.clone(),
                         pointer: self.cursor_world(),
@@ -364,6 +375,7 @@ impl AppState {
             }
             LiveEvent::Ended { draft_id, reason } => {
                 if self.live_draft.as_deref() == Some(draft_id.as_str()) {
+                    self.run_bases.remove(&draft_id);
                     self.live_draft = None;
                     if self.active_session.as_deref() == Some(draft_id.as_str()) {
                         self.active_session = None;
@@ -391,8 +403,12 @@ impl AppState {
         if self.gesture.is_some() {
             return Err("The canvas is being edited; try again in a moment.".to_owned());
         }
+        let Some(base) = self.run_bases.get(draft_id).cloned() else {
+            return Err("This drawing is no longer current.".to_owned());
+        };
         ai::install_assets(images, &self.assets)?;
-        let changed = scope.commit(&mut self.store, patch)?;
+        let changed = scope.commit_rebased(&mut self.store, &base, patch)?;
+        self.run_bases.remove(draft_id);
         if changed {
             self.selected.clear();
             self.queue_save();
@@ -422,6 +438,7 @@ impl AppState {
 
     pub fn cancel_ai(&mut self) {
         if let Some(id) = self.active_session.take() {
+            self.run_bases.remove(&id);
             self.spinner_started = None;
             self.end_run_view();
             if self.live_draft.as_deref() == Some(id.as_str()) {
@@ -657,13 +674,18 @@ impl AppState {
                 Event::Preview { session_id, patch }
                     if self.active_session.as_deref() == Some(&session_id) =>
                 {
-                    if self.store.revision == patch.base_revision && self.gesture.is_none() {
+                    // The patch is shown as it applies to the canvas now: edits made since it was
+                    // drawn do not hide the run's work.
+                    if self.gesture.is_none() {
                         self.preview = self.client.as_ref().and_then(|client| {
                             client
                                 .scope(&session_id)
                                 .apply(&self.store.document, &patch)
                                 .ok()
                         });
+                        self.preview_revision = Some(self.store.revision);
+                    } else {
+                        self.preview_revision = None;
                     }
                 }
                 Event::Strokes {
@@ -702,40 +724,36 @@ impl AppState {
                     self.preview = None;
                     self.end_run_view();
                     self.ai_panel.follow_up.focused = self.ai_panel.open;
-                    if self.gesture.is_some() {
+                    let base = self.run_bases.remove(&session_id);
+                    let Some(patch) = patch else {
                         self.status = "No changes".into();
-                        self.error = Some(
-                            "The canvas was being edited; the AI result was discarded.".into(),
-                        );
                         continue;
-                    }
-                    let before = self.store.document.clone();
-                    match patch {
-                        Some(patch) => match self
-                            .client
-                            .as_ref()
-                            .ok_or_else(|| "AI client unavailable".to_owned())
-                            .and_then(|client| {
-                                client.scope(&session_id).commit(&mut self.store, &patch)
-                            }) {
-                            Ok(true) => {
-                                self.changes = changes::between(&before, &self.store.document);
-                                self.selected.clear();
-                                self.queue_save();
-                            }
-                            Ok(false) => self.status = "No changes".into(),
-                            Err(e) => {
-                                self.status = "No changes".into();
-                                self.error = Some(e);
-                            }
-                        },
-                        None => self.status = "No changes".into(),
+                    };
+                    let Some(base) = base else {
+                        self.status = "No changes".into();
+                        self.error =
+                            Some("That request can no longer be applied; start a new one.".into());
+                        continue;
+                    };
+                    let scope = self
+                        .client
+                        .as_ref()
+                        .map(|client| client.scope(&session_id))
+                        .unwrap_or_default();
+                    let pending = PendingCommit { scope, base, patch };
+                    if self.gesture.is_some() {
+                        // The person is drawing or moving: the result lands as soon as that ends.
+                        self.status = "Adding the AI result when your edit ends…".into();
+                        self.pending_commits.push(pending);
+                    } else {
+                        self.apply_run_commit(pending);
                     }
                 }
                 Event::Failed {
                     session_id,
                     message,
                 } if self.active_session.as_deref() == Some(&session_id) => {
+                    self.run_bases.remove(&session_id);
                     self.active_session = None;
                     self.spinner_started = None;
                     self.preview = None;
@@ -790,15 +808,8 @@ impl AppState {
                 }
             }
         }
-        // A gesture pauses the run; resume it once the gesture is over, unless the person paused it.
-        if let Some(id) = self.active_session.clone()
-            && self.gesture.is_none()
-            && !self.ai_panel.user_paused
-            && let Some(client) = &self.client
-            && client.is_paused(&id)
-        {
-            client.resume(&id);
-        }
+        self.apply_pending_commits();
+        self.refresh_run_preview();
         if self.active_session.is_some() && self.advance_spinner(Instant::now()) {
             changed = true;
         }
@@ -809,6 +820,51 @@ impl AppState {
             tx.wake_after(Duration::from_millis(120));
         }
         changed
+    }
+
+    /// Applies the results of runs that finished while a canvas gesture was going, once none is.
+    pub(super) fn apply_pending_commits(&mut self) {
+        if self.gesture.is_some() {
+            return;
+        }
+        for pending in std::mem::take(&mut self.pending_commits) {
+            self.apply_run_commit(pending);
+        }
+    }
+
+    /// Commits one finished run as one undo step, rebased onto the canvas as it is now.
+    fn apply_run_commit(&mut self, pending: PendingCommit) {
+        let before = self.store.document.clone();
+        match pending
+            .scope
+            .commit_rebased(&mut self.store, &pending.base, &pending.patch)
+        {
+            Ok(true) => {
+                self.changes = changes::between(&before, &self.store.document);
+                self.selected.clear();
+                self.queue_save();
+            }
+            Ok(false) => self.status = "No changes".into(),
+            Err(e) => {
+                self.status = "No changes".into();
+                self.error = Some(e);
+            }
+        }
+    }
+
+    /// Rebuilds the shown run preview when the document changed since it was built: a person's
+    /// edit, an undo or a committed gesture changes what the run's strokes sit on.
+    fn refresh_run_preview(&mut self) {
+        let run = &self.ai_panel.run;
+        let has_work = !run.staged.is_empty() || !run.removed.is_empty();
+        if self.active_session.is_none() || self.gesture.is_some() || !has_work {
+            return;
+        }
+        if self.preview_revision == Some(self.store.revision) {
+            return;
+        }
+        self.preview = Some(self.staged_document());
+        self.preview_revision = Some(self.store.revision);
     }
 
     pub(super) fn advance_spinner(&mut self, now: Instant) -> bool {
@@ -825,11 +881,13 @@ impl AppState {
     }
 }
 
-/// Whether a document change alters or removes an element that was there before. Adding new
-/// elements leaves a run's work intact; changing existing ones does not.
-pub(super) fn touches_existing(before: &Document, after: &Document) -> bool {
+/// Whether a change alters or removes an element the run is showing or has removed: the run's own
+/// visible work. Changes to anything else leave the run alone; its patch is rebased when it ends.
+pub(super) fn touches_run(before: &Document, after: &Document, run: &RunView) -> bool {
+    let own =
+        |id: &str| run.staged.iter().any(|e| e.id == id) || run.removed.iter().any(|r| r == id);
     before
         .elements
         .iter()
-        .any(|old| after.elements.iter().find(|e| e.id == old.id) != Some(old))
+        .any(|old| own(&old.id) && after.elements.iter().find(|e| e.id == old.id) != Some(old))
 }
