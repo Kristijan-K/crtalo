@@ -3,6 +3,7 @@
 use super::toolbar;
 use super::{Palette, chrome_button, chrome_button_live, panel, small};
 use crate::app::{AppState, Command, Popover};
+use crate::shortcut_text::shortcut_label;
 use rune::tok::type_;
 use rune::{El, row, text};
 
@@ -71,7 +72,9 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                         .child(
                             chrome_button(p, &ai_label, false)
                                 .key("open-ai")
-                                .help("Open AI panel (Ctrl+K) — draw, edit, or diagram with AI")
+                                .help(shortcut_label(
+                                    "Open AI panel (Ctrl+K) — draw, edit, or diagram with AI",
+                                ))
                                 .on_press(|s: &mut AppState| s.show_prompt(false)),
                         )
                         .child(
@@ -150,7 +153,9 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                         .child(
                             chrome_button(p, "Beautify", false)
                                 .key("beautify")
-                                .help("Tidy rough sketches & diagrams with AI (Ctrl+Enter)")
+                                .help(shortcut_label(
+                                    "Tidy rough sketches & diagrams with AI (Ctrl+Enter)",
+                                ))
                                 .on_press(|s: &mut AppState| s.show_prompt(true)),
                         )
                         .child(
@@ -177,7 +182,10 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 .absolute((w - 350.0) / 2.0, (h - 70.0) / 2.0)
                 .px(18.0)
                 .py(14.0)
-                .child(small(p, "Press R to add a box · Ctrl+K to ask AI")),
+                .child(small(
+                    p,
+                    &*shortcut_label("Press R to add a box · Ctrl+K to ask AI"),
+                )),
         );
     }
     root

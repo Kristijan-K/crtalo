@@ -32,6 +32,7 @@ mod scene_plan;
 mod scenes;
 mod service;
 mod setup_assistant;
+mod shortcut_text;
 mod spatial;
 mod stamps;
 mod tablet;
