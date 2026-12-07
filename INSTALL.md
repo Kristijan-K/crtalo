@@ -4,7 +4,7 @@ OpenDraw is built from source. You clone the repository, and one command builds 
 
 This guide assumes you have never built a Rust program before. Each step says what it does. If something fails, look at [Troubleshooting](#troubleshooting) at the end.
 
-**Platform status:** Linux is tested. macOS and Windows are checked by the compiler and by CI, but they have not yet been run on real machines, so expect rough edges and please report them.
+**Platform status:** Linux is tested. macOS and Windows code type-checks on Linux, but has not yet been built or run on real machines, so expect rough edges and please report them.
 
 ## 1. Install the tools
 
