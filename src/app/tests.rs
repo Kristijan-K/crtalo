@@ -7876,3 +7876,238 @@ fn bound_drag_reuses_before_for_rigid_and_selection_layers_without_rebuilding_do
     run_until_settled(&mut rt);
     assert!(rt.state.active_move_indices().is_none());
 }
+
+#[test]
+fn insert_menu_leader_and_direct_hotkeys_trigger_every_insert_action() {
+    let mut s = state();
+    let mut tx = rune::Tx::default();
+    let press = |s: &mut AppState, tx: &mut rune::Tx, k: Key, mods: Mods| {
+        assert!(on_key(s, &KeyEvent { key: k, mods }, tx));
+    };
+    let text = |ch: &str| Key::Text(ch.into());
+
+    // `/` opens and closes the Insert menu; `Esc` closes it too.
+    press(&mut s, &mut tx, text("/"), Mods::default());
+    assert_eq!(s.popover, Some(Popover::DiagramMenu));
+    press(&mut s, &mut tx, Key::Escape, Mods::default());
+    assert_eq!(s.popover, None);
+
+    // Inside `/` Insert menu: H, V, D, E, T, L, C, M all work.
+    for (ch, expected_kind) in [
+        (
+            "h",
+            Some(InsertKind::Lanes(crate::scene::LaneOrientation::Horizontal)),
+        ),
+        (
+            "v",
+            Some(InsertKind::Lanes(crate::scene::LaneOrientation::Vertical)),
+        ),
+        ("e", Some(InsertKind::Erd)),
+        ("t", Some(InsertKind::Table)),
+        ("l", Some(InsertKind::Timeline)),
+    ] {
+        press(&mut s, &mut tx, text("/"), Mods::default());
+        press(&mut s, &mut tx, text(ch), Mods::default());
+        assert_eq!(s.modal, Modal::InsertOptions);
+        assert_eq!(
+            s.insert_options.as_ref().unwrap().kind,
+            expected_kind.unwrap()
+        );
+        s.cancel_insert_options();
+    }
+
+    let before = s.store.document.elements.len();
+    for (ch, expected_modal) in [("d", Modal::None), ("c", Modal::Chart), ("m", Modal::Text)] {
+        press(&mut s, &mut tx, text("/"), Mods::default());
+        press(&mut s, &mut tx, text(ch), Mods::default());
+        assert_eq!(s.popover, None);
+        assert_eq!(s.modal, expected_modal);
+        if s.modal != Modal::None {
+            press(&mut s, &mut tx, Key::Escape, Mods::default());
+            assert_eq!(s.modal, Modal::None);
+        }
+    }
+    assert_eq!(s.store.document.elements.len(), before + 3);
+
+    // Direct shortcuts: Alt+H, Alt+V, Alt+T, Alt+C, Shift+D, Shift+E, Shift+T, Shift+M.
+    let alt = Mods {
+        alt: true,
+        ..Default::default()
+    };
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    for (ch, mods, expected_kind) in [
+        (
+            "h",
+            alt,
+            InsertKind::Lanes(crate::scene::LaneOrientation::Horizontal),
+        ),
+        (
+            "v",
+            alt,
+            InsertKind::Lanes(crate::scene::LaneOrientation::Vertical),
+        ),
+        ("t", alt, InsertKind::Timeline),
+        ("E", shift, InsertKind::Erd),
+        ("T", shift, InsertKind::Table),
+    ] {
+        press(&mut s, &mut tx, text(ch), mods);
+        assert_eq!(s.modal, Modal::InsertOptions);
+        assert_eq!(s.insert_options.as_ref().unwrap().kind, expected_kind);
+        s.cancel_insert_options();
+    }
+
+    let before = s.store.document.elements.len();
+    press(&mut s, &mut tx, text("D"), shift);
+    assert_eq!(s.modal, Modal::None);
+    press(&mut s, &mut tx, text("M"), shift);
+    assert_eq!(s.modal, Modal::Text);
+    press(&mut s, &mut tx, Key::Escape, Mods::default());
+    press(&mut s, &mut tx, text("c"), alt);
+    assert_eq!(s.modal, Modal::Chart);
+    press(&mut s, &mut tx, Key::Escape, Mods::default());
+    assert_eq!(s.store.document.elements.len(), before + 3);
+}
+
+#[test]
+fn tool_brush_arrange_and_chrome_hotkeys_work_without_conflicts() {
+    let mut s = state();
+    let mut tx = rune::Tx::default();
+    let press = |s: &mut AppState, tx: &mut rune::Tx, k: Key, mods: Mods| {
+        assert!(on_key(s, &KeyEvent { key: k, mods }, tx));
+    };
+    let text = |ch: &str| Key::Text(ch.into());
+    let shift = Mods {
+        shift: true,
+        ..Default::default()
+    };
+    let alt = Mods {
+        alt: true,
+        ..Default::default()
+    };
+    let alt_shift = Mods {
+        alt: true,
+        shift: true,
+        ..Default::default()
+    };
+    let ctrl = Mods {
+        cmd: true,
+        ..Default::default()
+    };
+    let ctrl_shift = Mods {
+        cmd: true,
+        shift: true,
+        ..Default::default()
+    };
+    let ctrl_alt = Mods {
+        cmd: true,
+        alt: true,
+        ..Default::default()
+    };
+
+    // Tools & brushes: B (Stamps), X (Scene), 1/2/3 (brushes), [/] (stroke width).
+    press(&mut s, &mut tx, text("b"), Mods::default());
+    assert_eq!(s.popover, Some(Popover::Stamps));
+    press(&mut s, &mut tx, text("b"), Mods::default());
+    assert_eq!(s.popover, None);
+
+    press(&mut s, &mut tx, text("x"), Mods::default());
+    assert_eq!(s.tool, Tool::Scene);
+    assert!(s.scenes_layer);
+
+    press(&mut s, &mut tx, text("1"), Mods::default());
+    assert_eq!(s.defaults.brush, crate::scene::Brush::Pencil);
+    press(&mut s, &mut tx, text("3"), Mods::default());
+    assert_eq!(s.defaults.brush, crate::scene::Brush::Marker);
+    press(&mut s, &mut tx, text("2"), Mods::default());
+    assert_eq!(s.defaults.brush, crate::scene::Brush::Ink);
+
+    let w0 = s.defaults.width_for(s.tool);
+    press(&mut s, &mut tx, text("]"), Mods::default());
+    assert!(s.defaults.width_for(s.tool) > w0);
+    press(&mut s, &mut tx, text("["), Mods::default());
+    assert!((s.defaults.width_for(s.tool) - w0).abs() < 1e-4);
+
+    // Zoom: Ctrl+= / Ctrl+-
+    let z0 = s.store.document.viewport.zoom;
+    press(&mut s, &mut tx, Key::Command('='), ctrl);
+    assert!(s.store.document.viewport.zoom > z0);
+    press(&mut s, &mut tx, Key::Command('-'), ctrl);
+    assert!((s.store.document.viewport.zoom - z0).abs() < 1e-4);
+
+    // Arrange, lock, hide, flip, align, distribute, match size on two boxes.
+    let mut a = Element::new("rect", 100.0, 100.0);
+    a.w = 80.0;
+    a.h = 40.0;
+    let mut b = Element::new("rect", 300.0, 200.0);
+    b.w = 120.0;
+    b.h = 60.0;
+    let (id_a, id_b) = (a.id.clone(), b.id.clone());
+    s.store.document.elements = vec![a, b];
+    s.selected = vec![id_a.clone(), id_b.clone()];
+
+    // Match width & height (Ctrl+Alt+W / Ctrl+Alt+H)
+    press(&mut s, &mut tx, Key::Command('w'), ctrl_alt);
+    assert!((s.store.document.elements[1].w - 80.0).abs() < 1e-4);
+    press(&mut s, &mut tx, Key::Command('h'), ctrl_alt);
+    assert!((s.store.document.elements[1].h - 40.0).abs() < 1e-4);
+
+    // Align left (Alt+Left) & center (Alt+Shift+H)
+    press(&mut s, &mut tx, Key::Left, alt);
+    assert!((s.store.document.elements[0].x - s.store.document.elements[1].x).abs() < 1e-4);
+    press(&mut s, &mut tx, text("H"), alt_shift);
+    assert!((s.store.document.elements[0].x - s.store.document.elements[1].x).abs() < 1e-4);
+
+    // Flip H / V (Shift+H / Shift+V)
+    press(&mut s, &mut tx, text("H"), shift);
+    press(&mut s, &mut tx, text("V"), shift);
+
+    // Hide / Show toggle (Ctrl+Shift+H)
+    press(&mut s, &mut tx, Key::Command('h'), ctrl_shift);
+    assert!(s.store.document.elements.iter().all(|e| e.hidden));
+    press(&mut s, &mut tx, Key::Command('h'), ctrl_shift);
+    assert!(s.store.document.elements.iter().all(|e| !e.hidden));
+
+    // Lock / Unlock toggle (Ctrl+Shift+L)
+    press(&mut s, &mut tx, Key::Command('l'), ctrl_shift);
+    assert!(s.store.document.elements.iter().all(|e| e.locked));
+    s.selected = vec![id_a, id_b];
+    press(&mut s, &mut tx, Key::Command('l'), ctrl_shift);
+    assert!(s.store.document.elements.iter().all(|e| !e.locked));
+
+    // Chrome & File menu actions: Shift+L (layers), Shift+S (scenes), Alt+F (file menu),
+    // Ctrl+Shift+I (embed images), Ctrl+, (settings), Ctrl+Shift+E (export), Ctrl+H (history), F1 (tutorials).
+    let layers0 = s.layers_panel;
+    press(&mut s, &mut tx, text("L"), shift);
+    assert_eq!(s.layers_panel, !layers0);
+
+    let scenes0 = s.scenes_layer;
+    press(&mut s, &mut tx, text("S"), shift);
+    assert_eq!(s.scenes_layer, !scenes0);
+
+    press(&mut s, &mut tx, text("f"), alt);
+    assert_eq!(s.popover, Some(Popover::FileMenu));
+    press(&mut s, &mut tx, text("f"), alt);
+    assert_eq!(s.popover, None);
+
+    let embed0 = s.store.document.embed_assets;
+    press(&mut s, &mut tx, Key::Command('i'), ctrl_shift);
+    assert_eq!(s.store.document.embed_assets, !embed0);
+
+    press(&mut s, &mut tx, Key::Command(','), ctrl);
+    assert_eq!(s.modal, Modal::Settings);
+    s.close_settings();
+
+    press(&mut s, &mut tx, Key::Command('e'), ctrl_shift);
+    assert_eq!(s.modal, Modal::Export);
+    s.close_export();
+
+    press(&mut s, &mut tx, Key::Command('h'), ctrl);
+    assert!(s.versions.open);
+
+    press(&mut s, &mut tx, Key::Function(1), Mods::default());
+    assert_eq!(s.modal, Modal::Tutorials);
+    s.close_tutorial_library();
+}

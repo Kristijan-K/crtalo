@@ -190,6 +190,23 @@ impl AppState {
         self.commit(next);
     }
 
+    /// Steps the active stroke width up or down within `[0.5, 40.0]`, matching the Width slider.
+    pub fn step_width(&mut self, delta: f32) {
+        let tool = self.tool;
+        let current = match self.style_value(
+            |st| st.stroke_width.to_bits(),
+            self.defaults.width_for(tool).to_bits(),
+        ) {
+            Mixed::Value(bits) => f32::from_bits(bits),
+            Mixed::Mixed => self.defaults.width_for(tool),
+        };
+        let next_width = (current + delta).clamp(0.5, 40.0);
+        self.apply(
+            move |st| st.stroke_width = next_width,
+            move |d| d.set_width_for(tool, next_width),
+        );
+    }
+
     pub fn set_hand(&mut self, hand: Hand) {
         let tool = self.tool;
         if self.selected.is_empty() {

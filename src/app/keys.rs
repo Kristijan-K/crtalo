@@ -1,11 +1,88 @@
 //! Keyboard shortcuts: every one goes through AppState::run with a Command, or a direct call
 //! for things Command does not cover (the dialogs, AI prompt and modal-specific keys).
-use super::command::{Command, Tool};
-use super::{AppState, Modal};
+use super::command::{Align2, Command, Tool};
+use super::{AppState, ExportFormat, InsertKind, Modal, Popover};
+use crate::scene::{Brush, LaneOrientation};
 use rune::{Key, KeyEvent, Tx};
 
 const NUDGE: f32 = 1.0;
 const NUDGE_FAST: f32 = 10.0;
+const ZOOM_STEP: f32 = 1.2;
+
+fn has_cmd(ev: &KeyEvent) -> bool {
+    ev.mods.cmd || ev.mods.ctrl
+}
+
+fn unmodified(ev: &KeyEvent) -> bool {
+    !ev.mods.shift && !ev.mods.alt && !has_cmd(ev)
+}
+
+fn shift_only(ev: &KeyEvent) -> bool {
+    ev.mods.shift && !ev.mods.alt && !has_cmd(ev)
+}
+
+fn alt_only(ev: &KeyEvent) -> bool {
+    ev.mods.alt && !ev.mods.shift && !has_cmd(ev)
+}
+
+fn alt_shift(ev: &KeyEvent) -> bool {
+    ev.mods.alt && ev.mods.shift && !has_cmd(ev)
+}
+
+fn toggle_popover(s: &mut AppState, target: Popover, open: impl FnOnce(&mut AppState)) {
+    if s.popover == Some(target) {
+        s.popover = None;
+    } else {
+        open(s);
+    }
+}
+
+fn diagram_menu_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    if s.modal != Modal::None || s.popover != Some(Popover::DiagramMenu) {
+        return false;
+    }
+    if matches!(&ev.key, Key::Text(c) if c.as_bytes() == [0x60]) && !ev.mods.alt && !has_cmd(ev) {
+        s.popover = None;
+        s.insert("code");
+        return true;
+    }
+    let Key::Text(c) = &ev.key else {
+        return false;
+    };
+    if !unmodified(ev) {
+        return false;
+    }
+    match c.as_str() {
+        "/" => s.popover = None,
+        "h" => s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal)),
+        "v" => s.configure_insert(InsertKind::Lanes(LaneOrientation::Vertical)),
+        "d" => {
+            s.popover = None;
+            s.insert("database");
+        }
+        "e" => s.configure_insert(InsertKind::Erd),
+        "t" => s.configure_insert(InsertKind::Table),
+        "l" => s.configure_insert(InsertKind::Timeline),
+        "c" => {
+            s.popover = None;
+            s.insert_chart();
+        }
+        "m" => {
+            s.popover = None;
+            s.insert_markdown();
+        }
+        "u" => {
+            s.popover = None;
+            s.modal = Modal::Picker;
+        }
+        "i" => {
+            s.popover = None;
+            s.run(Command::ImportImage, tx);
+        }
+        _ => return false,
+    }
+    true
+}
 
 pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.gesture.is_some() {
@@ -53,6 +130,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::Setup => s.close_setup_guide(),
             Modal::ConfirmDiscard => s.cancel_document_action(),
             Modal::Welcome => s.welcome_skip(),
+            Modal::None if s.popover.take().is_some() => {}
             Modal::None if s.versions.preview.is_some() => s.end_preview(),
             Modal::None if s.presenting() => s.stop_presenting(tx),
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
@@ -131,6 +209,9 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.ai_panel.open && (s.prompt.focused || s.ai_panel.follow_up.focused) {
         return false;
     }
+    if diagram_menu_key(s, ev, tx) {
+        return true;
+    }
     match &ev.key {
         Key::Command('z') if ev.mods.shift => {
             s.run(Command::Redo, tx);
@@ -146,6 +227,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('k') => {
             s.show_prompt(false);
+            true
+        }
+        Key::Command('s') if ev.mods.alt && ev.mods.shift => {
+            s.popover = None;
+            s.save_as_single(tx);
             true
         }
         Key::Command('s') if ev.mods.alt => {
@@ -164,6 +250,19 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::ZoomTo(1.0), tx);
             true
         }
+        Key::Command('=' | '+') if !ev.mods.alt => {
+            s.run(Command::ZoomBy(ZOOM_STEP), tx);
+            true
+        }
+        Key::Command('-') if !ev.mods.alt && !ev.mods.shift => {
+            s.run(Command::ZoomBy(1.0 / ZOOM_STEP), tx);
+            true
+        }
+        Key::Command(',') if !ev.mods.alt && !ev.mods.shift => {
+            s.popover = None;
+            s.open_settings();
+            true
+        }
         Key::Command('n') => {
             s.new_document();
             true
@@ -172,32 +271,104 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.open_file(tx);
             true
         }
+        Key::Command('r') if !ev.mods.alt && !ev.mods.shift => {
+            s.popover = None;
+            s.open_replay();
+            true
+        }
+        Key::Command('i') if ev.mods.shift && !ev.mods.alt => {
+            s.popover = None;
+            s.toggle_embed_images();
+            true
+        }
+        Key::Command('l') if ev.mods.shift && !ev.mods.alt => {
+            let any_unlocked = s.selected.iter().any(|id| {
+                s.store
+                    .document
+                    .elements
+                    .iter()
+                    .any(|e| &e.id == id && !e.locked)
+            });
+            s.run(
+                if any_unlocked {
+                    Command::Lock
+                } else {
+                    Command::Unlock
+                },
+                tx,
+            );
+            true
+        }
+        Key::Command('h') if ev.mods.alt && !ev.mods.shift => {
+            s.run(Command::MatchHeight, tx);
+            true
+        }
+        Key::Command('h') if ev.mods.shift && !ev.mods.alt => {
+            let any_visible = s.selected.iter().any(|id| {
+                s.store
+                    .document
+                    .elements
+                    .iter()
+                    .any(|e| &e.id == id && !e.hidden)
+            });
+            s.run(
+                if any_visible {
+                    Command::Hide
+                } else {
+                    Command::Show
+                },
+                tx,
+            );
+            true
+        }
+        Key::Command('h') if !ev.mods.alt && !ev.mods.shift => {
+            s.popover = None;
+            s.open_history();
+            true
+        }
+        Key::Command('w') if ev.mods.alt && !ev.mods.shift => {
+            s.run(Command::MatchWidth, tx);
+            true
+        }
+        Key::Command('m') if ev.mods.alt && !ev.mods.shift => {
+            s.run(Command::MatchSize, tx);
+            true
+        }
+        Key::Enter if ev.mods.alt && ev.mods.shift && !has_cmd(ev) => {
+            s.run(Command::InsertLane { after: false }, tx);
+            true
+        }
+        Key::Enter if ev.mods.alt && !has_cmd(ev) => {
+            s.run(Command::InsertLane { after: true }, tx);
+            true
+        }
         Key::Enter if s.crop_draft().is_some() => {
             s.apply_crop_draft();
             true
         }
-        Key::Enter if ev.mods.cmd || ev.mods.ctrl => {
+        Key::Enter if has_cmd(ev) => {
             s.show_prompt(true);
             true
+        }
+        Key::Enter if unmodified(ev) => {
+            if s.can(&Command::EditPinNote) {
+                s.run(Command::EditPinNote, tx);
+                true
+            } else if s.can(&Command::EditSource) {
+                s.run(Command::EditSource, tx);
+                true
+            } else {
+                false
+            }
         }
         Key::Delete | Key::Backspace => {
             s.run(Command::Delete, tx);
             true
         }
-        Key::Text(c)
-            if c.eq_ignore_ascii_case("c")
-                && ev.mods.shift
-                && !ev.mods.alt
-                && !ev.mods.cmd
-                && !ev.mods.ctrl =>
-        {
-            s.show_prompt(true);
-            true
-        }
         // Copy, cut, paste and duplicate. Plain Ctrl+V never reaches here in the real
         // windowed app (Rune reads the clipboard itself and calls the root paste hook), but
         // headless scripts and tests have no such interception, so it is handled the same way.
-        Key::Command('c') if ev.mods.shift && (ev.mods.cmd || ev.mods.ctrl) => {
+        Key::Command('c') if ev.mods.shift && has_cmd(ev) => {
             super::annotate::copy_as_png(s, tx);
             true
         }
@@ -227,6 +398,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Command('d') => {
             s.run(Command::Duplicate, tx);
+            true
+        }
+        Key::Command('e') if ev.mods.shift && !ev.mods.alt => {
+            s.popover = None;
+            s.open_export(ExportFormat::Png);
             true
         }
         Key::Command('e') => {
@@ -270,6 +446,23 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             );
             true
         }
+        Key::Left | Key::Right | Key::Up | Key::Down if alt_only(ev) => {
+            if s.selected.len() == 1 {
+                let later = matches!(ev.key, Key::Right | Key::Down);
+                if s.can(&Command::MoveLane { later }) {
+                    s.run(Command::MoveLane { later }, tx);
+                    return true;
+                }
+            }
+            let align = match ev.key {
+                Key::Left => Align2::Left,
+                Key::Right => Align2::Right,
+                Key::Up => Align2::Top,
+                _ => Align2::Bottom,
+            };
+            s.run(Command::Align(align), tx);
+            true
+        }
         Key::Left | Key::Right | Key::Up | Key::Down if !s.selected.is_empty() => {
             let step = if ev.mods.shift { NUDGE_FAST } else { NUDGE };
             let (dx, dy) = match ev.key {
@@ -281,110 +474,275 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             s.run(Command::Nudge { dx, dy }, tx);
             true
         }
+        // Fallback when Ctrl+, / Ctrl+= / Ctrl+- arrive as Key::Text with a command modifier.
+        Key::Text(c) if c == "," && has_cmd(ev) && !ev.mods.alt && !ev.mods.shift => {
+            s.popover = None;
+            s.open_settings();
+            true
+        }
+        Key::Text(c) if matches!(c.as_str(), "=" | "+") && !ev.mods.alt => {
+            s.run(Command::ZoomBy(ZOOM_STEP), tx);
+            true
+        }
+        Key::Text(c) if c == "-" && !ev.mods.alt && !ev.mods.shift => {
+            s.run(Command::ZoomBy(1.0 / ZOOM_STEP), tx);
+            true
+        }
         // Shift turns the digit into a symbol that depends on the keyboard layout.
-        Key::Text(c) if c == "!" || (c == "1" && ev.mods.shift) => {
+        Key::Text(c)
+            if (c == "!" || (c == "1" && ev.mods.shift)) && !ev.mods.alt && !has_cmd(ev) =>
+        {
             s.run(Command::Fit { selection: false }, tx);
             true
         }
-        Key::Text(c) if matches!(c.as_str(), "@" | "\"") || (c == "2" && ev.mods.shift) => {
+        Key::Text(c)
+            if (matches!(c.as_str(), "@" | "\"") || (c == "2" && ev.mods.shift))
+                && !ev.mods.alt
+                && !has_cmd(ev) =>
+        {
             s.run(Command::Fit { selection: true }, tx);
             true
         }
-        Key::Text(c) if c == "r" => {
-            s.run(Command::SelectTool(Tool::Rect), tx);
-            s.run(Command::Insert, tx);
-            true
-        }
-        Key::Text(c) if c == "o" || c == "c" => {
-            s.run(Command::SelectTool(Tool::Ellipse), tx);
-            s.run(Command::Insert, tx);
-            true
-        }
-        Key::Text(c) if c == "g" => {
-            s.run(Command::SelectTool(Tool::Diamond), tx);
-            s.run(Command::Insert, tx);
-            true
-        }
-        Key::Text(c) if c == "l" => {
-            s.run(Command::SelectTool(Tool::Line), tx);
-            true
-        }
-        Key::Text(c) if c == "p" || c == "d" => {
-            s.run(Command::SelectTool(Tool::Pen), tx);
-            true
-        }
-        Key::Text(c) if c == "m" => {
-            s.run(Command::SelectTool(Tool::Highlighter), tx);
-            true
-        }
-        Key::Text(c) if c == "e" => {
-            s.run(Command::SelectTool(Tool::Eraser), tx);
-            true
-        }
-        Key::Text(c) if c == "h" => {
-            s.run(Command::SelectTool(Tool::Hand), tx);
-            true
-        }
-        Key::Text(c) if c == "a" => {
-            s.run(Command::SelectTool(Tool::Arrow), tx);
-            true
-        }
-        Key::Text(c) if c == "v" => {
-            s.run(Command::SelectTool(Tool::Select), tx);
-            true
-        }
-        Key::Text(c) if c == "s" => {
-            s.run(Command::SelectTool(Tool::Sticky), tx);
-            s.run(Command::Insert, tx);
-            true
-        }
-        Key::Text(c) if c == "f" => {
-            s.run(Command::SelectTool(Tool::Frame), tx);
-            s.run(Command::Insert, tx);
-            true
-        }
+        Key::Text(c) if shift_only(ev) => match c.to_ascii_lowercase().as_str() {
+            "c" => {
+                s.show_prompt(true);
+                true
+            }
+            "d" => {
+                s.popover = None;
+                s.insert("database");
+                true
+            }
+            "e" => {
+                s.configure_insert(InsertKind::Erd);
+                true
+            }
+            "t" => {
+                s.configure_insert(InsertKind::Table);
+                true
+            }
+            "m" => {
+                s.popover = None;
+                s.insert_markdown();
+                true
+            }
+            "h" => {
+                s.run(Command::FlipHorizontal, tx);
+                true
+            }
+            "v" => {
+                s.run(Command::FlipVertical, tx);
+                true
+            }
+            "l" => {
+                s.layers_panel = !s.layers_panel;
+                true
+            }
+            "s" => {
+                s.toggle_scenes_layer();
+                true
+            }
+            _ => false,
+        },
+        Key::Text(c) if alt_shift(ev) => match c.to_ascii_lowercase().as_str() {
+            "c" => {
+                s.run(Command::ChartThis, tx);
+                true
+            }
+            "h" => {
+                s.run(Command::Align(Align2::CenterH), tx);
+                true
+            }
+            "v" => {
+                s.run(Command::Align(Align2::CenterV), tx);
+                true
+            }
+            "x" => {
+                s.run(Command::DistributeHorizontal, tx);
+                true
+            }
+            "y" => {
+                s.run(Command::DistributeVertical, tx);
+                true
+            }
+            _ => false,
+        },
+        Key::Text(c) if alt_only(ev) => match c.to_ascii_lowercase().as_str() {
+            "h" => {
+                s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal));
+                true
+            }
+            "v" => {
+                s.configure_insert(InsertKind::Lanes(LaneOrientation::Vertical));
+                true
+            }
+            "t" => {
+                s.configure_insert(InsertKind::Timeline);
+                true
+            }
+            "c" => {
+                s.popover = None;
+                s.insert_chart();
+                true
+            }
+            "f" => {
+                toggle_popover(s, Popover::FileMenu, AppState::open_file_menu);
+                true
+            }
+            "d" => {
+                if !s.changes.is_empty() {
+                    s.toggle_changes();
+                    true
+                } else {
+                    false
+                }
+            }
+            "n" => {
+                s.run(Command::RenumberPins, tx);
+                true
+            }
+            "x" => {
+                s.run(Command::StopTracing, tx);
+                true
+            }
+            _ => false,
+        },
         // The backtick key, written by byte to avoid an unescaped backtick in this source file.
-        Key::Text(c) if c.as_bytes() == [0x60] => {
+        Key::Text(c) if c.as_bytes() == [0x60] && !ev.mods.alt && !has_cmd(ev) => {
             s.run(Command::SelectTool(Tool::Code), tx);
             s.run(Command::Insert, tx);
             true
         }
-        Key::Text(c) if c == "i" => {
-            s.run(Command::ImportImage, tx);
-            true
-        }
-        Key::Text(c) if c == "n" => {
-            s.run(Command::SelectTool(Tool::Pin), tx);
-            true
-        }
-        Key::Text(c) if c == "k" && !ev.mods.cmd && !ev.mods.ctrl => {
-            s.run(Command::SelectTool(Tool::Callout), tx);
-            true
-        }
-        Key::Text(c) if c == "z" && !ev.mods.cmd && !ev.mods.ctrl => {
-            s.run(Command::SelectTool(Tool::Region), tx);
-            true
-        }
-        Key::Text(c) if c == "y" => {
-            s.run(Command::SelectTool(Tool::Eyedropper), tx);
-            true
-        }
-        Key::Text(c) if c == "q" => {
-            s.run(Command::SelectTool(Tool::Laser), tx);
-            true
-        }
-        Key::Text(c) if c == "t" => {
-            s.run(Command::SelectTool(Tool::Text), tx);
-            s.run(Command::OpenText, tx);
-            true
-        }
-        Key::Text(c) if c == "u" => {
-            s.run(Command::SelectTool(Tool::Ui), tx);
-            s.modal = Modal::Picker;
-            true
-        }
-        Key::Text(c) if c == "?" => {
+        Key::Text(c) if c == "?" && !ev.mods.alt && !has_cmd(ev) => {
             s.modal = Modal::Help;
+            true
+        }
+        Key::Text(c) if unmodified(ev) => match c.as_str() {
+            "r" => {
+                s.run(Command::SelectTool(Tool::Rect), tx);
+                s.run(Command::Insert, tx);
+                true
+            }
+            "o" | "c" => {
+                s.run(Command::SelectTool(Tool::Ellipse), tx);
+                s.run(Command::Insert, tx);
+                true
+            }
+            "g" => {
+                s.run(Command::SelectTool(Tool::Diamond), tx);
+                s.run(Command::Insert, tx);
+                true
+            }
+            "l" => {
+                s.run(Command::SelectTool(Tool::Line), tx);
+                true
+            }
+            "p" | "d" => {
+                s.run(Command::SelectTool(Tool::Pen), tx);
+                true
+            }
+            "m" => {
+                s.run(Command::SelectTool(Tool::Highlighter), tx);
+                true
+            }
+            "e" => {
+                s.run(Command::SelectTool(Tool::Eraser), tx);
+                true
+            }
+            "h" => {
+                s.run(Command::SelectTool(Tool::Hand), tx);
+                true
+            }
+            "a" => {
+                s.run(Command::SelectTool(Tool::Arrow), tx);
+                true
+            }
+            "v" => {
+                s.run(Command::SelectTool(Tool::Select), tx);
+                true
+            }
+            "s" => {
+                s.run(Command::SelectTool(Tool::Sticky), tx);
+                s.run(Command::Insert, tx);
+                true
+            }
+            "f" => {
+                s.run(Command::SelectTool(Tool::Frame), tx);
+                s.run(Command::Insert, tx);
+                true
+            }
+            "i" => {
+                s.run(Command::ImportImage, tx);
+                true
+            }
+            "n" => {
+                s.run(Command::SelectTool(Tool::Pin), tx);
+                true
+            }
+            "k" => {
+                s.run(Command::SelectTool(Tool::Callout), tx);
+                true
+            }
+            "z" => {
+                s.run(Command::SelectTool(Tool::Region), tx);
+                true
+            }
+            "y" => {
+                s.run(Command::SelectTool(Tool::Eyedropper), tx);
+                true
+            }
+            "q" => {
+                s.run(Command::SelectTool(Tool::Laser), tx);
+                true
+            }
+            "x" => {
+                s.run(Command::SelectTool(Tool::Scene), tx);
+                true
+            }
+            "b" => {
+                toggle_popover(s, Popover::Stamps, AppState::open_stamps);
+                true
+            }
+            "/" => {
+                toggle_popover(s, Popover::DiagramMenu, |s| {
+                    s.popover = Some(Popover::DiagramMenu);
+                });
+                true
+            }
+            "[" => {
+                s.step_width(-1.0);
+                true
+            }
+            "]" => {
+                s.step_width(1.0);
+                true
+            }
+            "1" => {
+                s.set_brush(Brush::Pencil);
+                true
+            }
+            "2" => {
+                s.set_brush(Brush::Ink);
+                true
+            }
+            "3" => {
+                s.set_brush(Brush::Marker);
+                true
+            }
+            "t" => {
+                s.run(Command::SelectTool(Tool::Text), tx);
+                s.run(Command::OpenText, tx);
+                true
+            }
+            "u" => {
+                s.run(Command::SelectTool(Tool::Ui), tx);
+                s.modal = Modal::Picker;
+                true
+            }
+            _ => false,
+        },
+        Key::Function(1) if unmodified(ev) => {
+            s.open_tutorial_library();
             true
         }
         Key::Function(5) => {

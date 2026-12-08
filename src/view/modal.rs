@@ -241,16 +241,35 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                         &[
                             ("V", "Select"),
                             ("D / P", "Pen"),
+                            ("1 / 2 / 3", "Pencil / Ink / Marker"),
+                            ("[ / ]", "Stroke width"),
                             ("R", "Rectangle"),
                             ("O", "Ellipse"),
                             ("A", "Arrow"),
                             ("T", "Text"),
-                            ("U", "UI component"),
+                            ("B", "Stamps"),
+                            ("X", "Scene"),
                             ("Z", "Region"),
                         ],
                     ))
                     .child(group(
-                        "ACTIONS",
+                        "INSERT",
+                        &[
+                            ("/", "Open Insert menu"),
+                            ("Alt+H / V", "Swimlanes H / V"),
+                            ("Shift+D", "Database cylinder"),
+                            ("Shift+E", "ERD table"),
+                            ("Shift+T", "Table"),
+                            ("Alt+T", "Timeline"),
+                            ("Alt+C", "Chart"),
+                            ("Shift+M", "Markdown note"),
+                            ("Backtick", "Code card"),
+                            ("U", "UI component"),
+                            ("I", "Image"),
+                        ],
+                    ))
+                    .child(group(
+                        "ACTIONS & ARRANGE",
                         &[
                             ("Space+drag", "Pan"),
                             ("Ctrl+Z", "Undo"),
@@ -258,9 +277,25 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             ("Ctrl+K", "AI panel"),
                             ("Ctrl+Enter", "Beautify"),
                             ("Ctrl+E", "Edit source"),
-                            ("Ctrl+N", "New drawing"),
-                            ("Ctrl+O", "Open"),
+                            ("Shift+H / V", "Flip H / V"),
+                            ("Ctrl+Shift+L", "Lock / unlock"),
+                            ("Ctrl+Shift+H", "Hide / show"),
+                            ("Alt+Arrows", "Align / move lane"),
+                        ],
+                    ))
+                    .child(group(
+                        "VIEW & FILES",
+                        &[
+                            ("Ctrl+= / -", "Zoom in / out"),
+                            ("Ctrl+0", "Zoom 100%"),
+                            ("Shift+L", "Layers panel"),
+                            ("Shift+S", "Show scenes"),
+                            ("Ctrl+N / O", "New / Open"),
                             ("Ctrl+S", "Save"),
+                            ("Ctrl+Shift+E", "Export"),
+                            ("Ctrl+R", "Replay"),
+                            ("Ctrl+H", "History"),
+                            ("Ctrl+,", "Settings"),
                         ],
                     )),
             ))

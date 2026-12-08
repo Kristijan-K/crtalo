@@ -430,41 +430,30 @@ fn the_insert_menu_shows_the_hotkey_of_every_action_that_has_one() {
     let mut rt = rt_sized(state(), 1440.0, 900.0);
     click(&mut rt, "diagram-menu-trigger");
     for (key, shortcut) in [
+        ("insert-horizontal-lanes", "Alt+H"),
+        ("insert-vertical-lanes", "Alt+V"),
+        ("insert-database", "Shift+D"),
+        ("insert-erd", "Shift+E"),
+        ("insert-table", "Shift+T"),
+        ("insert-timeline", "Alt+T"),
+        ("insert-chart", "Alt+C"),
+        ("insert-markdown", "Shift+M"),
         ("insert-code", "Backtick"),
         ("insert-ui", "U"),
         ("insert-image", "I"),
     ] {
         let item = rect_of(&rt, key);
+        let expected = crate::shortcut_text::shortcut_label(shortcut);
         let hint = rt
             .elements()
             .into_iter()
-            .find(|e| e.text.as_deref() == Some(shortcut) && inside(e.rect, item))
-            .unwrap_or_else(|| panic!("{key} shows its hotkey {shortcut:?}"));
+            .find(|e| e.text.as_deref() == Some(expected.as_ref()) && inside(e.rect, item))
+            .unwrap_or_else(|| panic!("{key} shows its hotkey {expected:?}"));
         let gap = item[0] + item[2] - (hint.rect[0] + hint.rect[2]);
         assert!(
             (10.0..=20.0).contains(&gap),
             "{key} hotkey sits at the right edge, {gap} px from it: {:?} in {item:?}",
             hint.rect
-        );
-    }
-    for key in [
-        "insert-horizontal-lanes",
-        "insert-vertical-lanes",
-        "insert-database",
-        "insert-erd",
-        "insert-table",
-        "insert-timeline",
-        "insert-chart",
-        "insert-markdown",
-    ] {
-        let item = rect_of(&rt, key);
-        assert_eq!(
-            rt.elements()
-                .into_iter()
-                .filter(|e| inside(e.rect, item) && e.text.is_some())
-                .count(),
-            1,
-            "{key} shows only its label, with no empty hotkey"
         );
     }
 }

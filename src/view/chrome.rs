@@ -38,7 +38,9 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                                 .role("button")
                                 .label("File menu")
                                 .focusable(true)
-                                .help("File — New, Open, Save, Save as, Export")
+                                .help(shortcut_label(
+                                    "File (Alt+F) — New, Open, Save, Save as, Export",
+                                ))
                                 .child(text("File ▾").font(type_::LABEL).color(p.muted))
                                 .on_press(|s: &mut AppState| {
                                     if s.popover == Some(Popover::FileMenu) {
@@ -66,7 +68,9 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                         chrome_button(p, "⚙", false)
                             .key("settings")
                             .label("Settings")
-                            .help("Settings — theme, AI model & OpenCode connection")
+                            .help(shortcut_label(
+                                "Settings (Ctrl+,) — theme, AI model & OpenCode connection",
+                            ))
                             .on_press(|s: &mut AppState| s.open_settings()),
                     ),
                 ),
@@ -78,52 +82,68 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 .child(
                     row()
                         .padding(4.0)
-                        .child(chrome_button(p, "−", false).key("zoom-out").on_press_tx(
-                            |s: &mut AppState, tx| s.run(Command::ZoomBy(1.0 / 1.2), tx),
-                        ))
+                        .child(
+                            chrome_button(p, "−", false)
+                                .key("zoom-out")
+                                .help(shortcut_label("Zoom out (Ctrl+-)"))
+                                .on_press_tx(|s: &mut AppState, tx| {
+                                    s.run(Command::ZoomBy(1.0 / 1.2), tx)
+                                }),
+                        )
                         .child(
                             // A live readout: a pan or zoom repaints it without a view run.
                             chrome_button_live(p, "1000%", s.camera.zoom_label(), false)
                                 .key("zoom-level")
                                 .label("Zoom level, click for 100%")
-                                .help("Click to reset the zoom to 100%")
+                                .help(shortcut_label("Click to reset the zoom to 100% (Ctrl+0)"))
                                 .on_press_tx(|s: &mut AppState, tx| {
                                     s.run(Command::ZoomTo(1.0), tx)
                                 }),
                         )
                         .child(
-                            chrome_button(p, "+", false).key("zoom-in").on_press_tx(
-                                |s: &mut AppState, tx| s.run(Command::ZoomBy(1.2), tx),
-                            ),
+                            chrome_button(p, "+", false)
+                                .key("zoom-in")
+                                .help(shortcut_label("Zoom in (Ctrl+=)"))
+                                .on_press_tx(|s: &mut AppState, tx| {
+                                    s.run(Command::ZoomBy(1.2), tx)
+                                }),
                         )
                         .child(nav_divider(p))
-                        .child(chrome_button(p, "Fit", false).key("fit").on_press_tx(
-                            |s: &mut AppState, tx| {
-                                s.run(
-                                    Command::Fit {
-                                        selection: !s.selected.is_empty(),
-                                    },
-                                    tx,
-                                )
-                            },
-                        ))
+                        .child(
+                            chrome_button(p, "Fit", false)
+                                .key("fit")
+                                .help(shortcut_label(
+                                    "Fit content (Shift+1) or selection (Shift+2)",
+                                ))
+                                .on_press_tx(|s: &mut AppState, tx| {
+                                    s.run(
+                                        Command::Fit {
+                                            selection: !s.selected.is_empty(),
+                                        },
+                                        tx,
+                                    )
+                                }),
+                        )
                         .child(nav_divider(p))
                         .child(
                             chrome_button(p, "↶", false)
                                 .key("undo")
                                 .label("Undo")
+                                .help(shortcut_label("Undo (Ctrl+Z)"))
                                 .on_press_tx(|s: &mut AppState, tx| s.run(Command::Undo, tx)),
                         )
                         .child(
                             chrome_button(p, "↷", false)
                                 .key("redo")
                                 .label("Redo")
+                                .help(shortcut_label("Redo (Ctrl+Shift+Z)"))
                                 .on_press_tx(|s: &mut AppState, tx| s.run(Command::Redo, tx)),
                         )
                         .child(nav_divider(p))
                         .child(
                             chrome_button(p, "Layers", s.layers_panel)
                                 .key("layers-toggle")
+                                .help(shortcut_label("Layers (Shift+L)"))
                                 .on_press(|s: &mut AppState| s.layers_panel = !s.layers_panel),
                         ),
                 ),

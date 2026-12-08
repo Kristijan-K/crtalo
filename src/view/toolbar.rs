@@ -4,6 +4,7 @@ use crate::app::files::Preview;
 use crate::app::style::Mixed;
 use crate::app::{AppState, Command, ExportFormat, Modal, Popover, Tool};
 use crate::assets::Assets;
+use crate::shortcut_text::shortcut_label;
 use rune::tok::type_;
 use rune::{Color, El, LineCap, Path, Shape, canvas, col, el, row, text};
 
@@ -676,7 +677,7 @@ const PRIMARY_TOOLS: &[ToolSpec] = &[
 /// Tools that do not fit on the bar in every window. Insert actions (Image, Code card, UI
 /// components) live in the Insert menu only, so the two menus never offer the same thing twice.
 const MORE_TOOLS: &[ToolSpec] = &[
-    ("tool-stamps", "stamps", "Stamps", "", MoreAction::Stamps),
+    ("tool-stamps", "stamps", "Stamps", "B", MoreAction::Stamps),
     (
         "tool-laser",
         "laser",
@@ -702,12 +703,12 @@ const MORE_TOOLS: &[ToolSpec] = &[
         "tool-scene",
         "scene",
         "Scene",
-        "",
+        "X",
         MoreAction::Tool(Tool::Scene),
     ),
 ];
 
-const SCENE_HELP: &str = "Scene: mark an area for the replay camera";
+const SCENE_HELP: &str = "Scene (X): mark an area for the replay camera";
 
 fn run_more(s: &mut AppState, action: MoreAction, tx: &mut rune::Tx) {
     s.popover = None;
@@ -827,7 +828,7 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
             .role("button")
             .label("Insert")
             .focusable(true)
-            .help("Insert diagrams, tables, notes and UI components")
+            .help("Insert diagrams, tables, notes and UI components (/)")
             .child(text("Insert ▾").font(type_::LABEL).color(p.ink))
             .on_press(|s: &mut AppState| {
                 s.popover = if s.popover == Some(Popover::DiagramMenu) {
@@ -891,10 +892,10 @@ pub(super) fn more_flyout(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
 
 /// The Pen's brushes. The highlighter is not one of them: it has its own button, which draws it
 /// behind the ink.
-const BRUSHES: &[(crate::scene::Brush, &str, &str)] = &[
-    (crate::scene::Brush::Pencil, "brush-pencil", "Pencil"),
-    (crate::scene::Brush::Ink, "brush-ink", "Ink"),
-    (crate::scene::Brush::Marker, "brush-marker", "Marker"),
+const BRUSHES: &[(crate::scene::Brush, &str, &str, &str)] = &[
+    (crate::scene::Brush::Pencil, "brush-pencil", "Pencil", "1"),
+    (crate::scene::Brush::Ink, "brush-ink", "Ink", "2"),
+    (crate::scene::Brush::Marker, "brush-marker", "Marker", "3"),
 ];
 
 /// The Pen button's icon and tooltip: the brush the pen draws with, so the toolbar says which one
@@ -915,7 +916,7 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette, w: f32) -> El {
         Mixed::Mixed => None,
     };
     let mut body = col().key("brush-flyout-list").padding(6.0).gap(2.0);
-    for (brush, glyph, name) in BRUSHES {
+    for (brush, glyph, name, key_hint) in BRUSHES {
         let active = current == Some(*brush);
         let brush = *brush;
         body = body.child(
@@ -932,6 +933,8 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette, w: f32) -> El {
                 .focusable(true)
                 .child(icon(glyph, if active { p.accent } else { p.ink }))
                 .child(small(p, *name))
+                .child(el().grow(1.0))
+                .child(menu_keycap(p, key_hint))
                 .on_press(move |s: &mut AppState| {
                     s.set_brush(brush);
                     s.popover = None;
@@ -948,85 +951,89 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette, w: f32) -> El {
         .w(170.0)
 }
 
+/// A right-aligned keycap badge inside menu popovers.
+fn menu_keycap(p: &Palette, keys: &str) -> El {
+    row()
+        .px(6.0)
+        .py(1.0)
+        .radius(5.0)
+        .fill(p.wash)
+        .border(1.0, p.border)
+        .child(
+            text(shortcut_label(keys).into_owned())
+                .font(rune::tok::TextStyle::new(11.0, 600.0).mono())
+                .color(p.ink)
+                .max_lines(1),
+        )
+}
+
+fn menu_item(p: &Palette, key: &'static str, label: &'static str, shortcut: &'static str) -> El {
+    let row = row()
+        .key(key)
+        .px(10.0)
+        .py(7.0)
+        .items_center()
+        .radius(6.0)
+        .role("menuitem")
+        .label(label)
+        .focusable(true)
+        .child(text(label).font(type_::BODY).color(p.ink));
+    if shortcut.is_empty() {
+        row
+    } else {
+        row.child(el().grow(1.0)).child(menu_keycap(p, shortcut))
+    }
+}
+
 /// Insert is anchored to the end of the toolbar, independently of the File menu.
 pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
     use crate::app::InsertKind;
     use crate::scene::LaneOrientation;
-    // The key that inserts the same thing from the keyboard, shown at the right edge as a keycap
-    // so each hint reads as a key rather than as a stray character.
-    let keycap = |keys: &'static str| {
-        row()
-            .px(6.0)
-            .py(1.0)
-            .radius(5.0)
-            .fill(p.wash)
-            .border(1.0, p.border)
-            .child(
-                text(keys)
-                    .font(rune::tok::TextStyle::new(11.0, 600.0).mono())
-                    .color(p.ink)
-                    .max_lines(1),
-            )
-    };
     let item = |key: &'static str, label: &'static str, shortcut: &'static str| {
-        let row = row()
-            .key(key)
-            .px(10.0)
-            .py(7.0)
-            .items_center()
-            .radius(6.0)
-            .role("menuitem")
-            .label(label)
-            .focusable(true)
-            .child(text(label).font(type_::BODY).color(p.ink));
-        if shortcut.is_empty() {
-            row
-        } else {
-            row.child(el().grow(1.0)).child(keycap(shortcut))
-        }
+        menu_item(p, key, label, shortcut)
     };
     let body = col()
         .key("diagram-menu-list")
         .padding(6.0)
         .gap(1.0)
         .child(
-            item("insert-horizontal-lanes", "Horizontal swimlanes", "").on_press(
+            item("insert-horizontal-lanes", "Horizontal swimlanes", "Alt+H").on_press(
                 |s: &mut AppState| {
                     s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal))
                 },
             ),
         )
         .child(
-            item("insert-vertical-lanes", "Vertical swimlanes", "").on_press(|s: &mut AppState| {
-                s.configure_insert(InsertKind::Lanes(LaneOrientation::Vertical))
-            }),
+            item("insert-vertical-lanes", "Vertical swimlanes", "Alt+V").on_press(
+                |s: &mut AppState| s.configure_insert(InsertKind::Lanes(LaneOrientation::Vertical)),
+            ),
         )
         .child(
-            item("insert-database", "Database cylinder", "").on_press(|s: &mut AppState| {
+            item("insert-database", "Database cylinder", "Shift+D").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert("database");
             }),
         )
         .child(
-            item("insert-erd", "ERD table", "")
+            item("insert-erd", "ERD table", "Shift+E")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Erd)),
         )
         .child(
-            item("insert-table", "Table", "")
+            item("insert-table", "Table", "Shift+T")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Table)),
         )
         .child(
-            item("insert-timeline", "Timeline", "")
+            item("insert-timeline", "Timeline", "Alt+T")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Timeline)),
         )
         .child(
-            item("insert-chart", "Chart", "").on_press(|s: &mut AppState| {
+            item("insert-chart", "Chart", "Alt+C").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert_chart();
             }),
         )
         .child(
-            item("insert-markdown", "Markdown note", "").on_press(|s: &mut AppState| {
+            item("insert-markdown", "Markdown note", "Shift+M").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert_markdown();
             }),
@@ -1053,11 +1060,12 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
         );
     let layout = placement(w);
     let y = layout.y + 48.0;
-    let x = (layout.x + layout.width - 240.0).clamp(8.0, (w - 248.0).max(8.0));
+    let menu_w = 252.0;
+    let x = (layout.x + layout.width - menu_w).clamp(8.0, (w - menu_w - 8.0).max(8.0));
     panel(p)
         .key("diagram-menu")
         .absolute(x, y)
-        .w(240.0)
+        .w(menu_w)
         .max_h((h - y - 10.0).max(40.0))
         .child(
             col()
@@ -1125,27 +1133,21 @@ pub(super) fn file_menu(
     previews: &[Preview],
     thumbs: Option<&Assets>,
 ) -> El {
-    let item = |key: &'static str, label: &'static str| {
-        row()
-            .key(key)
-            .px(10.0)
-            .py(7.0)
-            .radius(6.0)
-            .role("menuitem")
-            .label(label)
-            .focusable(true)
-            .child(text(label).font(type_::BODY).color(p.ink))
+    let item = |key: &'static str, label: &'static str, shortcut: &'static str| {
+        menu_item(p, key, label, shortcut)
     };
     let mut body = col()
         .key("file-menu-list")
         .padding(6.0)
         .gap(1.0)
-        .child(item("menu-new", "New").on_press(|s: &mut AppState| {
-            s.popover = None;
-            s.new_document();
-        }))
         .child(
-            item("menu-open", "Open").on_press_tx(|s: &mut AppState, tx| {
+            item("menu-new", "New", "Ctrl+N").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.new_document();
+            }),
+        )
+        .child(
+            item("menu-open", "Open", "Ctrl+O").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
                 s.open_file(tx);
             }),
@@ -1164,23 +1166,28 @@ pub(super) fn file_menu(
         body = body.child(el().h(1.0).fill(p.border));
     }
     let body = body
-        .child(item("menu-save", "Save").on_press(|s: &mut AppState| {
-            s.popover = None;
-            s.save_drawing();
-        }))
         .child(
-            item("menu-save-as", "Save as").on_press_tx(|s: &mut AppState, tx| {
+            item("menu-save", "Save", "Ctrl+S").on_press(|s: &mut AppState| {
                 s.popover = None;
-                s.save_as(tx);
+                s.save_drawing();
             }),
         )
+        .child(item("menu-save-as", "Save as", "Ctrl+Shift+S").on_press_tx(
+            |s: &mut AppState, tx| {
+                s.popover = None;
+                s.save_as(tx);
+            },
+        ))
         .child(
-            item("menu-save-as-single", "Save as single file").on_press_tx(
-                |s: &mut AppState, tx| {
-                    s.popover = None;
-                    s.save_as_single(tx);
-                },
-            ),
+            item(
+                "menu-save-as-single",
+                "Save as single file",
+                "Ctrl+Alt+Shift+S",
+            )
+            .on_press_tx(|s: &mut AppState, tx| {
+                s.popover = None;
+                s.save_as_single(tx);
+            }),
         )
         .child(
             item(
@@ -1190,6 +1197,7 @@ pub(super) fn file_menu(
                 } else {
                     "Embed images in file"
                 },
+                "Ctrl+Shift+I",
             )
             .on_press(|s: &mut AppState| {
                 s.popover = None;
@@ -1204,6 +1212,7 @@ pub(super) fn file_menu(
                 } else {
                     "Show scenes"
                 },
+                "Shift+S",
             )
             .on_press(|s: &mut AppState| {
                 s.popover = None;
@@ -1212,33 +1221,35 @@ pub(super) fn file_menu(
         )
         .child(el().h(1.0).fill(p.border))
         .child(
-            item("menu-replay", "Replay drawing").on_press(|s: &mut AppState| {
+            item("menu-replay", "Replay drawing", "Ctrl+R").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.open_replay();
             }),
         )
         .child(
-            item("menu-history", "History").on_press(|s: &mut AppState| {
+            item("menu-history", "History", "Ctrl+H").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.open_history();
             }),
         )
         .child(
-            item("menu-present", "Present  F5").on_press_tx(|s: &mut AppState, tx| {
+            item("menu-present", "Present", "F5").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
                 s.start_presenting(tx);
             }),
         )
         .child(el().h(1.0).fill(p.border))
-        .child(item("menu-export", "Export").on_press(|s: &mut AppState| {
-            s.popover = None;
-            s.open_export(ExportFormat::Png);
-        }));
+        .child(
+            item("menu-export", "Export", "Ctrl+Shift+E").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.open_export(ExportFormat::Png);
+            }),
+        );
     panel(p)
         .key("file-menu")
         .child(body)
         .absolute(20.0, 76.0)
-        .w(260.0)
+        .w(288.0)
 }
 
 #[cfg(test)]
@@ -1255,8 +1266,10 @@ mod tests {
 
     #[test]
     fn the_toolbar_keycaps_match_the_keys_that_select_laser_and_eyedropper() {
+        assert_eq!(shortcut("Stamps"), "B");
         assert_eq!(shortcut("Laser pointer"), "Q");
         assert_eq!(shortcut("Eyedropper"), "Y");
+        assert_eq!(shortcut("Scene"), "X");
     }
 
     #[test]
@@ -1297,12 +1310,12 @@ mod tests {
     #[test]
     fn the_brush_flyout_offers_pencil_ink_and_marker_and_not_the_highlighter() {
         use crate::scene::Brush;
-        let names: Vec<&str> = BRUSHES.iter().map(|(_, _, name)| *name).collect();
+        let names: Vec<&str> = BRUSHES.iter().map(|(_, _, name, _)| *name).collect();
         assert_eq!(names, ["Pencil", "Ink", "Marker"]);
         assert!(
             BRUSHES
                 .iter()
-                .all(|(brush, _, _)| *brush != Brush::Highlighter)
+                .all(|(brush, _, _, _)| *brush != Brush::Highlighter)
         );
     }
 }

@@ -51,7 +51,7 @@ The **style panel** sets stroke, fill, width, opacity, dash and fill style for n
 
 Rectangles, ellipses, diamonds, lines, arrows, text, sticky notes, frames and UI pieces (button, input, card, navbar) are all editable. Arrows bind to shapes at their ends and follow them when they move. Draw an arrow or line by dragging, or click its start and then click its end; the shapes it will bind to are outlined before the second click, and Esc cancels. Hold Space and drag to pan with any tool. Selection has handles for resizing and rotation. Snapping, alignment, distribution and grouping help with layout. Layers lists everything in order, and you can reorder frames there.
 
-The **Insert ▾** menu at the end of the toolbar offers horizontal and vertical swimlanes, a database cylinder, ERD and ordinary tables, a timeline, Markdown, code, UI components and images. Each row that has a keyboard key shows it at the right: the backtick key for a code card, U for UI components and I for an image. These actions live in Insert only, so the toolbar and its More menu never repeat them. For structured inserts choose the starting number of parts: swimlanes default to 3; ERDs to 2 fields; tables to 4 rows (including the header) and 3 columns; and timelines to 3 lanes and 2 tracks. Use the −/+ buttons or type a whole number, then choose Insert. You can edit the result afterwards too.
+The **Insert ▾** menu at the end of the toolbar (`/` to open) offers horizontal and vertical swimlanes, a database cylinder, ERD and ordinary tables, a timeline, a chart, Markdown, code, UI components and images. Each row shows its direct keyboard shortcut at the right, or you can press `/` followed by a single letter while the menu is open. These actions live in Insert only, so the toolbar and its More menu never repeat them. For structured inserts choose the starting number of parts: swimlanes default to 3; ERDs to 2 fields; tables to 4 rows (including the header) and 3 columns; and timelines to 3 lanes and 2 tracks. Use the −/+ buttons or type a whole number, then choose Insert. You can edit the result afterwards too.
 
 Each swimlane is a separate editable element: double-click a name, resize with handles, or duplicate a lane to add one. Dragging a lane moves it freely, so it can overlap the others. To reorder, select a lane and right-click it: **Move lane up or left** and **Move lane down or right** swap it with its neighbour in the stack, and **Insert lane above or left** and **Insert lane below or right** add an empty lane beside it. Dropping a shape in a lane makes it a member; moving the lane moves its members, and rotating it turns its unlocked members about its centre. Drag a member out to detach it or into another lane to move it. Cross-lane arrows stay bound to the shapes rather than either lane.
 
@@ -296,10 +296,12 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 
 | Keys | Action |
 |---|---|
-| **Tools** | |
+| **Tools & brushes** | |
 | `V` | Select |
 | `H` | Hand (pan) |
 | `D` or `P` | Pen (ink) |
+| `1` / `2` / `3` | Switch brush: Pencil / Ink / Marker |
+| `[` / `]` | Decrease / increase stroke width |
 | `M` | Highlighter |
 | `E` | Eraser |
 | `R` | Rectangle at the pointer |
@@ -311,14 +313,27 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | `S` | Sticky note at the pointer |
 | `F` | Frame at the pointer |
 | `N` | Pin (numbered marker): click to drop one on the element under the pointer, or on the canvas |
-| ```` | Code card at the pointer (the backtick key) |
-| `I` | Image from a file: choose a PNG, JPEG, WebP or SVG and it lands centred on the pointer |
-| `U`, then `B` / `I` / `K` / `N` | UI button, input, card or navbar |
+| `K` | Callout (arrow to a note) |
+| `B` | Open Stamps popover |
 | `Y` | Eyedropper |
 | `Q` | Laser pointer |
 | `Z` | Region: drag to mark part of the canvas, then Tidy it or Ask AI |
-| `Esc` | Clear the tool and selection; closes the open panel or dialog first |
+| `X` | Scene: mark an area for the replay camera (also turns on Show scenes) |
+| `Esc` | Close an open menu, clear the tool and selection, or close the open panel/dialog |
 | `?` | Show all shortcuts |
+| `F1` | Open the tutorial library |
+| **Insert** | |
+| `/` | Open the Insert menu (then press `H`, `V`, `D`, `E`, `T`, `L`, `C`, `M`, `` ` ``, `U`, or `I`) |
+| Alt+H / Alt+V | Horizontal / vertical swimlanes |
+| Shift+D | Database cylinder |
+| Shift+E | ERD table |
+| Shift+T | Table |
+| Alt+T | Timeline |
+| Alt+C | Chart |
+| Shift+M | Markdown note |
+| ```` | Code card at the pointer (the backtick key) |
+| `I` | Image from a file: choose a PNG, JPEG, WebP or SVG and it lands centred on the pointer |
+| `U`, then `B` / `I` / `K` / `N` / `M` | UI button, input, card, navbar or modal |
 | **Selection and editing** | |
 | Shift+click | Add or remove an element from the selection |
 | `Tab` / `Shift+Tab` | Select the next or previous element |
@@ -332,24 +347,45 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+E | Edit the selected ERD table's fields, timeline source or Markdown source (same as double-click) |
 | Delete or Backspace | Delete the selection |
 | Ctrl+G / Ctrl+Shift+G | Group / ungroup |
+| Ctrl+Shift+L | Lock / unlock selection |
+| Ctrl+Shift+H | Hide / show selection |
+| Shift+H / Shift+V | Flip horizontally / vertically |
 | Ctrl+] / Ctrl+[ | Bring forward / send backward |
 | Ctrl+Shift+] / Ctrl+Shift+[ | Bring to front / send to back |
+| Alt+Arrows | Align left / right / top / bottom (or move a single selected swimlane earlier / later) |
+| Alt+Shift+H / Alt+Shift+V | Align centre (H) / middle (V) |
+| Alt+Shift+X / Alt+Shift+Y | Distribute horizontally / vertically |
+| Ctrl+Alt+W / Ctrl+Alt+H / Ctrl+Alt+M | Match width / height / size |
+| Alt+Enter / Alt+Shift+Enter | Insert swimlane after / before the selected lane |
+| Alt+Shift+C | Chart the selected table |
+| Alt+N | Renumber pins |
+| Alt+X | Stop tracing the selected picture |
 | Arrow keys | Nudge the selection by 1 unit |
 | Shift+Arrow keys | Nudge the selection by 10 units |
-| Enter | Apply the crop (while cropping an image) |
-| Enter | Save the label or text you are typing; Shift+Enter starts a new line (Escape cancels) |
+| Enter | Apply crop (while cropping), edit selected pin note, or edit source; save label while typing (`Shift+Enter` for a new line, `Esc` cancels) |
 | Ctrl+Alt+K | Save the selection as a stamp |
-| **View** | |
+| **View & panels** | |
 | Shift+1 | Fit all content |
 | Shift+2 | Fit the selection |
+| Ctrl+= (or `=` / `+`) / Ctrl+- (or `-`) | Zoom in / zoom out |
 | Ctrl+0 | Zoom to 100%, keeping the view centre |
+| Shift+L | Toggle Layers panel |
+| Shift+S | Toggle Show scenes layer |
+| Ctrl+, | Open Settings |
 | **Files** | |
+| Alt+F | Open the File menu |
 | Ctrl+N / Ctrl+O | New / open |
 | Ctrl+S / Ctrl+Shift+S | Save / save as |
+| Ctrl+Alt+Shift+S | Save as single file |
 | Ctrl+Alt+S | Save a named version |
+| Ctrl+Shift+I | Toggle Embed images in file |
+| Ctrl+R | Replay drawing |
+| Ctrl+H | Open History |
+| Ctrl+Shift+E | Export drawing |
 | **AI** | |
 | Ctrl+K | Open the AI panel near the pointer |
 | Ctrl+Enter or Shift+C | Tidy (beautify) the selection or the whole canvas |
+| Alt+D | Toggle AI changes overlay (when changes exist) |
 | Esc | Cancel an AI run, or close the AI panel |
 | **Presenting (F5)** | |
 | Right, Down, Space, click, PageDown | Next slide |
