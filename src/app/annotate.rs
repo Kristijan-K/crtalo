@@ -619,17 +619,17 @@ pub fn arrow_between(from: [f32; 2], to: [f32; 2]) -> Element {
     arrow
 }
 
-/// An empty rounded note box of `CALLOUT_SIZE`, centred on `at`, outlined in the theme ink at `width`
-/// (the connector width). It has no fill and no text colour, so its text is the theme ink: white on
+/// An empty rounded note box of `CALLOUT_SIZE`, centred on `at`, outlined in `stroke` (the arrow's
+/// colour, theme ink by default) at `width` (the connector width). It has no fill and no text colour, so its text is the theme ink: white on
 /// dark paper and dark on light, the colour the inline editor types in. A box that lands on a
 /// picture takes a solid fill instead (see `note_fill`).
-pub fn note_box(at: [f32; 2], document: &Document, width: f32) -> Element {
+pub fn note_box(at: [f32; 2], document: &Document, width: f32, stroke: &str) -> Element {
     let [bw, bh] = CALLOUT_SIZE;
     let mut boxed = Element::new("rect", 0.0, 0.0);
     (boxed.x, boxed.y) = (at[0] - bw / 2.0, at[1] - bh / 2.0);
     (boxed.w, boxed.h) = (bw, bh);
     boxed.style.corner_radius = 12.0;
-    boxed.style.stroke = "auto".into();
+    boxed.style.stroke = stroke.into();
     boxed.style.stroke_width = width;
     (boxed.style.fill_style, boxed.style.fill) =
         note_fill(document, at, document.meta.paper.as_deref());
@@ -994,7 +994,9 @@ impl AppState {
         let target = callout_target(document, end, host.as_deref());
         // The arrow and its note take the connector width, not the pen's.
         let width = self.defaults.width_for(Tool::Arrow);
-        let note = target.is_none().then(|| note_box(end, document, width));
+        let note = target
+            .is_none()
+            .then(|| note_box(end, document, width, &self.defaults.stroke));
         let end_id = match (&target, &note) {
             (Some(id), _) => Some(id.clone()),
             (None, Some(boxed)) => Some(boxed.id.clone()),
@@ -2313,6 +2315,24 @@ q2,80
         );
         assert_eq!(note.style.text_color, None, "the theme's text colour");
         assert_eq!(note.style.stroke, "auto", "the theme's outline");
+    }
+
+    #[test]
+    fn a_callout_note_is_outlined_in_the_same_colour_as_its_arrow() {
+        let mut s = box_and_shot();
+        s.defaults.stroke = "#e03131".into();
+        s.finish_callout([420.0, 420.0], [720.0, 300.0]);
+        let note = callout_note(&s);
+        let arrow = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "arrow")
+            .expect("the callout's arrow");
+        assert_eq!(note.style.stroke, "#e03131");
+        assert_eq!(note.style.stroke, arrow.style.stroke, "box and arrow match");
+        assert_eq!(note.style.text_color, None, "the text stays the theme's");
     }
 
     #[test]

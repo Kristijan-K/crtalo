@@ -1115,7 +1115,12 @@ mod tests {
             json!({"callouts": [{"point": [200, 200], "note": "Hi"}]}),
         );
         let note = notes(&d)[0];
-        let app = note_box([300.0, 300.0], &Document::default(), CONNECTOR_WIDTH);
+        let app = note_box(
+            [300.0, 300.0],
+            &Document::default(),
+            CONNECTOR_WIDTH,
+            "auto",
+        );
         assert_eq!(note.style.fill_style, app.style.fill_style, "no fill");
         assert_eq!(note.style.fill, app.style.fill, "the remembered colour");
         assert_eq!(note.style.text_color, None, "the theme's text colour");
