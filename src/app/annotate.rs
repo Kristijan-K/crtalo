@@ -4,7 +4,7 @@ use super::command::Tool;
 use super::{AppState, Modal};
 use crate::geometry;
 use crate::scene::{
-    Align, Anchor, Arrowhead, Author, Bindings, Document, Element, ImageData, Trace,
+    Align, Anchor, Arrowhead, Author, Bindings, Document, Element, FillStyle, ImageData, Trace,
 };
 use rune::{ClipboardContent, ClipboardImage, TextEdit, Tx};
 use std::collections::{HashMap, HashSet};
@@ -619,17 +619,42 @@ pub fn arrow_between(from: [f32; 2], to: [f32; 2]) -> Element {
     arrow
 }
 
-/// An empty rounded note box of `CALLOUT_SIZE`, centred on `at`, outlined in `stroke`.
-pub fn note_box(at: [f32; 2], stroke: &str) -> Element {
+/// An empty rounded note box of `CALLOUT_SIZE`, centred on `at`, outlined in `stroke` (the arrow's
+/// colour, theme ink by default) at `width` (the connector width). It has no fill and no text colour, so its text is the theme ink: white on
+/// dark paper and dark on light, the colour the inline editor types in. A box that lands on a
+/// picture takes a solid fill instead (see `note_fill`).
+pub fn note_box(at: [f32; 2], document: &Document, width: f32, stroke: &str) -> Element {
     let [bw, bh] = CALLOUT_SIZE;
     let mut boxed = Element::new("rect", 0.0, 0.0);
     (boxed.x, boxed.y) = (at[0] - bw / 2.0, at[1] - bh / 2.0);
     (boxed.w, boxed.h) = (bw, bh);
     boxed.style.corner_radius = 12.0;
     boxed.style.stroke = stroke.into();
-    boxed.style.fill = "#ffffff".into();
+    boxed.style.stroke_width = width;
+    (boxed.style.fill_style, boxed.style.fill) =
+        note_fill(document, at, document.meta.paper.as_deref());
     author(&mut boxed);
     boxed
+}
+
+/// The fill of a note box centred on `centre`, as its fill style and colour. On the canvas a note has
+/// no fill, and its colour is kept as white so that turning fill on later shows white. On a picture
+/// it takes a solid fill in the drawing's paper, so its text reads over the image. A paper that is not
+/// a set colour (`auto`, `transparent` or unset) gives the theme's surface colour instead: one hex
+/// cannot be right in both themes, and the surface is readable in both.
+pub fn note_fill(
+    document: &Document,
+    centre: [f32; 2],
+    paper: Option<&str>,
+) -> (FillStyle, String) {
+    if picture_at(document, centre).is_none() {
+        return (FillStyle::None, "#ffffff".into());
+    }
+    let fill = match paper {
+        Some(colour) if colour != "auto" && colour != "transparent" => colour.to_owned(),
+        _ => "auto".to_owned(),
+    };
+    (FillStyle::Solid, fill)
 }
 
 /// Read the picture for `opendraw annotate FILE` (or `-` for stdin), at most 32 MB.
@@ -967,9 +992,11 @@ impl AppState {
         let host = pin_host(document, start);
         let (start_id, start_anchor) = callout_start(document, host.as_deref(), start);
         let target = callout_target(document, end, host.as_deref());
+        // The arrow and its note take the connector width, not the pen's.
+        let width = self.defaults.width_for(Tool::Arrow);
         let note = target
             .is_none()
-            .then(|| note_box(end, &self.defaults.stroke));
+            .then(|| note_box(end, document, width, &self.defaults.stroke));
         let end_id = match (&target, &note) {
             (Some(id), _) => Some(id.clone()),
             (None, Some(boxed)) => Some(boxed.id.clone()),
@@ -983,7 +1010,7 @@ impl AppState {
             end_anchor: None,
         });
         arrow.style.stroke = self.defaults.stroke.clone();
-        arrow.style.stroke_width = self.defaults.width;
+        arrow.style.stroke_width = width;
         arrow.style.arrow_start = Some(Arrowhead::Dot);
         arrow.style.arrow_end = self.defaults.arrow_end;
         arrow.parent = host.clone();
@@ -2252,6 +2279,120 @@ q2,80
         let note = doc.elements.iter().find(|e| e.kind == "rect").unwrap();
         assert!(note.parent.is_none());
         assert_eq!(bindings.end_id.as_deref(), Some(note.id.as_str()));
+    }
+
+    /// The note box the last callout drew: the rectangle that is not `box`.
+    fn callout_note(s: &crate::app::AppState) -> Element {
+        s.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "rect" && e.id != "box")
+            .unwrap()
+            .clone()
+    }
+
+    /// The arrow the last callout drew.
+    fn callout_arrow(s: &crate::app::AppState) -> Element {
+        s.store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "arrow")
+            .unwrap()
+            .clone()
+    }
+
+    #[test]
+    fn a_callout_note_on_the_canvas_has_no_fill_and_no_text_colour() {
+        let mut s = box_and_shot();
+        s.finish_callout([420.0, 420.0], [720.0, 300.0]);
+        let note = callout_note(&s);
+        assert_eq!(note.style.fill_style, FillStyle::None, "no fill");
+        assert_eq!(
+            note.style.fill, "#ffffff",
+            "the colour kept for when fill is on"
+        );
+        assert_eq!(note.style.text_color, None, "the theme's text colour");
+        assert_eq!(note.style.stroke, "auto", "the theme's outline");
+    }
+
+    #[test]
+    fn a_callout_note_is_outlined_in_the_same_colour_as_its_arrow() {
+        let mut s = box_and_shot();
+        s.defaults.stroke = "#e03131".into();
+        s.finish_callout([420.0, 420.0], [720.0, 300.0]);
+        let note = callout_note(&s);
+        let arrow = s
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.kind == "arrow")
+            .expect("the callout's arrow");
+        assert_eq!(note.style.stroke, "#e03131");
+        assert_eq!(note.style.stroke, arrow.style.stroke, "box and arrow match");
+        assert_eq!(note.style.text_color, None, "the text stays the theme's");
+    }
+
+    #[test]
+    fn a_callout_label_is_white_on_dark_paper_and_dark_on_light_paper() {
+        use crate::render::Theme;
+        let mut s = box_and_shot();
+        s.finish_callout([420.0, 420.0], [720.0, 300.0]);
+        let note = callout_note(&s);
+        let on_dark = Theme::on_paper(Some("#18161f"), true).label(&note);
+        let on_light = Theme::on_paper(Some("#f9f8fd"), false).label(&note);
+        assert!(on_dark.luminance() > 0.5, "white text on dark paper");
+        assert!(on_light.luminance() < 0.5, "dark text on light paper");
+        assert_eq!(
+            Theme::on_paper(None, true).label(&note),
+            on_dark,
+            "auto paper, dark"
+        );
+        assert_eq!(
+            Theme::on_paper(None, false).label(&note),
+            on_light,
+            "auto paper, light"
+        );
+    }
+
+    #[test]
+    fn a_callout_note_on_a_picture_gets_the_paper_fill_so_its_text_reads_over_it() {
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.elements
+            .push(picture("img", 100.0, 100.0, 200.0, 200.0));
+        s.store.document = doc;
+        // The release lands on the picture the callout starts on, so no element is its target and
+        // the note box opens over the picture.
+        s.finish_callout([150.0, 150.0], [250.0, 250.0]);
+        let note = callout_note(&s);
+        assert_eq!(note.style.fill_style, FillStyle::Solid, "a solid fill");
+        assert_eq!(
+            note.style.fill, "auto",
+            "the paper is unset, so the theme's surface"
+        );
+        assert_eq!(note.style.text_color, None);
+
+        let mut s = state();
+        let mut doc = s.store.document.clone();
+        doc.meta.paper = Some("#fbf8f1".into());
+        doc.elements
+            .push(picture("img", 100.0, 100.0, 200.0, 200.0));
+        s.store.document = doc;
+        s.finish_callout([150.0, 150.0], [250.0, 250.0]);
+        let note = callout_note(&s);
+        assert_eq!(note.style.fill, "#fbf8f1", "the drawing's paper");
+    }
+
+    #[test]
+    fn after_the_pen_width_changes_a_callout_keeps_the_connector_width() {
+        let mut s = box_and_shot();
+        s.defaults.width = 16.0;
+        s.finish_callout([420.0, 420.0], [720.0, 300.0]);
+        assert_eq!(callout_arrow(&s).style.stroke_width, 1.5, "the arrow");
+        assert_eq!(callout_note(&s).style.stroke_width, 1.5, "the box outline");
     }
 
     /// The top left corner of the first note box (a rectangle that is not `box`).
