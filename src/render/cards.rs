@@ -12,6 +12,10 @@ use rune_kit::{Markdown, MarkdownStyle};
 /// Cells drawn in one table.
 const MAX_CELLS: usize = 2_000;
 
+/// Opacity of the black that dims a picture outside its spotlight. The window and the exports
+/// both use it, so a spotlight looks the same on screen and in a file.
+pub const SPOTLIGHT_DIM: f32 = 0.35;
+
 /// An upright box the size of the element, at its place in the wrapper.
 fn card(local: &Local, e: &Element) -> El {
     let [x, y] = local.at([e.x, e.y]);
@@ -725,7 +729,7 @@ pub fn image(local: &Local, e: &Element, theme: &Theme, picture: Option<&Picture
             if let Some([sx, sy, sw, sh]) = data.spotlight {
                 let (l, t) = ((sx - cx) * fw, (sy - cy) * fh);
                 let (r, b) = (l + sw * fw, t + sh * fh);
-                let dim = Color::BLACK.alpha(0.55);
+                let dim = Color::BLACK.alpha(SPOTLIGHT_DIM);
                 let parts = [
                     (0.0, 0.0, w, t.max(0.0)),
                     (0.0, b, w, (h - b).max(0.0)),

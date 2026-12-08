@@ -617,6 +617,7 @@ const MENU: &[(&str, Command)] = &[
     ("Flip vertical", Command::FlipVertical),
     ("Paste style", Command::PasteStyle),
     ("Save as stamp", Command::SaveStamp),
+    ("Stop tracing", Command::StopTracing),
     ("Renumber pins", Command::RenumberPins),
     ("Edit pin note", Command::EditPinNote),
     (

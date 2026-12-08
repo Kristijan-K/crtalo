@@ -89,17 +89,16 @@ Select a picture to show the image toolbar:
 
 - **Crop**: drag a rectangle, then Enter applies it or Escape cancels.
 - **Redact**: each drag adds a solid block. Export destroys the pixels under it.
-- **Trace**: dims the picture to 35% and locks it, so you can draw over it. Trace again to restore it.
-- **Steps**: click to drop numbered pins on the picture. Renumber puts them in drawing order.
-- **Callout**: drag from a point to where the note goes, then type the note.
-- **Spotlight**: dims everything outside a rectangle you drag.
-- **Lock**, **Reset** (removes the crop, redactions and spotlight) and **Renumber**.
+- **Spotlight**: dims everything outside a rectangle you drag, to 35% black.
+- **Reset** appears once the picture has a crop, a redaction or a spotlight, and removes them.
+
+Pins, callouts, drawing over a picture and locking use the normal tools: the Pin tool (**N**), the Callout tool (**K**), the Pen, and the right-click menu's **Lock**. A picture traced by the MCP `picture` tool shows **Stop tracing** in its right-click menu, which restores its opacity and lock.
 
 The MCP `picture` tool applies the same crop, redaction, spotlight, trace and reset to one picture in draw mode. A redaction is a property of the picture, not a separate box: SVG, PDF, PNG and MP4 exports draw its area black. The source image file is not changed, and Reset brings the area back, so redaction protects an export rather than securely deleting the original. To destroy the original pixels, edit the source picture outside OpenDraw before placing it.
 
 Marks drawn over a picture belong to it. They move, scale and delete with it. Ctrl+Shift+C copies the selection, or the whole drawing, as a PNG.
 
-Pins are numbered markers on anything: a picture, code card, table, shape, lane or the blank canvas. Press **N** (the Pin tool) and click. Pins on a picture count on their own, 1, 2, 3 for that picture. All other pins, on the canvas, a box, a code card or any other element, count 1, 2, 3 across the drawing, so a walkthrough reads in one sequence. A pin belongs to what it is on and moves and deletes with it. Escape returns to the pointer. **Renumber pins** in the right-click menu puts a series back in order: the series of the selected pins, or every series when none is selected. A pin placed with the MCP `pins` tool can carry a note.
+Pins are numbered markers on anything: a picture, code card, table, shape, lane or the blank canvas. Press **N** (the Pin tool) and click. Pins on a picture count on their own, 1, 2, 3 for that picture. All other pins, on the canvas, a box, a code card or any other element, count 1, 2, 3 across the drawing, so a walkthrough reads in one sequence. A pin belongs to what it is on and moves and deletes with it. Escape returns to the pointer. **Renumber pins** in the right-click menu puts a series back in order: the series of the selected pins or picture. It is offered when a pin, or a picture with pins, is selected. A pin placed with the MCP `pins` tool can carry a note.
 
 The Callout tool (**K**) works on anything too: drag from a spot on a picture, a code line, a table row, a shape or the canvas to a note, which opens for typing, or release on another element such as a screenshot to point at it.
 

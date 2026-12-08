@@ -349,5 +349,7 @@ fn spotlight_dims_the_picture_outside_its_lit_area() {
     e.image.as_mut().unwrap().spotlight = Some([0.25, 0.0, 0.5, 1.0]);
     let text = export_svg(&folder, e);
     // The left and right parts are dimmed; the lit middle and the empty top and bottom are not.
-    assert_eq!(text.matches("fill-opacity='0.550'").count(), 2, "{text}");
+    // The dim is the one the window draws with, 35% black.
+    assert_eq!(crate::render::SPOTLIGHT_DIM, 0.35);
+    assert_eq!(text.matches("fill-opacity='0.350'").count(), 2, "{text}");
 }

@@ -878,10 +878,10 @@ pub static TUTORIALS: &[Tutorial] = &[
             "copy",
         ],
         steps: &[
-            "Select the picture and choose Trace.",
-            "The picture dims to 35% and locks in place.",
+            "Select the picture and lower its opacity in the style panel.",
+            "Right-click it and choose Lock so it stays put while you draw.",
             "Draw over it with the Pen or shapes; marks become real elements.",
-            "Choose Trace again to restore it, or Reset to clear image edits.",
+            "Right-click it and choose Unlock to move the picture again.",
         ],
         video: None,
     },
