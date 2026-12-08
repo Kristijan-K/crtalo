@@ -69,6 +69,9 @@ pub(crate) fn state() -> AppState {
         files: None,
         recents: Default::default(),
         recents_path: None,
+        menu_previews: Vec::new(),
+        menu_thumbs: None,
+        menu_thumbs_seen: 0,
         slideshow: None,
         versions: Default::default(),
         changes: Default::default(),
@@ -814,11 +817,70 @@ fn a_missing_recent_drawing_can_be_removed_and_the_file_menu_lists_recents() {
     assert!(rt.state.recents.files.iter().all(|r| r.path != gone));
     assert_eq!(rt.state.files.as_ref().unwrap().previews.len(), 1);
     rt.update(|s, _| s.close_files());
-    rt.update(|s, _| s.popover = Some(Popover::FileMenu));
+    rt.update(|s, _| s.open_file_menu());
     rt.frame(0.016);
     assert!(on_screen(&rt, "menu-recent-0"));
     assert!(!on_screen(&rt, "menu-recent-1"));
     drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn the_file_menu_names_each_recent_drawing_by_its_title() {
+    let dir = test_directory("menu-titles");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("drawing.rune-canvas.json");
+    let title = "DigiDiggers — Construction Coloring App Tour";
+    let mut s = state();
+    s.insert("rect");
+    s.store.document.meta.title = title.into();
+    s.save_named(path.clone(), false).unwrap();
+    s.remember_recent(&path);
+    assert_eq!(s.recents.files[0].title.as_deref(), Some(title));
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.update(|s, _| s.open_file_menu());
+    rt.frame(0.016);
+    assert!(on_screen(&rt, "menu-recent-0"));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(title))
+    );
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn opening_the_file_menu_fills_in_titles_that_old_recent_entries_lack() {
+    let dir = test_directory("menu-old-titles");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("drawing.rune-canvas.json");
+    let mut s = state();
+    s.insert("rect");
+    s.store.document.meta.title = "Old tour".into();
+    s.save_named(path.clone(), false).unwrap();
+    s.recents = crate::app::files::Recents {
+        files: vec![crate::app::files::RecentItem {
+            path: path.clone(),
+            at: 5,
+            title: None,
+        }],
+        folders: Vec::new(),
+    };
+    s.open_file_menu();
+    assert_eq!(s.recents.files[0].title.as_deref(), Some("Old tour"));
+    assert_eq!(s.menu_previews[0].label, "Old tour");
+    assert!(s.popover == Some(Popover::FileMenu));
     std::fs::remove_dir_all(dir).unwrap();
 }
 

@@ -409,7 +409,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 &p,
                 s.store.document.embed_assets,
                 s.scenes_layer,
-                &s.recents.files,
+                &s.menu_previews,
+                s.menu_thumbs.as_ref(),
             ))
         }
         Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p, w, h)),

@@ -29,6 +29,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - The launcher entry, the icon and the OpenCode skill are written from the installed program, not from the checkout, so they stay valid after the checkout moves or is cleaned.
 - The Insert menu shows the keyboard key beside every action that has one (Backtick, U, I). Image, Code card and UI components are no longer repeated in the toolbar's More menu, so each action has one home.
 - The **AI** button has moved out of the top-right corner and joined **Beautify** in one AI cluster in the bottom-right corner, beside **?**. The top-right pill is now Settings (⚙) alone, so AI and app preferences are no longer side by side. The button still counts the working jobs (`AI · 2`) and now lights up while they run. Ctrl+K and Ctrl+Enter are unchanged.
+- The File menu's recent drawings are named by their titles, not their file names, so drawings saved as `drawing.rune-canvas.json` no longer all read "drawing". Each row also shows a small preview and how long ago it was opened, and the menu is wider. The Open dialog's preview cards use the same names.
 
 ### Upgrade notes
 
@@ -36,4 +37,5 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - If you already run the headless service from a hand-written systemd unit, `opendraw service install` adopts it: it writes the managed unit in its place and keeps the same port and token file. A unit you have customised is left alone, and the command tells you so.
 - The folder `~/.local/share/opendraw/previous` (written by the older install script, about 340 MB) is no longer used. It can be deleted. OpenDraw never deletes it for you.
 - OpenCode chats: run `/reload` after the update, so chats see the current tool list. Chats that were already open keep their old tools until you do.
+- The recent list (`recent.json`) keeps each drawing's title. Lists from before this change still load; their titles are filled in the first time the File menu or the Open dialog opens. Nothing to do.
 - Restart any open OpenDraw windows, and restart the service with `opendraw service restart`, to run the new version.

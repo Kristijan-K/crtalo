@@ -41,11 +41,11 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                                 .help("File — New, Open, Save, Save as, Export")
                                 .child(text("File ▾").font(type_::LABEL).color(p.muted))
                                 .on_press(|s: &mut AppState| {
-                                    s.popover = if s.popover == Some(Popover::FileMenu) {
-                                        None
+                                    if s.popover == Some(Popover::FileMenu) {
+                                        s.popover = None;
                                     } else {
-                                        Some(Popover::FileMenu)
-                                    };
+                                        s.open_file_menu();
+                                    }
                                 }),
                         ),
                 )

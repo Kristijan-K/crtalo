@@ -3,7 +3,7 @@
 //!
 //! Recents live in recent.json in the app data folder. Only drawings opened or saved in the
 //! editor are remembered; the headless service and snapshot runs never write the list.
-use super::{AppState, DocumentAction, Modal};
+use super::{AppState, DocumentAction, Modal, Popover};
 use crate::assets::{self, Assets};
 use crate::persistence;
 use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
@@ -17,6 +17,8 @@ const MAX_RECENT_FILES: usize = 12;
 const MAX_RECENT_FOLDERS: usize = 8;
 /// Recent drawings shown as preview cards in the Open dialog.
 pub const MAX_PREVIEWS: usize = 8;
+/// Recent drawings listed in the File menu.
+pub const MENU_RECENTS: usize = 5;
 /// A folder lists at most this many folders and drawings.
 const MAX_ENTRIES: usize = 2_000;
 /// Larger drawings are listed without a preview.
@@ -51,6 +53,10 @@ pub struct RecentItem {
     pub path: PathBuf,
     /// Seconds since 1970 when it was last opened or saved.
     pub at: u64,
+    /// The drawing's title when it was last opened or saved, empty when it has none. Lists kept
+    /// before titles were added have none until the File menu or the Open dialog reads the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 impl Recents {
@@ -67,11 +73,12 @@ impl Recents {
         persistence::atomic_write(path, &bytes)
     }
 
-    /// The file goes to the top of the recent drawings and its folder to the top of the folders.
-    pub fn remember(&mut self, file: &Path, now: u64) {
-        push_front(&mut self.files, file, now, MAX_RECENT_FILES);
+    /// The file goes to the top of the recent drawings, with its title, and its folder to the top
+    /// of the folders.
+    pub fn remember(&mut self, file: &Path, title: &str, now: u64) {
+        push_front(&mut self.files, file, Some(title), now, MAX_RECENT_FILES);
         if let Some(parent) = file.parent() {
-            push_front(&mut self.folders, parent, now, MAX_RECENT_FOLDERS);
+            push_front(&mut self.folders, parent, None, now, MAX_RECENT_FOLDERS);
         }
     }
 
@@ -81,16 +88,62 @@ impl Recents {
     }
 }
 
-fn push_front(list: &mut Vec<RecentItem>, path: &Path, now: u64, max: usize) {
+fn push_front(list: &mut Vec<RecentItem>, path: &Path, title: Option<&str>, now: u64, max: usize) {
     list.retain(|item| item.path != path);
     list.insert(
         0,
         RecentItem {
             path: path.to_path_buf(),
             at: now,
+            title: title.map(str::to_string),
         },
     );
     list.truncate(max);
+}
+
+const UNTITLED: &str = "Untitled drawing";
+
+/// The name a recent drawing is listed under: its title when it has a real one, else its file name.
+pub fn recent_name(item: &RecentItem) -> String {
+    match item.title.as_deref().map(str::trim) {
+        Some(title) if !title.is_empty() && title != UNTITLED => title.to_string(),
+        _ => label(&item.path),
+    }
+}
+
+/// Fills in the titles of recent drawings listed before titles were kept. A file too large to read
+/// quickly, or one that does not parse, gets an empty title and keeps its file name. A missing
+/// file is left alone: the menu and the dialog leave it out. Returns whether any title was filled.
+fn fill_missing_titles(recents: &mut Recents) -> bool {
+    let mut changed = false;
+    for item in recents.files.iter_mut().filter(|i| i.title.is_none()) {
+        if !item.path.is_file() {
+            continue;
+        }
+        item.title = Some(file_title(&item.path).unwrap_or_default());
+        changed = true;
+    }
+    changed
+}
+
+/// The title a drawing file records. Only its `meta` object is read; the rest is skipped.
+fn file_title(path: &Path) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Head {
+        #[serde(default)]
+        meta: TitleMeta,
+    }
+    #[derive(Deserialize, Default)]
+    struct TitleMeta {
+        #[serde(default)]
+        title: String,
+    }
+    let size = std::fs::metadata(path).ok()?.len();
+    if size > MAX_PREVIEW_BYTES {
+        return None;
+    }
+    let head: Head = serde_json::from_slice(&std::fs::read(path).ok()?).ok()?;
+    Some(head.meta.title)
 }
 
 pub fn now_secs() -> u64 {
@@ -518,6 +571,9 @@ impl AppState {
             return;
         }
         self.reload_recents();
+        if mode == FilesMode::Open {
+            self.fill_recent_titles();
+        }
         let folder = self.start_folder();
         let stem = self
             .file
@@ -546,7 +602,7 @@ impl AppState {
         };
         match mode {
             FilesMode::Open => {
-                dialog.previews = self.previews();
+                dialog.previews = self.previews(MAX_PREVIEWS);
                 dialog.thumbs = self.thumbs_dir().map(|dir| self.assets.for_folder(dir));
             }
             FilesMode::Save => {
@@ -603,17 +659,18 @@ impl AppState {
             .map(|dir| dir.join("thumbnails"))
     }
 
-    /// The recent drawings, each with its cached preview or one drawn in the background. A
-    /// drawing too large to read quickly, empty, or missing has no preview.
-    fn previews(&self) -> Vec<Preview> {
+    /// The first `limit` recent drawings, each with its cached preview or one drawn in the background.
+    fn previews(&self, limit: usize) -> Vec<Preview> {
+        self.preview_list(self.recents.files.iter().take(limit))
+    }
+
+    /// Previews for the given recent drawings. A drawing too large to read quickly, empty, or
+    /// missing has no preview.
+    fn preview_list<'a>(&self, items: impl Iterator<Item = &'a RecentItem>) -> Vec<Preview> {
         let dark = self.dark.get();
         let thumbs = self.thumbs_dir();
         let mut jobs = Vec::new();
-        let previews = self
-            .recents
-            .files
-            .iter()
-            .take(MAX_PREVIEWS)
+        let previews = items
             .map(|item| {
                 let path = item.path.clone();
                 let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file());
@@ -636,7 +693,7 @@ impl AppState {
                     }
                 }
                 Preview {
-                    label: label(&path),
+                    label: recent_name(item),
                     at: item.at,
                     missing: meta.is_none(),
                     thumb,
@@ -666,26 +723,38 @@ impl AppState {
         previews
     }
 
-    /// Whether a preview was drawn or its picture loaded since the window last drew the dialog.
-    /// Called from the poll hook: the worker and the image loader only wake the window.
+    /// Whether a preview was drawn or its picture loaded since the window last drew the Open
+    /// dialog or the File menu. Called from the poll hook: the worker and the image loader only
+    /// wake the window.
     pub(super) fn files_poll(&mut self) -> bool {
-        let Some(dialog) = &mut self.files else {
-            return false;
-        };
+        let mut changed = false;
+        if let Some(dialog) = &mut self.files {
+            let progress = Self::preview_progress(&dialog.previews, dialog.thumbs.as_ref());
+            changed |= progress != dialog.thumbs_seen;
+            dialog.thumbs_seen = progress;
+        }
+        if self.popover == Some(Popover::FileMenu) {
+            let progress = Self::preview_progress(&self.menu_previews, self.menu_thumbs.as_ref());
+            changed |= progress != self.menu_thumbs_seen;
+            self.menu_thumbs_seen = progress;
+        }
+        changed
+    }
+
+    /// How far a set of previews has got: one for each preview drawn or given up on, and one more
+    /// for each whose picture has loaded.
+    fn preview_progress(previews: &[Preview], thumbs: Option<&Assets>) -> u64 {
         let mut progress = 0u64;
-        for preview in &dialog.previews {
+        for preview in previews {
             let state = preview.state();
             progress += u64::from(state != THUMB_PENDING);
-            if let (THUMB_READY, Some(name), Some(thumbs)) =
-                (state, preview.thumb.get(), &dialog.thumbs)
+            if let (THUMB_READY, Some(name), Some(thumbs)) = (state, preview.thumb.get(), thumbs)
                 && !matches!(thumbs.picture(name), assets::Picture::Loading)
             {
                 progress += 1;
             }
         }
-        let changed = progress != dialog.thumbs_seen;
-        dialog.thumbs_seen = progress;
-        changed
+        progress
     }
 
     /// Reads the list again, so a drawing saved in another window shows here too.
@@ -695,10 +764,40 @@ impl AppState {
         }
     }
 
+    /// Reads the titles of recent drawings listed before titles were kept, and saves the list if any
+    /// changed. Called when the File menu or the Open dialog opens, never while a view is drawn.
+    fn fill_recent_titles(&mut self) {
+        if !fill_missing_titles(&mut self.recents) {
+            return;
+        }
+        // Snapshot runs never write the list; the titles still serve their picture.
+        if let (Some(path), false) = (&self.recents_path, self.snapshot_only) {
+            let _ = self.recents.save(path);
+        }
+    }
+
+    /// File menu opened: reads the recent list, fills in missing titles and makes the previews for
+    /// the menu's rows. Only the pictures are drawn later, in the background.
+    pub fn open_file_menu(&mut self) {
+        self.reload_recents();
+        self.fill_recent_titles();
+        let items = self
+            .recents
+            .files
+            .iter()
+            .filter(|item| item.path.is_file())
+            .take(MENU_RECENTS);
+        self.menu_previews = self.preview_list(items);
+        self.menu_thumbs = self.thumbs_dir().map(|dir| self.assets.for_folder(dir));
+        self.menu_thumbs_seen = 0;
+        self.popover = Some(Popover::FileMenu);
+    }
+
     /// Puts a drawing that was just opened or saved at the top of the recent lists.
     pub(super) fn remember_recent(&mut self, file: &Path) {
         self.reload_recents();
-        self.recents.remember(file, now_secs());
+        let title = self.store.document.meta.title.clone();
+        self.recents.remember(file, &title, now_secs());
         if let Some(path) = &self.recents_path {
             // Recents are a convenience: failing to write them never stops an open or a save.
             let _ = self.recents.save(path);
@@ -1206,10 +1305,11 @@ mod tests {
         for i in 0..20 {
             recents.remember(
                 Path::new(&format!("/d/{}/f{i}.rune-canvas.json", i % 10)),
+                "",
                 i,
             );
         }
-        recents.remember(Path::new("/d/3/f3.rune-canvas.json"), 99);
+        recents.remember(Path::new("/d/3/f3.rune-canvas.json"), "", 99);
         assert_eq!(recents.files.len(), MAX_RECENT_FILES);
         assert_eq!(recents.files[0].path, Path::new("/d/3/f3.rune-canvas.json"));
         assert_eq!(
@@ -1231,11 +1331,83 @@ mod tests {
     }
 
     #[test]
+    fn recent_entries_from_before_titles_still_load_and_show_the_file_name() {
+        let old = br#"{"files":[{"path":"/d/a.rune-canvas.json","at":5}],"folders":[]}"#;
+        let recents: Recents = serde_json::from_slice(old).unwrap();
+        assert_eq!(recents.files[0].title, None);
+        assert_eq!(recent_name(&recents.files[0]), "a");
+        let untitled = RecentItem {
+            path: "/d/b.rune-canvas.json".into(),
+            at: 1,
+            title: None,
+        };
+        let json = serde_json::to_string(&untitled).unwrap();
+        assert!(!json.contains("title"), "{json}");
+    }
+
+    #[test]
+    fn recent_name_prefers_a_real_title_and_falls_back_to_the_file_name() {
+        let item = |title: Option<&str>| RecentItem {
+            path: "/d/drawing.rune-canvas.json".into(),
+            at: 1,
+            title: title.map(str::to_string),
+        };
+        assert_eq!(
+            recent_name(&item(Some("DigiDiggers — Tour"))),
+            "DigiDiggers — Tour"
+        );
+        assert_eq!(recent_name(&item(Some("  Padded  "))), "Padded");
+        assert_eq!(recent_name(&item(Some(""))), "drawing");
+        assert_eq!(recent_name(&item(Some("   "))), "drawing");
+        assert_eq!(recent_name(&item(Some(UNTITLED))), "drawing");
+        assert_eq!(recent_name(&item(None)), "drawing");
+    }
+
+    #[test]
+    fn missing_titles_are_read_from_their_files_and_large_files_are_not_read() {
+        let dir = temp("titles");
+        std::fs::create_dir_all(&dir).unwrap();
+        let titled = dir.join("a.rune-canvas.json");
+        std::fs::write(&titled, r#"{"meta":{"title":"Old tour"},"elements":[]}"#).unwrap();
+        let big = dir.join("big.rune-canvas.json");
+        std::fs::write(&big, vec![b' '; MAX_PREVIEW_BYTES as usize + 1]).unwrap();
+        let gone = dir.join("gone.rune-canvas.json");
+        let mut recents = Recents {
+            files: vec![
+                RecentItem {
+                    path: titled,
+                    at: 5,
+                    title: None,
+                },
+                RecentItem {
+                    path: big,
+                    at: 4,
+                    title: None,
+                },
+                RecentItem {
+                    path: gone,
+                    at: 3,
+                    title: None,
+                },
+            ],
+            folders: Vec::new(),
+        };
+        assert!(fill_missing_titles(&mut recents));
+        assert_eq!(recents.files[0].title.as_deref(), Some("Old tour"));
+        assert_eq!(recents.files[1].title.as_deref(), Some(""));
+        assert_eq!(
+            recents.files[2].title, None,
+            "a missing file is left for the menu to drop"
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn recents_round_trip_through_their_file() {
         let dir = temp("recents");
         let file = dir.join("recent.json");
         let mut recents = Recents::default();
-        recents.remember(&dir.join("a.rune-canvas.json"), 5);
+        recents.remember(&dir.join("a.rune-canvas.json"), "", 5);
         recents.save(&file).unwrap();
         assert_eq!(Recents::load(&file), recents);
         assert_eq!(Recents::load(&dir.join("missing.json")), Recents::default());

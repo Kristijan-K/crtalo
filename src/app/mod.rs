@@ -245,6 +245,11 @@ pub struct AppState {
     pub recents: files::Recents,
     /// Where the recent lists are kept; None keeps them in memory only (tests, snapshots).
     pub recents_path: Option<PathBuf>,
+    /// The File menu's recent drawings and their thumbnails, made when the menu opens. See files.rs.
+    pub menu_previews: Vec<files::Preview>,
+    pub menu_thumbs: Option<crate::assets::Assets>,
+    /// How far the menu's thumbnails had got when the window last drew it; see files_poll.
+    pub menu_thumbs_seen: u64,
     /// The presentation running, if any: its slide and camera. See present.rs.
     pub slideshow: Option<present::Presenting>,
     /// Named versions of this drawing: the History panel and a preview. See history.rs.
@@ -546,6 +551,9 @@ impl AppState {
                 .map(files::Recents::load)
                 .unwrap_or_default(),
             recents_path,
+            menu_previews: Vec::new(),
+            menu_thumbs: None,
+            menu_thumbs_seen: 0,
             slideshow: None,
             versions: Default::default(),
             changes: Default::default(),
