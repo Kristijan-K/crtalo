@@ -78,7 +78,7 @@ fn synthetic_scenes(dir: &Path) -> Vec<PathBuf> {
     let mut brush = Element::new("freehand", 0.0, 0.0);
     (brush.x, brush.y, brush.w, brush.h) = (100.0, 160.0, 10.0, 10.0);
     brush.d = Some("M0 0 C0 -300 600 -300 600 0".into());
-    brush.brush = Some(Brush::Brush);
+    brush.brush = Some(Brush::Ink);
     brush.hand = Some(Hand::Loose);
     brush.style.stroke_width = 60.0;
     let mut fill = Element::new("freehand", 0.0, 0.0);

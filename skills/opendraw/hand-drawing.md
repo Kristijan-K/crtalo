@@ -15,7 +15,7 @@ Copy from `examples/fox-sleeping.json` (an animal, 16 calls, with two looks, mar
 | detail | `draw`, `stage` `detail` | Eyes, ears, joints, folds, texture that follows the form. Inner lines are thinner than the outline. |
 | colour | `fill`, `stage` `colour` | Marker passes over each closed region, under the lines. |
 | shade | `fill`, `stage` `shade`; then `draw` with `brush` `pencil` | One light source. A darker marker pass on the far side of each mass, and a loose pencil scribble for the cast shadow. |
-| finish | `draw`, `stage` `finish` | Optional highlights: short white strokes (`color` `#ffffff`, `brush` `brush`, `size` 2–3) on the lit side. Small marks the request asks for, such as sleep marks, go here too. |
+| finish | `draw`, `stage` `finish` | Optional highlights: short white strokes (`color` `#ffffff`, `brush` `ink`, `size` 5–6) on the lit side. Small marks the request asks for, such as sleep marks, go here too. |
 | check | `look`, then `finish` | Fix the worst two or three things, then finish. |
 
 The stage names are the schema's: `construct`, `contour`, `detail`, `colour` (British spelling), `shade`, `finish`.
@@ -42,7 +42,7 @@ The stage names are the schema's: `construct`, `contour`, `detail`, `colour` (Br
 
 | Field | Values | Use |
 |---|---|---|
-| `brush` | `ink`, `pencil`, `brush`, `marker`, `highlighter` | `ink` for lines, `pencil` for construction and shading, `brush` for bold outlines, `marker` for colour areas, `highlighter` for emphasis |
+| `brush` | `ink`, `pencil`, `marker`, `highlighter` | `ink` for lines and bold outlines (`size` 5–6), `pencil` for construction and shading, `marker` for solid, even strokes on top of the ink, `highlighter` for a see-through band behind the ink (colour areas: `fill` with style `marker`, or the highlighter) |
 | `hand` | `sketch`, `careful`, `loose`, `clean`, `mine` | Draw mode uses `sketch` by default; diagram and tidy modes use `clean`. `careful` is steadier, `loose` suits construction and scribbles. `mine` only when the person has calibrated their own hand (Settings, My hand). |
 
 `hand` is set on a `draw` or `place` call, and on each shape in `shapes`. It is not set per stroke.

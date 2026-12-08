@@ -470,15 +470,18 @@ impl<'a> Object<'a> {
         )
     }
     pub fn brush(&self, problems: &mut Problems) -> Option<Brush> {
+        // The retired brush is not offered, but a model that still asks for it gets an ink stroke.
+        let names: Vec<&'static str> = Brush::OFFERED.iter().map(|b| b.name()).collect();
         self.one_of(
             "brush",
-            Brush::NAMES,
+            &names,
             Brush::parse,
             &[
                 ("pen", "ink"),
                 ("crayon", "pencil"),
-                ("paintbrush", "brush"),
-                ("paint", "brush"),
+                ("brush", "ink"),
+                ("paintbrush", "ink"),
+                ("paint", "ink"),
             ],
             problems,
         )

@@ -61,7 +61,7 @@ impl AppState {
 
     pub fn hand_value(&self) -> Mixed<Hand> {
         if self.selected.is_empty() {
-            return Mixed::Value(self.defaults.hand);
+            return Mixed::Value(self.defaults.hand_for(self.tool));
         }
         mixed(
             self.store

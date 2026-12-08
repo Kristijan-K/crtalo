@@ -223,6 +223,11 @@ fn gesture_preview(
             natural: true,
         });
         let zoom = context.viewport.zoom;
+        // The brush's own see-through (the pencil's grain, the highlighter's paper-aware wash) is
+        // applied to the whole preview at once, as the committed stroke's layer is, so the
+        // overlapping segments do not darken at their joints and nothing changes on release.
+        let opacity = color.a * ink::look(brush).opacity_on(theme.dark);
+        let solid = color.alpha(1.0);
         let mut shape = Shape::new();
         for pair in stroke.samples.windows(2) {
             if pair[0].width <= 0.0 || pair[1].width <= 0.0 {
@@ -231,13 +236,14 @@ fn gesture_preview(
             let a = to_screen(viewport, pair[0].x, pair[0].y);
             let b = to_screen(viewport, pair[1].x, pair[1].y);
             let width = ((pair[0].width + pair[1].width) / 2.0 * zoom).max(0.7);
-            shape = shape.line(a, b, width, LineCap::Round, color);
+            shape = shape.line(a, b, width, LineCap::Round, solid);
         }
         return root.child(
             canvas(shape)
                 .key("gesture-preview")
                 .size(w, h)
-                .absolute(0.0, 0.0),
+                .absolute(0.0, 0.0)
+                .layer_opacity(opacity),
         );
     }
     if let Some(points) = s.gesture_points() {

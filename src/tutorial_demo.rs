@@ -194,11 +194,7 @@ fn stroke(
     e.style.stroke = color.to_owned();
     e.style.fill = "transparent".into();
     e.style.stroke_width = width;
-    e.style.opacity = if brush == Brush::Highlighter {
-        0.9
-    } else {
-        1.0
-    };
+    e.style.opacity = 1.0;
     d.elements.push(e.clone());
     e
 }
@@ -718,7 +714,6 @@ fn pen_brushes(id: &str) -> Document {
     let brushes = [
         ("Pencil", Brush::Pencil, "#868e96", 2.0),
         ("Ink", Brush::Ink, "#212529", 3.2),
-        ("Brush", Brush::Brush, "#1971c2", 6.0),
         ("Marker", Brush::Marker, "#e03131", 10.0),
     ];
     for (i, (name, brush, color, width)) in brushes.iter().enumerate() {
@@ -945,7 +940,7 @@ fn stylus_pressure(id: &str) -> Document {
             &mut d,
             &id_of(id, &format!("press-{i}")),
             &points,
-            Brush::Brush,
+            Brush::Ink,
             "#1971c2",
             3.0 + i as f32 * 2.0,
         );

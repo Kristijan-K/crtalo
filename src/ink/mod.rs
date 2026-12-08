@@ -26,7 +26,7 @@ mod proof;
 
 #[allow(unused_imports)]
 pub use self::{
-    brush::{Blend, BrushLook, Nib, Segment, look},
+    brush::{BrushLook, MARKER_FILL, Nib, Segment, look},
     fill::{Hatch, HatchStyle, hatch, marker_size, region, solid},
     letter::{LetterStroke, Lettering, letter, letter_slanted, measure, wrap},
     metrics::{Metrics, metrics},
