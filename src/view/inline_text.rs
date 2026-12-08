@@ -1,12 +1,22 @@
 //! Inline text editing: click with T to type in place, double-click an existing label to edit
-//! it. Enter adds a line; Ctrl+Enter or a press outside commits; Escape cancels (both already
-//! wired in `app::keys`/`app::edit`). Replaces the old centred text modal.
+//! it. A label or text element is set where the canvas will draw it, in the colour the canvas
+//! uses. Enter saves it, Shift+Enter starts a new line, and Ctrl/Cmd+Enter, a press outside or
+//! Escape also end the edit (`app::keys`/`app::edit`). Source editors (code, Markdown, table,
+//! ERD, timeline, chart) are multi-line by nature, so Enter starts a line there and Ctrl+Enter
+//! saves. Replaces the old centred text modal.
 use super::Palette;
 use crate::app::text::font_family;
 use crate::app::{AppState, Modal};
+use crate::geometry;
+use crate::render::Theme;
+use crate::render::cards;
+use crate::render::text::{self as typeset, Placed, Type};
 use crate::scene::{Align, Element, Font};
 use crate::shortcut_text::shortcut_label;
 use rune::{Color, El, Key, col, el, text, text_input};
+
+/// The accessible name of a label's field: what a person can do with it.
+const LABEL_NAME: &str = "Text · Enter saves, Shift+Enter new line";
 
 fn rune_align(align: Align) -> rune::Align {
     match align {
@@ -16,12 +26,30 @@ fn rune_align(align: Align) -> rune::Align {
     }
 }
 
-/// The editor's own keys, heard by the field before it edits: Ctrl/Cmd+Enter saves and Escape
-/// cancels. Set with `on_input_key`: a field's `on_key` never runs while the field has focus, and
-/// a focused field would otherwise take Escape to blur itself and leave the editor open.
+/// The editor's own keys for source text, heard by the field before it edits: Ctrl/Cmd+Enter
+/// saves and Escape cancels. Set with `on_input_key`: a field's `on_key` never runs while the
+/// field has focus, and a focused field would otherwise take Escape to blur itself and leave the
+/// editor open. Plain Enter is left to the field, which starts a line.
 fn editor_key(s: &mut AppState, key: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
     match key.key {
         Key::Enter if key.mods.cmd || key.mods.ctrl => s.finish_text(false),
+        Key::Escape => s.finish_text(true),
+        _ => return false,
+    }
+    true
+}
+
+/// The editor's keys for a label or text element. Enter saves and Shift+Enter (or Option+Enter,
+/// which the field also reads as a line break) starts a new line. Ctrl/Cmd+Enter saves, and Escape
+/// cancels. While an input method is composing, Enter belongs to it: it confirms the composition,
+/// so it neither saves nor starts a line.
+fn label_key(s: &mut AppState, key: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
+    match key.key {
+        Key::Enter if s.edit.preedit().is_some() => {}
+        Key::Enter if (key.mods.shift || key.mods.alt) && !(key.mods.cmd || key.mods.ctrl) => {
+            s.edit.insert("\n")
+        }
+        Key::Enter => s.finish_text(false),
         Key::Escape => s.finish_text(true),
         _ => return false,
     }
@@ -77,8 +105,106 @@ fn markdown_source(root: El, s: &AppState, target: &Element, w: f32, h: f32, p: 
     )
 }
 
-/// The inline editor, drawn over the canvas in place of the centred text modal.
-pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+/// Where a label's text is set and the colour it takes, from the same placement the canvas uses,
+/// with the live text in place of the saved one. Returns the world point the box is measured from,
+/// the placed text and its colour. A connector's label sits on its line, so its point is the world
+/// origin. A frame's and a lane's title is drawn in its own band, and the editor covers that band.
+/// Every other label is placed in its element's box. Text that cannot fit at all still gets an
+/// editor, one line tall over the element, so nothing typed is lost.
+fn label_place(
+    s: &AppState,
+    target: &Element,
+    content: &str,
+    theme: &Theme,
+) -> ([f32; 2], Placed, Color) {
+    let origin = [target.x, target.y];
+    if geometry::is_connector(target) {
+        let path = geometry::arrow_points(&s.store.document, target);
+        let middle = geometry::along(&path, geometry::path_length(&path) / 2.0);
+        if let Some(placed) = typeset::place_on_line_text(target, content, middle) {
+            return ([0.0, 0.0], placed, theme.label(target));
+        }
+    } else if target.kind == "frame" {
+        let placed = cards::frame_title_place(target, content);
+        return (origin, placed, cards::frame_title_color(target, theme));
+    } else if target.kind == "lane" {
+        let placed = cards::lane_title_place(target, content);
+        return (origin, placed, cards::lane_title_color(target, theme));
+    } else if let Some(placed) = typeset::place_text(target, content) {
+        return (origin, placed, theme.label(target));
+    }
+    let placed = Placed {
+        lines: vec![String::new()],
+        look: Type {
+            font: geometry::font(target),
+            size: geometry::font_size(target),
+            weight: 550.0,
+        },
+        at: [0.0, 0.0],
+        width: target.w.max(120.0),
+        align: geometry::align(target),
+    };
+    (origin, placed, theme.label(target))
+}
+
+/// Whether an element's editor is source text: multi-line by nature, so Enter starts a line in it
+/// and it keeps the source layout. Charts are source text too: their editor is their data.
+fn is_source(e: &Element) -> bool {
+    e.kind == "chart"
+        || e.kind == "timeline"
+        || crate::architecture::editor_text(e).is_some()
+        || e.code.is_some()
+        || e.table.as_ref().is_some_and(|t| t.row_ids.is_empty())
+}
+
+/// The editor for a label or text element. Its field has the look, width, align and colour of the
+/// canvas's label, so the text does not move when it is saved. The colour is the theme's label
+/// colour for the element, the one the canvas draws with, and the caret and selection use it too.
+fn label_editor(root: El, s: &AppState, target: &Element, w: f32, h: f32, theme: &Theme) -> El {
+    let zoom = s.store.document.viewport.zoom;
+    // Saving trims the text, so the editor lays out the same text the canvas will draw.
+    let (origin, placed, color) = label_place(s, target, s.edit.text.trim(), theme);
+    let [x, y] = s.world_to_screen(origin[0] + placed.at[0], origin[1] + placed.at[1]);
+    let width = placed.width * zoom;
+    let height = placed.height() * zoom;
+
+    // Commits on a press outside the box; Escape (handled globally in `app::keys`) cancels.
+    let scrim = el()
+        .key("inline-text-scrim")
+        .absolute(0.0, 0.0)
+        .size(w, h)
+        .on_press(|s: &mut AppState| s.finish_text(false));
+
+    let field = text_input(&s.edit, placed.look.at(zoom))
+        .key("inline-text-input")
+        .label(LABEL_NAME)
+        .align(rune_align(placed.align))
+        .color(color)
+        .caret(color, color.alpha(0.25))
+        .w(width)
+        .min_h(height)
+        .on_edit(|s: &mut AppState| &mut s.edit)
+        .on_submit(|s: &mut AppState, _| s.finish_text(false))
+        .on_input_key(label_key);
+
+    root.child(scrim).child(
+        el().key("inline-text")
+            .absolute(x, y)
+            .fill(Color::TRANSPARENT)
+            .child(field),
+    )
+}
+
+/// The inline editor, drawn over the canvas in place of the centred text modal. Labels and text
+/// elements use `label_editor`; the source editors and charts keep their own layout and keys.
+pub(super) fn inline_text(
+    root: El,
+    s: &AppState,
+    w: f32,
+    h: f32,
+    p: &Palette,
+    theme: &Theme,
+) -> El {
     if s.modal != Modal::Text {
         return root;
     }
@@ -87,6 +213,9 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
     };
     if target.markdown.is_some() {
         return markdown_source(root, s, target, w, h, p);
+    }
+    if !is_source(target) {
+        return label_editor(root, s, target, w, h, theme);
     }
     let zoom = s.store.document.viewport.zoom;
     let [x, y] = s.world_to_screen(target.x, target.y);
@@ -199,5 +328,262 @@ pub(super) fn inline_text(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -
                 .fill(Color::TRANSPARENT)
                 .child(field),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::tests::{rt_for, state};
+    use crate::scene::{CodeData, FillStyle};
+    use rune::{Ime, KeyEvent, Mods, Runtime, TextEdit};
+
+    fn element(kind: &str, label: &str) -> Element {
+        let mut e = Element::new(kind, 100.0, 80.0);
+        e.id = "t".into();
+        (e.w, e.h) = (220.0, 120.0);
+        e.label = Some(label.into());
+        e
+    }
+
+    /// Open the editor over `e` on a dark paper, as a double-click opens it: the element is
+    /// selected and its text is in the field, focused.
+    fn open(e: Element, text: &str) -> Runtime<AppState> {
+        let mut s = state();
+        s.store.document.meta.paper = Some("#18161f".into());
+        let id = e.id.clone();
+        s.store.document.elements.push(e);
+        s.selected = vec![id.clone()];
+        s.edit_id = Some(id);
+        s.edit = TextEdit::new(text.to_owned());
+        s.edit.focused = true;
+        s.modal = Modal::Text;
+        let mut rt = rt_for(s);
+        rt.frame(0.02);
+        rt
+    }
+
+    fn rect_of(rt: &Runtime<AppState>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not on screen"))
+            .rect
+    }
+
+    fn text_colour(rt: &Runtime<AppState>, key: &str) -> Option<Color> {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not on screen"))
+            .text_color
+    }
+
+    fn press(rt: &mut Runtime<AppState>, key: Key, mods: Mods) {
+        rt.key(KeyEvent { key, mods });
+        rt.frame(0.03);
+    }
+
+    fn type_text(rt: &mut Runtime<AppState>, text: &str) {
+        press(rt, Key::Text(text.into()), Mods::default());
+    }
+
+    fn shift() -> Mods {
+        Mods {
+            shift: true,
+            ..Mods::default()
+        }
+    }
+
+    fn ctrl() -> Mods {
+        Mods {
+            ctrl: true,
+            ..Mods::default()
+        }
+    }
+
+    fn assert_near(actual: [f32; 4], expected: [f32; 4], what: &str) {
+        for (a, e) in actual.iter().zip(expected) {
+            assert!(
+                (a - e).abs() < 0.5,
+                "{what}: {actual:?} is not {expected:?}"
+            );
+        }
+    }
+
+    fn label_of(rt: &Runtime<AppState>) -> Option<String> {
+        rt.state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "t")
+            .and_then(|e| e.label.clone())
+    }
+
+    #[test]
+    fn the_editor_covers_the_label_the_canvas_draws() {
+        for (kind, vertical) in [
+            ("rect", false),
+            ("ellipse", false),
+            ("diamond", false),
+            ("sticky", false),
+            ("text", false),
+            ("frame", false),
+            ("lane", false),
+            ("lane", true),
+        ] {
+            let mut e = element(kind, "Payment service");
+            if kind == "sticky" {
+                e.style.fill = "#ffec99".into();
+            }
+            if vertical {
+                e.lane = Some(crate::scene::LaneData {
+                    orientation: crate::scene::LaneOrientation::Vertical,
+                });
+            }
+            // A frame and a lane draw their titles in their own bands, with the functions the
+            // renderer uses; every other label is placed by `place`, as the canvas places it.
+            let saved = match kind {
+                "frame" => cards::frame_title_place(&e, "Payment service"),
+                "lane" => cards::lane_title_place(&e, "Payment service"),
+                _ => typeset::place(&e).expect("the label fits its box"),
+            };
+            let rt = open(e.clone(), "Payment service");
+            let zoom = rt.state.store.document.viewport.zoom;
+            let [x, y] = rt
+                .state
+                .world_to_screen(e.x + saved.at[0], e.y + saved.at[1]);
+            assert_near(
+                rect_of(&rt, "inline-text-input"),
+                [x, y, saved.width * zoom, saved.height() * zoom],
+                &format!("{kind} vertical={vertical}"),
+            );
+        }
+    }
+
+    #[test]
+    fn the_editor_lays_out_the_live_text_as_saving_will() {
+        let e = element("sticky", "");
+        let mut rt = open(e.clone(), "");
+        // Empty text is one blank line, where the first line will go.
+        let blank = typeset::place_text(&e, "").expect("one line");
+        let zoom = rt.state.store.document.viewport.zoom;
+        let [x, y] = rt
+            .state
+            .world_to_screen(e.x + blank.at[0], e.y + blank.at[1]);
+        assert_near(
+            rect_of(&rt, "inline-text-input"),
+            [x, y, blank.width * zoom, blank.height() * zoom],
+            "blank",
+        );
+        type_text(&mut rt, "First line");
+        press(&mut rt, Key::Enter, shift());
+        type_text(&mut rt, "Second");
+        let mut saved = e.clone();
+        saved.label = Some("First line\nSecond".into());
+        assert_eq!(rt.state.edit.text, "First line\nSecond");
+        let placed = typeset::place(&saved).expect("the saved label fits");
+        let [x, y] = rt
+            .state
+            .world_to_screen(e.x + placed.at[0], e.y + placed.at[1]);
+        assert_near(
+            rect_of(&rt, "inline-text-input"),
+            [x, y, placed.width * zoom, placed.height() * zoom],
+            "typed",
+        );
+    }
+
+    #[test]
+    fn the_editor_takes_the_label_colour_of_the_canvas() {
+        let mut sticky = element("sticky", "Note");
+        sticky.style.fill = "#ffec99".into();
+        sticky.style.fill_style = FillStyle::Solid;
+        let rt = open(sticky, "Note");
+        assert_eq!(
+            text_colour(&rt, "inline-text-input"),
+            rune::color::hex("#282839"),
+            "dark text on a yellow sticky"
+        );
+
+        let mut rect = element("rect", "Box");
+        rect.style.fill_style = FillStyle::None;
+        let rt = open(rect, "Box");
+        assert_eq!(
+            text_colour(&rt, "inline-text-input"),
+            Some(Theme::on_paper(Some("#18161f"), true).ink),
+            "the theme ink on an unfilled box"
+        );
+
+        // A frame's title is the muted ink of the paper, as the canvas draws it.
+        let dark = Theme::on_paper(Some("#18161f"), true);
+        let rt = open(element("frame", "Flow"), "Flow");
+        assert_eq!(
+            text_colour(&rt, "inline-text-input"),
+            Some(dark.muted),
+            "a frame title is muted"
+        );
+
+        // A lane's title is the ink that reads on its header band.
+        let mut lane = element("lane", "Ops");
+        lane.style.fill = "#ffec99".into();
+        let rt = open(lane, "Ops");
+        assert_eq!(
+            text_colour(&rt, "inline-text-input"),
+            rune::color::hex("#282839"),
+            "dark text on a yellow lane band"
+        );
+    }
+
+    #[test]
+    fn enter_saves_a_label_and_shift_enter_starts_a_new_line() {
+        let mut rt = open(element("rect", ""), "");
+        type_text(&mut rt, "One");
+        press(&mut rt, Key::Enter, shift());
+        assert_eq!(rt.state.modal, Modal::Text, "Shift+Enter does not save");
+        type_text(&mut rt, "Two");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(rt.state.modal, Modal::None, "Enter saves");
+        assert_eq!(label_of(&rt).as_deref(), Some("One\nTwo"));
+    }
+
+    #[test]
+    fn ctrl_enter_still_saves_a_label() {
+        let mut rt = open(element("rect", "Saved"), "Saved");
+        type_text(&mut rt, "!");
+        press(&mut rt, Key::Enter, ctrl());
+        assert_eq!(rt.state.modal, Modal::None);
+        assert_eq!(label_of(&rt).as_deref(), Some("Saved!"));
+    }
+
+    #[test]
+    fn enter_during_an_input_method_composition_does_not_save() {
+        let mut rt = open(element("rect", ""), "");
+        type_text(&mut rt, "Ni");
+        rt.state
+            .edit
+            .ime(&Ime::Preedit("hao".into(), None, Vec::new()));
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(
+            rt.state.modal,
+            Modal::Text,
+            "the composition keeps the editor open"
+        );
+        assert!(rt.state.edit.preedit().is_some());
+        assert_eq!(label_of(&rt).as_deref(), Some(""));
+    }
+
+    #[test]
+    fn enter_in_a_code_card_starts_a_line_and_does_not_save() {
+        let mut code = element("code", "");
+        code.label = None;
+        code.code = Some(CodeData {
+            text: "fn a() {}".into(),
+            ..Default::default()
+        });
+        let mut rt = open(code, "fn a() {}");
+        press(&mut rt, Key::Enter, Mods::default());
+        assert_eq!(rt.state.modal, Modal::Text, "the source editor stays open");
+        assert_eq!(rt.state.edit.text, "fn a() {}\n");
     }
 }

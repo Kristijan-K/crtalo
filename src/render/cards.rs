@@ -1,5 +1,5 @@
 //! Stickies, frames, tables, code cards and images.
-use super::text::{self, Type};
+use super::text::{self, Placed, Type};
 use super::{Local, Theme, shapes};
 use crate::assets::Picture;
 use crate::geometry::{self, FRAME_TITLE, TITLE_BAR};
@@ -74,60 +74,94 @@ pub fn frame(local: &Local, e: &Element, theme: &Theme) -> El {
         }
     }
     if let Some(title) = e.label.as_deref().filter(|t| !t.trim().is_empty()) {
-        let look = Type {
-            font: geometry::font(e),
-            size: e.style.font_size.unwrap_or(13.0).min(FRAME_TITLE - 4.0),
-            weight: 600.0,
-        };
-        let lines = text::wrap(title, look, e.w.max(40.0), 1);
-        let color = match &e.style.text_color {
-            Some(c) => theme.color(c),
-            None => theme.muted,
-        };
-        out = out.child(
-            text::lines(&lines.lines, look, color, Align::Left, e.w.max(40.0), z)
-                .absolute(0.0, (4.0 - FRAME_TITLE) * z),
-        );
+        out = out.child(frame_title_place(e, title).el(z, frame_title_color(e, theme), [0.0, 0.0]));
     }
     out
 }
 
-/// A lane is a translucent header and an empty body, so objects stay readable on any paper.
-pub fn lane(local: &Local, e: &Element, theme: &Theme) -> El {
-    let z = local.zoom;
+/// A frame's title, set above its top edge: one line, in the frame's own size up to the title
+/// band's height, and the width of the frame. Relative to the frame's top left corner. The title
+/// is drawn with this placement and the inline editor covers it with the same one.
+pub(crate) fn frame_title_place(e: &Element, content: &str) -> Placed {
+    let width = e.w.max(40.0);
+    let look = Type {
+        font: geometry::font(e),
+        size: e.style.font_size.unwrap_or(13.0).min(FRAME_TITLE - 4.0),
+        weight: 600.0,
+    };
+    Placed {
+        lines: text::wrap(content, look, width, 1).lines,
+        look,
+        at: [0.0, 4.0 - FRAME_TITLE],
+        width,
+        align: Align::Left,
+    }
+}
+
+/// A frame title's colour: its own text colour, else the theme's muted ink.
+pub(crate) fn frame_title_color(e: &Element, theme: &Theme) -> Color {
+    match &e.style.text_color {
+        Some(c) => theme.color(c),
+        None => theme.muted,
+    }
+}
+
+/// The header band of a lane as (width, height) in world units. A vertical lane's band is a strip
+/// along its top; a horizontal lane's is a narrow strip down its left side.
+fn lane_band(e: &Element) -> (f32, f32) {
     let vertical = e
         .lane
         .as_ref()
         .is_some_and(|l| l.orientation == LaneOrientation::Vertical);
-    let (bw, bh) = if vertical {
+    if vertical {
         (e.w, e.h.min(40.0))
     } else {
         (e.w.min(112.0), e.h)
-    };
-    let ink = theme.color(&e.style.stroke);
-    let band = theme.color(&e.style.fill);
-    let mut out = card(local, e)
-        .child(el().absolute(0.0, 0.0).size(bw * z, bh * z).fill(band))
-        .border(shapes::line_width(e, z).unwrap_or(0.0), ink);
+    }
+}
+
+/// A lane's title, set in its header band: inset from the left and centred vertically in the band,
+/// up to three lines. Relative to the lane's top left corner, as `lane` draws it.
+pub(crate) fn lane_title_place(e: &Element, content: &str) -> Placed {
+    let (bw, bh) = lane_band(e);
     let look = Type {
         font: geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0),
         weight: 600.0,
     };
-    let title = e.label.as_deref().unwrap_or("");
     let width = (bw - 20.0).max(1.0);
-    let wrapped = text::wrap(title, look, width, 3);
-    let height = wrapped.lines.len() as f32 * look.size * text::LINE;
-    let title_color = e
-        .style
+    let lines = text::wrap(content, look, width, 3).lines;
+    let height = lines.len() as f32 * look.size * text::LINE;
+    Placed {
+        lines,
+        look,
+        at: [10.0, ((bh - height) / 2.0).max(2.0)],
+        width,
+        align: Align::Left,
+    }
+}
+
+/// A lane title's colour: its own text colour, else the ink that reads on the header band.
+pub(crate) fn lane_title_color(e: &Element, theme: &Theme) -> Color {
+    let band = theme.color(&e.style.fill);
+    e.style
         .text_color
         .as_deref()
         .map(|c| theme.color(c))
-        .unwrap_or_else(|| theme.on(band));
-    out = out.child(
-        text::lines(&wrapped.lines, look, title_color, Align::Left, width, z)
-            .absolute(10.0 * z, ((bh - height) / 2.0).max(2.0) * z),
-    );
+        .unwrap_or_else(|| theme.on(band))
+}
+
+/// A lane is a translucent header and an empty body, so objects stay readable on any paper.
+pub fn lane(local: &Local, e: &Element, theme: &Theme) -> El {
+    let z = local.zoom;
+    let (bw, bh) = lane_band(e);
+    let ink = theme.color(&e.style.stroke);
+    let band = theme.color(&e.style.fill);
+    let mut out = card(local, e)
+        .child(el().absolute(0.0, 0.0).size(bw * z, bh * z).fill(band))
+        .border(shapes::line_width(e, z).unwrap_or(0.0), ink);
+    let title = e.label.as_deref().unwrap_or("");
+    out = out.child(lane_title_place(e, title).el(z, lane_title_color(e, theme), [0.0, 0.0]));
     out
 }
 

@@ -4,7 +4,7 @@ mod ink;
 pub mod overlay;
 pub mod tiles;
 
-mod cards;
+pub(crate) mod cards;
 mod shapes;
 pub(crate) use cards::{CodeTheme, code_theme};
 #[cfg(test)]
