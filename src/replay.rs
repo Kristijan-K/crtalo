@@ -919,7 +919,7 @@ fn element_parts_of(
                     brush,
                     colour: colour.to_owned(),
                     width,
-                    opacity: e.style.opacity,
+                    opacity: e.style.opacity * paper_opacity(brush, is_fill, theme.dark),
                     is_fill,
                     writing: None,
                     clock: None,
@@ -1167,6 +1167,17 @@ pub fn painted_bounds(
     })
 }
 
+/// The opacity a brush's stroke or fill is painted with on the replay's paper, before the element's
+/// own. The highlighter is see-through and brighter on dark paper; a marker fill keeps the
+/// translucent felt of its passes. The pencil's is applied when the stroke is drawn (see [`plain`]).
+fn paper_opacity(brush: Brush, is_fill: bool, dark: bool) -> f32 {
+    match (brush, is_fill) {
+        (Brush::Highlighter, _) => ink::look(brush).opacity_on(dark),
+        (Brush::Marker, true) => ink::MARKER_FILL.opacity,
+        _ => 1.0,
+    }
+}
+
 /// A stroke already computed by the ink engine. Preserve its variable-width painted outline;
 /// marker passes use a centreline while colouring to keep very long zigzags inexpensive.
 fn plain(part: &Part, stroke: &ink::InkStroke, index: usize) -> Option<Element> {
@@ -1223,9 +1234,9 @@ fn plain(part: &Part, stroke: &ink::InkStroke, index: usize) -> Option<Element> 
     if part.is_fill {
         e.stage = Some(Stage::Colour);
     }
-    if matches!(part.brush, Brush::Marker | Brush::Highlighter) {
+    if part.brush == Brush::Highlighter {
+        // The highlighter is a wash under the ink. Its opacity is already in `part.opacity`.
         e.stage = Some(Stage::Colour);
-        e.style.opacity *= ink::look(part.brush).opacity;
     } else if part.brush == Brush::Pencil {
         e.style.opacity *= ink::look(Brush::Pencil).opacity;
     }

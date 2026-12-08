@@ -164,19 +164,10 @@ pub(super) fn default_fill(hand: Option<Hand>) -> FillStyle {
 
 pub(super) fn default_size(brush: Brush) -> f32 {
     match brush {
-        Brush::Ink => 3.0,
+        Brush::Ink | Brush::Brush => 3.0,
         Brush::Pencil => 2.2,
-        Brush::Brush => 6.0,
         Brush::Marker => 14.0,
         Brush::Highlighter => 18.0,
-    }
-}
-
-pub(super) fn default_opacity(brush: Brush) -> f32 {
-    match brush {
-        Brush::Highlighter => 0.35,
-        Brush::Marker => 0.8,
-        _ => 1.0,
     }
 }
 
@@ -509,7 +500,8 @@ fn stroke(id: String, line: &Line, look: &Look, draft: &Draft) -> Element {
     e.style.fill = "transparent".into();
     e.style.fill_style = FillStyle::None;
     e.style.stroke_width = default_size(brush);
-    e.style.opacity = default_opacity(brush);
+    // Every brush sets its own see-through look, so the element itself is never faded.
+    e.style.opacity = 1.0;
     look.apply(&mut e, draft);
     if look.fill.is_some() && look.fill_style.is_none() {
         e.style.fill_style = default_fill(e.hand);
@@ -859,8 +851,8 @@ pub(super) fn fill(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
             e.style.fill = color.clone();
             e.style.fill_style = style;
             e.style.fill_angle = angle;
-            // A marker pass is already half transparent (its brush opacity), so a marker area is
-            // laid in full strength by default, as the prototype lays its passes.
+            // A marker fill's passes are already translucent (`ink::MARKER_FILL`), so a marker area
+            // is laid in full strength by default, as the prototype lays its passes.
             e.style.opacity = opacity.unwrap_or(1.0);
             e.parent = anchor(draft, &e);
             ids.push(e.id.clone());
@@ -1374,6 +1366,8 @@ mod tests {
             "{:?}",
             curve.d
         );
+        // The retired `brush` is still accepted, and draws an ink stroke.
+        assert_eq!(curve.brush, Some(crate::scene::Brush::Ink));
         assert_eq!(d.document.elements[2].points.len(), 2, "a dot is a stroke");
         assert_eq!(value["counts"]["contour"], 4);
         assert_eq!(value["elements"]["s1"], json!([300, 180, 100, 80]));

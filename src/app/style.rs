@@ -1,8 +1,8 @@
 //! Editing the selection's style, or the active tool's Defaults when nothing is selected.
 //! One commit per change; a slider's drag coalesces into a single commit on release.
 use super::AppState;
-use super::command::Defaults;
-use crate::scene::{Align, Arrowhead, Author, Brush, Dash, Font, Hand, Route, Style};
+use super::command::{Defaults, Tool};
+use crate::scene::{Align, Arrowhead, Author, Brush, Dash, FillStyle, Font, Hand, Route, Style};
 use rune::{Phase, TextEdit};
 
 /// A value read across the selection: the same on every element, or mixed (shown as "mixed",
@@ -61,7 +61,7 @@ impl AppState {
 
     pub fn hand_value(&self) -> Mixed<Hand> {
         if self.selected.is_empty() {
-            return Mixed::Value(self.defaults.hand);
+            return Mixed::Value(self.defaults.hand_for(self.tool));
         }
         mixed(
             self.store
@@ -70,12 +70,19 @@ impl AppState {
                 .iter()
                 .filter(|e| self.selected.contains(&e.id))
                 .map(|e| e.hand.unwrap_or_default()),
-            self.defaults.hand,
+            self.defaults.hand_for(self.tool),
         )
     }
 
-    /// Applies a change to every selected element's style, or to the active tool's Defaults
-    /// when nothing is selected (so the next element drawn picks it up).
+    /// Whether the active tool draws new elements, so a change to the selection is also what the
+    /// next element gets. Select and Hand only move things.
+    fn tool_draws(&self) -> bool {
+        !matches!(self.tool, Tool::Select | Tool::Hand)
+    }
+
+    /// Applies a change to every selected element's style, or to the defaults when nothing is
+    /// selected (so the next element drawn picks it up). With a creation tool active, the change
+    /// to the selection also goes into the defaults, so the next element matches it.
     fn apply(&mut self, on_style: impl Fn(&mut Style), on_defaults: impl FnOnce(&mut Defaults)) {
         if self.selected.is_empty() {
             on_defaults(&mut self.defaults);
@@ -90,11 +97,18 @@ impl AppState {
             }
         }
         self.commit(next);
+        if self.tool_draws() {
+            on_defaults(&mut self.defaults);
+        }
     }
 
     pub fn set_stroke(&mut self, color: &str) {
         let (c1, c2) = (color.to_owned(), color.to_owned());
-        self.apply(move |s| s.stroke = c1.clone(), move |d| d.stroke = c2);
+        let tool = self.tool;
+        self.apply(
+            move |s| s.stroke = c1.clone(),
+            move |d| d.set_stroke_for(tool, &c2),
+        );
         self.sync_hex();
         self.push_recent_color(color);
     }
@@ -138,13 +152,21 @@ impl AppState {
 
     /// Keeps the hex fields showing the current stroke/fill, unless the user is mid-edit.
     pub fn sync_hex(&self) {
-        let stroke = match self.style_value(|s| s.stroke.clone(), self.defaults.stroke.clone()) {
+        let stroke = match self.style_value(
+            |s| s.stroke.clone(),
+            self.defaults.stroke_for(self.tool).to_owned(),
+        ) {
             Mixed::Value(c) => c,
             Mixed::Mixed => String::new(),
         };
-        let fill = match self.style_value(|s| s.fill.clone(), self.defaults.fill.clone()) {
-            Mixed::Value(c) => c,
-            Mixed::Mixed => String::new(),
+        // With no fill there is no colour to show, so the field says so.
+        let fill_style = self.style_value(|s| s.fill_style, self.defaults.fill_style);
+        let fill = match fill_style {
+            Mixed::Value(FillStyle::None) => "none".to_owned(),
+            _ => match self.style_value(|s| s.fill.clone(), self.defaults.fill.clone()) {
+                Mixed::Value(c) => c,
+                Mixed::Mixed => String::new(),
+            },
         };
         if !self.stroke_hex.borrow().focused {
             *self.stroke_hex.borrow_mut() = TextEdit::new(stroke.trim_start_matches('#'));
@@ -169,8 +191,9 @@ impl AppState {
     }
 
     pub fn set_hand(&mut self, hand: Hand) {
+        let tool = self.tool;
         if self.selected.is_empty() {
-            self.defaults.hand = hand;
+            self.defaults.set_hand_for(tool, hand);
             return;
         }
         let mut next = self.store.document.clone();
@@ -180,6 +203,9 @@ impl AppState {
             }
         }
         self.commit(next);
+        if self.tool_draws() {
+            self.defaults.set_hand_for(tool, hand);
+        }
     }
 
     pub fn set_fill_style(&mut self, style: crate::scene::FillStyle) {
@@ -246,11 +272,14 @@ impl AppState {
                 on_style(&mut e.style);
             }
         }
-        if phase == Phase::Up
-            && let Some(before) = self.style_drag.take()
-        {
-            let after = std::mem::replace(&mut self.store.document, before);
-            self.commit(after);
+        if phase == Phase::Up {
+            if let Some(before) = self.style_drag.take() {
+                let after = std::mem::replace(&mut self.store.document, before);
+                self.commit(after);
+            }
+            if self.tool_draws() {
+                on_defaults(&mut self.defaults);
+            }
         }
     }
 }

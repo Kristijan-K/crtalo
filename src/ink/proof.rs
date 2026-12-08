@@ -228,7 +228,7 @@ fn a_typical_stroke_is_few_segments_without_steps() {
         [200.0, 20.0],
         [270.0, 30.0],
     ];
-    for &brush in Brush::ALL {
+    for &brush in Brush::OFFERED {
         let stroke = draw(
             &points,
             brush,
@@ -301,7 +301,7 @@ fn the_outline_polygon_covers_the_line_and_nothing_else() {
         &[[5.0, 5.0]],
     ];
     for points in shapes {
-        for &brush in Brush::ALL {
+        for &brush in Brush::OFFERED {
             let stroke = draw(points, brush, &profile(Hand::Loose), 12.0, false, "outline");
             let polygon = stroke.outline_polygon();
             for s in &stroke.samples {
@@ -497,7 +497,7 @@ fn tiny_strokes_and_hostile_input_are_safe() {
         big,
     ];
     for points in &cases {
-        for &brush in Brush::ALL {
+        for &brush in Brush::OFFERED {
             for closed in [false, true] {
                 for natural in [false, true] {
                     let stroke = ink(&StrokeInput {
@@ -659,14 +659,7 @@ impl Svg {
         )
     }
 
-    fn polygons(
-        &mut self,
-        polygons: &[Vec<[f32; 2]>],
-        color: &str,
-        opacity: f32,
-        blend: Blend,
-        grain: bool,
-    ) {
+    fn polygons(&mut self, polygons: &[Vec<[f32; 2]>], color: &str, opacity: f32, grain: bool) {
         let mut d = String::new();
         for p in polygons {
             for (i, q) in p.iter().enumerate() {
@@ -680,15 +673,10 @@ impl Svg {
             }
             d.push('Z');
         }
-        let blend = match blend {
-            Blend::Over => "",
-            Blend::Multiply => "style=\"mix-blend-mode:multiply\"",
-            Blend::Screen => "style=\"mix-blend-mode:screen\"",
-        };
         let filter = if grain { "filter=\"url(#grain)\"" } else { "" };
         let _ = write!(
             self.0,
-            r#"<path d="{d}" fill="{color}" opacity="{opacity}" {blend} {filter}/>"#
+            r#"<path d="{d}" fill="{color}" opacity="{opacity}" {filter}/>"#
         );
     }
 
@@ -700,8 +688,7 @@ impl Svg {
             self.polygons(
                 &[stroke.outline_polygon()],
                 color,
-                look.opacity,
-                look.blend_on(self.1),
+                look.opacity_on(self.1),
                 look.grain > 0.3,
             );
         }
@@ -713,7 +700,7 @@ impl Svg {
         let _ = write!(
             self.0,
             r#"<g stroke="{color}" fill="none" stroke-linecap="round" stroke-linejoin="round" opacity="{}">"#,
-            look.opacity
+            look.opacity_on(self.1)
         );
         for g in strokes.iter().flat_map(|s| s.segments(0.0)) {
             let points: Vec<String> = g
@@ -805,7 +792,7 @@ fn dark() {
         [245.0, 12.0],
         [300.0, 15.0],
     ];
-    for (i, &brush) in Brush::ALL.iter().enumerate() {
+    for (i, &brush) in Brush::OFFERED.iter().enumerate() {
         let y = 110.0 + i as f32 * 88.0;
         let color = match brush {
             Brush::Marker => "#f3a15a",
@@ -885,11 +872,10 @@ fn brushes() {
         [225.0, 92.0],
         [262.0, 100.0],
     ];
-    for (row, &brush) in Brush::ALL.iter().enumerate() {
+    for (row, &brush) in Brush::OFFERED.iter().enumerate() {
         let size = match brush {
             Brush::Pencil => 3.0,
-            Brush::Ink => 4.5,
-            Brush::Brush => 9.0,
+            Brush::Ink | Brush::Brush => 4.5,
             Brush::Marker => 13.0,
             Brush::Highlighter => 18.0,
         };
@@ -1009,7 +995,7 @@ fn shapes() {
             }));
             svg.strokes(&strokes, Brush::Ink, INKY);
             if let Some(fill) = head.fill {
-                svg.polygons(&[fill], INKY, 1.0, Blend::Over, false);
+                svg.polygons(&[fill], INKY, 1.0, false);
             }
         }
     }
@@ -1097,7 +1083,7 @@ fn shapes() {
                 angle: 20.0,
                 ..Hatch::marker(8.0)
             },
-            Brush::Brush,
+            Brush::Ink,
             8.0,
             "#1971c2",
         ),

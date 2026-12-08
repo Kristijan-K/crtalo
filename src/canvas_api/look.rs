@@ -524,7 +524,7 @@ mod tests {
         let mut e = Element::new("freehand", 100.0, 100.0);
         (e.x, e.y, e.w, e.h) = (100.0, 100.0, 10.0, 10.0);
         e.d = Some("M0 0 C0 -100 600 -100 600 0".into());
-        e.brush = Some(crate::scene::Brush::Brush);
+        e.brush = Some(crate::scene::Brush::Ink);
         e.style.stroke_width = 40.0;
         document.elements.push(e);
         let b = ink_bounds(&document).unwrap();

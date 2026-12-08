@@ -1197,7 +1197,6 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
                 state.tile_zoom,
                 &snapshot.theme,
                 snapshot.document.version,
-                snapshot.mine.as_ref(),
             );
             continue;
         }

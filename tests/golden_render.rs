@@ -25,7 +25,7 @@ const PIXEL_TOLERANCE: u8 = 4;
 const MAX_DIFFERING_SHARE: f64 = 0.001;
 
 // The lists are `Brush::NAMES`, `Hand::NAMES` and the two themes in src/scene.rs and src/app/headless.rs.
-const BRUSHES: &[&str] = &["ink", "pencil", "brush", "marker", "highlighter"];
+const BRUSHES: &[&str] = &["ink", "pencil", "marker", "highlighter"];
 const HANDS: &[&str] = &["clean", "careful", "sketch", "loose", "mine"];
 const THEMES: &[&str] = &["light", "dark"];
 

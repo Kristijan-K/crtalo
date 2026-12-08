@@ -419,7 +419,11 @@ fn freehand(out: &mut String, e: &Element, theme: &Theme, mine: Option<&ink::Han
                 &e.tilt,
             );
             for part in &polygon_points {
-                polygon(out, part, color.alpha(color.a * look.opacity));
+                polygon(
+                    out,
+                    part,
+                    color.alpha(color.a * look.opacity_on(theme.dark)),
+                );
             }
         }
     }

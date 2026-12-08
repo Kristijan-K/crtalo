@@ -260,11 +260,11 @@ fn expanded_key(e: &Element, version: u32, link_error: Option<&str>) -> u64 {
     key.finish()
 }
 
-/// Whether an element lays colour down under the ink: a marker or highlighter stroke, a hatch or
-/// marker fill, a fill with no outline of its own (the fill tool's areas, or a closed stroke whose
-/// line is clear or zero wide), or anything in the colour or shade stages. Real markers sit under
-/// pen work, and a flat fill must never cover an outline drawn before it, so these are painted
-/// first.
+/// Whether an element lays colour down under the ink: a highlighter stroke, a hatch or marker
+/// fill, a fill with no outline of its own (the fill tool's areas, or a closed stroke whose line is
+/// clear or zero wide), or anything in the colour or shade stages. The highlighter is see-through
+/// and sits under the pen work; a marker stroke is opaque and is drawn in order like the ink. A
+/// flat fill must never cover an outline drawn before it, so these are painted first.
 pub(super) fn is_wash(e: &Element) -> bool {
     if e.source
         .as_ref()
@@ -272,7 +272,7 @@ pub(super) fn is_wash(e: &Element) -> bool {
     {
         return e.stage == Some(Stage::Colour);
     }
-    matches!(e.brush, Some(Brush::Marker | Brush::Highlighter))
+    matches!(e.brush, Some(Brush::Highlighter))
         || matches!(e.style.fill_style, FillStyle::Hatch | FillStyle::Marker)
         || fill_only(e)
         || matches!(e.stage, Some(Stage::Colour | Stage::Shade))
@@ -587,12 +587,11 @@ pub(crate) fn can_batch_vector(e: &Element) -> bool {
         "image" | "table" | "code" | "markdown" | "sticky" | "frame" | "lane" | "text"
         | "timeline" | "chart" | "database" | "ui_button" | "ui_input" | "ui_card" | "ui_modal"
         | "ui_navbar" => false,
-        "freehand" if ink::wants_ink(e) => {
-            // The ink engine paints through a brush layer at the brush's own opacity (ink is
-            // 0.97) and a grained brush adds a second translucent pass; neither merges.
-            let look = crate::ink::look(e.brush.unwrap_or(Brush::Ink));
-            look.opacity >= 0.999 && look.grain <= 0.03 && opaque_paint(&e.style)
-        }
+        // Ink keeps its own node. Its batched drawing paints the same polygons, but not the same
+        // pixels: the node is placed at a fractional offset and its anti-aliased edges differ.
+        // `render::tests` measures the difference. Opaque ink and marker are batchable in
+        // principle, so this is the one reason they are not.
+        "freehand" if ink::wants_ink(e) => false,
         "freehand" => opaque_paint(&e.style),
         "line" | "arrow" => e.style.stroke_width > 0.0 && opaque_text(&e.style.stroke),
         "rect" | "ellipse" | "diamond" => {
@@ -632,14 +631,14 @@ pub(crate) fn append_batched_vector(
     zoom: f32,
     theme: &Theme,
     version: u32,
-    mine: Option<&crate::ink::HandProfile>,
 ) -> Shape {
     if !can_batch_vector(e) {
         return shape;
     }
     let local = batch_local(origin, zoom);
     match e.kind.as_str() {
-        "freehand" if ink::wants_ink(e) => ink::append_freehand(shape, &local, e, theme, mine),
+        // Never reached: `can_batch_vector` refuses ink. Kept so that the match stays exhaustive.
+        "freehand" if ink::wants_ink(e) => shape,
         "freehand" => shapes::append_freehand(shape, &local, e, theme, strokes, version),
         "line" | "arrow" => match strokes.first() {
             Some(path) => shapes::append_connector(shape, &local, e, theme, path),

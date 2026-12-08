@@ -3176,7 +3176,7 @@ mod tests {
             (e.x, e.y, e.w, e.h) = (x, i as f32 * 2_000.0, 200.0, 0.0);
             e.points = vec![[0.0, 0.0], [200.0, 0.0]];
             e.hand = Some(Hand::Loose);
-            e.brush = Some(Brush::Brush);
+            e.brush = Some(Brush::Ink);
             e.style.stroke_width = 60.0;
             d.elements.push(e);
         }

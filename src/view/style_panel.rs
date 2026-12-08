@@ -108,14 +108,55 @@ fn auto_swatch(key: &str, active: bool, p: &Palette) -> El {
         .child(canvas(shape).size(20.0, 20.0))
 }
 
+/// A square with a diagonal cross: the "No fill" swatch, for a shape with no fill at all.
+fn none_swatch(key: String, active: bool, p: &Palette) -> El {
+    let danger = p_color(DANGER);
+    let shape = rune::Shape::new()
+        .view_box(20.0, 20.0)
+        .fill(
+            vec![[0.0, 0.0], [20.0, 0.0], [20.0, 20.0], [0.0, 20.0]],
+            Color::WHITE,
+        )
+        .fill(
+            vec![[2.3, 16.3], [3.7, 17.7], [17.7, 3.7], [16.3, 2.3]],
+            danger,
+        );
+    el().key(key)
+        .w(20.0)
+        .h(20.0)
+        .radius(6.0)
+        .clip_rounded(6.0)
+        .border(
+            if active { 2.0 } else { 1.0 },
+            if active { p.accent } else { p.border },
+        )
+        .focusable(true)
+        .role("button")
+        .label("No fill")
+        .help(
+            "No fill: the shape is see-through inside, and its colour is kept for when fill is on",
+        )
+        // Drawn inside the border, so the ring around an active swatch stays visible.
+        .child(canvas(shape).size(16.0, 16.0))
+}
+
+/// The "No fill" swatch of a row: whether it is ringed, and what pressing it does.
+type NoneSwatch = (bool, fn(&mut AppState));
+
+/// A row of colour swatches, led by Auto and, when `none` is given, a "No fill" swatch that is
+/// ringed when `active` and presses to `press`.
 fn swatch_row(
     key: &'static str,
     colors: &[&str],
     current: Mixed<String>,
     p: &Palette,
     on: impl Fn(&mut AppState, &str) + Clone + 'static,
+    none: Option<NoneSwatch>,
 ) -> El {
     let mut r = row().key(key).gap(4.0).flex_wrap();
+    if let Some((active, press)) = none {
+        r = r.child(none_swatch(format!("{key}-none"), active, p).on_press(press));
+    }
     let on_auto = on.clone();
     r = r.child(
         auto_swatch("", current == Mixed::Value("auto".into()), p)
@@ -236,10 +277,9 @@ fn font_tip(font: Font) -> &'static str {
 /// What a brush is for, shown when the pointer rests on its button.
 fn brush_tip(brush: Brush) -> Option<&'static str> {
     match brush {
-        Brush::Pencil => Some("Soft, grainy line that lets the paper show through"),
-        Brush::Ink => Some("Solid line that tapers to a fine point"),
-        Brush::Brush => Some("Swells and tapers dramatically with your stroke"),
-        Brush::Marker => Some("Flat, even felt-tip width; overlaps deepen the colour"),
+        Brush::Pencil => Some("Light, grainy line; what is under it shows through"),
+        Brush::Ink => Some("Solid line that tapers; drawn on top"),
+        Brush::Marker => Some("Solid, even felt-tip line; drawn on top"),
         _ => None,
     }
 }
@@ -328,7 +368,8 @@ fn slider(
 /// values, or just cleared) shows the placeholder instead.
 fn hex_invalid(edit: &rune::TextEdit) -> bool {
     let text = edit.text.trim();
-    !text.is_empty() && crate::app::style::hex_value(text).is_none()
+    // "none" is what the fill field shows when there is no fill, not an error.
+    !text.is_empty() && text != "none" && crate::app::style::hex_value(text).is_none()
 }
 
 /// A labelled hex field for one colour section.
@@ -410,8 +451,13 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
         ..Default::default()
     };
     match s.tool {
-        Tool::Pen | Tool::Highlighter => Some(Wanted {
+        // The highlighter is always a highlighter, so it has no brush to choose.
+        Tool::Pen => Some(Wanted {
             brush: true,
+            paper: true,
+            ..Default::default()
+        }),
+        Tool::Highlighter => Some(Wanted {
             paper: true,
             ..Default::default()
         }),
@@ -487,6 +533,19 @@ fn more_toggle(p: &Palette, open: bool) -> El {
         .on_press(|s: &mut AppState| s.style_more = !s.style_more)
 }
 
+/// What the FILL row shows: whether "No fill" rings, and the colour that rings. With no fill no
+/// colour rings, because none is shown; the colour itself is kept for when fill is turned on.
+fn fill_row_state(s: &AppState) -> (bool, Mixed<String>) {
+    let no_fill =
+        s.style_value(|st| st.fill_style, s.defaults.fill_style) == Mixed::Value(FillStyle::None);
+    let colour = if no_fill {
+        Mixed::Value("none".to_owned())
+    } else {
+        s.style_value(|st| st.fill.clone(), s.defaults.fill.clone())
+    };
+    (no_fill, colour)
+}
+
 /// The style panel. Returns the panel element (its own `.absolute`); the caller also mounts any
 /// open popover (palette-set menu) via `popover`.
 pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
@@ -524,9 +583,10 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         .help("Add stroke colour to the document palette")
         .child(text("+").font(type_::LABEL).color(p.ink))
         .on_press(|s: &mut AppState| {
-            if let Mixed::Value(c) =
-                s.style_value(|st| st.stroke.clone(), s.defaults.stroke.clone())
-            {
+            if let Mixed::Value(c) = s.style_value(
+                |st| st.stroke.clone(),
+                s.defaults.stroke_for(s.tool).to_owned(),
+            ) {
                 s.add_document_color(&c);
             }
         });
@@ -539,9 +599,13 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
             .child(swatch_row(
                 "stroke-swatches",
                 palette_colors,
-                s.style_value(|st| st.stroke.clone(), s.defaults.stroke.clone()),
+                s.style_value(
+                    |st| st.stroke.clone(),
+                    s.defaults.stroke_for(s.tool).to_owned(),
+                ),
                 p,
                 |s: &mut AppState, c: &str| s.set_stroke(c),
+                None,
             ))
             .child(
                 row()
@@ -558,6 +622,8 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
     ));
 
     if want.fill {
+        let (no_fill, fill_current) = fill_row_state(s);
+        let press_no_fill: fn(&mut AppState) = |s| s.set_fill_style(FillStyle::None);
         body = body.child(section(
             p,
             "FILL",
@@ -567,9 +633,10 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 .child(swatch_row(
                     "fill-swatches",
                     palette_colors,
-                    s.style_value(|st| st.fill.clone(), s.defaults.fill.clone()),
+                    fill_current,
                     p,
                     |s: &mut AppState, c: &str| s.set_fill(c),
+                    Some((no_fill, press_no_fill)),
                 ))
                 .child(
                     row().key("fill-hex-row").gap(6.0).items_center().child(
@@ -630,10 +697,12 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 &[
                     (Brush::Pencil, "brush-pencil", "Pencil"),
                     (Brush::Ink, "brush-ink", "Ink"),
-                    (Brush::Brush, "brush-brush", "Brush"),
                     (Brush::Marker, "brush-marker", "Marker"),
                 ],
-                s.brush_value(),
+                match s.brush_value() {
+                    Mixed::Value(b) => Mixed::Value(b.as_offered()),
+                    Mixed::Mixed => Mixed::Mixed,
+                },
                 p,
                 brush_tip,
                 |s: &mut AppState, b: Brush| s.set_brush(b),
@@ -758,23 +827,30 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 ),
                 p,
                 |s: &mut AppState, c: &str| s.set_text_color(c),
+                None,
             ),
         ));
     }
 
-    let width = match s.style_value(|st| st.stroke_width.to_bits(), s.defaults.width.to_bits()) {
+    // The width shown and edited is the active tool's own: the pen's, the highlighter's, a box's
+    // or a connector's.
+    let tool = s.tool;
+    let width = match s.style_value(
+        |st| st.stroke_width.to_bits(),
+        s.defaults.width_for(tool).to_bits(),
+    ) {
         Mixed::Value(bits) => f32::from_bits(bits),
         Mixed::Mixed => 2.0,
     };
     body = body.child(section(
         p,
         "WIDTH",
-        slider("width-slider", width / 40.0, p, |s, phase, frac| {
+        slider("width-slider", width / 40.0, p, move |s, phase, frac| {
             let width = (frac * 40.0).max(0.5);
             s.style_slider(
                 phase,
                 move |st| st.stroke_width = width,
-                move |d| d.width = width,
+                move |d| d.set_width_for(tool, width),
             );
         }),
     ));
@@ -928,6 +1004,7 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 Mixed::Value(paper.unwrap_or_else(|| "auto".into())),
                 p,
                 |s: &mut AppState, c: &str| s.set_paper(Some(c)),
+                None,
             ),
         ));
     }
@@ -986,4 +1063,112 @@ pub(super) fn palette_set_popover(p: &Palette) -> El {
         .child(body)
         .absolute(20.0, 400.0)
         .w(180.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pen_has_a_brush_row_and_the_highlighter_does_not() {
+        let mut s = AppState::new();
+        s.tool = Tool::Pen;
+        assert!(
+            wanted(&s, &[]).is_some_and(|w| w.brush),
+            "the pen shows its brush"
+        );
+        s.tool = Tool::Highlighter;
+        assert!(
+            wanted(&s, &[]).is_some_and(|w| !w.brush),
+            "the highlighter has no brush to choose"
+        );
+    }
+
+    #[test]
+    fn the_hand_row_shows_the_hand_of_the_active_tool() {
+        use crate::scene::Hand;
+        let mut s = AppState::new();
+        s.defaults.hand = Hand::Clean;
+        s.tool = Tool::Rect;
+        assert_eq!(
+            s.hand_value(),
+            Mixed::Value(Hand::Sketch),
+            "the rectangle tool shows the shapes' own hand, not the pen's"
+        );
+        s.set_hand(Hand::Loose);
+        assert_eq!(s.hand_value(), Mixed::Value(Hand::Loose));
+        assert_eq!(s.defaults.hand, Hand::Clean, "the pen keeps its hand");
+    }
+
+    #[test]
+    fn the_brush_tips_say_what_each_brush_does_on_the_page() {
+        assert_eq!(
+            brush_tip(Brush::Marker),
+            Some("Solid, even felt-tip line; drawn on top")
+        );
+        assert_eq!(
+            brush_tip(Brush::Ink),
+            Some("Solid line that tapers; drawn on top")
+        );
+        assert_eq!(
+            brush_tip(Brush::Pencil),
+            Some("Light, grainy line; what is under it shows through")
+        );
+        assert_eq!(brush_tip(Brush::Highlighter), None);
+    }
+}
+
+#[cfg(test)]
+mod fill_row_tests {
+    use super::*;
+    use crate::app::tests::{rect_at, state};
+
+    #[test]
+    fn a_default_shape_rings_no_fill_and_its_hex_says_none() {
+        let mut s = state();
+        s.tool = Tool::Rect;
+        let (no_fill, colour) = fill_row_state(&s);
+        assert!(no_fill);
+        assert_eq!(colour, Mixed::Value("none".into()));
+        s.sync_hex();
+        assert_eq!(s.fill_hex.borrow().text, "none");
+    }
+
+    #[test]
+    fn a_colour_turns_the_fill_on_and_the_none_swatch_gives_it_back_keeping_the_colour() {
+        let mut s = state();
+        s.tool = Tool::Rect;
+        s.set_fill("#e03131");
+        let (no_fill, colour) = fill_row_state(&s);
+        assert!(!no_fill);
+        assert_eq!(colour, Mixed::Value("#e03131".into()));
+
+        // The None swatch presses to this.
+        s.set_fill_style(FillStyle::None);
+        let (no_fill, _) = fill_row_state(&s);
+        assert!(no_fill);
+        assert_eq!(s.defaults.fill, "#e03131", "the colour is kept in memory");
+        s.sync_hex();
+        assert_eq!(s.fill_hex.borrow().text, "none");
+    }
+
+    #[test]
+    fn a_selected_unfilled_shape_rings_no_fill() {
+        let mut s = state();
+        let mut shape = rect_at("a", 300.0, 300.0);
+        shape.style.fill_style = FillStyle::None;
+        s.store.document.elements.push(shape);
+        s.selected = vec!["a".into()];
+        assert!(fill_row_state(&s).0);
+        s.set_fill("#e03131");
+        assert!(!fill_row_state(&s).0);
+    }
+
+    #[test]
+    fn none_in_the_fill_field_is_not_an_error() {
+        let mut edit = rune::TextEdit::new("none");
+        assert!(!hex_invalid(&edit));
+        edit = rune::TextEdit::new("nope");
+        assert!(hex_invalid(&edit));
+    }
 }

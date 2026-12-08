@@ -90,8 +90,7 @@ pub fn plan(line: &Fitted, hand: &Sane, brush: Brush, rng: &mut Rng) -> Moves {
     let pace = match brush {
         Brush::Marker | Brush::Highlighter => 1.35,
         Brush::Pencil => 1.12,
-        Brush::Ink => 1.0,
-        Brush::Brush => 0.9,
+        Brush::Ink | Brush::Brush => 1.0,
     };
     // Isochrony: a stroke ten times longer takes about four times as long.
     let base = (hand.speed * pace * (total.max(4.0) / 180.0).powf(0.42)).clamp(30.0, 6_000.0);
