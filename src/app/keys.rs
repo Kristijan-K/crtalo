@@ -58,7 +58,11 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::None if s.ai_panel.open => s.close_ai_panel(),
             Modal::None if s.working_jobs() > 0 => s.stop_newest_job(),
             Modal::None if s.region.is_some() => s.clear_region(),
-            Modal::None => s.run(Command::Deselect, tx),
+            // Escape deselects first and keeps the tool, so a line or arrow tool can go on drawing;
+            // with nothing selected it returns to the Select tool.
+            Modal::None if !s.selected.is_empty() => s.selected.clear(),
+            Modal::None if s.tool != Tool::Select => s.run(Command::SelectTool(Tool::Select), tx),
+            Modal::None => {}
             _ => {
                 s.modal = Modal::None;
                 s.prompt.focused = false;

@@ -301,6 +301,14 @@ fn fit(
 /// The label of a shape, sticky, frame-like box or text element.
 pub fn place(e: &Element) -> Option<Placed> {
     let content = e.label.as_deref().filter(|t| !t.trim().is_empty())?;
+    place_text(e, content)
+}
+
+/// `content` set as the label of `e`, with the font, size, weight, align and wrap width that
+/// `place` gives `e`. An inline editor shows the live text with this, so the text it covers is
+/// the text the canvas draws once it is saved. Empty text is one blank line, where the first line
+/// of a label will go.
+pub fn place_text(e: &Element, content: &str) -> Option<Placed> {
     let look = Type {
         font: geometry::font(e),
         size: geometry::font_size(e),
@@ -327,10 +335,13 @@ pub fn place(e: &Element) -> Option<Placed> {
         let pad = (e.w.min(e.h) * 0.1).min(14.0);
         let width = (e.w - pad * 2.0).max(1.0);
         let (wrapped, look, _) = fit(content, look, fixed, e.h - pad * 2.0, |_| width)?;
+        // The block is centred both ways: its lines are centred in the inset width by the
+        // default align, and it sits in the middle of the note.
+        let height = wrapped.lines.len() as f32 * look.size * LINE;
         return Some(Placed {
             lines: wrapped.lines,
             look,
-            at: [pad, pad],
+            at: [pad, ((e.h - height) / 2.0).max(pad)],
             width,
             align,
         });
@@ -351,6 +362,11 @@ pub fn place(e: &Element) -> Option<Placed> {
 /// A connector's label, centred on `middle` in world coordinates.
 pub fn place_on_line(e: &Element, middle: Point) -> Option<Placed> {
     let content = e.label.as_deref().filter(|t| !t.trim().is_empty())?;
+    place_on_line_text(e, content, middle)
+}
+
+/// `content` set on a connector's line, centred on `middle`, as `place_on_line` sets the label.
+pub fn place_on_line_text(e: &Element, content: &str, middle: Point) -> Option<Placed> {
     let look = Type {
         font: geometry::font(e),
         size: e.style.font_size.unwrap_or(13.0),

@@ -462,10 +462,10 @@ Black out areas in exports while the source stays intact.
 
 Dim and lock a picture so you can draw over it.
 
-1. Select the picture and choose Trace.
-2. The picture dims to 35% and locks in place.
+1. Select the picture and lower its opacity in the style panel.
+2. Right-click it and choose Lock so it stays put while you draw.
 3. Draw over it with the Pen or shapes; marks become real elements.
-4. Choose Trace again to restore it, or Reset to clear image edits.
+4. Right-click it and choose Unlock to move the picture again.
 
 **Keywords:** trace, tracing, dim, lock, draw over, picture, image, copy
 
