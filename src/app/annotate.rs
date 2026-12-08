@@ -1,5 +1,5 @@
 //! Marks on pictures: a mark drawn over a picture belongs to it, moves, scales and deletes with
-//! it, and the image toolbar's tools (crop, redact, trace, steps, callouts, spotlight).
+//! it, and the image toolbar's picture edits (crop, redact, spotlight, reset).
 use super::command::Tool;
 use super::{AppState, Modal};
 use crate::geometry;
@@ -24,17 +24,6 @@ pub enum Mode {
     Crop,
     Redact,
     Spotlight,
-    Steps,
-    Callout,
-}
-
-/// The toolbar's one-shot actions: each is one undo step.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Action {
-    Trace,
-    Lock,
-    Reset,
-    Renumber,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -413,8 +402,8 @@ pub fn continue_pins(document: &mut Document, new_ids: &[String]) {
     }
 }
 
-/// The series a renumber command renumbers: those of the selected pins, or every series with a pin
-/// when no pin is selected. `None` is the drawing series.
+/// The series a renumber command renumbers: those of the selected pins and the selected pictures,
+/// or every series with a pin when neither is selected. `None` is the drawing series.
 pub fn series_to_renumber(document: &Document, selected: &[String]) -> Vec<Option<String>> {
     let pictures = picture_ids(document);
     let pins: Vec<&Element> = document
@@ -422,20 +411,44 @@ pub fn series_to_renumber(document: &Document, selected: &[String]) -> Vec<Optio
         .iter()
         .filter(|e| is_pin(&pictures, e))
         .collect();
-    let chosen: Vec<&Element> = pins
-        .iter()
-        .copied()
-        .filter(|e| selected.contains(&e.id))
-        .collect();
-    let source = if chosen.is_empty() { pins } else { chosen };
     let mut series: Vec<Option<String>> = Vec::new();
-    for e in source {
-        let s = series_of(&pictures, e).map(str::to_owned);
+    let mut add = |s: Option<String>| {
         if !series.contains(&s) {
             series.push(s);
         }
+    };
+    let mut chosen = false;
+    for e in pins.iter().filter(|e| selected.contains(&e.id)) {
+        add(series_of(&pictures, e).map(str::to_owned));
+        chosen = true;
+    }
+    for id in selected.iter().filter(|id| pictures.contains(id.as_str())) {
+        add(Some(id.clone()));
+        chosen = true;
+    }
+    if !chosen {
+        for e in pins {
+            add(series_of(&pictures, e).map(str::to_owned));
+        }
     }
     series
+}
+
+/// Whether Renumber pins has something to do for the selection: a pin is selected, or a selected
+/// picture has pins on it. The right-click menu offers the command only then.
+pub fn renumber_applies(document: &Document, selected: &[String]) -> bool {
+    let pictures = picture_ids(document);
+    document
+        .elements
+        .iter()
+        .filter(|e| selected.contains(&e.id))
+        .any(|e| {
+            is_pin(&pictures, e)
+                || (pictures.contains(e.id.as_str())
+                    && document.elements.iter().any(|p| {
+                        is_pin(&pictures, p) && series_of(&pictures, p) == Some(e.id.as_str())
+                    }))
+        })
 }
 
 /// The element a pin dropped at `point` belongs to: the topmost visible element under it that can
@@ -823,7 +836,7 @@ impl AppState {
         true
     }
 
-    /// The release of an image-tool drag: crop, redact, spotlight, step or callout.
+    /// The release of an image-tool drag: crop, redact or spotlight.
     pub(super) fn finish_image_gesture(
         &mut self,
         mode: Mode,
@@ -837,11 +850,6 @@ impl AppState {
         let drag = moved * zoom >= MIN_DRAG;
         match mode {
             Mode::Off => {}
-            Mode::Steps => {
-                if !drag {
-                    self.add_pin(Some(&image), start);
-                }
-            }
             Mode::Crop if drag => {
                 self.image_tool.draft = Some((image, rect));
             }
@@ -851,7 +859,6 @@ impl AppState {
             Mode::Spotlight if drag => {
                 self.change_image(&image, |e| spotlight_picture(e, rect));
             }
-            Mode::Callout if drag => self.add_callout(&image, start, end),
             _ => {}
         }
     }
@@ -868,30 +875,33 @@ impl AppState {
         }
     }
 
-    /// One image-toolbar action, as one undo step.
-    pub fn image_action(&mut self, action: Action) {
+    /// Whether the selected picture is traced (faint and locked by the MCP `picture` tool), so the
+    /// right-click menu offers Stop tracing.
+    pub fn selected_picture_traced(&self) -> bool {
+        self.selected_picture()
+            .and_then(|e| e.image.as_ref())
+            .is_some_and(|data| data.trace.is_some())
+    }
+
+    /// Stop tracing the selected picture: its opacity and lock go back to what they were before it
+    /// was traced. One undo step.
+    pub fn stop_tracing_selected(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None || !self.selected_picture_traced() {
+            return;
+        }
+        if let Some(id) = self.selected_picture().map(|e| e.id.clone()) {
+            self.change_image(&id, toggle_trace);
+        }
+    }
+
+    /// Reset the selected picture: no crop, redactions or spotlight. One undo step.
+    pub fn reset_selected_picture(&mut self) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        let Some(id) = self.selected_picture().map(|e| e.id.clone()) else {
-            return;
-        };
-        match action {
-            Action::Trace => {
-                self.change_image(&id, toggle_trace);
-            }
-            Action::Lock => {
-                self.change_image(&id, |e| e.locked = !e.locked);
-            }
-            Action::Reset => {
-                self.change_image(&id, reset_picture);
-                self.image_tool = ImageTool::default();
-            }
-            Action::Renumber => {
-                let mut next = self.store.document.clone();
-                renumber_pins(&mut next, Some(&id));
-                self.commit(next);
-            }
+        if let Some(id) = self.selected_picture().map(|e| e.id.clone()) {
+            self.change_image(&id, reset_picture);
+            self.image_tool = ImageTool::default();
         }
     }
 
@@ -941,30 +951,6 @@ impl AppState {
         }
         let host = pin_host(&self.store.document, start);
         self.add_pin(host.as_deref(), start);
-    }
-
-    /// An arrow from a point on the picture to a rounded box, and inline editing in the box.
-    fn add_callout(&mut self, image: &str, from: [f32; 2], to: [f32; 2]) {
-        let mut boxed = note_box(to, &self.defaults.stroke);
-        boxed.parent = Some(image.to_owned());
-        let mut arrow = arrow_between(from, to);
-        arrow.bindings = Some(Bindings {
-            end_id: Some(boxed.id.clone()),
-            ..Bindings::default()
-        });
-        arrow.style.stroke = self.defaults.stroke.clone();
-        arrow.style.stroke_width = self.defaults.width;
-        arrow.style.arrow_start = Some(Arrowhead::Dot);
-        arrow.style.arrow_end = self.defaults.arrow_end;
-        arrow.parent = Some(image.to_owned());
-        author(&mut arrow);
-        let box_id = boxed.id.clone();
-        let mut next = self.store.document.clone();
-        next.elements.push(arrow);
-        next.elements.push(boxed);
-        self.commit(next);
-        self.image_tool = ImageTool::default();
-        self.edit_note(box_id);
     }
 
     /// The release of a Callout drag: an arrow from the press, bound to whatever it is on, to the
@@ -1126,9 +1112,30 @@ pub fn toggle_trace(e: &mut Element) {
 mod tests {
     use super::*;
     use crate::app::Modal;
+    use crate::app::command::Command;
     use crate::app::tests::{rt_for, state};
     use crate::scene::ImageData;
     use rune::{Key, KeyEvent, Mods};
+
+    /// Whether an element with `key` is on screen.
+    fn on_screen(rt: &rune::Runtime<crate::app::AppState>, key: &str) -> bool {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    }
+
+    /// A press and a release on the centre of the element with `key`, as a click.
+    fn press_element(rt: &mut rune::Runtime<crate::app::AppState>, key: &str) {
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not on screen"))
+            .rect;
+        let (x, y) = (x + w / 2.0, y + h / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(0.016);
+    }
 
     fn picture(id: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
         let mut e = Element::new("image", x, y);
@@ -1386,7 +1393,7 @@ mod tests {
     }
 
     #[test]
-    fn spotlight_keeps_one_lit_area_and_trace_restores_the_picture() {
+    fn spotlight_keeps_one_lit_area_and_reset_clears_it() {
         let s = picture_state();
         let mut rt = rt_for(s);
         rt.state.set_image_mode(Mode::Spotlight);
@@ -1398,21 +1405,7 @@ mod tests {
                 .all(|(a, b)| (a - b).abs() < 1e-4),
             "{lit:?}"
         );
-
-        rt.state.store.document.elements[0].style.opacity = 0.8;
-        rt.state.image_action(Action::Trace);
-        let traced = element(&rt.state, "img");
-        assert_eq!(traced.style.opacity, TRACE_OPACITY);
-        assert!(traced.locked);
-        rt.state.image_action(Action::Trace);
-        let back = element(&rt.state, "img");
-        assert_eq!(back.style.opacity, 0.8, "the opacity it had");
-        assert!(!back.locked);
-        assert!(back.image.as_ref().unwrap().trace.is_none());
-
-        rt.state.image_action(Action::Lock);
-        assert!(element(&rt.state, "img").locked);
-        rt.state.image_action(Action::Reset);
+        rt.state.reset_selected_picture();
         assert!(
             data(&rt.state, "img").spotlight.is_none(),
             "reset clears the spotlight"
@@ -1420,91 +1413,182 @@ mod tests {
     }
 
     #[test]
-    fn clicks_drop_numbered_steps_that_continue_and_renumber_on_request() {
-        let s = picture_state();
-        let mut rt = rt_for(s);
-        rt.state.set_image_mode(Mode::Steps);
-        for at in [[150.0, 150.0], [180.0, 150.0]] {
-            rt.pointer_down(at[0], at[1]);
-            rt.frame(0.01);
-            rt.pointer_up(at[0], at[1]);
-            rt.frame(0.02);
-        }
-        let labels = |s: &crate::app::AppState| -> Vec<String> {
-            s.store
-                .document
-                .elements
-                .iter()
-                .filter(|e| e.kind == "ellipse")
-                .map(|e| e.label.clone().unwrap_or_default())
-                .collect()
-        };
-        assert_eq!(labels(&rt.state), ["1", "2"]);
-        let step = rt
-            .state
-            .store
-            .document
-            .elements
-            .iter()
-            .find(|e| e.kind == "ellipse")
-            .unwrap();
-        assert_eq!(
-            step.parent.as_deref(),
-            Some("img"),
-            "a step belongs to the picture"
-        );
+    fn stop_tracing_restores_the_opacity_and_lock_the_picture_had_before_it_was_traced() {
+        let mut s = picture_state();
+        s.store.document.elements[0].style.opacity = 0.8;
+        // Traced the way the MCP `picture` tool traces it.
+        toggle_trace(&mut s.store.document.elements[0]);
+        let traced = element(&s, "img");
+        assert_eq!(traced.style.opacity, TRACE_OPACITY);
+        assert!(traced.locked);
+        assert!(s.can(&Command::StopTracing));
 
-        // Deleting step 1 does not renumber; the next step continues from the highest.
-        rt.state.selected = vec![step.id.clone()];
-        rt.state.delete_selected();
-        assert_eq!(labels(&rt.state), ["2"]);
-        assert_eq!(next_pin(&rt.state.store.document, Some("img")), 3);
-        rt.state.selected = vec!["img".into()];
-        rt.state.image_action(Action::Renumber);
-        assert_eq!(labels(&rt.state), ["1"]);
+        s.stop_tracing_selected();
+        let back = element(&s, "img");
+        assert_eq!(back.style.opacity, 0.8, "the opacity it had");
+        assert!(!back.locked, "the lock it had");
+        assert!(back.image.as_ref().unwrap().trace.is_none());
+        assert!(!s.can(&Command::StopTracing), "nothing left to stop");
+        assert_eq!(s.store.revision, 1, "stopping is one undo step");
     }
 
     #[test]
-    fn a_callout_is_an_arrow_bound_to_a_box_that_takes_the_note() {
+    fn right_click_stop_tracing_is_offered_on_a_traced_picture_and_restores_it() {
+        let mut s = picture_state();
+        s.store.document.elements[0].style.opacity = 0.8;
+        toggle_trace(&mut s.store.document.elements[0]);
+        let mut rt = rt_for(s);
+        rt.state.open_context_menu([150.0, 150.0], [150.0, 150.0]);
+        rt.frame(0.02);
+        press_element(&mut rt, "context-Stop tracing");
+        let back = element(&rt.state, "img");
+        assert_eq!(back.style.opacity, 0.8);
+        assert!(!back.locked);
+        assert!(rt.state.context_menu.is_none(), "the menu closes");
+    }
+
+    #[test]
+    fn right_click_renumber_pins_is_offered_for_a_picture_with_pins_and_renumbers_its_series() {
+        let mut s = picture_state();
+        let mut doc = s.store.document.clone();
+        for (id, label, parent, at) in [
+            ("a", "4", Some("img"), [260.0, 260.0]),
+            ("b", "8", Some("img"), [290.0, 260.0]),
+            ("c", "7", None, [600.0, 600.0]),
+        ] {
+            let mut pin = make_pin(at, 1, "#e03131");
+            pin.id = id.into();
+            pin.label = Some(label.into());
+            pin.parent = parent.map(str::to_owned);
+            doc.elements.push(pin);
+        }
+        doc.elements
+            .push(block("box", "rect", 400.0, 400.0, 160.0, 100.0));
+        s.store.document = doc;
+        let mut rt = rt_for(s);
+        rt.state.open_context_menu([120.0, 120.0], [120.0, 120.0]);
+        rt.frame(0.02);
+        press_element(&mut rt, "context-Renumber pins");
+        assert_eq!(
+            pin_labels(&rt.state.store.document, Some("img")),
+            ["1", "2"]
+        );
+        assert_eq!(
+            pin_labels(&rt.state.store.document, None),
+            ["7"],
+            "the drawing series is left alone"
+        );
+
+        // A picture with no pins, or a box, does not offer it.
+        rt.state.selected = vec!["box".into()];
+        rt.state.open_context_menu([450.0, 450.0], [450.0, 450.0]);
+        rt.frame(0.03);
+        assert!(!on_screen(&rt, "context-Renumber pins"));
+    }
+
+    #[test]
+    fn a_picture_with_no_pins_is_not_offered_renumber_pins() {
+        let s = picture_state();
+        assert!(!s.can(&Command::RenumberPins));
+    }
+    #[test]
+    fn pins_on_a_picture_count_on_their_own_and_renumber_from_the_menu() {
+        let mut rt = rt_for(picture_state());
+        rt.state.set_tool(Tool::Pin);
+        for at in [[150.0, 150.0], [180.0, 150.0]] {
+            click(&mut rt, at);
+        }
+        assert_eq!(
+            pin_labels(&rt.state.store.document, Some("img")),
+            ["1", "2"]
+        );
+        let first = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.pin)
+            .unwrap()
+            .clone();
+        assert_eq!(
+            first.parent.as_deref(),
+            Some("img"),
+            "a pin on the picture belongs to it"
+        );
+
+        // Deleting pin 1 does not renumber; the next pin continues from the highest.
+        rt.state.selected = vec![first.id.clone()];
+        rt.state.delete_selected();
+        assert_eq!(pin_labels(&rt.state.store.document, Some("img")), ["2"]);
+        assert_eq!(next_pin(&rt.state.store.document, Some("img")), 3);
+
+        rt.state.selected = vec!["img".into()];
+        assert!(rt.state.can(&Command::RenumberPins));
+        rt.state.renumber_pins_selected();
+        assert_eq!(pin_labels(&rt.state.store.document, Some("img")), ["1"]);
+    }
+    #[test]
+    fn a_callout_on_a_picture_is_an_arrow_bound_to_a_box_that_takes_the_note() {
         let s = picture_state();
         let mut rt = rt_for(s);
-        rt.state.set_image_mode(Mode::Callout);
+        rt.state.set_tool(Tool::Callout);
         drag(&mut rt, [150.0, 150.0], [400.0, 300.0]);
-        let arrow = rt
-            .state
-            .store
-            .document
-            .elements
-            .iter()
-            .find(|e| e.kind == "arrow")
-            .unwrap()
-            .clone();
-        let boxed = rt
-            .state
-            .store
-            .document
-            .elements
-            .iter()
-            .find(|e| e.kind == "rect")
-            .unwrap()
-            .clone();
+        let doc = rt.state.store.document.clone();
+        let arrow = doc.elements.iter().find(|e| e.kind == "arrow").unwrap();
+        let boxed = doc.elements.iter().find(|e| e.kind == "rect").unwrap();
         let bindings = arrow.bindings.clone().unwrap();
         assert_eq!(arrow.style.arrow_start, Some(Arrowhead::Dot), "a start dot");
         assert_eq!(bindings.end_id.as_deref(), Some(boxed.id.as_str()));
-        assert!(bindings.start_id.is_none(), "the start stays on the point");
+        assert_eq!(
+            bindings.start_id.as_deref(),
+            Some("img"),
+            "it starts on the picture"
+        );
+        assert_eq!(bindings.start_anchor, Some(Anchor::Spot([0.25, 0.25])));
+        assert_eq!(arrow.parent.as_deref(), Some("img"));
+        assert_eq!(boxed.parent.as_deref(), Some("img"));
+        assert!(arrow.group.is_some() && arrow.group == boxed.group);
         assert_eq!(boxed.style.corner_radius, 12.0);
         assert_eq!(rt.state.edit_id.as_deref(), Some(boxed.id.as_str()));
         assert!(
             rt.state.modal == Modal::Text,
             "inline editing has started in the box"
         );
-        assert_eq!(rt.state.image_mode(), Mode::Off);
+        assert_eq!(
+            rt.state.tool,
+            Tool::Callout,
+            "the tool stays for the next callout"
+        );
     }
 
     #[test]
+    fn a_callout_on_a_picture_still_points_at_its_spot_after_a_crop() {
+        let mut s = picture_state();
+        s.finish_callout([150.0, 150.0], [400.0, 300.0]);
+        s.modal = Modal::None;
+        let arrow = |s: &crate::app::AppState| {
+            let doc = &s.store.document;
+            let arrow = doc.elements.iter().find(|e| e.kind == "arrow").unwrap();
+            geometry::arrow_points(doc, arrow)[0]
+        };
+        let before = arrow(&s);
+        assert!((before[0] - 150.0).abs() < 0.01 && (before[1] - 150.0).abs() < 0.01);
+        // Crop to world 120..300, which keeps the spot at 150,150 inside the picture.
+        let mut doc = s.store.document.clone();
+        let img = doc.elements.iter_mut().find(|e| e.id == "img").unwrap();
+        crop_to(img, [120.0, 120.0, 300.0, 300.0]);
+        s.store.document = doc;
+        let after = arrow(&s);
+        assert!(
+            (after[0] - before[0]).abs() < 0.01 && (after[1] - before[1]).abs() < 0.01,
+            "{after:?} is not where {before:?} was"
+        );
+    }
+    #[test]
     fn a_note_still_being_typed_is_in_the_export_once_settled() {
         let mut rt = rt_for(picture_state());
-        rt.state.set_image_mode(Mode::Callout);
+        rt.state.set_tool(Tool::Callout);
         drag(&mut rt, [150.0, 150.0], [400.0, 300.0]);
         // Typed, but not yet committed by a press outside the box.
         rt.state.edit.text = "Pays here".into();
@@ -1541,7 +1625,6 @@ mod tests {
         );
         assert!(svg.contains("Pays here"), "the note is in the export");
     }
-
     /// A plain element of `kind` with its top left corner at (x, y) and size (w, h).
     fn block(id: &str, kind: &str, x: f32, y: f32, w: f32, h: f32) -> Element {
         let mut e = Element::new(kind, 0.0, 0.0);

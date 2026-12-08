@@ -742,7 +742,7 @@ fn spotlight_dim(out: &mut String, e: &Element, crop: [f32; 4], spotlight: [f32;
     let t = ((sy - cy) * fh).max(0.0).min(h);
     let r = ((sx + sw - cx) * fw).max(l).min(w);
     let b = ((sy + sh - cy) * fh).max(t).min(h);
-    let dim = rune::Color::BLACK.alpha(0.55);
+    let dim = rune::Color::BLACK.alpha(crate::render::SPOTLIGHT_DIM);
     for [x0, y0, x1, y1] in [
         [0.0, 0.0, w, t],
         [0.0, b, w, h],

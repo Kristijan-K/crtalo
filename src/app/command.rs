@@ -169,8 +169,10 @@ pub enum Command {
     SelectTool(Tool),
     /// Save the selection as a stamp, after asking for its name.
     SaveStamp,
-    /// Number the pins in the series of the selected pins, or in every series when no pin is selected.
+    /// Number the pins in the series of the selected pins or pictures, or in every series when neither is selected.
     RenumberPins,
+    /// Restore the opacity and lock a traced picture had before it was traced.
+    StopTracing,
     /// Edit the note of the selected pin, adding one beside it when it has none.
     EditPinNote,
     /// Make a chart linked to the selected table, beside it.
@@ -255,10 +257,9 @@ impl AppState {
             Command::Insert | Command::OpenText | Command::ImportImage => !busy,
             Command::EditSource => !busy && self.can_edit_source(),
             Command::RenumberPins => {
-                !busy
-                    && !super::annotate::series_to_renumber(&self.store.document, &self.selected)
-                        .is_empty()
+                !busy && super::annotate::renumber_applies(&self.store.document, &self.selected)
             }
+            Command::StopTracing => !busy && self.selected_picture_traced(),
             Command::EditPinNote => {
                 !busy
                     && super::annotate::selected_pin(&self.store.document, &self.selected).is_some()
@@ -369,6 +370,7 @@ impl AppState {
             Command::Group => self.group_selected(),
             Command::SaveStamp => self.begin_save_stamp(),
             Command::RenumberPins => self.renumber_pins_selected(),
+            Command::StopTracing => self.stop_tracing_selected(),
             Command::EditPinNote => self.edit_pin_note(),
             Command::InsertLane { after } => self.insert_lane_beside(after),
             Command::MoveLane { later } => self.move_lane(later),

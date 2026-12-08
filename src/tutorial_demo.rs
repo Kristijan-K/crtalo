@@ -1701,7 +1701,7 @@ fn image_trace(id: &str) -> Document {
         90.0,
         344.0,
         520.0,
-        "Trace fades the picture and locks it; draw over the top.",
+        "Lower the picture's opacity, lock it, and draw over the top.",
         13.0,
     );
     d
