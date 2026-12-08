@@ -393,10 +393,8 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
     };
     match s.tool {
         // The highlighter is always a highlighter, so it has no brush to choose.
-        // The pen remembers its own hand, apart from the shapes' hand, so it has its own row.
         Tool::Pen => Some(Wanted {
             brush: true,
-            hand: true,
             paper: true,
             ..Default::default()
         }),
@@ -1032,29 +1030,19 @@ mod tests {
     }
 
     #[test]
-    fn the_hand_row_shows_and_sets_the_hand_of_the_active_tool() {
+    fn the_hand_row_shows_the_hand_of_the_active_tool() {
         use crate::scene::Hand;
         let mut s = AppState::new();
-        s.tool = Tool::Pen;
-        assert!(
-            wanted(&s, &[]).is_some_and(|w| w.hand),
-            "the pen has a hand row"
-        );
-        s.set_hand(Hand::Clean);
-        assert_eq!(s.hand_value(), Mixed::Value(Hand::Clean));
+        s.defaults.hand = Hand::Clean;
         s.tool = Tool::Rect;
         assert_eq!(
             s.hand_value(),
             Mixed::Value(Hand::Sketch),
-            "the rectangle tool shows the shapes' own hand"
+            "the rectangle tool shows the shapes' own hand, not the pen's"
         );
         s.set_hand(Hand::Loose);
-        s.tool = Tool::Pen;
-        assert_eq!(
-            s.hand_value(),
-            Mixed::Value(Hand::Clean),
-            "the pen keeps its hand"
-        );
+        assert_eq!(s.hand_value(), Mixed::Value(Hand::Loose));
+        assert_eq!(s.defaults.hand, Hand::Clean, "the pen keeps its hand");
     }
 
     #[test]
