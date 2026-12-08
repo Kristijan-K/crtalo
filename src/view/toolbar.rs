@@ -1,7 +1,9 @@
 //! The icon toolbar, the file menu beneath the title, and the brush flyout.
 use super::{Palette, panel, small};
+use crate::app::files::Preview;
 use crate::app::style::Mixed;
 use crate::app::{AppState, Command, ExportFormat, Modal, Popover, Tool};
+use crate::assets::Assets;
 use rune::tok::type_;
 use rune::{Color, El, LineCap, Path, Shape, canvas, col, el, row, text};
 
@@ -1070,13 +1072,58 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
         )
 }
 
+/// A recent drawing's thumbnail in the File menu: the Open dialog's 300×188 preview, smaller.
+const RECENT_THUMB: [f32; 2] = [48.0, 30.0];
+
+/// One recent drawing in the File menu: its thumbnail, its name and how long ago it was opened.
+fn recent_row(p: &Palette, i: usize, preview: &Preview, thumbs: Option<&Assets>, now: u64) -> El {
+    let path = preview.path.clone();
+    row()
+        .key(format!("menu-recent-{i}"))
+        .px(10.0)
+        .py(5.0)
+        .gap(8.0)
+        .radius(6.0)
+        .center_y()
+        .role("menuitem")
+        .label(format!("Open {}", preview.label))
+        .help(crate::app::files::display(&preview.path))
+        .focusable(true)
+        .on_press(move |s: &mut AppState| {
+            s.popover = None;
+            s.open_recent(path.clone());
+        })
+        .child(super::files::preview_box(
+            preview,
+            thumbs,
+            RECENT_THUMB,
+            4.0,
+            p,
+            false,
+        ))
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(
+                    text(preview.label.clone())
+                        .font(type_::BODY)
+                        .color(p.ink)
+                        .truncate(),
+                )
+                .child(small(p, crate::app::files::ago(preview.at, now))),
+        )
+}
+
 /// The compact file menu under the title: New, Open, the recent drawings, Save, Save as, the image
 /// setting, and Export. `embed` is whether the drawing keeps its images in its file, shown as a check.
 pub(super) fn file_menu(
     p: &Palette,
     embed: bool,
     scenes: bool,
-    recents: &[crate::app::files::RecentItem],
+    previews: &[Preview],
+    thumbs: Option<&Assets>,
 ) -> El {
     let item = |key: &'static str, label: &'static str| {
         row()
@@ -1103,37 +1150,16 @@ pub(super) fn file_menu(
                 s.open_file(tx);
             }),
         );
-    let recent: Vec<_> = recents
-        .iter()
-        .filter(|r| r.path.is_file())
-        .take(5)
-        .collect();
-    if !recent.is_empty() {
+    if !previews.is_empty() {
         body = body.child(
             row()
                 .px(10.0)
                 .pt(4.0)
                 .child(text("RECENT").font(type_::LABEL).color(p.muted)),
         );
-        for (i, entry) in recent.into_iter().enumerate() {
-            let name = crate::app::files::label(&entry.path);
-            let path = entry.path.clone();
-            body = body.child(
-                row()
-                    .key(format!("menu-recent-{i}"))
-                    .px(10.0)
-                    .py(6.0)
-                    .radius(6.0)
-                    .role("menuitem")
-                    .label(format!("Open {name}"))
-                    .help(crate::app::files::display(&entry.path))
-                    .focusable(true)
-                    .on_press(move |s: &mut AppState| {
-                        s.popover = None;
-                        s.open_recent(path.clone());
-                    })
-                    .child(text(name).font(type_::BODY).color(p.ink).truncate()),
-            );
+        let now = crate::app::files::now_secs();
+        for (i, preview) in previews.iter().enumerate() {
+            body = body.child(recent_row(p, i, preview, thumbs, now));
         }
         body = body.child(el().h(1.0).fill(p.border));
     }
@@ -1212,7 +1238,7 @@ pub(super) fn file_menu(
         .key("file-menu")
         .child(body)
         .absolute(20.0, 76.0)
-        .w(190.0)
+        .w(260.0)
 }
 
 #[cfg(test)]

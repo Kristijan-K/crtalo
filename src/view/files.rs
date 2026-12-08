@@ -441,6 +441,50 @@ fn main(d: &FilesDialog, p: &Palette) -> El {
         .child(scroll_body("files-scroll", body).grow(1.0))
 }
 
+/// A drawing's preview picture in a box of `size`, with the given corner radius. While the picture is
+/// being drawn, or when there is none, the box says so in a note, unless `with_note` is false.
+pub(super) fn preview_box(
+    preview: &Preview,
+    thumbs: Option<&Assets>,
+    size: [f32; 2],
+    radius: f32,
+    p: &Palette,
+    with_note: bool,
+) -> El {
+    let [w, h] = size;
+    let mut thumb = el()
+        .size(w, h)
+        .radius(radius)
+        .fill(p.wash.alpha(0.5))
+        .border(1.0, p.border)
+        .clip_rounded(radius);
+    // The cached picture of the drawing, drawn once in the background (app/files.rs).
+    let picture = match (preview.state(), preview.thumb.get(), thumbs) {
+        (files::THUMB_READY, Some(name), Some(thumbs)) => Some(thumbs.picture(name)),
+        _ => None,
+    };
+    let note = match (&picture, preview.state()) {
+        (Some(Picture::Ready(image)), _) => {
+            thumb = thumb.child(el().absolute(0.0, 0.0).size(w, h).pixels(image.pixels()));
+            None
+        }
+        _ if !with_note => None,
+        _ if preview.missing => Some("Moved or deleted"),
+        (Some(Picture::Loading), _) | (None, files::THUMB_PENDING) => Some("Drawing preview…"),
+        _ => Some("No preview"),
+    };
+    if let Some(note) = note {
+        thumb = thumb.child(
+            col()
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .center()
+                .child(small(p, note)),
+        );
+    }
+    thumb
+}
+
 fn preview_card(
     preview: &Preview,
     thumbs: Option<&Assets>,
@@ -451,39 +495,7 @@ fn preview_card(
 ) -> El {
     let select = preview.path.clone();
     let open = preview.path.clone();
-    let mut thumb = el()
-        .size(THUMB[0], THUMB[1])
-        .radius(7.0)
-        .fill(p.wash.alpha(0.5))
-        .border(1.0, p.border)
-        .clip_rounded(7.0);
-    // The cached picture of the drawing, drawn once in the background (app/files.rs).
-    let picture = match (preview.state(), preview.thumb.get(), thumbs) {
-        (files::THUMB_READY, Some(name), Some(thumbs)) => Some(thumbs.picture(name)),
-        _ => None,
-    };
-    let note = match (&picture, preview.state()) {
-        (Some(Picture::Ready(image)), _) => {
-            thumb = thumb.child(
-                el().absolute(0.0, 0.0)
-                    .size(THUMB[0], THUMB[1])
-                    .pixels(image.pixels()),
-            );
-            None
-        }
-        _ if preview.missing => Some("Moved or deleted"),
-        (Some(Picture::Loading), _) | (None, files::THUMB_PENDING) => Some("Drawing preview…"),
-        _ => Some("No preview"),
-    };
-    if let Some(note) = note {
-        thumb = thumb.child(
-            col()
-                .absolute(0.0, 0.0)
-                .size(THUMB[0], THUMB[1])
-                .center()
-                .child(small(p, note)),
-        );
-    }
+    let thumb = preview_box(preview, thumbs, THUMB, 7.0, p, true);
     let mut card = col()
         .key(format!("files-recent-{i}"))
         .w(THUMB[0] + 12.0)
