@@ -1825,7 +1825,7 @@ pub fn font_size(e: &Element) -> f32 {
 
 pub fn align(e: &Element) -> Align {
     e.style.align.unwrap_or(match e.kind.as_str() {
-        "sticky" | "table" | "code" => Align::Left,
+        "table" | "code" => Align::Left,
         _ => Align::Center,
     })
 }

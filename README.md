@@ -338,6 +338,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Arrow keys | Nudge the selection by 1 unit |
 | Shift+Arrow keys | Nudge the selection by 10 units |
 | Enter | Apply the crop (while cropping an image) |
+| Enter | Save the label or text you are typing; Shift+Enter starts a new line (Escape cancels) |
 | Ctrl+Alt+K | Save the selection as a stamp |
 | **View** | |
 | Shift+1 | Fit all content |

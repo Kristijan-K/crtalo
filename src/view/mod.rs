@@ -437,7 +437,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             demo,
         ));
     } else if s.modal == Modal::Text {
-        root = inline_text::inline_text(root, s, w, h, &p);
+        root = inline_text::inline_text(root, s, w, h, &p, &theme);
     } else if s.modal == Modal::Replay {
         root = replay_bar::bar(root, s, w, h, &p);
     } else if s.modal == Modal::Export {
