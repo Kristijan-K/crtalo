@@ -371,19 +371,15 @@ impl Pen {
         e.author = Some(Author::User);
         // The colour and width seen during the live preview are the ones the committed stroke
         // keeps. The highlighter has its own colour and width; `auto` means its default yellow.
-        if self.highlighter {
-            e.style.stroke = match defaults.highlight.stroke.as_str() {
-                "auto" => super::command::HIGHLIGHT_COLOUR.to_owned(),
-                colour => colour.to_owned(),
-            };
-            e.style.stroke_width = defaults.highlight.width;
-            e.brush = Some(Brush::Highlighter);
-        } else {
-            e.style.stroke = defaults.stroke.clone();
-            e.style.stroke_width = defaults.width;
-            e.brush = Some(defaults.brush);
-        }
+        let (colour, width) = defaults.freehand_look(self.highlighter);
+        e.style.stroke = colour;
+        e.style.stroke_width = width;
         e.style.opacity = defaults.opacity;
+        e.brush = Some(if self.highlighter {
+            Brush::Highlighter
+        } else {
+            defaults.brush
+        });
         e.hand = (defaults.hand != crate::scene::Hand::Clean).then_some(defaults.hand);
         e
     }
@@ -1607,6 +1603,12 @@ impl AppState {
         }
     }
 
+    /// Whether the stroke in progress is a highlighter stroke, drawn with the highlighter's own
+    /// colour and width.
+    pub fn gesture_highlighter(&self) -> bool {
+        matches!(&self.gesture, Some(Gesture::Stroke(pen)) if pen.highlighter)
+    }
+
     pub fn gesture_brush(&self) -> Option<crate::scene::Brush> {
         match &self.gesture {
             Some(Gesture::Stroke(pen)) if pen.highlighter => Some(Brush::Highlighter),
@@ -1833,8 +1835,9 @@ impl AppState {
             end_id,
         });
         e.author = Some(Author::User);
-        e.style.stroke = self.defaults.stroke.clone();
-        e.style.stroke_width = self.defaults.connector.width;
+        let (colour, width) = self.defaults.connector_look();
+        e.style.stroke = colour;
+        e.style.stroke_width = width;
         e.style.opacity = self.defaults.opacity;
         e.style.dash = self.defaults.dash;
         e.style.route = self.defaults.route;

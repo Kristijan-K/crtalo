@@ -242,6 +242,27 @@ impl Defaults {
         }
     }
 
+    /// The colour and width a freehand stroke is drawn with: the pen's, or the highlighter's own
+    /// when `highlighter`, where `auto` is its default yellow. The live preview and the committed
+    /// stroke both read this, so the stroke does not change on release.
+    pub fn freehand_look(&self, highlighter: bool) -> (String, f32) {
+        if highlighter {
+            let colour = match self.highlight.stroke.as_str() {
+                "auto" => HIGHLIGHT_COLOUR.to_owned(),
+                colour => colour.to_owned(),
+            };
+            (colour, self.highlight.width)
+        } else {
+            (self.stroke.clone(), self.width)
+        }
+    }
+
+    /// The colour and width a line or arrow is drawn with: the shared stroke colour and the
+    /// connector's width. The live preview and the committed connector both read this.
+    pub fn connector_look(&self) -> (String, f32) {
+        (self.stroke.clone(), self.connector.width)
+    }
+
     /// Remembers `colour` for `tool`: the highlighter keeps its own, every other tool shares the
     /// stroke colour. Picking `auto` with the highlighter means its default yellow.
     pub fn set_stroke_for(&mut self, tool: Tool, colour: &str) {
