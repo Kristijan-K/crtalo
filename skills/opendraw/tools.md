@@ -160,7 +160,7 @@ Adds pen strokes in order. Each stroke is an SVG path or a list of points in wor
 | `strokes` | The strokes, 1 to 200 per call. Each one is listed below. |
 | `stage` | `construct`, `contour`, `detail`, `colour`, `shade` or `finish` (the stage of every stroke in the call). |
 | `group` | Group name for every stroke in the call (a stroke can set its own). |
-| `brush` | `ink`, `pencil`, `brush`, `marker` or `highlighter`. |
+| `brush` | `ink`, `pencil`, `marker` or `highlighter`. The highlighter is a see-through band behind the ink; `marker` is a solid, even stroke on top. |
 | `color` | Outline colour, `#rrggbb`. |
 | `size` | Line width, 1 to 6 for ink. |
 | `hand` | `clean`, `careful`, `sketch`, `loose` or `mine`. |

@@ -119,6 +119,21 @@ names!(
     /// The tool a stroke was made with.
     Brush { Ink = "ink", Pencil = "pencil", Brush = "brush", Marker = "marker", Highlighter = "highlighter" }
 );
+impl Brush {
+    /// The brushes offered in the tools and to models: Ink, Pencil, Marker and Highlighter. The
+    /// retired `brush` still loads from old files and is drawn as Ink, but is not offered.
+    pub const OFFERED: &'static [Brush] =
+        &[Brush::Ink, Brush::Pencil, Brush::Marker, Brush::Highlighter];
+
+    /// The brush a choice shows as selected, and draws with: the retired `brush` is Ink, and every
+    /// other brush is itself.
+    pub fn as_offered(self) -> Self {
+        match self {
+            Brush::Brush => Brush::Ink,
+            brush => brush,
+        }
+    }
+}
 names!(
     /// How a line is drawn. `Clean` is exact geometry.
     Hand { Clean = "clean", Careful = "careful", Sketch = "sketch", Loose = "loose", Mine = "mine" }

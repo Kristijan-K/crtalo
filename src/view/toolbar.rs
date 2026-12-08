@@ -71,11 +71,6 @@ fn wave(amp: f32, cycles: f32, phase: f32, wobble: f32) -> Vec<[f32; 2]> {
         .collect()
 }
 
-/// The yellow of the highlighter band, whatever the icon colour.
-fn highlight_yellow() -> Color {
-    rune::color::hex("#f2c94c").unwrap_or(Color::BLACK)
-}
-
 /// Draws `name` on a 24 x 24 grid with Rune shapes (no glyph stand-ins), in `color`.
 pub(super) fn icon(name: &str, color: Color) -> El {
     let s = match name {
@@ -109,7 +104,7 @@ pub(super) fn icon(name: &str, color: Color) -> El {
                 LineCap::Round,
                 color,
             ),
-        // Brushes: each one draws its own stroke, so the four read apart at a glance.
+        // Brushes: each one draws its own stroke, so the three read apart at a glance.
         "brush-pencil" => shape()
             .stroke(vec![[4.5, 18.5], [19.5, 5.5]], 1.0, color)
             .fill(circle_points(7.5, 15.5, 0.7), color)
@@ -131,34 +126,13 @@ pub(super) fn icon(name: &str, color: Color) -> El {
             ),
             color,
         ),
-        "brush-brush" => shape().fill(
-            ribbon(
-                &(0..=12)
-                    .map(|i| {
-                        let t = i as f32 / 12.0;
-                        [
-                            4.0 + 16.0 * t,
-                            14.0 - 5.0 * t + 2.0 * (t * std::f32::consts::TAU).sin(),
-                        ]
-                    })
-                    .collect::<Vec<_>>(),
-                |t| 0.4 + 2.4 * (1.0 - t).powf(1.5),
-            ),
-            color,
-        ),
+        // A solid felt-tip stroke: the marker is opaque now, like the ink.
         "brush-marker" => shape().stroke_with(
             vec![[4.5, 15.5], [19.5, 8.5]],
             false,
             6.0,
             LineCap::Butt,
-            color.alpha(0.35),
-        ),
-        "brush-highlighter" => shape().stroke_with(
-            vec![[4.5, 15.5], [19.5, 8.5]],
-            false,
-            6.0,
-            LineCap::Butt,
-            highlight_yellow().alpha(0.75),
+            color,
         ),
         // Hand samples: the same wave drawn four ways, and a tapered one for the person's own hand.
         "hand-clean" => {
@@ -767,7 +741,12 @@ fn action_active(s: &AppState, action: MoreAction) -> bool {
 
 fn more_tool_button(p: &Palette, s: &AppState, item: &ToolSpec) -> El {
     let (key, glyph, name, shortcut, action) = *item;
-    let button = tool(p, key, glyph, name, shortcut, action_active(s, action));
+    let (glyph, name) = if key == "tool-pen" {
+        pen_face(s)
+    } else {
+        (glyph, name.to_owned())
+    };
+    let button = tool(p, key, glyph, &name, shortcut, action_active(s, action));
     let button = if matches!(action, MoreAction::Tool(Tool::Scene)) {
         button.label(SCENE_HELP).help(SCENE_HELP)
     } else {
@@ -924,22 +903,29 @@ pub(super) fn more_flyout(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         )
 }
 
+/// The Pen's brushes. The highlighter is not one of them: it has its own button, which draws it
+/// behind the ink.
 const BRUSHES: &[(crate::scene::Brush, &str, &str)] = &[
     (crate::scene::Brush::Pencil, "brush-pencil", "Pencil"),
     (crate::scene::Brush::Ink, "brush-ink", "Ink"),
-    (crate::scene::Brush::Brush, "brush-brush", "Brush"),
     (crate::scene::Brush::Marker, "brush-marker", "Marker"),
-    (
-        crate::scene::Brush::Highlighter,
-        "brush-highlighter",
-        "Highlighter",
-    ),
 ];
+
+/// The Pen button's icon and tooltip: the brush the pen draws with, so the toolbar says which one
+/// is in use. A mixed selection has no single brush and keeps the generic pen.
+fn pen_face(s: &AppState) -> (&'static str, String) {
+    match s.brush_value() {
+        Mixed::Value(crate::scene::Brush::Pencil) => ("brush-pencil", "Pen · Pencil".into()),
+        Mixed::Value(crate::scene::Brush::Marker) => ("brush-marker", "Pen · Marker".into()),
+        Mixed::Value(_) => ("brush-ink", "Pen · Ink".into()),
+        Mixed::Mixed => ("pen", "Pen".into()),
+    }
+}
 
 /// The brush flyout under the Pen button.
 pub(super) fn brush_flyout(s: &AppState, p: &Palette, w: f32) -> El {
     let current = match s.brush_value() {
-        Mixed::Value(b) => Some(b),
+        Mixed::Value(b) => Some(b.as_offered()),
         Mixed::Mixed => None,
     };
     let mut body = col().key("brush-flyout-list").padding(6.0).gap(2.0);
@@ -1249,5 +1235,33 @@ mod tests {
         };
         assert_ne!(glyph("Stamps"), glyph("Image"));
         assert_eq!(glyph("Stamps"), "stamps");
+    }
+
+    #[test]
+    fn the_pen_button_draws_the_brush_in_use_and_names_it() {
+        use crate::scene::Brush;
+        let mut s = AppState::new();
+        for (brush, glyph, name) in [
+            (Brush::Pencil, "brush-pencil", "Pen · Pencil"),
+            (Brush::Ink, "brush-ink", "Pen · Ink"),
+            (Brush::Brush, "brush-ink", "Pen · Ink"),
+            (Brush::Marker, "brush-marker", "Pen · Marker"),
+        ] {
+            s.defaults.brush = brush;
+            let (got_glyph, got_name) = pen_face(&s);
+            assert_eq!((got_glyph, got_name.as_str()), (glyph, name), "{brush:?}");
+        }
+    }
+
+    #[test]
+    fn the_brush_flyout_offers_pencil_ink_and_marker_and_not_the_highlighter() {
+        use crate::scene::Brush;
+        let names: Vec<&str> = BRUSHES.iter().map(|(_, _, name)| *name).collect();
+        assert_eq!(names, ["Pencil", "Ink", "Marker"]);
+        assert!(
+            BRUSHES
+                .iter()
+                .all(|(brush, _, _)| *brush != Brush::Highlighter)
+        );
     }
 }

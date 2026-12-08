@@ -177,10 +177,9 @@ fn choice_row<T: Copy + PartialEq + 'static>(
 /// What a brush is for, shown when the pointer rests on its button.
 fn brush_tip(brush: Brush) -> Option<&'static str> {
     match brush {
-        Brush::Pencil => Some("Soft, grainy line that lets the paper show through"),
-        Brush::Ink => Some("Solid line that tapers to a fine point"),
-        Brush::Brush => Some("Swells and tapers dramatically with your stroke"),
-        Brush::Marker => Some("Flat, even felt-tip width; overlaps deepen the colour"),
+        Brush::Pencil => Some("Light, grainy line; what is under it shows through"),
+        Brush::Ink => Some("Solid line that tapers; drawn on top"),
+        Brush::Marker => Some("Solid, even felt-tip line; drawn on top"),
         _ => None,
     }
 }
@@ -351,8 +350,13 @@ fn wanted(s: &AppState, kinds: &[String]) -> Option<Wanted> {
         ..Default::default()
     };
     match s.tool {
-        Tool::Pen | Tool::Highlighter => Some(Wanted {
+        // The highlighter is always a highlighter, so it has no brush to choose.
+        Tool::Pen => Some(Wanted {
             brush: true,
+            paper: true,
+            ..Default::default()
+        }),
+        Tool::Highlighter => Some(Wanted {
             paper: true,
             ..Default::default()
         }),
@@ -571,10 +575,12 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
                 &[
                     (Brush::Pencil, "brush-pencil", "Pencil"),
                     (Brush::Ink, "brush-ink", "Ink"),
-                    (Brush::Brush, "brush-brush", "Brush"),
                     (Brush::Marker, "brush-marker", "Marker"),
                 ],
-                s.brush_value(),
+                match s.brush_value() {
+                    Mixed::Value(b) => Mixed::Value(b.as_offered()),
+                    Mixed::Mixed => Mixed::Mixed,
+                },
                 p,
                 brush_tip,
                 |s: &mut AppState, b: Brush| s.set_brush(b),
@@ -931,4 +937,41 @@ pub(super) fn palette_set_popover(p: &Palette) -> El {
         .child(body)
         .absolute(20.0, 400.0)
         .w(180.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pen_has_a_brush_row_and_the_highlighter_does_not() {
+        let mut s = AppState::new();
+        s.tool = Tool::Pen;
+        assert!(
+            wanted(&s, &[]).is_some_and(|w| w.brush),
+            "the pen shows its brush"
+        );
+        s.tool = Tool::Highlighter;
+        assert!(
+            wanted(&s, &[]).is_some_and(|w| !w.brush),
+            "the highlighter has no brush to choose"
+        );
+    }
+
+    #[test]
+    fn the_brush_tips_say_what_each_brush_does_on_the_page() {
+        assert_eq!(
+            brush_tip(Brush::Marker),
+            Some("Solid, even felt-tip line; drawn on top")
+        );
+        assert_eq!(
+            brush_tip(Brush::Ink),
+            Some("Solid line that tapers; drawn on top")
+        );
+        assert_eq!(
+            brush_tip(Brush::Pencil),
+            Some("Light, grainy line; what is under it shows through")
+        );
+        assert_eq!(brush_tip(Brush::Highlighter), None);
+    }
 }

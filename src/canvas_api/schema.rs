@@ -41,7 +41,7 @@ fn list(items: Value) -> Value {
 /// Look fields shared by strokes and whole calls.
 fn look() -> serde_json::Map<String, Value> {
     let Value::Object(map) = json!({
-        "brush": choice(Brush::NAMES),
+        "brush": choice(&Brush::OFFERED.iter().map(|b| b.name()).collect::<Vec<_>>()),
         "color": text("#rrggbb"),
         "size": json!({"type":"number","description":"Line width, 1–6 for ink"}),
         "hand": choice(Hand::NAMES),

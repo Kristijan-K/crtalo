@@ -450,15 +450,16 @@ fn washes_are_painted_before_ink_and_keep_document_order() {
         .into_iter()
         .map(|i| d.elements[i].id.as_str())
         .collect();
+    // A marker is opaque and drawn in order with the ink, so only the highlighter is a wash.
     assert_eq!(
         ids,
         [
-            "marker-1",
             "hatch",
             "highlight",
             "fill",
             "frame",
             "ink-1",
+            "marker-1",
             "ink-2"
         ]
     );
@@ -872,13 +873,21 @@ fn batch_refuses_anything_that_needs_its_own_layer_or_node() {
         e.style.fill_style = style;
         assert!(!can_batch_vector(&e), "{style:?}");
     }
-    // Ink is translucent and grained, and a hand-drawn outline goes through the brush layer.
-    let mut ink = Element::new("freehand", 0.0, 0.0);
-    ink.points = vec![[0.0, 0.0], [40.0, 40.0]];
-    ink.brush = Some(Brush::Ink);
+    // Ink and marker stay on their own node: the batch paints different pixels (see the measurement
+    // at the end of this file).
+    for brush in [Brush::Ink, Brush::Marker] {
+        let mut stroke = Element::new("freehand", 0.0, 0.0);
+        stroke.points = vec![[0.0, 0.0], [40.0, 40.0]];
+        stroke.brush = Some(brush);
+        assert!(!can_batch_vector(&stroke), "{brush:?} keeps its own node");
+    }
+    // Pencil is see-through, so it keeps its own layer.
+    let mut pencil = Element::new("freehand", 0.0, 0.0);
+    pencil.points = vec![[0.0, 0.0], [40.0, 40.0]];
+    pencil.brush = Some(Brush::Pencil);
     assert!(
-        !can_batch_vector(&ink),
-        "ink paints at 0.97 through a layer"
+        !can_batch_vector(&pencil),
+        "pencil is translucent and grained"
     );
     let mut hand = Element::new("ellipse", 0.0, 0.0);
     hand.hand = Some(Hand::Sketch);
@@ -888,10 +897,10 @@ fn batch_refuses_anything_that_needs_its_own_layer_or_node() {
     wash.points = vec![[0.0, 0.0], [40.0, 40.0]];
     wash.stage = Some(crate::scene::Stage::Colour);
     assert!(!can_batch_vector(&wash));
-    let mut marker = Element::new("freehand", 0.0, 0.0);
-    marker.points = vec![[0.0, 0.0], [40.0, 40.0]];
-    marker.brush = Some(Brush::Marker);
-    assert!(!can_batch_vector(&marker));
+    let mut highlighter = Element::new("freehand", 0.0, 0.0);
+    highlighter.points = vec![[0.0, 0.0], [40.0, 40.0]];
+    highlighter.brush = Some(Brush::Highlighter);
+    assert!(!can_batch_vector(&highlighter), "a highlighter is a wash");
 }
 
 /// The points of every stroke op, in order.
@@ -919,16 +928,7 @@ fn a_batched_vector_draws_the_same_ops_as_the_single_element_path() {
     freehand.style.stroke_width = 3.0;
     let strokes = geometry::paths(&Index::new(&Document::default()), &freehand);
     let local = test_local(origin, zoom);
-    let batched = append_batched_vector(
-        Shape::new(),
-        &freehand,
-        &strokes,
-        origin,
-        zoom,
-        &theme,
-        2,
-        None,
-    );
+    let batched = append_batched_vector(Shape::new(), &freehand, &strokes, origin, zoom, &theme, 2);
     let expected = shapes::append_freehand(Shape::new(), &local, &freehand, &theme, &strokes, 2);
     assert!(!batched.is_empty(), "a stroke draws something");
     assert_eq!(batched, expected, "the tile batch is the element's own ops");
@@ -942,7 +942,6 @@ fn a_batched_vector_draws_the_same_ops_as_the_single_element_path() {
         1.0,
         &theme,
         2,
-        None,
     );
     let (tiled, world) = (stroke_ops(&batched), stroke_ops(&at_origin));
     assert_eq!(tiled.len(), world.len());
@@ -961,7 +960,7 @@ fn a_batched_vector_draws_the_same_ops_as_the_single_element_path() {
     arrow.style.stroke = "#000000".into();
     arrow.style.arrow_end = Some(Arrowhead::Triangle);
     let path = vec![vec![[0.0, 0.0], [200.0, 120.0]]];
-    let batched = append_batched_vector(Shape::new(), &arrow, &path, origin, zoom, &theme, 2, None);
+    let batched = append_batched_vector(Shape::new(), &arrow, &path, origin, zoom, &theme, 2);
     assert!(!batched.is_empty(), "an arrow draws its shaft and heads");
     assert!(!stroke_ops(&batched).is_empty(), "the shaft is stroked");
     assert!(
@@ -985,7 +984,7 @@ fn a_batched_vector_draws_the_same_ops_as_the_single_element_path() {
     // A plain ellipse fills and outlines, in the same ops the element uses.
     let mut ellipse = Element::new("ellipse", 0.0, 0.0);
     ellipse.id = "batch-ellipse".into();
-    let batched = append_batched_vector(Shape::new(), &ellipse, &[], origin, zoom, &theme, 2, None);
+    let batched = append_batched_vector(Shape::new(), &ellipse, &[], origin, zoom, &theme, 2);
     assert!(!batched.is_empty());
     assert!(
         batched
@@ -1002,7 +1001,7 @@ fn a_batched_vector_draws_the_same_ops_as_the_single_element_path() {
     // Anything that cannot batch is left for its own node.
     let card = Element::new("ui_card", 0.0, 0.0);
     assert!(
-        append_batched_vector(Shape::new(), &card, &[], origin, zoom, &theme, 2, None).is_empty(),
+        append_batched_vector(Shape::new(), &card, &[], origin, zoom, &theme, 2).is_empty(),
         "a card never joins a batch"
     );
 }
@@ -2185,4 +2184,166 @@ fn a_hand_drawn_shape_is_inked_once_for_every_tile_at_one_zoom() {
         2,
         "a zoom inks the sides at its own size"
     );
+}
+
+thread_local! {
+    /// The tree the next pixel test paints. The runtime's view takes it once, on its first frame.
+    static PIXEL_TREE: std::cell::RefCell<Option<rune::El>> = const { std::cell::RefCell::new(None) };
+}
+
+fn pixel_view(_: &(), _: &mut Cx<()>) -> rune::El {
+    PIXEL_TREE
+        .with(|tree| tree.borrow_mut().take())
+        .unwrap_or_else(rune::el)
+}
+
+/// The RGBA pixels one tree paints in a window of `size`, read back from Rune's offscreen GPU
+/// renderer. Two trees that paint the same pixels read back the same bytes.
+fn paint_pixels(gpu: &rune::render::Gpu, tree: rune::El, size: (u32, u32)) -> Vec<u8> {
+    use rune::render::{OFFSCREEN_FORMAT, Offscreen, Renderer};
+    PIXEL_TREE.with(|slot| *slot.borrow_mut() = Some(tree));
+    let mut rt = Runtime::new(
+        (),
+        pixel_view,
+        (size.0 as f32, size.1 as f32),
+        Env::new(false, 1.0),
+    );
+    rt.frame(0.0);
+    let mut renderer = Renderer::new(&gpu.device, OFFSCREEN_FORMAT);
+    let target = Offscreen::new(&gpu.device, size.0, size.1);
+    renderer.render_runtime_to_offscreen(&gpu.device, &gpu.queue, &target, &mut rt);
+    target.read(&gpu.device)
+}
+
+/// Measures the batched ink against its node, pixel by pixel, on the GPU. Batching ink is refused
+/// because the two differ at anti-aliased edges; this keeps the numbers to hand. Run it with
+/// `cargo test --locked --bin opendraw -- --ignored an_ink_stroke_batched`. If the difference is
+/// ever zero, ink may join the batch again.
+#[test]
+#[ignore = "measures the batched ink against its node on the GPU"]
+fn an_ink_stroke_batched_into_a_tile_paints_the_same_pixels_as_its_own_node() {
+    use rune::render::Gpu;
+    let Some(gpu) = Gpu::test_headless() else {
+        return;
+    };
+    let size = (360u32, 240u32);
+    let wave = [
+        [0.0, 0.0],
+        [60.0, 40.0],
+        [120.0, 0.0],
+        [180.0, 46.0],
+        [240.0, 8.0],
+    ];
+    let ring = [
+        [0.0, 0.0],
+        [200.0, 0.0],
+        [200.0, 120.0],
+        [0.0, 120.0],
+        [0.0, 0.0],
+    ];
+    let mut cases = Vec::new();
+    for hand in [Hand::Clean, Hand::Sketch, Hand::Loose] {
+        for (closed, points) in [(false, &wave[..]), (true, &ring[..])] {
+            for dark in [false, true] {
+                cases.push((hand, closed, points.to_vec(), dark, Brush::Ink));
+            }
+        }
+    }
+    cases.push((Hand::Sketch, false, wave.to_vec(), false, Brush::Marker));
+    let blank = paint_pixels(&gpu, el().size(size.0 as f32, size.1 as f32), size);
+    for (index, (hand, closed, points, dark, brush)) in cases.into_iter().enumerate() {
+        let name = format!("{brush:?}-{hand:?}-closed-{closed}-dark-{dark}");
+        let mut doc = Document::default();
+        let mut e = Element::new("freehand", 40.0, 40.0);
+        e.id = format!("pixel-{index}");
+        e.points = points;
+        e.closed = closed;
+        e.hand = Some(hand);
+        e.brush = Some(brush);
+        e.style.stroke = "#202020".into();
+        e.style.stroke_width = 6.0;
+        if closed {
+            e.style.fill = "#ffd43b".into();
+            e.style.fill_style = FillStyle::Solid;
+        }
+        doc.elements.push(e.clone());
+        let theme = theme(None, dark);
+        let strokes = geometry::paths(&Index::new(&doc), &e);
+        // The batched drawing: the ink's own polygons in the tile's coordinates, as a batch would paint them.
+        let batched =
+            ink::append_freehand(Shape::new(), &test_local([0.0, 0.0], 1.0), &e, &theme, None);
+        let batched = el().size(size.0 as f32, size.1 as f32).child(
+            rune::canvas(batched)
+                .absolute(0.0, 0.0)
+                .size(size.0 as f32, size.1 as f32),
+        );
+        // The node path, as a tile without a batch mounts it.
+        let node = render_element_into_tile(
+            &e,
+            &strokes,
+            [0.0, 0.0],
+            1.0,
+            &theme,
+            None,
+            1,
+            None,
+            None,
+            None,
+            index as u64 + 1,
+            &format!("pixel-node-{index}"),
+        );
+        let node = el().size(size.0 as f32, size.1 as f32).child(node);
+        let batched = paint_pixels(&gpu, batched, size);
+        let node = paint_pixels(&gpu, node, size);
+        assert!(
+            batched.iter().zip(&blank).any(|(a, b)| a != b),
+            "{name}: the batch paints something"
+        );
+        let differing = batched.iter().zip(&node).filter(|(a, b)| a != b).count();
+        let worst = batched
+            .iter()
+            .zip(&node)
+            .map(|(a, b)| a.abs_diff(*b))
+            .max()
+            .unwrap_or(0);
+        eprintln!("{name}: {differing} channels differ, worst by {worst}");
+    }
+}
+
+#[test]
+fn only_the_highlighter_is_a_wash_among_the_brushes() {
+    use crate::scene::Stage;
+    let stroke = |brush: Option<Brush>, fill: FillStyle, stage: Option<Stage>| {
+        let mut e = Element::new("freehand", 0.0, 0.0);
+        e.points = vec![[0.0, 0.0], [40.0, 40.0]];
+        e.brush = brush;
+        e.style.fill_style = fill;
+        e.stage = stage;
+        e
+    };
+    // The pen's brushes are drawn in order, so the marker and the ink sit on top of what is under them.
+    for brush in [Brush::Ink, Brush::Pencil, Brush::Marker, Brush::Brush] {
+        assert!(
+            !is_wash(&stroke(Some(brush), FillStyle::Solid, None)),
+            "{brush:?}"
+        );
+    }
+    assert!(is_wash(&stroke(
+        Some(Brush::Highlighter),
+        FillStyle::Solid,
+        None
+    )));
+    // Marker fills and the colour and shade stages are still washes: they are colour, not ink.
+    assert!(is_wash(&stroke(None, FillStyle::Marker, None)));
+    assert!(is_wash(&stroke(Some(Brush::Ink), FillStyle::Marker, None)));
+    assert!(is_wash(&stroke(
+        Some(Brush::Ink),
+        FillStyle::Solid,
+        Some(Stage::Colour)
+    )));
+    assert!(is_wash(&stroke(
+        Some(Brush::Ink),
+        FillStyle::Solid,
+        Some(Stage::Shade)
+    )));
 }

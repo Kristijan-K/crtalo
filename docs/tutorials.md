@@ -86,10 +86,10 @@ Switch the window theme without changing drawing exports.
 
 **ID** `pen-brushes-hands` · **Shortcut** `D / P` · **Icon** `pen`
 
-Draw with four brushes and four hands, including your own.
+Draw with three brushes and four hands, including your own.
 
 1. Press P or D for the Pen, then drag on the canvas.
-2. Pick a brush in the style panel: Pencil, Ink, Brush, or Marker.
+2. Pick a brush in the style panel: Pencil, Ink, or Marker.
 3. Pick a hand: Clean, Careful, Sketch, Loose, or your own Mine.
 4. Set WIDTH and OPACITY for new strokes or the current selection.
 
@@ -155,7 +155,7 @@ Get pressure, tilt, and the eraser end from a tablet.
 
 1. Connect the tablet before you start OpenDraw.
 2. Start OpenDraw with OPENDRAW_PRESSURE=1 to read pressure and tilt.
-3. Pressure changes stroke width; tilt widens Pencil and Brush strokes.
+3. Pressure changes stroke width; tilt widens Pencil strokes.
 4. The pen's eraser end erases while it is down.
 
 **Keywords:** tablet, stylus, pen, pressure, tilt, eraser, OPENDRAW_PRESSURE

@@ -8,17 +8,6 @@ use super::{
 };
 use crate::scene::Brush;
 
-/// How a brush's colour combines with what is under it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Blend {
-    Over,
-    /// Darkens where colour overlaps, as ink soaks into paper. Suits light paper.
-    Multiply,
-    /// Brightens where colour overlaps: the mirror of `Multiply`, for dark paper. The colour
-    /// never goes darker than the paper or the colour itself.
-    Screen,
-}
-
 /// The shape of the tip.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Nib {
@@ -33,79 +22,80 @@ pub enum Nib {
 /// What a renderer needs to know about a brush.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BrushLook {
-    /// Applied once to a whole stroke, on top of the element's own opacity.
+    /// Applied once to a whole stroke on light paper, on top of the element's own opacity. At 1.0
+    /// the stroke covers whatever is under it.
     pub opacity: f32,
+    /// The same on dark paper. Only the highlighter differs from `opacity`: a colour that is
+    /// see-through on white needs to be a little stronger to show on a dark page.
+    pub dark_opacity: f32,
     /// How much paper texture shows through, 0 to 1.
     pub grain: f32,
-    pub blend: Blend,
     pub nib: Nib,
     /// Narrowest and widest line as a share of the nominal size.
     pub width: [f32; 2],
-    /// Extra darkness where strokes start and stop, 0 to 1. Felt tips pool ink there.
-    pub pool: f32,
 }
 
 impl BrushLook {
-    /// Blend intent for the paper. Multiplication darkens overlaps, which suits light paper but
-    /// makes coloured markers almost black on dark paper. On dark paper it becomes `Screen`, which
-    /// keeps the overlap pooling a marker is known for but brightens it instead.
-    pub const fn blend_on(&self, dark: bool) -> Blend {
-        match (dark, self.blend) {
-            (true, Blend::Multiply) => Blend::Screen,
-            _ => self.blend,
+    /// The opacity a stroke is painted with on the paper of the given look.
+    pub const fn opacity_on(&self, dark: bool) -> f32 {
+        if dark {
+            self.dark_opacity
+        } else {
+            self.opacity
         }
     }
 }
 
+/// The Ink tool. Opaque and grainless, so a line drawn later covers the one under it.
 pub const INK: BrushLook = BrushLook {
-    opacity: 0.97,
-    grain: 0.05,
-    blend: Blend::Over,
+    opacity: 1.0,
+    dark_opacity: 1.0,
+    grain: 0.0,
     nib: Nib::Round,
     width: [0.26, 1.14],
-    pool: 0.0,
 };
 pub const PENCIL: BrushLook = BrushLook {
     opacity: 0.42,
+    dark_opacity: 0.42,
     grain: 0.55,
-    blend: Blend::Over,
     nib: Nib::Round,
     width: [0.5, 1.05],
-    pool: 0.0,
 };
-pub const BRUSH: BrushLook = BrushLook {
-    opacity: 0.78,
-    grain: 0.12,
-    blend: Blend::Over,
-    nib: Nib::Round,
-    width: [0.07, 1.45],
-    pool: 0.0,
-};
+/// The Marker tool: a flat, even felt-tip line. Opaque like the ink, drawn in order.
 pub const MARKER: BrushLook = BrushLook {
-    opacity: 0.6,
-    grain: 0.14,
-    blend: Blend::Multiply,
+    opacity: 1.0,
+    dark_opacity: 1.0,
+    grain: 0.0,
     nib: Nib::Round,
     width: [0.88, 1.05],
-    pool: 0.12,
 };
+/// The Highlighter tool: a see-through chisel that is always painted behind the ink.
 pub const HIGHLIGHTER: BrushLook = BrushLook {
-    opacity: 0.38,
+    opacity: 0.40,
+    dark_opacity: 0.60,
     grain: 0.0,
-    blend: Blend::Multiply,
     nib: Nib::Chisel {
         angle: 100.0,
         thickness: 0.5,
     },
     width: [0.5, 1.0],
-    pool: 0.05,
+};
+/// The translucent colour of a marker fill's passes. It is not a stroke: the marker stroke is
+/// opaque now, but a fill keeps the see-through felt that builds up where passes overlap and
+/// leaves paper showing between them. The width is the marker's, which the passes are cut with.
+pub const MARKER_FILL: BrushLook = BrushLook {
+    opacity: 0.6,
+    dark_opacity: 0.6,
+    grain: 0.14,
+    nib: Nib::Round,
+    width: [0.88, 1.05],
 };
 
+/// The look of a brush. Retired brushes keep their look: `Brush::Brush` is the Ink.
 pub const fn look(brush: Brush) -> BrushLook {
     match brush {
-        Brush::Ink => INK,
+        Brush::Ink | Brush::Brush => INK,
         Brush::Pencil => PENCIL,
-        Brush::Brush => BRUSH,
         Brush::Marker => MARKER,
         Brush::Highlighter => HIGHLIGHTER,
     }
@@ -126,7 +116,7 @@ struct Response {
 
 const fn response(brush: Brush) -> Response {
     match brush {
-        Brush::Ink => Response {
+        Brush::Ink | Brush::Brush => Response {
             speed: 0.17,
             tip: 0.2,
             taper: 1.0,
@@ -139,13 +129,6 @@ const fn response(brush: Brush) -> Response {
             taper: 0.6,
             vary: 0.07,
             gamma: 1.0,
-        },
-        Brush::Brush => Response {
-            speed: 0.22,
-            tip: 0.04,
-            taper: 1.9,
-            vary: 0.08,
-            gamma: 1.1,
         },
         Brush::Marker => Response {
             speed: 0.1,
@@ -178,7 +161,6 @@ pub(super) fn recorded_dot_width(brush: Brush, size: f64, pressure: f32) -> f64 
 fn lean_widen(brush: Brush, lean: f64) -> f64 {
     match brush {
         Brush::Pencil => 1.0 + 0.35 * lean,
-        Brush::Brush => 1.0 + 0.25 * lean,
         _ => 1.0,
     }
 }
@@ -208,7 +190,7 @@ pub fn widths(
     // Tapers scale with the nib and leave the middle of a short stroke at full weight.
     let reach = |taper: f64| {
         let thick = (size / 4.5).clamp(0.25, 2.5).powf(0.8);
-        let share = if brush == Brush::Brush { 0.45 } else { 0.32 };
+        let share = 0.32;
         (taper * thick * answer.taper).min(total * share).max(1e-6)
     };
     let (mut into, mut out) = (reach(hand.taper_in), reach(hand.taper_out));
@@ -246,26 +228,13 @@ pub fn widths(
             // Where a closed line meets itself the tips overlap, so they taper less.
             let soften = |x: f64| if closed { 0.35 + 0.65 * x } else { x };
             let ends = soften(ramp(s[i], into)) * soften(ramp(total - s[i], out));
-            let mut force = match pressure {
+            let force = match pressure {
                 Some(p) => 0.2 + 1.05 * p[i].powf(0.8),
                 None => {
                     let slow = -(moves.v[i].max(1e-6) / typical).ln();
                     1.0 + answer.speed * hand.pressure * slow.clamp(-0.9, 1.1)
                 }
             };
-            if brush == Brush::Brush && pressure.is_none() && !line.corners.is_empty() {
-                // A simulated stop at an intentional corner should not dump a
-                // blob of paint. Preserve real recorded pressure unaltered.
-                let at = line.corners.partition_point(|&c| c < i);
-                let before = at.checked_sub(1).map(|k| line.corners[k]);
-                let after = line.corners.get(at).copied();
-                let distance = before
-                    .into_iter()
-                    .chain(after)
-                    .map(|c| (s[i] - s[c]).abs())
-                    .fold(f64::INFINITY, f64::min);
-                force = 1.0 + (force - 1.0) * smooth(distance / (size * 2.0));
-            }
             let uneven = if natural {
                 1.0
             } else {
@@ -568,26 +537,86 @@ mod tests {
     use super::*;
 
     #[test]
-    fn marker_blend_respects_dark_paper_without_recolouring() {
-        for brush in [Brush::Marker, Brush::Highlighter] {
+    fn ink_and_marker_are_opaque_and_grainless_on_either_paper() {
+        for brush in [Brush::Ink, Brush::Marker] {
             let look = look(brush);
-            assert_eq!(look.blend_on(false), Blend::Multiply);
-            // Screen brightens overlaps and never darkens, so coloured markers stay coloured.
-            assert_eq!(look.blend_on(true), Blend::Screen);
-            assert_ne!(look.blend_on(true), Blend::Multiply);
+            assert_eq!(look.opacity, 1.0, "{brush:?}");
+            assert_eq!(look.dark_opacity, 1.0, "{brush:?}");
+            assert_eq!(look.grain, 0.0, "{brush:?}");
         }
-        assert_eq!(look(Brush::Ink).blend_on(true), Blend::Over);
-        assert_eq!(look(Brush::Pencil).blend_on(true), Blend::Over);
     }
 
     #[test]
-    fn brush_opacities_are_clearly_apart() {
-        let all = [Brush::Pencil, Brush::Ink, Brush::Brush, Brush::Marker];
-        for (i, a) in all.iter().enumerate() {
-            for b in &all[i + 1..] {
-                let gap = (look(*a).opacity - look(*b).opacity).abs();
-                assert!(gap >= 0.15, "{a:?} and {b:?} differ by only {gap}");
-            }
+    fn only_the_pencil_and_the_highlighter_let_what_is_under_them_show() {
+        assert!(look(Brush::Pencil).opacity < 1.0);
+        assert!(look(Brush::Highlighter).opacity < 1.0);
+        assert_eq!(look(Brush::Pencil).opacity_on(true), 0.42);
+        assert_eq!(look(Brush::Pencil).opacity_on(false), 0.42);
+    }
+
+    #[test]
+    fn the_highlighter_is_a_little_stronger_on_dark_paper() {
+        let highlighter = look(Brush::Highlighter);
+        assert_eq!(highlighter.opacity_on(false), 0.40);
+        assert_eq!(highlighter.opacity_on(true), 0.60);
+    }
+
+    #[test]
+    fn the_retired_brush_is_drawn_exactly_as_ink() {
+        assert_eq!(look(Brush::Brush), look(Brush::Ink));
+        for lean in [0.0, 0.5, 1.0] {
+            assert_eq!(lean_widen(Brush::Brush, lean), lean_widen(Brush::Ink, lean));
         }
+        let (a, b) = (response(Brush::Brush), response(Brush::Ink));
+        assert_eq!(
+            (a.speed, a.tip, a.taper, a.vary, a.gamma),
+            (b.speed, b.tip, b.taper, b.vary, b.gamma)
+        );
+    }
+
+    #[test]
+    fn the_marker_fill_keeps_the_translucent_felt_of_the_old_marker() {
+        assert_eq!(MARKER_FILL.opacity, 0.6);
+        assert_eq!(MARKER_FILL.grain, 0.14);
+        assert_eq!(MARKER_FILL.width, look(Brush::Marker).width);
+    }
+
+    #[test]
+    fn the_retired_brush_still_loads_but_is_not_offered() {
+        assert!(!Brush::OFFERED.contains(&Brush::Brush));
+        assert_eq!(
+            serde_json::from_str::<Brush>("\"brush\"").unwrap(),
+            Brush::Brush
+        );
+        assert_eq!(
+            Brush::OFFERED,
+            &[Brush::Ink, Brush::Pencil, Brush::Marker, Brush::Highlighter]
+        );
+    }
+
+    #[test]
+    fn the_retired_brush_paints_the_same_outline_as_ink() {
+        use super::super::{StrokeInput, ink as paint_ink, profile};
+        let hand = profile(crate::scene::Hand::Sketch);
+        let points: Vec<[f32; 2]> = (0..40)
+            .map(|i| [i as f32 * 6.0, (i as f32 * 0.4).sin() * 20.0])
+            .collect();
+        let outline = |brush| {
+            paint_ink(&StrokeInput {
+                points: &points,
+                d: None,
+                closed: false,
+                brush,
+                hand: &hand,
+                size: 5.0,
+                pressure: &[],
+                tilt: &[],
+                time_ms: &[],
+                seed: "retired",
+                natural: false,
+            })
+            .outline_polygon()
+        };
+        assert_eq!(outline(Brush::Brush), outline(Brush::Ink));
     }
 }

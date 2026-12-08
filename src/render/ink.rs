@@ -322,7 +322,7 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El
         .collect();
         // Clip the actual painted outline, after fitting, caps and hand motion. A region too
         // intricate for that budget is painted as one solid wash rather than losing its passes.
-        let pass_colour = color.alpha(color.a * ink::look(Brush::Marker).opacity);
+        let pass_colour = color.alpha(color.a * ink::MARKER_FILL.opacity);
         match super::shapes::clipped_passes(local, &region, &passes, pass_colour) {
             Some(layers) => out.extend(layers),
             None => out.extend(layer(local, pass_colour, |color| {
@@ -432,7 +432,8 @@ fn freehand_parts(
             let on_screen = stroke_polygons(local, e, brush, &hand, size);
             if !on_screen.is_empty() {
                 let look = ink::look(brush);
-                out.extend(layer(local, color.alpha(color.a * look.opacity), |color| {
+                let opacity = look.opacity_on(theme.dark);
+                out.extend(layer(local, color.alpha(color.a * opacity), |color| {
                     paint_polygons(Shape::new(), &on_screen, color)
                 }));
                 for polygon in &on_screen {
@@ -444,10 +445,10 @@ fn freehand_parts(
     out
 }
 
-/// An ink freehand's solid fill and painted stroke, appended to an opaque batch. A brush paints
-/// through a layer at its own opacity and a grained brush adds a second translucent pass, so
-/// only a brush that is wholly opaque and grainless may be merged; every brush today is neither,
-/// and such an element is drawn as its own node instead.
+/// An ink freehand's solid fill and painted stroke, appended to an opaque batch. Measured only:
+/// the batch paints different pixels from the node (see `render::tests`), so `can_batch_vector`
+/// never lets ink in and production does not call this.
+#[cfg(test)]
 pub(super) fn append_freehand(
     shape: Shape,
     local: &Local,
@@ -457,7 +458,8 @@ pub(super) fn append_freehand(
 ) -> Shape {
     let brush = e.brush.unwrap_or(Brush::Ink);
     let look = ink::look(brush);
-    if look.opacity < 0.999 || look.grain > 0.03 {
+    let opacity = look.opacity_on(theme.dark);
+    if opacity < 0.999 || look.grain > 0.03 {
         return shape;
     }
     let hand = hand_profile(e.hand.unwrap_or(Hand::Clean), mine);
@@ -465,7 +467,7 @@ pub(super) fn append_freehand(
     if geometry::has_fill(e, 2) && e.closed && e.style.fill_style == FillStyle::Solid {
         let color = theme.color(&e.style.fill);
         let loops = ink::fill::region(&e.points, e.d.as_deref());
-        if color.a * look.opacity >= 0.999 && !loops.is_empty() {
+        if color.a * opacity >= 0.999 && !loops.is_empty() {
             let polygons = solid_polygons(local, e, &loops);
             shape = solid_fill(shape, &polygons, color.alpha(1.0));
         }
@@ -473,7 +475,7 @@ pub(super) fn append_freehand(
     let size = e.style.stroke_width;
     if size > 0.0 {
         let color = theme.color(&e.style.stroke);
-        if color.a * look.opacity >= 0.999 {
+        if color.a * opacity >= 0.999 {
             let polygons = stroke_polygons(local, e, brush, &hand, size);
             shape = paint_polygons(shape, &polygons, color.alpha(1.0));
         }
@@ -540,7 +542,7 @@ fn hand_shape_parts(
         return out;
     }
     let sides = ink::outline::outline(kind, e.w, e.h, e.style.corner_radius);
-    let opacity = ink::look(e.brush.unwrap_or(Brush::Ink)).opacity;
+    let opacity = ink::look(e.brush.unwrap_or(Brush::Ink)).opacity_on(theme.dark);
     out.extend(layer(
         local,
         ink_color.alpha(ink_color.a * opacity),

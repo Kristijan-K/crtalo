@@ -185,7 +185,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         id: "pen-brushes-hands",
         title: "Pen, brushes & hands",
         category: "Drawing & ink",
-        summary: "Draw with four brushes and four hands, including your own.",
+        summary: "Draw with three brushes and four hands, including your own.",
         shortcut: "D / P",
         icon: "pen",
         keywords: &[
@@ -194,7 +194,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         ],
         steps: &[
             "Press P or D for the Pen, then drag on the canvas.",
-            "Pick a brush in the style panel: Pencil, Ink, Brush, or Marker.",
+            "Pick a brush in the style panel: Pencil, Ink, or Marker.",
             "Pick a hand: Clean, Careful, Sketch, Loose, or your own Mine.",
             "Set WIDTH and OPACITY for new strokes or the current selection.",
         ],
@@ -310,7 +310,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         steps: &[
             "Connect the tablet before you start OpenDraw.",
             "Start OpenDraw with OPENDRAW_PRESSURE=1 to read pressure and tilt.",
-            "Pressure changes stroke width; tilt widens Pencil and Brush strokes.",
+            "Pressure changes stroke width; tilt widens Pencil strokes.",
             "The pen's eraser end erases while it is down.",
         ],
         video: None,
