@@ -35,6 +35,10 @@ pub(super) fn family(font: Font) -> &'static str {
 
 /// Each line as its own text, centred on its line height, as `text::lines` lays them out.
 pub(super) fn text_block(out: &mut String, b: &Block) {
+    if b.look.font == Font::Hand {
+        hand_block(out, b);
+        return;
+    }
     let line = b.look.size * text::LINE;
     let (anchor, x) = match b.align {
         Align::Left => ("start", b.left),
@@ -52,6 +56,16 @@ pub(super) fn text_block(out: &mut String, b: &Block) {
             css(b.color),
             esc(t)
         );
+    }
+}
+
+/// Lines in the hand font as the pen strokes the canvas draws, so an export shows the same
+/// handwriting rather than a typeface the viewer may not have.
+pub(super) fn hand_block(out: &mut String, b: &Block) {
+    let pen = text::hand_pen(b.look);
+    for path in text::hand_paths(b.lines, b.look, b.align, b.width) {
+        let points: Vec<_> = path.iter().map(|p| [b.left + p[0], b.top + p[1]]).collect();
+        stroke_path(out, &points, false, b.color, pen);
     }
 }
 

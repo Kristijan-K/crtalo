@@ -98,14 +98,14 @@ pub fn letter(text: &str, size: f32) -> Lettering {
 
 /// [`letter`] leaning `slant` degrees to the right, as `HandProfile::slant` measures it.
 pub fn letter_slanted(text: &str, size: f32, slant: f32) -> Lettering {
-    let mut out = layout(text, size, slant, [0.0; 2]);
+    let mut out = layout(text, size, slant, [0.0; 2], text);
     // Ink reaches past the nominal line box: descenders, accents and the width of the nib. Move
     // the whole text so none of it falls outside the box, and grow the box to cover it.
     let margin = f64::from(out.pen) * 0.5;
     if let Some((lo, _)) = extent(&out) {
         let shift = [(margin - lo[0]).max(0.0), (margin - lo[1]).max(0.0)];
         if shift != [0.0; 2] {
-            out = layout(text, size, slant, shift);
+            out = layout(text, size, slant, shift, text);
         }
     }
     if let Some((_, hi)) = extent(&out) {
@@ -135,8 +135,48 @@ fn extent(out: &Lettering) -> Option<([f64; 2], [f64; 2])> {
     found
 }
 
-/// The text as written, with every point moved by `shift` (in the box's units).
-fn layout(text: &str, size: f32, slant: f32, shift: [f64; 2]) -> Lettering {
+/// One line of a typeset label written in this hand, as labels in the hand font are drawn: the
+/// letters of [`letter`], upright, with the top of the line at the origin and the baseline
+/// `ascent` below it. Unlike [`letter`], nothing is moved to fit the ink, so every line of every
+/// label sits on the same baseline, and each letter depends only on the letters before it, so a
+/// line written one character at a time (as a replay writes it) never changes a letter already
+/// written. Only the first line of `text` is written.
+pub fn label_line(text: &str, size: f32) -> Lettering {
+    let line = text.split('\n').next().unwrap_or("");
+    layout(line, size, 0.0, [0.0; 2], "label")
+}
+
+/// How wide `text` is written on one line at `size`, without writing it: from the left of the
+/// line to the right of the last letter (and any spaces after it), as [`label_line`] writes it.
+pub fn advance(text: &str, size: f32) -> f32 {
+    let line = text.split('\n').next().unwrap_or("");
+    (line_width(&clusters(line)) * scale(size)) as f32
+}
+
+/// What a space adds between two words, so that the widths of the words and the spaces between
+/// them add up to about the width of the line (letters are kerned across a space).
+pub fn space(size: f32) -> f32 {
+    static GAP: OnceLock<f64> = OnceLock::new();
+    let gap = *GAP.get_or_init(|| {
+        let width = |s: &str| line_width(&clusters(s));
+        width("n n") - 2.0 * width("n")
+    });
+    (gap * scale(size)) as f32
+}
+
+/// The distance between the lines of [`letter`], and the height of one [`label_line`].
+pub fn line_height(size: f32) -> f32 {
+    (LINE * scale(size) * 100.0) as f32
+}
+
+/// The width of the pen that writes letters `size` tall, as [`letter`] suggests it.
+pub fn pen(size: f32) -> f32 {
+    ((PEN * scale(size) * 100.0).max(0.6)) as f32
+}
+
+/// The text as written, with every point moved by `shift` (in the box's units). `seed` picks how
+/// each letter differs from the next.
+fn layout(text: &str, size: f32, slant: f32, shift: [f64; 2], seed: &str) -> Lettering {
     let k = scale(size);
     let lean = if slant.is_finite() {
         f64::from(slant).clamp(-30.0, 30.0).to_radians().tan()
@@ -146,11 +186,11 @@ fn layout(text: &str, size: f32, slant: f32, shift: [f64; 2]) -> Lettering {
     let font = font();
     let mut out = Lettering {
         ascent: (ASCENT * k * 100.0 + shift[1]) as f32,
-        line_height: (LINE * k * 100.0) as f32,
-        pen: ((PEN * k * 100.0).max(0.6)) as f32,
+        line_height: line_height(size),
+        pen: pen(size),
         ..Lettering::default()
     };
-    let mut rng = Rng::new(text, 3);
+    let mut rng = Rng::new(seed, 3);
     let mut index = 0;
     let clusters = clusters(text);
     for (number, line) in clusters.split(|c| c.0 == '\n').enumerate() {
@@ -999,6 +1039,36 @@ mod tests {
         let joined: String = lines.concat().replace(' ', "");
         assert_eq!(joined, text.replace([' ', '\n'], ""));
         assert_eq!(wrap("", 20.0, 100.0), [""]);
+    }
+
+    #[test]
+    fn label_lines_keep_their_baseline_and_written_letters() {
+        // Writing more never changes what is already written.
+        let whole = label_line("Hello, Šibenik", 20.0);
+        let start = label_line("Hello", 20.0);
+        assert_eq!(whole.strokes[..start.strokes.len()], start.strokes[..]);
+        // Every line sits on the same baseline, wherever its ink reaches.
+        assert_eq!(
+            label_line("ČŽ", 20.0).ascent,
+            label_line("ace", 20.0).ascent
+        );
+        assert_eq!(label_line("one\ntwo", 20.0), label_line("one", 20.0));
+        // Ink stays near the line: accents a little above it, descenders inside it.
+        for text in ["gpjqy", "ČŽÅŤ", "(g)", "Ťž"] {
+            let l = label_line(text, 100.0);
+            let (lo, hi) = extent(&l).expect("ink");
+            assert!(lo[1] > -12.0 && hi[1] < 128.0, "{text} {lo:?} {hi:?}");
+        }
+        // The width without writing is the width written, and scales with the size.
+        for text in ["Payments", "a b c", "Ágy  ", ""] {
+            let l = label_line(text, 40.0);
+            assert!((advance(text, 40.0) - l.width).abs() < 1.0, "{text}");
+        }
+        assert!((advance("Payments", 80.0) / advance("Payments", 40.0) - 2.0).abs() < 1e-3);
+        // Words and spaces add up to about the width of the line.
+        let sum = advance("brown", 20.0) + space(20.0) + advance("fox", 20.0);
+        assert!((sum - advance("brown fox", 20.0)).abs() < 2.0, "{sum}");
+        assert!((pen(20.0) - letter("a", 20.0).pen).abs() < 1e-4);
     }
 
     #[test]

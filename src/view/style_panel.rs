@@ -174,6 +174,65 @@ fn choice_row<T: Copy + PartialEq + 'static>(
     r
 }
 
+/// The fonts side by side, each named in its own lettering so the button shows what it does. All
+/// four fit one row, as the other choices do.
+fn font_row(current: Mixed<Font>, p: &Palette) -> El {
+    const GAP: f32 = 3.0;
+    let width = ((TRACK_W - GAP * 3.0) / 4.0).floor();
+    let mut r = row().key("font-choice").gap(GAP);
+    for &font in Font::ALL {
+        let active = current == Mixed::Value(font);
+        let color = if active { p.accent } else { p.ink };
+        let name = font.name();
+        let sample = match font {
+            Font::Hand => crate::render::text::lines(
+                &[name.to_owned()],
+                crate::render::text::Type {
+                    font,
+                    size: 15.0,
+                    weight: 450.0,
+                },
+                color,
+                Align::Center,
+                width - 4.0,
+                1.0,
+            ),
+            _ => text(name)
+                .font(
+                    rune::tok::TextStyle::new(13.0, 500.0)
+                        .family(crate::app::text::font_family(font)),
+                )
+                .color(color),
+        };
+        r = r.child(
+            row()
+                .key(format!("font-choice-{name}"))
+                .w(width)
+                .h(30.0)
+                .center()
+                .radius(6.0)
+                .fill(if active { p.wash } else { Color::TRANSPARENT })
+                .role("button")
+                .label(name)
+                .focusable(true)
+                .help(font_tip(font))
+                .child(sample)
+                .on_press(move |s: &mut AppState| s.set_font(font)),
+        );
+    }
+    r
+}
+
+/// What a font looks like, shown when the pointer rests on its button.
+fn font_tip(font: Font) -> &'static str {
+    match font {
+        Font::Sans => "Sans: clean and easy to read",
+        Font::Hand => "Hand: written with the pen, like a sketch",
+        Font::Mono => "Mono: every letter the same width, for code",
+        Font::Serif => "Serif: classic book type",
+    }
+}
+
 /// What a brush is for, shown when the pointer rests on its button.
 fn brush_tip(brush: Brush) -> Option<&'static str> {
     match brush {
@@ -643,13 +702,9 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         body = body.child(section(
             p,
             "FONT",
-            choice_row(
-                "font-choice",
-                Font::ALL,
-                Font::name,
+            font_row(
                 s.style_value(|st| st.font.unwrap_or_default(), s.defaults.font),
                 p,
-                |s, f| s.set_font(f),
             ),
         ));
         let size = match s.style_value(
