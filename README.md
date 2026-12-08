@@ -51,7 +51,7 @@ The **style panel** sets stroke, fill, width, opacity, dash and fill style for n
 
 Rectangles, ellipses, diamonds, lines, arrows, text, sticky notes, frames and UI pieces (button, input, card, navbar) are all editable. Arrows bind to shapes at their ends and follow them when they move. Draw an arrow or line by dragging, or click its start and then click its end; the shapes it will bind to are outlined before the second click, and Esc cancels. Hold Space and drag to pan with any tool. Selection has handles for resizing and rotation. Snapping, alignment, distribution and grouping help with layout. Layers lists everything in order, and you can reorder frames there.
 
-The **Insert ▾** menu at the end of the toolbar offers horizontal and vertical swimlanes, a database cylinder, ERD and ordinary tables, a timeline, Markdown, code, UI components and images. For structured inserts choose the starting number of parts: swimlanes default to 3; ERDs to 2 fields; tables to 4 rows (including the header) and 3 columns; and timelines to 3 lanes and 2 tracks. Use the −/+ buttons or type a whole number, then choose Insert. You can edit the result afterwards too.
+The **Insert ▾** menu at the end of the toolbar offers horizontal and vertical swimlanes, a database cylinder, ERD and ordinary tables, a timeline, Markdown, code, UI components and images. Each row that has a keyboard key shows it at the right: the backtick key for a code card, U for UI components and I for an image. These actions live in Insert only, so the toolbar and its More menu never repeat them. For structured inserts choose the starting number of parts: swimlanes default to 3; ERDs to 2 fields; tables to 4 rows (including the header) and 3 columns; and timelines to 3 lanes and 2 tracks. Use the −/+ buttons or type a whole number, then choose Insert. You can edit the result afterwards too.
 
 Each swimlane is a separate editable element: double-click a name, resize with handles, or duplicate a lane to add one. Dragging a lane moves it freely, so it can overlap the others. To reorder, select a lane and right-click it: **Move lane up or left** and **Move lane down or right** swap it with its neighbour in the stack, and **Insert lane above or left** and **Insert lane below or right** add an empty lane beside it. Dropping a shape in a lane makes it a member; moving the lane moves its members, and rotating it turns its unlocked members about its centre. Drag a member out to detach it or into another lane to move it. Cross-lane arrows stay bound to the shapes rather than either lane.
 
@@ -83,7 +83,7 @@ Files dragged in from a file manager do not reach native Wayland windows yet (se
 
 ### Images and annotation
 
-Press **I** (or choose **Image** in the toolbar's More menu) to pick a picture file with the desktop's file chooser; PNG, JPEG, WebP and SVG are offered, and the picture is placed centred on the pointer. The same checks as paste and drop apply: it must be a regular file of at most 32 MB whose contents decode as a picture, and it is copied into the drawing's assets.
+Press **I** (or choose **Image** in the Insert menu) to pick a picture file with the desktop's file chooser; PNG, JPEG, WebP and SVG are offered, and the picture is placed centred on the pointer. The same checks as paste and drop apply: it must be a regular file of at most 32 MB whose contents decode as a picture, and it is copied into the drawing's assets.
 
 Select a picture to show the image toolbar:
 

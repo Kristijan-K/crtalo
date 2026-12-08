@@ -107,44 +107,6 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         // The Updates dialog is returned by its own view above.
         Modal::Picker | Modal::InsertOptions | Modal::Updates => body,
         Modal::Settings => {
-            let mut ai_section = col()
-                .gap(8.0)
-                .w_full()
-                .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .items_center()
-                        .child(small(p, "AI MODEL"))
-                        .child(el().grow(1.0))
-                        .child(
-                            button(p, "Refresh", false)
-                                .key("settings-models-refresh")
-                                .label("Refresh models")
-                                .help("Reload the model list from the OpenCode service")
-                                .on_press(|s: &mut AppState| s.refresh_models()),
-                        ),
-                )
-                .child(model_picker(s, p));
-            if s.model_picker_open {
-                ai_section = ai_section.child(model_dropdown(s, p));
-            }
-            if !s.model_message.is_empty()
-                && (s.model_message.contains("unavailable") || s.model_message.contains("no tools"))
-            {
-                ai_section = ai_section.child(
-                    text(s.model_message.clone())
-                        .font(type_::LABEL)
-                        .color(p.accent)
-                        .w_full()
-                        .wrap(),
-                );
-            }
-            let variant = variant_section(s, p);
-            if let Some(variant) = variant {
-                ai_section = ai_section.child(variant);
-            }
-
             let content = col()
                 .gap(12.0)
                 .w_full()
@@ -153,7 +115,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .child(theme_section(s, p))
                 .child(divider(p))
                 .child(title(p, "AI & model"))
-                .child(ai_section)
+                .child(ai_summary(s, p))
                 .child(divider(p))
                 .child(title(p, "OpenCode connection"))
                 .child(
@@ -186,42 +148,16 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             .on_press(|s: &mut AppState| s.toggle_live()),
                         ),
                 )
-                .child(small(p, "Server URL"))
-                .child(
-                    text_input(&s.settings_server, type_::BODY)
-                        .key("settings-server")
-                        .label("Server URL")
-                        .single_line()
-                        .placeholder("Use local OpenCode service (default)", p.muted)
-                        .on_edit(|s: &mut AppState| &mut s.settings_server)
-                        .caret(p.accent, p.wash)
-                        .color(p.ink)
-                        .w_full()
-                        .h(36.0)
-                        .padding(8.0)
-                        .radius(6.0)
-                        .fill(p.wash),
-                )
                 .child(divider(p))
                 .child(title(p, "Tools & setup"))
                 .child(
-                    row()
-                        .w_full()
-                        .gap(8.0)
-                        .child(
-                            button(p, "AI & chat setup", false)
-                                .key("settings-setup")
-                                .grow(1.0)
-                                .h(38.0)
-                                .on_press(|s: &mut AppState| s.open_setup_guide()),
-                        )
-                        .child(
-                            button(p, "Handwriting calibration", false)
-                                .key("settings-calibrate")
-                                .grow(1.0)
-                                .h(38.0)
-                                .on_press(|s: &mut AppState| s.start_calibration()),
-                        ),
+                    row().w_full().gap(8.0).child(
+                        button(p, "Handwriting calibration", false)
+                            .key("settings-calibrate")
+                            .grow(1.0)
+                            .h(38.0)
+                            .on_press(|s: &mut AppState| s.start_calibration()),
+                    ),
                 )
                 .child(
                     row().w_full().gap(8.0).child(
@@ -623,290 +559,38 @@ fn divider(p: &Palette) -> El {
     el().h(1.0).w_full().fill(p.border)
 }
 
-/// The Settings model trigger: the current choice, with its provider/id beneath it.
-fn model_picker(s: &AppState, p: &Palette) -> El {
-    let selected = s.settings_model.text.trim();
-    let base = selected.split('#').next().unwrap_or("");
-    let current = s.models.iter().find(|m| m.id == base);
-    let (name, subtitle) = if base.is_empty() {
-        let subtitle = s.default_model.as_ref().map_or_else(
-            || "The OpenCode service decides".to_owned(),
-            |default| {
-                format!(
-                    "{} · {}",
-                    default.id,
-                    if default.vision {
-                        "vision"
-                    } else {
-                        "text only"
-                    }
-                )
-            },
-        );
-        ("Server default".to_owned(), subtitle)
+/// The AI model and server, read only: the guided setup is where they change, so Settings
+/// shows what is configured and opens that journey.
+fn ai_summary(s: &AppState, p: &Palette) -> El {
+    let model = s.settings_model.text.trim();
+    let model = if model.is_empty() {
+        "Server default".to_owned()
     } else {
-        (
-            current.map_or_else(|| base.to_owned(), |m| m.name.clone()),
-            base.to_owned(),
-        )
+        format!("Model: {model}")
     };
-    row()
-        .key("settings-model-picker")
-        .w_full()
-        .gap(10.0)
-        .items_center()
-        .px(12.0)
-        .py(8.0)
-        .radius(8.0)
-        .fill(p.wash)
-        .border(1.0, p.border)
-        .hover_border(p.accent)
-        .role("button")
-        .label(format!("Model: {name}"))
-        .checked(s.model_picker_open)
-        .focusable(true)
-        .help("Choose the AI model OpenDraw uses")
-        .on_press(|s: &mut AppState| s.toggle_model_picker())
-        .child(
-            col()
-                .gap(1.0)
-                .grow(1.0)
-                .child(text(name).font(type_::BODY).color(p.ink))
-                .child(small(p, subtitle).truncate()),
-        )
-        .child(
-            text(if s.model_picker_open { "▴" } else { "▾" })
-                .font(type_::BODY)
-                .color(p.muted),
-        )
-}
-
-/// The expanded model picker: a filter field over a bounded list of models.
-fn model_dropdown(s: &AppState, p: &Palette) -> El {
-    let query = s.model_search.text.trim().to_lowercase();
-    let matches: Vec<&crate::ai::Model> = s
-        .models
-        .iter()
-        .filter(|m| {
-            query.is_empty()
-                || m.name.to_lowercase().contains(&query)
-                || m.id.to_lowercase().contains(&query)
-        })
-        .collect();
-    let total = matches.len();
-    let default_subtitle = s.default_model.as_ref().map_or_else(
-        || "Let the OpenCode service choose".to_owned(),
-        |default| {
-            format!(
-                "{} · {}",
-                default.id,
-                if default.vision {
-                    "vision"
-                } else {
-                    "text only"
-                }
-            )
-        },
-    );
-    let active_default = s.settings_model.text.trim().is_empty();
-    let mut list = col()
-        .key("settings-model-list")
-        .w_full()
-        .gap(2.0)
-        .max_h(200.0)
-        .scroll(rune::ScrollSpec {
-            stick_bottom: false,
-        })
-        .child(
-            model_option(
-                p,
-                "settings-model-option-default",
-                "Server default",
-                &default_subtitle,
-                false,
-                active_default,
-            )
-            .on_press(|s: &mut AppState| s.pick_server_default()),
-        );
-    if s.models.is_empty() {
-        let note = if s.model_message.is_empty() {
-            "No models loaded yet"
-        } else {
-            s.model_message.as_str()
-        };
-        list = list.child(small(p, note).w_full().wrap());
-    } else if total == 0 {
-        list = list.child(small(p, "No models match this filter").w_full().wrap());
+    let server = s.settings_server.text.trim();
+    let server = if server.is_empty() {
+        "Default OpenCode service".to_owned()
     } else {
-        let selected = s
-            .settings_model
-            .text
-            .split('#')
-            .next()
-            .unwrap_or("")
-            .to_owned();
-        for model in matches.iter().take(60) {
-            let active = model.id == selected;
-            let id = model.id.clone();
-            list = list.child(
-                model_option(
-                    p,
-                    &format!("settings-model-{}", model.id),
-                    &model.name,
-                    &model.id,
-                    model.vision,
-                    active,
-                )
-                .on_press(move |s: &mut AppState| s.pick_model(&id)),
-            );
-        }
-        if total > 60 {
-            list = list.child(small(
-                p,
-                format!(
-                    "{} more models · keep typing to narrow the list",
-                    total - 60
-                ),
-            ));
-        }
-    }
-    panel(p)
-        .key("settings-model-dropdown")
-        .w_full()
-        .padding(8.0)
-        .gap(6.0)
-        .shadow(2.0, 8.0, p.shadow)
-        .child(
-            text_input(&s.model_search, type_::BODY)
-                .key("settings-model-search")
-                .label("Filter models")
-                .single_line()
-                .placeholder("Filter models by name or provider…", p.muted)
-                .on_edit(|s: &mut AppState| &mut s.model_search)
-                .caret(p.accent, p.wash)
-                .color(p.ink)
-                .w_full()
-                .h(34.0)
-                .padding(7.0)
-                .radius(6.0)
-                .fill(p.wash),
-        )
-        .child(list)
-}
-
-/// One row of the model picker: a friendly name, its id, a vision badge and a selected mark.
-fn model_option(
-    p: &Palette,
-    key: &str,
-    name: &str,
-    subtitle: &str,
-    vision: bool,
-    active: bool,
-) -> El {
-    let mut heading = row().gap(6.0).items_center().child(
-        text(name.to_owned())
-            .font(type_::BODY)
-            .color(if active { p.accent } else { p.ink }),
-    );
-    if vision {
-        heading = heading.child(
-            col()
-                .px(5.0)
-                .py(1.0)
-                .radius(4.0)
-                .fill(p.panel)
-                .border(1.0, p.border)
-                .child(text("vision").font(type_::LABEL).color(p.muted)),
-        );
-    }
-    row()
-        .key(key)
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .px(9.0)
-        .py(6.0)
-        .radius(7.0)
-        .fill(if active { p.wash } else { Color::TRANSPARENT })
-        .hover_fill(p.wash)
-        .role("button")
-        .label(name.to_owned())
-        .checked(active)
-        .focusable(true)
-        .help(subtitle.to_owned())
-        .child(
-            col()
-                .gap(1.0)
-                .grow(1.0)
-                .child(heading)
-                .child(small(p, subtitle.to_owned()).truncate()),
-        )
-        .child(if active {
-            text("✓").font(type_::BODY).color(p.accent)
-        } else {
-            el()
-        })
-}
-
-/// The reasoning variants of the chosen model, as a row of chips. None when the model has none.
-fn variant_section(s: &AppState, p: &Palette) -> Option<El> {
-    let selected = s.settings_model.text.trim();
-    let (base, variant) = selected
-        .split_once('#')
-        .map_or((selected, None), |(base, variant)| (base, Some(variant)));
-    let model = s.models.iter().find(|m| m.id == base)?;
-    if model.variants.is_empty() {
-        return None;
-    }
-    let mut pills = row()
-        .key("settings-variant-picker")
-        .w_full()
-        .gap(6.0)
-        .flex_wrap()
-        .child(
-            variant_pill(p, "settings-variant-default", "Default", variant.is_none())
-                .on_press(|s: &mut AppState| s.pick_variant(None)),
-        );
-    for choice in &model.variants {
-        let id = choice.clone();
-        pills = pills.child(
-            variant_pill(
-                p,
-                &format!("settings-variant-{choice}"),
-                choice,
-                variant == Some(choice.as_str()),
-            )
-            .on_press(move |s: &mut AppState| s.pick_variant(Some(&id))),
-        );
-    }
-    Some(
-        col()
-            .gap(6.0)
-            .w_full()
-            .child(small(p, "REASONING VARIANT"))
-            .child(pills),
-    )
-}
-
-/// One variant chip: the chosen one is raised on the panel's colour with an accent edge.
-fn variant_pill(p: &Palette, key: &str, label: &str, active: bool) -> El {
+        server.to_owned()
+    };
     col()
-        .key(key)
-        .px(11.0)
-        .py(5.0)
-        .radius(999.0)
-        .fill(if active { p.panel } else { p.wash })
-        .border(1.0, if active { p.accent } else { p.border })
-        .hover_border(p.accent)
-        .role("button")
-        .label(label.to_owned())
-        .checked(active)
-        .focusable(true)
-        .child(text(label.to_owned()).font(type_::LABEL).color(if active {
-            p.accent
-        } else {
-            p.muted
-        }))
+        .gap(8.0)
+        .w_full()
+        .child(
+            col()
+                .gap(2.0)
+                .w_full()
+                .child(text(model).font(type_::BODY).color(p.ink).truncate())
+                .child(small(p, format!("Server: {server}")).truncate()),
+        )
+        .child(
+            button(p, "AI & chat setup…", true)
+                .key("settings-setup")
+                .w_full()
+                .h(38.0)
+                .on_press(|s: &mut AppState| s.open_setup_guide()),
+        )
 }
 
 /// The height of the theme list. It scrolls, so long lists fit beside the other settings.

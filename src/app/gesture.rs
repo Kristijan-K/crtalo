@@ -1599,8 +1599,13 @@ impl AppState {
     /// A wheel event from the window, with the `Tx` its live frame reports through.
     pub fn wheel_tx(&mut self, e: WheelEvent, tx: &mut rune::Tx) -> bool {
         // Never serialize the uncommitted geometry of a drag; a presentation has its own camera.
-        if self.gesture.is_some() || self.modal != Modal::None || self.presenting() {
+        if self.gesture.is_some() || self.presenting() {
             return true;
+        }
+        // A wheel left unhandled is what lets rune's own scroll views turn. An open dialog and
+        // the panels over the canvas scroll that way, so the canvas must leave their wheel alone.
+        if self.modal != Modal::None || self.wheel_over_chrome(e.x, e.y) {
+            return false;
         }
         if e.mods.cmd || e.mods.ctrl {
             let zoom = self.store.document.viewport.zoom * (1.0 + e.dy * 0.003);
@@ -1645,6 +1650,14 @@ impl AppState {
     pub fn wheel(&mut self, e: WheelEvent) -> bool {
         let mut tx = rune::Tx::default();
         self.wheel_tx(e, &mut tx)
+    }
+
+    /// Whether a window point lies over one of the chrome panels drawn above the canvas.
+    fn wheel_over_chrome(&self, x: f32, y: f32) -> bool {
+        self.chrome
+            .borrow()
+            .iter()
+            .any(|&[x0, y0, x1, y1]| (x0..=x1).contains(&x) && (y0..=y1).contains(&y))
     }
 
     /// Scrolls the Markdown card under a screen point by a wheel movement, if the card has more text

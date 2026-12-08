@@ -202,8 +202,40 @@ fn the_toolbar_never_overlaps_the_title_or_the_ai_box() {
 
 #[test]
 fn a_narrow_toolbar_keeps_the_rare_tools_in_a_more_flyout() {
+    let mut rt = rt_sized(state(), 900.0, 600.0);
+    assert!(!has(&rt, "tool-laser"));
+    click(&mut rt, "tool-more");
+    assert!(has(&rt, "more-tool-laser"));
+    click(&mut rt, "more-tool-laser");
+    assert!(
+        !has(&rt, "more-tools"),
+        "choosing the tool closes the flyout"
+    );
+    assert_eq!(rt.state.tool, Tool::Laser);
+}
+
+#[test]
+fn the_more_flyout_lists_tools_only_and_leaves_insert_actions_to_insert() {
+    let mut rt = rt_sized(state(), 900.0, 600.0);
+    click(&mut rt, "tool-more");
+    for key in ["more-tool-image", "more-tool-code", "more-tool-ui"] {
+        assert!(!has(&rt, key), "{key} is duplicated from the Insert menu");
+    }
+    for key in [
+        "more-tool-stamps",
+        "more-tool-laser",
+        "more-tool-eyedropper",
+        "more-tool-region",
+        "more-tool-scene",
+    ] {
+        assert!(has(&rt, key), "{key} is still a tool");
+    }
+}
+
+#[test]
+fn the_insert_menu_imports_an_image() {
     let dir = std::env::temp_dir().join(format!(
-        "opendraw-toolbar-image-{}",
+        "opendraw-insert-image-{}",
         uuid::Uuid::new_v4().simple()
     ));
     std::fs::create_dir_all(&dir).unwrap();
@@ -215,13 +247,11 @@ fn a_narrow_toolbar_keeps_the_rare_tools_in_a_more_flyout() {
     std::fs::write(&picture, bytes.into_inner()).unwrap();
 
     let mut rt = rt_sized(state(), 900.0, 600.0);
-    assert!(!has(&rt, "tool-image"));
-    click(&mut rt, "tool-more");
-    assert!(has(&rt, "more-tool-image"));
-    click(&mut rt, "more-tool-image");
+    click(&mut rt, "diagram-menu-trigger");
+    click(&mut rt, "insert-image");
     assert!(
-        !has(&rt, "more-tools"),
-        "choosing the tool closes the flyout"
+        !has(&rt, "diagram-menu"),
+        "choosing the item closes the Insert menu"
     );
     let (kind, options) = rt.file_dialog().expect("Image asks for a file");
     assert_eq!(kind, rune::FileDialogKind::Open);
@@ -362,6 +392,50 @@ fn insert_menu_labels_are_consistent_and_have_no_trailing_ellipsis() {
         {
             assert!(!text.contains('…'), "Insert menu still shows {text:?}");
         }
+    }
+}
+
+#[test]
+fn the_insert_menu_shows_the_hotkey_of_every_action_that_has_one() {
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    click(&mut rt, "diagram-menu-trigger");
+    for (key, shortcut) in [
+        ("insert-code", "Backtick"),
+        ("insert-ui", "U"),
+        ("insert-image", "I"),
+    ] {
+        let item = rect_of(&rt, key);
+        let hint = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.text.as_deref() == Some(shortcut) && inside(e.rect, item))
+            .unwrap_or_else(|| panic!("{key} shows its hotkey {shortcut:?}"));
+        let gap = item[0] + item[2] - (hint.rect[0] + hint.rect[2]);
+        assert!(
+            (10.0..=20.0).contains(&gap),
+            "{key} hotkey sits at the right edge, {gap} px from it: {:?} in {item:?}",
+            hint.rect
+        );
+    }
+    for key in [
+        "insert-horizontal-lanes",
+        "insert-vertical-lanes",
+        "insert-database",
+        "insert-erd",
+        "insert-table",
+        "insert-timeline",
+        "insert-chart",
+        "insert-markdown",
+    ] {
+        let item = rect_of(&rt, key);
+        assert_eq!(
+            rt.elements()
+                .into_iter()
+                .filter(|e| inside(e.rect, item) && e.text.is_some())
+                .count(),
+            1,
+            "{key} shows only its label, with no empty hotkey"
+        );
     }
 }
 
@@ -738,10 +812,22 @@ fn arrow_end_controls_apply_all_cardinalities_and_real_none() {
 }
 
 #[test]
-fn a_wide_toolbar_shows_every_tool() {
+fn a_wide_toolbar_shows_the_rare_tools_inline() {
     let rt = rt_sized(state(), 1440.0, 900.0);
-    assert!(has(&rt, "tool-image"));
+    for key in [
+        "tool-stamps",
+        "tool-laser",
+        "tool-eyedropper",
+        "tool-region",
+        "tool-scene",
+    ] {
+        assert!(has(&rt, key), "{key} is on the wide toolbar");
+    }
     assert!(!has(&rt, "tool-more"));
+    assert!(
+        !has(&rt, "tool-image"),
+        "Image lives in the Insert menu only"
+    );
 }
 
 #[test]
@@ -1883,72 +1969,71 @@ fn model(id: &str, name: &str) -> crate::ai::Model {
 }
 
 #[test]
-fn the_settings_model_picker_lists_filters_and_selects_a_model() {
+fn the_setup_guide_steps_through_the_models_and_selects_one() {
     let mut s = state();
-    s.modal = Modal::Settings;
     s.models = vec![
-        crate::ai::Model {
-            vision: true,
-            variants: vec!["max".into(), "min".into()],
-            ..model("openai/gpt-6-luna", "GPT-6 Luna")
-        },
+        model("openai/gpt-6-luna", "GPT-6 Luna"),
         model("anthropic/claude-9", "Claude 9"),
     ];
+    s.open_setup_guide();
     let mut rt = rt_sized(s, 1200.0, 1600.0);
-    assert!(has(&rt, "settings-model-picker"));
-    assert!(!has(&rt, "settings-model-dropdown"));
+    assert_eq!(rt.state.modal, Modal::Setup);
+    assert!(has(&rt, "setup-model-pick"));
+    assert_eq!(rt.state.model_index, 0);
 
-    click(&mut rt, "settings-model-picker");
-    assert!(has(&rt, "settings-model-dropdown"));
-    assert!(has(&rt, "settings-model-search"));
-    assert!(has(&rt, "settings-model-option-default"));
-    assert!(has(&rt, "settings-model-openai/gpt-6-luna"));
-    assert!(has(&rt, "settings-model-anthropic/claude-9"));
-
-    rt.update(|s, _| s.model_search = rune::TextEdit::new("claude"));
-    rt.frame(0.016);
-    assert!(has(&rt, "settings-model-anthropic/claude-9"));
-    assert!(!has(&rt, "settings-model-openai/gpt-6-luna"));
-
-    click(&mut rt, "settings-model-anthropic/claude-9");
+    click(&mut rt, "setup-model-next");
+    assert_eq!(rt.state.model_index, 1);
+    click(&mut rt, "setup-model-previous");
+    click(&mut rt, "setup-model-next");
+    click(&mut rt, "setup-model-select");
     assert_eq!(rt.state.settings_model.text, "anthropic/claude-9");
-    assert!(!rt.state.model_picker_open);
-    assert!(!has(&rt, "settings-model-dropdown"));
 }
 
 #[test]
-fn the_settings_model_picker_can_return_to_the_server_default() {
+fn the_setup_guide_default_returns_to_the_server_default_model() {
+    let mut s = state();
+    s.models = vec![model("openai/gpt-6-luna", "GPT-6 Luna")];
+    s.open_setup_guide();
+    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna");
+    let mut rt = rt_sized(s, 1200.0, 1600.0);
+    click(&mut rt, "setup-default");
+    assert!(rt.state.settings_model.text.is_empty());
+}
+
+#[test]
+fn the_setup_guide_variant_button_cycles_the_model_variants() {
+    let mut s = state();
+    s.models = vec![crate::ai::Model {
+        variants: vec!["max".into(), "min".into()],
+        ..model("openai/gpt-6-luna", "GPT-6 Luna")
+    }];
+    s.open_setup_guide();
+    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna");
+    let mut rt = rt_sized(s, 1200.0, 1600.0);
+    assert!(has(&rt, "setup-variant"));
+
+    click(&mut rt, "setup-variant");
+    assert_eq!(rt.state.settings_model.text, "openai/gpt-6-luna#max");
+    click(&mut rt, "setup-variant");
+    assert_eq!(rt.state.settings_model.text, "openai/gpt-6-luna#min");
+    click(&mut rt, "setup-variant");
+    assert_eq!(rt.state.settings_model.text, "openai/gpt-6-luna");
+}
+
+#[test]
+fn the_settings_modal_points_to_the_setup_guide_instead_of_editing_the_model() {
     let mut s = state();
     s.modal = Modal::Settings;
     s.models = vec![model("openai/gpt-6-luna", "GPT-6 Luna")];
     s.settings_model = rune::TextEdit::new("openai/gpt-6-luna");
     let mut rt = rt_sized(s, 1200.0, 1600.0);
-    click(&mut rt, "settings-model-picker");
-    click(&mut rt, "settings-model-option-default");
-    assert!(rt.state.settings_model.text.is_empty());
-    assert!(!rt.state.model_picker_open);
-}
+    assert!(has(&rt, "settings-setup"));
+    assert!(!has(&rt, "settings-model-picker"));
+    assert!(!has(&rt, "settings-server"));
+    assert!(!has(&rt, "settings-models-refresh"));
 
-#[test]
-fn the_variant_chips_switch_the_selected_model_variant() {
-    let mut s = state();
-    s.modal = Modal::Settings;
-    s.models = vec![crate::ai::Model {
-        variants: vec!["max".into(), "min".into()],
-        ..model("openai/gpt-6-luna", "GPT-6 Luna")
-    }];
-    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna");
-    let mut rt = rt_sized(s, 1200.0, 1600.0);
-    assert!(has(&rt, "settings-variant-picker"));
-    assert!(has(&rt, "settings-variant-default"));
-    assert!(has(&rt, "settings-variant-max"));
-    assert!(has(&rt, "settings-variant-min"));
-
-    click(&mut rt, "settings-variant-max");
-    assert_eq!(rt.state.settings_model.text, "openai/gpt-6-luna#max");
-
-    click(&mut rt, "settings-variant-default");
-    assert_eq!(rt.state.settings_model.text, "openai/gpt-6-luna");
+    click(&mut rt, "settings-setup");
+    assert_eq!(rt.state.modal, Modal::Setup);
 }
 
 #[test]
@@ -1960,29 +2045,7 @@ fn the_ai_panel_model_chip_opens_settings() {
     assert!(has(&rt, "ai-panel-model"));
     click(&mut rt, "ai-panel-model");
     assert_eq!(rt.state.modal, Modal::Settings);
-    assert!(has(&rt, "settings-model-picker"));
-}
-
-#[test]
-fn picking_a_model_keeps_a_variant_only_when_the_new_model_offers_it() {
-    let mut s = state();
-    s.models = vec![
-        crate::ai::Model {
-            variants: vec!["max".into(), "min".into()],
-            ..model("openai/gpt-6-luna", "GPT-6 Luna")
-        },
-        crate::ai::Model {
-            variants: vec!["min".into()],
-            ..model("anthropic/claude-9", "Claude 9")
-        },
-    ];
-    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna#max");
-    s.pick_model("anthropic/claude-9");
-    assert_eq!(s.settings_model.text, "anthropic/claude-9");
-
-    s.settings_model = rune::TextEdit::new("openai/gpt-6-luna#min");
-    s.pick_model("anthropic/claude-9");
-    assert_eq!(s.settings_model.text, "anthropic/claude-9#min");
+    assert!(has(&rt, "settings-setup"));
 }
 
 // --- AI panel: layout, mode switching and the local Tidy. See ai_panel.rs. ---

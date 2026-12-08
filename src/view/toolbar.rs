@@ -565,9 +565,7 @@ pub(super) fn placement(w: f32) -> ToolbarLayout {
 enum MoreAction {
     Tool(Tool),
     Text,
-    Image,
     Stamps,
-    Ui,
 }
 type ToolSpec = (
     &'static str,
@@ -673,17 +671,10 @@ const PRIMARY_TOOLS: &[ToolSpec] = &[
     ),
 ];
 
+/// Tools that do not fit on the bar in every window. Insert actions (Image, Code card, UI
+/// components) live in the Insert menu only, so the two menus never offer the same thing twice.
 const MORE_TOOLS: &[ToolSpec] = &[
-    ("tool-image", "image", "Image", "I", MoreAction::Image),
-    (
-        "tool-code",
-        "code",
-        "Code card",
-        "`",
-        MoreAction::Tool(Tool::Code),
-    ),
     ("tool-stamps", "stamps", "Stamps", "", MoreAction::Stamps),
-    ("tool-ui", "ui", "UI primitive", "U", MoreAction::Ui),
     (
         "tool-laser",
         "laser",
@@ -721,20 +712,13 @@ fn run_more(s: &mut AppState, action: MoreAction, tx: &mut rune::Tx) {
     match action {
         MoreAction::Tool(tool) => s.run(Command::SelectTool(tool), tx),
         MoreAction::Text => s.run(Command::OpenText, tx),
-        MoreAction::Image => s.run(Command::ImportImage, tx),
         MoreAction::Stamps => s.open_stamps(),
-        MoreAction::Ui => {
-            if s.modal == Modal::None {
-                s.modal = Modal::Picker
-            }
-        }
     }
 }
 
 fn action_active(s: &AppState, action: MoreAction) -> bool {
     match action {
         MoreAction::Tool(tool) => s.tool == tool,
-        MoreAction::Ui => s.modal == Modal::Picker,
         _ => false,
     }
 }
@@ -966,67 +950,93 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette, w: f32) -> El {
 pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
     use crate::app::InsertKind;
     use crate::scene::LaneOrientation;
-    let item = |key: &'static str, label: &'static str| {
+    // The key that inserts the same thing from the keyboard, shown at the right edge as a keycap
+    // so each hint reads as a key rather than as a stray character.
+    let keycap = |keys: &'static str| {
         row()
+            .px(6.0)
+            .py(1.0)
+            .radius(5.0)
+            .fill(p.wash)
+            .border(1.0, p.border)
+            .child(
+                text(keys)
+                    .font(rune::tok::TextStyle::new(11.0, 600.0).mono())
+                    .color(p.ink)
+                    .max_lines(1),
+            )
+    };
+    let item = |key: &'static str, label: &'static str, shortcut: &'static str| {
+        let row = row()
             .key(key)
             .px(10.0)
             .py(7.0)
+            .items_center()
             .radius(6.0)
             .role("menuitem")
             .label(label)
             .focusable(true)
-            .child(text(label).font(type_::BODY).color(p.ink))
+            .child(text(label).font(type_::BODY).color(p.ink));
+        if shortcut.is_empty() {
+            row
+        } else {
+            row.child(el().grow(1.0)).child(keycap(shortcut))
+        }
     };
     let body = col()
         .key("diagram-menu-list")
         .padding(6.0)
         .gap(1.0)
         .child(
-            item("insert-horizontal-lanes", "Horizontal swimlanes").on_press(|s: &mut AppState| {
-                s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal))
-            }),
+            item("insert-horizontal-lanes", "Horizontal swimlanes", "").on_press(
+                |s: &mut AppState| {
+                    s.configure_insert(InsertKind::Lanes(LaneOrientation::Horizontal))
+                },
+            ),
         )
         .child(
-            item("insert-vertical-lanes", "Vertical swimlanes").on_press(|s: &mut AppState| {
+            item("insert-vertical-lanes", "Vertical swimlanes", "").on_press(|s: &mut AppState| {
                 s.configure_insert(InsertKind::Lanes(LaneOrientation::Vertical))
             }),
         )
         .child(
-            item("insert-database", "Database cylinder").on_press(|s: &mut AppState| {
+            item("insert-database", "Database cylinder", "").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert("database");
             }),
         )
         .child(
-            item("insert-erd", "ERD table")
+            item("insert-erd", "ERD table", "")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Erd)),
         )
         .child(
-            item("insert-table", "Table")
+            item("insert-table", "Table", "")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Table)),
         )
         .child(
-            item("insert-timeline", "Timeline")
+            item("insert-timeline", "Timeline", "")
                 .on_press(|s: &mut AppState| s.configure_insert(InsertKind::Timeline)),
         )
-        .child(item("insert-chart", "Chart").on_press(|s: &mut AppState| {
-            s.popover = None;
-            s.insert_chart();
-        }))
         .child(
-            item("insert-markdown", "Markdown note").on_press(|s: &mut AppState| {
+            item("insert-chart", "Chart", "").on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.insert_chart();
+            }),
+        )
+        .child(
+            item("insert-markdown", "Markdown note", "").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert_markdown();
             }),
         )
         .child(
-            item("insert-code", "Code card").on_press(|s: &mut AppState| {
+            item("insert-code", "Code card", "Backtick").on_press(|s: &mut AppState| {
                 s.popover = None;
                 s.insert("code");
             }),
         )
         .child(
-            item("insert-ui", "UI components").on_press(|s: &mut AppState| {
+            item("insert-ui", "UI components", "U").on_press(|s: &mut AppState| {
                 s.popover = None;
                 if s.modal == Modal::None {
                     s.modal = Modal::Picker;
@@ -1034,7 +1044,7 @@ pub(super) fn diagram_menu(p: &Palette, w: f32, h: f32) -> El {
             }),
         )
         .child(
-            item("insert-image", "Image").on_press_tx(|s: &mut AppState, tx| {
+            item("insert-image", "Image", "I").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
                 s.run(Command::ImportImage, tx);
             }),
@@ -1221,20 +1231,25 @@ mod tests {
     fn the_toolbar_keycaps_match_the_keys_that_select_laser_and_eyedropper() {
         assert_eq!(shortcut("Laser pointer"), "Q");
         assert_eq!(shortcut("Eyedropper"), "Y");
-        assert_eq!(shortcut("Image"), "I");
     }
 
     #[test]
-    fn stamps_and_image_have_different_icons() {
-        let glyph = |name: &str| {
-            MORE_TOOLS
-                .iter()
-                .find(|item| item.2 == name)
-                .unwrap_or_else(|| panic!("{name} is in the toolbar"))
-                .1
-        };
-        assert_ne!(glyph("Stamps"), glyph("Image"));
-        assert_eq!(glyph("Stamps"), "stamps");
+    fn every_more_tool_has_its_own_icon() {
+        let mut seen = std::collections::HashSet::new();
+        for item in MORE_TOOLS {
+            assert!(seen.insert(item.1), "{} shares its icon", item.2);
+        }
+        assert_eq!(MORE_TOOLS[0].1, "stamps");
+    }
+
+    #[test]
+    fn insert_actions_are_not_repeated_in_the_tools_menu() {
+        for name in ["Image", "Code card"] {
+            assert!(
+                MORE_TOOLS.iter().all(|item| item.2 != name),
+                "{name} is offered by both Insert and the tools menu"
+            );
+        }
     }
 
     #[test]

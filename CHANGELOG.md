@@ -27,6 +27,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - The data, config, state and cache folders are unified in one module, `src/paths.rs`, which every part of the app uses. On Windows and macOS they follow the usual system folders. On Linux the paths do not change, so an existing installation keeps its files where they are.
 - The install script is now a thin wrapper: the install logic lives in the program, so Linux, macOS and Windows share one implementation and its tests.
 - The launcher entry, the icon and the OpenCode skill are written from the installed program, not from the checkout, so they stay valid after the checkout moves or is cleaned.
+- The Insert menu shows the keyboard key beside every action that has one (Backtick, U, I). Image, Code card and UI components are no longer repeated in the toolbar's More menu, so each action has one home.
 
 ### Upgrade notes
 

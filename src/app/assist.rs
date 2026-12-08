@@ -388,60 +388,6 @@ impl AppState {
         self.model_search = TextEdit::new("");
     }
 
-    /// Pick a model in Settings, keeping a variant the new model also offers.
-    pub fn pick_model(&mut self, id: &str) {
-        let base = id.split('#').next().unwrap_or(id);
-        let previous = self
-            .settings_model
-            .text
-            .split_once('#')
-            .map(|(_, variant)| variant.to_owned());
-        let variants = self
-            .models
-            .iter()
-            .find(|m| m.id == base)
-            .map(|m| m.variants.clone())
-            .unwrap_or_default();
-        let keep = previous.filter(|v| variants.iter().any(|x| x == v));
-        self.settings_model = TextEdit::new(match keep {
-            Some(variant) => format!("{base}#{variant}"),
-            None => base.to_owned(),
-        });
-        self.model_picker_open = false;
-    }
-
-    /// Use the server's default model instead of a specific one.
-    pub fn pick_server_default(&mut self) {
-        self.settings_model = TextEdit::new("");
-        self.model_picker_open = false;
-    }
-
-    /// Pick a reasoning variant of the current model; None restores its default.
-    pub fn pick_variant(&mut self, variant: Option<&str>) {
-        let base = self
-            .settings_model
-            .text
-            .split('#')
-            .next()
-            .unwrap_or("")
-            .to_owned();
-        if base.is_empty() {
-            return;
-        }
-        self.settings_model = TextEdit::new(match variant {
-            Some(v) if !v.is_empty() => format!("{base}#{v}"),
-            _ => base,
-        });
-    }
-
-    /// Expand or collapse the Settings model picker, clearing its filter as it opens.
-    pub fn toggle_model_picker(&mut self) {
-        self.model_picker_open = !self.model_picker_open;
-        if self.model_picker_open {
-            self.model_search = TextEdit::new("");
-        }
-    }
-
     pub fn choose_model(&mut self) {
         if let Some(model) = self.models.get(self.model_index) {
             self.settings_model = TextEdit::new(model.id.clone());

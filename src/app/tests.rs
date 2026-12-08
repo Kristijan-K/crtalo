@@ -3860,6 +3860,35 @@ fn wheel_over_a_short_card_or_empty_canvas_pans_as_before() {
 }
 
 #[test]
+fn the_wheel_scrolls_an_open_dialog_and_leaves_the_canvas_still() {
+    let mut s = wheel_state();
+    s.modal = Modal::Settings;
+    let before = s.store.document.viewport.clone();
+    assert!(!s.wheel(WheelEvent::new(0.0, -40.0).at(200.0, 180.0)));
+    assert_eq!(
+        s.store.document.viewport, before,
+        "the dialog takes the wheel"
+    );
+}
+
+#[test]
+fn a_wheel_over_a_side_panel_scrolls_the_panel_and_not_the_canvas() {
+    let mut s = wheel_state();
+    s.chrome.borrow_mut().push([600.0, 0.0, 900.0, 400.0]);
+    let before = s.store.document.viewport.clone();
+    assert!(!s.wheel(WheelEvent::new(0.0, -40.0).at(700.0, 200.0)));
+    assert_eq!(
+        s.store.document.viewport, before,
+        "the panel takes the wheel"
+    );
+    assert!(s.wheel(WheelEvent::new(0.0, -40.0).at(10.0, 10.0)));
+    assert_eq!(
+        s.store.document.viewport.pan_y, -40.0,
+        "the canvas outside still pans"
+    );
+}
+
+#[test]
 fn a_card_at_its_end_lets_the_wheel_pan_the_canvas() {
     let mut s = wheel_state();
     let max = crate::geometry::markdown_max_scroll(&s.store.document.elements[0]);

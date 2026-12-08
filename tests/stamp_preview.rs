@@ -28,12 +28,9 @@ fn picker_draws_the_saved_stamps_image() {
     });
     std::fs::write(library.join("photo.rune-canvas.json"), stamp.to_string()).unwrap();
     let script = dir.join("script.json");
-    // At 1200 points the responsive toolbar keeps Stamps in More.
-    std::fs::write(
-        &script,
-        r#"[{"t":0,"type":"click","key":"tool-more"},{"t":0.3,"type":"click","key":"more-tool-stamps"}]"#,
-    )
-    .unwrap();
+    // At 1200 points the toolbar is wide, so Stamps sits on the bar itself; in a narrow
+    // window the same button lives in the More flyout.
+    std::fs::write(&script, r#"[{"t":0,"type":"click","key":"tool-stamps"}]"#).unwrap();
     let picture = dir.join("picker.png");
     let result = Command::new(env!("CARGO_BIN_EXE_opendraw"))
         .args(["--script"])

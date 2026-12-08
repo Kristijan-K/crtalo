@@ -802,7 +802,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "image", "picture", "photo", "PNG", "JPEG", "WebP", "SVG", "import", "asset", "file",
         ],
         steps: &[
-            "Press I, or choose Image in the toolbar's More menu.",
+            "Press I, or choose Image in the Insert menu.",
             "Pick a PNG, JPEG, WebP, or SVG file.",
             "The picture lands centred on the pointer and joins the assets.",
             "Limits: 32 MB, 8,192 pixels a side, 48 million pixels total.",
