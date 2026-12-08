@@ -4,9 +4,12 @@ mod ink;
 pub mod overlay;
 pub mod tiles;
 
-pub(crate) mod cards;
+mod cards;
 mod shapes;
-pub(crate) use cards::{CodeTheme, SPOTLIGHT_DIM, code_theme};
+pub(crate) use cards::{
+    CodeTheme, SPOTLIGHT_DIM, code_theme, frame_title_color, frame_title_place, lane_title_color,
+    lane_title_place,
+};
 #[cfg(test)]
 pub(crate) use ink::ink_builds;
 pub(crate) mod text;

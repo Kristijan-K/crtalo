@@ -8,9 +8,8 @@ use super::Palette;
 use crate::app::text::font_family;
 use crate::app::{AppState, Modal};
 use crate::geometry;
-use crate::render::Theme;
-use crate::render::cards;
 use crate::render::text::{self as typeset, Placed, Type};
+use crate::render::{self, Theme};
 use crate::scene::{Align, Element, Font};
 use crate::shortcut_text::shortcut_label;
 use rune::{Color, El, Key, col, el, text, text_input};
@@ -125,11 +124,11 @@ fn label_place(
             return ([0.0, 0.0], placed, theme.label(target));
         }
     } else if target.kind == "frame" {
-        let placed = cards::frame_title_place(target, content);
-        return (origin, placed, cards::frame_title_color(target, theme));
+        let placed = render::frame_title_place(target, content);
+        return (origin, placed, render::frame_title_color(target, theme));
     } else if target.kind == "lane" {
-        let placed = cards::lane_title_place(target, content);
-        return (origin, placed, cards::lane_title_color(target, theme));
+        let placed = render::lane_title_place(target, content);
+        return (origin, placed, render::lane_title_color(target, theme));
     } else if let Some(placed) = typeset::place_text(target, content) {
         return (origin, placed, theme.label(target));
     }
@@ -445,8 +444,8 @@ mod tests {
             // A frame and a lane draw their titles in their own bands, with the functions the
             // renderer uses; every other label is placed by `place`, as the canvas places it.
             let saved = match kind {
-                "frame" => cards::frame_title_place(&e, "Payment service"),
-                "lane" => cards::lane_title_place(&e, "Payment service"),
+                "frame" => render::frame_title_place(&e, "Payment service"),
+                "lane" => render::lane_title_place(&e, "Payment service"),
                 _ => typeset::place(&e).expect("the label fits its box"),
             };
             let rt = open(e.clone(), "Payment service");
