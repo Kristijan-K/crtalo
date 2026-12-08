@@ -4392,9 +4392,11 @@ fn click_click_with_the_arrow_tool_binds_a_connector_in_one_undo_step() {
     let bindings = arrows[0].bindings.as_ref().unwrap();
     assert_eq!(bindings.start_id.as_deref(), Some("a"));
     assert_eq!(bindings.end_id.as_deref(), Some("b"));
-    assert!(
-        rt.state.tool == Tool::Select,
-        "the tool returns to select, as after a drag"
+    // The arrow tool stays active, so the next arrow needs no tool pick; the new one stays selected.
+    assert_eq!(
+        rt.state.tool,
+        Tool::Arrow,
+        "the arrow tool stays active after a click"
     );
     assert_eq!(rt.state.selected, vec![arrows[0].id.clone()]);
     // One undo removes the connector and nothing else.

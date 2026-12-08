@@ -58,8 +58,18 @@ impl Tool {
     }
 }
 
+/// The colour the highlighter draws in when its remembered colour is `auto`. It is the yellow of
+/// the highlighter icon, so a highlighter is never mistaken for theme ink.
+pub const HIGHLIGHT_COLOUR: &str = "#f2c94c";
+
 /// The style and stroke settings a new element is drawn with. The chrome agent's style panel
 /// changes these; everything that creates an element reads them.
+///
+/// The width and hand are remembered per family of tool, so a thick pen does not make thick
+/// boxes and arrows: the pen's values are the top-level `width` and `hand`; the highlighter,
+/// shapes and connectors have their own (`highlight`, `shape`, `connector`). The stroke colour
+/// is shared by the pen, shapes and connectors, while the highlighter keeps its own colour in
+/// `highlight.stroke`. Use `width_for`, `hand_for` and `stroke_for` to read the family of a tool.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Defaults {
     pub stroke: String,
@@ -76,6 +86,33 @@ pub struct Defaults {
     pub route: Route,
     pub arrow_start: Option<Arrowhead>,
     pub arrow_end: Option<Arrowhead>,
+    /// Rectangles, ellipses and diamonds.
+    pub shape: ShapeDefaults,
+    /// Lines and arrows.
+    pub connector: ConnectorDefaults,
+    /// The highlighter tool.
+    pub highlight: HighlightDefaults,
+}
+
+/// The width and hand a box shape is drawn with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeDefaults {
+    pub width: f32,
+    pub hand: Hand,
+}
+
+/// The width a line or arrow is drawn with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ConnectorDefaults {
+    pub width: f32,
+}
+
+/// The colour and width of the highlighter. Its colour is separate from the pen's, so picking a
+/// swatch for the pen does not repaint the highlighter, and the other way round.
+#[derive(Clone, Debug, PartialEq)]
+pub struct HighlightDefaults {
+    pub stroke: String,
+    pub width: f32,
 }
 
 impl Default for Defaults {
@@ -99,21 +136,33 @@ impl Default for Defaults {
             route: s.route,
             arrow_start: s.arrow_start,
             arrow_end: s.arrow_end,
+            // Boxes and connectors start a little thinner than the pen, which is for writing.
+            shape: ShapeDefaults {
+                width: 1.5,
+                hand: Hand::Sketch,
+            },
+            connector: ConnectorDefaults { width: 1.5 },
+            highlight: HighlightDefaults {
+                stroke: HIGHLIGHT_COLOUR.into(),
+                width: 18.0,
+            },
         }
     }
 }
 
 impl Defaults {
     /// A new element at `x, y` (its centre, as `Element::new` takes it). The current stroke
-    /// colour and width, opacity and fill style are applied wherever the kind draws with them:
-    /// boxes take the fill and the hand, while lines, arrows, text and freehand strokes take the
-    /// stroke colour. Each kind keeps its own structural look (a sticky note's colour, a table's
-    /// rule).
+    /// colour and opacity and fill style are applied wherever the kind draws with them: boxes take
+    /// the fill, their own width and hand, while lines and arrows take the connector width, and
+    /// freehand strokes take the pen's width and hand. Lines, arrows, text and freehand strokes
+    /// take the stroke colour. Each kind keeps its own structural look (a sticky note's colour, a
+    /// table's rule).
     pub fn element(&self, kind: &str, x: f32, y: f32) -> Element {
         let mut e = Element::new(kind, x, y);
-        if matches!(kind, "rect" | "ellipse" | "diamond") {
+        let is_box = matches!(kind, "rect" | "ellipse" | "diamond");
+        if is_box {
             e.style.fill = self.fill.clone();
-            e.hand = (self.hand != Hand::Clean).then_some(self.hand);
+            e.hand = (self.shape.hand != Hand::Clean).then_some(self.shape.hand);
         }
         if matches!(
             kind,
@@ -121,7 +170,11 @@ impl Defaults {
         ) {
             e.style.stroke = self.stroke.clone();
         }
-        e.style.stroke_width = self.width;
+        e.style.stroke_width = match kind {
+            "rect" | "ellipse" | "diamond" => self.shape.width,
+            "line" | "arrow" => self.connector.width,
+            _ => self.width,
+        };
         e.style.opacity = self.opacity;
         if matches!(kind, "rect" | "ellipse" | "diamond" | "freehand") {
             e.style.fill_style = self.fill_style;
@@ -142,6 +195,84 @@ impl Defaults {
             e.hand = (self.hand != Hand::Clean).then_some(self.hand);
         }
         e
+    }
+
+    /// The width `tool` draws with: the highlighter's, a box's, a connector's, or the pen's for
+    /// every other tool.
+    pub fn width_for(&self, tool: Tool) -> f32 {
+        match tool {
+            Tool::Highlighter => self.highlight.width,
+            Tool::Rect | Tool::Ellipse | Tool::Diamond => self.shape.width,
+            Tool::Line | Tool::Arrow => self.connector.width,
+            _ => self.width,
+        }
+    }
+
+    /// Remembers `width` for `tool`'s family. See `width_for`.
+    pub fn set_width_for(&mut self, tool: Tool, width: f32) {
+        match tool {
+            Tool::Highlighter => self.highlight.width = width,
+            Tool::Rect | Tool::Ellipse | Tool::Diamond => self.shape.width = width,
+            Tool::Line | Tool::Arrow => self.connector.width = width,
+            _ => self.width = width,
+        }
+    }
+
+    /// The hand `tool` draws with. Only boxes have their own; the rest use the pen's.
+    pub fn hand_for(&self, tool: Tool) -> Hand {
+        match tool {
+            Tool::Rect | Tool::Ellipse | Tool::Diamond => self.shape.hand,
+            _ => self.hand,
+        }
+    }
+
+    /// Remembers `hand` for `tool`'s family. See `hand_for`.
+    pub fn set_hand_for(&mut self, tool: Tool, hand: Hand) {
+        match tool {
+            Tool::Rect | Tool::Ellipse | Tool::Diamond => self.shape.hand = hand,
+            _ => self.hand = hand,
+        }
+    }
+
+    /// The stroke colour `tool` draws with: the highlighter's own colour, or the shared one.
+    pub fn stroke_for(&self, tool: Tool) -> &str {
+        match tool {
+            Tool::Highlighter => &self.highlight.stroke,
+            _ => &self.stroke,
+        }
+    }
+
+    /// The colour and width a freehand stroke is drawn with: the pen's, or the highlighter's own
+    /// when `highlighter`, where `auto` is its default yellow. The live preview and the committed
+    /// stroke both read this, so the stroke does not change on release.
+    pub fn freehand_look(&self, highlighter: bool) -> (String, f32) {
+        if highlighter {
+            let colour = match self.highlight.stroke.as_str() {
+                "auto" => HIGHLIGHT_COLOUR.to_owned(),
+                colour => colour.to_owned(),
+            };
+            (colour, self.highlight.width)
+        } else {
+            (self.stroke.clone(), self.width)
+        }
+    }
+
+    /// The colour and width a line or arrow is drawn with: the shared stroke colour and the
+    /// connector's width. The live preview and the committed connector both read this.
+    pub fn connector_look(&self) -> (String, f32) {
+        (self.stroke.clone(), self.connector.width)
+    }
+
+    /// Remembers `colour` for `tool`: the highlighter keeps its own, every other tool shares the
+    /// stroke colour. Picking `auto` with the highlighter means its default yellow.
+    pub fn set_stroke_for(&mut self, tool: Tool, colour: &str) {
+        match tool {
+            Tool::Highlighter if colour == "auto" => {
+                self.highlight.stroke = HIGHLIGHT_COLOUR.into();
+            }
+            Tool::Highlighter => self.highlight.stroke = colour.to_owned(),
+            _ => self.stroke = colour.to_owned(),
+        }
     }
 }
 
@@ -499,5 +630,60 @@ mod default_element_tests {
         for kind in ["text", "line", "arrow", "freehand"] {
             assert_eq!(d.element(kind, 0.0, 0.0).style.stroke, "#123456", "{kind}");
         }
+    }
+
+    #[test]
+    fn the_pen_width_does_not_reach_boxes_or_connectors() {
+        let d = Defaults {
+            width: 16.0,
+            hand: Hand::Clean,
+            ..Defaults::default()
+        };
+        for kind in ["rect", "ellipse", "diamond"] {
+            let e = d.element(kind, 0.0, 0.0);
+            assert_eq!(e.style.stroke_width, 1.5, "{kind} width");
+            assert_eq!(e.hand, Some(Hand::Sketch), "{kind} keeps its own hand");
+        }
+        for kind in ["line", "arrow"] {
+            assert_eq!(d.element(kind, 0.0, 0.0).style.stroke_width, 1.5, "{kind}");
+        }
+        assert_eq!(d.element("freehand", 0.0, 0.0).style.stroke_width, 16.0);
+        assert_eq!(d.element("freehand", 0.0, 0.0).hand, None);
+    }
+
+    #[test]
+    fn each_family_remembers_its_own_width_and_only_that() {
+        let mut d = Defaults::default();
+        d.set_width_for(Tool::Rect, 4.0);
+        d.set_width_for(Tool::Arrow, 3.0);
+        d.set_width_for(Tool::Highlighter, 22.0);
+        d.set_width_for(Tool::Pen, 9.0);
+        assert_eq!(d.width_for(Tool::Ellipse), 4.0, "shapes share one width");
+        assert_eq!(d.width_for(Tool::Line), 3.0);
+        assert_eq!(d.width_for(Tool::Highlighter), 22.0);
+        assert_eq!(d.width_for(Tool::Pen), 9.0);
+        assert_eq!(d.element("rect", 0.0, 0.0).style.stroke_width, 4.0);
+        assert_eq!(d.element("freehand", 0.0, 0.0).style.stroke_width, 9.0);
+    }
+
+    #[test]
+    fn hand_is_remembered_for_boxes_and_the_pen_separately() {
+        let mut d = Defaults::default();
+        d.set_hand_for(Tool::Diamond, Hand::Loose);
+        assert_eq!(d.hand_for(Tool::Rect), Hand::Loose);
+        assert_eq!(d.hand_for(Tool::Pen), Hand::Sketch);
+        d.set_hand_for(Tool::Pen, Hand::Mine);
+        assert_eq!(d.hand_for(Tool::Ellipse), Hand::Loose);
+    }
+
+    #[test]
+    fn the_highlighter_keeps_its_own_colour_and_auto_means_its_yellow() {
+        let mut d = Defaults::default();
+        d.set_stroke_for(Tool::Pen, "#e03131");
+        assert_eq!(d.stroke_for(Tool::Pen), "#e03131");
+        assert_eq!(d.stroke_for(Tool::Highlighter), HIGHLIGHT_COLOUR);
+        d.set_stroke_for(Tool::Highlighter, "auto");
+        assert_eq!(d.stroke_for(Tool::Highlighter), HIGHLIGHT_COLOUR);
+        assert_eq!(d.stroke_for(Tool::Pen), "#e03131");
     }
 }

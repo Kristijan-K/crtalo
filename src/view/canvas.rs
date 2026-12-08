@@ -165,7 +165,7 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     overlays = super::scenes::overlay(overlays, s, p, w, h, &overlay_viewport);
     overlays = changes(overlays, s, p, w, h, &overlay_viewport);
     overlays = gesture_preview(overlays, s, context, theme, w, h, &overlay_viewport);
-    overlays = connector_preview(overlays, s, p, w, h, &overlay_viewport);
+    overlays = connector_preview(overlays, s, p, theme, w, h, &overlay_viewport);
     overlays = marquee(overlays, s, p, w, h, &overlay_viewport);
     overlays = region(overlays, s, p, w, h, &overlay_viewport);
     overlays = claim_frames(overlays, s, p, w, h, &overlay_viewport);
@@ -197,6 +197,12 @@ fn gesture_preview(
     h: f32,
     viewport: &Viewport,
 ) -> El {
+    let Some((colour, width)) = preview_look(s) else {
+        return root;
+    };
+    let base = theme.color(&colour);
+    // The opacity is the one the committed stroke keeps, with no cap.
+    let color = base.alpha(base.a * s.defaults.opacity);
     if let Some((points, time_ms)) = s.gesture_pen() {
         if points.len() < 2 {
             return root;
@@ -209,7 +215,7 @@ fn gesture_preview(
             closed: false,
             brush,
             hand: &hand,
-            size: s.defaults.width,
+            size: width,
             pressure: &[],
             tilt: &[],
             time_ms,
@@ -217,14 +223,6 @@ fn gesture_preview(
             natural: true,
         });
         let zoom = context.viewport.zoom;
-        // The preview is drawn with the opacity the committed stroke will keep.
-        let opacity = if brush == crate::scene::Brush::Highlighter {
-            s.defaults.opacity.min(0.55)
-        } else {
-            s.defaults.opacity
-        };
-        let base = theme.color(&s.defaults.stroke);
-        let color = base.alpha(base.a * opacity);
         let mut shape = Shape::new();
         for pair in stroke.samples.windows(2) {
             if pair[0].width <= 0.0 || pair[1].width <= 0.0 {
@@ -248,9 +246,7 @@ fn gesture_preview(
             .map(|p| to_screen(viewport, p[0], p[1]))
             .collect();
         // A connector preview matches the committed line's width, colour and opacity.
-        let width = (s.defaults.width * context.viewport.zoom).max(0.7);
-        let base = theme.color(&s.defaults.stroke);
-        let color = base.alpha(base.a * s.defaults.opacity);
+        let width = (width * context.viewport.zoom).max(0.7);
         root = root.child(
             canvas(Shape::new().stroke(points, width, color))
                 .key("gesture-preview")
@@ -261,12 +257,25 @@ fn gesture_preview(
     root
 }
 
+/// The colour and width of the stroke or connector in progress, as the commit will keep them. Both
+/// the preview and the tests read this, so they cannot drift apart from the commit.
+pub(crate) fn preview_look(s: &AppState) -> Option<(String, f32)> {
+    if s.gesture_pen().is_some() {
+        return Some(s.defaults.freehand_look(s.gesture_highlighter()));
+    }
+    if s.gesture_points().is_some() || s.connector_pending() {
+        return Some(s.defaults.connector_look());
+    }
+    None
+}
+
 /// The connector a drag or a waiting click is placing: a waiting click's line to the pointer, and
 /// an outline on each shape it would bind to, so the binding shows before the click or release.
 fn connector_preview(
     mut root: El,
     s: &AppState,
     p: &Palette,
+    theme: &Theme,
     w: f32,
     h: f32,
     viewport: &Viewport,
@@ -277,9 +286,18 @@ fn connector_preview(
     let index = Index::new(&s.store.document);
     let mut shape = Shape::new();
     if draft.pending {
+        // The waiting line is the connector the second click will commit, in its colour and width.
+        let (colour, width) = s.defaults.connector_look();
+        let base = theme.color(&colour);
         let a = to_screen(viewport, draft.start[0], draft.start[1]);
         let b = to_screen(viewport, draft.end[0], draft.end[1]);
-        shape = shape.line(a, b, 2.0, LineCap::Round, p.accent);
+        shape = shape.line(
+            a,
+            b,
+            (width * viewport.zoom).max(0.7),
+            LineCap::Round,
+            base.alpha(base.a * s.defaults.opacity),
+        );
     }
     let mut outlined = false;
     for id in [&draft.start_id, &draft.end_id].into_iter().flatten() {
@@ -702,5 +720,181 @@ fn handle_key(handle: Handle) -> &'static str {
         Handle::Se => "se",
         Handle::Sw => "sw",
         Handle::Rotate => "rotate",
+    }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::preview_look;
+    use crate::app::tests::{rt_for, state};
+    use crate::app::{AppState, Tool};
+    use crate::scene::{Element, Hand};
+    use rune::Runtime;
+
+    /// The element the last commit added.
+    fn last(rt: &Runtime<AppState>) -> Element {
+        rt.state
+            .store
+            .document
+            .elements
+            .last()
+            .expect("an element was committed")
+            .clone()
+    }
+
+    /// Asserts that the preview shows the colour and width the commit keeps.
+    fn assert_matches_commit(preview: (String, f32), committed: &Element) {
+        assert_eq!(
+            preview.0, committed.style.stroke,
+            "{} colour",
+            committed.kind
+        );
+        assert!(
+            (preview.1 - committed.style.stroke_width).abs() < 1e-4,
+            "{} width: preview {} committed {}",
+            committed.kind,
+            preview.1,
+            committed.style.stroke_width
+        );
+    }
+
+    #[test]
+    fn a_pen_stroke_previews_the_colour_and_width_it_commits() {
+        let mut s = state();
+        s.tool = Tool::Pen;
+        s.defaults.stroke = "#123456".into();
+        s.defaults.width = 7.0;
+        s.defaults.opacity = 0.8;
+        let mut rt = rt_for(s);
+        rt.pointer_down(500.0, 400.0);
+        rt.frame(0.02);
+        rt.pointer_move(560.0, 430.0);
+        rt.frame(0.02);
+        rt.pointer_move(620.0, 400.0);
+        rt.frame(0.02);
+        let preview = preview_look(&rt.state).expect("a pen stroke is in progress");
+        rt.pointer_up(620.0, 400.0);
+        rt.frame(0.02);
+        let committed = last(&rt);
+        assert_eq!(committed.kind, "freehand");
+        assert_matches_commit(preview, &committed);
+        assert_eq!(
+            committed.style.opacity, 0.8,
+            "no highlighter cap on the pen"
+        );
+    }
+
+    #[test]
+    fn a_highlighter_stroke_previews_its_own_colour_width_and_opacity() {
+        let mut s = state();
+        s.tool = Tool::Highlighter;
+        // The pen's colour and width must not reach the highlighter.
+        s.defaults.stroke = "#e03131".into();
+        s.defaults.width = 3.0;
+        s.defaults.opacity = 1.0;
+        let mut rt = rt_for(s);
+        rt.pointer_down(500.0, 400.0);
+        rt.frame(0.02);
+        rt.pointer_move(560.0, 420.0);
+        rt.frame(0.02);
+        rt.pointer_move(620.0, 400.0);
+        rt.frame(0.02);
+        let preview = preview_look(&rt.state).expect("a highlighter stroke is in progress");
+        assert_eq!(preview, ("#f2c94c".to_owned(), 18.0), "auto is the yellow");
+        rt.pointer_up(620.0, 400.0);
+        rt.frame(0.02);
+        let committed = last(&rt);
+        assert_matches_commit(preview, &committed);
+        assert_eq!(
+            committed.style.opacity, 1.0,
+            "no 0.55 cap on the preview or commit"
+        );
+    }
+
+    #[test]
+    fn a_highlighter_stroke_in_a_chosen_colour_previews_that_colour() {
+        let mut s = state();
+        s.tool = Tool::Highlighter;
+        s.set_stroke("#2b8a3e");
+        s.defaults.highlight.width = 24.0;
+        let mut rt = rt_for(s);
+        rt.pointer_down(500.0, 400.0);
+        rt.frame(0.02);
+        rt.pointer_move(620.0, 400.0);
+        rt.frame(0.02);
+        let preview = preview_look(&rt.state).expect("in progress");
+        rt.pointer_up(620.0, 400.0);
+        rt.frame(0.02);
+        assert_matches_commit(preview, &last(&rt));
+    }
+
+    #[test]
+    fn a_connector_drag_previews_the_connector_width_and_the_commit_keeps_it() {
+        let mut s = state();
+        s.tool = Tool::Arrow;
+        s.defaults.set_width_for(Tool::Arrow, 6.0);
+        s.defaults.width = 16.0; // the pen is much thicker
+        let mut rt = rt_for(s);
+        rt.pointer_down(450.0, 450.0);
+        rt.frame(0.02);
+        rt.pointer_move(550.0, 450.0);
+        rt.frame(0.02);
+        rt.pointer_move(650.0, 450.0);
+        rt.frame(0.02);
+        let preview = preview_look(&rt.state).expect("a connector is in progress");
+        assert_eq!(preview.1, 6.0);
+        rt.pointer_up(650.0, 450.0);
+        rt.frame(0.02);
+        let committed = last(&rt);
+        assert_eq!(committed.kind, "arrow");
+        assert_matches_commit(preview, &committed);
+    }
+
+    #[test]
+    fn a_click_click_connector_previews_the_connector_it_commits() {
+        let mut s = state();
+        s.tool = Tool::Line;
+        s.defaults.set_width_for(Tool::Line, 4.0);
+        s.defaults.width = 16.0;
+        let mut rt = rt_for(s);
+        rt.pointer_down(450.0, 450.0);
+        rt.frame(0.02);
+        rt.pointer_up(450.0, 450.0);
+        rt.frame(0.02);
+        rt.pointer_move(650.0, 450.0);
+        rt.frame(0.02);
+        rt.frame(0.02);
+        let preview = preview_look(&rt.state).expect("the waiting line is previewed");
+        rt.pointer_down(650.0, 450.0);
+        rt.frame(0.02);
+        rt.pointer_up(650.0, 450.0);
+        rt.frame(0.02);
+        let committed = last(&rt);
+        assert_eq!(committed.kind, "line");
+        assert_matches_commit(preview, &committed);
+    }
+
+    #[test]
+    fn a_shape_drag_already_draws_the_element_it_commits() {
+        let mut s = state();
+        s.tool = Tool::Rect;
+        s.defaults.width = 16.0;
+        let mut rt = rt_for(s);
+        rt.pointer_down(500.0, 420.0);
+        rt.frame(0.02);
+        rt.pointer_move(560.0, 460.0);
+        rt.frame(0.02);
+        rt.pointer_move(600.0, 480.0);
+        rt.frame(0.02);
+        rt.frame(0.02);
+        let during = last(&rt);
+        assert_eq!(during.kind, "rect");
+        assert_eq!(during.style.stroke_width, 1.5);
+        assert_eq!(during.hand, Some(Hand::Sketch));
+        rt.pointer_up(600.0, 480.0);
+        rt.frame(0.02);
+        let after = last(&rt);
+        assert_eq!(after.style.stroke_width, during.style.stroke_width);
+        assert_eq!(after.style.stroke, during.style.stroke);
     }
 }

@@ -369,16 +369,17 @@ impl Pen {
         }
         e.time_ms = self.time_ms;
         e.author = Some(Author::User);
-        // The colour seen during the live preview is the colour the committed stroke keeps.
-        e.style.stroke = defaults.stroke.clone();
-        e.style.stroke_width = defaults.width;
+        // The colour and width seen during the live preview are the ones the committed stroke
+        // keeps. The highlighter has its own colour and width; `auto` means its default yellow.
+        let (colour, width) = defaults.freehand_look(self.highlighter);
+        e.style.stroke = colour;
+        e.style.stroke_width = width;
         e.style.opacity = defaults.opacity;
-        if self.highlighter {
-            e.brush = Some(Brush::Highlighter);
-            e.style.opacity = defaults.opacity.min(0.55);
+        e.brush = Some(if self.highlighter {
+            Brush::Highlighter
         } else {
-            e.brush = Some(defaults.brush);
-        }
+            defaults.brush
+        });
         e.hand = (defaults.hand != crate::scene::Hand::Clean).then_some(defaults.hand);
         e
     }
@@ -1602,6 +1603,12 @@ impl AppState {
         }
     }
 
+    /// Whether the stroke in progress is a highlighter stroke, drawn with the highlighter's own
+    /// colour and width.
+    pub fn gesture_highlighter(&self) -> bool {
+        matches!(&self.gesture, Some(Gesture::Stroke(pen)) if pen.highlighter)
+    }
+
     pub fn gesture_brush(&self) -> Option<crate::scene::Brush> {
         match &self.gesture {
             Some(Gesture::Stroke(pen)) if pen.highlighter => Some(Brush::Highlighter),
@@ -1828,8 +1835,9 @@ impl AppState {
             end_id,
         });
         e.author = Some(Author::User);
-        e.style.stroke = self.defaults.stroke.clone();
-        e.style.stroke_width = self.defaults.width;
+        let (colour, width) = self.defaults.connector_look();
+        e.style.stroke = colour;
+        e.style.stroke_width = width;
         e.style.opacity = self.defaults.opacity;
         e.style.dash = self.defaults.dash;
         e.style.route = self.defaults.route;
@@ -1838,8 +1846,8 @@ impl AppState {
         e
     }
 
-    /// Adds a connector as one undo step, selects it and returns to the select tool: what a drag
-    /// with a connector tool has always done.
+    /// Adds a connector as one undo step and selects it. The connector tool stays active, so the
+    /// next line or arrow needs no tool pick; Escape or the Select tool ends it.
     fn commit_connector(&mut self, element: Element) {
         let id = element.id.clone();
         let mut next = self.store.document.clone();
@@ -1847,7 +1855,6 @@ impl AppState {
         annotate::adopt(&mut next, std::slice::from_ref(&id));
         self.commit(next);
         self.selected = vec![id];
-        self.tool = Tool::Select;
     }
 
     /// A click with a connector tool. The first click starts a connector and commits nothing; the
@@ -2140,8 +2147,9 @@ mod stroke_default_tests {
         let drawn = pen(false).element(&d);
         assert_eq!(drawn.style.stroke, "#123456");
 
+        // The highlighter keeps its own colour, so the pen's colour does not reach it.
         let highlighted = pen(true).element(&d);
-        assert_eq!(highlighted.style.stroke, "#123456");
+        assert_eq!(highlighted.style.stroke, "#f2c94c");
         assert_eq!(highlighted.brush, Some(Brush::Highlighter));
     }
 
@@ -2151,6 +2159,244 @@ mod stroke_default_tests {
         s.defaults.stroke = "#123456".into();
         let e = s.connector_element("line", ([0.0, 0.0], None), ([50.0, 50.0], None));
         assert_eq!(e.style.stroke, "#123456");
+    }
+}
+
+#[cfg(test)]
+mod family_default_tests {
+    use super::*;
+    use crate::app::command::{Command, Defaults, Tool};
+    use crate::app::tests::{rect_at, rt_for, state};
+    use crate::scene::{Brush, Element, Hand};
+    use rune::{Key, KeyEvent, Mods, Runtime};
+
+    fn key(key: Key) -> KeyEvent {
+        KeyEvent {
+            key,
+            mods: Mods::default(),
+        }
+    }
+
+    fn rect_of(rt: &Runtime<AppState>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not on screen"))
+            .rect
+    }
+
+    /// A press, a move and a release on the canvas, as a drag with the active tool.
+    fn drag(rt: &mut Runtime<AppState>, from: [f32; 2], to: [f32; 2]) {
+        rt.pointer_down(from[0], from[1]);
+        rt.pointer_move((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0);
+        rt.pointer_move(to[0], to[1]);
+        rt.pointer_up(to[0], to[1]);
+        rt.frame(0.02);
+    }
+
+    /// A press and a release on the canvas, as two clicks with the active tool.
+    fn click(rt: &mut Runtime<AppState>, at: [f32; 2]) {
+        rt.pointer_down(at[0], at[1]);
+        rt.pointer_up(at[0], at[1]);
+        rt.frame(0.02);
+    }
+
+    /// Drags the width slider to a fraction of its track, as the person does in the panel.
+    fn drag_width_slider(rt: &mut Runtime<AppState>, frac: f32) {
+        let [x, y, w, h] = rect_of(rt, "width-slider");
+        let at = [x + w * frac, y + h / 2.0];
+        rt.pointer_down(at[0], at[1]);
+        rt.pointer_up(at[0], at[1]);
+        rt.frame(0.02);
+    }
+
+    fn last_element(rt: &Runtime<AppState>) -> Element {
+        rt.state
+            .store
+            .document
+            .elements
+            .last()
+            .expect("an element was drawn")
+            .clone()
+    }
+
+    #[test]
+    fn pen_width_and_hand_do_not_reach_the_next_box_or_arrow() {
+        let mut s = state();
+        s.tool = Tool::Pen;
+        s.set_hand(Hand::Clean);
+        let mut rt = rt_for(s);
+        drag_width_slider(&mut rt, 0.4);
+        assert!(
+            (rt.state.defaults.width - 16.0).abs() < 0.5,
+            "the pen's width is what the slider set"
+        );
+        assert_eq!(rt.state.defaults.hand, Hand::Clean);
+
+        // Toolbar click, toolbar drag and Insert: each box comes out Sketch and 1.5 wide.
+        for kind in [Tool::Rect, Tool::Ellipse, Tool::Diamond] {
+            rt.state.tool = kind;
+            rt.update(|s, tx| s.run(Command::Insert, tx));
+            let clicked = last_element(&rt);
+            assert_eq!(clicked.hand, Some(Hand::Sketch), "{:?}", clicked.kind);
+            assert_eq!(clicked.style.stroke_width, 1.5);
+            assert_eq!(clicked.style.fill_style, crate::scene::FillStyle::None);
+
+            rt.state.tool = kind;
+            drag(&mut rt, [500.0, 420.0], [580.0, 480.0]);
+            let dragged = last_element(&rt);
+            assert_eq!(dragged.hand, Some(Hand::Sketch), "{:?}", dragged.kind);
+            assert_eq!(dragged.style.stroke_width, 1.5);
+            assert_eq!(dragged.style.fill_style, crate::scene::FillStyle::None);
+
+            let kind_name = match kind {
+                Tool::Rect => "rect",
+                Tool::Ellipse => "ellipse",
+                _ => "diamond",
+            };
+            rt.state.insert(kind_name);
+            let inserted = last_element(&rt);
+            assert_eq!(inserted.hand, Some(Hand::Sketch), "{kind_name} from Insert");
+            assert_eq!(inserted.style.stroke_width, 1.5);
+            assert_eq!(inserted.style.fill_style, crate::scene::FillStyle::None);
+        }
+
+        // An arrow is 1.5 wide whatever the pen is set to.
+        rt.state.tool = Tool::Arrow;
+        drag(&mut rt, [500.0, 600.0], [800.0, 600.0]);
+        let arrow = last_element(&rt);
+        assert_eq!(arrow.kind, "arrow");
+        assert_eq!(arrow.style.stroke_width, 1.5);
+    }
+
+    #[test]
+    fn two_arrows_can_be_drawn_in_a_row_without_picking_the_tool_again() {
+        let mut rt = rt_for(state());
+        rt.state.tool = Tool::Arrow;
+        drag(&mut rt, [450.0, 450.0], [650.0, 450.0]);
+        drag(&mut rt, [450.0, 550.0], [650.0, 550.0]);
+        let arrows = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .filter(|e| e.kind == "arrow")
+            .count();
+        assert_eq!(arrows, 2);
+        assert_eq!(rt.state.tool, Tool::Arrow);
+        assert_eq!(rt.state.selected.len(), 1, "the newest arrow is selected");
+    }
+
+    #[test]
+    fn a_panel_edit_after_an_arrow_changes_it_and_the_next_one() {
+        let mut rt = rt_for(state());
+        rt.state.tool = Tool::Arrow;
+        drag(&mut rt, [450.0, 450.0], [650.0, 450.0]);
+        drag_width_slider(&mut rt, 0.25);
+        let edited = last_element(&rt);
+        assert!((edited.style.stroke_width - 10.0).abs() < 0.5);
+        assert!((rt.state.defaults.connector.width - 10.0).abs() < 0.5);
+
+        drag(&mut rt, [450.0, 550.0], [650.0, 550.0]);
+        let next = last_element(&rt);
+        assert!(
+            (next.style.stroke_width - 10.0).abs() < 0.5,
+            "the next arrow matches: {}",
+            next.style.stroke_width
+        );
+    }
+
+    #[test]
+    fn escape_ends_a_pending_connector_then_deselects_then_leaves_the_tool() {
+        let mut rt = rt_for(rect_at_pair());
+        rt.state.tool = Tool::Arrow;
+        let before = rt.state.store.document.clone();
+        // The first click starts a connector; Escape ends it and nothing is drawn.
+        click(&mut rt, [380.0, 350.0]);
+        assert!(rt.state.connector_pending());
+        rt.key(key(Key::Escape));
+        rt.frame(0.02);
+        assert!(!rt.state.connector_pending());
+        assert_eq!(rt.state.store.document, before);
+        assert_eq!(rt.state.tool, Tool::Arrow);
+
+        // A drawn arrow is selected; the first Escape deselects and keeps the tool.
+        drag(&mut rt, [380.0, 350.0], [780.0, 350.0]);
+        assert_eq!(rt.state.selected.len(), 1);
+        rt.key(key(Key::Escape));
+        rt.frame(0.02);
+        assert!(rt.state.selected.is_empty());
+        assert_eq!(rt.state.tool, Tool::Arrow);
+
+        // With nothing selected, the next Escape returns to the Select tool.
+        rt.key(key(Key::Escape));
+        rt.frame(0.02);
+        assert_eq!(rt.state.tool, Tool::Select);
+    }
+
+    #[test]
+    fn a_press_on_the_selected_arrows_end_starts_a_new_arrow() {
+        let mut rt = rt_for(state());
+        rt.state.tool = Tool::Arrow;
+        drag(&mut rt, [450.0, 450.0], [650.0, 450.0]);
+        let first = last_element(&rt);
+        let count = rt.state.store.document.elements.len();
+        // Press on the end handle of the selected arrow and drag on: a new arrow starts there.
+        drag(&mut rt, [650.0, 450.0], [650.0, 650.0]);
+        assert_eq!(rt.state.store.document.elements.len(), count + 1);
+        let end = rt.state.store.document.elements.last().unwrap();
+        assert_eq!(end.kind, "arrow");
+        assert_ne!(end.id, first.id);
+        let first_after = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == first.id)
+            .unwrap();
+        assert_eq!(
+            first_after.points, first.points,
+            "the first arrow did not move"
+        );
+    }
+
+    #[test]
+    fn a_highlighter_stroke_commits_its_own_colour_and_width() {
+        let d = Defaults {
+            stroke: "auto".into(),
+            ..Defaults::default()
+        };
+        let mut p = Pen::start([0.0, 0.0], true);
+        p.move_to([10.0, 5.0]);
+        p.move_to([20.0, 10.0]);
+        let drawn = p.element(&d);
+        assert_eq!(drawn.style.stroke, "#f2c94c");
+        assert_eq!(drawn.style.stroke_width, 18.0);
+        assert_eq!(drawn.brush, Some(Brush::Highlighter));
+        assert_eq!(
+            drawn.style.opacity, 1.0,
+            "the highlighter is no longer capped"
+        );
+    }
+
+    #[test]
+    fn picking_a_swatch_with_the_highlighter_leaves_the_pen_colour_alone() {
+        let mut s = state();
+        s.tool = Tool::Highlighter;
+        s.set_stroke("#e03131");
+        assert_eq!(s.defaults.stroke, "auto", "the pen keeps its colour");
+        assert_eq!(s.defaults.highlight.stroke, "#e03131");
+        s.tool = Tool::Pen;
+        assert_eq!(s.defaults.stroke_for(Tool::Pen), "auto");
+    }
+
+    fn rect_at_pair() -> AppState {
+        let mut s = state();
+        s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+        s.store.document.elements.push(rect_at("b", 700.0, 300.0));
+        s
     }
 }
 
