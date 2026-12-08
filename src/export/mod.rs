@@ -834,6 +834,22 @@ fn label_text(out: &mut String, e: &Element, theme: &Theme) {
         String::new()
     };
     let _ = writeln!(out, "<g{rotate}>");
+    if placed.look.font == crate::scene::Font::Hand {
+        cards::hand_block(
+            out,
+            &cards::Block {
+                lines: &placed.lines,
+                look: placed.look,
+                color,
+                align: placed.align,
+                left: e.x + placed.at[0],
+                width: placed.width,
+                top: e.y + placed.at[1],
+            },
+        );
+        out.push_str("</g>\n");
+        return;
+    }
     let line = size * crate::render::text::LINE;
     for (i, text) in placed.lines.iter().enumerate() {
         let y = e.y + placed.at[1] + (i as f32 + 0.5) * line;

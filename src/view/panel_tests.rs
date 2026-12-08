@@ -2188,3 +2188,34 @@ fn the_panel_counts_the_ai_jobs_working_and_a_job_can_be_stopped_from_its_row() 
     assert!(!has(&rt, &format!("job-{first}-stop")));
     assert!(has(&rt, &format!("job-{second}-stop")));
 }
+
+#[test]
+fn the_fonts_share_one_row_and_pressing_one_sets_the_selected_text() {
+    let mut s = state();
+    let mut note = crate::scene::Element::new("text", 300.0, 300.0);
+    note.id = "note".into();
+    (note.w, note.h) = (200.0, 40.0);
+    note.label = Some("Hello".into());
+    s.store.document.elements.push(note);
+    s.selected = vec!["note".into()];
+    let mut rt = rt_for(s);
+    let tops: Vec<f32> = ["sans", "hand", "mono", "serif"]
+        .iter()
+        .map(|font| rect_of(&rt, &format!("font-choice-{font}"))[1])
+        .collect();
+    assert!(tops.iter().all(|&top| top == tops[0]), "{tops:?}");
+    for (key, font) in [
+        ("font-choice-hand", crate::scene::Font::Hand),
+        ("font-choice-serif", crate::scene::Font::Serif),
+    ] {
+        click(&mut rt, key);
+        let note = rt
+            .state
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| e.id == "note");
+        assert_eq!(note.and_then(|e| e.style.font), Some(font), "{key}");
+    }
+}
