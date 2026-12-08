@@ -4,9 +4,13 @@
 use super::args::{self, Field, Object, Problems};
 use super::draw::{receipt, text_width, wrap};
 use super::{Draft, Host, Outcome, Profile, marks, review};
-use crate::app::annotate::{arrow_between, callout_anchor, can_host, is_image, pin_host};
+use crate::app::annotate::{
+    arrow_between, callout_anchor, can_host, is_image, note_fill, pin_host,
+};
 use crate::geometry::{self, Index};
-use crate::scene::{Align, Anchor, Arrowhead, Author, Bindings, Document, Element, Font};
+use crate::scene::{
+    Align, Anchor, Arrowhead, Author, Bindings, Document, Element, FillStyle, Font,
+};
 use serde_json::{Value, json};
 
 /// Most callouts one call may place.
@@ -26,8 +30,9 @@ const NOTE_PAD: f32 = 12.0;
 const NOTE_FIT: f32 = 1.2;
 const NOTE_MIN: [f32; 2] = [120.0, 44.0];
 const NOTE_CORNER: f32 = 12.0;
-const NOTE_TEXT: &str = "#1f2328";
-const ARROW_WIDTH: f32 = 2.0;
+/// Width of a callout's arrow and of its note's outline: the connector width the app draws lines and
+/// arrows with (`Defaults::connector`), so a callout made over MCP looks like one drawn in the app.
+const CONNECTOR_WIDTH: f32 = 1.5;
 /// Distances from the start at which a note is tried, nearest first.
 const DISTANCES: [f32; 3] = [90.0, 150.0, 220.0];
 /// Gap kept between a large host's edge and a note placed just outside it.
@@ -397,7 +402,11 @@ fn add_callout(
             let size = note_size(&lines);
             let at = place_note(next, callout.start, size, callout.host.as_deref(), page);
             let id = draft.new_id();
-            let boxed = note_element(&id, at, size, &lines, callout, &group);
+            // A note on a picture takes the paper, as a note drawn in the app does.
+            let note_centre = [at[0] + size[0] / 2.0, at[1] + size[1] / 2.0];
+            let paper = draft.paper.as_deref().or(next.meta.paper.as_deref());
+            let fill = note_fill(next, note_centre, paper);
+            let boxed = note_element(&id, at, size, &lines, callout, &group, fill);
             let centre = geometry::centre(&boxed);
             next.elements.push(boxed);
             (id.clone(), centre, Some(id))
@@ -412,7 +421,7 @@ fn add_callout(
         end_anchor: None,
     });
     arrow.style.stroke = callout.colour.clone();
-    arrow.style.stroke_width = ARROW_WIDTH;
+    arrow.style.stroke_width = CONNECTOR_WIDTH;
     arrow.style.arrow_start = Some(Arrowhead::Dot);
     arrow.style.arrow_end = Some(Arrowhead::Triangle);
     arrow.parent = callout.host.clone();
@@ -440,7 +449,8 @@ fn note_size(lines: &[String]) -> [f32; 2] {
 }
 
 /// A note box at `at` (its top left corner), with the wrapped text in it, outlined in the callout's
-/// colour and in the callout's group and host.
+/// colour at the connector width, and in the callout's group and host. Its fill is `fill` (see
+/// `annotate::note_fill`) and it has no text colour, so its text is the theme ink, as in the app.
 fn note_element(
     id: &str,
     at: [f32; 2],
@@ -448,6 +458,7 @@ fn note_element(
     lines: &[String],
     callout: &Wanted,
     group: &str,
+    fill: (FillStyle, String),
 ) -> Element {
     let mut e = Element::new("rect", 0.0, 0.0);
     e.id = id.to_owned();
@@ -456,10 +467,10 @@ fn note_element(
     e.label = Some(lines.join("\n"));
     e.style.corner_radius = NOTE_CORNER;
     e.style.stroke = callout.colour.clone();
-    e.style.fill = "#ffffff".into();
+    e.style.stroke_width = CONNECTOR_WIDTH;
+    (e.style.fill_style, e.style.fill) = fill;
     e.style.font_size = Some(NOTE_SIZE);
     e.style.align = Some(Align::Left);
-    e.style.text_color = Some(NOTE_TEXT.into());
     e.parent = callout.host.clone();
     e.group = Some(group.to_owned());
     e.author = Some(Author::Ai);
@@ -1089,5 +1100,87 @@ mod tests {
                 .iter()
                 .all(|a| a.style.arrow_start == Some(Arrowhead::Dot))
         );
+    }
+
+    #[test]
+    fn an_mcp_callout_has_the_look_of_one_drawn_in_the_app() {
+        use crate::app::annotate::note_box;
+        let mut d = draft(Document {
+            elements: vec![block("box", "rect", 400.0, 400.0, 160.0, 100.0)],
+            ..Document::default()
+        });
+        run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"point": [200, 200], "note": "Hi"}]}),
+        );
+        let note = notes(&d)[0];
+        let app = note_box([300.0, 300.0], &Document::default(), CONNECTOR_WIDTH);
+        assert_eq!(note.style.fill_style, app.style.fill_style, "no fill");
+        assert_eq!(note.style.fill, app.style.fill, "the remembered colour");
+        assert_eq!(note.style.text_color, None, "the theme's text colour");
+        assert_eq!(note.style.stroke_width, CONNECTOR_WIDTH, "the box outline");
+        assert_eq!(
+            arrows(&d)[0].style.stroke_width,
+            CONNECTOR_WIDTH,
+            "the arrow"
+        );
+    }
+
+    #[test]
+    fn the_callout_width_is_the_app_connector_width() {
+        assert_eq!(
+            CONNECTOR_WIDTH,
+            crate::app::Defaults::default().connector.width
+        );
+    }
+
+    #[test]
+    fn a_note_that_lands_on_a_picture_gets_the_paper_fill() {
+        // A picture covering the whole page leaves every spot equally covered, so the first one
+        // tried wins, and it is over the picture.
+        let mut d = draft(Document {
+            elements: vec![
+                picture("img", 0.0, 0.0, 400.0, 400.0),
+                block("box", "rect", 140.0, 190.0, 20.0, 20.0),
+            ],
+            ..Document::default()
+        });
+        d.canvas = [0.0, 0.0, 400.0, 400.0];
+        run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"point": [150, 200], "note": "On the picture"}]}),
+        );
+        let note = notes(&d)[0];
+        let centre = [note.x + note.w / 2.0, note.y + note.h / 2.0];
+        assert!(
+            crate::app::annotate::picture_at(&d.document, centre).is_some(),
+            "the note's centre is over the picture"
+        );
+        assert_eq!(note.style.fill_style, FillStyle::Solid, "a solid fill");
+        assert_eq!(
+            note.style.fill, "auto",
+            "the paper is unset, so the theme's surface"
+        );
+        assert_eq!(note.style.text_color, None);
+
+        // A drawing with its own paper gives that colour to the note on the picture.
+        let mut papered = Document {
+            elements: vec![
+                picture("img", 0.0, 0.0, 400.0, 400.0),
+                block("box", "rect", 140.0, 190.0, 20.0, 20.0),
+            ],
+            ..Document::default()
+        };
+        papered.meta.paper = Some("#fbf8f1".into());
+        let mut d = draft(papered);
+        d.canvas = [0.0, 0.0, 400.0, 400.0];
+        run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"point": [150, 200], "note": "On the picture"}]}),
+        );
+        assert_eq!(notes(&d)[0].style.fill, "#fbf8f1", "the drawing's paper");
     }
 }
