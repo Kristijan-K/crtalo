@@ -9,6 +9,7 @@ use crate::app::text::font_family;
 use crate::app::{AppState, Modal};
 use crate::geometry;
 use crate::render::Theme;
+use crate::render::cards;
 use crate::render::text::{self as typeset, Placed, Type};
 use crate::scene::{Align, Element, Font};
 use crate::shortcut_text::shortcut_label;
@@ -104,19 +105,33 @@ fn markdown_source(root: El, s: &AppState, target: &Element, w: f32, h: f32, p: 
     )
 }
 
-/// Where a label's text is set, from the same placement the canvas uses with the live text in place
-/// of the saved one. Returns the world point the box is measured from and the placed text. A
-/// connector's label sits on its line, so its point is the world origin. Text that cannot fit at
-/// all still gets an editor, one line tall over the element, so nothing typed is lost.
-fn label_place(s: &AppState, target: &Element, content: &str) -> ([f32; 2], Placed) {
+/// Where a label's text is set and the colour it takes, from the same placement the canvas uses,
+/// with the live text in place of the saved one. Returns the world point the box is measured from,
+/// the placed text and its colour. A connector's label sits on its line, so its point is the world
+/// origin. A frame's and a lane's title is drawn in its own band, and the editor covers that band.
+/// Every other label is placed in its element's box. Text that cannot fit at all still gets an
+/// editor, one line tall over the element, so nothing typed is lost.
+fn label_place(
+    s: &AppState,
+    target: &Element,
+    content: &str,
+    theme: &Theme,
+) -> ([f32; 2], Placed, Color) {
+    let origin = [target.x, target.y];
     if geometry::is_connector(target) {
         let path = geometry::arrow_points(&s.store.document, target);
         let middle = geometry::along(&path, geometry::path_length(&path) / 2.0);
         if let Some(placed) = typeset::place_on_line_text(target, content, middle) {
-            return ([0.0, 0.0], placed);
+            return ([0.0, 0.0], placed, theme.label(target));
         }
+    } else if target.kind == "frame" {
+        let placed = cards::frame_title_place(target, content);
+        return (origin, placed, cards::frame_title_color(target, theme));
+    } else if target.kind == "lane" {
+        let placed = cards::lane_title_place(target, content);
+        return (origin, placed, cards::lane_title_color(target, theme));
     } else if let Some(placed) = typeset::place_text(target, content) {
-        return ([target.x, target.y], placed);
+        return (origin, placed, theme.label(target));
     }
     let placed = Placed {
         lines: vec![String::new()],
@@ -129,7 +144,7 @@ fn label_place(s: &AppState, target: &Element, content: &str) -> ([f32; 2], Plac
         width: target.w.max(120.0),
         align: geometry::align(target),
     };
-    ([target.x, target.y], placed)
+    (origin, placed, theme.label(target))
 }
 
 /// Whether an element's editor is source text: multi-line by nature, so Enter starts a line in it
@@ -148,11 +163,10 @@ fn is_source(e: &Element) -> bool {
 fn label_editor(root: El, s: &AppState, target: &Element, w: f32, h: f32, theme: &Theme) -> El {
     let zoom = s.store.document.viewport.zoom;
     // Saving trims the text, so the editor lays out the same text the canvas will draw.
-    let (origin, placed) = label_place(s, target, s.edit.text.trim());
+    let (origin, placed, color) = label_place(s, target, s.edit.text.trim(), theme);
     let [x, y] = s.world_to_screen(origin[0] + placed.at[0], origin[1] + placed.at[1]);
     let width = placed.width * zoom;
     let height = placed.height() * zoom;
-    let color = theme.label(target);
 
     // Commits on a press outside the box; Escape (handled globally in `app::keys`) cancels.
     let scrim = el()
@@ -409,12 +423,32 @@ mod tests {
 
     #[test]
     fn the_editor_covers_the_label_the_canvas_draws() {
-        for kind in ["rect", "ellipse", "diamond", "sticky", "text"] {
+        for (kind, vertical) in [
+            ("rect", false),
+            ("ellipse", false),
+            ("diamond", false),
+            ("sticky", false),
+            ("text", false),
+            ("frame", false),
+            ("lane", false),
+            ("lane", true),
+        ] {
             let mut e = element(kind, "Payment service");
             if kind == "sticky" {
                 e.style.fill = "#ffec99".into();
             }
-            let saved = typeset::place(&e).expect("the label fits its box");
+            if vertical {
+                e.lane = Some(crate::scene::LaneData {
+                    orientation: crate::scene::LaneOrientation::Vertical,
+                });
+            }
+            // A frame and a lane draw their titles in their own bands, with the functions the
+            // renderer uses; every other label is placed by `place`, as the canvas places it.
+            let saved = match kind {
+                "frame" => cards::frame_title_place(&e, "Payment service"),
+                "lane" => cards::lane_title_place(&e, "Payment service"),
+                _ => typeset::place(&e).expect("the label fits its box"),
+            };
             let rt = open(e.clone(), "Payment service");
             let zoom = rt.state.store.document.viewport.zoom;
             let [x, y] = rt
@@ -423,7 +457,7 @@ mod tests {
             assert_near(
                 rect_of(&rt, "inline-text-input"),
                 [x, y, saved.width * zoom, saved.height() * zoom],
-                kind,
+                &format!("{kind} vertical={vertical}"),
             );
         }
     }
@@ -479,6 +513,25 @@ mod tests {
             text_colour(&rt, "inline-text-input"),
             Some(Theme::on_paper(Some("#18161f"), true).ink),
             "the theme ink on an unfilled box"
+        );
+
+        // A frame's title is the muted ink of the paper, as the canvas draws it.
+        let dark = Theme::on_paper(Some("#18161f"), true);
+        let rt = open(element("frame", "Flow"), "Flow");
+        assert_eq!(
+            text_colour(&rt, "inline-text-input"),
+            Some(dark.muted),
+            "a frame title is muted"
+        );
+
+        // A lane's title is the ink that reads on its header band.
+        let mut lane = element("lane", "Ops");
+        lane.style.fill = "#ffec99".into();
+        let rt = open(lane, "Ops");
+        assert_eq!(
+            text_colour(&rt, "inline-text-input"),
+            rune::color::hex("#282839"),
+            "dark text on a yellow lane band"
         );
     }
 
