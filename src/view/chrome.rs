@@ -61,30 +61,15 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
             panel(p)
                 .key("chrome-settings")
                 .pin(None, Some(21.0), Some(20.0), None)
-                .child({
-                    // The AI button shows how many jobs are working, so the count is visible at a glance.
-                    let ai_label = match s.working_jobs() {
-                        0 => "AI".to_owned(),
-                        n => format!("AI · {n}"),
-                    };
-                    row()
-                        .padding(4.0)
-                        .child(
-                            chrome_button(p, &ai_label, false)
-                                .key("open-ai")
-                                .help(shortcut_label(
-                                    "Open AI panel (Ctrl+K) — draw, edit, or diagram with AI",
-                                ))
-                                .on_press(|s: &mut AppState| s.show_prompt(false)),
-                        )
-                        .child(
-                            chrome_button(p, "⚙", false)
-                                .key("settings")
-                                .label("Settings")
-                                .help("Settings — theme, AI model & OpenCode connection")
-                                .on_press(|s: &mut AppState| s.open_settings()),
-                        )
-                }),
+                .child(
+                    row().padding(4.0).child(
+                        chrome_button(p, "⚙", false)
+                            .key("settings")
+                            .label("Settings")
+                            .help("Settings — theme, AI model & OpenCode connection")
+                            .on_press(|s: &mut AppState| s.open_settings()),
+                    ),
+                ),
         )
         .child(
             panel(p)
@@ -144,12 +129,31 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 ),
         )
         .child(
+            // One AI cluster in the bottom-right corner: everything the model does is reached
+            // from here, so the top-right pill is Settings alone.
             panel(p)
                 .key("chrome-assist")
                 .pin(None, None, Some(20.0), Some(20.0))
-                .child(
+                .child({
+                    // The AI button shows how many jobs are working, so the count is visible at
+                    // a glance, and it lights up while any of them is running.
+                    let working = s.working_jobs();
+                    let ai_label = match working {
+                        0 => "AI".to_owned(),
+                        n => format!("AI · {n}"),
+                    };
                     row()
                         .padding(4.0)
+                        .items_center()
+                        .child(
+                            chrome_button(p, &ai_label, working > 0)
+                                .key("open-ai")
+                                .label("Ask AI")
+                                .help(shortcut_label(
+                                    "Open AI panel (Ctrl+K) — draw, edit, or diagram with AI",
+                                ))
+                                .on_press(|s: &mut AppState| s.show_prompt(false)),
+                        )
                         .child(
                             chrome_button(p, "Beautify", false)
                                 .key("beautify")
@@ -158,6 +162,7 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                                 ))
                                 .on_press(|s: &mut AppState| s.show_prompt(true)),
                         )
+                        .child(nav_divider(p))
                         .child(
                             chrome_button(p, "?", false)
                                 .key("help")
@@ -168,8 +173,8 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                                         s.modal = crate::app::Modal::Help
                                     }
                                 }),
-                        ),
-                ),
+                        )
+                }),
         );
 
     // The restart offer floats under the settings cluster, so it never covers the toolbar.

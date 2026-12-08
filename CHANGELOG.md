@@ -28,6 +28,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - The install script is now a thin wrapper: the install logic lives in the program, so Linux, macOS and Windows share one implementation and its tests.
 - The launcher entry, the icon and the OpenCode skill are written from the installed program, not from the checkout, so they stay valid after the checkout moves or is cleaned.
 - The Insert menu shows the keyboard key beside every action that has one (Backtick, U, I). Image, Code card and UI components are no longer repeated in the toolbar's More menu, so each action has one home.
+- The **AI** button has moved out of the top-right corner and joined **Beautify** in one AI cluster in the bottom-right corner, beside **?**. The top-right pill is now Settings (⚙) alone, so AI and app preferences are no longer side by side. The button still counts the working jobs (`AI · 2`) and now lights up while they run. Ctrl+K and Ctrl+Enter are unchanged.
 
 ### Upgrade notes
 

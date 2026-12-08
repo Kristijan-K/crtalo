@@ -201,6 +201,36 @@ fn the_toolbar_never_overlaps_the_title_or_the_ai_box() {
 }
 
 #[test]
+fn ai_and_beautify_share_one_cluster_in_the_bottom_right_corner() {
+    for (w, h) in [(900.0, 600.0), (1280.0, 800.0), (1600.0, 1000.0)] {
+        let rt = rt_sized(state(), w, h);
+        let assist = rect_of(&rt, "chrome-assist");
+        for key in ["open-ai", "beautify", "help"] {
+            assert!(
+                inside(rect_of(&rt, key), assist),
+                "{w}x{h}: {key} is not in the AI cluster {assist:?}"
+            );
+        }
+        // Settings keeps the top-right pill to itself; the AI button left it.
+        let settings = rect_of(&rt, "chrome-settings");
+        assert!(inside(rect_of(&rt, "settings"), settings));
+        assert!(
+            !overlaps(rect_of(&rt, "open-ai"), settings),
+            "{w}x{h}: AI is still in the top-right pill"
+        );
+        assert!(
+            inside(assist, [0.0, 0.0, w, h]) && assist[1] > h / 2.0,
+            "{w}x{h}: the cluster {assist:?} is not in the bottom corner"
+        );
+        // The status pill still sits above the cluster rather than across it.
+        assert!(
+            !overlaps(assist, rect_of(&rt, "status")),
+            "{w}x{h}: the cluster covers the status pill"
+        );
+    }
+}
+
+#[test]
 fn a_narrow_toolbar_keeps_the_rare_tools_in_a_more_flyout() {
     let mut rt = rt_sized(state(), 900.0, 600.0);
     assert!(!has(&rt, "tool-laser"));

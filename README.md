@@ -176,7 +176,7 @@ Save As and every export need a new path, so they never replace an unrelated fil
 
 ### AI in the app
 
-Press Ctrl+K near the pointer, or the **AI** button, to open the AI panel. It has four modes:
+Press Ctrl+K near the pointer, or the **AI** button, to open the AI panel. **AI** and **Beautify** sit together in the AI cluster in the bottom-right corner, next to **?**; the top-right pill holds Settings (⚙) alone. While runs are working the AI button counts them (`AI · 2`) and lights up. The panel has four modes:
 
 - **Draw**: draw something new, in the sketch hand
 - **Annotate**: mark up the picture or drawing you select
