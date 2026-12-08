@@ -12,6 +12,8 @@ pub(crate) fn state() -> AppState {
         store: Store::new(Document::default()).unwrap(),
         camera: crate::camera::InteractiveCamera::new(),
         tiles: crate::render::tiles::TileSource::new(),
+        overview_tiles: crate::render::tiles::TileSource::new(),
+        next_snapshot_key: 1,
         dot_grid: std::cell::RefCell::new(crate::render::tiles::DotGrid::new()),
         display_scale: Cell::new(1.0),
         selected: Vec::new(),
@@ -7357,7 +7359,7 @@ fn zooming_out_to_a_quarter_keeps_the_live_tiles_bounded() {
         }
         widest_keys = widest_keys.max(rt.state.tiles.slice_keys().len());
         assert!(
-            rt.state.tiles.slice_keys().len() <= 30,
+            rt.state.tiles.slice_keys().len() <= 52,
             "mounted {} slices while zooming out",
             rt.state.tiles.slice_keys().len()
         );
@@ -7367,9 +7369,9 @@ fn zooming_out_to_a_quarter_keeps_the_live_tiles_bounded() {
     }
     let zoom = rt.state.store.document.viewport.zoom;
     assert!(zoom <= 0.25, "the zoom reached {zoom}");
-    assert!(widest <= 28, "the live visible range covers {widest} tiles");
+    assert!(widest <= 48, "the live visible range covers {widest} tiles");
     assert!(
-        widest_keys <= 30,
+        widest_keys <= 52,
         "the widest live mount was {widest_keys} slices"
     );
     // The settle lands on crisp tiles at the new zoom, with a margin again.
@@ -7377,4 +7379,409 @@ fn zooming_out_to_a_quarter_keeps_the_live_tiles_bounded() {
     rt.frame(0.02);
     assert!(!rt.state.camera.is_zoom_settling());
     assert!((rt.state.tiles.tile_zoom() - zoom).abs() < 1e-4);
+}
+
+thread_local! {
+    static TEST_VIEW_RUNS: Cell<usize> = const { Cell::new(0) };
+}
+
+fn counted_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> rune::El {
+    TEST_VIEW_RUNS.with(|n| n.set(n.get() + 1));
+    view::view(s, cx)
+}
+
+fn view_runs() -> usize {
+    TEST_VIEW_RUNS.with(Cell::get)
+}
+
+fn editor_rt_counted(mut s: AppState) -> Runtime<AppState> {
+    s.snapshot_only = false;
+    let mut rt = Runtime::new(
+        s,
+        counted_view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.poll = Some(crate::app::poll);
+    rt.frame(0.0);
+    run_until_settled(&mut rt);
+    rt
+}
+
+#[test]
+fn panning_across_tile_boundaries_on_a_thousand_elements_stays_live_with_no_warnings() {
+    let mut s = inked_thousand();
+    s.tool = Tool::Hand;
+    s.selected.clear();
+    let mut rt = editor_rt_counted(s);
+    rt.check_live_only(false);
+    run_until_settled(&mut rt);
+
+    let initial_range = rt.state.tiles.visible_range().expect("tiles mounted");
+    let initial_version = rt.state.tiles.version();
+    let views0 = view_runs();
+
+    // Wheel-pan far enough to cross multiple 380pt tile boundaries.
+    for _ in 0..8 {
+        rt.wheel_event(WheelEvent::new(-120.0, -90.0).at(600.0, 400.0));
+        rt.frame(1.0 / 120.0);
+        assert_eq!(
+            view_runs(),
+            views0,
+            "crossing tile boundaries via wheel pan must remount via CommitKind::Remount without running view()"
+        );
+    }
+    assert_ne!(
+        rt.state.tiles.visible_range(),
+        Some(initial_range),
+        "wheel pan crossed a tile boundary"
+    );
+    assert!(
+        rt.state.tiles.version() > initial_version,
+        "entering tiles bumped the virtual tile version"
+    );
+
+    // Hand-drag across another tile boundary with zero view() runs too.
+    rt.pointer_down(700.0, 500.0);
+    run_until_settled(&mut rt);
+    let drag_views = view_runs();
+    let drag_range = rt.state.tiles.visible_range();
+    for step in 1..=6 {
+        rt.pointer_move(700.0 - step as f32 * 95.0, 500.0 - step as f32 * 70.0);
+        rt.frame(1.0 / 120.0);
+        assert_eq!(
+            view_runs(),
+            drag_views,
+            "drag pan step {step} crossed tile boundaries without running view()"
+        );
+    }
+    assert_ne!(
+        rt.state.tiles.visible_range(),
+        drag_range,
+        "hand drag crossed a tile boundary"
+    );
+    rt.pointer_up(130.0, 80.0);
+    run_until_settled(&mut rt);
+
+    // Debug self-check on a live boundary-crossing pan must report zero stale-view warnings.
+    rt.check_live_only(true);
+    quiet(&mut rt);
+    let check_commits = rt.stats.commits;
+    rt.wheel_event(WheelEvent::new(-420.0, -320.0).at(600.0, 400.0));
+    rt.frame(1.0 / 120.0);
+    assert!(
+        rt.stats.commits > check_commits,
+        "the debug self-check committed"
+    );
+    assert!(
+        rt.live_only_warnings().is_empty(),
+        "{:#?}",
+        rt.live_only_warnings()
+    );
+}
+
+#[test]
+fn zoomed_in_pan_uses_overview_draft_tiles_and_settles_on_release_and_wheel_stop() {
+    let mut s = inked_thousand();
+    s.tool = Tool::Hand;
+    s.selected.clear();
+    let mut rt = editor_rt_counted(s);
+    rt.update(|s, _| s.zoom_to(2.0));
+    run_until_settled(&mut rt);
+    assert!((rt.state.camera.tile_zoom() - 2.0).abs() < 1e-4);
+
+    // Part 1: Hand tool pan drag enters pan draft mode on crossing a crisp tile boundary,
+    // mounts coarse overview tiles without touching crisp tiles, never runs view(), and settles on up.
+    rt.check_live_only(false);
+    rt.pointer_down(900.0, 600.0);
+    run_until_settled(&mut rt);
+
+    let drag_views = view_runs();
+    let crisp_gen = rt.state.tiles.content_gen();
+    let crisp_version = rt.state.tiles.version();
+    let crisp_keys = rt.state.tiles.slice_keys();
+
+    for step in 1..=6 {
+        rt.pointer_move(900.0 - step as f32 * 110.0, 600.0 - step as f32 * 80.0);
+        rt.frame(1.0 / 120.0);
+        assert_eq!(
+            view_runs(),
+            drag_views,
+            "zoomed-in draft pan step {step} must never re-run view()"
+        );
+    }
+    assert!(
+        rt.state.camera.is_pan_draft(),
+        "crossing a crisp tile boundary at 2x zoom enters pan draft mode"
+    );
+    assert_eq!(rt.state.camera.overview_opacity().get(), 1.0);
+    assert_eq!(rt.state.camera.crisp_opacity().get(), 0.0);
+    assert!(
+        !rt.state.overview_tiles.slice_keys().is_empty(),
+        "overview tiles are mounted during pan draft"
+    );
+    assert_eq!(
+        rt.state.tiles.content_gen(),
+        crisp_gen,
+        "crisp tiles snapshot is frozen during draft pan"
+    );
+    assert_eq!(
+        rt.state.tiles.version(),
+        crisp_version,
+        "crisp tiles version is untouched during draft pan"
+    );
+    assert_eq!(
+        rt.state.tiles.slice_keys(),
+        crisp_keys,
+        "crisp tile keys are untouched during draft pan"
+    );
+
+    // Enable Rune's live-only debug check while in pan draft mode and pan another step.
+    rt.check_live_only(true);
+    quiet(&mut rt);
+    rt.pointer_move(200.0, 100.0);
+    rt.frame(1.0 / 120.0);
+    assert!(
+        rt.live_only_warnings().is_empty(),
+        "pan draft mode leaves no stale-view warnings: {:#?}",
+        rt.live_only_warnings()
+    );
+    rt.check_live_only(false);
+
+    // Releasing the Hand drag immediately ends pan draft and settles crisp tiles.
+    rt.pointer_up(200.0, 100.0);
+    run_until_settled(&mut rt);
+    assert!(
+        !rt.state.camera.is_pan_draft(),
+        "releasing Hand pan exits draft mode"
+    );
+    assert_eq!(rt.state.camera.crisp_opacity().get(), 1.0);
+    assert_eq!(rt.state.camera.overview_opacity().get(), 0.0);
+    assert!(
+        rt.state.overview_tiles.slice_keys().is_empty(),
+        "overview tiles clear when crisp tiles take back over"
+    );
+
+    // Part 2: Wheel pan at 2x enters pan draft mode live (zero view() runs) and settles after PAN_SETTLE.
+    let wheel_views = view_runs();
+    let wheel_crisp_version = rt.state.tiles.version();
+    for _ in 0..5 {
+        rt.wheel_event(WheelEvent::new(-140.0, -100.0).at(600.0, 400.0));
+        rt.frame(1.0 / 120.0);
+        assert_eq!(
+            view_runs(),
+            wheel_views,
+            "wheel draft pan stays live with zero view() runs"
+        );
+    }
+    assert!(
+        rt.state.camera.is_pan_draft(),
+        "wheel pan at 2x enters pan draft mode"
+    );
+    assert!(!rt.state.overview_tiles.slice_keys().is_empty());
+    assert_eq!(
+        rt.state.tiles.version(),
+        wheel_crisp_version,
+        "crisp tiles stay frozen during wheel draft pan"
+    );
+
+    // Wait past PAN_SETTLE: poll exits pan draft, clears overview tiles, and commits crisp tiles.
+    std::thread::sleep(crate::camera::PAN_SETTLE + std::time::Duration::from_millis(30));
+    rt.frame(0.02);
+    run_until_settled(&mut rt);
+    assert!(
+        !rt.state.camera.is_pan_draft(),
+        "wheel pan settles back to crisp tiles after PAN_SETTLE"
+    );
+    assert_eq!(rt.state.camera.crisp_opacity().get(), 1.0);
+    assert_eq!(rt.state.camera.overview_opacity().get(), 0.0);
+    assert!(rt.state.overview_tiles.slice_keys().is_empty());
+    assert!(
+        view_runs() > wheel_views,
+        "pan settle re-runs view() to bring crisp tiles up to date"
+    );
+}
+
+#[test]
+fn rigid_drag_with_live_snap_guides_stays_live_only_with_no_stale_view_warnings() {
+    let mut s = crowded(1000);
+    s.selected = vec!["target".into()];
+    let mut rt = editor_rt(s);
+    rt.check_live_only(true);
+    run_until_settled(&mut rt);
+    quiet(&mut rt);
+
+    rt.pointer_down(380.0, 350.0);
+    run_until_settled(&mut rt);
+
+    let commits = rt.stats.commits;
+    // Right edge of target starts at 460; +43 lands at 503, snapping to mate-a's left edge at 500.
+    rt.pointer_move(423.0, 350.0);
+    rt.frame(1.0 / 120.0);
+    assert_eq!(
+        rt.stats.commits, commits,
+        "firing a vertical snap guide must stay live-only"
+    );
+    assert_eq!(rt.state.camera.snap_v_opacity().get(), 1.0);
+    assert_eq!(rt.state.camera.snap_h_opacity().get(), 0.0);
+    assert!(
+        (rt.state.camera.snap_v_offset().get()[0] - 500.0).abs() < 1e-3,
+        "vertical guide aligns on x=500: {:?}",
+        rt.state.camera.snap_v_offset().get()
+    );
+
+    // Also move down by +202 so top edge (300 + 202 = 502) snaps to mate-a's top edge at 500.
+    rt.pointer_move(423.0, 552.0);
+    rt.frame(1.0 / 120.0);
+    assert_eq!(
+        rt.stats.commits, commits,
+        "firing both snap guides must stay live-only"
+    );
+    assert_eq!(rt.state.camera.snap_v_opacity().get(), 1.0);
+    assert_eq!(rt.state.camera.snap_h_opacity().get(), 1.0);
+    assert!(
+        (rt.state.camera.snap_h_offset().get()[1] - 500.0).abs() < 1e-3,
+        "horizontal guide aligns on y=500: {:?}",
+        rt.state.camera.snap_h_offset().get()
+    );
+
+    // Move clear of neighbours: both guides hide live with zero commits.
+    rt.pointer_move(395.0, 365.0);
+    rt.frame(1.0 / 120.0);
+    assert_eq!(
+        rt.stats.commits, commits,
+        "clearing snap guides must stay live-only"
+    );
+    assert_eq!(rt.state.camera.snap_v_opacity().get(), 0.0);
+    assert_eq!(rt.state.camera.snap_h_opacity().get(), 0.0);
+
+    // Let Rune's debug live-only self-check fire while both snap guides are visible.
+    quiet(&mut rt);
+    let check_commits = rt.stats.commits;
+    rt.pointer_move(423.0, 552.0);
+    rt.frame(1.0 / 120.0);
+    assert!(
+        rt.stats.commits > check_commits,
+        "the debug live-only check re-ran the view"
+    );
+    assert!(
+        rt.live_only_warnings().is_empty(),
+        "{:#?}",
+        rt.live_only_warnings()
+    );
+    assert!(on_screen(&rt, "snap-guide-v") && on_screen(&rt, "snap-guide-h"));
+
+    rt.pointer_up(423.0, 552.0);
+    run_until_settled(&mut rt);
+    assert_eq!(rt.state.camera.snap_v_opacity().get(), 0.0);
+    assert_eq!(rt.state.camera.snap_h_opacity().get(), 0.0);
+}
+
+#[test]
+fn bound_drag_reuses_before_for_rigid_and_selection_layers_without_rebuilding_doc_cache() {
+    let mut s = inked_thousand();
+    let mut arrow = Element::new("arrow", 460.0, 350.0);
+    arrow.id = "bound-arrow".into();
+    (arrow.w, arrow.h) = (540.0, 550.0);
+    arrow.points = vec![[0.0, 0.0], [540.0, 550.0]];
+    arrow.bindings = Some(crate::scene::Bindings {
+        start_id: Some("target".into()),
+        end_id: Some("mate".into()),
+        ..Default::default()
+    });
+    arrow.style.stroke = "#000000".into();
+    s.store.document.elements.push(arrow);
+    s.selected = vec!["target".into()];
+
+    let mut rt = editor_rt(s);
+    run_until_settled(&mut rt);
+    rt.pointer_down(380.0, 350.0);
+    run_until_settled(&mut rt);
+
+    let (before_key, moving_len, dep_len, before_cache) = {
+        let mv = rt
+            .state
+            .active_move_indices()
+            .expect("Move gesture is active");
+        assert!(!mv.alt_duplicate);
+        assert!(!mv.selected_has_connector);
+        assert_ne!(
+            mv.before_key & (1u64 << 63),
+            0,
+            "snapshot key sets high bit"
+        );
+        let cache = crate::spatial::DocCache::cached_for_key(mv.before, Some(mv.before_key));
+        (
+            mv.before_key,
+            mv.moving_indices.len(),
+            mv.dependent_indices.len(),
+            cache,
+        )
+    };
+    assert_eq!(moving_len, 1);
+    assert_eq!(dep_len, 1);
+
+    let snapshots = rt.state.tiles.content_gen();
+    let ink = crate::render::ink_builds();
+
+    for step in 1..=5 {
+        let dx = step as f32 * 10.0;
+        let dy = step as f32 * 10.0;
+        rt.pointer_move(380.0 + dx, 350.0 + dy);
+        rt.frame(1.0 / 120.0);
+        // Rigid moving element and selection layer still ride live offsets from `before`.
+        let drag_off = rt.state.camera.drag_offset().get();
+        let drag_scr = rt.state.camera.drag_screen_offset().get();
+        assert!(
+            (drag_off[0] - dx).abs() < 1e-3 && (drag_off[1] - dy).abs() < 1e-3,
+            "step {step}: rigid layer keeps live drag_offset {drag_off:?}"
+        );
+        assert!(
+            (drag_scr[0] - dx).abs() < 1e-3 && (drag_scr[1] - dy).abs() < 1e-3,
+            "step {step}: selection layer keeps live drag_screen_offset {drag_scr:?}"
+        );
+        assert!(
+            on_screen(&rt, "active-rigid-layer"),
+            "step {step}: rigid layer is mounted"
+        );
+        assert!(
+            on_screen(&rt, "active-rigid-cache"),
+            "step {step}: rigid moving shape uses cached texture"
+        );
+        assert!(
+            on_screen(&rt, "active-dependents-layer"),
+            "step {step}: dependent connector layer is mounted"
+        );
+        assert!(
+            on_screen(&rt, "element-bound-arrow"),
+            "step {step}: bound connector renders from live document"
+        );
+        assert!(
+            on_screen(&rt, "selection-outline-target"),
+            "step {step}: selection outline stays mounted from before"
+        );
+        assert_eq!(
+            rt.state.tiles.content_gen(),
+            snapshots,
+            "step {step}: background tiles never rebuild"
+        );
+        assert_eq!(
+            crate::render::ink_builds(),
+            ink,
+            "step {step}: ink strokes never rebuild"
+        );
+        // The `before` DocCache entry is still the exact same Rc via its snapshot key.
+        let mv = rt.state.active_move_indices().unwrap();
+        assert_eq!(mv.before_key, before_key);
+        let hit = crate::spatial::DocCache::cached_for_key(mv.before, Some(mv.before_key));
+        assert!(std::rc::Rc::ptr_eq(&before_cache, &hit));
+    }
+
+    rt.pointer_up(430.0, 380.0);
+    run_until_settled(&mut rt);
+    assert!(rt.state.active_move_indices().is_none());
 }

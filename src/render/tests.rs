@@ -1,4 +1,7 @@
-use super::tiles::{DotGrid, TileSource, active_layer, grid_offset, tile_points};
+use super::tiles::{
+    DotGrid, TileSource, active_dependents_layer, active_layer, active_rigid_layer, grid_offset,
+    tile_points,
+};
 use super::*;
 use crate::scene::{Arrowhead, Bindings, Brush, Dash, FillStyle, Hand, Route};
 use rune::render::{KIND_LAYER, KIND_LAYER_END};
@@ -1417,15 +1420,15 @@ fn a_thousand_elements_draw_in_sparse_batched_tiles_far_below_the_full_tree() {
         source.sync_content(&doc, &context, 1.0, 1.0, &HashSet::new(), &viewport, size);
     }
 
-    assert_eq!(source.tile_px(), 512.0);
+    assert_eq!(source.tile_px(), 380.0);
     assert_eq!(source.tile_zoom(), 1.0);
-    assert_eq!(source.world_tile(), 512.0);
+    assert_eq!(source.world_tile(), 380.0);
     assert_eq!(source.content_gen(), 1);
 
-    // The viewport spans twenty tiles, but only the six holding elements emit a key.
+    // The viewport spans many tiles, but only those holding elements emit a key.
     let tiles = source.tile_slices();
     assert!(
-        (4..10).contains(&tiles.len()),
+        (8..16).contains(&tiles.len()),
         "{} sparse tiles: {tiles:?}",
         tiles.len()
     );
@@ -1484,16 +1487,16 @@ fn a_thousand_elements_draw_in_sparse_batched_tiles_far_below_the_full_tree() {
         tiled_count * 2 < full_count,
         "tiles keep {tiled_count} nodes, the full tree {full_count}"
     );
-    assert_eq!(tile_points(1.0), 512.0);
-    assert_eq!(tile_points(2.0), 256.0);
+    assert_eq!(tile_points(1.0), 380.0);
+    assert_eq!(tile_points(2.0), 190.0);
     assert_eq!(
         tile_points(0.5),
-        512.0,
+        380.0,
         "a scale below 1x does not grow tiles"
     );
     assert_eq!(
         tile_points(f32::INFINITY),
-        512.0,
+        380.0,
         "a non-finite scale falls back to 1x instead of shrinking tiles"
     );
 }
@@ -1567,8 +1570,8 @@ fn a_pan_inside_a_tile_mounts_nothing_and_crossing_a_boundary_mounts_only_enteri
     near.style.stroke = "#1c3faa".into();
     let mut card = Element::new("ui_card", 0.0, 0.0);
     card.id = "card".into();
-    (card.x, card.y) = (160.0, 120.0);
-    let mut far = tile_node("ellipse", 5240.0, 40.0, 80.0, 60.0);
+    (card.x, card.y, card.w, card.h) = (120.0, 120.0, 200.0, 140.0);
+    let mut far = tile_node("ellipse", 5000.0, 40.0, 80.0, 60.0);
     far.id = "far".into();
     far.style.fill = "#4c6ef5".into();
     far.style.stroke = "#1c3faa".into();
@@ -1608,13 +1611,13 @@ fn a_pan_inside_a_tile_mounts_nothing_and_crossing_a_boundary_mounts_only_enteri
 
     // Crossing to the far cluster unmounts the old tile and mounts the new one, still without
     // running view: Rune's virtual remount path does the work.
-    viewport.pan_x = -5200.0;
+    viewport.pan_x = -4960.0;
     assert!(source.sync_viewport_only(&viewport, size));
     assert_ne!(source.version(), version);
     let far_keys = source.slice_keys();
     assert_eq!(far_keys.len(), 1, "{far_keys:?}");
-    assert!(far_keys[0].starts_with("tile:10:0:"), "{}", far_keys[0]);
-    pan.set([-5200.0, 0.0]);
+    assert!(far_keys[0].starts_with("tile:13:0:"), "{}", far_keys[0]);
+    pan.set([-4960.0, 0.0]);
     rt.frame(0.016);
     rt.frame(0.016);
     assert_eq!(
@@ -1925,7 +1928,7 @@ fn the_active_layer_draws_only_the_dragged_elements_and_moves_by_its_live_offset
 #[test]
 fn an_unchanged_commit_returns_before_rebuilding_any_tile() {
     let mut doc = Document::default();
-    for (i, (x, y)) in [(40.0, 40.0), (700.0, 60.0), (60.0, 700.0)]
+    for (i, (x, y)) in [(40.0, 40.0), (600.0, 60.0), (60.0, 600.0)]
         .into_iter()
         .enumerate()
     {
@@ -2346,4 +2349,333 @@ fn only_the_highlighter_is_a_wash_among_the_brushes() {
         FillStyle::Solid,
         Some(Stage::Shade)
     )));
+}
+
+#[test]
+fn tile_points_stays_within_the_384px_bucket_across_display_scales() {
+    for scale in [1.0_f32, 1.5, 2.0, 3.0] {
+        let pts = tile_points(scale);
+        let dev_px = (pts * scale).ceil() as u32;
+        // Even with +1px floor/ceil expansion on a fractional pan offset, the tile stays inside
+        // Rune's 384px texture bucket (`width.div_ceil(64) * 64`).
+        let worst_px = dev_px + 1;
+        let bucket = worst_px.div_ceil(64) * 64;
+        assert_eq!(
+            bucket, 384,
+            "scale {scale}: {pts}pt -> {dev_px}px (+1 = {worst_px}px) spilled to {bucket}px bucket"
+        );
+    }
+}
+
+#[test]
+fn sync_viewport_only_updates_last_sync_key_so_unchanged_sync_content_early_outs() {
+    use rune::VirtualItems;
+
+    let mut doc = Document::default();
+    for (i, x) in [40.0_f32, 1200.0].into_iter().enumerate() {
+        let mut e = tile_node("ellipse", x, 40.0, 60.0, 40.0);
+        e.id = format!("e{i}");
+        e.style.fill = "#4c6ef5".into();
+        e.style.stroke = "#1c3faa".into();
+        doc.elements.push(e);
+    }
+    let mut viewport = Viewport::default();
+    let size = [600.0, 400.0];
+    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let source = TileSource::new();
+    let none = HashSet::new();
+
+    assert_eq!(source.element_count(), 0);
+    assert!(!source.would_cross_range(&viewport, size));
+    {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, Some(1));
+    }
+    assert_eq!(source.element_count(), 2);
+    assert_eq!(source.content_gen(), 1);
+
+    // A small pan stays inside the tile range.
+    viewport.pan_x = -5.0;
+    assert!(!source.would_cross_range(&viewport, size));
+    assert!(!source.sync_viewport_only(&viewport, size));
+
+    // Crossing a tile boundary updates the mounted range AND refreshes `last_sync_key`.
+    viewport.pan_x = -1100.0;
+    assert!(source.would_cross_range(&viewport, size));
+    assert!(source.sync_viewport_only(&viewport, size));
+    assert!(!source.would_cross_range(&viewport, size));
+
+    let gen_after_pan = source.content_gen();
+    let ver_after_pan = source.version();
+    let keys_after_pan = source.slice_keys();
+
+    // A subsequent `sync_content` / `sync_content_with_key` with unchanged content and the same
+    // panned viewport must early-out without cloning, rebuilding, or bumping `content_gen`.
+    {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content(&doc, &context, 1.0, 1.0, &none, &viewport, size);
+        source.sync_content_with_key(&doc, &context, 1.0, 1.0, &none, &viewport, size, Some(1));
+    }
+    assert_eq!(source.content_gen(), gen_after_pan);
+    assert_eq!(source.version(), ver_after_pan);
+    assert_eq!(source.slice_keys(), keys_after_pan);
+
+    // Verify `set_panning` tightens `mount_budget` when > 12 tiles are mounted.
+    let mut dense = Document::default();
+    for ty in 0..4 {
+        for tx in 0..4 {
+            let mut e = tile_node(
+                "ellipse",
+                tx as f32 * 380.0 + 20.0,
+                ty as f32 * 380.0 + 20.0,
+                40.0,
+                40.0,
+            );
+            e.id = format!("d-{tx}-{ty}");
+            dense.elements.push(e);
+        }
+    }
+    let big_size = [1600.0, 1600.0];
+    let big_vp = Viewport::default();
+    let pan_source = TileSource::new();
+    {
+        let context = RenderContext::new(&big_vp, big_size, false, &assets);
+        pan_source.sync_content(&dense, &context, 1.0, 1.0, &none, &big_vp, big_size);
+    }
+    assert_eq!(pan_source.slice_keys().len(), 16);
+    assert_eq!(pan_source.mount_budget(), None);
+    pan_source.set_panning(true);
+    assert_eq!(pan_source.mount_budget(), Some(4));
+    pan_source.set_panning(false);
+    assert_eq!(pan_source.mount_budget(), None);
+}
+
+#[test]
+fn sync_overview_from_shares_snapshot_at_overview_zoom_and_clear_empties_it() {
+    let mut doc = Document::default();
+    for (i, (x, y)) in [(40.0, 40.0), (500.0, 40.0), (40.0, 500.0), (500.0, 500.0)]
+        .into_iter()
+        .enumerate()
+    {
+        let mut e = tile_node("ellipse", x, y, 60.0, 40.0);
+        e.id = format!("ov-{i}");
+        e.style.fill = "#4c6ef5".into();
+        e.style.stroke = "#1c3faa".into();
+        doc.elements.push(e);
+    }
+    let viewport = Viewport::default();
+    let size = [800.0, 800.0];
+    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let crisp = TileSource::new();
+    let overview = TileSource::new();
+    let none = HashSet::new();
+    {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        crisp.sync_content(&doc, &context, 1.0, 1.0, &none, &viewport, size);
+    }
+    assert_eq!(crisp.tile_slices().len(), 4);
+
+    let before_ver = overview.version();
+    overview.sync_overview_from(&crisp, 0.25, &viewport, size);
+    assert_ne!(overview.version(), before_ver);
+    assert_eq!(overview.tile_zoom(), 0.25);
+    assert_eq!(overview.world_tile(), 380.0 / 0.25);
+    assert_eq!(overview.element_count(), 4);
+    // At 0.25x overview zoom, one tile covers 1520x1520 world units, collapsing all 4 elements into
+    // a single coarse tile.
+    let ov_tiles = overview.tile_slices();
+    assert_eq!(ov_tiles.len(), 1, "{ov_tiles:?}");
+    assert_eq!(ov_tiles[0].2[0].elements, 4);
+
+    // Repeating with the same inputs hits the sync gate with zero rebuild.
+    let gen_before = overview.content_gen();
+    let ver_before = overview.version();
+    overview.sync_overview_from(&crisp, 0.25, &viewport, size);
+    assert_eq!(overview.content_gen(), gen_before);
+    assert_eq!(overview.version(), ver_before);
+
+    // `clear()` drops all tiles and bumps version once; a second clear is a no-op.
+    overview.clear();
+    assert_ne!(overview.version(), ver_before);
+    assert!(overview.slice_keys().is_empty());
+    assert!(overview.visible_range().is_none());
+    assert_eq!(overview.element_count(), 0);
+    let ver_cleared = overview.version();
+    overview.clear();
+    assert_eq!(overview.version(), ver_cleared);
+}
+
+#[test]
+fn active_rigid_layer_positions_elements_identically_to_active_layer_and_caches_non_image_groups() {
+    let mut doc = Document::default();
+    let mut a = tile_node("ellipse", 100.0, 120.0, 80.0, 60.0);
+    a.id = "a".into();
+    a.style.fill = "#4c6ef5".into();
+    a.style.stroke = "#1c3faa".into();
+    let mut b = tile_node("rect", 240.0, 180.0, 100.0, 70.0);
+    b.id = "b".into();
+    b.style.fill = "#e8590c".into();
+    b.style.stroke = "#a63a06".into();
+    let mut img = tile_node("image", 380.0, 140.0, 80.0, 60.0);
+    img.id = "img".into();
+    img.image = Some(crate::scene::ImageData {
+        asset: format!("sha256-{}.png", "0".repeat(64)),
+        natural: [10.0, 10.0],
+        ..Default::default()
+    });
+    let mut dep = Element::new("arrow", 0.0, 0.0);
+    dep.id = "dep".into();
+    dep.bindings = Some(Bindings {
+        start_id: Some("a".into()),
+        end_id: Some("b".into()),
+        ..Default::default()
+    });
+    dep.style.stroke = "#000000".into();
+    doc.elements = vec![a, b, img, dep];
+
+    enum Mode {
+        Legacy(HashSet<String>),
+        Rigid(Vec<usize>),
+        Dependents(Vec<usize>),
+    }
+    struct Harness {
+        document: Document,
+        viewport: Viewport,
+        assets: Assets,
+        zoom: f32,
+        mode: Mode,
+        drag: Live<[f32; 2]>,
+    }
+    fn harness_view(s: &Harness, cx: &mut Cx<Harness>) -> El {
+        let context = RenderContext::new(
+            &s.viewport,
+            [1200.0, 800.0],
+            cx.env().system_dark,
+            &s.assets,
+        );
+        let layer = match &s.mode {
+            Mode::Legacy(ids) => active_layer(&s.document, &context, s.zoom, ids, &s.drag),
+            Mode::Rigid(indices) => active_rigid_layer(
+                &s.document,
+                &context,
+                s.zoom,
+                cx.env().scale,
+                indices,
+                &s.drag,
+            ),
+            Mode::Dependents(indices) => {
+                active_dependents_layer(&s.document, &context, s.zoom, indices)
+            }
+        };
+        el().key("root").w_full().h_full().child(layer)
+    }
+    fn run(doc: &Document, zoom: f32, mode: Mode, offset: [f32; 2]) -> Runtime<Harness> {
+        let drag = Live::new(offset);
+        let state = Harness {
+            document: doc.clone(),
+            viewport: Viewport::default(),
+            assets: Assets::at("/nonexistent/opendraw.assets".into()).blocking(),
+            zoom,
+            mode,
+            drag,
+        };
+        let env = Env {
+            system_dark: false,
+            scale: 1.0,
+        };
+        let mut rt = Runtime::new(state, harness_view, (1200.0, 800.0), env);
+        rt.frame(0.0);
+        rt.frame(0.016);
+        rt.frame(0.016);
+        rt
+    }
+    fn rect_of(rt: &Runtime<Harness>, key: &str) -> [f32; 4] {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not drawn"))
+            .rect
+    }
+    fn count_layers(rt: &Runtime<Harness>) -> (usize, usize) {
+        let mut starts = 0;
+        let mut ends = 0;
+        for instance in &rt.instances {
+            if instance.params[1] == KIND_LAYER {
+                starts += 1;
+            } else if instance.params[1] == KIND_LAYER_END {
+                ends += 1;
+            }
+        }
+        (starts, ends)
+    }
+
+    // 1. Non-image rigid group: identical element positions to `active_layer` at 1x and 2x,
+    //    both before and after `drag_offset`, and wrapped in a cached container.
+    for zoom in [1.0_f32, 2.0] {
+        for offset in [[0.0, 0.0], [37.5, -19.25]] {
+            let legacy = run(
+                &doc,
+                zoom,
+                Mode::Legacy(["a".into(), "b".into()].into()),
+                offset,
+            );
+            let rigid = run(&doc, zoom, Mode::Rigid(vec![0, 1]), offset);
+            for key in ["element-a", "element-b"] {
+                let expected = rect_of(&legacy, key);
+                let actual = rect_of(&rigid, key);
+                for axis in 0..4 {
+                    assert!(
+                        (actual[axis] - expected[axis]).abs() < 0.02,
+                        "zoom {zoom}, offset {offset:?}, {key}[{axis}]: {actual:?} vs {expected:?}"
+                    );
+                }
+            }
+            assert!(
+                rigid
+                    .elements()
+                    .iter()
+                    .any(|e| e.key.as_deref() == Some("active-rigid-cache")),
+                "non-image rigid group is wrapped in a cached container"
+            );
+            assert_eq!(
+                count_layers(&rigid),
+                (1, 1),
+                "non-image rigid group elides to one cached layer"
+            );
+        }
+    }
+
+    // 2. Group containing an image: skips caching yet lands at the exact same coordinates.
+    let legacy_img = run(
+        &doc,
+        1.0,
+        Mode::Legacy(["a".into(), "img".into()].into()),
+        [15.0, 25.0],
+    );
+    let rigid_img = run(&doc, 1.0, Mode::Rigid(vec![0, 2]), [15.0, 25.0]);
+    assert!(
+        rigid_img
+            .elements()
+            .iter()
+            .all(|e| e.key.as_deref() != Some("active-rigid-cache")),
+        "image group is not cached"
+    );
+    assert_eq!(count_layers(&rigid_img), (0, 0));
+    for key in ["element-a", "element-img"] {
+        let expected = rect_of(&legacy_img, key);
+        let actual = rect_of(&rigid_img, key);
+        for axis in 0..4 {
+            assert!(
+                (actual[axis] - expected[axis]).abs() < 0.02,
+                "{key}[{axis}]: {actual:?} vs {expected:?}"
+            );
+        }
+    }
+
+    // 3. Dependents layer draws only the dependent indices with no drag offset.
+    let deps = run(&doc, 1.0, Mode::Dependents(vec![3]), [100.0, 100.0]);
+    let dep_keys: Vec<String> = deps.elements().into_iter().filter_map(|e| e.key).collect();
+    assert!(dep_keys.iter().any(|k| k == "element-dep"), "{dep_keys:?}");
+    assert!(!dep_keys.iter().any(|k| k == "element-a"), "{dep_keys:?}");
+    assert!(!dep_keys.iter().any(|k| k == "element-b"), "{dep_keys:?}");
 }

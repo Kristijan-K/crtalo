@@ -140,6 +140,10 @@ pub struct AppState {
     pub camera: crate::camera::InteractiveCamera,
     /// The spatial tiles the interactive canvas mounts. See `render::tiles`.
     pub tiles: std::rc::Rc<crate::render::tiles::TileSource>,
+    /// Coarse overview tiles shown during fast or zoomed-in pans until motion settles.
+    pub overview_tiles: std::rc::Rc<crate::render::tiles::TileSource>,
+    /// Monotonic id generator for immutable drag-start document snapshots (`DocCache::cached_for_key`).
+    next_snapshot_key: u64,
     /// The tiled dot grid: one cached cell, reused for every dot.
     pub dot_grid: std::cell::RefCell<crate::render::tiles::DotGrid>,
     /// The window's device scale as the last view saw it, so tiles stay a constant size in
@@ -482,6 +486,8 @@ impl AppState {
             store: Store::new(document).expect("loaded documents have already been validated"),
             camera: crate::camera::InteractiveCamera::new(),
             tiles: crate::render::tiles::TileSource::new(),
+            overview_tiles: crate::render::tiles::TileSource::new(),
+            next_snapshot_key: 1,
             dot_grid: std::cell::RefCell::new(crate::render::tiles::DotGrid::new()),
             display_scale: Cell::new(1.0),
             selected: Vec::new(),
@@ -642,6 +648,32 @@ impl AppState {
         self.editor_view() && self.replay.is_none() && self.preview.is_none()
     }
 
+    /// Whether a Move or Pan gesture (including a Space pan) is currently in flight.
+    pub fn is_moving_or_panning(&self) -> bool {
+        matches!(
+            self.gesture,
+            Some(Gesture::Move { .. } | Gesture::Pan { .. })
+        ) || self.space_pan.is_some()
+    }
+
+    /// Whether a pointer pan gesture (Hand tool or Space pan) is currently held.
+    fn is_panning_gesture(&self) -> bool {
+        matches!(self.gesture, Some(Gesture::Pan { .. })) || self.space_pan.is_some()
+    }
+
+    /// Whether any canvas pointer gesture is currently active.
+    pub fn is_gesture_active(&self) -> bool {
+        self.gesture.is_some()
+    }
+
+    /// Allocate a unique snapshot key (high bit set so it never collides with store revisions)
+    /// for an immutable drag-start `Document` snapshot.
+    pub(super) fn alloc_snapshot_key(&mut self) -> u64 {
+        let key = self.next_snapshot_key;
+        self.next_snapshot_key = self.next_snapshot_key.wrapping_add(1).max(1);
+        (1u64 << 63) | key
+    }
+
     /// Whether the overlays and chrome are free of anything that places itself from the live
     /// viewport or the live document, so a deferred view rebuilds them exactly where they already
     /// are. Rune's debug `live_only` self-check re-runs the view and compares the tree.
@@ -654,11 +686,12 @@ impl AppState {
             && !self.connector_pending()
             && self.laser_trail.is_empty()
             // The floating bars and the chart tooltip place themselves with `world_to_screen`,
-            // so a deferred view would leave them behind.
-            && self.selected_picture().is_none()
-            && self.selected_timeline().is_none()
-            && self.selected_chart().is_none()
-            && !self.chart_tooltip_shown()
+            // so a deferred view would leave them behind; they are hidden while moving or panning.
+            && (self.is_moving_or_panning()
+                || (self.selected_picture().is_none()
+                    && self.selected_timeline().is_none()
+                    && self.selected_chart().is_none()
+                    && !self.chart_tooltip_shown()))
             && self.guide.tour.is_none()
             // The region's bar is placed beside the region with `world_to_screen`.
             && self.region.is_none()
@@ -681,14 +714,14 @@ impl AppState {
     /// Whether a rigid Move drag can be drawn by the camera's live values alone.
     ///
     /// The tiles keep the drag-start document with the moving ids excluded, the moving elements
-    /// are drawn by the active layer under one live offset, and the selection outlines and
-    /// handles ride the same delta in window points. A snap guide, a bound connector or pin, or
-    /// any overlay that reads the live document needs a real commit instead.
+    /// are drawn by the active layer under one live offset, snap guides ride their own live
+    /// offsets, and the selection outlines and handles ride the same delta in window points. A
+    /// bound connector or pin, or any overlay that reads the live document, needs a real commit
+    /// instead.
     pub fn can_live_only_move(&self) -> bool {
         self.live_overlays_clear()
             && matches!(self.gesture, Some(Gesture::Move { .. }))
             && !self.active_move_has_dependents()
-            && self.snap_guides.is_empty()
             // Scene badges and change outlines follow their elements as they move.
             && !self.scenes_layer
             && !self.changes.shown
@@ -884,10 +917,21 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let changed = s.poll(tx) || expired || presenting || theme_changed || previews;
     // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
     // so the view reruns and the tiles rasterize at the new zoom. See `camera::ZOOM_SETTLE`.
+    let settle_now = Instant::now();
     let settled = s.tiled_view()
         && s.camera
-            .settle_if_due(&s.store.document.viewport, Instant::now());
-    changed || updates || settled
+            .settle_if_due(&s.store.document.viewport, settle_now);
+    if settled {
+        s.overview_tiles.clear();
+    }
+    let pan_settled =
+        s.tiled_view() && !s.is_panning_gesture() && s.camera.settle_pan_if_due(settle_now);
+    if pan_settled {
+        s.tiles.set_panning(false);
+        s.overview_tiles.set_panning(false);
+        s.overview_tiles.clear();
+    }
+    changed || updates || settled || pan_settled
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());

@@ -6,6 +6,7 @@ use super::selection::{self, HANDLES, Handle};
 use super::{AppState, Modal};
 use crate::geometry::{self, Point};
 use crate::scene::{Author, Bindings, Brush, Document, Element, Viewport};
+use crate::spatial::DocCache;
 use rune::{Cursor, Drag, Phase, WheelEvent};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
@@ -42,6 +43,10 @@ enum ChartDoubleClick {
 pub(super) struct MoveCache {
     /// Index into `document.elements` and the element's `(x, y)` when the drag began.
     moving: Vec<(usize, f32, f32)>,
+    /// Indices of moving elements, pre-sorted in `render::paint_order`.
+    moving_indices: Vec<usize>,
+    /// Indices of bound connectors and pins not in `moving_indices`, pre-sorted in `render::paint_order`.
+    dependent_indices: Vec<usize>,
     /// The union `[left, top, right, bottom]` of the moving boxes at drag start.
     bounds: [f32; 4],
     /// The first selected id's drag-start position, which Ctrl grid snapping follows.
@@ -50,15 +55,35 @@ pub(super) struct MoveCache {
     snap_x: SnapAxis,
     /// The same for the top, centre and bottom edges.
     snap_y: SnapAxis,
-    /// Whether a connector or pin is bound to a moving element. Its route or mark then changes
-    /// as the host moves, so the active layer must be drawn from the live document rather than
-    /// riding one rigid `Live` offset.
+    /// Whether a connector or pin is bound to a moving element (or this is an Alt-drag duplicate).
+    /// Its route or mark then changes as the host moves, so a commit is needed per drag step.
     dependents: bool,
+    /// Whether any currently selected element is a connector (whose selection handles move with
+    /// its reshaped endpoints instead of riding a rigid screen delta).
+    selected_has_connector: bool,
+    /// True only for Alt-drag duplicates, whose newly inserted elements do not exist in `before`.
+    alt_duplicate: bool,
+    /// Unique snapshot key (with high bit set) identifying the immutable `before` document for
+    /// O(1) `DocCache::cached_for_key` lookups during the drag.
+    before_key: u64,
 }
 
 impl MoveCache {
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn new(document: &Document, ids: &[String], scenes_on: bool) -> Self {
+        Self::new_in_view(document, ids, ids, scenes_on, None, 0)
+    }
+
+    pub(super) fn new_in_view(
+        document: &Document,
+        ids: &[String],
+        selected: &[String],
+        scenes_on: bool,
+        visible_world: Option<[f32; 4]>,
+        before_key: u64,
+    ) -> Self {
         let moving_ids: HashSet<&str> = ids.iter().map(String::as_str).collect();
+        let selected_ids: HashSet<&str> = selected.iter().map(String::as_str).collect();
         let anchor = ids
             .first()
             .and_then(|id| document.elements.iter().find(|e| &e.id == id))
@@ -70,7 +95,11 @@ impl MoveCache {
             f32::NEG_INFINITY,
             f32::NEG_INFINITY,
         );
+        let mut selected_has_connector = false;
         for (index, e) in document.elements.iter().enumerate() {
+            if selected_ids.contains(e.id.as_str()) && geometry::is_connector(e) {
+                selected_has_connector = true;
+            }
             if !moving_ids.contains(e.id.as_str()) {
                 continue;
             }
@@ -85,28 +114,66 @@ impl MoveCache {
         } else {
             [l, t, r, b]
         };
-        // A connector bound to a moving element reshapes, and a pin on one follows its mark:
-        // neither is a rigid translation, so the active layer must see the live document.
-        let dependents = document.elements.iter().any(|e| {
-            let bound = e.bindings.as_ref().is_some_and(|bindings| {
-                bindings
-                    .start_id
-                    .as_deref()
-                    .is_some_and(|id| moving_ids.contains(id))
-                    || bindings
-                        .end_id
+        let mut moving_indices = Vec::with_capacity(moving.len());
+        let mut dependent_indices = Vec::new();
+        for i in crate::render::paint_order(document) {
+            let e = &document.elements[i];
+            if moving_ids.contains(e.id.as_str()) {
+                moving_indices.push(i);
+            } else {
+                let bound = e.bindings.as_ref().is_some_and(|bindings| {
+                    bindings
+                        .start_id
                         .as_deref()
                         .is_some_and(|id| moving_ids.contains(id))
-            });
-            bound && (geometry::is_connector(e) || e.pin)
-        });
+                        || bindings
+                            .end_id
+                            .as_deref()
+                            .is_some_and(|id| moving_ids.contains(id))
+                });
+                if bound && (geometry::is_connector(e) || e.pin) {
+                    dependent_indices.push(i);
+                }
+            }
+        }
+        let dependents = !dependent_indices.is_empty();
+        let (snap_x, snap_y) = if let Some(rect) = visible_world {
+            let query_rect = if moving.is_empty() {
+                rect
+            } else {
+                [
+                    rect[0].min(bounds[0]),
+                    rect[1].min(bounds[1]),
+                    rect[2].max(bounds[2]),
+                    rect[3].max(bounds[3]),
+                ]
+            };
+            let mut nearby = Vec::new();
+            let doc_cache =
+                DocCache::cached_for_key(document, (before_key != 0).then_some(before_key));
+            doc_cache.query_rect(query_rect, &mut nearby);
+            (
+                SnapAxis::from_indices(document, &nearby, &moving_ids, scenes_on, false),
+                SnapAxis::from_indices(document, &nearby, &moving_ids, scenes_on, true),
+            )
+        } else {
+            (
+                SnapAxis::new(document, &moving_ids, scenes_on, false),
+                SnapAxis::new(document, &moving_ids, scenes_on, true),
+            )
+        };
         Self {
             moving,
+            moving_indices,
+            dependent_indices,
             bounds,
             anchor,
-            snap_x: SnapAxis::new(document, &moving_ids, scenes_on, false),
-            snap_y: SnapAxis::new(document, &moving_ids, scenes_on, true),
+            snap_x,
+            snap_y,
             dependents,
+            selected_has_connector,
+            alt_duplicate: false,
+            before_key,
         }
     }
 }
@@ -128,6 +195,35 @@ impl SnapAxis {
     fn new(document: &Document, moving: &HashSet<&str>, scenes_on: bool, vertical: bool) -> Self {
         let mut at: Vec<(f32, u32)> = Vec::with_capacity(document.elements.len() * 3);
         for (index, e) in document.elements.iter().enumerate() {
+            if moving.contains(e.id.as_str())
+                || e.hidden
+                || !super::scene_edit::can_pick_with(scenes_on, e)
+            {
+                continue;
+            }
+            let (start, size) = if vertical { (e.y, e.h) } else { (e.x, e.w) };
+            let place = (index * 3) as u32;
+            at.push((start, place));
+            at.push((start + size / 2.0, place + 1));
+            at.push((start + size, place + 2));
+        }
+        at.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        at.dedup_by(|a, b| a.0.total_cmp(&b.0).is_eq());
+        Self(at)
+    }
+
+    fn from_indices(
+        document: &Document,
+        indices: &[usize],
+        moving: &HashSet<&str>,
+        scenes_on: bool,
+        vertical: bool,
+    ) -> Self {
+        let mut at: Vec<(f32, u32)> = Vec::with_capacity(indices.len() * 3);
+        for &index in indices {
+            let Some(e) = document.elements.get(index) else {
+                continue;
+            };
             if moving.contains(e.id.as_str())
                 || e.hidden
                 || !super::scene_edit::can_pick_with(scenes_on, e)
@@ -171,9 +267,10 @@ impl SnapAxis {
     }
 
     /// The snap for one axis: the moving box's start, centre and end against the neighbours.
-    /// Returns how far to move and how close the match was. Ties keep the earliest target, then
-    /// the earliest moving edge, matching the old nested scan exactly.
-    fn best(&self, values: [f32; 3], reach: f32) -> Option<(f32, f32)> {
+    /// Returns how far to move, how close the match was, and which moving slot (`0`, `1`, `2`)
+    /// snapped. Ties keep the earliest target, then the earliest moving edge, matching the old
+    /// nested scan exactly.
+    fn best(&self, values: [f32; 3], reach: f32) -> Option<(f32, f32, usize)> {
         values
             .into_iter()
             .enumerate()
@@ -185,7 +282,7 @@ impl SnapAxis {
                     .then_with(|| a.order.cmp(&b.order))
                     .then_with(|| a_slot.cmp(b_slot))
             })
-            .map(|(hit, _)| (hit.delta, hit.distance))
+            .map(|(hit, slot)| (hit.delta, hit.distance, slot))
     }
 }
 
@@ -449,6 +546,16 @@ fn shoelace(points: &[Point]) -> f32 {
         / 2.0
 }
 
+/// What the canvas view needs to draw a Move drag without scanning the document.
+pub struct ActiveMove<'a> {
+    pub before: &'a Document,
+    pub before_key: u64,
+    pub moving_indices: &'a [usize],
+    pub dependent_indices: &'a [usize],
+    pub alt_duplicate: bool,
+    pub selected_has_connector: bool,
+}
+
 impl AppState {
     pub fn track_canvas_cursor(&mut self, x: f32, y: f32) {
         if self.modal != Modal::None || self.popover.is_some() {
@@ -622,20 +729,12 @@ impl AppState {
         match drag.phase {
             Phase::Down => self.drag_down(drag, mods, point),
             Phase::Move => {
-                // A guide cleared this frame is still mounted from the last commit, so the frame
-                // that drops it must commit to take it off screen.
-                let had_guides = !self.snap_guides.is_empty();
-                let live = self.drag_move(mods, point);
-                let has_guides = !self.snap_guides.is_empty();
+                let live = self.drag_move(mods, point, tx);
                 // A pan or a rigid move is a live frame: the camera moves the mounted tiles and
-                // the overlays follow by live offsets, so nothing re-runs the view. A tile-range
-                // change remounts tiles, a snap guide appears or disappears, or a bound connector
-                // reshapes, and those commit instead.
-                if live
-                    && !had_guides
-                    && !has_guides
-                    && (self.can_live_only_pan() || self.can_live_only_move())
-                {
+                // the overlays (including live snap guides) follow by live offsets, so nothing
+                // re-runs the view. Crossing a tile boundary lets Rune remount entering tiles
+                // via `CommitKind::Remount` without re-running `view()`.
+                if live && (self.can_live_only_pan() || self.can_live_only_move()) {
                     tx.live_only();
                 }
             }
@@ -872,6 +971,18 @@ impl AppState {
             // of its mark here, the same way a dragged connector end re-resolves its binding.
             let selected = self.selected.clone();
             self.detach_selected_pins(&selected);
+            let [w, h] = self.canvas_size;
+            let top_left = self.screen_to_world(0.0, 0.0);
+            let bottom_right = self.screen_to_world(w, h);
+            let view_w = (bottom_right[0] - top_left[0]).abs();
+            let view_h = (bottom_right[1] - top_left[1]).abs();
+            let pad = view_w.max(view_h);
+            let padded_view = [
+                top_left[0].min(bottom_right[0]) - pad,
+                top_left[1].min(bottom_right[1]) - pad,
+                top_left[0].max(bottom_right[0]) + pad,
+                top_left[1].max(bottom_right[1]) + pad,
+            ];
             if mods.alt {
                 let before = self.store.document.clone();
                 let selected: Vec<Element> = before
@@ -896,10 +1007,19 @@ impl AppState {
                 annotate::continue_pins(&mut self.store.document, &new_ids);
                 self.selected = new_ids.clone();
                 self.drop_claimed_selection();
-                let mut cache = MoveCache::new(&self.store.document, &new_ids, self.scenes_layer);
+                let mut cache = MoveCache::new_in_view(
+                    &self.store.document,
+                    &new_ids,
+                    &self.selected,
+                    self.scenes_layer,
+                    Some(padded_view),
+                    0,
+                );
                 // The duplicates exist only in the working document, not in `before`, so the
                 // active layer must draw them from the live document.
                 cache.dependents = true;
+                cache.alt_duplicate = true;
+                cache.before_key = self.alloc_snapshot_key();
                 self.gesture = Some(Gesture::Move {
                     before,
                     ids: new_ids,
@@ -908,7 +1028,15 @@ impl AppState {
                 });
             } else {
                 let before = self.store.document.clone();
-                let cache = MoveCache::new(&before, &ids, self.scenes_layer);
+                let before_key = self.alloc_snapshot_key();
+                let cache = MoveCache::new_in_view(
+                    &before,
+                    &ids,
+                    &self.selected,
+                    self.scenes_layer,
+                    Some(padded_view),
+                    before_key,
+                );
                 self.gesture = Some(Gesture::Move {
                     before,
                     ids,
@@ -929,8 +1057,8 @@ impl AppState {
     }
 
     /// One move of the active gesture. Returns whether the frame can be drawn by the camera's
-    /// live values alone: a pan whose tile range did not change.
-    fn drag_move(&mut self, mods: rune::Mods, point: Point) -> bool {
+    /// live values alone: a pan or a rigid move.
+    fn drag_move(&mut self, mods: rune::Mods, point: Point, tx: &mut rune::Tx) -> bool {
         self.snap_guides.clear();
         let scenes_on = self.scenes_layer;
         let mut live = false;
@@ -939,6 +1067,7 @@ impl AppState {
                 let grid = self.store.document.meta.grid_size;
                 let zoom = self.store.document.viewport.zoom;
                 let (mut dx, mut dy) = (point[0] - origin[0], point[1] - origin[1]);
+                let mut snap_axes = (None, None);
                 // The primary modifier (Ctrl, or Command on macOS) snaps the move to the grid.
                 if mods.cmd || mods.ctrl {
                     if let Some((x0, y0)) = cache.anchor {
@@ -946,10 +1075,12 @@ impl AppState {
                         dy = ((y0 + dy) / grid).round() * grid - y0;
                     }
                 } else {
-                    let (sx, sy, guides) = snap_delta(cache, dx, dy, SNAP_REACH / zoom);
+                    let (sx, sy, guides, snap_x, snap_y) =
+                        snap_delta_with_axes(cache, dx, dy, SNAP_REACH / zoom);
                     dx = sx;
                     dy = sy;
                     self.snap_guides = guides;
+                    snap_axes = (snap_x, snap_y);
                 }
                 // Direct indexing, |selected| writes: no scan of the document or of its history.
                 for &(index, x0, y0) in &cache.moving {
@@ -958,18 +1089,27 @@ impl AppState {
                         e.y = y0 + dy;
                     }
                 }
-                // The active layer is built from the drag-start document, so a rigid drag rides
-                // this one live offset. A bound connector or pin reshapes instead, and is drawn
-                // from the live document, so the offset stays at zero for it.
-                if cache.dependents {
+                // The rigid active layer is built from the drag-start document, so it rides this
+                // one live offset even when bound connectors reshape alongside it. Only an
+                // Alt-drag duplicate (whose elements do not exist in `before`) clears the offset.
+                if cache.alt_duplicate {
                     self.camera.clear_drag_offset();
                 } else {
                     self.camera.set_drag_offset(dx, dy);
                 }
-                // A rigid move with no snap guide needs no commit: the tiles keep the drag-start
-                // document, the active layer holds the moving elements, and both it and the
-                // selection ride the live offset.
-                live = !cache.dependents && self.snap_guides.is_empty();
+                if mods.cmd || mods.ctrl {
+                    self.camera.clear_snap_guides();
+                } else {
+                    let pan_origin = self.camera.pan_origin();
+                    self.camera.set_snap_guides(
+                        snap_axes.0.map(|wx| wx * zoom + pan_origin[0]),
+                        snap_axes.1.map(|wy| wy * zoom + pan_origin[1]),
+                    );
+                }
+                // A rigid move needs no commit even when snap guides fire: the tiles keep the
+                // drag-start document, the active layer holds the moving elements, snap guides
+                // ride live bindings, and the selection rides the live offset.
+                live = !cache.dependents && !cache.alt_duplicate;
             }
             Some(Gesture::Marquee { current, .. }) => *current = point,
             Some(Gesture::Region { current, .. }) => *current = point,
@@ -1115,14 +1255,8 @@ impl AppState {
                 self.store.document.viewport.pan_x += dx;
                 self.store.document.viewport.pan_y += dy;
                 *last = current;
-                self.camera
-                    .sync_live(&self.store.document.viewport, Instant::now());
-                // Only a changed set of mounted slices needs a commit; a wider visible range
-                // that holds no content changes no key, so the frame stays live.
-                let version = self.tiles.version();
-                self.tiles
-                    .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
-                live = self.tiles.version() == version;
+                self.sync_pan_live(Instant::now(), false, tx);
+                live = true;
             }
             None => {}
         }
@@ -1145,6 +1279,13 @@ impl AppState {
             && self.space_held
         {
             self.space_pan = Some(*last);
+        }
+        if matches!(gesture, Some(Gesture::Pan { .. })) && self.space_pan.is_none() {
+            self.tiles.set_panning(false);
+            self.overview_tiles.set_panning(false);
+            if self.camera.end_pan_draft() {
+                self.overview_tiles.clear();
+            }
         }
         match gesture {
             Some(Gesture::Move { before, ids, .. }) => {
@@ -1408,6 +1549,53 @@ impl AppState {
         self.changes.shown = !self.changes.shown;
     }
 
+    /// Update live camera bindings and tile sources during a pan step.
+    ///
+    /// When zoomed in on a dense drawing or covering many crisp tiles, crossing a tile boundary
+    /// switches to coarse overview tiles at half resolution so long pans mount far fewer textures;
+    /// crisp tiles return on release or after `PAN_SETTLE`.
+    fn sync_pan_live(&mut self, now: Instant, schedule_settle: bool, tx: &mut rune::Tx) {
+        self.camera.sync_live(&self.store.document.viewport, now);
+        let tile_zoom = self.camera.tile_zoom();
+        let elem_count = self.tiles.element_count();
+        let tile_px = self.tiles.tile_px().max(1.0);
+        let crisp_visible =
+            (self.canvas_size[0] / tile_px).ceil() * (self.canvas_size[1] / tile_px).ceil();
+        let want_draft =
+            (tile_zoom >= 1.5 && elem_count >= 100) || (crisp_visible >= 32.0 && elem_count >= 50);
+        if self.camera.is_pan_draft() {
+            self.camera
+                .touch_pan_draft(&self.store.document.viewport, now);
+            self.overview_tiles
+                .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+            if schedule_settle {
+                tx.wake_after(crate::camera::PAN_SETTLE);
+            }
+        } else if want_draft
+            && self
+                .tiles
+                .would_cross_range(&self.store.document.viewport, self.canvas_size)
+        {
+            let oz = self
+                .camera
+                .enter_pan_draft(&self.store.document.viewport, now);
+            self.overview_tiles.set_panning(true);
+            self.overview_tiles.sync_overview_from(
+                &self.tiles,
+                oz,
+                &self.store.document.viewport,
+                self.canvas_size,
+            );
+            if schedule_settle {
+                tx.wake_after(crate::camera::PAN_SETTLE);
+            }
+        } else {
+            self.tiles.set_panning(true);
+            self.tiles
+                .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+        }
+    }
+
     /// A wheel event from the window, with the `Tx` its live frame reports through.
     pub fn wheel_tx(&mut self, e: WheelEvent, tx: &mut rune::Tx) -> bool {
         // Never serialize the uncommitted geometry of a drag; a presentation has its own camera.
@@ -1420,10 +1608,18 @@ impl AppState {
             let snapped = self
                 .camera
                 .sync_live(&self.store.document.viewport, Instant::now());
+            if snapped {
+                self.tiles.set_panning(false);
+                self.overview_tiles.set_panning(false);
+                self.overview_tiles.clear();
+            }
             let version = self.tiles.version();
             self.tiles
                 .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
             let remounted = self.tiles.version() != version;
+            if self.camera.is_zoom_settling() {
+                tx.wake_after(crate::camera::ZOOM_SETTLE);
+            }
             // A zoom inside the cached range only scales the tiles. Stretching past the rebuild
             // ratio or mounting a slice that carries content commits.
             if !snapped && !remounted && self.can_live_only_zoom() {
@@ -1436,12 +1632,8 @@ impl AppState {
             }
             self.store.document.viewport.pan_x += e.dx;
             self.store.document.viewport.pan_y += e.dy;
-            self.camera
-                .sync_live(&self.store.document.viewport, Instant::now());
-            let version = self.tiles.version();
-            self.tiles
-                .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
-            if self.tiles.version() == version && self.can_live_only_pan() {
+            self.sync_pan_live(Instant::now(), true, tx);
+            if self.can_live_only_pan() {
                 tx.live_only();
             }
         }
@@ -1525,6 +1717,9 @@ impl AppState {
         let middle = [self.canvas_size[0] / 2.0, self.canvas_size[1] / 2.0];
         self.zoom_about(middle, zoom);
         // A programmatic zoom has no gesture to scale the cache: the tiles move with it now.
+        self.tiles.set_panning(false);
+        self.overview_tiles.set_panning(false);
+        self.overview_tiles.clear();
         self.camera.snap_tile_zoom(&self.store.document.viewport);
     }
 
@@ -1539,6 +1734,9 @@ impl AppState {
         }
         if let Some(next) = self.fitted_view(selection) {
             self.store.document.viewport = next;
+            self.tiles.set_panning(false);
+            self.overview_tiles.set_panning(false);
+            self.overview_tiles.clear();
             self.camera.snap_tile_zoom(&self.store.document.viewport);
         }
     }
@@ -1568,11 +1766,18 @@ impl AppState {
         }
         self.fit_pending = false;
         self.store.document.viewport = self.fitted_view(false).unwrap_or_default();
+        self.tiles.set_panning(false);
+        self.overview_tiles.set_panning(false);
+        self.overview_tiles.clear();
         self.camera.snap_tile_zoom(&self.store.document.viewport);
     }
 
     pub(super) fn cancel_gesture(&mut self) {
         self.camera.clear_drag_offset();
+        self.tiles.set_panning(false);
+        self.overview_tiles.set_panning(false);
+        self.camera.end_pan_draft();
+        self.overview_tiles.clear();
         if let Some(
             Gesture::Move { before, .. }
             | Gesture::Resize { before, .. }
@@ -1654,8 +1859,26 @@ impl AppState {
         }
     }
 
+    /// The document a Move drag started from, its immutable snapshot key, the paint-ordered
+    /// moving and dependent indices, whether this is an Alt-drag duplicate, and whether the
+    /// selection includes a connector. `None` when the gesture is not a Move.
+    pub fn active_move_indices(&self) -> Option<ActiveMove<'_>> {
+        match &self.gesture {
+            Some(Gesture::Move { before, cache, .. }) => Some(ActiveMove {
+                before,
+                before_key: cache.before_key,
+                moving_indices: &cache.moving_indices,
+                dependent_indices: &cache.dependent_indices,
+                alt_duplicate: cache.alt_duplicate,
+                selected_has_connector: cache.selected_has_connector,
+            }),
+            _ => None,
+        }
+    }
+
     /// The document a Move drag started from, the ids it moves, and the live offset so far in
     /// camera points. `None` when the gesture is not a Move.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn active_move_layer(&self) -> Option<(&Document, &[String], [f32; 2])> {
         match &self.gesture {
             Some(Gesture::Move { before, ids, .. }) => {
@@ -1669,23 +1892,24 @@ impl AppState {
     /// elements, every connector bound to one of them, and every pin sitting on one. Empty when
     /// no Move drag is active.
     pub fn active_move_excludes(&self) -> HashSet<String> {
-        let Some(Gesture::Move { before, ids, .. }) = &self.gesture else {
+        let Some(Gesture::Move {
+            before, ids, cache, ..
+        }) = &self.gesture
+        else {
             return HashSet::new();
         };
-        let moving: HashSet<&str> = ids.iter().map(String::as_str).collect();
-        let mut out: HashSet<String> = ids.iter().cloned().collect();
-        for e in &before.elements {
-            let bound = e.bindings.as_ref().is_some_and(|bindings| {
-                bindings
-                    .start_id
-                    .as_deref()
-                    .is_some_and(|id| moving.contains(id))
-                    || bindings
-                        .end_id
-                        .as_deref()
-                        .is_some_and(|id| moving.contains(id))
-            });
-            if bound && (geometry::is_connector(e) || e.pin) {
+        if cache.alt_duplicate {
+            return ids.iter().cloned().collect();
+        }
+        let mut out =
+            HashSet::with_capacity(cache.moving_indices.len() + cache.dependent_indices.len());
+        for &i in &cache.moving_indices {
+            if let Some(e) = before.elements.get(i) {
+                out.insert(e.id.clone());
+            }
+        }
+        for &i in &cache.dependent_indices {
+            if let Some(e) = before.elements.get(i) {
                 out.insert(e.id.clone());
             }
         }
@@ -1723,17 +1947,18 @@ impl AppState {
         };
         if !(self.space_held && pressing) {
             self.space_pan = None;
+            self.tiles.set_panning(false);
+            self.overview_tiles.set_panning(false);
+            if self.camera.end_pan_draft() {
+                self.overview_tiles.clear();
+            }
             return false;
         }
         self.store.document.viewport.pan_x += x - last[0];
         self.store.document.viewport.pan_y += y - last[1];
         self.space_pan = Some([x, y]);
-        self.camera
-            .sync_live(&self.store.document.viewport, Instant::now());
-        let version = self.tiles.version();
-        self.tiles
-            .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
-        if self.tiles.version() == version && self.can_live_only_pan() {
+        self.sync_pan_live(Instant::now(), false, tx);
+        if self.can_live_only_pan() {
             tx.live_only();
         }
         true
@@ -1966,34 +2191,52 @@ fn run_to_element(original: &Element, world: &[Point]) -> Element {
 }
 
 /// The delta that lines a moving selection's bounding box up with a neighbour's edge or centre
+/// within reach, plus the guide lines to draw for whichever axis snapped and the snapped world X/Y
+/// alignment coordinates for live guide lines.
+fn snap_delta_with_axes(
+    cache: &MoveCache,
+    dx: f32,
+    dy: f32,
+    reach: f32,
+) -> (f32, f32, Vec<[f32; 4]>, Option<f32>, Option<f32>) {
+    if cache.moving.is_empty() {
+        return (dx, dy, Vec::new(), None, None);
+    }
+    let [left, top, right, bottom] = cache.bounds;
+    let (l, t, r, b) = (left + dx, top + dy, right + dx, bottom + dy);
+    let cx = (l + r) / 2.0;
+    let cy = (t + b) / 2.0;
+    let x_values = [l, cx, r];
+    let y_values = [t, cy, b];
+    let best_x = cache.snap_x.best(x_values, reach);
+    let best_y = cache.snap_y.best(y_values, reach);
+    let mut guides = Vec::with_capacity(2);
+    let snapped_dx = dx + best_x.map_or(0.0, |(delta, _, _)| delta);
+    let snapped_dy = dy + best_y.map_or(0.0, |(delta, _, _)| delta);
+    let snap_x = best_x.map(|(delta, _, slot)| {
+        guides.push([l + delta, (t + dy).min(t), r + delta, (b + dy).max(b)]);
+        x_values[slot] + delta
+    });
+    let snap_y = best_y.map(|(delta, _, slot)| {
+        guides.push([(l + dx).min(l), t + delta, (r + dx).max(r), b + delta]);
+        y_values[slot] + delta
+    });
+    (snapped_dx, snapped_dy, guides, snap_x, snap_y)
+}
+
+/// The delta that lines a moving selection's bounding box up with a neighbour's edge or centre
 /// within reach, plus the guide lines to draw for whichever axis snapped. The neighbours' edges
 /// were sorted when the drag began, so each axis costs six binary searches, not a scan of the
 /// document per moving element.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn snap_delta(
     cache: &MoveCache,
     dx: f32,
     dy: f32,
     reach: f32,
 ) -> (f32, f32, Vec<[f32; 4]>) {
-    if cache.moving.is_empty() {
-        return (dx, dy, Vec::new());
-    }
-    let [left, top, right, bottom] = cache.bounds;
-    let (l, t, r, b) = (left + dx, top + dy, right + dx, bottom + dy);
-    let cx = (l + r) / 2.0;
-    let cy = (t + b) / 2.0;
-    let best_x = cache.snap_x.best([l, cx, r], reach);
-    let best_y = cache.snap_y.best([t, cy, b], reach);
-    let mut guides = Vec::with_capacity(2);
-    let snapped_dx = dx + best_x.map_or(0.0, |(delta, _)| delta);
-    let snapped_dy = dy + best_y.map_or(0.0, |(delta, _)| delta);
-    if let Some((delta, _)) = best_x {
-        guides.push([l + delta, (t + dy).min(t), r + delta, (b + dy).max(b)]);
-    }
-    if let Some((delta, _)) = best_y {
-        guides.push([(l + dx).min(l), t + delta, (r + dx).max(r), b + delta]);
-    }
-    (snapped_dx, snapped_dy, guides)
+    let (dx, dy, guides, _, _) = snap_delta_with_axes(cache, dx, dy, reach);
+    (dx, dy, guides)
 }
 
 /// The elements these ids name, by index, with the copy a resize or rotate frame starts from.

@@ -63,66 +63,116 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
     if tiled {
         // A Move drag draws its own elements; the tiles keep the frozen background. The
         // document the drag started from never changes, so untouched tiles keep their keys.
-        let active = s.active_move_layer();
-        let base = active.map_or(doc, |(before, _, _)| before);
+        let active = s.active_move_indices();
+        let (base, doc_key) = match &active {
+            Some(mv) => (mv.before, Some(mv.before_key)),
+            None => (doc, None),
+        };
         if active.is_some() {
             exclude = s.active_move_excludes();
         }
-        s.tiles.sync_content(
-            base,
-            context,
-            s.camera.tile_zoom(),
-            s.display_scale.get(),
-            &exclude,
-            context.viewport,
-            [w, h],
-        );
-        let camera = el()
-            .key("camera-viewport")
-            .absolute(0.0, 0.0)
-            .size(w, h)
-            .clip_soft(0.0)
-            .child(
-                el().key("camera-world")
-                    .absolute(0.0, 0.0)
-                    .size(w, h)
-                    .origin(0.0, 0.0)
-                    .live_offset(s.camera.pan())
-                    .live_scale(s.camera.scale())
-                    .virtual_items(
-                        std::rc::Rc::clone(&s.tiles) as std::rc::Rc<dyn rune::VirtualItems>
-                    ),
+        if s.camera.is_pan_draft() {
+            // Leave crisp tiles frozen during a draft pan and keep overview tiles aligned with
+            // the live range so any deferred debug `view()` check sees the exact same overview tiles.
+            s.overview_tiles.sync_overview_from(
+                &s.tiles,
+                s.camera.overview_zoom(),
+                context.viewport,
+                [w, h],
             );
-        drawing = drawing.child(camera);
-        if !exclude.is_empty() {
-            // Bound connectors and pins reshape with the moving elements, so they are drawn
-            // from the live document; a plain drag rides one live offset.
-            let active_doc = if s.active_move_has_dependents() {
-                doc
-            } else {
-                base
-            };
-            let layer = crate::render::tiles::active_layer(
-                active_doc,
+        } else {
+            s.tiles.sync_content_with_key(
+                base,
                 context,
                 s.camera.tile_zoom(),
+                s.display_scale.get(),
                 &exclude,
-                s.camera.drag_offset(),
+                context.viewport,
+                [w, h],
+                doc_key,
             );
+        }
+        let camera =
+            el().key("camera-viewport")
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .clip_soft(0.0)
+                .child(
+                    el().key("camera-pan")
+                        .absolute(0.0, 0.0)
+                        .size(w, h)
+                        .origin(0.0, 0.0)
+                        .live_offset(s.camera.pan())
+                        .child(
+                            el().key("camera-overview")
+                                .absolute(0.0, 0.0)
+                                .size(w, h)
+                                .origin(0.0, 0.0)
+                                .live_scale(s.camera.overview_scale())
+                                .live_opacity(s.camera.overview_opacity())
+                                .virtual_items(std::rc::Rc::clone(&s.overview_tiles)
+                                    as std::rc::Rc<dyn rune::VirtualItems>),
+                        )
+                        .child(
+                            el().key("camera-world")
+                                .absolute(0.0, 0.0)
+                                .size(w, h)
+                                .origin(0.0, 0.0)
+                                .live_scale(s.camera.scale())
+                                .live_opacity(s.camera.crisp_opacity())
+                                .virtual_items(std::rc::Rc::clone(&s.tiles)
+                                    as std::rc::Rc<dyn rune::VirtualItems>),
+                        ),
+                );
+        drawing = drawing.child(camera);
+        if let Some(mv) = active
+            && !exclude.is_empty()
+        {
+            let mut active_world = el()
+                .key("active-world")
+                .absolute(0.0, 0.0)
+                .size(w, h)
+                .origin(0.0, 0.0)
+                .live_offset(s.camera.pan())
+                .live_scale(s.camera.scale());
+            if mv.alt_duplicate {
+                let layer = crate::render::tiles::active_layer(
+                    doc,
+                    context,
+                    s.camera.tile_zoom(),
+                    &exclude,
+                    s.camera.drag_offset(),
+                );
+                active_world = active_world.child(layer);
+            } else {
+                // Moving elements translate rigidly under one cached live offset from `before`;
+                // any bound connectors or pins reshape independently from the live document.
+                let rigid = crate::render::tiles::active_rigid_layer(
+                    mv.before,
+                    context,
+                    s.camera.tile_zoom(),
+                    s.display_scale.get(),
+                    mv.moving_indices,
+                    s.camera.drag_offset(),
+                );
+                let mut layer = el().key("active-layer").absolute(0.0, 0.0).child(rigid);
+                if !mv.dependent_indices.is_empty() {
+                    let deps = crate::render::tiles::active_dependents_layer(
+                        doc,
+                        context,
+                        s.camera.tile_zoom(),
+                        mv.dependent_indices,
+                    );
+                    layer = layer.child(deps);
+                }
+                active_world = active_world.child(layer);
+            }
             drawing = drawing.child(
                 el().key("active-viewport")
                     .absolute(0.0, 0.0)
                     .size(w, h)
                     .clip_soft(0.0)
-                    .child(
-                        el().key("active-world")
-                            .absolute(0.0, 0.0)
-                            .size(w, h)
-                            .origin(0.0, 0.0)
-                            .live_offset(s.camera.pan())
-                            .live_scale(s.camera.scale())
-                            .child(layer),
-                    ),
+                    .child(active_world),
             );
         }
     } else {
@@ -146,16 +196,15 @@ pub(super) fn document(s: &AppState, context: &RenderContext, theme: &Theme, p: 
         overlays = overlays.live_offset(s.camera.pan_delta());
     }
     if s.preview.is_none() {
-        // A rigid move draws the selection from the drag-start document, under the same live
-        // delta as the moving elements, so a deferred view rebuilds it exactly where it is on
-        // screen instead of at the live document's new positions.
-        let active = if tiled { s.active_move_layer() } else { None };
-        let rigid = active.is_some() && !s.active_move_has_dependents();
+        // During a Move drag, whenever the moving elements exist in `before` and no selected
+        // element is a connector, draw the selection from `before` under the same live delta as
+        // the moving elements — even when bound connectors reshape alongside them.
+        let active = if tiled { s.active_move_indices() } else { None };
         let mut layer = el().key("selection-layer").absolute(0.0, 0.0).size(w, h);
         let selected_from = match active {
-            Some((before, _, _)) if rigid => {
+            Some(mv) if !mv.alt_duplicate && !mv.selected_has_connector => {
                 layer = layer.live_offset(s.camera.drag_screen_offset());
-                before
+                mv.before
             }
             _ => doc,
         };
@@ -507,6 +556,25 @@ fn region(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &Vi
 }
 
 fn snap_guides(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &Viewport) -> El {
+    if s.tiled_view() {
+        return root
+            .child(
+                el().key("snap-guide-v")
+                    .absolute(0.0, 0.0)
+                    .size(1.0, h)
+                    .fill(p.accent)
+                    .live_offset(s.camera.snap_v_offset())
+                    .live_opacity(s.camera.snap_v_opacity()),
+            )
+            .child(
+                el().key("snap-guide-h")
+                    .absolute(0.0, 0.0)
+                    .size(w, 1.0)
+                    .fill(p.accent)
+                    .live_offset(s.camera.snap_h_offset())
+                    .live_opacity(s.camera.snap_h_opacity()),
+            );
+    }
     if s.snap_guides.is_empty() {
         return root;
     }
@@ -626,15 +694,34 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: 
     // Membership is asked once per element, not once per selected id per element.
     let chosen: HashSet<&str> = s.selected.iter().map(String::as_str).collect();
     let single = (s.selected.len() == 1).then(|| s.selected[0].as_str());
-    // Path bounds come from the cached spatial index, built once per document shape.
+    let has_path = doc
+        .elements
+        .iter()
+        .any(|e| chosen.contains(e.id.as_str()) && geometry::is_path(e));
     let mut boxes: Vec<(&Element, [f32; 4])> = Vec::with_capacity(s.selected.len());
-    DocCache::with_cached(doc, |cache| {
-        for (index, element) in doc.elements.iter().enumerate() {
+    if !has_path {
+        for element in &doc.elements {
+            if !chosen.contains(element.id.as_str()) {
+                continue;
+            }
+            boxes.push((
+                element,
+                [
+                    element.x,
+                    element.y,
+                    element.x + element.w,
+                    element.y + element.h,
+                ],
+            ));
+        }
+    } else if s.is_gesture_active() {
+        let index = Index::new(doc);
+        for element in &doc.elements {
             if !chosen.contains(element.id.as_str()) {
                 continue;
             }
             let bounds = if geometry::is_path(element) {
-                cache.bounds_of(index)
+                geometry::bounds(&index, element)
             } else {
                 [
                     element.x,
@@ -645,7 +732,27 @@ fn selection(mut root: El, s: &AppState, doc: &Document, p: &Palette, viewport: 
             };
             boxes.push((element, bounds));
         }
-    });
+    } else {
+        // Path bounds come from the cached spatial index, built once per document shape.
+        DocCache::with_cached(doc, |cache| {
+            for (index, element) in doc.elements.iter().enumerate() {
+                if !chosen.contains(element.id.as_str()) {
+                    continue;
+                }
+                let bounds = if geometry::is_path(element) {
+                    cache.bounds_of(index)
+                } else {
+                    [
+                        element.x,
+                        element.y,
+                        element.x + element.w,
+                        element.y + element.h,
+                    ]
+                };
+                boxes.push((element, bounds));
+            }
+        });
+    }
     let mut connector: Option<&Element> = None;
     for (element, [left, top, right, bottom]) in boxes {
         let [x, y] = to_screen(viewport, left, top);

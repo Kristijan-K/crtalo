@@ -115,6 +115,8 @@ impl Fp {
 /// The fingerprint of a document. Cheap to recompute and certain to change for every edit that
 /// moves, sizes, reorders or re-binds what is drawn.
 fn fingerprint(document: &Document) -> Fingerprint {
+    #[cfg(test)]
+    FINGERPRINTS.with(|n| n.set(n.get() + 1));
     let mut f = Fp::new();
     f.u32(document.version);
     f.word(document.elements.len() as u64);
@@ -363,10 +365,9 @@ impl DocCache {
             ^ (f.version as u64)
     }
 
-    /// Run f with the index for document, reusing a cached build when the document has not
-    /// changed since the last call on this thread. The answer is not tied to the borrow of the
-    /// document, so callers may use it for several queries in one frame.
-    pub fn with_cached<R>(document: &Document, f: impl FnOnce(&DocCache) -> R) -> R {
+    /// Return a shared handle to the index for `document`, reusing a cached build when the
+    /// document has not changed since the last call on this thread.
+    pub fn cached(document: &Document) -> Rc<DocCache> {
         let wanted = fingerprint(document);
         let cached = CACHED.with_borrow_mut(|entries| {
             entries
@@ -379,7 +380,7 @@ impl DocCache {
                     cache
                 })
         });
-        let cache = match cached {
+        match cached {
             Some(cache) => cache,
             None => {
                 let cache = Rc::new(Self::build_with(document, wanted));
@@ -397,7 +398,60 @@ impl DocCache {
                 });
                 cache
             }
+        }
+    }
+
+    /// Return a shared handle to the index for `document`, skipping the O(total points) document
+    /// fingerprint when `doc_key` matches a cached snapshot on this thread.
+    ///
+    /// Callers MUST only pass `Some(doc_key)` when `doc_key` uniquely identifies an immutable
+    /// snapshot (for example, a committed `Store::revision` when no in-place gesture mutation is
+    /// active, or a unique drag-start snapshot id). Passing a reused key for a mutated document
+    /// with the same element count and version would return stale geometry. Pass `None` whenever
+    /// the document may have been mutated in place.
+    pub fn cached_for_key(document: &Document, doc_key: Option<u64>) -> Rc<DocCache> {
+        let Some(key) = doc_key else {
+            return Self::cached(document);
         };
+        let len = document.elements.len();
+        let version = document.version;
+        let hit = KEY_CACHED.with_borrow_mut(|entries| {
+            entries
+                .iter()
+                .position(|entry| entry.key == key && entry.len == len && entry.version == version)
+                .map(|at| {
+                    let entry = entries.remove(at);
+                    let cache = Rc::clone(&entry.cache);
+                    entries.insert(0, entry);
+                    cache
+                })
+        });
+        if let Some(cache) = hit {
+            return cache;
+        }
+        let cache = Self::cached(document);
+        KEY_CACHED.with_borrow_mut(|entries| {
+            if entries.len() >= CACHE_SLOTS {
+                entries.truncate(CACHE_SLOTS - 1);
+            }
+            entries.insert(
+                0,
+                KeyCached {
+                    key,
+                    len,
+                    version,
+                    cache: Rc::clone(&cache),
+                },
+            );
+        });
+        cache
+    }
+
+    /// Run f with the index for document, reusing a cached build when the document has not
+    /// changed since the last call on this thread. The answer is not tied to the borrow of the
+    /// document, so callers may use it for several queries in one frame.
+    pub fn with_cached<R>(document: &Document, f: impl FnOnce(&DocCache) -> R) -> R {
+        let cache = Self::cached(document);
         f(&cache)
     }
 
@@ -483,8 +537,18 @@ struct Cached {
     cache: Rc<DocCache>,
 }
 
+struct KeyCached {
+    key: u64,
+    len: usize,
+    version: u32,
+    cache: Rc<DocCache>,
+}
+
 thread_local! {
     static CACHED: RefCell<Vec<Cached>> = RefCell::new(Vec::new());
+    static KEY_CACHED: RefCell<Vec<KeyCached>> = RefCell::new(Vec::new());
+    #[cfg(test)]
+    static FINGERPRINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 fn is_bindable(e: &Element) -> bool {
@@ -618,4 +682,59 @@ fn gather(
 
 fn intersects(a: [f32; 4], b: [f32; 4]) -> bool {
     a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cached_returns_shared_rc_and_with_cached_reuses_it() {
+        let mut doc = Document::default();
+        doc.elements.push(Element::new("rect", 10.0, 20.0));
+        let first = DocCache::cached(&doc);
+        let second = DocCache::cached(&doc);
+        assert!(Rc::ptr_eq(&first, &second));
+        let fp = DocCache::with_cached(&doc, |c| c.fingerprint());
+        assert_eq!(fp, first.fingerprint());
+    }
+
+    #[test]
+    fn cached_for_key_skips_fingerprint_on_hit_and_respects_len_version_and_lru() {
+        let mut doc = Document::default();
+        let mut stroke = Element::new("freehand", 0.0, 0.0);
+        stroke.points = (0..200).map(|i| [i as f32, i as f32 * 0.5]).collect();
+        doc.elements.push(stroke);
+
+        let before = FINGERPRINTS.with(|n| n.get());
+        let first = DocCache::cached_for_key(&doc, Some(42));
+        assert_eq!(FINGERPRINTS.with(|n| n.get()), before + 1);
+
+        // Repeat lookup with the same snapshot key hits in O(1) without hashing the document.
+        let hit = DocCache::cached_for_key(&doc, Some(42));
+        assert!(Rc::ptr_eq(&first, &hit));
+        assert_eq!(FINGERPRINTS.with(|n| n.get()), before + 1);
+
+        // Passing None always hashes via `cached` and shares the same Rc from `CACHED`.
+        let unkeyed = DocCache::cached_for_key(&doc, None);
+        assert!(Rc::ptr_eq(&first, &unkeyed));
+        assert_eq!(FINGERPRINTS.with(|n| n.get()), before + 2);
+
+        // A changed element count or document version misses the key slot even with the same key.
+        doc.elements.push(Element::new("ellipse", 50.0, 50.0));
+        let grown = DocCache::cached_for_key(&doc, Some(42));
+        assert!(!Rc::ptr_eq(&first, &grown));
+        assert_eq!(FINGERPRINTS.with(|n| n.get()), before + 3);
+
+        doc.version += 1;
+        let bumped = DocCache::cached_for_key(&doc, Some(42));
+        assert!(!Rc::ptr_eq(&grown, &bumped));
+        assert_eq!(FINGERPRINTS.with(|n| n.get()), before + 4);
+
+        // Key cache stays bounded to CACHE_SLOTS entries.
+        for k in 100..100 + (CACHE_SLOTS as u64) + 3 {
+            let _ = DocCache::cached_for_key(&doc, Some(k));
+        }
+        KEY_CACHED.with_borrow(|entries| assert_eq!(entries.len(), CACHE_SLOTS));
+    }
 }

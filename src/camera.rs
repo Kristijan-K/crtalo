@@ -135,6 +135,15 @@ fn log_lerp(a: f32, b: f32, t: f32) -> f32 {
 /// re-rasterizes the tiles at the new zoom and the live scale returns to 1.
 pub const ZOOM_SETTLE: Duration = Duration::from_millis(150);
 
+/// How long a pan may rest in overview draft mode before the camera hands back to the crisp tile
+/// layer. During a fast pan the overview layer carries the view at half resolution; once motion
+/// stops for this long, crisp tiles fade straight back in.
+pub const PAN_SETTLE: Duration = Duration::from_millis(120);
+
+/// Overview tiles are rasterized at half the crisp tile zoom, covering 4x the world area per
+/// tile so long pans traverse far fewer cache misses.
+pub const OVERVIEW_RATIO: f32 = 0.5;
+
 /// The most the live zoom may stretch a cached tile before it is rebuilt at once, without
 /// waiting out [`ZOOM_SETTLE`]. A tile is rasterized at its tile zoom and shown scaled by the
 /// live zoom, so at 1.8 it is displayed at 180% of its raster size and starts to read soft; the
@@ -220,6 +229,26 @@ pub struct InteractiveCamera {
     last_view_pan: Cell<[f32; 2]>,
     /// The zoom [`Self::zoom_label`] was last formatted for, so a pan never formats a string.
     label_zoom: Cell<f32>,
+    /// Live opacity of the crisp tile layer (`1.0` normally, `0.0` while in pan draft mode).
+    crisp_opacity: Live<f32>,
+    /// Live opacity of the overview tile layer (`0.0` normally, `1.0` while in pan draft mode).
+    overview_opacity: Live<f32>,
+    /// Live `zoom / overview_zoom` applied to the overview tile layer while panning in draft mode.
+    overview_scale: Live<f32>,
+    /// The zoom the overview tiles were rasterized at.
+    overview_zoom: Cell<f32>,
+    /// Whether the camera is currently showing overview tiles for a pan gesture.
+    pan_draft: Cell<bool>,
+    /// When the pan last moved while in draft mode; cleared once crisp tiles take back over.
+    pan_moved_at: Cell<Option<Instant>>,
+    /// Live window-space offset `[x, 0.0]` of the vertical snap guide line.
+    snap_v_offset: Live<[f32; 2]>,
+    /// Live opacity of the vertical snap guide line (`1.0` when active, `0.0` when hidden).
+    snap_v_opacity: Live<f32>,
+    /// Live window-space offset `[0.0, y]` of the horizontal snap guide line.
+    snap_h_offset: Live<[f32; 2]>,
+    /// Live opacity of the horizontal snap guide line (`1.0` when active, `0.0` when hidden).
+    snap_h_opacity: Live<f32>,
 }
 
 impl Default for InteractiveCamera {
@@ -246,6 +275,16 @@ impl InteractiveCamera {
             pan_origin: Cell::new([0.0, 0.0]),
             last_view_pan: Cell::new([0.0, 0.0]),
             label_zoom: Cell::new(tile_zoom),
+            crisp_opacity: Live::new(1.0),
+            overview_opacity: Live::new(0.0),
+            overview_scale: Live::new(1.0),
+            overview_zoom: Cell::new(1.0),
+            pan_draft: Cell::new(false),
+            pan_moved_at: Cell::new(None),
+            snap_v_offset: Live::new([0.0, 0.0]),
+            snap_v_opacity: Live::new(0.0),
+            snap_h_offset: Live::new([0.0, 0.0]),
+            snap_h_opacity: Live::new(0.0),
         }
     }
 
@@ -298,10 +337,112 @@ impl InteractiveCamera {
         self.tile_zoom.get()
     }
 
+    /// Live opacity of the crisp tile layer (`1.0` normally, `0.0` during pan draft mode).
+    pub fn crisp_opacity(&self) -> &Live<f32> {
+        &self.crisp_opacity
+    }
+
+    /// Live opacity of the overview tile layer (`0.0` normally, `1.0` during pan draft mode).
+    pub fn overview_opacity(&self) -> &Live<f32> {
+        &self.overview_opacity
+    }
+
+    /// Live `zoom / overview_zoom` applied to the overview tile layer during pan draft mode.
+    pub fn overview_scale(&self) -> &Live<f32> {
+        &self.overview_scale
+    }
+
+    /// The zoom the overview tiles were rasterized at.
+    pub fn overview_zoom(&self) -> f32 {
+        self.overview_zoom.get()
+    }
+
+    /// Whether the camera is currently showing overview tiles for a pan gesture.
+    pub fn is_pan_draft(&self) -> bool {
+        self.pan_draft.get()
+    }
+
+    /// Live window-space offset `[x, 0.0]` of the vertical snap guide line.
+    pub fn snap_v_offset(&self) -> &Live<[f32; 2]> {
+        &self.snap_v_offset
+    }
+
+    /// Live opacity of the vertical snap guide line.
+    pub fn snap_v_opacity(&self) -> &Live<f32> {
+        &self.snap_v_opacity
+    }
+
+    /// Live window-space offset `[0.0, y]` of the horizontal snap guide line.
+    pub fn snap_h_offset(&self) -> &Live<[f32; 2]> {
+        &self.snap_h_offset
+    }
+
+    /// Live opacity of the horizontal snap guide line.
+    pub fn snap_h_opacity(&self) -> &Live<f32> {
+        &self.snap_h_opacity
+    }
+
     /// Whether the live zoom has moved away from the zoom the tiles were built for, so a crisp
     /// rebuild is still owed.
     pub fn is_zoom_settling(&self) -> bool {
         (self.live_zoom.get() - self.tile_zoom.get()).abs() > 1e-5
+    }
+
+    /// Switch to the lower-resolution overview tile layer while panning, returning the overview
+    /// tile zoom. If already in pan draft mode, keeps the current overview zoom so repeated pan
+    /// steps do not halve it again, and refreshes the scale and settle deadline.
+    pub fn enter_pan_draft(&self, viewport: &Viewport, now: Instant) -> f32 {
+        let oz = if self.pan_draft.get() {
+            self.overview_zoom.get().clamp(1e-4, 64.0)
+        } else {
+            (self.tile_zoom.get() * OVERVIEW_RATIO).clamp(1e-4, 64.0)
+        };
+        self.overview_zoom.set(oz);
+        self.overview_scale.set(sane_zoom(viewport.zoom) / oz);
+        self.crisp_opacity.set(0.0);
+        self.overview_opacity.set(1.0);
+        self.pan_draft.set(true);
+        self.pan_moved_at.set(Some(now));
+        oz
+    }
+
+    /// Refresh the pan settle deadline and overview scale while pan draft mode is active.
+    pub fn touch_pan_draft(&self, viewport: &Viewport, now: Instant) {
+        if self.pan_draft.get() {
+            self.pan_moved_at.set(Some(now));
+            self.overview_scale
+                .set(sane_zoom(viewport.zoom) / self.overview_zoom.get().max(1e-4));
+        }
+    }
+
+    /// Leave pan draft mode and restore the crisp tile layer. Returns `true` if pan draft mode
+    /// was active, or `false` if already in crisp mode.
+    pub fn end_pan_draft(&self) -> bool {
+        if !self.pan_draft.get() {
+            return false;
+        }
+        self.pan_draft.set(false);
+        self.pan_moved_at.set(None);
+        self.crisp_opacity.set(1.0);
+        self.overview_opacity.set(0.0);
+        true
+    }
+
+    /// Hand back to the crisp tile layer once a draft pan has rested for [`PAN_SETTLE`]. Returns
+    /// `true` when the transition happens so the caller can ensure crisp tiles are ready.
+    pub fn settle_pan_if_due(&self, now: Instant) -> bool {
+        if !self.pan_draft.get() {
+            return false;
+        }
+        let Some(moved_at) = self.pan_moved_at.get() else {
+            return false;
+        };
+        if now.duration_since(moved_at) >= PAN_SETTLE {
+            self.end_pan_draft();
+            true
+        } else {
+            false
+        }
     }
 
     /// Publish `viewport` to the live bindings and say whether the tiles must be rebuilt.
@@ -332,6 +473,10 @@ impl InteractiveCamera {
             return true;
         }
         self.scale.set(zoom / tile_zoom);
+        if self.pan_draft.get() {
+            self.overview_scale
+                .set(zoom / self.overview_zoom.get().max(1e-4));
+        }
         if (zoom - tile_zoom).abs() <= 1e-5 {
             // Back on the tile zoom: there is nothing left to settle.
             self.zoom_changed_at.set(None);
@@ -365,6 +510,7 @@ impl InteractiveCamera {
         self.pan_origin.set(pan);
         self.pan_delta.set([0.0, 0.0]);
         self.publish_label(zoom);
+        self.end_pan_draft();
         self.align_tiles(zoom, pan);
     }
 
@@ -402,6 +548,10 @@ impl InteractiveCamera {
             self.align_tiles(zoom, pan);
         } else {
             self.scale.set(zoom / tile_zoom);
+            if self.pan_draft.get() {
+                self.overview_scale
+                    .set(zoom / self.overview_zoom.get().max(1e-4));
+            }
         }
     }
 
@@ -419,10 +569,44 @@ impl InteractiveCamera {
         self.drag_screen.set([world_dx * zoom, world_dy * zoom]);
     }
 
-    /// Put the active-drag overlay back on the elements themselves.
+    /// Put the active-drag overlay back on the elements themselves and hide any snap guides.
     pub fn clear_drag_offset(&self) {
         self.drag_offset.set([0.0, 0.0]);
         self.drag_screen.set([0.0, 0.0]);
+        self.clear_snap_guides();
+    }
+
+    /// Position and show or hide the live vertical and horizontal alignment snap guides in window
+    /// points, without triggering a view rebuild.
+    pub fn set_snap_guides(
+        &self,
+        vertical_screen_x: Option<f32>,
+        horizontal_screen_y: Option<f32>,
+    ) {
+        match vertical_screen_x {
+            Some(x) => {
+                self.snap_v_offset.set([x, 0.0]);
+                self.snap_v_opacity.set(1.0);
+            }
+            None => {
+                self.snap_v_opacity.set(0.0);
+            }
+        }
+        match horizontal_screen_y {
+            Some(y) => {
+                self.snap_h_offset.set([0.0, y]);
+                self.snap_h_opacity.set(1.0);
+            }
+            None => {
+                self.snap_h_opacity.set(0.0);
+            }
+        }
+    }
+
+    /// Hide both live alignment snap guides.
+    pub fn clear_snap_guides(&self) {
+        self.snap_v_opacity.set(0.0);
+        self.snap_h_opacity.set(0.0);
     }
 
     /// Where `world` lands on screen through the live bindings alone. `pan + world * tile_zoom
@@ -452,8 +636,9 @@ impl InteractiveCamera {
     }
 
     /// Move the tile cache to `zoom` and hand the whole transform to the tiles: the live scale
-    /// becomes exactly 1, the grid respaces, and no settle is owed.
+    /// becomes exactly 1, the grid respaces, pan draft ends, and no settle is owed.
     fn align_tiles(&self, zoom: f32, pan: [f32; 2]) {
+        self.end_pan_draft();
         self.tile_zoom.set(zoom);
         self.live_zoom.set(zoom);
         self.zoom_changed_at.set(None);
@@ -823,5 +1008,207 @@ mod tests {
             assert!(near(cam.tile_zoom(), 1.0) && near(cam.scale().get(), 1.0));
             assert_eq!(&*cam.zoom_label().get(), "100%");
         }
+    }
+
+    #[test]
+    fn entering_pan_draft_swaps_opacities_and_matches_world_to_screen() {
+        let cam = InteractiveCamera::new();
+        let start = Instant::now();
+        let viewport = camera_viewport(120.0, -45.5, 2.0);
+        cam.snap_tile_zoom(&viewport);
+
+        // Starts in crisp mode.
+        assert!(!cam.is_pan_draft());
+        assert!(near(cam.crisp_opacity().get(), 1.0));
+        assert!(near(cam.overview_opacity().get(), 0.0));
+
+        // Enter pan draft while zoomed slightly away from tile_zoom.
+        let zoomed = camera_viewport(180.0, -90.25, 2.5);
+        assert!(!cam.sync_live(&zoomed, start));
+        let oz = cam.enter_pan_draft(&zoomed, start);
+        assert!(cam.is_pan_draft());
+        assert!(near(oz, 2.0 * OVERVIEW_RATIO));
+        assert!(near(cam.overview_zoom(), oz));
+        assert!(near(cam.crisp_opacity().get(), 0.0));
+        assert!(near(cam.overview_opacity().get(), 1.0));
+        assert!(near(cam.overview_scale().get(), zoomed.zoom / oz));
+
+        // Exact world-to-screen match through the overview transform:
+        // pan + world * overview_zoom * overview_scale == pan + world * zoom.
+        let pan = cam.pan().get();
+        let overview_scale = cam.overview_scale().get();
+        for world in [
+            [0.0, 0.0],
+            [15.25, -42.5],
+            [-812.0, 333.75],
+            [2048.0, 1024.0],
+        ] {
+            let got = [
+                pan[0] + world[0] * oz * overview_scale,
+                pan[1] + world[1] * oz * overview_scale,
+            ];
+            let want = [
+                zoomed.pan_x + world[0] * zoomed.zoom,
+                zoomed.pan_y + world[1] * zoomed.zoom,
+            ];
+            assert!(
+                near(got[0], want[0]) && near(got[1], want[1]),
+                "{world:?}: overview {got:?} != viewport {want:?}"
+            );
+        }
+
+        // Re-entering pan draft while already active keeps the current overview_zoom.
+        let panned_zoomed = camera_viewport(240.0, -110.0, 2.8);
+        assert!(!cam.sync_live(&panned_zoomed, start));
+        let oz2 = cam.enter_pan_draft(&panned_zoomed, start);
+        assert!(near(oz2, oz));
+        assert!(near(cam.overview_zoom(), oz));
+        assert!(near(cam.overview_scale().get(), panned_zoomed.zoom / oz));
+    }
+
+    #[test]
+    fn ending_pan_draft_restores_crisp_layer_and_is_idempotent() {
+        let cam = InteractiveCamera::new();
+        let viewport = camera_viewport(30.0, 40.0, 1.5);
+        cam.snap_tile_zoom(&viewport);
+
+        // Ending when not in pan draft is a no-op returning false.
+        assert!(!cam.end_pan_draft());
+        assert!(near(cam.crisp_opacity().get(), 1.0));
+        assert!(near(cam.overview_opacity().get(), 0.0));
+
+        cam.enter_pan_draft(&viewport, Instant::now());
+        assert!(cam.is_pan_draft());
+        assert!(near(cam.crisp_opacity().get(), 0.0));
+        assert!(near(cam.overview_opacity().get(), 1.0));
+
+        assert!(cam.end_pan_draft());
+        assert!(!cam.is_pan_draft());
+        assert!(near(cam.crisp_opacity().get(), 1.0));
+        assert!(near(cam.overview_opacity().get(), 0.0));
+
+        // Second call is idempotent.
+        assert!(!cam.end_pan_draft());
+        assert!(!cam.is_pan_draft());
+        assert!(near(cam.crisp_opacity().get(), 1.0));
+        assert!(near(cam.overview_opacity().get(), 0.0));
+    }
+
+    #[test]
+    fn pan_draft_settles_after_quiet_period_from_last_touch() {
+        let cam = InteractiveCamera::new();
+        let mut viewport = camera_viewport(0.0, 0.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+        let t0 = Instant::now();
+
+        // Not due when not in pan draft.
+        assert!(!cam.settle_pan_if_due(t0 + PAN_SETTLE * 2));
+
+        let oz = cam.enter_pan_draft(&viewport, t0);
+        assert!(near(oz, OVERVIEW_RATIO));
+
+        // Not due before PAN_SETTLE elapses.
+        assert!(!cam.settle_pan_if_due(t0 + PAN_SETTLE / 2));
+        assert!(cam.is_pan_draft());
+
+        // Touching pushes the deadline forward and refreshes overview_scale.
+        let t1 = t0 + PAN_SETTLE - Duration::from_millis(20);
+        viewport.pan_x = -200.0;
+        viewport.zoom = 1.25;
+        cam.touch_pan_draft(&viewport, t1);
+        assert!(near(cam.overview_scale().get(), 1.25 / oz));
+
+        // Original deadline is no longer enough.
+        assert!(!cam.settle_pan_if_due(t0 + PAN_SETTLE));
+        assert!(!cam.settle_pan_if_due(t1 + PAN_SETTLE - Duration::from_millis(1)));
+        assert!(cam.is_pan_draft());
+
+        // Once PAN_SETTLE passes after the last touch, crisp mode is restored.
+        assert!(cam.settle_pan_if_due(t1 + PAN_SETTLE));
+        assert!(!cam.is_pan_draft());
+        assert!(near(cam.crisp_opacity().get(), 1.0));
+        assert!(near(cam.overview_opacity().get(), 0.0));
+
+        // One settle per draft gesture.
+        assert!(!cam.settle_pan_if_due(t1 + PAN_SETTLE * 2));
+    }
+
+    #[test]
+    fn snap_tile_zoom_and_tile_alignment_exit_pan_draft_cleanly() {
+        let cam = InteractiveCamera::new();
+        let t0 = Instant::now();
+        let mut viewport = camera_viewport(10.0, 20.0, 1.0);
+        cam.snap_tile_zoom(&viewport);
+
+        let oz = cam.enter_pan_draft(&viewport, t0);
+        assert!(cam.is_pan_draft());
+
+        // sync_live within the rebuild ratio keeps overview_scale aligned with live zoom.
+        viewport.zoom = 1.4;
+        assert!(!cam.sync_live(&viewport, t0));
+        assert!(cam.is_pan_draft());
+        assert!(near(cam.overview_scale().get(), 1.4 / oz));
+
+        // snap_tile_zoom exits pan draft and restores crisp opacities.
+        let jumped = camera_viewport(300.0, -150.0, 0.8);
+        cam.snap_tile_zoom(&jumped);
+        assert!(!cam.is_pan_draft());
+        assert!(near(cam.crisp_opacity().get(), 1.0));
+        assert!(near(cam.overview_opacity().get(), 0.0));
+        assert!(!cam.settle_pan_if_due(t0 + PAN_SETTLE * 2));
+
+        // A zoom settle (via align_tiles) also exits pan draft so overview never gets stuck.
+        let mut v2 = jumped.clone();
+        v2.zoom = 1.1;
+        assert!(!cam.sync_live(&v2, t0));
+        cam.enter_pan_draft(&v2, t0);
+        assert!(cam.is_pan_draft());
+        assert!(cam.settle_if_due(&v2, t0 + ZOOM_SETTLE));
+        assert!(!cam.is_pan_draft());
+        assert!(near(cam.crisp_opacity().get(), 1.0));
+        assert!(near(cam.overview_opacity().get(), 0.0));
+    }
+
+    #[test]
+    fn live_snap_guides_toggle_offsets_and_opacities_cleanly() {
+        let cam = InteractiveCamera::new();
+        assert_eq!(cam.snap_v_offset().get(), [0.0, 0.0]);
+        assert!(near(cam.snap_v_opacity().get(), 0.0));
+        assert_eq!(cam.snap_h_offset().get(), [0.0, 0.0]);
+        assert!(near(cam.snap_h_opacity().get(), 0.0));
+
+        // Vertical only.
+        cam.set_snap_guides(Some(245.5), None);
+        assert_eq!(cam.snap_v_offset().get(), [245.5, 0.0]);
+        assert!(near(cam.snap_v_opacity().get(), 1.0));
+        assert!(near(cam.snap_h_opacity().get(), 0.0));
+
+        // Both vertical and horizontal.
+        cam.set_snap_guides(Some(300.0), Some(180.25));
+        assert_eq!(cam.snap_v_offset().get(), [300.0, 0.0]);
+        assert!(near(cam.snap_v_opacity().get(), 1.0));
+        assert_eq!(cam.snap_h_offset().get(), [0.0, 180.25]);
+        assert!(near(cam.snap_h_opacity().get(), 1.0));
+
+        // Horizontal only hides vertical.
+        cam.set_snap_guides(None, Some(96.0));
+        assert!(near(cam.snap_v_opacity().get(), 0.0));
+        assert_eq!(cam.snap_h_offset().get(), [0.0, 96.0]);
+        assert!(near(cam.snap_h_opacity().get(), 1.0));
+
+        // Explicit clear hides both.
+        cam.clear_snap_guides();
+        assert!(near(cam.snap_v_opacity().get(), 0.0));
+        assert!(near(cam.snap_h_opacity().get(), 0.0));
+
+        // Clearing drag offset also hides active snap guides.
+        cam.set_drag_offset(10.0, 20.0);
+        cam.set_snap_guides(Some(50.0), Some(75.0));
+        assert!(near(cam.snap_v_opacity().get(), 1.0));
+        assert!(near(cam.snap_h_opacity().get(), 1.0));
+        cam.clear_drag_offset();
+        assert_eq!(cam.drag_offset().get(), [0.0, 0.0]);
+        assert!(near(cam.snap_v_opacity().get(), 0.0));
+        assert!(near(cam.snap_h_opacity().get(), 0.0));
     }
 }

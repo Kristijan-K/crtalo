@@ -274,18 +274,42 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 return;
             }
             // A Space pan whose drag the toolkit ended goes on with the pointer.
+            let was_panning = s.is_moving_or_panning();
             let panned = s.continue_space_pan_tx(p.window_x, p.window_y, p.pressing, tx);
+            let ended_pan = was_panning && !s.is_moving_or_panning();
             // Cursor position affects the next command, but is not rendered.
             s.track_canvas_cursor(p.window_x, p.window_y);
             // A waiting connector's line follows the pointer, and a chart's tooltip moves with
-            // it, so those views are redrawn. Everything else is live-only.
-            if !panned && !s.connector_pending() && !s.chart_tooltip_shown() {
+            // it, so those views are redrawn. Everything else is live-only (except ending a
+            // Space pan, which commits to settle crisp tiles).
+            if !panned && !ended_pan && !s.connector_pending() && !s.chart_tooltip_shown() {
                 tx.live_only();
             }
         })
         .on_drag(|s: &mut AppState, d, tx| s.drag_tx(d, tx))
-        .on_key_up(|s: &mut AppState, e, _| s.key_up(e))
-        .on_window_focus(|s: &mut AppState, focused, _| s.window_focus(focused))
+        .on_key_up(|s: &mut AppState, e, _| {
+            let was_panning = s.is_moving_or_panning();
+            let handled = s.key_up(e);
+            if was_panning && !s.is_moving_or_panning() {
+                s.tiles.set_panning(false);
+                s.overview_tiles.set_panning(false);
+                if s.camera.end_pan_draft() {
+                    s.overview_tiles.clear();
+                }
+            }
+            handled
+        })
+        .on_window_focus(|s: &mut AppState, focused, _| {
+            let was_panning = s.is_moving_or_panning();
+            s.window_focus(focused);
+            if was_panning && !s.is_moving_or_panning() {
+                s.tiles.set_panning(false);
+                s.overview_tiles.set_panning(false);
+                if s.camera.end_pan_draft() {
+                    s.overview_tiles.clear();
+                }
+            }
+        })
         .on_wheel(|s: &mut AppState, e, tx| s.wheel_tx(e, tx))
         .on_secondary_press_local(|s: &mut AppState, p, _tx| {
             let world = s.screen_to_world(p.window_x, p.window_y);
@@ -348,25 +372,20 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = lease::banner(root, s, w, &p);
     root = chrome::status(root, s, &p);
     // Above the chrome, so the picture's tools are never hidden behind the title or toolbar.
-    if s.modal == Modal::None
-        && let Some(tools) = image_tools::bar(s, w, &p)
-    {
-        root = root.child(tools);
-    }
-    if s.modal == Modal::None
-        && let Some(bar) = timeline_panel::bar(s, w, &p)
-    {
-        root = root.child(bar);
-    }
-    if s.modal == Modal::None
-        && let Some(bar) = chart_panel::bar(s, w, &p)
-    {
-        root = root.child(bar);
-    }
-    if s.modal == Modal::None
-        && let Some(tip) = chart_panel::hover(s, &p)
-    {
-        root = root.child(tip);
+    // Hidden while panning or moving elements so floating bars never force view commits mid-drag.
+    if s.modal == Modal::None && !s.is_moving_or_panning() {
+        if let Some(tools) = image_tools::bar(s, w, &p) {
+            root = root.child(tools);
+        }
+        if let Some(bar) = timeline_panel::bar(s, w, &p) {
+            root = root.child(bar);
+        }
+        if let Some(bar) = chart_panel::bar(s, w, &p) {
+            root = root.child(bar);
+        }
+        if let Some(tip) = chart_panel::hover(s, &p) {
+            root = root.child(tip);
+        }
     }
     // The guided tour sits above the chrome so its spotlights line up with the real controls,
     // but below popovers and dialogs, which the person may open from it.
