@@ -527,19 +527,15 @@ fn proposal_list(rects: &[Rect]) -> Value {
     json!(list)
 }
 
-/// The rectangle of the scene an id names, exactly as drawn. None when the id names anything
-/// else. A scene has no ink, so crops use this rather than the ink in it.
+/// The rectangle of the scene an id names, as `[x, y, w, h]` like every other canvas_api rect,
+/// exactly as drawn. None when the id names anything else. A scene has no ink, so crops use this
+/// rather than the ink in it.
 pub fn frame_of(document: &Document, id: &str) -> Option<Rect> {
     let e = document
         .elements
         .iter()
         .find(|e| e.id == id && e.kind == "scene")?;
-    Some([
-        e.x.min(e.x + e.w),
-        e.y.min(e.y + e.h),
-        e.x.max(e.x + e.w),
-        e.y.max(e.y + e.h),
-    ])
+    Some([e.x.min(e.x + e.w), e.y.min(e.y + e.h), e.w.abs(), e.h.abs()])
 }
 
 #[cfg(test)]
@@ -828,28 +824,60 @@ mod tests {
         assert_eq!(copy.scene.as_ref().unwrap().order, 3);
     }
 
+    /// A scene away from the origin, with ink inside it, so a crop that drops the offset shows.
+    fn off_origin() -> Draft {
+        let mut d = draft();
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "inner", "kind": "rect", "at": [420, 320], "box": [60, 40]}]}),
+        );
+        run(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "c", "at": [400, 300], "box": [300, 200], "label": "Off"}]}),
+        );
+        d
+    }
+
     #[test]
     fn look_crop_by_scene_id_frames_exactly_that_scene() {
-        let mut d = tour();
+        let mut d = off_origin();
         let mut host = Recorder::default();
-        call(&mut d, "look", &json!({"crop": "b"}), &mut host);
+        call(&mut d, "look", &json!({"crop": "c"}), &mut host);
         let shown = *host.looks.last().unwrap();
-        let rect = frame_of(&d.document, "b").unwrap();
-        assert_eq!(rect, [400.0, 0.0, 700.0, 200.0]);
-        assert!(
-            geometry::inside(rect, shown, 0.0),
-            "shows {shown:?}, scene is {rect:?}"
+        // The scene is [x, y, w, h] = [400, 300, 300, 200]; its view is that rectangle, no more.
+        assert_eq!(
+            frame_of(&d.document, "c"),
+            Some([400.0, 300.0, 300.0, 200.0])
         );
-        // The whole drawing is 960 units wide; the scene's view is about its own width.
-        assert!(shown[2] - shown[0] < 500.0, "{shown:?}");
+        assert!(
+            geometry::inside([400.0, 300.0, 300.0, 200.0], shown, 0.5),
+            "shows {shown:?}"
+        );
+        assert!(
+            (shown[0] - 400.0).abs() < 0.5 && (shown[1] - 300.0).abs() < 0.5,
+            "the view starts at the scene's corner: {shown:?}"
+        );
+        assert!(shown[2] < 320.0 && shown[3] < 240.0, "{shown:?}");
     }
 
     #[test]
     fn frame_of_names_only_scenes() {
         let d = tour();
         assert_eq!(frame_of(&d.document, "a"), Some([0.0, 0.0, 300.0, 200.0]));
+        assert_eq!(frame_of(&d.document, "b"), Some([400.0, 0.0, 300.0, 200.0]));
         assert_eq!(frame_of(&d.document, "inside_a"), None);
         assert_eq!(frame_of(&d.document, "ghost"), None);
+    }
+
+    #[test]
+    fn frame_of_is_xywh_wherever_the_scene_sits() {
+        let d = off_origin();
+        assert_eq!(
+            frame_of(&d.document, "c"),
+            Some([400.0, 300.0, 300.0, 200.0])
+        );
     }
 
     #[test]

@@ -3548,6 +3548,24 @@ mod tests {
     }
 
     #[test]
+    fn a_crop_by_scene_id_exports_exactly_the_scene_wherever_it_sits() {
+        let mut d = Document::default();
+        let mut scene = crate::scene::Element::new("scene", 0.0, 0.0);
+        scene.id = "c".into();
+        (scene.x, scene.y, scene.w, scene.h) = (400.0, 300.0, 300.0, 200.0);
+        d.elements.push(scene);
+        // The export takes the scene's [x, y, w, h] as its target and frames exactly that.
+        let target = crate::canvas_api::scenes::frame_of(&d, "c").unwrap();
+        assert_eq!(target, [400.0, 300.0, 300.0, 200.0]);
+        let shown = plan::frame(target, None, None, 1600).world;
+        assert!(geometry::inside(target, shown, 0.5), "{shown:?}");
+        assert!(
+            (shown[0] - 400.0).abs() < 0.5 && (shown[1] - 300.0).abs() < 0.5,
+            "{shown:?}"
+        );
+    }
+
+    #[test]
     fn export_names_cannot_escape_the_folder() {
         let dir = scratch("names");
         let path = export_file(&dir, "../../x y", "svg");

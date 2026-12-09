@@ -1052,9 +1052,10 @@ mod tests {
         let scenes = job(ExportScope::Scenes, vec!["a".into()]).frame();
         assert!(scenes.world[0] > all.world[0]);
         assert!(scenes.world[0] + scenes.world[2] < 400.0);
-        // One scene keeps its own rectangle, exactly, rather than the ink inside it.
+        // One scene keeps its own rectangle, exactly, rather than the ink inside it: the scene is
+        // 400 by 250 wide, so its world is that size (not its corner, which was the old bug).
         let one = job(ExportScope::Scene("s".into()), vec!["a".into()]).frame();
-        assert_eq!(one.world, [-80.0, -50.0, 320.0, 200.0]);
+        assert_eq!(one.world, [-80.0, -50.0, 400.0, 250.0]);
         // Outside every scene is the other element.
         let outside = job(ExportScope::Outside, vec!["b".into()]).frame();
         assert!(outside.world[0] > 400.0);
