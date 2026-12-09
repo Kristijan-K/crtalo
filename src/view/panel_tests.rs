@@ -1419,14 +1419,9 @@ fn a_row_still_acts_on_its_own_element_after_rows_are_added_above_it() {
         .push(labelled("new", "New"));
     click(&mut rt, "layer-name-e299");
     click(&mut rt, "layer-lock-e298");
-    assert_eq!(
-        element_flags(&rt, "e298").0,
-        true,
-        "the row for e298 locks e298"
-    );
-    assert_eq!(
-        element_flags(&rt, "new").0,
-        false,
+    assert!(element_flags(&rt, "e298").0, "the row for e298 locks e298");
+    assert!(
+        !element_flags(&rt, "new").0,
         "the element added above is untouched"
     );
 }
@@ -2689,5 +2684,178 @@ fn the_scenes_panel_sets_each_scenes_show_for_and_the_drawing_slide_time() {
             r[0] >= panel[0] && r[0] + r[2] <= panel[0] + panel[2] + 0.5,
             "{key} overflows layers-panel: {r:?} vs {panel:?}"
         );
+    }
+}
+
+// ---- Narrow windows: the replay bar, the Scenes steppers and the presenter HUD ----
+
+/// The slide deck, with its first scene given a long label, for the narrow-window checks.
+fn long_label_deck() -> AppState {
+    let mut s = state();
+    let mut doc = crate::app::tests::slide_deck();
+    if let Some(scene) = doc.elements.iter_mut().find(|e| e.id == "s1") {
+        scene.label =
+            Some("A very long scene label that keeps going well past any sensible width".into());
+    }
+    s.store = crate::scene::Store::new(doc).unwrap();
+    s.canvas_size = [640.0, 400.0];
+    s
+}
+
+/// Whether the rectangle inner lies inside outer, to within half a pixel.
+fn contained(inner: [f32; 4], outer: [f32; 4]) -> bool {
+    inner[0] >= outer[0] - 0.5
+        && inner[1] >= outer[1] - 0.5
+        && inner[0] + inner[2] <= outer[0] + outer[2] + 0.5
+        && inner[1] + inner[3] <= outer[1] + outer[3] + 0.5
+}
+
+#[test]
+fn the_replay_bar_fits_narrow_windows_in_both_styles_and_clears_the_view_controls() {
+    for (w, h) in [(800.0, 600.0), (1000.0, 700.0), (1400.0, 900.0)] {
+        for slides in [false, true] {
+            let mut rt = rt_sized(long_label_deck(), w, h);
+            rt.state.open_replay();
+            rt.frame(0.02);
+            if slides {
+                click(&mut rt, "replay-style-slides");
+                rt.frame(0.02);
+            }
+            let bar = rect_of(&rt, "replay-bar");
+            let label = format!("{w}x{h} slides={slides}");
+            assert!(
+                contained(bar, [0.0, 0.0, w, h]),
+                "{label}: the bar {bar:?} runs past the window"
+            );
+            for key in [
+                "replay-play",
+                "replay-clock",
+                "replay-style-draw",
+                "replay-style-slides",
+                "replay-hold-more",
+                "replay-export",
+                "replay-close",
+                "replay-track",
+            ] {
+                let r = rect_of(&rt, key);
+                assert!(
+                    contained(r, bar),
+                    "{label}: {key} {r:?} leaves the bar {bar:?}"
+                );
+            }
+            if !slides {
+                assert!(
+                    contained(rect_of(&rt, "replay-speed-4x"), bar),
+                    "{label}: the 4× preset fits"
+                );
+            }
+            // The bar keeps clear of the bottom-left view controls. Below the one-row width it also
+            // clears the bottom-right status, whose box spans most of the bottom edge.
+            let zoom = rect_of(&rt, "zoom-out");
+            let minimap = rect_of(&rt, "minimap-toggle");
+            let view = [zoom[0], zoom[1], minimap[0] + minimap[2] - zoom[0], zoom[3]];
+            assert!(
+                !overlaps(bar, view),
+                "{label}: the bar {bar:?} covers the view controls {view:?}"
+            );
+            if w < 1240.0 {
+                let status = rect_of(&rt, "status");
+                assert!(
+                    !overlaps(bar, status),
+                    "{label}: the bar {bar:?} covers the status {status:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_replay_bar_keeps_its_one_row_layout_on_a_wide_window() {
+    let mut rt = rt_sized(long_label_deck(), 1440.0, 900.0);
+    rt.state.open_replay();
+    rt.frame(0.02);
+    let [x, y, _, _] = rect_of(&rt, "replay-bar");
+    assert!(x >= 400.0, "the bar starts beside the view controls: {x}");
+    assert!(
+        (y - 804.0).abs() < 0.5,
+        "the bar sits on its usual line: {y}"
+    );
+    let [_, play_y, _, _] = rect_of(&rt, "replay-play");
+    let [_, close_y, _, _] = rect_of(&rt, "replay-close");
+    assert!((play_y - close_y).abs() < 0.5, "wide: one row of controls");
+}
+
+#[test]
+fn the_scene_steppers_share_their_columns_on_every_row() {
+    let mut s = long_label_deck();
+    s.layers_panel = true;
+    s.scenes_layer = true;
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    rt.frame(0.02);
+    let x = |rt: &Runtime<AppState>, key: &str| rect_of(rt, key)[0];
+    let right = |rt: &Runtime<AppState>, key: &str| {
+        let [rx, _, rw, _] = rect_of(rt, key);
+        rx + rw
+    };
+    let first = (
+        x(&rt, "scene-speed-less-1"),
+        x(&rt, "scene-speed-more-1"),
+        x(&rt, "scene-hold-less-1"),
+        x(&rt, "scene-show-for-less-1"),
+        x(&rt, "scene-show-for-more-1"),
+        right(&rt, "scene-show-for-reset-1"),
+    );
+    for n in 2..=3 {
+        let row = (
+            x(&rt, &format!("scene-speed-less-{n}")),
+            x(&rt, &format!("scene-speed-more-{n}")),
+            x(&rt, &format!("scene-hold-less-{n}")),
+            x(&rt, &format!("scene-show-for-less-{n}")),
+            x(&rt, &format!("scene-show-for-more-{n}")),
+            right(&rt, &format!("scene-show-for-reset-{n}")),
+        );
+        assert_eq!(
+            row, first,
+            "scene {n}'s steppers sit in the same columns as scene 1's"
+        );
+    }
+    // The Auto button sits inside its row, and the value columns are identical too.
+    let row = rect_of(&rt, "scene-row-1");
+    assert!(
+        right(&rt, "scene-show-for-reset-1") <= row[0] + row[2] + 0.5,
+        "Auto stays inside the scene row"
+    );
+    assert!(
+        (x(&rt, "scene-speed-less-1") - x(&rt, "scene-show-for-less-1")).abs() < 0.5,
+        "Speed and Show for share the − column"
+    );
+}
+
+#[test]
+fn the_presenter_hud_keeps_every_control_inside_its_panel_at_narrow_widths() {
+    for (w, h) in [(800.0, 600.0), (1400.0, 900.0)] {
+        let mut s = long_label_deck();
+        s.start_presenting(&mut rune::Tx::default());
+        let mut rt = rt_sized(s, w, h);
+        rt.frame(0.02);
+        let hud = rect_of(&rt, "present-hud");
+        assert!(
+            contained(hud, [0.0, 0.0, w, h]),
+            "{w}: the HUD {hud:?} runs past the window"
+        );
+        for key in [
+            "present-prev",
+            "present-next",
+            "present-play",
+            "present-time-less",
+            "present-time-more",
+            "present-loop",
+            "present-replay",
+            "present-laser",
+            "present-exit",
+        ] {
+            let r = rect_of(&rt, key);
+            assert!(contained(r, hud), "{w}: {key} {r:?} leaves the HUD {hud:?}");
+        }
     }
 }

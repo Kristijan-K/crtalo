@@ -1,34 +1,50 @@
 //! The replay bar along the bottom of the window: play, time, pace, a track coloured by stage,
 //! a draggable position, and export.
+//!
+//! Beside the bottom-left view controls the bar is one row of controls over the track. Where the
+//! window is too narrow for that, the bar takes the full width and sits above the view controls
+//! and the status chip, in two rows of controls over the track, so nothing runs past an edge.
 use super::{Palette, button, panel, small};
 use crate::app::{AppState, Speed};
 use crate::scene::Stage;
 use crate::scene_plan::Style;
-use rune::{Color, Drag, El, Tx, el, row};
+use rune::{Color, Drag, El, Tx, col, el, row};
 
 const BAR_W: f32 = 680.0;
 /// A replay that follows scenes also has the Draw and Slides chip, so its bar is wider.
 const BAR_W_SCENES: f32 = 820.0;
 const PAD: f32 = 12.0;
-/// Where the style panel's right edge is: its left margin plus its width.
-const STYLE_EDGE: f32 = 256.0;
 /// Where the view controls at the bottom left end (zoom, undo, Layers, Map), so the bar clears them.
 const VIEW_CONTROLS_EDGE: f32 = 400.0;
+/// The gap kept between a bar beside the view controls and the window's right edge.
+const RIGHT_MARGIN: f32 = 20.0;
+/// A narrow window: the bar keeps this much clear on each side, at most NARROW_MAX wide.
+const NARROW_MARGIN: f32 = 12.0;
+const NARROW_MAX: f32 = 900.0;
+/// A narrow bar's height: two rows of controls, then the track.
+const NARROW_H: f32 = 124.0;
+/// A narrow bar's bottom edge sits this far above the window's bottom, clear of the view controls
+/// and the status chip, which both end near the bottom edge.
+const NARROW_BOTTOM: f32 = 66.0;
 
 pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let Some(bar) = &s.replay_bar else {
         return root;
     };
-    // Centred under the canvas, but never over the style panel or the view controls.
-    let wanted = if bar.scene_plan.is_some() {
-        BAR_W_SCENES
+    let scenes = bar.scene_plan.is_some();
+    let wanted = if scenes { BAR_W_SCENES } else { BAR_W };
+    // Beside the view controls when there is room for the whole bar to its right; otherwise the
+    // narrow form, which never reaches the view controls or the status chip.
+    let beside = w >= VIEW_CONTROLS_EDGE + wanted + RIGHT_MARGIN;
+    let (x, y, width) = if beside {
+        let x = ((w - wanted) / 2.0)
+            .max(VIEW_CONTROLS_EDGE)
+            .min(w - wanted - RIGHT_MARGIN);
+        (x, h - 96.0, wanted)
     } else {
-        BAR_W
+        let width = (w - 2.0 * NARROW_MARGIN).clamp(0.0, NARROW_MAX);
+        ((w - width) / 2.0, h - NARROW_BOTTOM - NARROW_H, width)
     };
-    let width = wanted.min(w - STYLE_EDGE - 36.0);
-    let x = ((w - width) / 2.0)
-        .max(VIEW_CONTROLS_EDGE)
-        .min(w - width - 20.0);
     let track_w = width - 2.0 * PAD;
     let track_x = x + PAD;
     let fraction = if bar.duration > 0.0 {
@@ -37,88 +53,64 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         0.0
     };
 
-    let mut controls = row()
-        .gap(8.0)
-        .center_y()
-        .child(
-            button(p, if bar.playing { "Pause" } else { "Play" }, true)
-                .key("replay-play")
-                .on_press(|s: &mut AppState| s.toggle_replay()),
-        )
-        .child(
-            small(
-                p,
-                format!("{} / {}", clock(bar.position), clock(bar.duration)),
-            )
-            .key("replay-clock"),
-        );
+    let play = button(p, if bar.playing { "Pause" } else { "Play" }, true)
+        .key("replay-play")
+        .on_press(|s: &mut AppState| s.toggle_replay());
+    let clock_text = small(
+        p,
+        format!("{} / {}", clock(bar.position), clock(bar.duration)),
+    )
+    .key("replay-clock");
+    let chips = scenes.then(|| style_chips(bar, p));
     // Speed only changes how fast ink is drawn, so the presets are offered in Draw alone.
-    if bar.scene_plan.is_some() {
-        controls = controls.child(style_chips(bar, p));
-    }
-    if bar.style == Style::Draw {
-        let mut speeds = row().gap(4.0).key("replay-speeds");
-        for speed in Speed::ALL {
-            speeds = speeds.child(
-                button(p, speed_label(speed), speed == bar.speed)
-                    .key(format!("replay-speed-{}", speed_key(speed)))
-                    .on_press(move |s: &mut AppState| s.set_replay_speed(speed)),
-            );
-        }
-        controls = controls.child(speeds);
-    }
-    if bar.scene_plan.is_some() {
-        let (label, own) = match bar.style {
-            Style::Draw => ("Hold", "Reset to each scene's own hold"),
-            Style::Slides => ("Slide time", "Reset to each scene's own slide time"),
-        };
-        let value = bar
-            .scene_hold
-            .map_or_else(|| "auto".to_owned(), |h| format!("{h:.1}s"));
-        controls = controls
-            .child(
-                button(p, "−", false)
-                    .key("replay-hold-less")
-                    .label(format!("Shorter {} on every scene", label.to_lowercase()))
-                    .on_press(|s: &mut AppState| s.step_replay_hold(-1)),
-            )
-            .child(
-                button(p, format!("{label}: {value}"), bar.scene_hold.is_some())
-                    .key("replay-hold-reset")
-                    .label(own)
-                    .on_press(|s: &mut AppState| s.set_replay_hold(None)),
-            )
-            .child(
-                button(p, "+", false)
-                    .key("replay-hold-more")
-                    .label(format!("Longer {} on every scene", label.to_lowercase()))
-                    .on_press(|s: &mut AppState| s.step_replay_hold(1)),
-            );
-    }
-    if bar.scene_plan.is_some() && !bar.following {
-        controls = controls.child(
-            button(p, "Follow", true)
-                .key("replay-follow")
-                .label("Follow the scenes again")
-                .help("The camera stopped following the scenes when you panned or zoomed. Follow takes it back.")
-                .on_press(|s: &mut AppState| s.resume_replay_follow()),
-        );
-    }
-    let controls = controls
-        .child(
+    let speeds = (bar.style == Style::Draw).then(|| speed_presets(bar, p));
+    let hold = if scenes {
+        hold_stepper(bar, p)
+    } else {
+        Vec::new()
+    };
+    let follow = (scenes && !bar.following).then(|| follow_button(p));
+    let export = button(p, "Export", false)
+        .key("replay-export")
+        .label("Export this replay")
+        .help("Choose MP4 or GIF, the replay length, theme, crop, output size and the drawn app-window frame. The video redraws the drawing; it does not record your screen.")
+        .on_press(|s: &mut AppState| s.open_replay_export());
+    let close = button(p, "Close", false)
+        .key("replay-close")
+        .on_press(|s: &mut AppState| s.close_replay());
 
-            button(p, "Export", false)
-                .key("replay-export")
-                .label("Export this replay")
-                .help("Choose MP4 or GIF, the replay length, theme, crop, output size and the drawn app-window frame. The video redraws the drawing; it does not record your screen.")
-                .on_press(|s: &mut AppState| s.open_replay_export()),
-
-        )
-        .child(
-            button(p, "Close", false)
-                .key("replay-close")
-                .on_press(|s: &mut AppState| s.close_replay()),
-        );
+    let controls = if beside {
+        // One row, in the order the controls have always had.
+        let mut line = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(play)
+            .child(clock_text);
+        line = line.children(chips);
+        line = line.children(speeds);
+        line = line.children(hold);
+        line = line.children(follow);
+        line.child(export).child(close)
+    } else {
+        // Two rows: playback and the export and close buttons, then the pace and the holds.
+        let mut first = row()
+            .w_full()
+            .gap(8.0)
+            .center_y()
+            .child(play)
+            .child(clock_text);
+        first = first.children(chips);
+        first = first.children(follow);
+        let mut second = row().w_full().gap(8.0).center_y();
+        second = second.children(speeds);
+        second = second.children(hold);
+        col()
+            .w_full()
+            .gap(8.0)
+            .child(first.child(export).child(close))
+            .child(second)
+    };
 
     let mut track = el().key("replay-track").w(track_w).h(22.0).on_drag(
         move |s: &mut AppState, d: &mut Drag, _tx: &mut Tx| {
@@ -162,16 +154,62 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         track = track.child(small(p, (index + 1).to_string()).absolute(left + 4.0, 0.0));
     }
 
-    root.child(
-        panel(p)
-            .key("replay-bar")
-            .absolute(x, h - 96.0)
-            .w(width)
-            .padding(PAD)
-            .gap(8.0)
-            .child(controls)
-            .child(track),
-    )
+    let frame = panel(p)
+        .key("replay-bar")
+        .absolute(x, y)
+        .w(width)
+        .padding(PAD)
+        .gap(8.0)
+        .child(controls)
+        .child(track);
+    root.child(if beside { frame } else { frame.h(NARROW_H) })
+}
+
+/// The Pace presets, Draw only: 0.5× to 4×.
+fn speed_presets(bar: &crate::app::ReplayBar, p: &Palette) -> El {
+    let mut speeds = row().gap(4.0).key("replay-speeds");
+    for speed in Speed::ALL {
+        speeds = speeds.child(
+            button(p, speed_label(speed), speed == bar.speed)
+                .key(format!("replay-speed-{}", speed_key(speed)))
+                .on_press(move |s: &mut AppState| s.set_replay_speed(speed)),
+        );
+    }
+    speeds
+}
+
+/// The hold (Draw) or slide time (Slides) stepper, as its − / value / + buttons.
+fn hold_stepper(bar: &crate::app::ReplayBar, p: &Palette) -> Vec<El> {
+    let (label, own) = match bar.style {
+        Style::Draw => ("Hold", "Reset to each scene's own hold"),
+        Style::Slides => ("Slide time", "Reset to each scene's own slide time"),
+    };
+    let value = bar
+        .scene_hold
+        .map_or_else(|| "auto".to_owned(), |h| format!("{h:.1}s"));
+    vec![
+        button(p, "−", false)
+            .key("replay-hold-less")
+            .label(format!("Shorter {} on every scene", label.to_lowercase()))
+            .on_press(|s: &mut AppState| s.step_replay_hold(-1)),
+        button(p, format!("{label}: {value}"), bar.scene_hold.is_some())
+            .key("replay-hold-reset")
+            .label(own)
+            .on_press(|s: &mut AppState| s.set_replay_hold(None)),
+        button(p, "+", false)
+            .key("replay-hold-more")
+            .label(format!("Longer {} on every scene", label.to_lowercase()))
+            .on_press(|s: &mut AppState| s.step_replay_hold(1)),
+    ]
+}
+
+/// Takes the camera back to the scenes after the person panned or zoomed.
+fn follow_button(p: &Palette) -> El {
+    button(p, "Follow", true)
+        .key("replay-follow")
+        .label("Follow the scenes again")
+        .help("The camera stopped following the scenes when you panned or zoomed. Follow takes it back.")
+        .on_press(|s: &mut AppState| s.resume_replay_follow())
 }
 
 /// Draw or Slides: whether the pen draws each scene, or the finished drawing is shown on slides.
