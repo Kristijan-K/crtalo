@@ -22,7 +22,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - Feature tags on drawings. A drawing that uses a feature an older build does not know opens read-only in that build, with a note that says what to update. Viewing and export still work, and autosave is off.
 - An OpenDraw app icon: SVG and PNG for Linux, with an `.icns` for the macOS app bundle and an `.ico` for the Windows program.
 - The Help menu's **Check for updates** entry. It checks only when you ask.
-- Slideshow video: `export` with `style: "slides"` (MP4 or GIF with scenes) shows the finished drawing and glides between scenes, each on screen for its slide time, with nothing drawn. `scene_hold` is then the seconds on screen (0.5 to 120), and `seconds` sets the total by scaling every slide. The command line takes `--replay-style slides`. The editor's Export dialog does not offer it yet.
+- Slideshow video: `export` with `style: "slides"` (MP4 or GIF with scenes) shows the finished drawing and glides between scenes, each on screen for its slide time, with nothing drawn. `scene_hold` is then the seconds on screen (0.5 to 120), and `seconds` sets the total by scaling every slide. The command line takes `--replay-style slides`.
+- Slides in the editor. The replay bar has a **Draw / Slides** chip (shown for a replay that follows scenes): Slides hides the speed presets, the Hold stepper becomes **Slide time**, and switching keeps the scene you are in. The Export dialog has **Style: Draw / Slides** under Camera for MP4 and GIF. In Slides, **Own times** (each scene's own slide time) or **Length** sets the length, a **Slide time** field overrides every scene, and the duration preview is the slides' length. Pen tip is not offered, since nothing is drawn. The Scenes panel has **Show for** on each scene and **Slide time** for the drawing (`meta.slides.show_for`); **Auto** gives back the default, five seconds.
 - Scene slide times: a scene can set `show_for` (seconds on screen as a slide, 0.5 to 120, default 5 through the drawing's `meta.slides.show_for`). The `scenes` tool sets it per scene, and `slides: {show_for, auto_advance, loop}` sets the drawing's slide settings, which are saved with the drawing. Presentation does not use auto-advance yet.
 
 ### Changed
@@ -46,6 +47,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - Renderers and other child processes start after OpenDraw is updated while it is running. On Linux they run `/proc/self/exe`, which is the build that is running, instead of a path that reads `(deleted)` once the file is replaced.
 - `place` with one number as `box` makes a code card and a chart that wide. Before, both came out square. Code keeps its natural height and a chart its default shape.
 - A scene caption no longer repeats the number when the label already starts with it: `1. Hand-drawn` under scene 1 is shown alone.
+
+### Fixed
+
+- The replay bar overlapped the view controls at the bottom left, and with the Draw and Slides chip its last buttons ran past its edge. It is wider for a replay that follows scenes and starts clear of the view controls.
 
 ### Upgrade notes
 
