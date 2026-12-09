@@ -153,7 +153,7 @@ Rules:
 - Renaming Ink to "Pen" in the flyout.
 
 
-# B. Shape defaults: hand-drawn, no fill, thinner, and not inherited from the pen
+# B. Shape defaults: clean, no fill, thinner, and not inherited from the pen
 
 ## What happens today
 
@@ -177,7 +177,7 @@ Seen in the user's recovery drawing: the ellipse, diamond and line all have `str
   |---|---|---|---|
   | Pen | 2.0 | Sketch | brush Ink |
   | Highlighter | 18 | — | colour `#f2c94c` (part A) |
-  | Shapes (rect, ellipse, diamond) | **1.5** | **Sketch** | fill style **None**; fill colour kept for when fill is turned on; dash; radius |
+  | Shapes (rect, ellipse, diamond) | **1.5** | **Clean** | fill style **None**; fill colour kept for when fill is turned on; dash; radius |
   | Connectors (line, arrow) | **1.5** | — | dash, route, arrowheads |
   | Text | — | — | font, size, align |
 
@@ -189,11 +189,16 @@ Seen in the user's recovery drawing: the ellipse, diamond and line all have `str
   is None, and Hex shows `none`. Picking it sets fill style None and keeps the fill colour in memory;
   picking a colour turns Solid on (exists in `set_fill`).
 
+- **2026-12-09:** the user asked for the clean tool to be the default for all shapes. Shapes now
+  start Clean (the pen keeps Sketch); Sketch, Careful, Loose and Mine stay one click away in the
+  HAND row, and the MCP `shapes` tool follows the same default.
+
 ## Tests
 
 - Changing the width or hand with the Pen active does not change the next rect, ellipse, diamond or arrow.
 - A new rect/ellipse/diamond from every editor path (toolbar click, toolbar drag, Insert) has hand
-  Sketch, fill style None, width 1.5; a new arrow has width 1.5.
+  Clean, fill style None, width 1.5; a new arrow has width 1.5. The MCP `shapes` tool gives its
+  shapes and arrows Clean too, in every mode, unless the call names a hand.
 - The FILL row rings None for a default shape and for any shape with fill style None.
 
 # C. Line and Arrow tools stay active after drawing one

@@ -12,7 +12,7 @@ A `shapes` call takes two lists, `shapes` and `arrows`. Each shape:
 - `kind`: `rect`, `ellipse`, `diamond` (decisions), `text` (a label with no frame), `sticky`, `frame` (a slide, in presentations), `line`, `lane`, `database`, `erd_table`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`.
 - `at` is the top-left point `[x, y]`. `box` is `[w, h]`.
 - `label` is the text. A `text` shape with a long label gets a narrow box and the label is cut with an ellipsis, so give it a `box` wide enough.
-- `color` (outline), `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `hand` (diagram mode uses `clean` by default), `group`.
+- `color` (outline), `fill` (`#rrggbb` or `transparent`), `fill_style`, `text_color`, `font_size`, `hand` (shapes are `clean` by default in every mode; name a hand only for a hand-drawn diagram), `group`.
 
 Each arrow:
 

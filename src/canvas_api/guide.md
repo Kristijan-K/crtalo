@@ -33,7 +33,7 @@ Realistic counts: a simple animal is 15–60 strokes, an object 10–40, a perso
 - A stroke has `d` or `points`, never both.
 - Vary `size`: 4–6 for the silhouette, 2–3 for inner lines, 1–1.5 for texture.
 - Brushes: `ink` lines, `pencil` construction and shading, `brush` bold outlines, `marker` colour areas, `highlighter` emphasis.
-- Hands: `sketch` (default), `careful`, `loose`, `clean` (exact, for diagrams), `mine` (the person's own hand, if they taught it under Settings).
+- Hands: pen strokes start `sketch`; shapes start `clean` (exact); `careful`/`loose` sit between; `mine` is the calibrated hand (Settings).
 - Stamps: `stamps` lists the person's saved stamps by name; `place` with `{"stamp":"name","box":300,"at":[x,y]}` puts one down whole. Use one only when the person asks for it.
 - Markdown: `place` with `markdown` makes a card; `edit_content` changes existing cards and ordinary tables in place. ERD uses `diagram`.
 

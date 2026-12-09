@@ -123,7 +123,8 @@ impl Default for Defaults {
             stroke: "auto".into(),
             fill: s.fill,
             brush: Brush::Ink,
-            // Hand-drawn outlines by default; Clean stays available in the hand picker.
+            // Hand-drawn pen strokes by default; Clean stays available in the hand picker.
+            // Shapes have their own hand (`shape.hand`), which starts Clean.
             hand: Hand::Sketch,
             width: s.stroke_width,
             opacity: s.opacity,
@@ -136,10 +137,11 @@ impl Default for Defaults {
             route: s.route,
             arrow_start: s.arrow_start,
             arrow_end: s.arrow_end,
-            // Boxes and connectors start a little thinner than the pen, which is for writing.
+            // Boxes and connectors start a little thinner than the pen, which is for writing, and
+            // boxes start Clean: a shape is exact geometry unless a hand is picked for it.
             shape: ShapeDefaults {
                 width: 1.5,
-                hand: Hand::Sketch,
+                hand: Hand::Clean,
             },
             connector: ConnectorDefaults { width: 1.5 },
             highlight: HighlightDefaults {
@@ -604,16 +606,17 @@ mod default_element_tests {
     use super::*;
 
     #[test]
-    fn defaults_are_theme_adaptive_hand_drawn_and_unfilled() {
+    fn defaults_are_theme_adaptive_clean_boxes_and_unfilled() {
         let d = Defaults::default();
         assert_eq!(d.stroke, "auto");
-        assert_eq!(d.hand, Hand::Sketch);
+        assert_eq!(d.hand, Hand::Sketch, "the pen still writes by hand");
+        assert_eq!(d.shape.hand, Hand::Clean, "boxes are exact by default");
         assert_eq!(d.fill_style, FillStyle::None);
         assert_eq!(d.fill, "#eeebff");
     }
 
     #[test]
-    fn boxes_are_unfilled_hand_drawn_and_take_the_stroke() {
+    fn boxes_are_unfilled_exact_and_take_the_stroke() {
         let d = Defaults {
             stroke: "#123456".into(),
             ..Defaults::default()
@@ -623,7 +626,7 @@ mod default_element_tests {
             assert_eq!(e.style.stroke, "#123456", "{kind} stroke");
             assert_eq!(e.style.fill, d.fill, "{kind} fill");
             assert_eq!(e.style.fill_style, FillStyle::None, "{kind} fill_style");
-            assert_eq!(e.hand, Some(Hand::Sketch), "{kind} hand");
+            assert_eq!(e.hand, None, "{kind} is drawn exactly");
         }
     }
 
@@ -639,22 +642,22 @@ mod default_element_tests {
     }
 
     #[test]
-    fn the_pen_width_does_not_reach_boxes_or_connectors() {
+    fn the_pen_width_and_hand_do_not_reach_boxes_or_connectors() {
         let d = Defaults {
             width: 16.0,
-            hand: Hand::Clean,
+            hand: Hand::Loose,
             ..Defaults::default()
         };
         for kind in ["rect", "ellipse", "diamond"] {
             let e = d.element(kind, 0.0, 0.0);
             assert_eq!(e.style.stroke_width, 1.5, "{kind} width");
-            assert_eq!(e.hand, Some(Hand::Sketch), "{kind} keeps its own hand");
+            assert_eq!(e.hand, None, "{kind} keeps its own, clean hand");
         }
         for kind in ["line", "arrow"] {
             assert_eq!(d.element(kind, 0.0, 0.0).style.stroke_width, 1.5, "{kind}");
         }
         assert_eq!(d.element("freehand", 0.0, 0.0).style.stroke_width, 16.0);
-        assert_eq!(d.element("freehand", 0.0, 0.0).hand, None);
+        assert_eq!(d.element("freehand", 0.0, 0.0).hand, Some(Hand::Loose));
     }
 
     #[test]
@@ -675,11 +678,18 @@ mod default_element_tests {
     #[test]
     fn hand_is_remembered_for_boxes_and_the_pen_separately() {
         let mut d = Defaults::default();
+        assert_eq!(d.hand_for(Tool::Rect), Hand::Clean, "boxes start clean");
         d.set_hand_for(Tool::Diamond, Hand::Loose);
         assert_eq!(d.hand_for(Tool::Rect), Hand::Loose);
+        assert_eq!(
+            d.element("rect", 0.0, 0.0).hand,
+            Some(Hand::Loose),
+            "a picked shape hand is kept"
+        );
         assert_eq!(d.hand_for(Tool::Pen), Hand::Sketch);
         d.set_hand_for(Tool::Pen, Hand::Mine);
         assert_eq!(d.hand_for(Tool::Ellipse), Hand::Loose);
+        assert_eq!(d.element("freehand", 0.0, 0.0).hand, Some(Hand::Mine));
     }
 
     #[test]

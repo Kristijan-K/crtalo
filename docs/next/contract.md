@@ -6,7 +6,7 @@ The product design is [design.md](design.md). This file fixes the boundaries bet
 
 - Images live beside the document in `<document stem>.assets/sha256-<hash>.<ext>`.
 - Live drawing from an OpenCode chat is an opt-in switch per window, off by default.
-- New drawings use `hand: sketch` in Draw mode and `hand: clean` in Diagram mode. A person drawing with the pen gets brush `ink` and their own recorded stroke, smoothed but never wobbled.
+- New pen strokes use `hand: sketch` in Draw mode. Shapes use `hand: clean` in every mode unless the call names a hand. A person drawing with the pen gets brush `ink` and their own recorded stroke, smoothed but never wobbled.
 - Version 1 documents load and look the same apart from real ellipses and explicit ink colours. A document becomes version 2 the first time it is edited.
 
 ## Rules for everyone

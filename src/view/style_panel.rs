@@ -1088,16 +1088,16 @@ mod tests {
     fn the_hand_row_shows_the_hand_of_the_active_tool() {
         use crate::scene::Hand;
         let mut s = AppState::new();
-        s.defaults.hand = Hand::Clean;
+        s.defaults.hand = Hand::Sketch;
         s.tool = Tool::Rect;
         assert_eq!(
             s.hand_value(),
-            Mixed::Value(Hand::Sketch),
-            "the rectangle tool shows the shapes' own hand, not the pen's"
+            Mixed::Value(Hand::Clean),
+            "the rectangle tool starts clean, not in the pen's hand"
         );
         s.set_hand(Hand::Loose);
         assert_eq!(s.hand_value(), Mixed::Value(Hand::Loose));
-        assert_eq!(s.defaults.hand, Hand::Clean, "the pen keeps its hand");
+        assert_eq!(s.defaults.hand, Hand::Sketch, "the pen keeps its hand");
     }
 
     #[test]
