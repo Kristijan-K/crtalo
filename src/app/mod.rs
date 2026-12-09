@@ -1030,6 +1030,13 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         tx.wake_after(wait);
     }
     let changed = s.poll(tx) || expired || presenting || theme_changed || previews || clock.changed;
+    // A laser trail fades over its lifetime, so it needs frames while any point remains; the
+    // trail also clears itself here once the last point is older than LASER_LIFETIME.
+    s.prune_laser();
+    let laser = !s.laser_trail.is_empty();
+    if laser {
+        tx.wake_after(Duration::from_millis(30));
+    }
     // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
     // so the view reruns and the tiles rasterize at the new zoom. See `camera::ZOOM_SETTLE`.
     let settle_now = Instant::now();
@@ -1046,7 +1053,7 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         s.overview_tiles.set_panning(false);
         s.overview_tiles.clear();
     }
-    let any_changed = changed || updates || settled || pan_settled;
+    let any_changed = changed || updates || settled || pan_settled || laser;
     if s.tiled_view()
         && !any_changed
         && s.gesture.is_none()

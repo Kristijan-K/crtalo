@@ -280,10 +280,16 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             let ended_pan = was_panning && !s.is_moving_or_panning();
             // Cursor position affects the next command, but is not rendered.
             s.track_canvas_cursor(p.window_x, p.window_y);
-            // A waiting connector's line follows the pointer, and a chart's tooltip moves with
-            // it, so those views are redrawn. Everything else is live-only (except ending a
-            // Space pan, which commits to settle crisp tiles).
-            if !panned && !ended_pan && !s.connector_pending() && !s.chart_tooltip_shown() {
+            // A waiting connector's line follows the pointer, a chart's tooltip moves with it,
+            // and a laser trail is drawn from the pointer, so those views are redrawn.
+            // Everything else is live-only (except ending a Space pan, which commits to settle
+            // crisp tiles).
+            if !panned
+                && !ended_pan
+                && !s.connector_pending()
+                && !s.chart_tooltip_shown()
+                && s.laser_trail.is_empty()
+            {
                 tx.live_only();
             }
         })

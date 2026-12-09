@@ -347,6 +347,9 @@ pub(super) enum Gesture {
         path: Vec<Point>,
         removed: std::collections::HashSet<String>,
     },
+    /// A drag with the Laser pointer: it only records the fading trail. It never pans the view,
+    /// which is why it does not use `Pan` (that gesture moves the paper like the hand tool).
+    Laser,
     Pan {
         last: [f32; 2],
     },
@@ -580,8 +583,23 @@ impl AppState {
             self.cursor = Some([x, y]);
         }
         self.prune_laser();
-        if self.tool == Tool::Laser && self.gesture.is_some() {
-            let world = self.screen_to_world(x, y);
+        if matches!(self.gesture, Some(Gesture::Laser)) {
+            self.add_laser_point(x, y);
+        }
+    }
+
+    /// One laser point at a window position, ignoring points too close to the last one so a
+    /// slow drag does not pile them up.
+    fn add_laser_point(&mut self, x: f32, y: f32) {
+        self.push_laser_point(self.screen_to_world(x, y));
+    }
+
+    fn push_laser_point(&mut self, world: Point) {
+        let zoom = self.store.document.viewport.zoom;
+        let far = self.laser_trail.last().is_none_or(|(last, _)| {
+            (last[0] - world[0]).abs() * zoom + (last[1] - world[1]).abs() * zoom > 0.75
+        });
+        if far {
             self.laser_trail.push((world, Instant::now()));
         }
     }
@@ -779,10 +797,8 @@ impl AppState {
             return;
         }
         if self.tool == Tool::Laser {
-            self.laser_trail.push((point, Instant::now()));
-            self.gesture = Some(Gesture::Pan {
-                last: [drag.x, drag.y],
-            });
+            self.add_laser_point(drag.x, drag.y);
+            self.gesture = Some(Gesture::Laser);
             return;
         }
         if self.tool == Tool::Eyedropper {
@@ -1258,6 +1274,7 @@ impl AppState {
                 self.sync_pan_live(Instant::now(), false, tx);
                 live = true;
             }
+            Some(Gesture::Laser) => self.push_laser_point(point),
             None => {}
         }
         live
@@ -1336,6 +1353,7 @@ impl AppState {
                 self.finish_marquee(start, current, additive);
             }
             Some(Gesture::Marquee { .. }) => {}
+            Some(Gesture::Laser) => {}
             Some(Gesture::Region { start, .. }) if !drag.cancelled() => {
                 self.finish_region(start, point);
             }

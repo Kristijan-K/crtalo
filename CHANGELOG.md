@@ -44,6 +44,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Fixed
 
+- The Laser pointer's drag panned the canvas, as if the hand tool were held: the drawing slid under the pointer instead of a trail being left. A laser drag now records only its fading trail, and the trail redraws with the pointer and fades away by itself instead of freezing until the next event. The viewport, the document and undo are untouched.
 - Scene crops: `look` with a scene id, and `export` with a scene crop or scope, framed the wrong place for any scene that is not at the top-left corner of the drawing. Each now frames exactly its scene, `[x, y, w, h]`.
 - `place` with `chart` as a JSON object sent as a string (the form some MCP clients use) is read as that object, not as source text. `chart_edit` takes the same object as its whole `source`.
 - The replay bar runs past the window below about 1100 px. Below 1240 px, where the one-row bar no longer fits beside the bottom-left view controls, it takes the window's width (up to 900 px), sits above the view controls and the status, and sets its controls in two rows over the track. Wide windows keep the one-row layout.
