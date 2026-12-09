@@ -4,12 +4,12 @@
 //! own fill expects a simple polygon, so a there-and-back ink outline (closed strokes trace their
 //! ring in one direction then back along the other side) is decomposed the same way any other
 //! self-intersecting region is, in `super::fill`, before it is drawn: still one `Shape` per stroke.
-use super::shapes::layer;
+use super::shapes::{compound_area, direct};
 use super::{Local, Theme};
 use crate::geometry::{self, Point};
 use crate::ink::{self, BrushLook, HandProfile, StrokeInput};
 use crate::scene::{Brush, Element, FillStyle, Hand};
-use rune::{Color, El, LineCap, Shape};
+use rune::{Area, Color, El, FillRule, LineCap, Path, Shape};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -19,14 +19,121 @@ use std::rc::Rc;
 ///
 /// One entry is one freehand stroke or one hand-drawn shape: its already painted, already
 /// triangulated parts in the element's own wrapper. The same entry serves every tile the element
-/// crosses, every later frame and, for a drawing that does not depend on the zoom, every zoom the
-/// canvas settles at. The cache empties when full, as the expanded chart cache does.
-const INK_SHAPE_LIMIT: usize = 4096;
+/// crosses, every later frame and, for a drawing that does not depend on the zoom, every zoom in
+/// its LOD tier. Sized for 1,800+ item boards across both full and coarse LOD tiers.
+const INK_SHAPE_LIMIT: usize = 8192;
+
+/// Zoom at or below which marker and hatch fills collapse to a lightweight solid wash.
+pub(super) const FILL_LOD_ZOOM: f32 = 0.45;
+/// Projected element extent (screen points) below which marker and hatch fills collapse to a wash.
+pub(super) const FILL_LOD_MIN_PX: f32 = 18.0;
+/// World-unit outline simplification tolerance for coarse zoomed-out freehand ink (`lod == 1`).
+const COARSE_LOD_TOL: f32 = 0.65;
+/// Minimum arc length (world units) before an opaque open stroke is split into spatial chunks.
+const CHUNK_THRESHOLD: f32 = 300.0;
+/// Target chunk arc length (world units) for long opaque open strokes.
+const CHUNK_LEN: f32 = 220.0;
+
+/// Discrete detail tier for freehand ink: `0` is full detail (`zoom > 0.5`), `1` is coarse
+/// zoomed-out detail (`zoom <= 0.5`). Keeping only two discrete tiers preserves zoom-free sharing
+/// across all interactive zooms in `(0.5, ∞)` and across all overview zooms in `(0, 0.5]`.
+pub(super) fn ink_lod(zoom: f32) -> u8 {
+    if zoom.is_finite() && zoom <= 0.5 {
+        1
+    } else {
+        0
+    }
+}
+
+/// One pre-triangulated fill area with its cached local AABB and colour.
+#[derive(Clone)]
+struct AreaPiece {
+    area: Area,
+    bounds: [f32; 4],
+    color: Color,
+}
+
+impl AreaPiece {
+    fn from_area(area: Area, color: Color) -> Option<Self> {
+        let bounds = area.bounds()?;
+        (!area.is_empty()).then_some(Self {
+            area,
+            bounds,
+            color,
+        })
+    }
+
+    fn from_polygon(points: Vec<Point>, color: Color) -> Option<Self> {
+        if points.len() < 3 {
+            return None;
+        }
+        let area = Area::new(&Path::new().polygon(points), FillRule::NonZero);
+        Self::from_area(area, color)
+    }
+}
+
+/// One seam-repair line between decomposed polygons of an opaque stroke.
+#[derive(Clone, Copy)]
+struct SeamPiece {
+    a: Point,
+    b: Point,
+    color: Color,
+}
+
+/// One cached drawing piece of an ink element, ready to emit (optionally AABB-culled to a tile).
+#[derive(Clone)]
+enum InkPart {
+    /// Direct canvas with no `.layer_opacity` isolation; compound `Area`s carry hard interior
+    /// edges and paint translucent colours without offscreen targets.
+    Direct {
+        areas: Vec<AreaPiece>,
+        seams: Vec<SeamPiece>,
+    },
+    /// Fallback element (e.g. a plain box or region).
+    Node(El),
+}
+
+fn hits_clip(bounds: [f32; 4], clip: [f32; 4]) -> bool {
+    bounds[2] >= clip[0] && bounds[0] <= clip[2] && bounds[3] >= clip[1] && bounds[1] <= clip[3]
+}
+
+fn seam_hits_clip(a: Point, b: Point, clip: [f32; 4]) -> bool {
+    let pad = 1.6;
+    a[0].max(b[0]) + pad >= clip[0]
+        && a[0].min(b[0]) - pad <= clip[2]
+        && a[1].max(b[1]) + pad >= clip[1]
+        && a[1].min(b[1]) - pad <= clip[3]
+}
+
+fn materialize(local: &Local, parts: &[InkPart]) -> Vec<El> {
+    let clip = local.tile_clip;
+    let mut out = Vec::with_capacity(parts.len());
+    for part in parts {
+        match part {
+            InkPart::Direct { areas, seams } => {
+                let mut shape = Shape::new();
+                for piece in areas {
+                    if clip.is_none_or(|c| hits_clip(piece.bounds, c)) {
+                        shape = shape.fill_area(&piece.area, piece.color);
+                    }
+                }
+                for seam in seams {
+                    if clip.is_none_or(|c| seam_hits_clip(seam.a, seam.b, c)) {
+                        shape = shape.line(seam.a, seam.b, 1.6, LineCap::Butt, seam.color);
+                    }
+                }
+                out.extend(direct(local, shape));
+            }
+            InkPart::Node(node) => out.push(node.clone()),
+        }
+    }
+    out
+}
 
 thread_local! {
-    /// Ink drawings by input key, as templates of the element's parts. Cloning a template wraps
-    /// fresh nodes around the same shapes, so nothing is redrawn, filled or triangulated again.
-    static INK_SHAPES: RefCell<HashMap<u64, Rc<Vec<El>>>> = RefCell::default();
+    /// Ink drawings by input key, as pre-triangulated parts. Emitting for a tile shares the
+    /// `Arc`-backed `Area`s and culls off-tile pieces without redrawing or re-triangulating.
+    static INK_SHAPES: RefCell<HashMap<u64, Rc<Vec<InkPart>>>> = RefCell::default();
 }
 
 #[cfg(test)]
@@ -41,22 +148,45 @@ pub(crate) fn ink_builds() -> usize {
     INK_BUILDS.with(std::cell::Cell::get)
 }
 
-/// The key an ink drawing is cached under: the element's own fields, the theme, the zoom it is
-/// drawn at, the wrapper box and its origin, and the taught hand when the element asks for it.
-/// Where the element sits on the canvas is not part of it: paths are drawn in the wrapper, whose
-/// own position moves with the element.
+/// The key an ink drawing is cached under: the element's own fields, the theme, the zoom and LOD
+/// tier it is drawn at, the wrapper box and its origin (for zoom-dependent drawings), and the
+/// taught hand when the element asks for it. Where the element sits on the canvas is not part of
+/// it: paths are drawn in the wrapper, whose own position moves with the element.
 fn ink_key(e: &Element, local: &Local, theme: &Theme, mine: Option<&HandProfile>) -> u64 {
+    ink_key_parts(
+        e,
+        local.unit,
+        local.zoom,
+        local.lod,
+        local.size,
+        local.origin,
+        theme,
+        mine,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn ink_key_parts(
+    e: &Element,
+    unit_flag: bool,
+    local_zoom: f32,
+    lod: u8,
+    size: [f32; 2],
+    origin: Point,
+    theme: &Theme,
+    mine: Option<&HandProfile>,
+) -> u64 {
     let mut key = DefaultHasher::new();
     super::fingerprint(e, &mut key);
     let unit = zoom_free(e);
-    let draw_zoom = if unit { 1.0 } else { local.zoom };
-    (theme, draw_zoom.to_bits(), local.unit).hash(&mut key);
+    let draw_zoom = if unit { 1.0 } else { local_zoom };
+    (theme, draw_zoom.to_bits(), unit_flag, lod).hash(&mut key);
     if !unit {
         // A world-unit drawing maps its box onto the wrapper, so the fringe the box carries for
         // its zoom (and where the wrapper starts) cancels out. Only drawings measured in wrapper
         // points need them in the key.
-        local.size.map(f32::to_bits).hash(&mut key);
-        local.origin.map(f32::to_bits).hash(&mut key);
+        size.map(f32::to_bits).hash(&mut key);
+        origin.map(f32::to_bits).hash(&mut key);
     }
     if e.hand == Some(Hand::Mine) {
         super::hand_bits(mine, &mut key);
@@ -65,7 +195,7 @@ fn ink_key(e: &Element, local: &Local, theme: &Theme, mine: Option<&HandProfile>
 }
 
 /// The cached drawing under the key, built once by the closure.
-fn cached_ink(key: u64, build: impl FnOnce() -> Vec<El>) -> Rc<Vec<El>> {
+fn cached_ink(key: u64, build: impl FnOnce() -> Vec<InkPart>) -> Rc<Vec<InkPart>> {
     INK_SHAPES.with_borrow_mut(|cache| {
         if let Some(found) = cache.get(&key) {
             return found.clone();
@@ -124,6 +254,7 @@ fn placed(local: &Local, e: &Element, points: &[[f32; 2]]) -> Vec<Point> {
 
 /// Fills a painted-ink polygon into `shape`, splitting it into the simple polygons Rune can draw
 /// first (an open stroke already is one; a closed stroke's ring is not).
+#[cfg(test)]
 fn paint(shape: Shape, polygon: &[Point], color: Color) -> Shape {
     if polygon.len() < 3 {
         return shape;
@@ -176,20 +307,85 @@ fn ink_stroke(
     })
 }
 
+/// Decompose one painted-ink polygon and push its pieces into `areas`/`seams` (opaque) or into
+/// `merged_polys` (translucent, to be unioned into one compound `Area` with hard interior edges).
+fn push_painted_opaque(
+    polygon: &[Point],
+    color: Color,
+    areas: &mut Vec<AreaPiece>,
+    seams: &mut Vec<SeamPiece>,
+) {
+    if polygon.len() < 3 {
+        return;
+    }
+    let found = super::fill::fill(std::slice::from_ref(&polygon.to_vec()));
+    for p in found.polygons {
+        if let Some(piece) = AreaPiece::from_polygon(p, color) {
+            areas.push(piece);
+        }
+    }
+    for [a, b] in found.seams {
+        seams.push(SeamPiece { a, b, color });
+    }
+}
+
+/// Decompose painted-ink polygons into disjoint simple band [`AreaPiece`]s so translucent strokes
+/// and grain paint directly without `.layer_opacity` isolation or cubic compound triangulation.
+fn push_painted_translucent(polygons: &[Vec<Point>], color: Color, areas: &mut Vec<AreaPiece>) {
+    if color.a <= 0.0 {
+        return;
+    }
+    for polygon in polygons {
+        if polygon.len() < 3 {
+            continue;
+        }
+        let found = super::fill::fill(std::slice::from_ref(&polygon.to_vec()));
+        for p in found.polygons {
+            if let Some(piece) = AreaPiece::from_polygon(p, color) {
+                areas.push(piece);
+            }
+        }
+    }
+}
+
+/// Whether a freehand ink element has only a stroke (no fill or label) and a sub-1 element
+/// opacity, so its opacity can be baked directly into the stroke colour without an isolated
+/// `.layer_opacity` offscreen pass.
+pub(super) fn bakes_element_opacity(e: &Element, theme: &Theme) -> bool {
+    if e.kind != "freehand"
+        || !wants_ink(e)
+        || e.label.is_some()
+        || e.style.opacity >= 0.999
+        || e.style.opacity <= 0.0
+    {
+        return false;
+    }
+    let has_fill = e.closed
+        && geometry::has_fill(e, 2)
+        && e.style.fill_style != FillStyle::None
+        && theme.color(&e.style.fill).a > 0.0;
+    !has_fill && e.style.stroke_width > 0.0 && theme.color(&e.style.stroke).a > 0.0
+}
+
 /// A faint second pass of the same outline, offset by a stable amount, standing in for the paper
-/// texture a soft pencil or brush would pick up. Cheap: one more fill of the same polygon.
-fn textured(
-    local: &Local,
+/// texture a soft pencil or brush would pick up. Thinned first so vertex jitter does not fold
+/// adjacent sub-pixel segments over each other into dense self-intersections.
+fn push_textured_pieces(
     e: &Element,
     polygon: &[Point],
     look: &BrushLook,
     color: Color,
-) -> Option<El> {
+    areas: &mut Vec<AreaPiece>,
+) {
     if look.grain <= 0.03 || polygon.len() < 3 {
-        return None;
+        return;
     }
     let reach = look.grain * 2.4;
-    let jittered: Vec<Point> = polygon
+    let thinned = ink::brush::simplify_ring(polygon, (reach * 0.5).max(0.45));
+    if thinned.len() < 3 {
+        return;
+    }
+    let jittered: Vec<Point> = thinned
         .iter()
         .enumerate()
         .map(|(i, p)| {
@@ -198,9 +394,8 @@ fn textured(
             [p[0] + dx, p[1] + dy]
         })
         .collect();
-    layer(local, color.alpha(color.a * look.grain * 0.4), |color| {
-        paint(Shape::new(), &jittered, color)
-    })
+    let grain_color = color.alpha(color.a * look.grain * 0.4);
+    push_painted_translucent(&[jittered], grain_color, areas);
 }
 
 /// The painted outlines of a closed region's marker passes, with the region itself, both placed
@@ -218,9 +413,9 @@ fn marker_passes(
     options.holes = loops[1..].to_vec();
     let region: Vec<Vec<Point>> = loops.iter().map(|ring| placed(local, e, ring)).collect();
     let fill_hand = ink::fill::fill_hand(hand);
-    // Each pass is a layer of its own. Where two overlap the colour deepens, and paper shows
-    // between them as streaks, as a felt marker leaves it. One layer for all of them would
-    // composite them as a single flat tint.
+    // Each pass is clipped to the region and painted as disjoint translucent bands (no per-pass
+    // `.layer_opacity` offscreen target). Simplify pass outlines to ~0.35 px before clipping so
+    // straight marker strokes do not explode into hundreds of sub-pixel triangles.
     let passes = ink::hatch(&loops[0], &options, &e.id)
         .iter()
         .enumerate()
@@ -241,7 +436,7 @@ fn marker_passes(
             ink::ink(&input)
                 .outlines()
                 .iter()
-                .map(|polygon| placed(local, e, polygon))
+                .map(|polygon| ink::brush::simplify_ring(&placed(local, e, polygon), 0.35))
                 .collect()
         })
         .collect();
@@ -263,6 +458,9 @@ pub(super) fn marker_overflows(e: &Element, mine: Option<&HandProfile>) -> bool 
         scroll: None,
         link_error: None,
         unit: false,
+        lod: 0,
+        tile_world: None,
+        tile_clip: None,
     };
     let (region, passes) = marker_passes(&unit, e, &hand, &loops);
     passes.iter().any(|polygons| {
@@ -282,6 +480,7 @@ fn solid_polygons(local: &Local, e: &Element, loops: &[Vec<Point>]) -> Vec<Vec<P
 }
 
 /// A solid fill's painted polygons, appended to `shape`.
+#[cfg(test)]
 fn solid_fill(shape: Shape, polygons: &[Vec<Point>], color: Color) -> Shape {
     polygons.iter().fold(shape, |shape, polygon| {
         super::shapes::fill_polygon(shape, polygon.clone(), color)
@@ -290,7 +489,7 @@ fn solid_fill(shape: Shape, polygons: &[Vec<Point>], color: Color) -> Shape {
 
 /// The fill of a closed freehand region, drawn as a hand would colour it in: a flat wash for
 /// solid, or zig-zag and parallel passes of ink for hatch and marker.
-fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El> {
+fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<InkPart> {
     let style = e.style.fill_style;
     if style == FillStyle::None {
         return Vec::new();
@@ -303,43 +502,118 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El
     if loops.is_empty() {
         return Vec::new();
     }
+    let coarse = local.lod > 0;
     if style == FillStyle::Solid {
-        let polygons = solid_polygons(local, e, &loops);
-        return layer(local, color, |color| {
-            solid_fill(Shape::new(), &polygons, color)
-        })
-        .into_iter()
-        .collect();
+        let mut polygons = solid_polygons(local, e, &loops);
+        if coarse {
+            polygons = polygons
+                .into_iter()
+                .map(|p| ink::brush::simplify_ring(&p, COARSE_LOD_TOL))
+                .collect();
+        }
+        let areas: Vec<AreaPiece> = if color.a >= 0.999 {
+            polygons
+                .into_iter()
+                .filter_map(|p| AreaPiece::from_polygon(p, color.alpha(1.0)))
+                .collect()
+        } else {
+            compound_area(polygons)
+                .and_then(|area| AreaPiece::from_area(area, color))
+                .into_iter()
+                .collect()
+        };
+        if areas.is_empty() {
+            return Vec::new();
+        }
+        return vec![InkPart::Direct {
+            areas,
+            seams: Vec::new(),
+        }];
+    }
+    // Zoomed-out or tiny marker/hatch fills collapse into a single lightweight solid wash instead
+    // of clipping and triangulating dozens of sub-pixel passes.
+    let screen_extent = super::shapes::region_extent(&loops) * local.zoom;
+    if local.zoom <= FILL_LOD_ZOOM || screen_extent < FILL_LOD_MIN_PX {
+        let region: Vec<Vec<Point>> = loops
+            .iter()
+            .map(|ring| {
+                let placed_ring = placed(local, e, ring);
+                if coarse {
+                    ink::brush::simplify_ring(&placed_ring, COARSE_LOD_TOL)
+                } else {
+                    placed_ring
+                }
+            })
+            .collect();
+        let wash_alpha = if style == FillStyle::Marker {
+            color.a * (MARKER_WASH + (1.0 - MARKER_WASH) * ink::MARKER_FILL.opacity)
+        } else {
+            color.a * 0.28
+        };
+        let wash_colour = color.alpha(wash_alpha.clamp(0.0, 1.0));
+        let areas: Vec<AreaPiece> = super::shapes::solid_wash_areas(&region)
+            .into_iter()
+            .filter_map(|wash| AreaPiece::from_area(wash, wash_colour))
+            .collect();
+        if areas.is_empty() {
+            return Vec::new();
+        }
+        return vec![InkPart::Direct {
+            areas,
+            seams: Vec::new(),
+        }];
     }
     if style == FillStyle::Marker {
         let (region, passes) = marker_passes(local, e, hand, &loops);
+        let mut areas = Vec::with_capacity(passes.len() + 2);
         // A faint wash reaches the outline and the corners that no pass quite reaches. It is kept
         // light so the passes stay visible on top of it.
-        let mut out: Vec<El> = layer(local, color.alpha(color.a * MARKER_WASH), |color| {
-            super::shapes::wash_area(Shape::new(), &region, color)
-        })
-        .into_iter()
-        .collect();
-        // Clip the actual painted outline, after fitting, caps and hand motion. A region too
-        // intricate for that budget is painted as one solid wash rather than losing its passes.
-        let pass_colour = color.alpha(color.a * ink::MARKER_FILL.opacity);
-        match super::shapes::clipped_passes(local, &region, &passes, pass_colour) {
-            Some(layers) => out.extend(layers),
-            None => out.extend(layer(local, pass_colour, |color| {
-                super::shapes::solid_wash(Shape::new(), &region, color)
-            })),
+        let wash_colour = color.alpha(color.a * MARKER_WASH);
+        for wash in super::shapes::solid_wash_areas(&region) {
+            if let Some(piece) = AreaPiece::from_area(wash, wash_colour) {
+                areas.push(piece);
+            }
         }
-        return out;
+        // Clip the actual painted outline, after fitting, caps and hand motion. Each pass is
+        // emitted as disjoint band Areas painted directly with translucent colour (no per-pass
+        // `.layer_opacity` offscreen target). Too intricate falls back to one solid wash.
+        let pass_colour = color.alpha(color.a * ink::MARKER_FILL.opacity);
+        match super::shapes::clipped_pass_areas(&region, &passes) {
+            Some(pass_areas) => {
+                for area in pass_areas {
+                    if let Some(piece) = AreaPiece::from_area(area, pass_colour) {
+                        areas.push(piece);
+                    }
+                }
+            }
+            None => {
+                for fallback in super::shapes::solid_wash_areas(&region) {
+                    if let Some(piece) = AreaPiece::from_area(fallback, pass_colour) {
+                        areas.push(piece);
+                    }
+                }
+            }
+        }
+        if areas.is_empty() {
+            return Vec::new();
+        }
+        return vec![InkPart::Direct {
+            areas,
+            seams: Vec::new(),
+        }];
     }
-    // Pen hatching: separate strokes, in the element's own hand.
+    // Pen hatching: separate parallel strokes, in the element's own hand. Each stroke is
+    // disjoint, so building one Area per stroke keeps construction O(N) and lets tiles cull
+    // off-tile hatch lines individually.
     let size = e.style.stroke_width.max(2.0);
     let mut options = ink::Hatch::pen(size);
     options.angle = e.style.fill_angle.unwrap_or(options.angle);
     options.holes = loops[1..].to_vec();
-    let passes: Vec<Vec<Vec<Point>>> = ink::hatch(&loops[0], &options, &e.id)
+    let hatch_color = color.alpha(color.a * 0.9);
+    let areas: Vec<AreaPiece> = ink::hatch(&loops[0], &options, &e.id)
         .iter()
         .enumerate()
-        .map(|(i, pass)| {
+        .flat_map(|(i, pass)| {
             let input = StrokeInput {
                 points: pass,
                 d: None,
@@ -356,22 +630,22 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<El
             ink::ink(&input)
                 .outlines()
                 .iter()
-                .map(|polygon| placed(local, e, polygon))
-                .collect()
+                .filter_map(|polygon| AreaPiece::from_polygon(placed(local, e, polygon), hatch_color))
+                .collect::<Vec<_>>()
         })
         .collect();
-    layer(local, color.alpha(color.a * 0.9), |color| {
-        passes.iter().fold(Shape::new(), |shape, polygons| {
-            polygons
-                .iter()
-                .fold(shape, |shape, polygon| paint(shape, polygon, color))
-        })
-    })
-    .into_iter()
-    .collect()
+    if areas.is_empty() {
+        Vec::new()
+    } else {
+        vec![InkPart::Direct {
+            areas,
+            seams: Vec::new(),
+        }]
+    }
 }
 
 /// The painted outline polygons of one ink stroke, in wrapper coordinates.
+#[cfg(test)]
 fn stroke_polygons(
     local: &Local,
     e: &Element,
@@ -379,15 +653,30 @@ fn stroke_polygons(
     hand: &HandProfile,
     size: f32,
 ) -> Vec<Vec<Point>> {
+    stroke_polygons_lod(local, e, brush, hand, size, 0.0, None)
+}
+
+/// The painted outline polygons of one ink stroke in wrapper coordinates, with optional coarse
+/// simplification tolerance and spatial arc-length chunking for long opaque open strokes.
+fn stroke_polygons_lod(
+    local: &Local,
+    e: &Element,
+    brush: Brush,
+    hand: &HandProfile,
+    size: f32,
+    min_tol: f32,
+    chunk: Option<(f32, f32)>,
+) -> Vec<Vec<Point>> {
     let stroke = ink_stroke(e, brush, hand, size, &e.id);
     stroke
-        .outlines()
+        .outlines_lod(min_tol, chunk)
         .iter()
         .map(|polygon| placed(local, e, polygon))
         .collect()
 }
 
 /// Painted ink polygons, appended to `shape`.
+#[cfg(test)]
 fn paint_polygons(shape: Shape, polygons: &[Vec<Point>], color: Color) -> Shape {
     polygons
         .iter()
@@ -398,7 +687,8 @@ fn paint_polygons(shape: Shape, polygons: &[Vec<Point>], color: Color) -> Shape 
 ///
 /// The drawing is cached against everything it reads, so drawing the same stroke into another
 /// tile, on another frame or at another zoom reuses its painted shapes, its decomposed fills
-/// and their triangulations instead of running the ink engine again.
+/// and their triangulations instead of running the ink engine again. When `local.tile_clip` is
+/// set, only areas intersecting that tile are emitted.
 pub(super) fn freehand(
     local: &Local,
     e: &Element,
@@ -406,9 +696,8 @@ pub(super) fn freehand(
     mine: Option<&HandProfile>,
 ) -> Vec<El> {
     let key = ink_key(e, local, theme, mine);
-    cached_ink(key, || freehand_parts(local, e, theme, mine))
-        .as_ref()
-        .clone()
+    let cached = cached_ink(key, || freehand_parts(local, e, theme, mine));
+    materialize(local, &cached)
 }
 
 /// The drawing itself, built once per input key.
@@ -417,7 +706,7 @@ fn freehand_parts(
     e: &Element,
     theme: &Theme,
     mine: Option<&HandProfile>,
-) -> Vec<El> {
+) -> Vec<InkPart> {
     let mut out = Vec::new();
     let hand_kind = e.hand.unwrap_or(Hand::Clean);
     let hand = hand_profile(hand_kind, mine);
@@ -425,19 +714,42 @@ fn freehand_parts(
     if geometry::has_fill(e, 2) && e.closed {
         out.extend(fill(local, e, theme, &hand));
     }
+    let coarse = local.lod > 0;
+    let min_tol = if coarse { COARSE_LOD_TOL } else { 0.0 };
     let size = e.style.stroke_width;
     if size > 0.0 {
-        let color = theme.color(&e.style.stroke);
+        let mut color = theme.color(&e.style.stroke);
+        if bakes_element_opacity(e, theme) {
+            color = color.alpha(color.a * e.style.opacity);
+        }
         if color.a > 0.0 {
-            let on_screen = stroke_polygons(local, e, brush, &hand, size);
+            let look = ink::look(brush);
+            let opacity = look.opacity_on(theme.dark);
+            let stroke_color = color.alpha(color.a * opacity);
+            // Split long opaque grainless open strokes into overlapping spatial chunks so tiles
+            // only materialize chunks intersecting their clip rect. Never chunk translucent
+            // strokes (overlaps would double-blend).
+            let chunk = (!e.closed && stroke_color.a >= 0.999 && look.grain <= 0.03)
+                .then_some((CHUNK_THRESHOLD, CHUNK_LEN));
+            let on_screen = stroke_polygons_lod(local, e, brush, &hand, size, min_tol, chunk);
             if !on_screen.is_empty() {
-                let look = ink::look(brush);
-                let opacity = look.opacity_on(theme.dark);
-                out.extend(layer(local, color.alpha(color.a * opacity), |color| {
-                    paint_polygons(Shape::new(), &on_screen, color)
-                }));
-                for polygon in &on_screen {
-                    out.extend(textured(local, e, polygon, &look, color));
+                let mut areas = Vec::new();
+                let mut seams = Vec::new();
+                if stroke_color.a >= 0.999 {
+                    let opaque = stroke_color.alpha(1.0);
+                    for polygon in &on_screen {
+                        push_painted_opaque(polygon, opaque, &mut areas, &mut seams);
+                    }
+                } else {
+                    push_painted_translucent(&on_screen, stroke_color, &mut areas);
+                }
+                if !coarse {
+                    for polygon in &on_screen {
+                        push_textured_pieces(e, polygon, &look, color, &mut areas);
+                    }
+                }
+                if !areas.is_empty() || !seams.is_empty() {
+                    out.push(InkPart::Direct { areas, seams });
                 }
             }
         }
@@ -495,9 +807,8 @@ pub(super) fn hand_shape(
     mine: Option<&HandProfile>,
 ) -> Vec<El> {
     let key = ink_key(e, local, theme, mine);
-    cached_ink(key, || hand_shape_parts(local, e, theme, mine))
-        .as_ref()
-        .clone()
+    let cached = cached_ink(key, || hand_shape_parts(local, e, theme, mine));
+    materialize(local, &cached)
 }
 
 /// The drawing itself, built once per input key.
@@ -506,14 +817,19 @@ fn hand_shape_parts(
     e: &Element,
     theme: &Theme,
     mine: Option<&HandProfile>,
-) -> Vec<El> {
+) -> Vec<InkPart> {
     let kind = match e.kind.as_str() {
         "rect" | "ui_button" | "ui_input" | "ui_card" | "ui_modal" | "ui_navbar" => {
             ink::outline::Shape::Rect
         }
         "ellipse" => ink::outline::Shape::Ellipse,
         "diamond" => ink::outline::Shape::Diamond,
-        _ => return super::shapes::boxed(local, e, theme),
+        _ => {
+            return super::shapes::boxed(local, e, theme)
+                .into_iter()
+                .map(InkPart::Node)
+                .collect();
+        }
     };
     let hand = hand_profile(e.hand.unwrap_or(Hand::Sketch), mine);
     // Ink is generated in world units and then scaled by `placed`; do not scale it twice.
@@ -521,56 +837,221 @@ fn hand_shape_parts(
     let fill_color = theme.fill(e);
     let ink_color = theme.color(&e.style.stroke);
     let outline = local.all(&geometry::outline(e, 0.06 / local.zoom));
-    let mut out: Vec<El> = if matches!(e.style.fill_style, FillStyle::Marker | FillStyle::Hatch) {
-        let mut region = e.clone();
-        region.x = 0.0;
-        region.y = 0.0;
-        region.rotation = 0.0;
-        let points = geometry::outline(&region, 0.06);
-        region.x = e.x;
-        region.y = e.y;
-        region.rotation = e.rotation;
-        region.points = points;
-        fill(local, &region, theme, &hand).into_iter().collect()
-    } else {
-        super::shapes::region(local, e, std::slice::from_ref(&outline), true, fill_color)
-            .into_iter()
-            .collect()
-    };
+    let mut out: Vec<InkPart> =
+        if matches!(e.style.fill_style, FillStyle::Marker | FillStyle::Hatch) {
+            let mut region = e.clone();
+            region.x = 0.0;
+            region.y = 0.0;
+            region.rotation = 0.0;
+            let points = geometry::outline(&region, 0.06);
+            region.x = e.x;
+            region.y = e.y;
+            region.rotation = e.rotation;
+            region.points = points;
+            fill(local, &region, theme, &hand)
+        } else if e.style.fill_style == FillStyle::Solid && fill_color.a > 0.0 {
+            AreaPiece::from_polygon(outline, fill_color)
+                .map(|piece| InkPart::Direct {
+                    areas: vec![piece],
+                    seams: Vec::new(),
+                })
+                .into_iter()
+                .collect()
+        } else {
+            super::shapes::region(local, e, std::slice::from_ref(&outline), true, fill_color)
+                .into_iter()
+                .map(InkPart::Node)
+                .collect()
+        };
     let Some(lw) = lw else { return out };
     if ink_color.a <= 0.0 {
         return out;
     }
     let sides = ink::outline::outline(kind, e.w, e.h, e.style.corner_radius);
     let opacity = ink::look(e.brush.unwrap_or(Brush::Ink)).opacity_on(theme.dark);
-    out.extend(layer(
-        local,
-        ink_color.alpha(ink_color.a * opacity),
-        |color| {
-            sides
-                .iter()
-                .enumerate()
-                .fold(Shape::new(), |shape, (i, side)| {
-                    let closed = kind == ink::outline::Shape::Ellipse;
-                    let input = StrokeInput {
-                        points: side,
-                        d: None,
-                        closed,
-                        brush: e.brush.unwrap_or(Brush::Ink),
-                        hand: &hand,
-                        size: lw, // StrokeInput is in world units; `placed` applies zoom afterwards.
-                        pressure: &[],
-                        tilt: &[],
-                        time_ms: &[],
-                        seed: &format!("{}-side-{i}", e.id),
-                        natural: false,
-                    };
-                    let polygon = ink::ink(&input).outline_polygon();
-                    paint(shape, &placed(local, e, &polygon), color)
-                })
-        },
-    ));
+    let stroke_color = ink_color.alpha(ink_color.a * opacity);
+    let min_tol = if local.lod > 0 { COARSE_LOD_TOL } else { 0.0 };
+    let side_polys: Vec<Vec<Point>> = sides
+        .iter()
+        .enumerate()
+        .map(|(i, side)| {
+            let closed = kind == ink::outline::Shape::Ellipse;
+            let input = StrokeInput {
+                points: side,
+                d: None,
+                closed,
+                brush: e.brush.unwrap_or(Brush::Ink),
+                hand: &hand,
+                size: lw, // StrokeInput is in world units; `placed` applies zoom afterwards.
+                pressure: &[],
+                tilt: &[],
+                time_ms: &[],
+                seed: &format!("{}-side-{i}", e.id),
+                natural: false,
+            };
+            let polygon = ink::ink(&input).outline_polygon_lod(min_tol);
+            placed(local, e, &polygon)
+        })
+        .collect();
+    let mut areas = Vec::new();
+    let mut seams = Vec::new();
+    if stroke_color.a >= 0.999 {
+        let opaque = stroke_color.alpha(1.0);
+        for poly in &side_polys {
+            push_painted_opaque(poly, opaque, &mut areas, &mut seams);
+        }
+    } else {
+        push_painted_translucent(&side_polys, stroke_color, &mut areas);
+    }
+    if !areas.is_empty() || !seams.is_empty() {
+        out.push(InkPart::Direct { areas, seams });
+    }
     out
+}
+
+/// Whether `e` is an element whose ink geometry is cached in `INK_SHAPES` and can be pre-warmed
+/// directly from its own fields (i.e. not hidden and not pinned to another element).
+fn is_prewarmable_ink(e: &Element) -> bool {
+    if e.hidden || e.pin {
+        return false;
+    }
+    if e.kind == "freehand" && wants_ink(e) {
+        return true;
+    }
+    matches!(
+        e.kind.as_str(),
+        "rect" | "ellipse" | "diamond" | "ui_button" | "ui_input" | "ui_card" | "ui_modal"
+            | "ui_navbar"
+    ) && wants_hand_shape(e)
+}
+
+/// Pre-build cold `INK_SHAPES` entries nearest `center` at `zoom = 1.0` within `budget`, returning
+/// `true` if more cold ink elements remain in `document`.
+#[allow(dead_code)]
+pub(crate) fn prewarm_ink_step(
+    document: &crate::scene::Document,
+    center: Point,
+    theme: &Theme,
+    mine: Option<&HandProfile>,
+    budget: std::time::Duration,
+) -> bool {
+    prewarm_ink_step_at_zoom(document, center, theme, mine, 1.0, budget)
+}
+
+/// Like [`prewarm_ink_step`], warming `INK_SHAPES` for `zoom` (matching the exact `ink_key` that
+/// `render_element_into_tile_clipped` looks up at that tile zoom). Returns `true` if more cold ink
+/// elements remain.
+pub(crate) fn prewarm_ink_step_at_zoom(
+    document: &crate::scene::Document,
+    center: Point,
+    theme: &Theme,
+    mine: Option<&HandProfile>,
+    zoom: f32,
+    budget: std::time::Duration,
+) -> bool {
+    // Stop prewarming before we would trigger a full cache clear and thrash on giant documents.
+    if INK_SHAPES.with_borrow(|c| c.len() + 64 >= INK_SHAPE_LIMIT) {
+        return false;
+    }
+    let zoom = if zoom.is_finite() && zoom > 0.0 {
+        zoom
+    } else {
+        1.0
+    };
+    let lod = ink_lod(zoom);
+    let mut candidates: Vec<(f32, usize)> = Vec::new();
+    INK_SHAPES.with_borrow(|cache| {
+        for (idx, e) in document.elements.iter().enumerate() {
+            if !is_prewarmable_ink(e) {
+                continue;
+            }
+            if zoom_free(e) {
+                let key = ink_key_parts(e, true, 1.0, lod, [0.0, 0.0], [0.0, 0.0], theme, mine);
+                if cache.contains_key(&key) {
+                    continue;
+                }
+            }
+            let c = geometry::centre(e);
+            let dx = c[0] - center[0];
+            let dy = c[1] - center[1];
+            let dist_sq = dx * dx + dy * dy;
+            candidates.push((if dist_sq.is_finite() { dist_sq } else { f32::MAX }, idx));
+        }
+    });
+    if candidates.is_empty() {
+        return false;
+    }
+    candidates.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+
+    let empty_doc = crate::scene::Document::default();
+    let empty_index = geometry::Index::new(&empty_doc);
+    let start = std::time::Instant::now();
+    let mut built_any = false;
+
+    for (pos, &(_, idx)) in candidates.iter().enumerate() {
+        if INK_SHAPES.with_borrow(|c| c.len() + 64 >= INK_SHAPE_LIMIT) {
+            return false;
+        }
+        let e = &document.elements[idx];
+        let strokes = if e.kind == "freehand" {
+            geometry::paths(&empty_index, e)
+        } else {
+            Vec::new()
+        };
+        let local = super::ink_local(e, &strokes, zoom);
+        let key = ink_key(e, &local, theme, mine);
+        if INK_SHAPES.with_borrow(|c| c.contains_key(&key)) {
+            continue;
+        }
+        if built_any && start.elapsed() >= budget {
+            return true;
+        }
+        let _ = cached_ink(key, || {
+            if e.kind == "freehand" {
+                freehand_parts(&local, e, theme, mine)
+            } else {
+                hand_shape_parts(&local, e, theme, mine)
+            }
+        });
+        built_any = true;
+        if start.elapsed() >= budget && pos + 1 < candidates.len() {
+            return true;
+        }
+    }
+    false
+}
+
+/// Inspect cached ink areas and triangles for a freehand element at `zoom` (with optional
+/// `tile_clip` in `Local` coords): returns `(total_areas, clipped_areas, total_triangles)`.
+#[cfg(test)]
+pub(crate) fn inspect_freehand_lod(
+    e: &Element,
+    zoom: f32,
+    theme: &Theme,
+    mine: Option<&HandProfile>,
+    tile_clip: Option<[f32; 4]>,
+) -> (usize, usize, usize) {
+    let empty_doc = crate::scene::Document::default();
+    let empty_index = geometry::Index::new(&empty_doc);
+    let strokes = geometry::paths(&empty_index, e);
+    let local = super::ink_local(e, &strokes, zoom);
+    let key = ink_key(e, &local, theme, mine);
+    let cached = cached_ink(key, || freehand_parts(&local, e, theme, mine));
+    let mut total_areas = 0usize;
+    let mut clipped_areas = 0usize;
+    let mut total_triangles = 0usize;
+    for part in cached.iter() {
+        if let InkPart::Direct { areas, .. } = part {
+            for piece in areas {
+                total_areas += 1;
+                total_triangles += piece.area.triangles().1.len();
+                if tile_clip.is_none_or(|c| hits_clip(piece.bounds, c)) {
+                    clipped_areas += 1;
+                }
+            }
+        }
+    }
+    (total_areas, clipped_areas, total_triangles)
 }
 
 #[cfg(test)]

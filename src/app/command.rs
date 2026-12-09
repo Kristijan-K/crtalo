@@ -365,6 +365,8 @@ pub enum Command {
     },
     ZoomTo(f32),
     ZoomBy(f32),
+    /// Show or hide the bottom-right minimap.
+    ToggleMinimap,
 }
 
 impl AppState {
@@ -469,7 +471,10 @@ impl AppState {
             Command::Copy | Command::Cut | Command::Duplicate => !busy && !self.selected.is_empty(),
             Command::Paste | Command::PasteInPlace => !busy,
             Command::PasteStyle => !busy && !self.selected.is_empty(),
-            Command::Fit { .. } | Command::ZoomTo(_) | Command::ZoomBy(_) => !busy,
+            Command::Fit { .. }
+            | Command::ZoomTo(_)
+            | Command::ZoomBy(_)
+            | Command::ToggleMinimap => !busy,
         }
     }
 
@@ -533,6 +538,7 @@ impl AppState {
             Command::Fit { selection } => self.fit(selection),
             Command::ZoomTo(z) => self.zoom_to(z),
             Command::ZoomBy(f) => self.zoom_by(f),
+            Command::ToggleMinimap => self.toggle_minimap(),
         }
     }
 

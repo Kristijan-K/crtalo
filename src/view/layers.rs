@@ -267,7 +267,13 @@ fn layer_row(s: &AppState, p: &Palette, slot: RowSlot) -> El {
 }
 
 /// The floating layers panel, toggled by the chrome's "Layers" button.
-pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
+pub(super) fn panel_view(
+    root: El,
+    s: &AppState,
+    h: f32,
+    minimap_shown: bool,
+    p: &Palette,
+) -> El {
     if !s.layers_panel {
         return root;
     }
@@ -321,12 +327,17 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         body = body.child(super::scenes::section(s, p));
     }
     let list = body;
+    let max_h = if minimap_shown {
+        (h - 246.0).max(180.0)
+    } else {
+        (h - 150.0).max(180.0)
+    };
     root.child(
         panel(p)
             .key("layers-panel")
             .pin(None, Some(78.0), Some(20.0), None)
             .w(240.0)
-            .max_h((h - 190.0).max(180.0))
+            .max_h(max_h)
             .padding(10.0)
             .child(
                 col()

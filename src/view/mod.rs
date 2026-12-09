@@ -12,6 +12,7 @@ mod image_tools;
 mod inline_text;
 mod layers;
 mod lease;
+mod minimap;
 mod modal;
 #[cfg(test)]
 mod panel_tests;
@@ -194,7 +195,7 @@ const CHROME_KEYS: &[&str] = &[
     "chrome-toolbar",
     "chrome-settings",
     "chrome-navigation",
-    "chrome-assist",
+    "minimap",
     "status",
     "error-banner",
     "style-panel",
@@ -342,6 +343,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     root = root.child(canvas::document(s, &context, &theme, &canvas_palette));
     if s.modal == Modal::Calibrate {
+        s.minimap_shown_last_view.set(false);
         return calibrate::view(root, s, w, h, &p);
     }
     let chooser = paste_chooser::paste_chooser(s, w, h, &p, cx, &viewport);
@@ -350,6 +352,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = root.child(overlay::grid(&viewport, [w, h]));
     }
     if s.canvas_only {
+        s.minimap_shown_last_view.set(false);
         if let Some(chooser) = chooser {
             root = root.child(chooser);
         }
@@ -357,20 +360,23 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     }
     // A presentation is the slide alone: no chrome, panels or status.
     if s.presenting() {
+        s.minimap_shown_last_view.set(false);
         if let Some(chooser) = chooser {
             root = root.child(chooser);
         }
         return present::overlay(root, s, w, h, &p);
     }
-    root = chrome::chrome(root, s, w, h, &p);
+    let minimap_shown = s.minimap_is_shown(h);
+    root = chrome::chrome(root, s, w, h, minimap_shown, &p);
     root = style_panel::panel_view(root, s, h, &p);
-    root = layers::panel_view(root, s, h, &p);
+    root = layers::panel_view(root, s, h, minimap_shown, &p);
     root = history::panel_view(root, s, w, h, &p);
-    root = ai_panel::panel_view(root, s, w, h, &p);
+    root = ai_panel::panel_view(root, s, w, h, minimap_shown, &p);
     root = region_bar::bar(root, s, w, h, &p);
     root = recovery::banner(root, s, w, &p);
     root = lease::banner(root, s, w, &p);
-    root = chrome::status(root, s, &p);
+    root = chrome::status(root, s, minimap_shown, &p);
+    root = minimap::view(root, s, w, h, &viewport, &p, &theme);
     // Above the chrome, so the picture's tools are never hidden behind the title or toolbar.
     // Hidden while panning or moving elements so floating bars never force view commits mid-drag.
     if s.modal == Modal::None && !s.is_moving_or_panning() {

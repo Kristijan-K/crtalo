@@ -8,15 +8,12 @@ publish = false
 default-run = "opendraw"
 
 [dependencies]
-# Rune is pinned to d248a58a (not dev 5b3a5561): dev, and every revision after 5cbe0f9c (#2943, device-pixel
-# quantised triangles) that was sampled, paints a marker wash outside its region (tests/marker_fill.rs).
-# d248a58a includes the native Wayland file drop fixes (#1808, #1866, #1872). Keep wgpu at 30.0.1 (Rune's own
-# lock) so the patched wgpu-hal and naga below apply.
+# Keep wgpu at 30.0.1 (Rune's own lock) so the patched wgpu-hal and naga below apply.
 # `tooling` is Rune's documented switch for the agent tooling (`--snap`, `--video`) in release builds, which
 # bin/install ships. Without it a release build reads none of those flags and opens a window for them, and the
-# service's render child (no display, by design) fails at d248a58a (Rune 652950bb1, #1775).
-rune = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2", features = ["native-file-dialog", "tooling"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2", default-features = false, features = ["mermaid"] }
+# service's render child (no display, by design) fails (Rune 652950bb1, #1775).
+rune = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0", features = ["native-file-dialog", "tooling"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0", default-features = false, features = ["mermaid"] }
 # The GL backend allows the same native renderer to run on X11 systems without Vulkan presentation.
 wgpu = { version = "~30.0.1", default-features = false, features = ["gles"] }
 serde = { version = "1", features = ["derive"] }
@@ -58,14 +55,15 @@ strip = true
 # Rune's `[patch.crates-io]` list at the same rev as `rune` and `rune-kit` (its README, "Add it"):
 # Cargo does not inherit a git dependency's patches. Every Rune line uses one URL and one rev.
 [patch.crates-io]
-wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2" }
-naga = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2" }
-winit = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2" }
-sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2" }
-parley_engine = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2" }
-accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2" }
-accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2" }
-accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "d248a58a7edd554557edc316b2a5893337bda6e2" }
+wgpu-hal = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0" }
+naga = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0" }
+winit = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0" }
+sctk-adwaita = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0" }
+parley_engine = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0" }
+accesskit_windows = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0" }
+accesskit_atspi_common = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0" }
+accesskit_unix = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0" }
+accesskit_macos = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0" }
 
 [build-dependencies]
 embed-resource = "3.0.12"

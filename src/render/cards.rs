@@ -51,7 +51,11 @@ pub fn sticky(local: &Local, e: &Element, theme: &Theme) -> El {
     if let Some(lw) = shapes::line_width(e, z).filter(|_| ink.a > 0.0) {
         note = note.border(lw, ink);
     }
-    if let Some(placed) = text::place(e) {
+    if text::should_greek(geometry::font_size(e), z) {
+        if let Some(bars) = text::greek_in_box(e, theme.label(e), z) {
+            note = note.child(bars.absolute(0.0, 0.0));
+        }
+    } else if let Some(placed) = text::place(e) {
         note = note.child(
             el().absolute(0.0, 0.0)
                 .size(e.w * z, e.h * z)
@@ -78,7 +82,25 @@ pub fn frame(local: &Local, e: &Element, theme: &Theme) -> El {
         }
     }
     if let Some(title) = e.label.as_deref().filter(|t| !t.trim().is_empty()) {
-        out = out.child(frame_title_place(e, title).el(z, frame_title_color(e, theme), [0.0, 0.0]));
+        let title_size = e.style.font_size.unwrap_or(13.0).min(FRAME_TITLE - 4.0);
+        if text::should_greek(title_size, z) {
+            if let Some(bar) = text::greek_single_line(
+                title,
+                title_size,
+                e.w.max(40.0),
+                frame_title_color(e, theme),
+                Align::Left,
+                z,
+            ) {
+                out = out.child(bar.absolute(0.0, (4.0 - FRAME_TITLE) * z));
+            }
+        } else {
+            out = out.child(frame_title_place(e, title).el(
+                z,
+                frame_title_color(e, theme),
+                [0.0, 0.0],
+            ));
+        }
     }
     out
 }
@@ -165,7 +187,23 @@ pub fn lane(local: &Local, e: &Element, theme: &Theme) -> El {
         .child(el().absolute(0.0, 0.0).size(bw * z, bh * z).fill(band))
         .border(shapes::line_width(e, z).unwrap_or(0.0), ink);
     let title = e.label.as_deref().unwrap_or("");
-    out = out.child(lane_title_place(e, title).el(z, lane_title_color(e, theme), [0.0, 0.0]));
+    let title_size = e.style.font_size.unwrap_or(13.0);
+    if text::should_greek(title_size, z) {
+        let width = (bw - 20.0).max(1.0);
+        if let Some(bar) = text::greek_single_line(
+            title,
+            title_size,
+            width,
+            lane_title_color(e, theme),
+            Align::Left,
+            z,
+        ) {
+            let line_h = title_size * text::LINE;
+            out = out.child(bar.absolute(10.0 * z, ((bh - line_h) / 2.0).max(2.0) * z));
+        }
+    } else {
+        out = out.child(lane_title_place(e, title).el(z, lane_title_color(e, theme), [0.0, 0.0]));
+    }
     out
 }
 
@@ -218,48 +256,114 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     }
     let align = geometry::align(e);
     let size = layout.font_size;
-    let mut drawn = 0;
-    for (r, row) in table.rows.iter().enumerate() {
-        drawn += row.len();
-        if drawn > MAX_CELLS {
-            break;
-        }
-        let (top, bottom) = (layout.rows[r], layout.rows[r + 1]);
-        // Rows squeezed below one readable line show nothing rather than a smear.
-        let room = bottom - top - 4.0;
-        let most = ((room / (size * text::LINE)).floor() as usize).min(40);
-        let heading = r < header_rows;
-        let look = Type {
-            font: geometry::font(e),
-            size: if most == 0 {
-                (room / text::LINE).clamp(4.0, size)
-            } else {
-                size
-            },
-            weight: if heading { 600.0 } else { 450.0 },
-        };
-        let color = match (&e.style.text_color, heading && header.a > 0.1) {
-            (Some(c), _) => theme.color(c),
-            (None, true) => theme.on(header),
-            (None, false) => theme.on(theme.panel),
-        };
-        let spanning = r < header_rows && spans_all(row, &layout);
-        for (c, cell) in row.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
-            let (left, right) = if spanning {
-                (layout.columns[0], layout.columns[layout.columns.len() - 1])
-            } else {
-                (layout.columns[c], layout.columns[c + 1])
+    if text::should_greek(size, z) {
+        // Draw every table cell's zoomed-out text placeholder inside one canvas instead of
+        // wrapping and laying out hundreds of Parley text nodes.
+        let mut bars = Shape::new();
+        let mut drawn = 0;
+        for (r, row) in table.rows.iter().enumerate() {
+            drawn += row.len();
+            if drawn > MAX_CELLS {
+                break;
+            }
+            let (top, bottom) = (layout.rows[r], layout.rows[r + 1]);
+            let row_h = (bottom - top) * z;
+            if row_h < 1.0 {
+                continue;
+            }
+            let heading = r < header_rows;
+            let base_color = match (&e.style.text_color, heading && header.a > 0.1) {
+                (Some(c), _) => theme.color(c),
+                (None, true) => theme.on(header),
+                (None, false) => theme.on(theme.panel),
             };
-            let pad = 10.0_f32.min((right - left) * 0.15);
-            let width = right - left - pad * 2.0;
-            let wrapped = text::wrap(cell, look, width, most.max(1));
-            let height = wrapped.lines.len() as f32 * look.size * text::LINE;
+            let alpha_scale = if heading { 0.48 } else { 0.34 };
+            let bar_color = base_color.alpha((base_color.a * alpha_scale).clamp(0.0, 1.0));
+            if bar_color.a <= 0.0 {
+                continue;
+            }
+            let bar_h = (size * z * 0.55).clamp(0.8, (row_h * 0.62).max(0.8));
+            let spanning = r < header_rows && spans_all(row, &layout);
+            for (c, cell) in row.iter().enumerate() {
+                let trimmed = cell.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let (left, right) = if spanning {
+                    (layout.columns[0], layout.columns[layout.columns.len() - 1])
+                } else {
+                    (layout.columns[c], layout.columns[c + 1])
+                };
+                let pad = 10.0_f32.min((right - left) * 0.15);
+                let avail_w = (right - left - pad * 2.0).max(0.0);
+                let avail_px = avail_w * z;
+                if avail_px < 1.5 {
+                    continue;
+                }
+                let est = (trimmed.chars().count() as f32 * size * 0.52).min(avail_w);
+                let bar_w = (est * z).clamp(2.0_f32.min(avail_px), avail_px);
+                let bx = (left - e.x + pad) * z
+                    + match align {
+                        Align::Left => 0.0,
+                        Align::Center => ((avail_px - bar_w) * 0.5).max(0.0),
+                        Align::Right => (avail_px - bar_w).max(0.0),
+                    };
+                let by = ((top + bottom) * 0.5 - e.y) * z - bar_h * 0.5;
+                bars = bars.rect([bx, by, bar_w, bar_h], bar_color);
+            }
+        }
+        if !bars.is_empty() {
             out = out.child(
-                text::lines(&wrapped.lines, look, color, align, width, z).absolute(
-                    (left - e.x + pad) * z,
-                    ((top + bottom - height) / 2.0 - e.y) * z,
-                ),
+                canvas(bars)
+                    .size(w, h)
+                    .absolute(0.0, 0.0)
+                    .pixel_snap(false),
             );
+        }
+    } else {
+        let mut drawn = 0;
+        for (r, row) in table.rows.iter().enumerate() {
+            drawn += row.len();
+            if drawn > MAX_CELLS {
+                break;
+            }
+            let (top, bottom) = (layout.rows[r], layout.rows[r + 1]);
+            // Rows squeezed below one readable line show nothing rather than a smear.
+            let room = bottom - top - 4.0;
+            let most = ((room / (size * text::LINE)).floor() as usize).min(40);
+            let heading = r < header_rows;
+            let look = Type {
+                font: geometry::font(e),
+                size: if most == 0 {
+                    (room / text::LINE).clamp(4.0, size)
+                } else {
+                    size
+                },
+                weight: if heading { 600.0 } else { 450.0 },
+            };
+            let color = match (&e.style.text_color, heading && header.a > 0.1) {
+                (Some(c), _) => theme.color(c),
+                (None, true) => theme.on(header),
+                (None, false) => theme.on(theme.panel),
+            };
+            let spanning = r < header_rows && spans_all(row, &layout);
+            for (c, cell) in row.iter().enumerate().filter(|(_, c)| !c.is_empty()) {
+                let (left, right) = if spanning {
+                    (layout.columns[0], layout.columns[layout.columns.len() - 1])
+                } else {
+                    (layout.columns[c], layout.columns[c + 1])
+                };
+                let pad = 10.0_f32.min((right - left) * 0.15);
+                let width = right - left - pad * 2.0;
+                let wrapped = text::wrap(cell, look, width, most.max(1));
+                let height = wrapped.lines.len() as f32 * look.size * text::LINE;
+                out = out.child(
+                    text::lines(&wrapped.lines, look, color, align, width, z).absolute(
+                        (left - e.x + pad) * z,
+                        ((top + bottom - height) / 2.0 - e.y) * z,
+                    ),
+                );
+            }
         }
     }
     if lw > 0.0 {
@@ -463,15 +567,91 @@ pub fn markdown(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
     let radius = e.style.corner_radius * z;
     let pad = geometry::MARKDOWN_PAD * z;
     let scroll = local.scroll.unwrap_or(0.0);
-    let body = Markdown::new(markdown_source(md))
-        .hard_breaks(md.plain)
-        .render(&markdown_style(dark, &look, text, z));
     let mut inner = el().absolute(0.0, 0.0).size(w, h).clip_rounded(radius);
-    inner = inner.child(
-        el().absolute(pad, pad - scroll * z)
-            .w((e.w - 2.0 * geometry::MARKDOWN_PAD) * z)
-            .child(body),
-    );
+    if text::should_greek(geometry::MARKDOWN_BODY, z) {
+        let mut bars = Shape::new();
+        let pad_w = geometry::MARKDOWN_PAD;
+        let inner_w = (e.w - 2.0 * pad_w).max(0.0);
+        let inner_h = (e.h - 2.0 * pad_w).max(0.0);
+        if inner_w * z >= 2.0 && inner_h * z >= 1.0 && text.a > 0.0 {
+            let mut y = -scroll;
+            let mut count = 0usize;
+            for raw in md.text.lines() {
+                if y > inner_h || count >= 96 {
+                    break;
+                }
+                let trimmed = raw.trim();
+                if trimmed.is_empty() {
+                    y += geometry::MARKDOWN_GAP;
+                    continue;
+                }
+                let heading = !md.plain && trimmed.starts_with('#');
+                let (size, line_h, alpha_scale) = if heading {
+                    let level = trimmed.bytes().take_while(|&b| b == b'#').count().min(6);
+                    let hs = geometry::MARKDOWN_HEADINGS[level.saturating_sub(1)];
+                    (hs, hs * 1.3, 0.48)
+                } else {
+                    (
+                        geometry::MARKDOWN_BODY,
+                        geometry::MARKDOWN_BODY * geometry::MARKDOWN_BODY_LINE,
+                        0.34,
+                    )
+                };
+                let content = if heading {
+                    trimmed.trim_start_matches('#').trim()
+                } else {
+                    trimmed
+                };
+                let chars = content.chars().count();
+                if chars == 0 {
+                    y += line_h;
+                    continue;
+                }
+                let chars_per_line = (inner_w / (size * 0.52)).max(4.0);
+                let wrapped = ((chars as f32 / chars_per_line).ceil() as usize).clamp(1, 6);
+                let bar_h = (size * z * 0.54).clamp(0.8, (line_h * z * 0.72).max(0.8));
+                let bar_color = text.alpha((text.a * alpha_scale).clamp(0.0, 1.0));
+                for l in 0..wrapped {
+                    if y > inner_h || count >= 96 {
+                        break;
+                    }
+                    if y + line_h >= 0.0 {
+                        let frac = if l + 1 < wrapped {
+                            0.92
+                        } else {
+                            let rem = chars as f32 - l as f32 * chars_per_line;
+                            (rem / chars_per_line).clamp(0.22, 0.94)
+                        };
+                        let bw = (inner_w * frac * z).max(2.0_f32.min(inner_w * z));
+                        let by = (pad_w + y) * z + (line_h * z - bar_h) * 0.5;
+                        bars = bars.rect([pad, by, bw, bar_h], bar_color);
+                        count += 1;
+                    }
+                    y += line_h;
+                }
+                if heading {
+                    y += 0.6 * size;
+                }
+            }
+        }
+        if !bars.is_empty() {
+            inner = inner.child(
+                canvas(bars)
+                    .size(w, h)
+                    .absolute(0.0, 0.0)
+                    .pixel_snap(false),
+            );
+        }
+    } else {
+        let body = Markdown::new(markdown_source(md))
+            .hard_breaks(md.plain)
+            .render(&markdown_style(dark, &look, text, z));
+        inner = inner.child(
+            el().absolute(pad, pad - scroll * z)
+                .w((e.w - 2.0 * geometry::MARKDOWN_PAD) * z)
+                .child(body),
+        );
+    }
     if local.scroll.is_some() {
         inner = inner.children(markdown_overlay(e, scroll, card_fill, theme, z));
     }
@@ -543,58 +723,118 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
         );
     }
     inner = inner.child(canvas(dots).size(w, TITLE_BAR * z).absolute(0.0, 0.0));
-    let lang = code.lang.as_deref().unwrap_or("");
-    let caption = match &code.link {
-        Some(_) if lang.is_empty() => "linked to file".to_owned(),
-        Some(_) => format!("{lang} · linked to file"),
-        None => lang.to_owned(),
-    };
-    let mono = |size: f32| {
-        TextStyle::new(size * z, 400.0)
-            .family(Family::Mono)
-            .lh(TITLE_BAR * z)
-            .optical_size(size)
-    };
-    let small = Type {
-        font: Font::Sans,
-        size: 11.0,
-        weight: 450.0,
-    };
-    let caption_width = if caption.is_empty() || e.w < 200.0 {
-        0.0
-    } else {
-        text::advance(&caption, small).min(e.w * 0.4)
-    };
-    if text::drawable(z * 11.0) {
-        if let Some(title) = code.title.as_deref() {
-            let room = e.w - 84.0 - caption_width;
-            if room > 20.0 {
-                inner = inner.child(
-                    label(title.lines().next().unwrap_or(""))
-                        .font(mono(12.0))
-                        .color(text_color.unwrap_or(look.faint))
-                        .truncate()
-                        .w(room * z)
-                        .absolute(68.0 * z, 0.0),
+    if text::should_greek(layout.font_size, z) {
+        let mut bars = Shape::new();
+        let faint_color = text_color.unwrap_or(look.faint);
+        let body_color = text_color.unwrap_or(look.text);
+        if let Some(title) = code.title.as_deref()
+            && let Some(first) = title.lines().next().map(str::trim).filter(|s| !s.is_empty())
+            && faint_color.a > 0.0
+        {
+            let room = (e.w - 84.0).max(0.0);
+            if room * z >= 2.0 {
+                let bh = (12.0 * z * 0.5).clamp(0.8, (TITLE_BAR * z * 0.45).max(0.8));
+                let bw = ((first.chars().count() as f32 * 6.5).min(room) * z)
+                    .clamp(2.0_f32.min(room * z), room * z);
+                let by = (TITLE_BAR * z - bh) * 0.5;
+                bars = bars.rect(
+                    [68.0 * z, by, bw, bh],
+                    faint_color.alpha((faint_color.a * 0.4).clamp(0.0, 1.0)),
                 );
             }
         }
-        if caption_width > 0.0 {
+        if layout.visible > 0 && body_color.a > 0.0 {
+            let bar_color = body_color.alpha((body_color.a * text::GREEK_ALPHA).clamp(0.0, 1.0));
+            let char_w = layout.font_size * 0.56;
+            let bh = (layout.font_size * z * 0.52).clamp(0.8, (step * 0.7).max(0.8));
+            let right_edge = (e.w - 12.0).max(0.0) * z;
+            for (i, raw) in code.text.split('\n').take(layout.visible.min(80)).enumerate() {
+                let line = raw.trim_end_matches('\r');
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let mut indent = 0usize;
+                for ch in line.chars() {
+                    match ch {
+                        ' ' => indent += 1,
+                        '\t' => indent += 4,
+                        _ => break,
+                    }
+                }
+                let x = ((layout.left - e.x) + indent as f32 * char_w) * z;
+                let max_w = (right_edge - x).max(0.0);
+                if max_w < 1.5 {
+                    continue;
+                }
+                let bw = (trimmed.chars().count() as f32 * char_w * z)
+                    .clamp(2.0_f32.min(max_w), max_w);
+                let by = top + i as f32 * step + (step - bh) * 0.5;
+                bars = bars.rect([x, by, bw, bh], bar_color);
+            }
+        }
+        if !bars.is_empty() {
             inner = inner.child(
-                label(caption)
-                    .font(
-                        TextStyle::new(11.0 * z, 450.0)
-                            .lh(TITLE_BAR * z)
-                            .optical_size(11.0),
-                    )
-                    .color(text_color.unwrap_or(look.faint))
-                    .truncate()
-                    .w((caption_width + 2.0) * z)
-                    .absolute((e.w - 16.0 - caption_width) * z, 0.0),
+                canvas(bars)
+                    .size(w, h)
+                    .absolute(0.0, 0.0)
+                    .pixel_snap(false),
             );
         }
-        if text::drawable(layout.font_size * z) && layout.visible > 0 {
-            inner = inner.children(code_lines(local, e, &layout, &look, text_color));
+    } else {
+        let lang = code.lang.as_deref().unwrap_or("");
+        let caption = match &code.link {
+            Some(_) if lang.is_empty() => "linked to file".to_owned(),
+            Some(_) => format!("{lang} · linked to file"),
+            None => lang.to_owned(),
+        };
+        let mono = |size: f32| {
+            TextStyle::new(size * z, 400.0)
+                .family(Family::Mono)
+                .lh(TITLE_BAR * z)
+                .optical_size(size)
+        };
+        let small = Type {
+            font: Font::Sans,
+            size: 11.0,
+            weight: 450.0,
+        };
+        let caption_width = if caption.is_empty() || e.w < 200.0 {
+            0.0
+        } else {
+            text::advance(&caption, small).min(e.w * 0.4)
+        };
+        if text::drawable(z * 11.0) {
+            if let Some(title) = code.title.as_deref() {
+                let room = e.w - 84.0 - caption_width;
+                if room > 20.0 {
+                    inner = inner.child(
+                        label(title.lines().next().unwrap_or(""))
+                            .font(mono(12.0))
+                            .color(text_color.unwrap_or(look.faint))
+                            .truncate()
+                            .w(room * z)
+                            .absolute(68.0 * z, 0.0),
+                    );
+                }
+            }
+            if caption_width > 0.0 {
+                inner = inner.child(
+                    label(caption)
+                        .font(
+                            TextStyle::new(11.0 * z, 450.0)
+                                .lh(TITLE_BAR * z)
+                                .optical_size(11.0),
+                        )
+                        .color(text_color.unwrap_or(look.faint))
+                        .truncate()
+                        .w((caption_width + 2.0) * z)
+                        .absolute((e.w - 16.0 - caption_width) * z, 0.0),
+                );
+            }
+            if text::drawable(layout.font_size * z) && layout.visible > 0 {
+                inner = inner.children(code_lines(local, e, &layout, &look, text_color));
+            }
         }
     }
     let (dy, blur, alpha) = geometry::CARD_SHADOW;
@@ -782,12 +1022,16 @@ fn placeholder(e: &Element, theme: &Theme, picture: Option<&Picture>, z: f32) ->
         .fill(theme.ink.alpha(0.05))
         .border((1.5 * z).max(1.0), theme.muted.alpha(0.6))
         .border_dash(6.0 * z, 4.0 * z);
-    if let Some(placed) = text::place(&stand_in) {
-        let color = e
-            .style
-            .text_color
-            .as_deref()
-            .map_or(theme.muted, |c| theme.color(c));
+    let color = e
+        .style
+        .text_color
+        .as_deref()
+        .map_or(theme.muted, |c| theme.color(c));
+    if text::should_greek(geometry::font_size(&stand_in), z) {
+        if let Some(bars) = text::greek_in_box(&stand_in, color, z) {
+            out = out.child(bars.absolute(0.0, 0.0));
+        }
+    } else if let Some(placed) = text::place(&stand_in) {
         out = out.child(placed.el(z, color, [0.0, 0.0]));
     }
     out

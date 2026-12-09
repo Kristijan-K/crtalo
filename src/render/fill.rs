@@ -9,7 +9,7 @@ const MAX_PIECES: usize = 20_000;
 /// Keep exact boundaries for clipping; pathological input fails closed instead of approximating an
 /// outline in a way that might move it outwards.
 const MAX_CLIP_EDGE_PAIRS: usize = 1_000_000;
-/// Rune triangulates a polygon every frame, so each stays small.
+/// Keep each polygon small so Rune's ear-clipping stays linear-ish instead of going cubic.
 const MAX_CHAIN: usize = 48;
 
 /// The inside of `region` under the nonzero rule as simple polygons, and the horizontal seams

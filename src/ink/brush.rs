@@ -332,15 +332,93 @@ impl InkStroke {
         outline(&self.samples)
     }
 
+    /// Like [`InkStroke::outline_polygon`], with an optional minimum simplification tolerance
+    /// `min_tol` in world units (`0.0` keeps full detail).
+    pub fn outline_polygon_lod(&self, min_tol: f32) -> Vec<[f32; 2]> {
+        outline_with_tolerance(&self.samples, min_tol)
+    }
+
     /// One polygon per run of ink between pen-up moves, each with round caps. Painting them
     /// separately means no bridge can draw a line across the gap between two strokes.
     pub fn outlines(&self) -> Vec<Vec<[f32; 2]>> {
-        self.samples
-            .split(|s| s.width <= 0.0)
-            .filter(|run| !run.is_empty())
-            .map(outline)
-            .filter(|polygon| polygon.len() >= 3)
-            .collect()
+        self.outlines_lod(0.0, None)
+    }
+
+    /// Like [`InkStroke::outlines`], with an optional minimum simplification tolerance `min_tol`
+    /// (in world units, `0.0` for full detail) and optional arc-length chunking
+    /// `chunk = Some((threshold, chunk_len))`. Runs longer than `threshold` are split into
+    /// overlapping `chunk_len` pieces (sharing 1 segment / 2 samples at each join) so spatial
+    /// tiles can cull off-tile portions of long opaque strokes without visual seams.
+    pub fn outlines_lod(&self, min_tol: f32, chunk: Option<(f32, f32)>) -> Vec<Vec<[f32; 2]>> {
+        let mut out = Vec::new();
+        for run in self.samples.split(|s| s.width <= 0.0).filter(|r| !r.is_empty()) {
+            match chunk {
+                Some((threshold, chunk_len)) if threshold > 0.0 && chunk_len > 0.0 => {
+                    chunked_run_outlines(run, min_tol, threshold, chunk_len, &mut out);
+                }
+                _ => {
+                    let polygon = outline_with_tolerance(run, min_tol);
+                    if polygon.len() >= 3 {
+                        out.push(polygon);
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Splits a single pen-down sample run longer than `threshold` into overlapping `chunk_len`
+/// outlines so tiles can AABB-cull pieces wholly outside a tile.
+fn chunked_run_outlines(
+    run: &[Sample],
+    min_tol: f32,
+    threshold: f32,
+    chunk_len: f32,
+    out: &mut Vec<Vec<[f32; 2]>>,
+) {
+    let total: f32 = run
+        .windows(2)
+        .map(|w| (w[1].x - w[0].x).hypot(w[1].y - w[0].y))
+        .sum();
+    if !total.is_finite() || total <= threshold || run.len() < 4 {
+        let polygon = outline_with_tolerance(run, min_tol);
+        if polygon.len() >= 3 {
+            out.push(polygon);
+        }
+        return;
+    }
+    let min_tail = (chunk_len * 0.3).max(40.0);
+    let mut start = 0usize;
+    let mut remaining = total;
+    while start < run.len() {
+        let mut acc = 0.0_f32;
+        let mut end = start;
+        while end + 1 < run.len() {
+            let seg = (run[end + 1].x - run[end].x).hypot(run[end + 1].y - run[end].y);
+            acc += seg;
+            end += 1;
+            if acc >= chunk_len && end + 1 < run.len() && (remaining - acc) > min_tail {
+                break;
+            }
+        }
+        let polygon = outline_with_tolerance(&run[start..=end], min_tol);
+        if polygon.len() >= 3 {
+            out.push(polygon);
+        }
+        if end + 1 >= run.len() {
+            break;
+        }
+        // Share 1 segment (2 samples) between adjacent opaque chunks so round caps and tangents
+        // overlap seamlessly with zero gap; guard against single-segment spans > chunk_len.
+        let next_start = if end >= start + 2 { end - 1 } else { end };
+        let overlap_seg = if next_start < end {
+            (run[end].x - run[next_start].x).hypot(run[end].y - run[next_start].y)
+        } else {
+            0.0
+        };
+        remaining = (remaining - acc + overlap_seg).max(0.0);
+        start = next_start;
     }
 }
 
@@ -411,6 +489,10 @@ fn thinned(run: &[Sample], tolerance: f64) -> Vec<[f32; 2]> {
 /// Every piece it is built from (a trapezoid per sample pair, a fan per join, two caps) has the
 /// same winding, so the nonzero union has no holes even where the line is tighter than its width.
 fn outline(samples: &[Sample]) -> Vec<[f32; 2]> {
+    outline_with_tolerance(samples, 0.0)
+}
+
+fn outline_with_tolerance(samples: &[Sample], min_tol: f32) -> Vec<[f32; 2]> {
     let p: Vec<([f64; 2], f64)> = samples
         .iter()
         .map(|s| {
@@ -435,21 +517,123 @@ fn outline(samples: &[Sample]) -> Vec<[f32; 2]> {
     let Some(&(first, r0)) = line.first() else {
         return Vec::new();
     };
+    let min_tol = if min_tol.is_finite() && min_tol > 0.0 {
+        min_tol
+    } else {
+        0.0
+    };
+    let arc_err = f64::from(min_tol).max(0.10);
     if line.len() == 1 || line.iter().all(|q| fit::dist(q.0, first) < 1e-6) {
         let r = line.iter().map(|q| q.1).fold(r0, f64::max);
         let mut out = Vec::new();
-        arc(&mut out, first, r, 0.0, std::f64::consts::TAU);
+        arc(&mut out, first, r, 0.0, std::f64::consts::TAU, arc_err);
         return out;
     }
-    let mut out = Vec::with_capacity(line.len() * 2 + 32);
-    side(&line, &mut out);
+    let max_r = line.iter().map(|q| q.1).fold(0.0_f64, f64::max);
+    let tol = ((max_r * 0.06).clamp(0.02, 0.16) as f32).max(min_tol);
+    let mut right = Vec::with_capacity(line.len() + 16);
+    side(&line, arc_err, &mut right);
     line.reverse();
-    side(&line, &mut out);
+    let mut left = Vec::with_capacity(line.len() + 16);
+    side(&line, arc_err, &mut left);
+    let mut out = simplify_open(&right, tol);
+    out.extend(simplify_open(&left, tol));
     out
 }
 
+/// Iterative Douglas-Peucker simplification of an open polyline, preserving both endpoints.
+fn simplify_open(pts: &[[f32; 2]], tol: f32) -> Vec<[f32; 2]> {
+    let n = pts.len();
+    if n <= 2 || !tol.is_finite() || tol <= 0.0 {
+        return pts.to_vec();
+    }
+    let tol_sq = f64::from(tol) * f64::from(tol);
+    let mut keep = vec![false; n];
+    keep[0] = true;
+    keep[n - 1] = true;
+    let mut stack = Vec::with_capacity(64);
+    stack.push((0usize, n - 1));
+    while let Some((a, b)) = stack.pop() {
+        if b <= a + 1 {
+            continue;
+        }
+        let pa = [f64::from(pts[a][0]), f64::from(pts[a][1])];
+        let pb = [f64::from(pts[b][0]), f64::from(pts[b][1])];
+        let dx = pb[0] - pa[0];
+        let dy = pb[1] - pa[1];
+        let len_sq = dx * dx + dy * dy;
+        let mut best_i = a;
+        let mut best_d = -1.0_f64;
+        for (i, p) in pts.iter().enumerate().take(b).skip(a + 1) {
+            let px = f64::from(p[0]) - pa[0];
+            let py = f64::from(p[1]) - pa[1];
+            let d = if len_sq <= 1e-18 {
+                px * px + py * py
+            } else {
+                let t = ((px * dx + py * dy) / len_sq).clamp(0.0, 1.0);
+                let ex = px - t * dx;
+                let ey = py - t * dy;
+                ex * ex + ey * ey
+            };
+            if d > best_d {
+                best_d = d;
+                best_i = i;
+            }
+        }
+        if best_d > tol_sq && best_i > a && best_i < b {
+            keep[best_i] = true;
+            stack.push((a, best_i));
+            stack.push((best_i, b));
+        }
+    }
+    let mut out = Vec::with_capacity(n / 4 + 4);
+    for (i, &p) in pts.iter().enumerate() {
+        if keep[i] {
+            out.push(p);
+        }
+    }
+    out
+}
+
+/// Simplifies a closed polygon ring within `tol`, keeping at least three vertices when possible.
+pub fn simplify_ring(pts: &[[f32; 2]], tol: f32) -> Vec<[f32; 2]> {
+    let n = pts.len();
+    if n <= 4 || !tol.is_finite() || tol <= 0.0 {
+        return pts.to_vec();
+    }
+    // Split the ring at the vertex farthest from vertex 0 so both halves simplify cleanly.
+    let p0 = pts[0];
+    let mut split = n / 2;
+    let mut best = -1.0_f64;
+    for (i, &p) in pts.iter().enumerate().skip(1) {
+        let dx = f64::from(p[0] - p0[0]);
+        let dy = f64::from(p[1] - p0[1]);
+        let d = dx * dx + dy * dy;
+        if d > best {
+            best = d;
+            split = i;
+        }
+    }
+    if split == 0 || split >= n {
+        return pts.to_vec();
+    }
+    let mut first_half = simplify_open(&pts[..=split], tol);
+    let mut second_in = Vec::with_capacity(n - split + 1);
+    second_in.extend_from_slice(&pts[split..]);
+    second_in.push(p0);
+    let second_half = simplify_open(&second_in, tol);
+    if second_half.len() > 2 {
+        first_half.extend_from_slice(&second_half[1..second_half.len() - 1]);
+    }
+    if first_half.len() >= 3 {
+        first_half
+    } else {
+        pts.to_vec()
+    }
+}
+
 /// The right-hand side of the line, ending with a half-turn cap.
-fn side(line: &[([f64; 2], f64)], out: &mut Vec<[f32; 2]>) {
+fn side(line: &[([f64; 2], f64)], arc_err: f64, out: &mut Vec<[f32; 2]>) {
     let n = line.len();
     let heading: Vec<f64> = {
         let mut last = 0.0;
@@ -490,7 +674,7 @@ fn side(line: &[([f64; 2], f64)], out: &mut Vec<[f32; 2]>) {
         if i == n - 1 || line[i + 1].1 <= 0.0 {
             // A round cap. At a pen-up the rest of the circle is drawn on the way back.
             let a = heading[i - 1];
-            arc(out, c, r, a - half, a + half);
+            arc(out, c, r, a - half, a + half, arc_err);
             if i != n - 1 {
                 out.push([c[0] as f32, c[1] as f32]);
             }
@@ -513,7 +697,7 @@ fn side(line: &[([f64; 2], f64)], out: &mut Vec<[f32; 2]>) {
             put(out, c, r, a + change * 0.5 - half);
         } else if change > 0.0 {
             // Outside of the bend on this side: sweep round it.
-            arc(out, c, r, a - half, a + change - half);
+            arc(out, c, r, a - half, a + change - half, arc_err);
         } else {
             // Inside: pivot on the line itself so no piece turns over.
             put(out, c, r, a - half);
@@ -523,9 +707,10 @@ fn side(line: &[([f64; 2], f64)], out: &mut Vec<[f32; 2]>) {
     }
 }
 
-fn arc(out: &mut Vec<[f32; 2]>, c: [f64; 2], r: f64, from: f64, to: f64) {
-    let step = (2.0 * (1.0 - 0.04 / r.max(0.08)).clamp(-1.0, 1.0).acos()).clamp(0.12, 0.8);
-    let n = ((to - from).abs() / step).ceil().clamp(1.0, 64.0) as usize;
+fn arc(out: &mut Vec<[f32; 2]>, c: [f64; 2], r: f64, from: f64, to: f64, arc_err: f64) {
+    let max_step = if arc_err > 0.11 { 1.05 } else { 0.85 };
+    let step = (2.0 * (1.0 - arc_err / r.max(0.20)).clamp(-1.0, 1.0).acos()).clamp(0.20, max_step);
+    let n = ((to - from).abs() / step).ceil().clamp(1.0, 32.0) as usize;
     for i in 0..=n {
         let a = from + (to - from) * i as f64 / n as f64;
         out.push([(c[0] + r * a.cos()) as f32, (c[1] + r * a.sin()) as f32]);

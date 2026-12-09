@@ -462,12 +462,12 @@ pub(super) fn icon(name: &str, color: Color) -> El {
 
 /// An icon button: no text glyph, a tooltip with its name and a keycap for its shortcut, and the
 /// active wash when `on`.
-fn tool(p: &Palette, key: &str, name: &str, tip: &str, shortcut: &str, on: bool) -> El {
+fn tool(p: &Palette, key: &str, name: &str, tip: &str, shortcut: &str, on: bool, size: f32) -> El {
     col()
         .key(key)
         .center()
-        .w(34.0)
-        .h(34.0)
+        .w(size)
+        .h(size)
         .radius(7.0)
         .fill(if on { p.wash } else { Color::TRANSPARENT })
         .role("button")
@@ -509,11 +509,15 @@ fn primary_visible(mode: ToolbarMode, key: &str) -> bool {
     }
 }
 
-fn gap_for(w: f32) -> f32 {
-    if w < 1100.0 { 2.0 } else { 4.0 }
+fn button_size_for(w: f32) -> f32 {
+    if w < 1340.0 { 32.0 } else { 34.0 }
 }
 
-fn width_of(mode: ToolbarMode, gap: f32) -> f32 {
+fn gap_for(w: f32) -> f32 {
+    if w < 1340.0 { 2.0 } else { 4.0 }
+}
+
+fn width_of(mode: ToolbarMode, btn: f32, gap: f32) -> f32 {
     let primary = PRIMARY_TOOLS
         .iter()
         .filter(|item| primary_visible(mode, item.0))
@@ -525,9 +529,9 @@ fn width_of(mode: ToolbarMode, gap: f32) -> f32 {
     };
     // Three groups of primary tools, the More group, and Insert, separated by four rules.
     let children = primary + extra + 1 + 4;
-    primary as f32 * 34.0
+    primary as f32 * btn
         + 16.0
-        + extra as f32 * 34.0
+        + extra as f32 * btn
         + 66.0
         + 4.0
         + (children - 1) as f32 * gap
@@ -535,17 +539,22 @@ fn width_of(mode: ToolbarMode, gap: f32) -> f32 {
 }
 
 pub(super) fn placement(w: f32) -> ToolbarLayout {
+    // Brand pill sits at x=20 with max_w=166 (right edge <= 186) plus breathing room.
+    const LEFT_RESERVE: f32 = 194.0;
+    // Compact top-right pill holds AI | Beautify | ? | Settings (~160..180 pt + 20 pt margin + gap).
+    const RIGHT_RESERVE: f32 = 210.0;
+    let btn = button_size_for(w);
     let gap = gap_for(w);
-    let room = (w - 290.0).max(0.0);
-    let mode = if width_of(ToolbarMode::Wide, gap) <= room {
+    let room = (w - LEFT_RESERVE - RIGHT_RESERVE).max(0.0);
+    let mode = if width_of(ToolbarMode::Wide, btn, gap) <= room {
         ToolbarMode::Wide
-    } else if width_of(ToolbarMode::Normal, gap) <= room {
+    } else if width_of(ToolbarMode::Normal, btn, gap) <= room {
         ToolbarMode::Normal
     } else {
         ToolbarMode::Compact
     };
-    let width = width_of(mode, gap);
-    // In a small window use a second row, rather than covering the title or settings.
+    let width = width_of(mode, btn, gap);
+    // In a small window use a second row, rather than covering the title or top-right pill.
     if width > room {
         ToolbarLayout {
             x: ((w - width) / 2.0).max(8.0),
@@ -554,9 +563,9 @@ pub(super) fn placement(w: f32) -> ToolbarLayout {
             mode,
         }
     } else {
-        let centre = (180.0 + (w - 110.0).max(180.0)) / 2.0;
+        let centre = (LEFT_RESERVE + (w - RIGHT_RESERVE).max(LEFT_RESERVE)) / 2.0;
         ToolbarLayout {
-            x: (centre - width / 2.0).max(180.0),
+            x: (centre - width / 2.0).max(LEFT_RESERVE),
             y: 22.0,
             width,
             mode,
@@ -726,14 +735,14 @@ fn action_active(s: &AppState, action: MoreAction) -> bool {
     }
 }
 
-fn more_tool_button(p: &Palette, s: &AppState, item: &ToolSpec) -> El {
+fn more_tool_button(p: &Palette, s: &AppState, item: &ToolSpec, btn: f32) -> El {
     let (key, glyph, name, shortcut, action) = *item;
     let (glyph, name) = if key == "tool-pen" {
         pen_face(s)
     } else {
         (glyph, name.to_owned())
     };
-    let button = tool(p, key, glyph, &name, shortcut, action_active(s, action));
+    let button = tool(p, key, glyph, &name, shortcut, action_active(s, action), btn);
     let button = if matches!(action, MoreAction::Tool(Tool::Scene)) {
         button.label(SCENE_HELP).help(SCENE_HELP)
     } else {
@@ -744,6 +753,7 @@ fn more_tool_button(p: &Palette, s: &AppState, item: &ToolSpec) -> El {
 
 pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
     let layout = placement(w);
+    let btn = button_size_for(w);
     let mut bar = row()
         .key("toolbar-row")
         .gap(gap_for(w))
@@ -762,13 +772,13 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                     .key("tool-pen-group")
                     .gap(0.0)
                     .items_center()
-                    .child(more_tool_button(p, s, item))
+                    .child(more_tool_button(p, s, item, btn))
                     .child(
                         col()
                             .key("tool-pen-flyout")
                             .center()
                             .w(16.0)
-                            .h(34.0)
+                            .h(btn)
                             .role("button")
                             .label("Brush")
                             .focusable(true)
@@ -784,13 +794,13 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                     ),
             );
         } else {
-            bar = bar.child(more_tool_button(p, s, item));
+            bar = bar.child(more_tool_button(p, s, item, btn));
         }
     }
     bar = bar.child(divider(p));
     if layout.mode == ToolbarMode::Wide {
         for item in MORE_TOOLS {
-            bar = bar.child(more_tool_button(p, s, item));
+            bar = bar.child(more_tool_button(p, s, item, btn));
         }
     } else {
         bar = bar.child(
@@ -801,6 +811,7 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
                 "More tools",
                 "",
                 s.popover == Some(Popover::MoreTools),
+                btn,
             )
             .label("More tools")
             .help("More drawing tools")
