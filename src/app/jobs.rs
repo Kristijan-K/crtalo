@@ -472,6 +472,7 @@ impl AppState {
         // Tidy with no prompt is the deterministic local tidy: no model, no connection needed.
         if mode == ai::Mode::Tidy && self.prompt.text.trim().is_empty() {
             self.tidy_now();
+            self.close_ai_panel();
             return;
         }
         if self.client.is_none() {
@@ -493,6 +494,7 @@ impl AppState {
             self.ai_panel.follow_up.focused = false;
             self.clear_region();
             self.error = None;
+            self.close_ai_panel();
             tx.wake_after(Duration::from_millis(100));
         }
     }
@@ -569,6 +571,7 @@ impl AppState {
         } else {
             self.status = "Queued: it waits for the AI job its area overlaps".into();
         }
+        self.close_ai_panel();
         tx.wake_after(Duration::from_millis(100));
     }
 

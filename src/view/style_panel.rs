@@ -7,12 +7,25 @@ use crate::app::style::Mixed;
 use crate::app::{AppState, Popover, Tool};
 use crate::scene::{Align, Arrowhead, Brush, Dash, FillStyle, Font, Hand, Route};
 use crate::shortcut_text::shortcut_label;
-use rune::tok::type_;
 use rune::{Color, El, Phase, canvas, col, el, row, text, text_input};
 
 const PANEL_W: f32 = 200.0;
-const TRACK_W: f32 = 172.0;
 const DANGER: &str = "#d1443c";
+
+pub(super) fn panel_width(scale: f32) -> f32 {
+    (PANEL_W * scale).round().max(176.0)
+}
+
+pub(super) fn is_shown(s: &AppState) -> bool {
+    let kinds = selected_kinds(s);
+    wanted(s, &kinds).is_some()
+}
+
+fn track_width(p: &Palette) -> f32 {
+    let panel_w = panel_width(p.scale);
+    let pad = p.sp(12.0).max(8.0);
+    (panel_w - pad * 2.0 - 4.0).max(120.0)
+}
 
 const AREA_KINDS: &[&str] = &[
     "rect",
@@ -197,14 +210,14 @@ fn choice_row<T: Copy + PartialEq + 'static>(
         r = r.child(
             row()
                 .key(format!("{key}-{text_label}"))
-                .px(8.0)
-                .py(5.0)
-                .radius(6.0)
+                .px(p.sp(8.0).max(5.0))
+                .py(p.sp(5.0).max(3.0))
+                .radius(p.sp(6.0).max(4.0))
                 .fill(if active { p.wash } else { Color::TRANSPARENT })
                 .role("button")
                 .label(text_label)
                 .focusable(true)
-                .child(text(text_label).font(type_::LABEL).color(if active {
+                .child(text(text_label).font(p.font_label()).color(if active {
                     p.accent
                 } else {
                     p.ink
@@ -219,7 +232,7 @@ fn choice_row<T: Copy + PartialEq + 'static>(
 /// four fit one row, as the other choices do.
 fn font_row(current: Mixed<Font>, p: &Palette) -> El {
     const GAP: f32 = 3.0;
-    let width = ((TRACK_W - GAP * 3.0) / 4.0).floor();
+    let width = ((track_width(p) - GAP * 3.0) / 4.0).floor();
     let mut r = row().key("font-choice").gap(GAP);
     for &font in Font::ALL {
         let active = current == Mixed::Value(font);
@@ -230,7 +243,7 @@ fn font_row(current: Mixed<Font>, p: &Palette) -> El {
                 &[name.to_owned()],
                 crate::render::text::Type {
                     font,
-                    size: 15.0,
+                    size: (15.0 * p.scale).max(12.0),
                     weight: 450.0,
                 },
                 color,
@@ -240,7 +253,7 @@ fn font_row(current: Mixed<Font>, p: &Palette) -> El {
             ),
             _ => text(name)
                 .font(
-                    rune::tok::TextStyle::new(13.0, 500.0)
+                    rune::tok::TextStyle::new((13.0 * p.scale).max(10.5), 500.0)
                         .family(crate::app::text::font_family(font)),
                 )
                 .color(color),
@@ -249,7 +262,7 @@ fn font_row(current: Mixed<Font>, p: &Palette) -> El {
             row()
                 .key(format!("font-choice-{name}"))
                 .w(width)
-                .h(30.0)
+                .h(p.sp(30.0).max(24.0))
                 .center()
                 .radius(6.0)
                 .fill(if active { p.wash } else { Color::TRANSPARENT })
@@ -294,7 +307,9 @@ fn icon_choice_row<T: Copy + PartialEq + 'static>(
     tip: impl Fn(T) -> Option<&'static str>,
     on: impl Fn(&mut AppState, T) + Clone + 'static,
 ) -> El {
-    let mut r = row().key(key).gap(4.0);
+    let mut r = row().key(key).gap(p.sp(4.0).max(2.0));
+    let btn_w = p.sp(32.0).max(26.0);
+    let btn_h = p.sp(30.0).max(24.0);
     for (opt, glyph, name) in options {
         let active = current == Mixed::Value(*opt);
         let on = on.clone();
@@ -304,9 +319,9 @@ fn icon_choice_row<T: Copy + PartialEq + 'static>(
             col()
                 .key(format!("{key}-{name}"))
                 .center()
-                .w(32.0)
-                .h(30.0)
-                .radius(6.0)
+                .w(btn_w)
+                .h(btn_h)
+                .radius(p.sp(6.0).max(4.0))
                 .fill(if active { p.wash } else { Color::TRANSPARENT })
                 .role("button")
                 .label(*name)
@@ -327,16 +342,17 @@ fn slider(
     on: impl Fn(&mut AppState, Phase, f32) + 'static,
 ) -> El {
     let frac = frac.clamp(0.0, 1.0);
-    let thumb_x = frac * (TRACK_W - 14.0);
+    let track_w = track_width(p);
+    let thumb_x = frac * (track_w - 14.0);
     el().key(key)
-        .w(TRACK_W)
+        .w(track_w)
         .h(18.0)
         .focusable(true)
         .role("slider")
         .child(
             el().key(format!("{key}-rail"))
                 .absolute(0.0, 7.0)
-                .w(TRACK_W)
+                .w(track_w)
                 .h(4.0)
                 .radius(2.0)
                 .fill(p.border),
@@ -376,11 +392,11 @@ fn hex_invalid(edit: &rune::TextEdit) -> bool {
 fn hex_field(key: &'static str, edit: &rune::TextEdit, p: &Palette, invalid: bool) -> El {
     row()
         .key(key)
-        .gap(6.0)
+        .gap(p.sp(6.0).max(4.0))
         .items_center()
         .child(small(p, "Hex"))
         .child(
-            text_input(edit, type_::LABEL)
+            text_input(edit, p.font_label())
                 .key(format!("{key}-input"))
                 .label(if key == "stroke-hex" {
                     "Stroke hex colour"
@@ -391,10 +407,10 @@ fn hex_field(key: &'static str, edit: &rune::TextEdit, p: &Palette, invalid: boo
                 .placeholder("#rrggbb", p.muted)
                 .color(if invalid { p_color(DANGER) } else { p.ink })
                 .caret(p.accent, p.wash)
-                .w(100.0)
-                .h(26.0)
-                .padding(6.0)
-                .radius(6.0)
+                .w(p.sp(100.0).max(76.0))
+                .h(p.sp(26.0).max(22.0))
+                .padding(p.sp(6.0).max(4.0))
+                .radius(p.sp(6.0).max(4.0))
                 .fill(p.wash)
                 .border(1.0, if invalid { p_color(DANGER) } else { p.border }),
         )
@@ -503,7 +519,7 @@ fn edit_source_button(p: &Palette) -> El {
         ))
         .focusable(true)
         .child(icon("text", p.ink))
-        .child(text("Edit text").font(type_::LABEL).color(p.ink))
+        .child(text("Edit text").font(p.font_label()).color(p.ink))
         .on_press(|s: &mut AppState| {
             s.edit_selected_source();
         })
@@ -527,7 +543,7 @@ fn more_toggle(p: &Palette, open: bool) -> El {
         .focusable(true)
         .child(
             text(if open { "Less ▴" } else { "More ▾" })
-                .font(type_::LABEL)
+                .font(p.font_label())
                 .color(p.muted),
         )
         .on_press(|s: &mut AppState| s.style_more = !s.style_more)
@@ -559,7 +575,7 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
     let stroke_invalid = hex_invalid(&s.stroke_hex.borrow());
     let fill_invalid = hex_invalid(&s.fill_hex.borrow());
 
-    let mut body = col().key("style-body").gap(10.0).w_full();
+    let mut body = col().key("style-body").gap(p.sp(10.0).max(6.0)).w_full();
 
     if s.can_edit_source() {
         body = body.child(section(p, "SOURCE", edit_source_button(p)));
@@ -572,8 +588,8 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
     };
     let add_to_palette = row()
         .key("add-palette")
-        .w(24.0)
-        .h(24.0)
+        .w(p.sp(24.0).max(20.0))
+        .h(p.sp(24.0).max(20.0))
         .center()
         .radius(6.0)
         .border(1.0, p.border)
@@ -581,7 +597,7 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         .label("Add to document palette")
         .focusable(true)
         .help("Add stroke colour to the document palette")
-        .child(text("+").font(type_::LABEL).color(p.ink))
+        .child(text("+").font(p.font_label()).color(p.ink))
         .on_press(|s: &mut AppState| {
             if let Mixed::Value(c) = s.style_value(
                 |st| st.stroke.clone(),
@@ -1017,13 +1033,16 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, p: &Palette) -> El {
         }
     }
 
+    let panel_w = panel_width(p.scale);
+    let pad = p.sp(12.0).max(8.0);
+    let max_h = (h - 130.0 - 76.0).max(120.0);
     root.child(
         panel(p)
             .key("style-panel")
             .absolute(20.0, 130.0)
-            .w(PANEL_W)
-            .max_h((h - 202.0).max(200.0))
-            .padding(12.0)
+            .w(panel_w)
+            .max_h(max_h)
+            .padding(pad)
             .child(
                 col()
                     .key("style-scroll")
@@ -1045,13 +1064,13 @@ pub(super) fn palette_set_popover(p: &Palette) -> El {
         body = body.child(
             row()
                 .key(format!("palette-set-{i}"))
-                .px(10.0)
-                .py(7.0)
-                .radius(6.0)
+                .px(p.sp(10.0).max(7.0))
+                .py(p.sp(7.0).max(4.0))
+                .radius(p.sp(6.0).max(4.0))
                 .role("menuitemradio")
                 .label(set.name)
                 .focusable(true)
-                .child(text(set.name).font(type_::BODY).color(p.ink))
+                .child(text(set.name).font(p.font_body()).color(p.ink))
                 .on_press(move |s: &mut AppState| {
                     s.set_palette_set(i);
                     s.popover = None;

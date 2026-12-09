@@ -4,8 +4,13 @@
 use super::toolbar::icon;
 use super::{Palette, button, panel, small};
 use crate::app::{AppState, Command};
-use rune::tok::type_;
 use rune::{Color, El, Tx, col, el, row, text};
+
+const PANEL_W: f32 = 240.0;
+
+pub(super) fn panel_width(scale: f32) -> f32 {
+    (PANEL_W * scale).round().max(200.0)
+}
 
 /// A row's name: its label if it has one, else the kind's name and its number among elements of
 /// that kind ("Stroke 3"), so an unlabelled list still tells rows apart.
@@ -128,14 +133,14 @@ fn name_cell(s: &AppState, p: &Palette, slot: RowSlot, name: &str) -> El {
     let id = e.id.as_str();
     let renaming = s.renaming.as_ref().filter(|(rid, _)| rid == id);
     let name_el: El = if let Some((_, edit)) = renaming {
-        rune::text_input(edit, type_::LABEL)
+        rune::text_input(edit, p.font_label())
             .key(format!("layer-rename-{id}"))
             .label("Layer name")
             .single_line()
             .color(p.ink)
             .caret(p.accent, p.wash)
             .w_full()
-            .h(20.0)
+            .h(p.sp(20.0).max(16.0))
             .on_edit(|s: &mut AppState| {
                 &mut s.renaming.as_mut().expect("renders only while renaming").1
             })
@@ -155,7 +160,7 @@ fn name_cell(s: &AppState, p: &Palette, slot: RowSlot, name: &str) -> El {
     } else {
         text(name.to_owned())
             .key(format!("layer-label-{id}"))
-            .font(type_::LABEL)
+            .font(p.font_label())
             .color(if e.hidden { p.muted } else { p.ink })
             .truncate()
     };
@@ -187,6 +192,7 @@ fn layer_row(s: &AppState, p: &Palette, slot: RowSlot) -> El {
         renaming,
         palette_bits(p),
         p.dark,
+        p.scale.to_bits(),
     );
     rune::memo(format!("layer-row-{id}"), version, || {
         let id_select = id.clone();
@@ -321,18 +327,20 @@ pub(super) fn panel_view(root: El, s: &AppState, h: f32, minimap_shown: bool, p:
         body = body.child(super::scenes::section(s, p));
     }
     let list = body;
-    let max_h = if minimap_shown {
-        (h - 246.0).max(180.0)
+    let panel_w = panel_width(p.scale);
+    let bottom_reserve = if minimap_shown {
+        20.0 + super::minimap::MINIMAP_H + 12.0
     } else {
-        (h - 150.0).max(180.0)
+        76.0
     };
+    let max_h = (h - 78.0 - bottom_reserve).max(120.0);
     root.child(
         panel(p)
             .key("layers-panel")
             .pin(None, Some(78.0), Some(20.0), None)
-            .w(240.0)
+            .w(panel_w)
             .max_h(max_h)
-            .padding(10.0)
+            .padding(p.sp(10.0).max(8.0))
             .child(
                 col()
                     .key("layers-scroll")

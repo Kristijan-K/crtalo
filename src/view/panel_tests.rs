@@ -2859,3 +2859,77 @@ fn the_presenter_hud_keeps_every_control_inside_its_panel_at_narrow_widths() {
         }
     }
 }
+
+#[test]
+fn ai_panel_scrolls_and_never_overlaps_minimap_with_multiple_jobs_on_small_screen() {
+    use crate::app::tests::start_job_in;
+    use crate::claims::Area;
+    for (w, h) in [(800.0, 540.0), (900.0, 600.0)] {
+        let mut s = state();
+        for i in 0..25 {
+            s.store
+                .document
+                .elements
+                .push(rect_at(&format!("r{i}"), i as f32 * 80.0, 0.0));
+        }
+        start_job_in(&mut s, "ses_1", Area::Region([-10.0, -10.0, 150.0, 150.0]));
+        start_job_in(&mut s, "ses_2", Area::Region([490.0, -10.0, 650.0, 150.0]));
+        s.show_prompt(false);
+        let rt = rt_sized(s, w, h);
+        assert!(has(&rt, "ai-panel-scroll"), "{w}x{h}: missing scroll box");
+        assert!(has(&rt, "minimap"), "{w}x{h}: minimap should be shown");
+        let ai = rect_of(&rt, "ai-panel");
+        let minimap = rect_of(&rt, "minimap");
+        assert!(
+            contained(ai, [0.0, 0.0, w, h]),
+            "{w}x{h}: ai-panel {ai:?} outside window"
+        );
+        assert!(
+            !overlaps(ai, minimap) && ai[1] + ai[3] <= minimap[1],
+            "{w}x{h}: ai-panel {ai:?} overlaps minimap {minimap:?}"
+        );
+    }
+}
+
+#[test]
+fn region_bar_never_overlaps_ai_panel_on_small_screen() {
+    for (w, h) in [(800.0, 540.0), (900.0, 600.0)] {
+        let mut s = state();
+        s.store.document.elements.push(rect_at("a", 500.0, 180.0));
+        s.set_region([460.0, 160.0, 820.0, 340.0]);
+        s.show_prompt(false);
+        let rt = rt_sized(s, w, h);
+        assert!(has(&rt, "region-bar") && has(&rt, "ai-panel"));
+        let bar = rect_of(&rt, "region-bar");
+        let ai = rect_of(&rt, "ai-panel");
+        assert!(
+            contained(bar, [0.0, 0.0, w, h]),
+            "{w}x{h}: region-bar {bar:?} outside window"
+        );
+        assert!(
+            !overlaps(bar, ai),
+            "{w}x{h}: region-bar {bar:?} overlaps ai-panel {ai:?}"
+        );
+    }
+}
+
+#[test]
+fn small_screen_scales_ui_down_while_desktop_stays_unscaled() {
+    assert_eq!(view::ui_scale(1440.0, 900.0), 1.0);
+    assert!(view::ui_scale(900.0, 600.0) < 1.0);
+
+    let mut s_desktop = state();
+    s_desktop.show_prompt(false);
+    let rt_desktop = rt_sized(s_desktop, 1440.0, 900.0);
+
+    let mut s_small = state();
+    s_small.show_prompt(false);
+    let rt_small = rt_sized(s_small, 800.0, 540.0);
+
+    let desktop_w = rect_of(&rt_desktop, "ai-panel")[2];
+    let small_w = rect_of(&rt_small, "ai-panel")[2];
+    assert!(
+        small_w < desktop_w,
+        "small-screen ai-panel {small_w} should be narrower than desktop {desktop_w}"
+    );
+}

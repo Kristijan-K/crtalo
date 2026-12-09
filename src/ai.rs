@@ -318,6 +318,19 @@ impl Client {
     pub fn location(&self) -> PathBuf {
         self.location.clone()
     }
+
+    #[cfg(test)]
+    pub(crate) fn dummy_for_test() -> Self {
+        Self {
+            settings: Settings::default(),
+            server: ServerState {
+                token: "test".into(),
+                active: Arc::default(),
+            },
+            location: PathBuf::from("test-ai-location"),
+            sessions: Arc::default(),
+        }
+    }
     pub fn start(settings: Settings) -> Result<Self, String> {
         settings.model_ref()?;
         let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());

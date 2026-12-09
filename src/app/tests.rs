@@ -8648,3 +8648,60 @@ fn unsupported_actions_are_hidden_for_scenes_locked_and_matching_selections() {
     assert!(!s.can(&Command::Group), "already in the same group");
     assert!(s.can(&Command::Ungroup));
 }
+
+#[test]
+fn submitting_ai_prompt_or_follow_up_closes_ai_panel() {
+    // 1. Empty prompt in non-Tidy mode shows a validation error and keeps the panel open.
+    let mut s = state();
+    s.client = Some(ai::Client::dummy_for_test());
+    s.show_prompt(false);
+    s.ai_panel.mode = Some(ai::Mode::Draw);
+    s.prompt = TextEdit::new("   ");
+    s.submit_prompt(&mut Tx::default());
+    assert!(s.error.is_some());
+    assert!(s.ai_panel.open, "validation error must keep AI panel open");
+
+    // 2. Local tidy (Tidy mode with empty prompt) runs and closes the panel.
+    let mut s = untidy_pair();
+    s.show_prompt(true);
+    s.ai_panel.mode = Some(ai::Mode::Tidy);
+    s.prompt = TextEdit::new("");
+    s.submit_prompt(&mut Tx::default());
+    assert!(!s.ai_panel.open, "local tidy closes AI panel");
+    assert!(s.error.is_none());
+
+    // 3. Queued AI job closes the panel.
+    let mut s = state();
+    s.client = Some(ai::Client::dummy_for_test());
+    start_job_for(&mut s, "ses_block");
+    s.show_prompt(false);
+    s.ai_panel.mode = Some(ai::Mode::Draw);
+    s.prompt = TextEdit::new("draw a lighthouse");
+    s.submit_prompt(&mut Tx::default());
+    assert!(!s.ai_panel.open, "submitting AI prompt closes AI panel");
+    assert!(s.error.is_none());
+    assert_eq!(s.working_jobs(), 2);
+
+    // 4. Follow-up on a finished job queues/starts and closes the panel.
+    let mut s = state();
+    s.client = Some(ai::Client::dummy_for_test());
+    start_job_in(
+        &mut s,
+        "ses_done",
+        crate::claims::Area::Region([0.0, 0.0, 100.0, 100.0]),
+    );
+    s.tx.send(Event::Finished {
+        session_id: "ses_done".into(),
+        patch: None,
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+    // Hold a whole-canvas claim so the follow-up queues cleanly without hitting network.
+    start_job_for(&mut s, "ses_hold");
+    s.ai_panel.last = Some(("ses_done".into(), ai::Mode::Draw));
+    s.show_prompt(false);
+    s.ai_panel.follow_up = TextEdit::new("make it red");
+    s.send_follow_up(&mut Tx::default());
+    assert!(!s.ai_panel.open, "sending follow-up closes AI panel");
+    assert!(s.error.is_none());
+}

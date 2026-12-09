@@ -49,6 +49,7 @@ pub(super) struct Palette {
     pub(super) shadow: Color,
     pub(super) panel: Color,
     pub(super) dark: bool,
+    pub(super) scale: f32,
 }
 impl Palette {
     /// The window's chrome colours for a theme.
@@ -62,19 +63,71 @@ impl Palette {
             panel: c.panel.color(),
             shadow: c.shadow.color().alpha(c.shadow_alpha),
             dark: c.dark,
+            scale: 1.0,
+        }
+    }
+
+    pub(super) fn with_scale(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+
+    pub(super) fn sp(&self, v: f32) -> f32 {
+        (v * self.scale).round()
+    }
+
+    pub(super) fn font_body(&self) -> tok::TextStyle {
+        if self.scale >= 0.999 {
+            type_::BODY
+        } else {
+            tok::TextStyle::new((13.0 * self.scale).max(10.5), 400.0)
+        }
+    }
+
+    pub(super) fn font_label(&self) -> tok::TextStyle {
+        if self.scale >= 0.999 {
+            type_::LABEL
+        } else {
+            tok::TextStyle::new((12.0 * self.scale).max(9.5), 500.0)
+        }
+    }
+
+    pub(super) fn font_title(&self) -> tok::TextStyle {
+        if self.scale >= 0.999 {
+            type_::TITLE
+        } else {
+            tok::TextStyle::new((13.0 * self.scale).max(10.5), 600.0)
+        }
+    }
+
+    pub(super) fn font_heading(&self) -> tok::TextStyle {
+        if self.scale >= 0.999 {
+            tok::TextStyle::new(18.0, 650.0)
+        } else {
+            tok::TextStyle::new((18.0 * self.scale).max(14.0), 650.0)
         }
     }
 }
 
+/// Resolution-aware UI chrome scale: `1.0` on standard desktop windows, scaled down proportionally
+/// on smaller screens down to `0.76`.
+pub(super) fn ui_scale(w: f32, h: f32) -> f32 {
+    if w >= 1200.0 && h >= 760.0 {
+        1.0
+    } else {
+        (w / 1200.0).min(h / 760.0).clamp(0.76, 1.0)
+    }
+}
+
 pub(super) fn small(p: &Palette, s: impl Into<String>) -> El {
-    text(s.into()).font(type_::LABEL).color(p.muted)
+    text(s.into()).font(p.font_label()).color(p.muted)
 }
 
 pub(super) fn panel(p: &Palette) -> El {
     col()
         .fill(p.panel)
         .border(1.0, p.border)
-        .radius(12.0)
+        .radius(p.sp(12.0).max(8.0))
         .shadow(3.0, 12.0, p.shadow)
 }
 
@@ -101,9 +154,9 @@ pub(super) fn button(p: &Palette, label: impl Into<String>, active: bool) -> El 
     };
     col()
         .center()
-        .px(10.0)
-        .py(7.0)
-        .radius(7.0)
+        .px(p.sp(10.0).max(6.0))
+        .py(p.sp(7.0).max(4.0))
+        .radius(p.sp(7.0).max(5.0))
         .fill(fill)
         .border(1.0, edge)
         .hover_fill(hover_fill)
@@ -112,7 +165,7 @@ pub(super) fn button(p: &Palette, label: impl Into<String>, active: bool) -> El 
         .role("button")
         .label(label.clone())
         .focusable(true)
-        .child(text(label).font(type_::BODY).color(ink))
+        .child(text(label).font(p.font_body()).color(ink))
 }
 
 /// A compact button for the floating chrome pills. It stays borderless at rest so a bar full of
@@ -122,9 +175,9 @@ pub(super) fn chrome_button(p: &Palette, label: impl Into<String>, active: bool)
     let label = label.into();
     col()
         .center()
-        .px(10.0)
-        .py(7.0)
-        .radius(7.0)
+        .px(p.sp(10.0).max(6.0))
+        .py(p.sp(7.0).max(4.0))
+        .radius(p.sp(7.0).max(5.0))
         .fill(if active { p.wash } else { Color::TRANSPARENT })
         .hover_fill(if active { p.wash } else { p.wash.alpha(0.65) })
         .cursor(Cursor::Pointer)
@@ -133,7 +186,7 @@ pub(super) fn chrome_button(p: &Palette, label: impl Into<String>, active: bool)
         .focusable(true)
         .child(
             text(label)
-                .font(type_::BODY)
+                .font(p.font_body())
                 .color(if active { p.accent } else { p.ink }),
         )
 }
@@ -148,9 +201,9 @@ pub(super) fn chrome_button_live(
 ) -> El {
     col()
         .center()
-        .px(10.0)
-        .py(7.0)
-        .radius(7.0)
+        .px(p.sp(10.0).max(6.0))
+        .py(p.sp(7.0).max(4.0))
+        .radius(p.sp(7.0).max(5.0))
         .fill(if active { p.wash } else { Color::TRANSPARENT })
         .hover_fill(if active { p.wash } else { p.wash.alpha(0.65) })
         .cursor(Cursor::Pointer)
@@ -159,7 +212,7 @@ pub(super) fn chrome_button_live(
         .focusable(true)
         .child(
             text(placeholder)
-                .font(type_::BODY)
+                .font(p.font_body())
                 .color(if active { p.accent } else { p.ink })
                 .live_text(label),
         )
@@ -185,9 +238,7 @@ pub(super) fn scroll_body(key: &str, body: El) -> El {
 }
 
 pub(super) fn title(p: &Palette, s: impl Into<String>) -> El {
-    text(s.into())
-        .font(tok::TextStyle::new(18.0, 650.0))
-        .color(p.ink)
+    text(s.into()).font(p.font_heading()).color(p.ink)
 }
 
 /// The keys of the panels drawn over the canvas. A file dropped over one of them is placed beside it.
@@ -237,6 +288,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     };
     let w = layout[2].max(least[0]);
     let h = layout[3].max(least[1]);
+    let p = p.with_scale(ui_scale(w, h));
     s.dark.set(p.dark);
     let viewport = s.drawn_viewport([w, h]);
     let mut context = s.render_context(&viewport, [w, h], p.dark);
@@ -378,12 +430,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     root = chrome::chrome(root, s, w, h, minimap_shown, &p);
     root = style_panel::panel_view(root, s, h, &p);
     root = layers::panel_view(root, s, h, minimap_shown, &p);
-    root = history::panel_view(root, s, w, h, &p);
+    root = history::panel_view(root, s, w, h, minimap_shown, &p);
     root = ai_panel::panel_view(root, s, w, h, minimap_shown, &p);
-    root = region_bar::bar(root, s, w, h, &p);
+    root = region_bar::bar(root, s, w, h, minimap_shown, &p);
     root = recovery::banner(root, s, w, &p);
     root = lease::banner(root, s, w, &p);
-    root = chrome::status(root, s, minimap_shown, &p);
+    root = chrome::status(root, s, w, minimap_shown, &p);
     root = minimap::view(root, s, w, h, &viewport, &p, &theme);
     // Above the chrome, so the picture's tools are never hidden behind the title or toolbar.
     // Hidden while panning or moving elements so floating bars never force view commits mid-drag.

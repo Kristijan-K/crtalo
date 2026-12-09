@@ -3,16 +3,29 @@
 use super::{Palette, button, panel, small, title};
 use crate::app::AppState;
 use crate::shortcut_text::shortcut_label;
-use rune::tok::type_;
 use rune::{El, col, row, text};
 
 const WIDTH: f32 = 300.0;
 
-pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+pub(super) fn panel_width(scale: f32) -> f32 {
+    (WIDTH * scale).round().max(232.0)
+}
+
+pub(super) fn panel_view(
+    root: El,
+    s: &AppState,
+    w: f32,
+    h: f32,
+    minimap_shown: bool,
+    p: &Palette,
+) -> El {
     if !s.versions.open {
         return root;
     }
-    let mut body = col().gap(8.0).padding(12.0);
+    let panel_w = panel_width(p.scale);
+    let mut body = col()
+        .gap(p.sp(8.0).max(5.0))
+        .padding(p.sp(12.0).max(8.0));
     body = body.child(
         row().center_y().child(title(p, "History").grow(1.0)).child(
             button(p, "Close", false)
@@ -80,11 +93,16 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
             for version in s.versions.visible() {
                 list = list.child(version_row(s, version, p));
             }
-            // Keep navigation and preview controls visible, even on a short window.
-            let reserved = if s.versions.preview.is_some() {
-                330.0
+            // Keep navigation and preview controls visible, even on a short window, and clear the minimap.
+            let bottom_reserve = if minimap_shown {
+                20.0 + super::minimap::MINIMAP_H + 12.0
             } else {
-                270.0
+                76.0
+            };
+            let reserved = if s.versions.preview.is_some() {
+                254.0 + bottom_reserve
+            } else {
+                194.0 + bottom_reserve
             };
             body = body.child(
                 col()
@@ -100,11 +118,12 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
             );
         }
     }
+    let x = (w - panel_w - 16.0).max(8.0);
     root.child(
         panel(p)
             .key("history-panel")
-            .absolute(w - WIDTH - 16.0, 72.0)
-            .w(WIDTH)
+            .absolute(x, 72.0)
+            .w(panel_w)
             .child(body),
     )
 }
@@ -117,14 +136,14 @@ fn version_row(s: &AppState, version: &crate::app::history::Version, p: &Palette
         .as_ref()
         .filter(|at| *at == &version.path)
     {
-        Some(_) => rune::text_input(&s.versions.rename_edit, type_::LABEL)
+        Some(_) => rune::text_input(&s.versions.rename_edit, p.font_label())
             .key(format!("history-rename-{}", version.path.display()))
             .label("Version name")
             .single_line()
             .color(p.ink)
             .caret(p.accent, p.wash)
             .w_full()
-            .h(20.0)
+            .h(p.sp(20.0).max(16.0))
             .on_edit(|s: &mut AppState| &mut s.versions.rename_edit)
             .on_submit(|s: &mut AppState, _| s.finish_rename_version())
             .on_input_key(|s: &mut AppState, key, _tx| {
@@ -142,7 +161,7 @@ fn version_row(s: &AppState, version: &crate::app::history::Version, p: &Palette
             } else {
                 name.to_owned()
             };
-            text(shown).font(type_::BODY).color(p.ink)
+            text(shown).font(p.font_body()).color(p.ink)
         }
     };
     let rename_path = path.clone();

@@ -4,7 +4,6 @@ use super::toolbar;
 use super::{Palette, chrome_button, chrome_button_live, panel, small};
 use crate::app::{AppState, Command, Popover};
 use crate::shortcut_text::shortcut_label;
-use rune::tok::type_;
 use rune::{El, row, text};
 
 pub(super) fn chrome(
@@ -28,23 +27,23 @@ pub(super) fn chrome(
             panel(p)
                 .key("chrome-brand")
                 .absolute(20.0, 20.0)
-                .max_w(166.0)
-                .px(12.0)
-                .py(8.0)
-                .gap(4.0)
+                .max_w(p.sp(166.0).max(132.0))
+                .px(p.sp(12.0).max(8.0))
+                .py(p.sp(8.0).max(5.0))
+                .gap(p.sp(4.0).max(2.0))
                 .child(
                     row()
-                        .gap(6.0)
+                        .gap(p.sp(6.0).max(4.0))
                         .items_center()
-                        .child(text("Crtalo").font(type_::TITLE).color(p.ink))
+                        .child(text("Crtalo").font(p.font_title()).color(p.ink))
                         .child(
                             // Opens the compact file menu beneath the title, in place of a
                             // second toolbar row (New, Open, Save, Save as, Export).
                             row()
                                 .key("file-menu-trigger")
-                                .px(6.0)
-                                .py(2.0)
-                                .radius(5.0)
+                                .px(p.sp(6.0).max(4.0))
+                                .py(p.sp(2.0).max(2.0))
+                                .radius(p.sp(5.0).max(4.0))
                                 .fill(if s.popover == Some(Popover::FileMenu) {
                                     p.wash
                                 } else {
@@ -56,7 +55,7 @@ pub(super) fn chrome(
                                 .help(shortcut_label(
                                     "File (Alt+F) — New, Open, Save, Save as, Export",
                                 ))
-                                .child(text("File ▾").font(type_::LABEL).color(p.muted))
+                                .child(text("File ▾").font(p.font_label()).color(p.muted))
                                 .on_press(|s: &mut AppState| {
                                     if s.popover == Some(Popover::FileMenu) {
                                         s.popover = None;
@@ -68,7 +67,7 @@ pub(super) fn chrome(
                 )
                 .child(
                     text(s.store.document.meta.title.clone())
-                        .font(type_::LABEL)
+                        .font(p.font_label())
                         .color(p.muted)
                         .truncate()
                         .w_full(),
@@ -89,11 +88,11 @@ pub(super) fn chrome(
                 .pin(None, Some(21.0), Some(20.0), None)
                 .child(
                     row()
-                        .padding(4.0)
+                        .padding(p.sp(4.0).max(2.0))
                         .items_center()
                         .child(
                             chrome_button(p, &ai_label, working > 0)
-                                .px(7.0)
+                                .px(p.sp(7.0).max(5.0))
                                 .key("open-ai")
                                 .label("Ask AI")
                                 .help(shortcut_label(
@@ -103,17 +102,23 @@ pub(super) fn chrome(
                         )
                         .child(
                             chrome_button(p, "Beautify", false)
-                                .px(7.0)
+                                .px(p.sp(7.0).max(5.0))
                                 .key("beautify")
                                 .help(shortcut_label(
                                     "Tidy rough sketches & diagrams with AI (Ctrl+Enter)",
                                 ))
                                 .on_press(|s: &mut AppState| s.show_prompt(true)),
                         )
-                        .child(rune::el().w(1.0).h(18.0).mx(2.0).fill(p.border))
+                        .child(
+                            rune::el()
+                                .w(1.0)
+                                .h(p.sp(18.0).max(14.0))
+                                .mx(p.sp(2.0).max(1.0))
+                                .fill(p.border),
+                        )
                         .child(
                             chrome_button(p, "?", false)
-                                .px(7.0)
+                                .px(p.sp(7.0).max(5.0))
                                 .key("help")
                                 .label("Keyboard shortcuts")
                                 .help("Shortcuts, Tutorial library & Guided tour")
@@ -125,7 +130,7 @@ pub(super) fn chrome(
                         )
                         .child(
                             chrome_button(p, "⚙", false)
-                                .px(7.0)
+                                .px(p.sp(7.0).max(5.0))
                                 .key("settings")
                                 .label("Settings")
                                 .help(shortcut_label(
@@ -141,7 +146,7 @@ pub(super) fn chrome(
                 .pin(Some(20.0), None, None, Some(20.0))
                 .child(
                     row()
-                        .padding(4.0)
+                        .padding(p.sp(4.0).max(2.0))
                         .items_center()
                         .child(
                             chrome_button(p, "−", false)
@@ -224,7 +229,7 @@ pub(super) fn chrome(
             panel(p)
                 .key("restart-to-update-panel")
                 .pin(None, Some(72.0), Some(21.0), None)
-                .padding(4.0)
+                .padding(p.sp(4.0).max(2.0))
                 .child(
                     chrome_button(p, "Update installed · Restart", true)
                         .key("restart-to-update")
@@ -241,9 +246,12 @@ pub(super) fn chrome(
         root = root.child(
             panel(p)
                 .key("empty-hint")
-                .absolute((w - 350.0) / 2.0, (h - 70.0) / 2.0)
-                .px(18.0)
-                .py(14.0)
+                .absolute(
+                    (w - p.sp(350.0).max(240.0)) / 2.0,
+                    (h - p.sp(70.0).max(50.0)) / 2.0,
+                )
+                .px(p.sp(18.0).max(12.0))
+                .py(p.sp(14.0).max(10.0))
                 .child(small(
                     p,
                     &*shortcut_label("Press R to add a box · Ctrl+K to ask AI"),
@@ -254,10 +262,24 @@ pub(super) fn chrome(
 }
 
 fn nav_divider(p: &Palette) -> El {
-    rune::el().w(1.0).h(18.0).mx(3.0).fill(p.border)
+    rune::el()
+        .w(1.0)
+        .h(p.sp(18.0).max(14.0))
+        .mx(p.sp(3.0).max(2.0))
+        .fill(p.border)
 }
 
-pub(super) fn status(mut root: El, s: &AppState, minimap_shown: bool, p: &Palette) -> El {
+pub(super) fn status(
+    mut root: El,
+    s: &AppState,
+    w: f32,
+    minimap_shown: bool,
+    p: &Palette,
+) -> El {
+    let right = if minimap_shown { 236.0 } else { 20.0 };
+    let nav_reserve = (390.0 * p.scale).round().max(310.0);
+    let max_w = (w - right - nav_reserve).max(100.0);
+    let gap = p.sp(8.0).max(4.0);
     let status = if s.working_jobs() > 0 {
         let frame = ["◴", "◷", "◶", "◵"][s.spinner % 4];
         let working = s.working_jobs();
@@ -267,10 +289,10 @@ pub(super) fn status(mut root: El, s: &AppState, minimap_shown: bool, p: &Palett
             format!("{working} AI jobs working")
         };
         row()
-            .gap(8.0)
+            .gap(gap)
             .center_y()
-            .child(text(frame).font(type_::TITLE).color(p.accent))
-            .child(small(p, &words))
+            .child(text(frame).font(p.font_title()).color(p.accent))
+            .child(small(p, &words).truncate().shrink())
             .child(
                 chrome_button(p, "Cancel", false)
                     .key("cancel-ai")
@@ -282,7 +304,10 @@ pub(super) fn status(mut root: El, s: &AppState, minimap_shown: bool, p: &Palett
         } else {
             s.status.clone()
         };
-        let mut line = row().gap(8.0).center_y().child(small(p, label));
+        let mut line = row()
+            .gap(gap)
+            .center_y()
+            .child(small(p, label).truncate().shrink());
         if !s.changes.is_empty() {
             let toggle = if s.changes.shown {
                 "Hide changes"
@@ -297,12 +322,12 @@ pub(super) fn status(mut root: El, s: &AppState, minimap_shown: bool, p: &Palett
         }
         line
     };
-    let right = if minimap_shown { 236.0 } else { 20.0 };
     root = root.child(
         panel(p)
             .pin(None, None, Some(right), Some(20.0))
-            .px(12.0)
-            .py(6.0)
+            .max_w(max_w)
+            .px(p.sp(12.0).max(8.0))
+            .py(p.sp(6.0).max(4.0))
             .key("status")
             .child(status),
     );
@@ -311,18 +336,21 @@ pub(super) fn status(mut root: El, s: &AppState, minimap_shown: bool, p: &Palett
             panel(p)
                 .key("error-banner")
                 .absolute(20.0, 130.0)
-                .size(360.0, 90.0)
-                .padding(12.0)
+                .size(
+                    p.sp(360.0).max(260.0).min((w - 40.0).max(200.0)),
+                    p.sp(90.0).max(72.0),
+                )
+                .padding(p.sp(12.0).max(8.0))
                 .child(
                     text("Attention")
-                        .font(type_::TITLE)
+                        .font(p.font_title())
                         .color(rune::color::hex("#ae303c").unwrap()),
                 )
                 .child(
                     text(error.clone())
                         .w_full()
                         .wrap()
-                        .font(type_::LABEL)
+                        .font(p.font_label())
                         .color(p.ink),
                 ),
         );

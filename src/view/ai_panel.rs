@@ -3,10 +3,16 @@ use super::{Palette, button, panel, small, title};
 use crate::ai;
 use crate::app::{AppState, Job, JobHolder, JobState};
 use crate::scene::Stage;
-use rune::tok::type_;
 use rune::{El, Key, col, row, text, text_input};
 
 pub(super) const PANEL_W: f32 = 300.0;
+
+pub(super) fn panel_width(w: f32, scale: f32) -> f32 {
+    (PANEL_W * scale)
+        .round()
+        .clamp(232.0, PANEL_W)
+        .min((w - 24.0).max(200.0))
+}
 
 /// Mounts the panel on `root` when it is open; returns `root` unchanged otherwise.
 pub(super) fn panel_view(
@@ -20,6 +26,16 @@ pub(super) fn panel_view(
     if !s.ai_panel.open {
         return root;
     }
+    let panel_w = panel_width(w, p.scale);
+    let pad = p.sp(14.0).max(10.0);
+    let gap = p.sp(10.0).max(6.0);
+    let small_gap = p.sp(8.0).max(4.0);
+    let input_pad = p.sp(10.0).max(7.0);
+    let prompt_min_h = (96.0 * p.scale).round().max(64.0);
+    let prompt_max_h = (160.0 * p.scale).round().max(96.0);
+    let follow_min_h = (64.0 * p.scale).round().max(48.0);
+    let follow_max_h = (120.0 * p.scale).round().max(72.0);
+
     let mode = s
         .ai_panel
         .mode
@@ -40,10 +56,10 @@ pub(super) fn panel_view(
     // One segmented row: each mode takes an equal share of the panel's width.
     let mut tabs = row()
         .key("ai-modes")
-        .gap(2.0)
+        .gap(p.sp(2.0).max(1.0))
         .w_full()
-        .padding(3.0)
-        .radius(8.0)
+        .padding(p.sp(3.0).max(2.0))
+        .radius(p.sp(8.0).max(6.0))
         .fill(p.wash);
     for candidate in ai::Mode::ALL {
         tabs = tabs.child(
@@ -55,7 +71,7 @@ pub(super) fn panel_view(
 
     let header = row()
         .key("ai-header")
-        .gap(8.0)
+        .gap(small_gap)
         .w_full()
         .items_start()
         .child(
@@ -75,15 +91,15 @@ pub(super) fn panel_view(
     let prompt = col()
         .key("prompt-scroll")
         .w_full()
-        .min_h(96.0)
-        .max_h(160.0)
-        .radius(8.0)
+        .min_h(prompt_min_h)
+        .max_h(prompt_max_h)
+        .radius(p.sp(8.0).max(6.0))
         .fill(p.wash)
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
         .child(
-            text_input(&s.prompt, type_::BODY)
+            text_input(&s.prompt, p.font_body())
                 .key("prompt-input")
                 .label("AI prompt")
                 .on_edit(|s: &mut AppState| &mut s.prompt)
@@ -94,22 +110,23 @@ pub(super) fn panel_view(
                 .caret(p.accent, p.accent.alpha(0.3))
                 .color(p.ink)
                 .w_full()
-                .min_h(96.0)
-                .padding(10.0)
+                .min_h(prompt_min_h)
+                .padding(input_pad)
                 .reveal_caret_on_focus(true),
         );
 
     // The prompt is always open: a new request waits only for the area it needs, never for the
     // jobs already working. Each job's controls are in the Jobs list below.
     let actions = if local_tidy {
-        row().gap(8.0).child(
+        row().gap(small_gap).flex_wrap().child(
             button(p, "Tidy  ↵", true)
                 .key("prompt-run")
                 .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
         )
     } else if mode == ai::Mode::Tidy {
         row()
-            .gap(8.0)
+            .gap(small_gap)
+            .flex_wrap()
             .child(
                 button(p, "Run AI  ↵", true)
                     .key("prompt-run")
@@ -118,10 +135,13 @@ pub(super) fn panel_view(
             .child(
                 button(p, "Tidy (no AI)", false)
                     .key("prompt-tidy-local")
-                    .on_press(|s: &mut AppState| s.tidy_now()),
+                    .on_press(|s: &mut AppState| {
+                        s.tidy_now();
+                        s.close_ai_panel();
+                    }),
             )
     } else {
-        row().gap(8.0).child(
+        row().gap(small_gap).flex_wrap().child(
             button(p, "Run  ↵", true)
                 .key("prompt-run")
                 .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
@@ -132,22 +152,22 @@ pub(super) fn panel_view(
         Some(
             col()
                 .key("ai-follow-up")
-                .gap(8.0)
+                .gap(small_gap)
                 .w_full()
                 .child(small(p, "FOLLOW-UP"))
                 .child(
                     col()
                         .key("follow-up-scroll")
                         .w_full()
-                        .min_h(64.0)
-                        .max_h(120.0)
-                        .radius(8.0)
+                        .min_h(follow_min_h)
+                        .max_h(follow_max_h)
+                        .radius(p.sp(8.0).max(6.0))
                         .fill(p.wash)
                         .scroll(rune::ScrollSpec {
                             stick_bottom: false,
                         })
                         .child(
-                            text_input(&s.ai_panel.follow_up, type_::BODY)
+                            text_input(&s.ai_panel.follow_up, p.font_body())
                                 .key("follow-up-input")
                                 .label("Follow-up")
                                 .on_edit(|s: &mut AppState| &mut s.ai_panel.follow_up)
@@ -157,13 +177,13 @@ pub(super) fn panel_view(
                                 .caret(p.accent, p.accent.alpha(0.3))
                                 .color(p.ink)
                                 .w_full()
-                                .min_h(64.0)
-                                .padding(10.0)
+                                .min_h(follow_min_h)
+                                .padding(input_pad)
                                 .reveal_caret_on_focus(true),
                         ),
                 )
                 .child(
-                    row().gap(8.0).child(
+                    row().gap(small_gap).child(
                         button(p, "Send  ↵", true)
                             .key("follow-up-send")
                             .on_press_tx(|s: &mut AppState, tx| s.send_follow_up(tx)),
@@ -187,11 +207,11 @@ pub(super) fn panel_view(
     let model_chip = row()
         .key("ai-panel-model")
         .w_full()
-        .gap(6.0)
+        .gap(p.sp(6.0).max(4.0))
         .items_center()
-        .px(9.0)
-        .py(5.0)
-        .radius(7.0)
+        .px(p.sp(9.0).max(6.0))
+        .py(p.sp(5.0).max(3.0))
+        .radius(p.sp(7.0).max(5.0))
         .fill(p.wash)
         .border(1.0, p.border)
         .hover_border(p.accent)
@@ -203,7 +223,7 @@ pub(super) fn panel_view(
         .child(small(p, "MODEL"))
         .child(
             text(model_label)
-                .font(type_::BODY)
+                .font(p.font_body())
                 .color(p.ink)
                 .truncate()
                 .grow(1.0),
@@ -212,7 +232,7 @@ pub(super) fn panel_view(
 
     let mut body = col()
         .key("ai-panel-body")
-        .gap(10.0)
+        .gap(gap)
         .w_full()
         .child(header)
         .child(model_chip)
@@ -238,20 +258,37 @@ pub(super) fn panel_view(
         None => body,
     };
 
-    let x = (w - PANEL_W - 20.0).max(0.0);
-    let max_h = if minimap_shown {
-        (h - 298.0).max(220.0)
+    let x = (w - panel_w - 20.0).max(8.0);
+    let top_y = if super::toolbar::placement(w).y >= 60.0 {
+        130.0
+    } else if s.updates.restart_needed() {
+        126.0
     } else {
-        (h - 160.0).max(260.0)
+        78.0
     };
+    let bottom_reserve = if minimap_shown {
+        20.0 + super::minimap::MINIMAP_H + 12.0
+    } else {
+        20.0 + 44.0 + 12.0
+    };
+    let max_h = (h - top_y - bottom_reserve).max(120.0);
+    let scroll = col()
+        .key("ai-panel-scroll")
+        .w_full()
+        .shrink()
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec {
+            stick_bottom: false,
+        })
+        .child(body);
     root.child(
         panel(p)
             .key("ai-panel")
-            .absolute(x, 130.0)
-            .w(PANEL_W)
+            .absolute(x, top_y)
+            .w(panel_w)
             .max_h(max_h)
-            .padding(14.0)
-            .child(body),
+            .padding(pad)
+            .child(scroll),
     )
 }
 
@@ -322,14 +359,14 @@ fn jobs_section(s: &AppState, p: &Palette) -> Option<El> {
         1 => "1 AI job working".to_owned(),
         n => format!("{n} AI jobs working"),
     };
-    let mut list = col().key("ai-jobs").gap(10.0).w_full();
+    let mut list = col().key("ai-jobs").gap(p.sp(10.0).max(6.0)).w_full();
     for job in &s.jobs {
         list = list.child(job_row(s, job, p));
     }
     Some(
         col()
             .key("ai-run")
-            .gap(8.0)
+            .gap(p.sp(8.0).max(4.0))
             .w_full()
             .child(small(p, heading))
             .child(list),
@@ -360,7 +397,7 @@ fn job_row(s: &AppState, job: &Job, p: &Palette) -> El {
     } else {
         String::new()
     };
-    let mut controls = row().gap(6.0).w_full();
+    let mut controls = row().gap(p.sp(6.0).max(4.0)).w_full().flex_wrap();
     if job.running() && job.holder == JobHolder::Run {
         controls = if s.job_paused(claim) {
             controls.child(
@@ -396,17 +433,17 @@ fn job_row(s: &AppState, job: &Job, p: &Palette) -> El {
     };
     let mut card = col()
         .key(format!("job-{claim}"))
-        .gap(6.0)
+        .gap(p.sp(6.0).max(4.0))
         .w_full()
         .child(
             row()
-                .gap(8.0)
+                .gap(p.sp(8.0).max(4.0))
                 .w_full()
                 .items_center()
                 .child(rune::el().w(10.0).h(10.0).radius(5.0).fill(colour))
                 .child(
                     text(job.label.clone())
-                        .font(type_::BODY)
+                        .font(p.font_body())
                         .color(p.ink)
                         .truncate()
                         .grow(1.0),
@@ -437,8 +474,8 @@ fn segment(p: &Palette, label: &str, active: bool) -> El {
     col()
         .grow(1.0)
         .center()
-        .py(5.0)
-        .radius(6.0)
+        .py(p.sp(5.0).max(3.0))
+        .radius(p.sp(6.0).max(4.0))
         .fill(if active {
             p.panel
         } else {
@@ -449,7 +486,7 @@ fn segment(p: &Palette, label: &str, active: bool) -> El {
         .focusable(true)
         .child(
             text(label)
-                .font(type_::LABEL)
+                .font(p.font_label())
                 .color(if active { p.ink } else { p.muted }),
         )
 }
