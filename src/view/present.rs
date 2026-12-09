@@ -111,6 +111,7 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
         looping: false,
         ended: false,
         seconds: 5.0,
+        own_time: false,
         progress: None,
     });
     let playing = clock.auto_advance && !clock.paused && !clock.ended;
@@ -175,10 +176,15 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
             .on_press(|s: &mut AppState| s.step_slide_time(false)),
         )
         .child(
-            col().center().w(46.0).child(
-                text(format!("{} s", clock.seconds))
-                    .font(type_::LABEL)
-                    .color(p.muted),
+            // A slide with its own time says so; the − and + then change that slide only.
+            col().center().w(96.0).child(
+                text(if clock.own_time {
+                    format!("{} s · slide", clock.seconds)
+                } else {
+                    format!("{} s", clock.seconds)
+                })
+                .font(type_::LABEL)
+                .color(if clock.own_time { p.accent } else { p.muted }),
             ),
         )
         .child(

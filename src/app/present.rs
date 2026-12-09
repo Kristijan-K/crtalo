@@ -177,8 +177,10 @@ pub struct HudClock {
     pub paused: bool,
     pub looping: bool,
     pub ended: bool,
-    /// The drawing's default slide time, in seconds.
+    /// The current slide's effective time, in seconds.
     pub seconds: f32,
+    /// Whether the current slide sets its own time, rather than using the drawing's default.
+    pub own_time: bool,
     /// How much of the current slide's time is left, from 0 to 1. None when no time is running.
     pub progress: Option<f32>,
 }
@@ -391,6 +393,19 @@ impl AppState {
     /// Starts, stops or resumes the clock to match what the presentation wants at now. Stopping
     /// keeps the time left, so resuming carries on from it.
     fn sync_clock(&mut self, now: Instant) {
+        // Turning Loop on after the show ended lets it run again.
+        let looping = self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .is_some_and(|s| s.looping);
+        if let Some(p) = self.slideshow.as_mut()
+            && looping
+        {
+            p.ended = false;
+        }
         let wanted = self.clock_wanted(now);
         let index = self.slideshow.as_ref().map_or(0, |p| p.slide);
         let budget = self.slide_wait(index);
@@ -489,13 +504,26 @@ impl AppState {
     /// Changes the drawing's slide settings as one undo step, and re-syncs a running presentation.
     /// Returns whether the change was committed.
     fn edit_slides(&mut self, change: impl FnOnce(&mut SlideSettings)) -> bool {
+        self.edit_document(|doc| change(doc.meta.slides.get_or_insert_with(Default::default)))
+    }
+
+    /// Changes the drawing as one undo step, and re-syncs a running presentation.
+    fn edit_document(&mut self, change: impl FnOnce(&mut Document)) -> bool {
         let mut next = self.store.document.clone();
-        change(next.meta.slides.get_or_insert_with(Default::default));
+        change(&mut next);
         let committed = self.commit(next);
         if self.presenting() {
             self.sync_clock(Instant::now());
         }
         committed
+    }
+
+    /// The id of the current slide's scene when that scene sets its own time, else None.
+    fn own_time_scene(&self, index: usize) -> Option<String> {
+        scenes::scenes(&self.store.document)
+            .get(index)
+            .filter(|s| !s.from_frame && s.show_for.is_some())
+            .map(|s| s.id.clone())
     }
 
     /// File > Present > Auto-advance: turns the drawing's auto-advance setting on or off.
@@ -518,12 +546,29 @@ impl AppState {
         self.edit_slides(|s| s.looping = !s.looping);
     }
 
-    /// The presenter HUD's − and +: the drawing's default slide time, one step.
+    /// The presenter HUD's − and +, one step from the current slide's time. A slide that sets its
+    /// own time changes that; otherwise the drawing's default changes, and so does every slide
+    /// that uses it. One undo step either way.
     pub fn step_slide_time(&mut self, up: bool) {
-        self.edit_slides(|s| {
-            let now = s.show_for.unwrap_or(STEP_START);
-            s.show_for = Some(stepped_show_for(now, up));
-        });
+        let index = self.slideshow.as_ref().map_or(0, |p| p.slide);
+        let next = stepped_show_for(self.slide_wait(index).as_secs_f32(), up);
+        match self.own_time_scene(index) {
+            Some(id) => {
+                self.edit_document(|doc| {
+                    if let Some(scene) = doc
+                        .elements
+                        .iter_mut()
+                        .find(|e| e.id == id)
+                        .and_then(|e| e.scene.as_mut())
+                    {
+                        scene.show_for = Some(next);
+                    }
+                });
+            }
+            None => {
+                self.edit_slides(|s| s.show_for = Some(next));
+            }
+        }
     }
 
     /// P and the HUD's play button. With auto-advance off, it turns auto-advance on and plays;
@@ -583,7 +628,8 @@ impl AppState {
             paused: p.paused,
             looping: slides.looping,
             ended: p.ended && !slides.looping,
-            seconds: scenes::slide_seconds(None, None, scenes::slide_default(&self.store.document)),
+            seconds: budget,
+            own_time: self.own_time_scene(p.slide).is_some(),
             progress,
         })
     }
@@ -638,6 +684,10 @@ impl AppState {
     /// presenting or fully faded.
     pub fn hud_alpha(&self, now: Instant) -> Option<f32> {
         let p = self.slideshow.as_ref()?;
+        // The end of the show stays on screen until the person leaves it or moves on.
+        if p.ended {
+            return Some(1.0);
+        }
         let shown = p
             .hud_at
             .map_or(Duration::MAX, |at| now.saturating_duration_since(at));
@@ -688,7 +738,9 @@ impl AppState {
         let moving = p
             .moved_at
             .is_some_and(|at| now.saturating_duration_since(at) < MOVE);
-        moving || self.hud_alpha(now).is_some()
+        // A sticky end is drawn once and then waits for input, so it does not keep frames coming.
+        let sticky_end = self.slideshow.as_ref().is_some_and(|p| p.ended);
+        moving || (!sticky_end && self.hud_alpha(now).is_some())
     }
 
     /// Keys while presenting. Laser (Q) toggles; the rest navigate or replay.
@@ -1658,5 +1710,70 @@ mod tests {
             120.0,
             "clamped at 120"
         );
+    }
+
+    #[test]
+    fn the_hud_time_follows_the_current_slide_and_steps_its_own_time_or_the_default() {
+        let mut s = scene_deck(vec![
+            scene("a", 1, 0.0, 0.0, None, Transition::Glide),
+            scene("b", 2, 400.0, 0.0, None, Transition::Glide),
+        ]);
+        s.store.document.elements[0]
+            .scene
+            .as_mut()
+            .unwrap()
+            .show_for = Some(8.0);
+        auto(&mut s, 5.0, false);
+        s.start_presenting(&mut Tx::default());
+
+        // Slide 1 sets its own 8 s: the HUD says so, and − / + change that scene only.
+        let hud = s.hud_clock(Instant::now()).unwrap();
+        assert_eq!((hud.seconds, hud.own_time), (8.0, true));
+        let revision = s.store.revision;
+        s.step_slide_time(true);
+        assert_eq!(s.store.revision, revision + 1, "one undo step");
+        let doc = &s.store.document;
+        assert_eq!(doc.elements[0].scene.as_ref().unwrap().show_for, Some(9.0));
+        assert_eq!(doc.meta.slides.as_ref().unwrap().show_for, Some(5.0));
+        assert_eq!(s.slide_wait(0), secs(9.0), "the clock uses the new time");
+
+        // Slide 2 has no time of its own: the HUD shows the drawing default, and − / + change it.
+        s.present_go(1);
+        let hud = s.hud_clock(Instant::now()).unwrap();
+        assert_eq!((hud.seconds, hud.own_time), (5.0, false));
+        s.step_slide_time(false);
+        let doc = &s.store.document;
+        assert_eq!(doc.meta.slides.as_ref().unwrap().show_for, Some(4.0));
+        assert_eq!(doc.elements[1].scene.as_ref().unwrap().show_for, None);
+        assert_eq!(doc.elements[0].scene.as_ref().unwrap().show_for, Some(9.0));
+    }
+
+    #[test]
+    fn the_end_of_the_show_stays_on_screen_until_the_person_moves_on() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut s, 1.0, false);
+        s.start_presenting(&mut Tx::default());
+        let land0 = landed(&s);
+        s.tick_presentation(land0 + secs(1.0));
+        let land1 = landed(&s);
+        s.tick_presentation(land1 + secs(1.0));
+        assert!(s.hud_clock(land1).unwrap().ended);
+
+        // Long after the end the HUD is still fully shown, and nothing keeps frames coming.
+        let later = Instant::now() + secs(10.0);
+        assert_eq!(s.hud_alpha(later), Some(1.0));
+        assert!(!s.presentation_busy(later));
+
+        // Moving on at the last slide changes nothing: the end stays.
+        s.present_key(&key(Key::Right));
+        s.present_next();
+        assert!(s.hud_clock(later).unwrap().ended);
+        assert_eq!(s.hud_alpha(later), Some(1.0));
+
+        // Going back to another slide ends the end, and the HUD fades again.
+        s.present_key(&key(Key::Left));
+        assert_eq!(index_of(&s), 0);
+        assert!(!s.hud_clock(later).unwrap().ended);
+        assert_eq!(s.hud_alpha(later), None);
     }
 }
