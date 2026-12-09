@@ -98,6 +98,30 @@ One unit test checks that the plan and the presentation agree on each slide's wa
   - GIF: one frame with a long delay, instead of `fps × seconds` copies. A ten-scene GIF stays small.
 
   The same shortcut speeds up Draw holds, so it is worth building on its own merits.
+
+  **Status: blocked on the renderer (measured 2026-12-09, not built).** The frame loop is Rune's
+  headless host (`rune` rev 22c732e, `tooling/headless/frame.rs`). It draws, reads back and writes
+  every frame in the range: `gate()` is hard-wired to `Gate::Draw`, and nothing lets the app say
+  "this frame equals the last one". The replay clock is Rune's accumulated `self.clock + dt`, so
+  opendraw cannot make the child skip frames either. Measured on a three-scene fixture (360 frames
+  at 30 fps, 640×400), using lossless `--out` PNG dumps:
+  - Slides: 293 of 360 frames repeat the previous frame (four holds of 74–75 frames, 67 distinct
+    runs). Draw: 180 of 360 repeat (short pauses, 2–36 frames). Repeats in the H.264 output are
+    not a reliable count; decoded MP4 frames differ by encoder noise, so count from PNGs.
+  - The renderer is deterministic: two Slides runs produced identical PNG hashes for all 360 frames.
+  - Baseline MP4 (four segment jobs): 4.5 s wall. Baseline GIF from that MP4: 1.1 s, 782 KB, 180
+    frames at 15 fps, 12.0 s long. `mpdecimate` removes the repeats but drops 0.86 s of duration
+    and does not shrink the file (ffmpeg already stores a repeated GIF frame almost for free), so
+    it is not the fix.
+
+  Two routes, both needing a decision:
+  1. **Renderer change (preferred):** in Rune's headless host, let the app report that a frame's
+     picture is unchanged (for replays, a key from `ScenePlan`), and re-deliver the previous
+     readback for that frame instead of drawing it. Keeps one frame clock and one encode.
+  2. **opendraw-only:** render each unique frame index with `--out`, map the child's clock to
+     the timeline of unique frames, then expand to CFR with ffmpeg from PNGs (exact pixels, one
+     encode). It touches `segments.rs` (part files become PNG directories), the replay `poll`
+     mapping in `app/mod.rs`, and the parent's plan construction in `render.rs`.
 - Export dialog: under Camera, a **Style: Draw / Slides** toggle, shown only when the camera follows scenes.
   In Slides the **Speed** control is replaced by **Slide time** (the override; empty uses each scene's
   own), and the duration preview counts glides and slide times.
