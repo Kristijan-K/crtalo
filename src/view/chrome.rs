@@ -7,14 +7,29 @@ use crate::shortcut_text::shortcut_label;
 use rune::tok::type_;
 use rune::{El, row, text};
 
-pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+pub(super) fn chrome(
+    mut root: El,
+    s: &AppState,
+    w: f32,
+    h: f32,
+    minimap_shown: bool,
+    p: &Palette,
+) -> El {
     let toolbar = toolbar::placement(w);
+    // The AI button shows how many jobs are working, so the count is visible at a glance, and
+    // it lights up while any of them is running.
+    let working = s.working_jobs();
+    let ai_label = match working {
+        0 => "AI".to_owned(),
+        n => format!("AI · {n}"),
+    };
     root = root
         .child(
             panel(p)
                 .key("chrome-brand")
                 .absolute(20.0, 20.0)
-                .px(14.0)
+                .max_w(166.0)
+                .px(12.0)
                 .py(8.0)
                 .gap(4.0)
                 .child(
@@ -51,7 +66,13 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                                 }),
                         ),
                 )
-                .child(small(p, s.store.document.meta.title.clone())),
+                .child(
+                    text(s.store.document.meta.title.clone())
+                        .font(type_::LABEL)
+                        .color(p.muted)
+                        .truncate()
+                        .w_full(),
+                ),
         )
         .child(
             panel(p)
@@ -60,19 +81,58 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 .child(toolbar::toolbar(s, w, p)),
         )
         .child(
+            // Single top-right pill combining AI, Beautify, Help and Settings so the bottom-right
+            // corner stays clear for the minimap. Compact horizontal padding keeps the wide
+            // toolbar fitting at 1200 pt without overlap.
             panel(p)
                 .key("chrome-settings")
                 .pin(None, Some(21.0), Some(20.0), None)
                 .child(
-                    row().padding(4.0).child(
-                        chrome_button(p, "⚙", false)
-                            .key("settings")
-                            .label("Settings")
-                            .help(shortcut_label(
-                                "Settings (Ctrl+,) — theme, AI model & OpenCode connection",
-                            ))
-                            .on_press(|s: &mut AppState| s.open_settings()),
-                    ),
+                    row()
+                        .padding(4.0)
+                        .items_center()
+                        .child(
+                            chrome_button(p, &ai_label, working > 0)
+                                .px(7.0)
+                                .key("open-ai")
+                                .label("Ask AI")
+                                .help(shortcut_label(
+                                    "Open AI panel (Ctrl+K) — draw, edit, or diagram with AI",
+                                ))
+                                .on_press(|s: &mut AppState| s.show_prompt(false)),
+                        )
+                        .child(
+                            chrome_button(p, "Beautify", false)
+                                .px(7.0)
+                                .key("beautify")
+                                .help(shortcut_label(
+                                    "Tidy rough sketches & diagrams with AI (Ctrl+Enter)",
+                                ))
+                                .on_press(|s: &mut AppState| s.show_prompt(true)),
+                        )
+                        .child(rune::el().w(1.0).h(18.0).mx(2.0).fill(p.border))
+                        .child(
+                            chrome_button(p, "?", false)
+                                .px(7.0)
+                                .key("help")
+                                .label("Keyboard shortcuts")
+                                .help("Shortcuts, Tutorial library & Guided tour")
+                                .on_press(|s: &mut AppState| {
+                                    if s.modal == crate::app::Modal::None {
+                                        s.modal = crate::app::Modal::Help
+                                    }
+                                }),
+                        )
+                        .child(
+                            chrome_button(p, "⚙", false)
+                                .px(7.0)
+                                .key("settings")
+                                .label("Settings")
+                                .help(shortcut_label(
+                                    "Settings (Ctrl+,) — theme, AI model & OpenCode connection",
+                                ))
+                                .on_press(|s: &mut AppState| s.open_settings()),
+                        ),
                 ),
         )
         .child(
@@ -82,6 +142,7 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                 .child(
                     row()
                         .padding(4.0)
+                        .items_center()
                         .child(
                             chrome_button(p, "−", false)
                                 .key("zoom-out")
@@ -145,56 +206,16 @@ pub(super) fn chrome(mut root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
                                 .key("layers-toggle")
                                 .help(shortcut_label("Layers (Shift+L)"))
                                 .on_press(|s: &mut AppState| s.layers_panel = !s.layers_panel),
+                        )
+                        .child(
+                            chrome_button(p, "Map", minimap_shown)
+                                .key("minimap-toggle")
+                                .help(shortcut_label("Minimap (Alt+M)"))
+                                .on_press_tx(|s: &mut AppState, tx| {
+                                    s.run(Command::ToggleMinimap, tx)
+                                }),
                         ),
                 ),
-        )
-        .child(
-            // One AI cluster in the bottom-right corner: everything the model does is reached
-            // from here, so the top-right pill is Settings alone.
-            panel(p)
-                .key("chrome-assist")
-                .pin(None, None, Some(20.0), Some(20.0))
-                .child({
-                    // The AI button shows how many jobs are working, so the count is visible at
-                    // a glance, and it lights up while any of them is running.
-                    let working = s.working_jobs();
-                    let ai_label = match working {
-                        0 => "AI".to_owned(),
-                        n => format!("AI · {n}"),
-                    };
-                    row()
-                        .padding(4.0)
-                        .items_center()
-                        .child(
-                            chrome_button(p, &ai_label, working > 0)
-                                .key("open-ai")
-                                .label("Ask AI")
-                                .help(shortcut_label(
-                                    "Open AI panel (Ctrl+K) — draw, edit, or diagram with AI",
-                                ))
-                                .on_press(|s: &mut AppState| s.show_prompt(false)),
-                        )
-                        .child(
-                            chrome_button(p, "Beautify", false)
-                                .key("beautify")
-                                .help(shortcut_label(
-                                    "Tidy rough sketches & diagrams with AI (Ctrl+Enter)",
-                                ))
-                                .on_press(|s: &mut AppState| s.show_prompt(true)),
-                        )
-                        .child(nav_divider(p))
-                        .child(
-                            chrome_button(p, "?", false)
-                                .key("help")
-                                .label("Keyboard shortcuts")
-                                .help("Shortcuts, Tutorial library & Guided tour")
-                                .on_press(|s: &mut AppState| {
-                                    if s.modal == crate::app::Modal::None {
-                                        s.modal = crate::app::Modal::Help
-                                    }
-                                }),
-                        )
-                }),
         );
 
     // The restart offer floats under the settings cluster, so it never covers the toolbar.
@@ -236,7 +257,7 @@ fn nav_divider(p: &Palette) -> El {
     rune::el().w(1.0).h(18.0).mx(3.0).fill(p.border)
 }
 
-pub(super) fn status(mut root: El, s: &AppState, p: &Palette) -> El {
+pub(super) fn status(mut root: El, s: &AppState, minimap_shown: bool, p: &Palette) -> El {
     let status = if s.working_jobs() > 0 {
         let frame = ["◴", "◷", "◶", "◵"][s.spinner % 4];
         let working = s.working_jobs();
@@ -276,9 +297,10 @@ pub(super) fn status(mut root: El, s: &AppState, p: &Palette) -> El {
         }
         line
     };
+    let right = if minimap_shown { 236.0 } else { 20.0 };
     root = root.child(
         panel(p)
-            .pin(None, None, Some(20.0), Some(78.0))
+            .pin(None, None, Some(right), Some(20.0))
             .px(12.0)
             .py(6.0)
             .key("status")

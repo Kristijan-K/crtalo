@@ -9,7 +9,14 @@ use rune::{El, Key, col, row, text, text_input};
 pub(super) const PANEL_W: f32 = 300.0;
 
 /// Mounts the panel on `root` when it is open; returns `root` unchanged otherwise.
-pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+pub(super) fn panel_view(
+    root: El,
+    s: &AppState,
+    w: f32,
+    h: f32,
+    minimap_shown: bool,
+    p: &Palette,
+) -> El {
     if !s.ai_panel.open {
         return root;
     }
@@ -232,12 +239,17 @@ pub(super) fn panel_view(root: El, s: &AppState, w: f32, h: f32, p: &Palette) ->
     };
 
     let x = (w - PANEL_W - 20.0).max(0.0);
+    let max_h = if minimap_shown {
+        (h - 298.0).max(220.0)
+    } else {
+        (h - 160.0).max(260.0)
+    };
     root.child(
         panel(p)
             .key("ai-panel")
             .absolute(x, 130.0)
             .w(PANEL_W)
-            .max_h((h - 160.0).max(260.0))
+            .max_h(max_h)
             .padding(14.0)
             .child(body),
     )

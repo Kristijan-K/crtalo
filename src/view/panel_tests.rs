@@ -201,31 +201,57 @@ fn the_toolbar_never_overlaps_the_title_or_the_ai_box() {
 }
 
 #[test]
-fn ai_and_beautify_share_one_cluster_in_the_bottom_right_corner() {
-    for (w, h) in [(900.0, 600.0), (1280.0, 800.0), (1600.0, 1000.0)] {
-        let rt = rt_sized(state(), w, h);
-        let assist = rect_of(&rt, "chrome-assist");
-        for key in ["open-ai", "beautify", "help"] {
+fn ai_beautify_help_and_settings_share_one_top_right_pill() {
+    for (w, h) in [
+        (900.0, 600.0),
+        (1200.0, 800.0),
+        (1280.0, 800.0),
+        (1600.0, 1000.0),
+    ] {
+        let mut s = state();
+        // Verify a long document title truncates inside chrome-brand and never overlaps the toolbar.
+        s.store.document.meta.title = "Digger Doodles — App Design Tour".into();
+        let rt = rt_sized(s, w, h);
+        let brand = rect_of(&rt, "chrome-brand");
+        let toolbar = rect_of(&rt, "chrome-toolbar");
+        let settings = rect_of(&rt, "chrome-settings");
+        for key in ["open-ai", "beautify", "help", "settings"] {
             assert!(
-                inside(rect_of(&rt, key), assist),
-                "{w}x{h}: {key} is not in the AI cluster {assist:?}"
+                inside(rect_of(&rt, key), settings),
+                "{w}x{h}: {key} is not in the top-right pill {settings:?}"
             );
         }
-        // Settings keeps the top-right pill to itself; the AI button left it.
-        let settings = rect_of(&rt, "chrome-settings");
-        assert!(inside(rect_of(&rt, "settings"), settings));
         assert!(
-            !overlaps(rect_of(&rt, "open-ai"), settings),
-            "{w}x{h}: AI is still in the top-right pill"
+            !has(&rt, "chrome-assist"),
+            "{w}x{h}: old bottom-right chrome-assist cluster should be merged into chrome-settings"
         );
         assert!(
-            inside(assist, [0.0, 0.0, w, h]) && assist[1] > h / 2.0,
-            "{w}x{h}: the cluster {assist:?} is not in the bottom corner"
+            inside(settings, [0.0, 0.0, w, h]) && settings[1] < h / 2.0 && settings[0] > w / 2.0,
+            "{w}x{h}: top-right pill {settings:?} is not in the top-right corner"
         );
-        // The status pill still sits above the cluster rather than across it.
         assert!(
-            !overlaps(assist, rect_of(&rt, "status")),
-            "{w}x{h}: the cluster covers the status pill"
+            !overlaps(brand, toolbar),
+            "{w}x{h}: brand {brand:?} overlaps toolbar {toolbar:?}"
+        );
+        assert!(
+            !overlaps(toolbar, settings),
+            "{w}x{h}: toolbar {toolbar:?} overlaps top-right pill {settings:?}"
+        );
+        if w >= 1200.0 {
+            assert!(
+                has(&rt, "tool-stamps"),
+                "{w}x{h}: toolbar should stay in Wide mode so tool-stamps sits on the bar"
+            );
+        }
+        // Empty document hides the minimap, so status tucks into the bottom-right corner.
+        let status = rect_of(&rt, "status");
+        assert!(
+            inside(status, [0.0, 0.0, w, h]) && status[1] > h / 2.0,
+            "{w}x{h}: status pill {status:?} is not at bottom-right"
+        );
+        assert!(
+            (w - (status[0] + status[2]) - 20.0).abs() < 2.0,
+            "{w}x{h}: status pill right edge should be 20 pt from window edge when minimap is hidden: {status:?}"
         );
     }
 }
@@ -2300,4 +2326,222 @@ fn the_fonts_share_one_row_and_pressing_one_sets_the_selected_text() {
             .find(|e| e.id == "note");
         assert_eq!(note.and_then(|e| e.style.font), Some(font), "{key}");
     }
+}
+
+#[test]
+fn minimap_auto_shows_for_large_or_offscreen_boards_and_shifts_status_cleanly() {
+    // Empty document: hidden.
+    let rt_empty = rt_sized(state(), 1280.0, 800.0);
+    assert!(!has(&rt_empty, "minimap"));
+
+    // Small document fully inside viewport: auto-hidden.
+    let mut s_small = state();
+    s_small
+        .store
+        .document
+        .elements
+        .push(rect_at("a", 300.0, 300.0));
+    let rt_small = rt_sized(s_small, 1280.0, 800.0);
+    assert!(!has(&rt_small, "minimap"));
+
+    // Small document extending past the viewport: auto-shown.
+    let mut s_off = state();
+    s_off
+        .store
+        .document
+        .elements
+        .push(rect_at("a", 300.0, 300.0));
+    s_off
+        .store
+        .document
+        .elements
+        .push(rect_at("far", 2400.0, 1400.0));
+    let rt_off = rt_sized(s_off, 1280.0, 800.0);
+    assert!(has(&rt_off, "minimap"));
+    let minimap = rect_of(&rt_off, "minimap");
+    let status = rect_of(&rt_off, "status");
+    assert!(
+        !overlaps(minimap, status),
+        "status {status:?} overlaps minimap {minimap:?}"
+    );
+    assert!(
+        status[0] + status[2] <= minimap[0],
+        "status {status:?} should sit to the left of minimap {minimap:?}"
+    );
+
+    // >= 20 elements fully inside viewport: auto-shown.
+    let mut s_many = state();
+    for i in 0..20 {
+        s_many.store.document.elements.push(rect_at(
+            &format!("e{i}"),
+            200.0 + (i % 5) as f32 * 40.0,
+            200.0 + (i / 5) as f32 * 40.0,
+        ));
+    }
+    let rt_many = rt_sized(s_many, 1280.0, 800.0);
+    assert!(has(&rt_many, "minimap"));
+}
+
+#[test]
+fn minimap_toggles_via_button_shortcut_and_close_button() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    let mut rt = rt_sized(s, 1280.0, 800.0);
+    assert!(!has(&rt, "minimap"));
+
+    // Toggle on via bottom-left Map button.
+    click(&mut rt, "minimap-toggle");
+    assert!(has(&rt, "minimap"));
+
+    // Dismiss via the minimap's own × button.
+    click(&mut rt, "minimap-close");
+    assert!(!has(&rt, "minimap"));
+
+    // Toggle on and off via Alt+M shortcut.
+    let alt_m = rune::KeyEvent {
+        key: rune::Key::Text("m".into()),
+        mods: rune::Mods {
+            alt: true,
+            ..Default::default()
+        },
+    };
+    rt.key(alt_m.clone());
+    rt.frame(0.02);
+    assert!(has(&rt, "minimap"));
+    rt.key(alt_m);
+    rt.frame(0.02);
+    assert!(!has(&rt, "minimap"));
+}
+
+#[test]
+fn minimap_click_drag_double_click_and_wheel_navigate_without_leaking_to_canvas() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("origin", 0.0, 0.0));
+    s.store
+        .document
+        .elements
+        .push(rect_at("far", 3000.0, 2000.0));
+    s.minimap_visible = Some(true);
+    let mut rt = rt_sized(s, 1280.0, 800.0);
+    assert!(has(&rt, "minimap-canvas"));
+    let map = rect_of(&rt, "minimap-canvas");
+    let tf = rt.state.camera.minimap_transform().expect("transform set");
+
+    // 1. Click near bottom-right of minimap (near "far") -> centres camera there & doesn't select.
+    let target_local = [map[2] * 0.8, map[3] * 0.8];
+    let want_world = tf.map_to_world(target_local);
+    let click_x = map[0] + target_local[0];
+    let click_y = map[1] + target_local[1];
+    rt.pointer_down(click_x, click_y);
+    rt.pointer_up(click_x, click_y);
+    rt.frame(0.02);
+    let center_after_click = rt.state.screen_to_world(640.0, 400.0);
+    assert!(
+        (center_after_click[0] - want_world[0]).abs() < 5.0
+            && (center_after_click[1] - want_world[1]).abs() < 5.0,
+        "click jump missed: got {center_after_click:?}, want {want_world:?}"
+    );
+    assert!(
+        rt.state.selected.is_empty(),
+        "minimap click must not hit canvas"
+    );
+
+    // 2. Drag across minimap -> pans camera smoothly to the dragged world point.
+    let drag_end_local = [map[2] * 0.25, map[3] * 0.25];
+    let want_drag_world = tf.map_to_world(drag_end_local);
+    drag(
+        &mut rt,
+        [map[0] + map[2] * 0.7, map[1] + map[3] * 0.7],
+        [map[0] + drag_end_local[0], map[1] + drag_end_local[1]],
+    );
+    let center_after_drag = rt.state.screen_to_world(640.0, 400.0);
+    assert!(
+        (center_after_drag[0] - want_drag_world[0]).abs() < 5.0
+            && (center_after_drag[1] - want_drag_world[1]).abs() < 5.0,
+        "drag pan missed: got {center_after_drag:?}, want {want_drag_world:?}"
+    );
+    assert!(!rt.state.minimap_dragging);
+
+    // 3. Wheel over minimap -> zooms in around the mapped world point without panning away.
+    let zoom_before = rt.state.store.document.viewport.zoom;
+    let wheel_x = map[0] + map[2] * 0.5;
+    let wheel_y = map[1] + map[3] * 0.5;
+    let mapped_world = tf.map_to_world([map[2] * 0.5, map[3] * 0.5]);
+    let screen_before = rt.state.world_to_screen(mapped_world[0], mapped_world[1]);
+    rt.wheel_event(rune::WheelEvent::new(0.0, 120.0).at(wheel_x, wheel_y));
+    rt.frame(0.02);
+    assert!(
+        rt.state.store.document.viewport.zoom > zoom_before,
+        "wheel over minimap should zoom in"
+    );
+    let screen_after = rt.state.world_to_screen(mapped_world[0], mapped_world[1]);
+    assert!(
+        (screen_after[0] - screen_before[0]).abs() < 1.0
+            && (screen_after[1] - screen_before[1]).abs() < 1.0,
+        "wheel over minimap should keep the mapped world point fixed: {screen_before:?} -> {screen_after:?}"
+    );
+
+    // 4. Double-click on minimap -> Fit all content.
+    rt.pointer_down(wheel_x, wheel_y);
+    rt.pointer_up(wheel_x, wheel_y);
+    rt.frame(0.05);
+    rt.pointer_down(wheel_x, wheel_y);
+    rt.pointer_up(wheel_x, wheel_y);
+    rt.frame(0.05);
+    // After Fit, both origin (0,0) and far (3000,2000) lie inside the 1280x800 window.
+    let p0 = rt.state.world_to_screen(0.0, 0.0);
+    let p1 = rt.state.world_to_screen(3000.0, 2000.0);
+    assert!(
+        p0[0] >= 0.0 && p0[1] >= 0.0 && p1[0] <= 1280.0 && p1[1] <= 800.0,
+        "double-click should Fit all content: p0={p0:?}, p1={p1:?}"
+    );
+}
+
+#[test]
+fn right_side_panels_stay_clear_of_minimap_and_short_windows_hide_minimap() {
+    let mut s = state();
+    for i in 0..30 {
+        s.store
+            .document
+            .elements
+            .push(rect_at(&format!("r{i}"), i as f32 * 80.0, i as f32 * 40.0));
+    }
+    s.layers_panel = true;
+    let rt = rt_sized(s, 1280.0, 800.0);
+    let layers = rect_of(&rt, "layers-panel");
+    let minimap = rect_of(&rt, "minimap");
+    assert!(
+        !overlaps(layers, minimap) && layers[1] + layers[3] <= minimap[1],
+        "layers-panel {layers:?} overlaps minimap {minimap:?}"
+    );
+
+    // On short windows (< 520 pt) with a right-side panel open, minimap hides automatically.
+    let mut s_short = state();
+    for i in 0..25 {
+        s_short
+            .store
+            .document
+            .elements
+            .push(rect_at(&format!("r{i}"), i as f32 * 80.0, 0.0));
+    }
+    s_short.layers_panel = true;
+    let rt_short = rt_sized(s_short, 1000.0, 500.0);
+    assert!(!has(&rt_short, "minimap"));
+
+    // Same for ai-panel on normal and short windows.
+    let mut s_ai = state();
+    for i in 0..25 {
+        s_ai.store
+            .document
+            .elements
+            .push(rect_at(&format!("r{i}"), i as f32 * 80.0, 0.0));
+    }
+    s_ai.show_prompt(false);
+    let rt_ai = rt_sized(s_ai, 1280.0, 800.0);
+    let ai = rect_of(&rt_ai, "ai-panel");
+    let minimap = rect_of(&rt_ai, "minimap");
+    assert!(
+        !overlaps(ai, minimap) && ai[1] + ai[3] <= minimap[1],
+        "ai-panel {ai:?} overlaps minimap {minimap:?}"
+    );
 }

@@ -1,10 +1,118 @@
 //! The camera shared by presentation, the replay and export. World rectangles are
 //! `[left, top, right, bottom]`; a viewport maps world points to window points.
 use crate::scene::Viewport;
-use rune::{Live, LiveText};
+use rune::{Color, Live, LiveShape, LiveText, Shape};
 use std::cell::Cell;
 use std::f32::consts::PI;
 use std::time::{Duration, Instant};
+
+/// Affine mapping between world coordinates and minimap-local coordinates (`[0..map_w, 0..map_h]`).
+///
+/// Built from the document's padded content bounds rather than the live viewport so clusters stay
+/// anchored while the user pans and zooms.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MinimapTransform {
+    /// World centre mapped to the minimap's centre.
+    pub cx: f32,
+    pub cy: f32,
+    /// Uniform scale in minimap points per world unit (`> 0`).
+    pub scale: f32,
+    /// Minimap interior size `[width, height]` in points.
+    pub map_size: [f32; 2],
+}
+
+impl MinimapTransform {
+    /// Fit world `bounds` (`[left, top, right, bottom]`) into `map_size` with `margin_frac`
+    /// fractional padding on each side (e.g. `0.12` for 12%). Degenerate bounds are expanded to a
+    /// sensible minimum span so scale stays finite and well-behaved.
+    pub fn from_bounds(bounds: [f32; 4], map_size: [f32; 2], margin_frac: f32) -> Self {
+        let map_w = map_size[0].max(1.0);
+        let map_h = map_size[1].max(1.0);
+        let cx = (bounds[0] + bounds[2]) * 0.5;
+        let cy = (bounds[1] + bounds[3]) * 0.5;
+        let raw_w = (bounds[2] - bounds[0]).abs().max(100.0);
+        let raw_h = (bounds[3] - bounds[1]).abs().max(100.0);
+        let pad = 1.0 + 2.0 * margin_frac.max(0.0);
+        let span_w = raw_w * pad;
+        let span_h = raw_h * pad;
+        let scale = (map_w / span_w).min(map_h / span_h).max(1e-6);
+        Self {
+            cx,
+            cy,
+            scale,
+            map_size: [map_w, map_h],
+        }
+    }
+
+    #[inline]
+    pub fn world_to_map(&self, world: [f32; 2]) -> [f32; 2] {
+        [
+            self.map_size[0] * 0.5 + (world[0] - self.cx) * self.scale,
+            self.map_size[1] * 0.5 + (world[1] - self.cy) * self.scale,
+        ]
+    }
+
+    #[inline]
+    pub fn map_to_world(&self, map: [f32; 2]) -> [f32; 2] {
+        [
+            self.cx + (map[0] - self.map_size[0] * 0.5) / self.scale,
+            self.cy + (map[1] - self.map_size[1] * 0.5) / self.scale,
+        ]
+    }
+
+    /// Map the visible canvas viewport into a clamped `[left, top, width, height]` indicator box
+    /// inside the minimap, plus a boolean indicating whether the viewport centre drifted outside
+    /// the minimap's mapped region.
+    pub fn viewport_indicator(
+        &self,
+        viewport: &Viewport,
+        canvas_size: [f32; 2],
+    ) -> ([f32; 4], bool) {
+        let zoom = sane_zoom(viewport.zoom);
+        let cw = canvas_size[0].max(1.0);
+        let ch = canvas_size[1].max(1.0);
+        let world_left = -viewport.pan_x / zoom;
+        let world_top = -viewport.pan_y / zoom;
+        let world_right = (cw - viewport.pan_x) / zoom;
+        let world_bottom = (ch - viewport.pan_y) / zoom;
+        let [x0, y0] = self.world_to_map([world_left, world_top]);
+        let [x1, y1] = self.world_to_map([world_right, world_bottom]);
+        let [map_w, map_h] = self.map_size;
+        const INSET: f32 = 1.0;
+        const MIN_BOX: f32 = 8.0;
+        let max_w = (map_w - 2.0 * INSET).max(MIN_BOX);
+        let max_h = (map_h - 2.0 * INSET).max(MIN_BOX);
+        let cx = (x0 + x1) * 0.5;
+        let cy = (y0 + y1) * 0.5;
+        let off_board = cx < 0.0 || cx > map_w || cy < 0.0 || cy > map_h;
+        let w = (x1 - x0).abs().clamp(MIN_BOX, max_w);
+        let h = (y1 - y0).abs().clamp(MIN_BOX, max_h);
+        let left = (cx - w * 0.5).clamp(INSET, (map_w - INSET - w).max(INSET));
+        let top = (cy - h * 0.5).clamp(INSET, (map_h - INSET - h).max(INSET));
+        ([left, top, w, h], off_board)
+    }
+}
+
+fn build_viewport_indicator_shape(
+    mut shape: Shape,
+    tf: MinimapTransform,
+    viewport: &Viewport,
+    canvas_size: [f32; 2],
+    accent: Color,
+) -> Shape {
+    let ([left, top, w, h], off_board) = tf.viewport_indicator(viewport, canvas_size);
+    let fill = accent.alpha(if off_board { 0.22 } else { 0.14 });
+    let stroke = accent.alpha(if off_board { 1.0 } else { 0.85 });
+    let b = 1.5_f32.min(w * 0.5).min(h * 0.5);
+    shape = shape
+        .view_box(tf.map_size[0], tf.map_size[1])
+        .rect([left, top, w, h], fill)
+        .rect([left, top, w, b], stroke)
+        .rect([left, top + h - b, w, b], stroke)
+        .rect([left, top + b, b, (h - 2.0 * b).max(0.0)], stroke)
+        .rect([left + w - b, top + b, b, (h - 2.0 * b).max(0.0)], stroke);
+    shape
+}
 
 /// Empty space kept around a fitted slide, in window points. Presentation now uses its own
 /// proportional margin, so this is kept for replay and export callers.
@@ -138,7 +246,7 @@ pub const ZOOM_SETTLE: Duration = Duration::from_millis(150);
 /// How long a pan may rest in overview draft mode before the camera hands back to the crisp tile
 /// layer. During a fast pan the overview layer carries the view at half resolution; once motion
 /// stops for this long, crisp tiles fade straight back in.
-pub const PAN_SETTLE: Duration = Duration::from_millis(120);
+pub const PAN_SETTLE: Duration = Duration::from_millis(150);
 
 /// Overview tiles are rasterized at half the crisp tile zoom, covering 4x the world area per
 /// tile so long pans traverse far fewer cache misses.
@@ -249,6 +357,15 @@ pub struct InteractiveCamera {
     snap_h_offset: Live<[f32; 2]>,
     /// Live opacity of the horizontal snap guide line (`1.0` when active, `0.0` when hidden).
     snap_h_opacity: Live<f32>,
+    /// Live viewport indicator rectangle drawn over the minimap's cached schematic without a view
+    /// rebuild on pan/zoom.
+    minimap_viewport: LiveShape,
+    /// Current world-to-minimap mapping (`None` while the minimap is hidden or empty).
+    minimap_transform: Cell<Option<MinimapTransform>>,
+    /// Main canvas size used to compute the minimap's viewport indicator.
+    minimap_canvas_size: Cell<[f32; 2]>,
+    /// Accent colour for the minimap's viewport indicator.
+    minimap_accent: Cell<Color>,
 }
 
 impl Default for InteractiveCamera {
@@ -285,6 +402,10 @@ impl InteractiveCamera {
             snap_v_opacity: Live::new(0.0),
             snap_h_offset: Live::new([0.0, 0.0]),
             snap_h_opacity: Live::new(0.0),
+            minimap_viewport: LiveShape::default(),
+            minimap_transform: Cell::new(None),
+            minimap_canvas_size: Cell::new([1200.0, 800.0]),
+            minimap_accent: Cell::new(Color::TRANSPARENT),
         }
     }
 
@@ -382,6 +503,43 @@ impl InteractiveCamera {
         &self.snap_h_opacity
     }
 
+    /// Live viewport indicator shape painted over the minimap's cached schematic.
+    pub fn minimap_viewport(&self) -> &LiveShape {
+        &self.minimap_viewport
+    }
+
+    /// The world-to-minimap transform published by the most recent view (`None` when hidden).
+    pub fn minimap_transform(&self) -> Option<MinimapTransform> {
+        self.minimap_transform.get()
+    }
+
+    /// Publish the minimap's world-to-map transform, window canvas size and accent colour, and
+    /// immediately synchronize the live viewport indicator to `viewport`.
+    pub fn set_minimap_context(
+        &self,
+        transform: Option<MinimapTransform>,
+        canvas_size: [f32; 2],
+        accent: Color,
+        viewport: &Viewport,
+    ) {
+        self.minimap_transform.set(transform);
+        self.minimap_canvas_size.set(canvas_size);
+        self.minimap_accent.set(accent);
+        self.update_minimap_viewport(viewport);
+    }
+
+    /// Rebuild the minimap's live viewport indicator in-place (zero allocation after warmup).
+    fn update_minimap_viewport(&self, viewport: &Viewport) {
+        let Some(tf) = self.minimap_transform.get() else {
+            return;
+        };
+        let canvas_size = self.minimap_canvas_size.get();
+        let accent = self.minimap_accent.get();
+        self.minimap_viewport.update(|shape| {
+            build_viewport_indicator_shape(shape, tf, viewport, canvas_size, accent)
+        });
+    }
+
     /// Whether the live zoom has moved away from the zoom the tiles were built for, so a crisp
     /// rebuild is still owed.
     pub fn is_zoom_settling(&self) -> bool {
@@ -463,6 +621,7 @@ impl InteractiveCamera {
         let tile_zoom = self.tile_zoom.get();
         self.grid_offset
             .set(grid_offset_for(pan[0], pan[1], grid_spacing(tile_zoom)));
+        self.update_minimap_viewport(viewport);
         if zoom != self.live_zoom.get() {
             self.live_zoom.set(zoom);
             self.zoom_changed_at.set(Some(now));
@@ -512,6 +671,7 @@ impl InteractiveCamera {
         self.publish_label(zoom);
         self.end_pan_draft();
         self.align_tiles(zoom, pan);
+        self.update_minimap_viewport(viewport);
     }
 
     /// Take note of a committed `view()`. Overlays positioned in window points at this viewport
@@ -538,6 +698,7 @@ impl InteractiveCamera {
         let tile_zoom = self.tile_zoom.get();
         self.grid_offset
             .set(grid_offset_for(pan[0], pan[1], grid_spacing(tile_zoom)));
+        self.update_minimap_viewport(viewport);
         if zoom != self.live_zoom.get() {
             // A view that changed the zoom without a live gesture (a programmatic move that did
             // not call `snap_tile_zoom`) still owes a crisp rebuild once it rests.

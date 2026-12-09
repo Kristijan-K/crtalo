@@ -589,6 +589,10 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 toggle_popover(s, Popover::FileMenu, AppState::open_file_menu);
                 true
             }
+            "m" => {
+                s.run(Command::ToggleMinimap, tx);
+                true
+            }
             "d" => {
                 if !s.changes.is_empty() {
                     s.toggle_changes();
@@ -777,6 +781,7 @@ impl AppState {
         if !focused {
             self.space_held = false;
             self.space_pan = None;
+            self.minimap_dragging = false;
         }
     }
 

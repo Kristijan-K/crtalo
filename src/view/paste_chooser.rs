@@ -155,7 +155,7 @@ pub(super) fn paste_chooser(
             "chrome-toolbar",
             "chrome-settings",
             "chrome-navigation",
-            "chrome-assist",
+            "minimap",
             "style-panel",
             "layers-panel",
             "history-panel",

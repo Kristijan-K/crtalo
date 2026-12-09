@@ -22,8 +22,8 @@
 //!   slices on either side of it keep their textures.
 
 use super::{
-    RenderContext, Theme, append_batched_vector, can_batch_vector, element_fingerprint,
-    is_pixels_element, paint_order, render_element_into_tile,
+    RenderContext, Theme, append_batched_vector_clipped, can_batch_vector, element_fingerprint,
+    is_pixels_element, paint_order, render_element_into_tile, render_element_into_tile_clipped,
 };
 use crate::assets::Picture;
 use crate::geometry::{self, Index, Point};
@@ -37,11 +37,12 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
-/// Side of one tile in device pixels. At 1x that is 380 points, so even with `+1px` floor/ceil
-/// expansion on a fractional pan (`381 <= 384`) it stays inside Rune's 64px texture bucket
-/// (`384×384` `Rgba16Float` = 1.125 MiB). Rune's 64 MiB cache budget then holds 56 tiles instead
-/// of spilling into the 576px (2.65 MiB) bucket.
-pub const TILE_PX: f32 = 380.0;
+/// Side of one tile in device pixels. At 1x that is 508 points, so even with `+1px` floor/ceil
+/// expansion on a fractional pan (`509 <= 512`) it stays inside Rune's 64px texture bucket
+/// (`512×512`, 1 MiB at 4 B/px on SDR or 2 MiB on HDR). Rune's 32 MiB SDR cache budget then
+/// holds 32 tiles instead of spilling into the 576px bucket while keeping tile count and
+/// cross-tile element duplication low.
+pub const TILE_PX: f32 = 508.0;
 
 /// A defensive cap on how many tiles one axis may cover. An ordinary viewport needs a handful;
 /// past this a corrupted viewport would ask for millions of tiles.
@@ -49,25 +50,25 @@ const MAX_TILE_SPAN: i32 = 64;
 
 /// The most tiles a live zoom gesture may mount.
 ///
-/// A 380-device-pixel tile sits in the `384×384` `Rgba16Float` bucket (~1.125 MiB), and Rune's
-/// cache budget is 64 MiB (~56 tiles), so zooming out while the tiles still carry the old tile
-/// zoom stays safely inside the budget instead of evicting cached slices and mounting a screenful
-/// in one frame. The live range keeps the tiles nearest the window up to this many; the settle
-/// rebuilds at the new tile zoom, where the same window needs a handful.
-const MAX_LIVE_ZOOM_TILES: usize = 48;
+/// A 508-device-pixel tile sits in the `512×512` bucket (1 MiB at 4 B/px on SDR), and Rune's
+/// default cache budget is 32 MiB (32 tiles), so zooming out while the tiles still carry the old
+/// tile zoom stays safely inside the budget instead of evicting cached slices and mounting a
+/// screenful in one frame. The live range keeps the tiles nearest the window up to this many;
+/// the settle rebuilds at the new tile zoom, where the same window needs a handful.
+const MAX_LIVE_ZOOM_TILES: usize = 30;
 
 /// The side of one tile in window points, for a window at `display_scale` (2 on a HiDPI screen).
 ///
-/// Tiles are sized in device pixels so every cached texture costs the same memory: 380 points at
-/// 1x, 190 points at 2x, and ~126.7 points at 3x are all ~380 device pixels and stay inside the
-/// `384×384` (~1.125 MiB) `Rgba16Float` bucket even with fractional pan rounding.
+/// Tiles are sized in device pixels so every cached texture costs the same memory: 508 points at
+/// 1x, 254 points at 2x, and ~169.3 points at 3x are all ~508 device pixels and stay inside the
+/// `512×512` bucket even with fractional pan rounding.
 pub fn tile_points(display_scale: f32) -> f32 {
     let scale = if display_scale.is_finite() {
         display_scale.max(1.0)
     } else {
         1.0
     };
-    (TILE_PX / scale).clamp(95.0, TILE_PX)
+    (TILE_PX / scale).clamp(127.0, TILE_PX)
 }
 
 /// A zoom usable for rasterization: finite, positive, and inside the range the document format
@@ -169,6 +170,8 @@ struct TileState {
     /// The inputs of the last `sync_content`, as one word. A commit that sends the same inputs
     /// again returns before rebuilding anything.
     last_sync_key: Option<u64>,
+    /// The `content_key` for which all eligible `INK_SHAPES` entries have been pre-warmed.
+    prewarm_done_key: Option<u64>,
     visible_range: [i32; 4],
     has_range: bool,
     content_gen: u64,
@@ -189,6 +192,7 @@ impl Default for TileState {
             snapshot: None,
             prepared: HashMap::new(),
             last_sync_key: None,
+            prewarm_done_key: None,
             visible_range: [0; 4],
             has_range: false,
             content_gen: 0,
@@ -280,6 +284,43 @@ impl TileSource {
         ) != state.visible_range
     }
 
+    /// Pre-build cold `INK_SHAPES` entries nearest the current viewport centre for the active
+    /// snapshot within `budget`. Returns `true` while more cold entries remain (so an idle poll
+    /// can schedule another tick), and returns `false` in O(1) once the snapshot is warm.
+    #[allow(dead_code)]
+    pub fn prewarm_ink(&self, budget: std::time::Duration) -> bool {
+        let (doc, center, theme, mine, tile_zoom, content_key) = {
+            let state = self.state.borrow();
+            let Some(snapshot) = state.snapshot.as_ref() else {
+                return false;
+            };
+            if state.prewarm_done_key == Some(snapshot.content_key) {
+                return false;
+            }
+            (
+                Rc::clone(&snapshot.document),
+                state.viewport_center,
+                snapshot.theme,
+                snapshot.mine,
+                snapshot.tile_zoom,
+                snapshot.content_key,
+            )
+        };
+        let more =
+            super::prewarm_ink_step_at_zoom(&doc, center, &theme, mine.as_ref(), tile_zoom, budget);
+        if !more {
+            let mut state = self.state.borrow_mut();
+            if state
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| s.content_key == content_key)
+            {
+                state.prewarm_done_key = Some(content_key);
+            }
+        }
+        more
+    }
+
     /// The number of elements in the current snapshot, or zero before the first sync.
     pub fn element_count(&self) -> usize {
         self.state
@@ -289,10 +330,39 @@ impl TileSource {
             .map_or(0, |s| s.document.elements.len())
     }
 
-    /// Tell the tile source whether an interactive pan gesture is in flight, so entering margin
-    /// tiles stream in smoothly under a tighter mount budget.
+    /// Tell the tile source whether an interactive pan gesture is in flight. While panning,
+    /// recently exited tiles stay mounted inside a one-tile hysteresis band so back-and-forth pans
+    /// avoid redundant `VirtualItems` remounts; when the pan ends, off-range tiles are pruned.
     pub fn set_panning(&self, panning: bool) {
-        self.state.borrow_mut().panning = panning;
+        let mut guard = self.state.borrow_mut();
+        let state = &mut *guard;
+        let was_panning = state.panning;
+        state.panning = panning;
+        if was_panning && !panning && state.has_range {
+            let [x0, y0, x1, y1] = state.visible_range;
+            let leaving: Vec<(i32, i32)> = state
+                .by_tile
+                .keys()
+                .copied()
+                .filter(|&(tx, ty)| tx < x0 || tx > x1 || ty < y0 || ty > y1)
+                .collect();
+            if !leaving.is_empty() {
+                for coord in leaving {
+                    if let Some(keys) = state.by_tile.remove(&coord) {
+                        for key in keys {
+                            state.tiles.remove(&key);
+                        }
+                    }
+                }
+                let keys = ordered_keys(&state.by_tile);
+                let changed = state.keys != keys;
+                state.keys = keys;
+                drop(guard);
+                if changed {
+                    self.version.set(self.version.get().wrapping_add(1));
+                }
+            }
+        }
     }
 
     /// Drop all mounted tiles and snapshot state, bumping the version if any keys were mounted.
@@ -308,6 +378,7 @@ impl TileSource {
         state.visible_range = [0; 4];
         state.has_range = false;
         state.last_sync_key = None;
+        state.prewarm_done_key = None;
         state.overview = false;
         drop(guard);
         if had_keys {
@@ -630,11 +701,18 @@ impl TileSource {
                 state.by_tile.insert(coord, keys);
             }
         }
+        let pad = i32::from(state.panning && !state.overview);
+        let [kx0, ky0, kx1, ky1] = [
+            x0.saturating_sub(pad),
+            y0.saturating_sub(pad),
+            x1.saturating_add(pad),
+            y1.saturating_add(pad),
+        ];
         let leaving: Vec<(i32, i32)> = state
             .by_tile
             .keys()
             .copied()
-            .filter(|&(tx, ty)| tx < x0 || tx > x1 || ty < y0 || ty > y1)
+            .filter(|&(tx, ty)| tx < kx0 || tx > kx1 || ty < ky0 || ty > ky1)
             .collect();
         for coord in leaving {
             if let Some(keys) = state.by_tile.remove(&coord) {
@@ -680,17 +758,17 @@ impl VirtualItems for TileSource {
         build_slice(state, snapshot, entry)
     }
 
-    /// Mount every tile of an ordinary viewport at once, and budget the long sweeps a very large
-    /// screen, a pan, or a zoom-out can produce. A budgeted mount fills nearest-first on later
-    /// frames; during a pan entering margin tiles stream in smoothly, and a zoom-out's wider ring
-    /// mounts fewer per frame so it never fills the cache in one frame.
+    /// Mount every tile of an ordinary viewport (including its 1-tile margin) in one commit, so a
+    /// pan crossing bumps Rune's `commit_gen` once instead of defeating `RasterPass::Elide` across
+    /// consecutive frames and leaving entering corner tiles blank. Coarse overview tiles (each
+    /// covering 4x world area) and very wide sweeps beyond `MAX_LIVE_ZOOM_TILES` are still budgeted.
     fn mount_budget(&self) -> Option<usize> {
         let state = self.state.borrow();
         let keys = state.keys.len();
-        if state.panning && keys > 12 {
+        if state.overview && keys > 4 {
             return Some(4);
         }
-        (keys > 24).then_some(if keys > MAX_LIVE_ZOOM_TILES { 6 } else { 10 })
+        (keys > MAX_LIVE_ZOOM_TILES).then_some(12)
     }
 
     fn mount_priority(&self, key: &str) -> f32 {
@@ -1383,10 +1461,11 @@ fn live_range(viewport: &Viewport, size: [f32; 2], world_tile: f32, tile_zoom: f
     }
 }
 
-/// The tile range coarse overview tiles cover while panning: a full coarse-tile margin around the
-/// viewport so fast swipes stay covered without blanks, bounded to [`MAX_LIVE_ZOOM_TILES`].
+/// The tile range coarse overview tiles cover while panning: each overview tile already spans
+/// 2× the world width and height of a crisp tile, so covering the viewport with no extra margin
+/// ring avoids building and rasterizing 4× the visible area on draft entry.
 fn overview_range(viewport: &Viewport, size: [f32; 2], world_tile: f32) -> [i32; 4] {
-    clamp_live_range(tile_range_margin(viewport, size, world_tile, 1))
+    clamp_live_range(tile_range_margin(viewport, size, world_tile, 0))
 }
 
 fn range_for_state(
@@ -1698,11 +1777,19 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
     if entry.cached {
         container = container.cache_key(entry.hash);
     }
+    let fringe = 2.0 / state.tile_zoom.max(1e-4);
+    let tile_world = [
+        entry.origin[0] - fringe,
+        entry.origin[1] - fringe,
+        entry.origin[0] + state.world_tile + fringe,
+        entry.origin[1] + state.world_tile + fringe,
+    ];
+    let tile_clip = [-2.0, -2.0, state.tile_px + 2.0, state.tile_px + 2.0];
     let mut children = Vec::new();
     let mut batch = Shape::new();
     for prepared in &entry.elements {
         if can_batch_vector(&prepared.element) {
-            batch = append_batched_vector(
+            batch = append_batched_vector_clipped(
                 batch,
                 &prepared.element,
                 &prepared.strokes,
@@ -1710,6 +1797,7 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
                 state.tile_zoom,
                 &snapshot.theme,
                 snapshot.document.version,
+                Some(tile_clip),
             );
             continue;
         }
@@ -1717,11 +1805,12 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
             children.push(
                 canvas(std::mem::take(&mut batch))
                     .absolute(0.0, 0.0)
-                    .size(state.tile_px, state.tile_px),
+                    .size(state.tile_px, state.tile_px)
+                    .pixel_snap(false),
             );
         }
         let scope_prefix = if state.overview { "overview" } else { "tile" };
-        children.push(render_element_into_tile(
+        children.push(render_element_into_tile_clipped(
             &prepared.element,
             &prepared.strokes,
             entry.origin,
@@ -1734,13 +1823,15 @@ fn build_slice(state: &TileState, snapshot: &Snapshot, entry: &TileEntry) -> El 
             prepared.link_error.clone(),
             prepared.fingerprint,
             &format!("{scope_prefix}-{}-{}", entry.tx, entry.ty),
+            Some(tile_world),
         ));
     }
     if !batch.is_empty() {
         children.push(
             canvas(batch)
                 .absolute(0.0, 0.0)
-                .size(state.tile_px, state.tile_px),
+                .size(state.tile_px, state.tile_px)
+                .pixel_snap(false),
         );
     }
     container.children(children)

@@ -12,6 +12,8 @@ pub(crate) use cards::{
 };
 #[cfg(test)]
 pub(crate) use ink::ink_builds;
+#[allow(unused_imports)]
+pub(crate) use ink::{prewarm_ink_step, prewarm_ink_step_at_zoom};
 pub(crate) mod text;
 
 use crate::assets::{Assets, Picture};
@@ -204,6 +206,15 @@ struct Local {
     /// Drawn in world units under a view box, so that the zoom sizes the wrapper and the drawing
     /// does not depend on it. See `ink::zoom_free`.
     unit: bool,
+    /// Discrete detail tier for freehand ink (`0` = full detail for `zoom > 0.5`, `1` = coarse
+    /// zoomed-out detail for `zoom <= 0.5`).
+    lod: u8,
+    /// When rendering into a spatial tile, the tile's padded world rectangle `[x0, y0, x1, y1]`,
+    /// used to skip expanded chart/timeline sub-elements wholly outside this tile.
+    tile_world: Option<[f32; 4]>,
+    /// The same tile rectangle expressed in this `Local`'s coordinates, used to cull individual
+    /// ink areas and polyline segments wholly outside this tile.
+    tile_clip: Option<[f32; 4]>,
 }
 
 impl Local {
@@ -416,6 +427,9 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
             scroll: markdown_scroll(context, e),
             link_error,
             unit,
+            lod: ink::ink_lod(zoom),
+            tile_world: None,
+            tile_clip: None,
         };
         let picture = picture_of(context, e);
         let version = element_version(
@@ -448,11 +462,16 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
                 context.mine,
             ))
         });
+        let opacity = if ink::bakes_element_opacity(e, &theme) {
+            1.0
+        } else {
+            e.style.opacity
+        };
         root = root.child(
             el().key(format!("element-{}", e.id))
                 .absolute(x, y)
                 .size(live_size[0], live_size[1])
-                .layer_opacity(e.style.opacity)
+                .layer_opacity(opacity)
                 .child(body),
         );
     }
@@ -610,8 +629,9 @@ pub(crate) fn can_batch_vector(e: &Element) -> bool {
 }
 
 /// The tile-local `Local` a batch draws through. Size and scroll are not read by the shape
-/// builders; `origin` and `zoom` are what make the ops land where `element` puts them.
-fn batch_local(origin: Point, zoom: f32) -> Local {
+/// builders; `origin`, `zoom`, and `tile_clip` are what make the ops land where `element` puts
+/// them while dropping segments wholly outside the tile.
+fn batch_local(origin: Point, zoom: f32, tile_clip: Option<[f32; 4]>) -> Local {
     Local {
         origin,
         zoom,
@@ -619,6 +639,37 @@ fn batch_local(origin: Point, zoom: f32) -> Local {
         scroll: None,
         link_error: None,
         unit: false,
+        lod: ink::ink_lod(zoom),
+        tile_world: None,
+        tile_clip,
+    }
+}
+
+/// The `Local` transform an ink element uses inside [`render_element_into_tile_clipped`], shared
+/// with [`ink::prewarm_ink_step_at_zoom`] so pre-warmed entries always build the exact `ink_key`
+/// that tile rendering looks up.
+fn ink_local(e: &Element, strokes: &[Vec<Point>], zoom: f32) -> Local {
+    let b = fringe(geometry::painted_bounds(e, strokes), zoom);
+    let live_size = [
+        ((b[2] - b[0]) * zoom).max(1.0),
+        ((b[3] - b[1]) * zoom).max(1.0),
+    ];
+    let unit = ink::zoom_free(e);
+    let draw_zoom = if unit { 1.0 } else { zoom };
+    Local {
+        origin: [b[0], b[1]],
+        zoom: draw_zoom,
+        size: if unit {
+            [(b[2] - b[0]).max(1e-3), (b[3] - b[1]).max(1e-3)]
+        } else {
+            live_size
+        },
+        scroll: None,
+        link_error: None,
+        unit,
+        lod: ink::ink_lod(zoom),
+        tile_world: None,
+        tile_clip: None,
     }
 }
 
@@ -626,6 +677,7 @@ fn batch_local(origin: Point, zoom: f32) -> Local {
 /// the tile's, so the ops land exactly where [`element`] would put them at that zoom. The
 /// element must pass [`can_batch_vector`]; anything else is left untouched.
 #[allow(clippy::too_many_arguments)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn append_batched_vector(
     shape: Shape,
     e: &Element,
@@ -635,10 +687,26 @@ pub(crate) fn append_batched_vector(
     theme: &Theme,
     version: u32,
 ) -> Shape {
+    append_batched_vector_clipped(shape, e, strokes, origin, zoom, theme, version, None)
+}
+
+/// Like [`append_batched_vector`], optionally culling polyline segments outside `tile_clip` (in
+/// tile-local points).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn append_batched_vector_clipped(
+    shape: Shape,
+    e: &Element,
+    strokes: &[Vec<Point>],
+    origin: Point,
+    zoom: f32,
+    theme: &Theme,
+    version: u32,
+    tile_clip: Option<[f32; 4]>,
+) -> Shape {
     if !can_batch_vector(e) {
         return shape;
     }
-    let local = batch_local(origin, zoom);
+    let local = batch_local(origin, zoom, tile_clip);
     match e.kind.as_str() {
         // Never reached: `can_batch_vector` refuses ink. Kept so that the match stays exhaustive.
         "freehand" if ink::wants_ink(e) => shape,
@@ -682,6 +750,42 @@ pub(crate) fn render_element_into_tile(
     // tile, and memo ids are not scoped by the tree, so each mounted copy needs its own.
     memo_scope: &str,
 ) -> El {
+    render_element_into_tile_clipped(
+        e,
+        strokes,
+        tile_origin,
+        zoom,
+        theme,
+        picture,
+        version,
+        mine,
+        scroll,
+        link_error,
+        fingerprint,
+        memo_scope,
+        None,
+    )
+}
+
+/// Like [`render_element_into_tile`], with an optional padded world rectangle `tile_world` so
+/// large elements spanning multiple tiles cull sub-polygons, stroke segments, and expanded
+/// chart/timeline sub-elements wholly outside this tile.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_element_into_tile_clipped(
+    e: &Element,
+    strokes: &[Vec<Point>],
+    tile_origin: Point,
+    zoom: f32,
+    theme: &Theme,
+    picture: Option<&Picture>,
+    version: u32,
+    mine: Option<&crate::ink::HandProfile>,
+    scroll: Option<f32>,
+    link_error: Option<String>,
+    fingerprint: u64,
+    memo_scope: &str,
+    tile_world: Option<[f32; 4]>,
+) -> El {
     let b = fringe(geometry::painted_bounds(e, strokes), zoom);
     let live_size = [
         ((b[2] - b[0]) * zoom).max(1.0),
@@ -690,6 +794,14 @@ pub(crate) fn render_element_into_tile(
     // Freehand ink is drawn in world units, so a tile at any zoom shares its drawing.
     let unit = ink::zoom_free(e);
     let draw_zoom = if unit { 1.0 } else { zoom };
+    let tile_clip = tile_world.map(|tw| {
+        [
+            (tw[0] - b[0]) * draw_zoom,
+            (tw[1] - b[1]) * draw_zoom,
+            (tw[2] - b[0]) * draw_zoom,
+            (tw[3] - b[1]) * draw_zoom,
+        ]
+    });
     let local = Local {
         origin: [b[0], b[1]],
         zoom: draw_zoom,
@@ -701,10 +813,40 @@ pub(crate) fn render_element_into_tile(
         scroll: tile_scroll(e, scroll),
         link_error,
         unit,
+        lod: ink::ink_lod(zoom),
+        tile_world,
+        tile_clip,
+    };
+    let opacity = if ink::bakes_element_opacity(e, theme) {
+        1.0
+    } else {
+        e.style.opacity
+    };
+    let wrapper = el()
+        .key(format!("element-{}", e.id))
+        .absolute(
+            (b[0] - tile_origin[0]) * zoom,
+            (b[1] - tile_origin[1]) * zoom,
+        )
+        .size(live_size[0], live_size[1])
+        .layer_opacity(opacity);
+    // Pure freehand ink is already cached as pre-triangulated `Arc<Area>` pieces in `INK_SHAPES`;
+    // attaching its `canvas` directly avoids an extra `rune::memo` wrapper node per tile copy.
+    if e.kind == "freehand" && ink::wants_ink(e) && e.label.is_none() {
+        return wrapper.children(element(&local, e, theme, strokes, picture, version, mine));
+    }
+    let memo_version = match tile_world {
+        Some(tw) => {
+            let mut h = DefaultHasher::new();
+            fingerprint.hash(&mut h);
+            tw.map(f32::to_bits).hash(&mut h);
+            h.finish()
+        }
+        None => fingerprint,
     };
     // The same memo key and version [`document`] uses, scoped by the tile's own keyed container,
     // so a rebuilt tile reuses every element whose drawing did not change.
-    let body = rune::memo(format!("{memo_scope}-draw-{}", e.id), fingerprint, || {
+    let body = rune::memo(format!("{memo_scope}-draw-{}", e.id), memo_version, || {
         let body = el().absolute(0.0, 0.0);
         let body = if unit {
             body.w_full().h_full()
@@ -713,14 +855,7 @@ pub(crate) fn render_element_into_tile(
         };
         body.children(element(&local, e, theme, strokes, picture, version, mine))
     });
-    el().key(format!("element-{}", e.id))
-        .absolute(
-            (b[0] - tile_origin[0]) * zoom,
-            (b[1] - tile_origin[1]) * zoom,
-        )
-        .size(live_size[0], live_size[1])
-        .layer_opacity(e.style.opacity)
-        .child(body)
+    wrapper.child(body)
 }
 
 /// The cache key for one element inside a tile: the same value [`document`] memoizes its
@@ -970,6 +1105,7 @@ fn expanded_parts(
         elements: children.to_vec(),
     };
     let index = Index::new(&document);
+    let tile_world = local.tile_world;
     document
         .elements
         .iter()
@@ -979,6 +1115,12 @@ fn expanded_parts(
             } else {
                 Vec::new()
             };
+            if let Some(tile) = tile_world {
+                let b = geometry::painted_bounds(child, &strokes);
+                if b[2] < tile[0] || b[0] > tile[2] || b[3] < tile[1] || b[1] > tile[3] {
+                    return Vec::new();
+                }
+            }
             element(local, child, theme, &strokes, None, version, mine)
         })
         .collect()
@@ -994,6 +1136,11 @@ fn turn(card: El, e: &Element) -> El {
 }
 
 fn label(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
+    if text::should_greek(geometry::font_size(e), local.zoom) {
+        let bars = text::greek_in_box(e, theme.label(e), local.zoom)?;
+        let [x, y] = local.at([e.x, e.y]);
+        return Some(turn(bars.absolute(x, y), e));
+    }
     let placed = text::place(e)?;
     let [x, y] = local.at([e.x, e.y]);
     let content = placed.el(local.zoom, theme.label(e), [0.0, 0.0]);
@@ -1058,11 +1205,18 @@ fn element_version(
     doc_version: u32,
     mine: Option<&crate::ink::HandProfile>,
 ) -> u64 {
-    // Freehand ink is drawn in world units, so a zoom change rebuilds nothing for it.
-    let draw_zoom = if ink::zoom_free(e) { 1.0 } else { zoom };
+    // Freehand ink is drawn in world units inside its LOD tier, so a zoom change within the same
+    // tier rebuilds nothing for it.
+    let zoom_free = ink::zoom_free(e);
+    let draw_zoom = if zoom_free { 1.0 } else { zoom };
     let mut version = DefaultHasher::new();
     fingerprint(e, &mut version);
-    (theme, draw_zoom.to_bits()).hash(&mut version);
+    (
+        theme,
+        draw_zoom.to_bits(),
+        zoom_free.then(|| ink::ink_lod(zoom)),
+    )
+        .hash(&mut version);
     // A scrolled card is another drawing, so its scroll is part of what it was drawn from.
     scroll.map(f32::to_bits).hash(&mut version);
     if e.kind == "freehand" || e.kind == "timeline" || e.kind == "chart" {
