@@ -415,6 +415,12 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                 &p,
                 s.store.document.embed_assets,
                 s.scenes_layer,
+                s.store
+                    .document
+                    .meta
+                    .slides
+                    .as_ref()
+                    .is_some_and(|slides| slides.auto_advance),
                 &s.menu_previews,
                 s.menu_thumbs.as_ref(),
             ))
