@@ -37,6 +37,9 @@ pub(crate) fn state() -> AppState {
         style_drag: None,
         renaming: None,
         layers_panel: false,
+        minimap_visible: None,
+        minimap_dragging: false,
+        minimap_shown_last_view: Cell::new(false),
         scenes_layer: false,
         scene_suggestions: None,
         style_more: false,
@@ -8082,6 +8085,12 @@ fn tool_brush_arrange_and_chrome_hotkeys_work_without_conflicts() {
     let layers0 = s.layers_panel;
     press(&mut s, &mut tx, text("L"), shift);
     assert_eq!(s.layers_panel, !layers0);
+
+    assert_eq!(s.minimap_visible, None);
+    press(&mut s, &mut tx, text("m"), alt);
+    assert_eq!(s.minimap_visible, Some(true));
+    press(&mut s, &mut tx, text("m"), alt);
+    assert_eq!(s.minimap_visible, Some(false));
 
     let scenes0 = s.scenes_layer;
     press(&mut s, &mut tx, text("S"), shift);
