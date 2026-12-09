@@ -708,6 +708,8 @@ pub struct LocalHost {
     pub looks: Vec<geometry::Rect>,
     /// The person's own hand, drawn for `hand: "mine"` in pictures for the model.
     pub mine: Option<crate::ink::HandProfile>,
+    /// OpenCode settings, when image generation is enabled for this run.
+    pub ai: Option<crate::ai::Settings>,
 }
 
 impl LocalHost {
@@ -720,6 +722,7 @@ impl LocalHost {
             changes: Vec::new(),
             looks: Vec::new(),
             mine: crate::app::hand::saved(),
+            ai: None,
         }
     }
 }
@@ -766,6 +769,13 @@ impl Host for LocalHost {
     }
     fn looked(&mut self, world: geometry::Rect) {
         self.looks.push(world);
+    }
+    fn generate_image(&mut self, request: &super::GenerateImageRequest) -> Result<Vec<u8>, String> {
+        let settings = self
+            .ai
+            .as_ref()
+            .ok_or("Image generation is not available here")?;
+        crate::ai::generate_image(settings, Some(&self.directory), request)
     }
 }
 

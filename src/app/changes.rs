@@ -1,6 +1,6 @@
 //! What an AI run changed: the elements it added, changed and removed. The set is kept from the
-//! run's commit until the next edit, so the canvas can outline them (green added, amber changed,
-//! faint dashed ghosts where removed elements were).
+//! run's commit until the next edit, so the canvas can outline them on demand (green added,
+//! amber changed, faint dashed ghosts where removed elements were).
 use crate::geometry::{self, Index};
 use crate::scene::{Document, Element};
 use std::collections::{BTreeSet, HashMap};
@@ -12,7 +12,8 @@ pub struct ChangeSet {
     pub removed: BTreeSet<String>,
     /// Where the removed elements were: world rectangles (left, top, right, bottom).
     pub ghosts: Vec<[f32; 4]>,
-    /// Whether the outlines are drawn. The toggle turns them off without forgetting them.
+    /// Whether the outlines are drawn. Starts hidden and is shown on demand via Alt+D or the
+    /// status bar toggle.
     pub shown: bool,
 }
 
@@ -26,10 +27,7 @@ impl ChangeSet {
 pub fn between(before: &Document, after: &Document) -> ChangeSet {
     let old: HashMap<&str, &Element> = before.elements.iter().map(|e| (e.id.as_str(), e)).collect();
     let new: HashMap<&str, &Element> = after.elements.iter().map(|e| (e.id.as_str(), e)).collect();
-    let mut set = ChangeSet {
-        shown: true,
-        ..ChangeSet::default()
-    };
+    let mut set = ChangeSet::default();
     for e in &after.elements {
         match old.get(e.id.as_str()) {
             None => {
@@ -73,7 +71,7 @@ mod tests {
         assert_eq!(set.changed.iter().collect::<Vec<_>>(), vec!["move"]);
         assert_eq!(set.removed.iter().collect::<Vec<_>>(), vec!["gone"]);
         assert_eq!(set.ghosts.len(), 1);
-        assert!(set.shown);
+        assert!(!set.shown);
         assert!(!set.is_empty());
     }
 

@@ -13,6 +13,7 @@ mod crop_check;
 mod diagram;
 mod draft;
 mod draw;
+mod generate;
 pub mod geometry;
 pub mod legacy;
 pub mod live;
@@ -159,6 +160,7 @@ impl Mode {
                 "shapes",
                 "diagram",
                 "place",
+                "generate_image",
                 "pins",
                 "scenes",
                 "callouts",
@@ -190,6 +192,7 @@ impl Mode {
                 "revise",
                 "edit_content",
                 "place",
+                "generate_image",
                 "pins",
                 "scenes",
                 "callouts",
@@ -331,6 +334,16 @@ pub struct LookRequest<'a> {
     pub only: Vec<String>,
 }
 
+/// Request to generate or edit an image with an image model.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GenerateImageRequest {
+    pub prompt: String,
+    pub model: Option<String>,
+    pub images: Vec<Vec<u8>>,
+    pub aspect: Option<String>,
+    pub resolution: Option<String>,
+}
+
 pub use crate::export::spec::Format as ExportFormat;
 
 pub struct ExportRequest {
@@ -417,6 +430,10 @@ pub trait Host {
     fn stamp_folder(&self) -> Option<std::path::PathBuf> {
         crate::stamps::dir()
     }
+    /// Generates or edits an image with an image model, returning encoded image bytes.
+    fn generate_image(&mut self, _request: &GenerateImageRequest) -> Result<Vec<u8>, String> {
+        Err("Image generation is not available here".into())
+    }
 }
 
 /// Runs one tool against a draft. The draft changes only when the result is not an error.
@@ -474,6 +491,7 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "layout_align" => shapes::layout_align(draft, &arguments, host, true),
         "tidy" => tidy::tidy_tool(draft, &arguments, host),
         "place" => place::place(draft, &arguments, host),
+        "generate_image" => generate::generate_image(draft, &arguments, host),
         "pins" => pins::pins(draft, &arguments, host),
         "scenes" => scenes::scenes(draft, &arguments, host),
         "picture" => picture::picture(draft, &arguments, host),
@@ -594,6 +612,12 @@ pub(crate) mod testing {
         }
         fn stamp_folder(&self) -> Option<std::path::PathBuf> {
             self.stamps.clone()
+        }
+        fn generate_image(&mut self, _request: &GenerateImageRequest) -> Result<Vec<u8>, String> {
+            if self.fail_render {
+                return Err("no generator".into());
+            }
+            Ok(png(32, 32))
         }
     }
 

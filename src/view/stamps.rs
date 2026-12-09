@@ -8,7 +8,7 @@ use rune::{El, col, el, row};
 
 const PREVIEW: [f32; 2] = [72.0, 52.0];
 
-pub(super) fn popover(s: &AppState, p: &Palette) -> El {
+pub(super) fn popover(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     let mut body = col().key("stamps-list").gap(6.0).w_full();
     if s.stamps.is_empty() {
         body = body.child(small(
@@ -19,16 +19,20 @@ pub(super) fn popover(s: &AppState, p: &Palette) -> El {
     for stamp in &s.stamps {
         body = body.child(stamp_row(stamp, p));
     }
+    let y = 20.0 + p.sp(76.0).max(60.0);
+    let pop_w = p.sp(340.0).max(260.0).min((w - 16.0).max(200.0));
+    let x = 24.0_f32.min((w - pop_w - 8.0).max(8.0));
     panel(p)
         .key("stamps")
-        .absolute(24.0, 96.0)
-        .w(340.0)
-        .padding(14.0)
-        .gap(10.0)
+        .absolute(x, y)
+        .w(pop_w)
+        .max_h((h - y - 10.0).max(80.0))
+        .padding(p.sp(14.0).max(10.0))
+        .gap(p.sp(10.0).max(6.0))
         .child(small(p, "STAMPS"))
         .child(title(p, "Place a saved drawing"))
         .child(small(p, "Click a stamp to place it where the pointer was."))
-        .child(body)
+        .child(super::scroll_body("stamps-scroll", body))
 }
 
 fn stamp_row(stamp: &crate::stamps::Stamp, p: &Palette) -> El {

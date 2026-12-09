@@ -2291,6 +2291,13 @@ fn the_panel_counts_the_ai_jobs_working_and_a_job_can_be_stopped_from_its_row() 
     assert_eq!(rt.state.working_jobs(), 1, "the stopped job is gone");
     assert!(!has(&rt, &format!("job-{first}-stop")));
     assert!(has(&rt, &format!("job-{second}-stop")));
+
+    // The status bar Cancel button also cancels remaining working jobs when the panel is closed.
+    rt.state.close_ai_panel();
+    rt.frame(0.016);
+    assert!(has(&rt, "cancel-ai"));
+    click(&mut rt, "cancel-ai");
+    assert_eq!(rt.state.working_jobs(), 0, "Cancel stops the working job");
 }
 
 #[test]
@@ -2406,6 +2413,35 @@ fn minimap_toggles_via_button_shortcut_and_close_button() {
     assert!(has(&rt, "minimap"));
     rt.key(alt_m);
     rt.frame(0.02);
+    assert!(!has(&rt, "minimap"));
+}
+
+#[test]
+fn minimap_toggles_and_shows_empty_state_when_nothing_is_drawn() {
+    let mut rt = rt_sized(state(), 1280.0, 800.0);
+    assert!(!has(&rt, "minimap"));
+
+    // Clicking Map on an empty canvas opens the minimap with its empty hint and viewport box.
+    click(&mut rt, "minimap-toggle");
+    assert!(has(&rt, "minimap"));
+    assert!(has(&rt, "minimap-empty"));
+    assert!(rt.state.camera.minimap_transform().is_some());
+
+    // Clicking inside the empty minimap navigates without errors.
+    let map = rect_of(&rt, "minimap-canvas");
+    rt.pointer_down(map[0] + map[2] * 0.75, map[1] + map[3] * 0.75);
+    rt.pointer_up(map[0] + map[2] * 0.75, map[1] + map[3] * 0.75);
+    rt.frame(0.02);
+    assert!(has(&rt, "minimap"));
+
+    // Drawing an element transitions the open minimap out of its empty state.
+    click(&mut rt, "tool-rect");
+    drag(&mut rt, [400.0, 300.0], [560.0, 410.0]);
+    assert!(has(&rt, "minimap"));
+    assert!(!has(&rt, "minimap-empty"));
+
+    // Clicking Map again closes the minimap.
+    click(&mut rt, "minimap-toggle");
     assert!(!has(&rt, "minimap"));
 }
 
@@ -2932,4 +2968,82 @@ fn small_screen_scales_ui_down_while_desktop_stays_unscaled() {
         small_w < desktop_w,
         "small-screen ai-panel {small_w} should be narrower than desktop {desktop_w}"
     );
+}
+
+#[test]
+fn file_menu_fits_window_scales_down_and_scrolls_to_export() {
+    use crate::app::Popover;
+    use crate::app::files::{Preview, THUMB_NONE};
+    use std::sync::{Arc, OnceLock, atomic::AtomicU8};
+
+    let make_previews = || {
+        (0..5)
+            .map(|i| Preview {
+                path: format!("/tmp/drawing-{i}.json").into(),
+                label: format!("Drawing {i} — App Design"),
+                at: 1000,
+                missing: false,
+                thumb: Arc::new(OnceLock::new()),
+                state: Arc::new(AtomicU8::new(THUMB_NONE)),
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let mut s_desktop = state();
+    s_desktop.menu_previews = make_previews();
+    s_desktop.popover = Some(Popover::FileMenu);
+    let rt_desktop = rt_sized(s_desktop, 1440.0, 900.0);
+    let desktop_menu = rect_of(&rt_desktop, "file-menu");
+
+    for (w, h) in [(1200.0, 700.0), (800.0, 540.0), (420.0, 350.0)] {
+        let mut s = state();
+        s.menu_previews = make_previews();
+        s.popover = Some(Popover::FileMenu);
+        let mut rt = rt_sized(s, w, h);
+        assert!(has(&rt, "file-menu-scroll"), "{w}x{h}: missing scroll box");
+        let menu = rect_of(&rt, "file-menu");
+        assert!(
+            contained(menu, [0.0, 0.0, w, h]),
+            "{w}x{h}: file-menu {menu:?} overflows window"
+        );
+        if w < 1200.0 {
+            assert!(
+                menu[2] < desktop_menu[2],
+                "{w}x{h}: file-menu width {} should scale down from desktop {}",
+                menu[2],
+                desktop_menu[2]
+            );
+        }
+        let [sx, sy, sw, sh] = rect_of(&rt, "file-menu-scroll");
+        rt.wheel(sx + sw / 2.0, sy + sh / 2.0, -2500.0);
+        rt.frame(0.1);
+        rt.frame(0.1);
+        let export_item = rect_of(&rt, "menu-export");
+        assert!(
+            inside(export_item, menu),
+            "{w}x{h}: menu-export {export_item:?} should scroll into file-menu {menu:?}"
+        );
+        click(&mut rt, "menu-export");
+        assert_eq!(rt.state.modal, Modal::Export);
+    }
+}
+
+#[test]
+fn context_menu_scrolls_inside_short_window() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 100.0, 100.0));
+    s.store.document.elements.push(rect_at("b", 260.0, 100.0));
+    s.selected = vec!["a".into(), "b".into()];
+    s.context_menu = Some([80.0, 60.0]);
+    let mut rt = rt_sized(s, 420.0, 350.0);
+    let menu = rect_of(&rt, "context-menu");
+    assert!(
+        contained(menu, [0.0, 0.0, 420.0, 350.0]),
+        "context-menu {menu:?} overflows short window"
+    );
+    let [sx, sy, sw, sh] = rect_of(&rt, "context-menu-scroll");
+    rt.wheel(sx + sw / 2.0, sy + sh / 2.0, -2500.0);
+    rt.frame(0.1);
+    rt.frame(0.1);
+    assert!(inside(rect_of(&rt, "context-Save as stamp"), menu));
 }

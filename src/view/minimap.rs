@@ -54,12 +54,8 @@ pub(super) fn view(
     let doc_key = (!s.is_gesture_active() && std::ptr::eq(doc, &s.store.document))
         .then_some(s.store.revision);
     let cache = DocCache::cached_for_key(doc, doc_key);
-    let Some(bounds) = content_bounds_from_cache(doc, &cache, s.scenes_layer) else {
-        s.minimap_shown_last_view.set(false);
-        s.camera
-            .set_minimap_context(None, [w, h], p.accent, viewport);
-        return root;
-    };
+    let content_bounds = content_bounds_from_cache(doc, &cache, s.scenes_layer);
+    let bounds = content_bounds.unwrap_or_else(|| [0.0, 0.0, w.max(1.0), h.max(1.0)]);
 
     let tf = MinimapTransform::from_bounds(bounds, [MAP_W, MAP_H], MARGIN_FRAC);
     s.camera
@@ -82,7 +78,7 @@ pub(super) fn view(
         .size(MAP_W, MAP_H)
         .live_shape(s.camera.minimap_viewport());
 
-    let map_canvas = el()
+    let mut map_canvas = el()
         .key("minimap-canvas")
         .absolute(0.0, 0.0)
         .size(MAP_W, MAP_H)
@@ -96,8 +92,22 @@ pub(super) fn view(
         })
         .on_drag(|s: &mut AppState, d, tx| s.minimap_drag_tx(d, tx))
         .on_wheel(|s: &mut AppState, e, tx| s.minimap_wheel_tx(e, tx))
-        .child(schematic)
-        .child(live_viewport);
+        .child(schematic);
+    if content_bounds.is_none() {
+        map_canvas = map_canvas.child(
+            col()
+                .key("minimap-empty")
+                .absolute(0.0, 0.0)
+                .size(MAP_W, MAP_H)
+                .center()
+                .child(
+                    text("Nothing drawn")
+                        .font(p.font_label())
+                        .color(theme.muted.alpha(0.75)),
+                ),
+        );
+    }
+    let map_canvas = map_canvas.child(live_viewport);
 
     let close = col()
         .key("minimap-close")

@@ -460,13 +460,19 @@ fn job_row(s: &AppState, job: &Job, p: &Palette) -> El {
 }
 
 /// Escape closes the panel; the field would otherwise only drop its focus.
+/// Shift+Escape stops the newest working AI job without closing the panel.
 fn close_on_escape(s: &mut AppState, ev: &rune::KeyEvent, _tx: &mut rune::Tx) -> bool {
-    if matches!(ev.key, Key::Escape) {
-        s.close_ai_panel();
-        true
-    } else {
-        false
+    if !matches!(ev.key, Key::Escape) {
+        return false;
     }
+    if ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl && !ev.mods.cmd {
+        if s.working_jobs() > 0 {
+            s.stop_newest_job();
+        }
+        return true;
+    }
+    s.close_ai_panel();
+    true
 }
 
 /// One mode of the segmented control: the chosen one is raised on the panel's colour.

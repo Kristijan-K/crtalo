@@ -296,6 +296,11 @@ pub(super) fn status(
             .child(
                 chrome_button(p, "Cancel", false)
                     .key("cancel-ai")
+                    .help(shortcut_label(if working == 1 {
+                        "Cancel AI job (Shift+Esc)"
+                    } else {
+                        "Cancel all AI jobs (Shift+Esc stops the newest)"
+                    }))
                     .on_press(|s: &mut AppState| s.cancel_ai()),
             )
     } else {
@@ -317,6 +322,7 @@ pub(super) fn status(
             line = line.child(
                 chrome_button(p, toggle, s.changes.shown)
                     .key("toggle-changes")
+                    .help(shortcut_label("Highlight AI changes (Alt+D)"))
                     .on_press(|s: &mut AppState| s.toggle_changes()),
             );
         }

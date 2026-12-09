@@ -656,7 +656,7 @@ impl AppState {
         }
     }
 
-    /// Esc: stops the newest working job.
+    /// Shift+Esc: stops the newest working job.
     pub fn stop_newest_job(&mut self) {
         if let Some(claim) = self.newest_working() {
             self.stop_job(claim);

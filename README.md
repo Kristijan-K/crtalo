@@ -392,7 +392,8 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+K | Open the AI panel near the pointer |
 | Ctrl+Enter or Shift+C | Tidy (beautify) the selection or the whole canvas |
 | Alt+D | Toggle AI changes overlay (when changes exist) |
-| Esc | Cancel an AI run, or close the AI panel |
+| Esc | Close the AI panel |
+| Shift+Esc | Stop the newest AI job |
 | **Presenting (F5)** | |
 | Right, Down, Space, click, PageDown | Next slide |
 | Left, Up, Backspace, PageUp | Previous slide |

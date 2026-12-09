@@ -3454,6 +3454,96 @@ fn ai_panel_opens_as_draw_or_tidy_and_escape_closes_it_without_stopping_a_run() 
 }
 
 #[test]
+fn plain_escape_never_stops_ai_jobs_and_shift_escape_stops_the_newest_job() {
+    let mut s = state();
+    s.store.document.elements.push(rect_at("a", 0.0, 0.0));
+    s.selected = vec!["a".into()];
+    s.tool = Tool::Rect;
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    start_job_in(
+        &mut rt.state,
+        "ses_one",
+        crate::claims::Area::Region([-10.0, -10.0, 150.0, 150.0]),
+    );
+    start_job_in(
+        &mut rt.state,
+        "ses_two",
+        crate::claims::Area::Region([400.0, 400.0, 550.0, 550.0]),
+    );
+    assert_eq!(rt.state.working_jobs(), 2);
+
+    // Repeated plain Escape presses clear selection and tool without cancelling AI jobs.
+    for _ in 0..4 {
+        rt.key(key(Key::Escape));
+        rt.frame(0.016);
+    }
+    assert!(rt.state.selected.is_empty());
+    assert_eq!(rt.state.tool, Tool::Select);
+    assert_eq!(rt.state.working_jobs(), 2);
+
+    // Shift+Escape stops only the newest working job; a second Shift+Escape stops the other.
+    let shift_esc = KeyEvent {
+        key: Key::Escape,
+        mods: Mods {
+            shift: true,
+            ..Default::default()
+        },
+    };
+    rt.key(shift_esc.clone());
+    rt.frame(0.016);
+    assert_eq!(rt.state.working_jobs(), 1);
+    assert_eq!(active_of(&rt.state), Some("ses_one"));
+
+    rt.key(shift_esc);
+    rt.frame(0.016);
+    assert_eq!(rt.state.working_jobs(), 0);
+    assert_eq!(active_of(&rt.state), None);
+}
+
+#[test]
+fn shift_escape_inside_the_ai_prompt_stops_the_job_without_closing_the_panel() {
+    let mut rt = Runtime::new(
+        state(),
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.state.show_prompt(false);
+    rt.frame(0.016);
+    assert!(rt.state.ai_panel.open);
+    assert!(rt.state.prompt.focused);
+
+    start_job_for(&mut rt.state, "ses_focused");
+    assert_eq!(rt.state.working_jobs(), 1);
+
+    rt.key(KeyEvent {
+        key: Key::Escape,
+        mods: Mods {
+            shift: true,
+            ..Default::default()
+        },
+    });
+    rt.frame(0.016);
+    assert!(rt.state.ai_panel.open);
+    assert_eq!(rt.state.working_jobs(), 0);
+}
+
+#[test]
 fn a_run_shows_its_strokes_on_the_canvas_before_it_finishes_and_commits_nothing() {
     let mut s = state();
     let mut doc = Document::default();
@@ -8704,4 +8794,79 @@ fn submitting_ai_prompt_or_follow_up_closes_ai_panel() {
     s.send_follow_up(&mut Tx::default());
     assert!(!s.ai_panel.open, "sending follow-up closes AI panel");
     assert!(s.error.is_none());
+}
+
+#[test]
+fn ai_changes_start_hidden_and_toggle_on_demand_with_alt_d() {
+    let mut s = state();
+    start_job_for(&mut s, "ses_changes");
+    s.tx.send(Event::Finished {
+        session_id: "ses_changes".into(),
+        patch: Some(patch_adding("added_box", 40.0, 40.0)),
+    })
+    .unwrap();
+    s.poll(&mut Tx::default());
+
+    assert!(!s.changes.is_empty(), "finished AI job records its changes");
+    assert!(!s.changes.shown, "AI change outlines stay hidden until asked");
+
+    let mut rt = rt_for(s);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("ai-changes")),
+        "no ai-changes overlay on screen right after AI finishes"
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("toggle-changes")),
+        "Show changes button is available in the status bar"
+    );
+
+    // Alt+D shows the outlines on demand, and pressing it again hides them.
+    let alt = Mods {
+        alt: true,
+        ..Default::default()
+    };
+    rt.key(KeyEvent {
+        key: Key::Text("d".into()),
+        mods: alt,
+    });
+    rt.frame(0.02);
+    assert!(rt.state.changes.shown);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("ai-changes"))
+    );
+
+    rt.key(KeyEvent {
+        key: Key::Text("d".into()),
+        mods: alt,
+    });
+    rt.frame(0.02);
+    assert!(!rt.state.changes.shown);
+    assert!(
+        !rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("ai-changes"))
+    );
+
+    // Clicking the status bar button also shows and hides the outlines.
+    let [bx, by, bw, bh] = rt
+        .elements()
+        .into_iter()
+        .find(|e| e.key.as_deref() == Some("toggle-changes"))
+        .expect("toggle-changes button")
+        .rect;
+    rt.pointer_down(bx + bw / 2.0, by + bh / 2.0);
+    rt.pointer_up(bx + bw / 2.0, by + bh / 2.0);
+    rt.frame(0.02);
+    assert!(rt.state.changes.shown);
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.key.as_deref() == Some("ai-changes"))
+    );
 }

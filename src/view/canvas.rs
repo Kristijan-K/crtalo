@@ -613,8 +613,8 @@ fn laser(mut root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &Vie
     root
 }
 
-/// Outlines what the last AI run changed until the next edit: green for added elements, amber
-/// for changed ones, and faint dashed ghosts where removed elements were.
+/// Outlines what the last AI run changed when shown (until the next edit): green for added
+/// elements, amber for changed ones, and faint dashed ghosts where removed elements were.
 fn changes(root: El, s: &AppState, p: &Palette, w: f32, h: f32, viewport: &Viewport) -> El {
     let set = &s.changes;
     if !set.shown || set.is_empty() {

@@ -185,7 +185,8 @@ fn run_tool(
     }
     // The draft is copied so the window is never blocked while a picture renders.
     let (mut draft, mut host) = with_run(state, session, Some(&control), |r| {
-        let host = LocalHost::new(r.directory.clone(), r.assets.clone(), &r.draft.assets);
+        let mut host = LocalHost::new(r.directory.clone(), r.assets.clone(), &r.draft.assets);
+        host.ai = Some(r.settings.clone());
         (r.draft.clone(), host)
     })?;
     let steps = draft.steps;

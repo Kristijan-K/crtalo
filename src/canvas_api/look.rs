@@ -230,6 +230,23 @@ pub fn bounded(png: Vec<u8>, max: usize) -> Result<Picture, String> {
     Err("The picture is too large to send".into())
 }
 
+/// Keeps an encoded image (PNG, JPEG or WebP) under the byte limit.
+pub fn bounded_image(bytes: Vec<u8>, max: usize) -> Result<Picture, String> {
+    if bytes.len() <= max {
+        let (_, format) = decode(&bytes)?;
+        return Ok(Picture {
+            mime: match format {
+                ImageFormat::Jpeg => "image/jpeg",
+                ImageFormat::WebP => "image/webp",
+                _ => "image/png",
+            },
+            bytes,
+        });
+    }
+    let (image, _) = decode(&bytes)?;
+    bounded(encode(&image)?, max)
+}
+
 /// The drawing on the left and a reference on the right, at the same height.
 pub fn side_by_side(drawing: &[u8], reference: &[u8]) -> Result<Vec<u8>, String> {
     let (left, _) = decode(drawing)?;
@@ -259,22 +276,35 @@ pub fn source(
 ) -> Option<ImageSource> {
     let path = object.path(name);
     let value = object.get(name)?;
+    source_value(draft, value, &path, problems)
+}
+
+/// Parses one image source value (for a single field or an item in a list).
+pub fn source_value(
+    draft: &Draft,
+    value: &Value,
+    path: &str,
+    problems: &mut Problems,
+) -> Option<ImageSource> {
     let nested;
     let (object, value) = if value.is_object() {
         nested = Object::read(
             value,
-            &path,
+            path,
             &[
                 ("data", &["base64", "bytes"]),
                 ("path", &["file"]),
                 ("id", &["element"]),
+                ("asset", &[]),
                 ("mime", &["type", "mimeType"]),
             ],
             problems,
         );
-        let found = ["data", "path", "id"].into_iter().find(|f| nested.has(f));
+        let found = ["data", "path", "id", "asset"]
+            .into_iter()
+            .find(|f| nested.has(f));
         let Some(found) = found else {
-            problems.add(path, "needs data (base64), path or id");
+            problems.add(path, "needs data (base64), path, id or asset");
             return None;
         };
         (Some(found), nested.get(found)?)
@@ -306,6 +336,13 @@ pub fn source(
             problems.add(path, format!("{text:?} is not an image in this drawing"));
         }
         return asset.map(ImageSource::Asset);
+    }
+    if object == Some("asset") || (object.is_none() && crate::scene::valid_asset(text)) {
+        if !crate::scene::valid_asset(text) {
+            problems.add(path, format!("{text:?} is not a valid image asset"));
+            return None;
+        }
+        return Some(ImageSource::Asset(text.to_owned()));
     }
     let encoded = text.split_once("base64,").map_or(text, |(_, data)| data);
     if encoded.len() > MAX_SOURCE_BYTES * 4 / 3 + 8 {

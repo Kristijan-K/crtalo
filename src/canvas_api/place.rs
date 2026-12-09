@@ -177,44 +177,38 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
         }
     }
     problems.check()?;
+    if *what == "image" {
+        let Some(source) = source else {
+            return Ok(ToolResult::error("image is required"));
+        };
+        let placed = host.read_image(&source).and_then(|bytes| {
+            let (decoded, format) = look::decode(&bytes)?;
+            let asset = host.place_image(&bytes, look::extension(format))?;
+            Ok((asset, [decoded.width() as f32, decoded.height() as f32]))
+        });
+        let (asset, natural) = match placed {
+            Ok(v) => v,
+            Err(e) => return Err(Problems::one("image", e)),
+        };
+        return place_image_asset(
+            draft,
+            host,
+            asset,
+            natural,
+            at,
+            size,
+            id,
+            group,
+            title,
+            alt,
+        );
+    }
     let centre = [
         draft.canvas[0] + draft.canvas[2] / 2.0,
         draft.canvas[1] + draft.canvas[3] / 2.0,
     ];
     let mut warnings = Vec::new();
     let mut elements = match *what {
-        "image" => {
-            let Some(source) = source else {
-                return Ok(ToolResult::error("image is required"));
-            };
-            let placed = host.read_image(&source).and_then(|bytes| {
-                let (decoded, format) = look::decode(&bytes)?;
-                let asset = host.place_image(&bytes, look::extension(format))?;
-                Ok((asset, [decoded.width() as f32, decoded.height() as f32]))
-            });
-            let (asset, natural) = match placed {
-                Ok(v) => v,
-                Err(e) => return Err(Problems::one("image", e)),
-            };
-            let mut e = Element::new("image", 0.0, 0.0);
-            let room = [draft.canvas[2] * 0.8, draft.canvas[3] * 0.8];
-            let fit = (room[0] / natural[0]).min(room[1] / natural[1]).min(1.0);
-            [e.w, e.h] = match size {
-                // One number for both sides means the width; pictures keep their shape.
-                Some([w, h]) if (w - h).abs() < 0.01 => [w, w * natural[1] / natural[0]],
-                Some(size) => size,
-                None => [natural[0] * fit, natural[1] * fit],
-            };
-            e.image = Some(ImageData {
-                asset,
-                natural,
-                alt,
-                ..ImageData::default()
-            });
-            e.style.fill = "transparent".into();
-            e.label = title;
-            vec![e]
-        }
         "stamp" => match super::stamp::elements(
             draft,
             host,
@@ -315,7 +309,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
     if elements.is_empty() {
         return Err(Problems::one(*what, "contains nothing to place"));
     }
-    if matches!(*what, "image" | "code" | "markdown" | "chart") {
+    if matches!(*what, "code" | "markdown" | "chart") {
         let e = &mut elements[0];
         [e.x, e.y] = at.unwrap_or([centre[0] - e.w / 2.0, centre[1] - e.h / 2.0]);
         e.id = match &id {
@@ -330,6 +324,64 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
             many => warnings.push(json!({"code":"element_id","say":format!("{} elements were placed, so their ids were generated; see ids", many.len())})),
         }
     }
+    finish_placed(draft, host, what, elements, group, warnings)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn place_image_asset(
+    draft: &mut Draft,
+    host: &mut dyn Host,
+    asset: String,
+    natural: [f32; 2],
+    at: Option<[f32; 2]>,
+    size: Option<[f32; 2]>,
+    id: Option<String>,
+    group: Option<String>,
+    title: Option<String>,
+    alt: Option<String>,
+) -> Outcome {
+    let (centre, room) = match draft.scope.region {
+        Some([l, t, r, b]) if size.is_none() => {
+            ([(l + r) / 2.0, (t + b) / 2.0], [(r - l) * 0.9, (b - t) * 0.9])
+        }
+        _ => (
+            [
+                draft.canvas[0] + draft.canvas[2] / 2.0,
+                draft.canvas[1] + draft.canvas[3] / 2.0,
+            ],
+            [draft.canvas[2] * 0.8, draft.canvas[3] * 0.8],
+        ),
+    };
+    let fit = (room[0] / natural[0]).min(room[1] / natural[1]).min(1.0);
+    let mut e = Element::new("image", 0.0, 0.0);
+    [e.w, e.h] = match size {
+        // One number for both sides means the width; pictures keep their shape.
+        Some([w, h]) if (w - h).abs() < 0.01 => [w, w * natural[1] / natural[0]],
+        Some(size) => size,
+        None => [natural[0] * fit, natural[1] * fit],
+    };
+    e.image = Some(ImageData {
+        asset,
+        natural,
+        alt,
+        ..ImageData::default()
+    });
+    e.style.fill = "transparent".into();
+    e.label = title;
+    [e.x, e.y] = at.unwrap_or([centre[0] - e.w / 2.0, centre[1] - e.h / 2.0]);
+    e.id = id.unwrap_or_else(|| draft.new_id());
+    e.author = Some(Author::Ai);
+    finish_placed(draft, host, "image", vec![e], group, Vec::new())
+}
+
+fn finish_placed(
+    draft: &mut Draft,
+    host: &mut dyn Host,
+    what: &str,
+    mut elements: Vec<Element>,
+    group: Option<String>,
+    mut warnings: Vec<Value>,
+) -> Outcome {
     if let Some(g) = group {
         let group = draft.group(&g);
         for e in elements.iter_mut() {

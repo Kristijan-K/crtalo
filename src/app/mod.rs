@@ -748,20 +748,10 @@ impl AppState {
         {
             return false;
         }
-        let doc = self.drawn_document();
-        if doc.elements.is_empty() {
-            return false;
-        }
         if h < 520.0 && (self.layers_panel || self.ai_panel.open) {
             return false;
         }
-        if !self.minimap_effective_enabled() {
-            return false;
-        }
-        let scenes_on = self.scenes_layer;
-        doc.elements
-            .iter()
-            .any(|e| !e.hidden && (scenes_on || e.kind != "scene"))
+        self.minimap_effective_enabled()
     }
 
     /// Flip the minimap from its current effective visibility and remember the explicit choice.

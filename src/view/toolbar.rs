@@ -972,15 +972,20 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette, w: f32) -> El {
 
 /// A right-aligned keycap badge inside menu popovers.
 fn menu_keycap(p: &Palette, keys: &str) -> El {
+    let font = if p.scale >= 0.999 {
+        rune::tok::TextStyle::new(11.0, 600.0).mono()
+    } else {
+        rune::tok::TextStyle::new((11.0 * p.scale).max(9.0), 600.0).mono()
+    };
     row()
-        .px(6.0)
+        .px(p.sp(6.0).max(4.0))
         .py(1.0)
-        .radius(5.0)
+        .radius(p.sp(5.0).max(4.0))
         .fill(p.wash)
         .border(1.0, p.border)
         .child(
             text(shortcut_label(keys).into_owned())
-                .font(rune::tok::TextStyle::new(11.0, 600.0).mono())
+                .font(font)
                 .color(p.ink)
                 .max_lines(1),
         )
@@ -989,14 +994,14 @@ fn menu_keycap(p: &Palette, keys: &str) -> El {
 fn menu_item(p: &Palette, key: &'static str, label: &'static str, shortcut: &'static str) -> El {
     let row = row()
         .key(key)
-        .px(10.0)
-        .py(7.0)
+        .px(p.sp(10.0).max(7.0))
+        .py(p.sp(7.0).max(4.0))
         .items_center()
-        .radius(6.0)
+        .radius(p.sp(6.0).max(4.0))
         .role("menuitem")
         .label(label)
         .focusable(true)
-        .child(text(label).font(type_::BODY).color(p.ink));
+        .child(text(label).font(p.font_body()).color(p.ink));
     if shortcut.is_empty() {
         row
     } else {
@@ -1105,12 +1110,16 @@ const RECENT_THUMB: [f32; 2] = [48.0, 30.0];
 /// One recent drawing in the File menu: its thumbnail, its name and how long ago it was opened.
 fn recent_row(p: &Palette, i: usize, preview: &Preview, thumbs: Option<&Assets>, now: u64) -> El {
     let path = preview.path.clone();
+    let thumb = [
+        p.sp(RECENT_THUMB[0]).max(36.0),
+        p.sp(RECENT_THUMB[1]).max(22.0),
+    ];
     row()
         .key(format!("menu-recent-{i}"))
-        .px(10.0)
-        .py(5.0)
-        .gap(8.0)
-        .radius(6.0)
+        .px(p.sp(10.0).max(7.0))
+        .py(p.sp(5.0).max(3.0))
+        .gap(p.sp(8.0).max(5.0))
+        .radius(p.sp(6.0).max(4.0))
         .center_y()
         .role("menuitem")
         .label(format!("Open {}", preview.label))
@@ -1123,7 +1132,7 @@ fn recent_row(p: &Palette, i: usize, preview: &Preview, thumbs: Option<&Assets>,
         .child(super::files::preview_box(
             preview,
             thumbs,
-            RECENT_THUMB,
+            thumb,
             4.0,
             p,
             false,
@@ -1135,7 +1144,7 @@ fn recent_row(p: &Palette, i: usize, preview: &Preview, thumbs: Option<&Assets>,
                 .gap(1.0)
                 .child(
                     text(preview.label.clone())
-                        .font(type_::BODY)
+                        .font(p.font_body())
                         .color(p.ink)
                         .truncate(),
                 )
@@ -1145,6 +1154,7 @@ fn recent_row(p: &Palette, i: usize, preview: &Preview, thumbs: Option<&Assets>,
 
 /// The compact file menu under the title: New, Open, the recent drawings, Save, Save as, the image
 /// setting, and Export. `embed` is whether the drawing keeps its images in its file, shown as a check.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn file_menu(
     p: &Palette,
     embed: bool,
@@ -1152,13 +1162,16 @@ pub(super) fn file_menu(
     auto_advance: bool,
     previews: &[Preview],
     thumbs: Option<&Assets>,
+    w: f32,
+    h: f32,
 ) -> El {
     let item = |key: &'static str, label: &'static str, shortcut: &'static str| {
         menu_item(p, key, label, shortcut)
     };
     let mut body = col()
         .key("file-menu-list")
-        .padding(6.0)
+        .w_full()
+        .padding(p.sp(6.0).max(4.0))
         .gap(1.0)
         .child(
             item("menu-new", "New", "Ctrl+N").on_press(|s: &mut AppState| {
@@ -1175,9 +1188,9 @@ pub(super) fn file_menu(
     if !previews.is_empty() {
         body = body.child(
             row()
-                .px(10.0)
-                .pt(4.0)
-                .child(text("RECENT").font(type_::LABEL).color(p.muted)),
+                .px(p.sp(10.0).max(7.0))
+                .pt(p.sp(4.0).max(2.0))
+                .child(text("RECENT").font(p.font_label()).color(p.muted)),
         );
         let now = crate::app::files::now_secs();
         for (i, preview) in previews.iter().enumerate() {
@@ -1280,11 +1293,15 @@ pub(super) fn file_menu(
                 s.open_export(ExportFormat::Png);
             }),
         );
+    let y = 20.0 + p.sp(56.0).max(46.0);
+    let menu_w = p.sp(288.0).max(248.0).min((w - 16.0).max(180.0));
+    let x = 20.0_f32.min((w - menu_w - 8.0).max(8.0));
     panel(p)
         .key("file-menu")
-        .child(body)
-        .absolute(20.0, 76.0)
-        .w(288.0)
+        .absolute(x, y)
+        .w(menu_w)
+        .max_h((h - y - 10.0).max(40.0))
+        .child(super::scroll_body("file-menu-scroll", body))
 }
 
 #[cfg(test)]

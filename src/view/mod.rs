@@ -486,12 +486,14 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     .is_some_and(|slides| slides.auto_advance),
                 &s.menu_previews,
                 s.menu_thumbs.as_ref(),
+                w,
+                h,
             ))
         }
         Some(Popover::DiagramMenu) => root = root.child(toolbar::diagram_menu(&p, w, h)),
         Some(Popover::BrushFlyout) => root = root.child(toolbar::brush_flyout(s, &p, w)),
         Some(Popover::PaletteSets) => root = root.child(style_panel::palette_set_popover(&p)),
-        Some(Popover::Stamps) => root = root.child(stamps::popover(s, &p)),
+        Some(Popover::Stamps) => root = root.child(stamps::popover(s, &p, w, h)),
         Some(Popover::MoreTools) => {
             root = root.child(toolbar::more_flyout(s, &p, w, h));
         }
@@ -730,12 +732,17 @@ const MENU: &[(&str, Command)] = &[
 ];
 
 fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
-    let width = 190.0_f32;
+    let width = p.sp(190.0).max(164.0).min((w - 16.0).max(140.0));
     let items: Vec<_> = MENU.iter().filter(|(_, cmd)| s.can(cmd)).collect();
-    let height = (items.len() as f32 * 32.0 + 12.0).max(32.0);
+    let row_h = p.sp(32.0).max(26.0);
+    let height = (items.len() as f32 * row_h + 12.0).max(32.0);
     let x = at[0].min((w - width - 8.0).max(8.0));
     let y = at[1].min((h - height - 8.0).max(8.0));
-    let mut body = col().key("context-menu-list").padding(6.0).gap(1.0);
+    let mut body = col()
+        .key("context-menu-list")
+        .w_full()
+        .padding(p.sp(6.0).max(4.0))
+        .gap(1.0);
     if items.is_empty() {
         body = body.child(small(p, "No actions here"));
     }
@@ -744,13 +751,13 @@ fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
         body = body.child(
             row()
                 .key(format!("context-{label}"))
-                .px(10.0)
-                .py(7.0)
-                .radius(6.0)
+                .px(p.sp(10.0).max(7.0))
+                .py(p.sp(7.0).max(4.0))
+                .radius(p.sp(6.0).max(4.0))
                 .role("menuitem")
                 .label(*label)
                 .focusable(true)
-                .child(text(*label).font(type_::BODY).color(p.ink))
+                .child(text(*label).font(p.font_body()).color(p.ink))
                 .on_press_tx(move |s: &mut AppState, tx| {
                     s.context_menu = None;
                     s.run(command.clone(), tx);
@@ -761,7 +768,8 @@ fn context_menu(s: &AppState, at: [f32; 2], w: f32, h: f32, p: &Palette) -> El {
         .key("context-menu")
         .absolute(x, y)
         .w(width)
-        .child(body)
+        .max_h((h - y - 8.0).max(40.0))
+        .child(scroll_body("context-menu-scroll", body))
 }
 
 #[cfg(test)]

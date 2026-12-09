@@ -10,6 +10,8 @@ use crate::canvas_api::{
 pub use crate::canvas_api::{Mode, Scope};
 use crate::mcp::{self, Run, ServerState};
 use crate::scene::{Document, Element, Patch, Stage};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use image::ImageFormat;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -36,12 +38,14 @@ pub fn wake(waker: &SharedWake) {
     }
 }
 
-/// How long a run may work, not counting time the person paused it.
-const RUN_LIMIT: Duration = Duration::from_secs(900);
 /// Model steps in one turn. Drawing takes many small calls.
 const STEPS: u32 = 120;
 /// Sessions that can still be followed up.
 const KEPT_SESSIONS: usize = 16;
+/// Timeout for a single image-generation API call.
+const IMAGE_GENERATE_TIMEOUT: Duration = Duration::from_secs(300);
+/// Keep serialized `--data` CLI arguments safely below Linux's per-argument limit.
+const MAX_REFERENCE_PAYLOAD_BYTES: usize = 80_000;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -734,7 +738,7 @@ impl Client {
             },
             || turn.control.sleep(Duration::from_secs(2)),
             || turn.control.paused_for(),
-            RUN_LIMIT,
+            None,
         )
     }
 
@@ -1016,7 +1020,7 @@ fn wait_for_completion(
     mut progress: impl FnMut(Duration),
     mut pause: impl FnMut(),
     paused: impl Fn() -> Duration,
-    timeout: Duration,
+    timeout: Option<Duration>,
 ) -> Result<(), String> {
     let start = std::time::Instant::now();
     let pause_at_start = paused();
@@ -1026,15 +1030,17 @@ fn wait_for_completion(
             interrupt();
             return Err("Cancelled".into());
         }
-        if start
-            .elapsed()
-            .saturating_sub(paused().saturating_sub(pause_at_start))
-            >= timeout
+        if let Some(limit) = timeout
+            && start
+                .elapsed()
+                .saturating_sub(paused().saturating_sub(pause_at_start))
+                >= limit
         {
             interrupt();
-            return Err(
-                "OpenCode did not finish within 15 minutes; the request was interrupted.".into(),
-            );
+            return Err(format!(
+                "OpenCode did not finish within {} minutes; the request was interrupted.",
+                limit.as_secs().div_ceil(60).max(1)
+            ));
         }
         match poll() {
             Ok(Some(outcome)) => return outcome,
@@ -1132,6 +1138,24 @@ fn api_at(
     path: &str,
     body: Option<&Value>,
 ) -> Result<Value, String> {
+    api_at_with_timeout(
+        settings,
+        location,
+        method,
+        path,
+        body,
+        Duration::from_secs(20),
+    )
+}
+
+fn api_at_with_timeout(
+    settings: &Settings,
+    location: Option<&Path>,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+    timeout: Duration,
+) -> Result<Value, String> {
     let mut command = Command::new("opencode");
     if !settings.server.trim().is_empty() {
         command.arg("--server").arg(settings.server.trim());
@@ -1159,16 +1183,33 @@ fn api_at(
         .map_err(|e| format!("Cannot run opencode: {e}"))?;
     let stderr = child.stderr.take().ok_or("Missing child stderr")?;
     let stderr = std::thread::spawn(move || drain_limited(stderr, 8 * 1024 * 1024));
-    let status = wait_with_timeout(&mut child, std::time::Duration::from_secs(20))
+    let status = wait_with_timeout(&mut child, timeout)
         .map_err(|e| format!("Cannot run opencode: {e}"))?;
     let stderr = stderr.join().map_err(|_| "stderr reader failed")??;
     if !status.success() {
         let error = String::from_utf8_lossy(&stderr);
-        let error = error
-            .lines()
-            .find(|line| !line.trim().is_empty())
-            .unwrap_or("OpenCode request failed");
-        return Err(error.chars().take(240).collect());
+        let stderr_line = error.lines().find(|line| !line.trim().is_empty());
+        let stdout_line = body.read().ok().and_then(|bytes| {
+            serde_json::from_slice::<Value>(&bytes)
+                .ok()
+                .and_then(|v| {
+                    v.get("message")
+                        .or_else(|| v.pointer("/error/message"))
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                })
+                .or_else(|| {
+                    String::from_utf8_lossy(&bytes)
+                        .lines()
+                        .find(|l| !l.trim().is_empty())
+                        .map(str::to_owned)
+                })
+        });
+        let message = stderr_line
+            .map(str::to_owned)
+            .or(stdout_line)
+            .unwrap_or_else(|| "OpenCode request failed".into());
+        return Err(message.chars().take(240).collect());
     }
     let stdout = body
         .read()
@@ -1383,6 +1424,305 @@ fn recover_owned_sessions(settings: &Settings) {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+struct ImageModel {
+    provider_id: String,
+    id: String,
+    name: String,
+    accepts_images: bool,
+    released: f64,
+    variants: Vec<String>,
+}
+
+impl ImageModel {
+    fn full_id(&self) -> String {
+        format!("{}/{}", self.provider_id, self.id)
+    }
+}
+
+fn parse_image_model(v: &Value) -> Option<ImageModel> {
+    if v.get("enabled").and_then(Value::as_bool) == Some(false) {
+        return None;
+    }
+    let provider_id = v.get("providerID")?.as_str()?.to_owned();
+    let id = v.get("id")?.as_str()?.to_owned();
+    let name = v
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or(&id)
+        .to_owned();
+    let accepts_images = v
+        .pointer("/capabilities/input")
+        .and_then(Value::as_array)
+        .is_some_and(|inputs| {
+            inputs.iter().any(|x| {
+                x.as_str()
+                    .is_some_and(|s| s == "image" || s.starts_with("image/"))
+            })
+        });
+    let released = v
+        .pointer("/time/released")
+        .and_then(Value::as_f64)
+        .unwrap_or(0.0);
+    let variants = v
+        .get("variants")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|x| x.get("id").and_then(Value::as_str).map(str::to_owned))
+        .collect();
+    Some(ImageModel {
+        provider_id,
+        id,
+        name,
+        accepts_images,
+        released,
+        variants,
+    })
+}
+
+fn discover_image_models(
+    settings: &Settings,
+    location: Option<&Path>,
+) -> Result<Vec<ImageModel>, String> {
+    let list = api_at(settings, location, "get", "/api/model?types=image", None)?;
+    let models = list
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or("OpenCode returned an invalid image model list")?
+        .iter()
+        .filter_map(parse_image_model)
+        .collect();
+    Ok(models)
+}
+
+fn format_image_models(models: &[ImageModel]) -> String {
+    models
+        .iter()
+        .take(12)
+        .map(|m| format!("{} ({})", m.full_id(), m.name))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn resolve_image_model(
+    requested: Option<&str>,
+    models: &[ImageModel],
+    preferred_provider: Option<&str>,
+    requires_image_input: bool,
+) -> Result<(String, String, Option<String>), String> {
+    if models.is_empty() {
+        return Err("No image generation model is available in OpenCode.".into());
+    }
+    let sort_best = |list: &mut Vec<&ImageModel>| {
+        list.sort_by(|a, b| {
+            let a_pref = preferred_provider.is_some_and(|p| a.provider_id.eq_ignore_ascii_case(p));
+            let b_pref = preferred_provider.is_some_and(|p| b.provider_id.eq_ignore_ascii_case(p));
+            b_pref
+                .cmp(&a_pref)
+                .then_with(|| {
+                    b.released
+                        .partial_cmp(&a.released)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .then_with(|| a.provider_id.cmp(&b.provider_id))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    };
+    let (chosen, variant) = match requested.map(str::trim).filter(|s| !s.is_empty()) {
+        None => {
+            let mut candidates: Vec<&ImageModel> = models
+                .iter()
+                .filter(|m| !requires_image_input || m.accepts_images)
+                .collect();
+            if candidates.is_empty() {
+                return Err("None of the available image models accept input images.".into());
+            }
+            sort_best(&mut candidates);
+            (candidates[0], None)
+        }
+        Some(raw) => {
+            let (query, variant) = match raw.split_once('#') {
+                Some((q, v)) => {
+                    if q.trim().is_empty() || v.trim().is_empty() {
+                        return Err(format!(
+                            "Invalid image model {raw:?}. Use \"providerID/modelID\" or \"providerID/modelID#variant\"."
+                        ));
+                    }
+                    (q.trim(), Some(v.trim()))
+                }
+                None => (raw, None),
+            };
+            let q_lower = query.to_ascii_lowercase();
+            let mut matches: Vec<&ImageModel> = models
+                .iter()
+                .filter(|m| m.full_id().eq_ignore_ascii_case(query))
+                .collect();
+            if matches.is_empty() {
+                matches = models
+                    .iter()
+                    .filter(|m| {
+                        m.id.eq_ignore_ascii_case(query) || m.name.eq_ignore_ascii_case(query)
+                    })
+                    .collect();
+            }
+            if matches.is_empty() {
+                let tokens: Vec<&str> = q_lower
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                if !tokens.is_empty() {
+                    matches = models
+                        .iter()
+                        .filter(|m| {
+                            let haystack =
+                                format!("{}/{} {}", m.provider_id, m.id, m.name).to_ascii_lowercase();
+                            tokens.iter().all(|tok| haystack.contains(tok))
+                        })
+                        .collect();
+                }
+            }
+            if matches.is_empty() {
+                return Err(format!(
+                    "Image model {query:?} is unavailable. Available image models: {}",
+                    format_image_models(models)
+                ));
+            }
+            sort_best(&mut matches);
+            let chosen = matches[0];
+            let resolved_variant = match variant {
+                Some(v) => {
+                    let found = chosen
+                        .variants
+                        .iter()
+                        .find(|cand| cand.eq_ignore_ascii_case(v))
+                        .cloned();
+                    match found {
+                        Some(canonical) => Some(canonical),
+                        None => {
+                            return Err(if chosen.variants.is_empty() {
+                                format!("Image model {} has no variants.", chosen.full_id())
+                            } else {
+                                format!(
+                                    "Variant {v:?} is unavailable for {}. Available: {}",
+                                    chosen.full_id(),
+                                    chosen.variants.join(", ")
+                                )
+                            });
+                        }
+                    }
+                }
+                None => None,
+            };
+            if requires_image_input && !chosen.accepts_images {
+                let image_capable: Vec<ImageModel> = models
+                    .iter()
+                    .filter(|m| m.accepts_images)
+                    .cloned()
+                    .collect();
+                return Err(if image_capable.is_empty() {
+                    format!(
+                        "Image model {} does not accept input images, and no available image model does.",
+                        chosen.full_id()
+                    )
+                } else {
+                    format!(
+                        "Image model {} does not accept input images. Image models that do: {}",
+                        chosen.full_id(),
+                        format_image_models(&image_capable)
+                    )
+                });
+            }
+            (chosen, resolved_variant)
+        }
+    };
+    Ok((chosen.provider_id.clone(), chosen.id.clone(), variant))
+}
+
+fn mime_for_format(format: ImageFormat) -> &'static str {
+    match format {
+        ImageFormat::Jpeg => "image/jpeg",
+        ImageFormat::WebP => "image/webp",
+        _ => "image/png",
+    }
+}
+
+fn encode_reference_image(bytes: &[u8], max_bytes: usize) -> Result<Value, String> {
+    let (rgba, format) = look::decode(bytes)?;
+    if bytes.len() <= max_bytes {
+        return Ok(json!({
+            "data": STANDARD.encode(bytes),
+            "mime": mime_for_format(format),
+        }));
+    }
+    let png = look::encode(&rgba)?;
+    let bounded = look::bounded(png, max_bytes)?;
+    Ok(json!({
+        "data": STANDARD.encode(&bounded.bytes),
+        "mime": bounded.mime,
+    }))
+}
+
+pub fn generate_image(
+    settings: &Settings,
+    location: Option<&Path>,
+    request: &canvas_api::GenerateImageRequest,
+) -> Result<Vec<u8>, String> {
+    let models = discover_image_models(settings, location)
+        .map_err(|e| format!("Cannot discover OpenCode image models: {e}"))?;
+    let preferred_provider = settings
+        .model
+        .split_once('/')
+        .map(|(provider, _)| provider.trim())
+        .filter(|p| !p.is_empty());
+    let (provider_id, model_id, variant) = resolve_image_model(
+        request.model.as_deref(),
+        &models,
+        preferred_provider,
+        !request.images.is_empty(),
+    )?;
+    let mut model = json!({"providerID": provider_id, "id": model_id});
+    if let Some(variant) = variant {
+        model["variant"] = json!(variant);
+    }
+    let mut body = json!({
+        "model": model,
+        "prompt": request.prompt,
+        "n": 1,
+    });
+    if let Some(aspect) = &request.aspect {
+        body["aspect"] = json!(aspect);
+    }
+    if let Some(resolution) = &request.resolution {
+        body["resolution"] = json!(resolution);
+    }
+    if !request.images.is_empty() {
+        let per_image = (MAX_REFERENCE_PAYLOAD_BYTES / request.images.len()).max(8_000);
+        let mut encoded = Vec::with_capacity(request.images.len());
+        for bytes in &request.images {
+            encoded.push(encode_reference_image(bytes, per_image)?);
+        }
+        body["images"] = Value::Array(encoded);
+    }
+    let response = api_at_with_timeout(
+        settings,
+        location,
+        "post",
+        "/api/experimental/generate/image",
+        Some(&body),
+        IMAGE_GENERATE_TIMEOUT,
+    )?;
+    let encoded = response
+        .pointer("/data/images/0/data")
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("{provider_id}/{model_id} returned no image"))?;
+    let raw = STANDARD
+        .decode(encoded.trim())
+        .map_err(|e| format!("Image model returned invalid image data ({e})"))?;
+    look::decode(&raw)?;
+    Ok(raw)
+}
+
 /// Copy only validated, content-addressed images into the window's drawing.
 pub fn install_assets(files: &[PathBuf], assets: &crate::assets::Assets) -> Result<(), String> {
     for path in files {
@@ -1543,7 +1883,7 @@ mod tests {
             |_| {},
             || {},
             || Duration::ZERO,
-            Duration::from_secs(10),
+            Some(Duration::from_secs(10)),
         );
         assert!(result.is_ok());
         assert_eq!(count.get(), 201);
@@ -1555,7 +1895,7 @@ mod tests {
             |_| {},
             || {},
             || Duration::ZERO,
-            Duration::from_secs(10),
+            Some(Duration::from_secs(10)),
         );
         assert_eq!(result.unwrap_err(), "Cancelled");
         assert!(interrupted.get());
@@ -1627,6 +1967,16 @@ mod tests {
             !permissions(Mode::Annotate)
                 .to_string()
                 .contains("crtalo_layout_align")
+        );
+        assert!(
+            !permissions(Mode::Annotate)
+                .to_string()
+                .contains("crtalo_generate_image")
+        );
+        assert!(
+            !permissions(Mode::Tidy)
+                .to_string()
+                .contains("crtalo_generate_image")
         );
     }
 
@@ -1719,9 +2069,110 @@ mod tests {
                 paused.set(paused.get() + Duration::from_secs(1));
             },
             || paused.get(),
-            Duration::from_millis(50),
+            Some(Duration::from_millis(50)),
         );
         assert!(outcome.is_ok());
+    }
+
+    #[test]
+    fn unbudgeted_runs_do_not_time_out_while_waiting() {
+        use std::cell::Cell;
+        let n = Cell::new(0);
+        let outcome = wait_for_completion(
+            || true,
+            || {
+                n.set(n.get() + 1);
+                Ok((n.get() == 3).then_some(Ok(())))
+            },
+            || {},
+            |_| {},
+            || std::thread::sleep(Duration::from_millis(30)),
+            || Duration::ZERO,
+            None,
+        );
+        assert!(outcome.is_ok());
+        assert_eq!(n.get(), 3);
+    }
+
+    #[test]
+    fn image_model_resolution_matches_exact_shorthand_variants_and_defaults() {
+        let list = vec![
+            parse_image_model(&json!({
+                "providerID": "google-vertex",
+                "id": "gemini-nano-banana-3",
+                "name": "Nano Banana 3",
+                "capabilities": {"input": ["text", "image"]},
+                "variants": [{"id": "minimal"}, {"id": "high"}],
+                "time": {"released": 2000}
+            }))
+            .unwrap(),
+            parse_image_model(&json!({
+                "providerID": "opencode",
+                "id": "gpt-image-2.5-sunburst",
+                "name": "GPT Image 2.5 Sunburst",
+                "capabilities": {"input": ["text"]},
+                "variants": [],
+                "time": {"released": 1500}
+            }))
+            .unwrap(),
+        ];
+        assert!(
+            parse_image_model(&json!({
+                "providerID": "google-vertex",
+                "id": "disabled-model",
+                "enabled": false,
+                "capabilities": {"input": ["text"]},
+                "time": {"released": 9000}
+            }))
+            .is_none()
+        );
+
+        assert_eq!(
+            resolve_image_model(Some("google-vertex/gemini-nano-banana-3#high"), &list, None, false)
+                .unwrap(),
+            (
+                "google-vertex".into(),
+                "gemini-nano-banana-3".into(),
+                Some("high".into())
+            )
+        );
+        assert_eq!(
+            resolve_image_model(Some("vertex gemini nano bana 3"), &list, None, true).unwrap(),
+            ("google-vertex".into(), "gemini-nano-banana-3".into(), None)
+        );
+        assert_eq!(
+            resolve_image_model(None, &list, Some("opencode"), false).unwrap(),
+            ("opencode".into(), "gpt-image-2.5-sunburst".into(), None)
+        );
+        assert_eq!(
+            resolve_image_model(None, &list, Some("opencode"), true).unwrap(),
+            ("google-vertex".into(), "gemini-nano-banana-3".into(), None)
+        );
+        assert!(
+            resolve_image_model(Some("gpt-image-2.5-sunburst"), &list, None, true)
+                .unwrap_err()
+                .contains("does not accept input images")
+        );
+        assert!(
+            resolve_image_model(Some("google-vertex/gemini-nano-banana-3#bad"), &list, None, false)
+                .unwrap_err()
+                .contains("Available: minimal, high")
+        );
+    }
+
+    #[test]
+    fn reference_images_stay_within_cli_payload_budget() {
+        let mut seed = 7_u32;
+        let noise = image::RgbaImage::from_fn(400, 300, |_, _| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            image::Rgba([(seed >> 8) as u8, (seed >> 16) as u8, (seed >> 24) as u8, 255])
+        });
+        let png = look::encode(&noise).unwrap();
+        assert!(png.len() > 40_000);
+        let encoded = encode_reference_image(&png, 40_000).unwrap();
+        let data = encoded["data"].as_str().unwrap();
+        assert!(data.len() < 60_000, "{}", data.len());
+        assert_eq!(encoded["mime"], "image/jpeg");
     }
 
     #[test]
