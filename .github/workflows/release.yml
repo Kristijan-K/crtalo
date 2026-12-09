@@ -38,11 +38,13 @@ jobs:
       - name: Resolve version
         id: meta
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             ver="${GITHUB_REF_NAME#v}"
-          elif [[ -n "${{ inputs.version }}" ]]; then
-            ver="${{ inputs.version#v }}"
+          elif [[ -n "${INPUT_VERSION}" ]]; then
+            ver="${INPUT_VERSION#v}"
           else
             ver="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
           fi
@@ -98,11 +100,13 @@ jobs:
       - name: Resolve version
         id: meta
         shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             ver="${GITHUB_REF_NAME#v}"
-          elif [[ -n "${{ inputs.version }}" ]]; then
-            ver="${{ inputs.version#v }}"
+          elif [[ -n "${INPUT_VERSION}" ]]; then
+            ver="${INPUT_VERSION#v}"
           else
             ver="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
           fi
@@ -164,11 +168,13 @@ jobs:
       - name: Resolve version
         id: meta
         shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
         run: |
           if ("$env:GITHUB_REF".StartsWith("refs/tags/v")) {
             $ver = "$env:GITHUB_REF_NAME".TrimStart('v')
-          } elseif ("${{ inputs.version }}" -ne "") {
-            $ver = "${{ inputs.version }}".TrimStart('v')
+          } elseif ("$env:INPUT_VERSION" -ne "") {
+            $ver = "$env:INPUT_VERSION".TrimStart('v')
           } else {
             $ver = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
           }
