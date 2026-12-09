@@ -24,14 +24,14 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `export` `width` and `height` | 16 to 4096 pixels; give both |
 | `export` and `wait` `seconds` | 2 to 300 for export (default 8), 0 to 60 for wait (default 20) |
 | `export` `speed` | 0.25 to 10; 1 is natural hand pace. Not with `seconds` |
-| `export` `scene_hold` | 0 to 30 seconds; with scenes, replaces each scene's own hold |
+| `export` `scene_hold` | Seconds each scene rests: after drawing (`style` draw, 0 to 30, replaces each scene's own hold) or on screen (`style` slides, 0.5 to 120) |
 | `list` `limit` | 1 to 200 (default 50) |
 | `canvas_open` `size` | 50 to 20,000 on each side (default `[1200, 800]`) |
 | `layout_align` `gap` | 0 to 1,000 (default 24) |
 | `tidy` `ids` | 1 to 500 elements or group names, or one `region` |
 | `timeline_edit` `ops` | 1 to 200 steps |
 | `chart_edit` `ops` | 1 to 100 steps |
-| `scenes` `set` | 1 to 50 scenes per call; `hold` 0 to 30 s; `speed` 0.25 to 10 |
+| `scenes` `set` | 1 to 50 scenes per call; `hold` 0 to 30 s; `speed` 0.25 to 10; `show_for` 0.5 to 120 s |
 | `place` `box` | 4 to 20,000 |
 | Redactions on one picture | 1,000 |
 | `edit_content` edits | 1 to 200 per call |
@@ -342,13 +342,14 @@ Numbered scenes: invisible camera areas that a replay visits in order (`export` 
 | Argument | Meaning |
 |---|---|
 | `id`, `revision` | Required. |
-| `set` | Up to 50 scenes, each `{"id", "at", "box", "label", "hold", "speed", "transition", "order"}`. Without `id`, or with a new one, it creates a scene; with the id of an existing scene it changes the fields given. `at` (top left) and `box` (`[w,h]`, both above 0) are required for a new scene. `label` is up to 80 characters, default `Scene N`. `hold` is 0 to 30 seconds, default 0.6. `speed` is 0.25 to 10, a drawing pace for this scene (1 is natural). `transition` is `glide` (default) or `cut`. `order` sets the number before the scenes are renumbered. An id that names something other than a scene is an error. |
+| `set` | Up to 50 scenes, each `{"id", "at", "box", "label", "hold", "speed", "transition", "order"}`. Without `id`, or with a new one, it creates a scene; with the id of an existing scene it changes the fields given. `at` (top left) and `box` (`[w,h]`, both above 0) are required for a new scene. `label` is up to 80 characters, default `Scene N`. `hold` is 0 to 30 seconds, default 0.6. `speed` is 0.25 to 10, a drawing pace for this scene (1 is natural). `show_for` is 0.5 to 120 seconds on screen as a slide (Slides style and auto-advance); without it the drawing's default applies, then 5 seconds. `transition` is `glide` (default) or `cut`. `order` sets the number before the scenes are renumbered. An id that names something other than a scene is an error. |
+| `slides` | The drawing's slideshow settings, `{show_for, auto_advance, loop}`: `show_for` 0.5 to 120 seconds for every scene that sets none (default 5); `auto_advance` and `loop` are booleans for presentation (off by default). Only the fields given change. |
 | `order` | Scene ids in replay order. They get 1 to k; the other scenes follow in their current order. |
 | `delete` | Scene ids to remove. The rest are renumbered. Other elements are not deleted here; use `revise`. |
 | `suggest` | `preview` proposes areas from content not already inside an existing scene (shifting suggested frames clear of existing scenes) and changes nothing. `apply` adds them after the existing scenes. |
 | `aspect` | Width over height of suggested areas. Default 1.6 (1280 by 800). |
 
-Answer: `revision`, and `scenes`, one `{"n", "id", "label", "at", "box", "hold", "speed", "transition", "members"}` per scene. `members` is how many elements the scene holds. `preview` adds `proposals`, each `{"n", "at", "box"}`. `warnings` has `camera_only` for a scene with no members, and `outside_scenes` when elements lie outside every scene. A replay draws those in the closing overview. Each call is one revision and one undo step.
+Answer: `revision`, and `scenes`, one `{"n", "id", "label", "at", "box", "hold", "speed", "transition", "show_for", "members"}` per scene (`show_for` is the time it stays on screen as a slide, after the drawing default). Also `slides`: `{show_for, auto_advance, loop}` for the drawing. `members` is how many elements the scene holds. `preview` adds `proposals`, each `{"n", "at", "box"}`. `warnings` has `camera_only` for a scene with no members, and `outside_scenes` when elements lie outside every scene. A replay draws those in the closing overview. Each call is one revision and one undo step.
 
 ### `timeline_edit`
 
@@ -510,6 +511,7 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `captions` | `true` labels each scene on screen while the camera is on it. Needs `camera` `scenes` (or `auto` with scenes). Off by default. |
 | `rest` | With scenes: `overview` (default), `first` or `skip`, for elements that no scene holds. Not for `pdf`. |
 | `pages` | `pdf` only. `one` (default): one page. `scenes`: one page per scene, each as presentation shows it, in scene order, bookmarked by scene label. Needs scenes or frames, the whole drawing (`scope` `everything`, default `crop`), not `chrome`, and at most 30 scenes. See `export-and-replay.md`, "Slide deck PDF". |
+| `style` | `draw` (default) or `slides`, for `mp4` and `gif` with scenes. `slides` shows the finished drawing and glides between scenes, each on screen for its slide time, with nothing drawn; it needs scenes, refuses `speed`, and `scene_hold` becomes the time on screen. See [Slideshow video](export-and-replay.md). |
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
 | `chrome` | Off by default. `true` draws the app window frame with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. Not with a crop other than `drawing`, or with `scale`/`width`/`height`. A drawn frame, not a screen recording. |
 | `ui_script` | With `chrome`: up to 300 synthetic clicks, drags and keys replayed on a copy of the app, not recorded from a person. See `export-and-replay.md`. |

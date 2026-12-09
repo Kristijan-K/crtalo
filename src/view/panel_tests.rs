@@ -1638,6 +1638,7 @@ fn scene_at(id: &str, order: u32, x: f32, y: f32, w: f32, h: f32) -> crate::scen
         hold: None,
         speed: None,
         transition: crate::scene::Transition::Glide,
+        show_for: None,
     });
     e
 }

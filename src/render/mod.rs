@@ -1100,6 +1100,7 @@ fn expanded_parts(
             grid_size: 16.0,
             paper: None,
             palette: Vec::new(),
+            slides: None,
         },
         viewport: Viewport::default(),
         elements: children.to_vec(),

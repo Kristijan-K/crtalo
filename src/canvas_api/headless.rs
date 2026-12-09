@@ -1461,6 +1461,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             ("rest", &[]),
             ("scene_hold", &[]),
             ("pages", &[]),
+            ("style", &[]),
         ],
         &mut p,
     );
@@ -1557,10 +1558,31 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         crate::scenes::MIN_SPEED..=crate::scenes::MAX_SPEED,
         &mut p,
     );
-    let scene_hold = a.number("scene_hold", 0.0..=crate::scenes::MAX_HOLD, &mut p);
-    // With a hold but no length or speed, play at natural pace so the hold is the only change.
+    let style = a
+        .one_of(
+            "style",
+            &["draw", "slides"],
+            |word| match word {
+                "draw" => Some(crate::scene_plan::Style::Draw),
+                "slides" => Some(crate::scene_plan::Style::Slides),
+                _ => None,
+            },
+            &[],
+            &mut p,
+        )
+        .unwrap_or_default();
+    let slides = style == crate::scene_plan::Style::Slides;
+    let hold_range = if slides {
+        crate::scenes::MIN_SHOW_FOR..=crate::scenes::MAX_SHOW_FOR
+    } else {
+        0.0..=crate::scenes::MAX_HOLD
+    };
+    let scene_hold = a.number("scene_hold", hold_range, &mut p);
+    // With a hold but no length or speed, a drawing plays at natural pace so the hold is the only
+    // change. A slideshow's length is the sum of its slides, so it is worked out from the plan.
     let speed = speed.or_else(|| {
-        (scene_hold.is_some() && !seconds_explicit && seconds_given.is_none()).then_some(1.0)
+        (!slides && scene_hold.is_some() && !seconds_explicit && seconds_given.is_none())
+            .then_some(1.0)
     });
     let seconds = seconds_given.unwrap_or(8.0) as f64;
     let show_tip = a.flag("show_tip", &mut p).unwrap_or(false);
@@ -1710,6 +1732,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         captions,
         rest,
         scene_hold: scene_hold.filter(|_| scenes_used),
+        style,
     };
     // A scene camera needs its (invisible) scene elements inside the filtered shot.
     if !only.is_empty() && scenes_used {
@@ -1801,6 +1824,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
                     aspect,
                     frame.px[0] as f32,
                     rest,
+                    crate::scene_plan::Style::Draw,
                 )
                 .map_or(seconds, |plan| plan.duration() as f64)
             } else {
@@ -1811,6 +1835,42 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
                 ) + 0.5
             };
             (seconds, Some(speed))
+        }
+        // A slideshow's length is its slides: without a length asked for, the plan says how long
+        // it lasts; with one, every slide is scaled to fit it, and it must be long enough.
+        None if slides && scenes_used => {
+            let pace = if seconds_explicit {
+                crate::replay::ReplayPace::Duration(seconds as f32)
+            } else {
+                crate::replay::ReplayPace::Speed(1.0)
+            };
+            let aspect = (frame.world[2] - frame.world[0]).max(1e-6)
+                / (frame.world[3] - frame.world[1]).max(1e-6);
+            let hand = crate::app::hand::saved();
+            let plan = crate::scene_plan::ScenePlan::new(
+                &draft.document,
+                pace,
+                scene_hold,
+                hand.as_ref(),
+                dark,
+                aspect,
+                frame.px[0] as f32,
+                rest,
+                style,
+            );
+            let mut timing = Problems::default();
+            let seconds = match plan {
+                Some(plan) if seconds_explicit => {
+                    if let Err(why) = plan.check_seconds(seconds as f32) {
+                        timing.add("seconds", &why);
+                    }
+                    seconds
+                }
+                Some(plan) => plan.duration() as f64,
+                None => seconds,
+            };
+            checked(timing)?;
+            (seconds, None)
         }
         None => (seconds, None),
     };
@@ -1829,6 +1889,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             seconds_explicit,
             pages: pages_mode,
             whole: scope == spec::ExportScope::Everything && content == spec::Crop::Drawing,
+            style,
         };
         let mut checked_options = Problems::default();
         if let Err(problem) = spec::validate(&checks) {
@@ -3524,6 +3585,41 @@ mod tests {
             .call("export", json!({"format":"mp4","camera":"zoom"}))
             .unwrap_err();
         assert!(bad.to_string().contains("camera"), "{bad}");
+    }
+
+    #[test]
+    fn the_export_style_is_draw_or_slides_and_slides_are_checked_before_a_render() {
+        let fixture = JobFixture::new();
+        let shaped = fixture.shape(0, "box").unwrap();
+        let placed = fixture
+            .call(
+                "scenes",
+                json!({"revision": shaped["revision"], "set": [
+                    {"at": [0, 0], "box": [300, 200]},
+                    {"at": [400, 0], "box": [300, 200]},
+                ]}),
+            )
+            .unwrap();
+        assert_eq!(placed["scenes"][0]["show_for"], 5.0);
+        let refused = |args: Value| fixture.call("export", args).unwrap_err().to_string();
+        // Slides draw nothing, so a speed is refused.
+        let speed = refused(json!({"format":"mp4","camera":"scenes","style":"slides","speed":2}));
+        assert!(speed.contains("Slides draw nothing"), "{speed}");
+        // A picture is not a slideshow.
+        let picture = refused(json!({"format":"png","style":"slides"}));
+        assert!(picture.contains("MP4 or GIF"), "{picture}");
+        // A fixed camera would be one still frame.
+        let fixed = refused(json!({"format":"mp4","camera":"fixed","style":"slides"}));
+        assert!(fixed.contains("fixed"), "{fixed}");
+        // In slides, scene_hold is the time on screen: 0.5 to 120 seconds.
+        let hold =
+            refused(json!({"format":"mp4","camera":"scenes","style":"slides","scene_hold":0.2}));
+        assert!(hold.contains("0.5"), "{hold}");
+        // A length too short for the glides and the minimum slide times names the shortest.
+        let short = refused(json!({"format":"mp4","camera":"scenes","style":"slides","seconds":2}));
+        assert!(short.contains("need at least"), "{short}");
+        let unknown = refused(json!({"format":"mp4","style":"dance"}));
+        assert!(unknown.contains("style"), "{unknown}");
     }
 
     #[test]

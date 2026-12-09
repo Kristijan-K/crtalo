@@ -32,6 +32,17 @@ pub enum Rest {
     Skip,
 }
 
+/// What the replay shows: the ink being drawn, or the finished drawing on a slide.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Style {
+    /// The pen draws each scene's ink, then the camera holds on it.
+    #[default]
+    Draw,
+    /// The finished drawing is shown from the first frame. The camera glides (or cuts) to each
+    /// scene in turn and waits on it for the scene's slide time. Nothing is drawn.
+    Slides,
+}
+
 /// The state of a scene replay at one moment.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneShot {
@@ -60,6 +71,9 @@ struct Beat {
     /// Where the beat starts in video time, and how long it lasts.
     start: f32,
     duration: f32,
+    /// A slide's time on screen, which the `Duration` pace scales in Slides. Its `fixed` is the
+    /// time it takes before scaling. False for moves, and for every beat in Draw.
+    slide: bool,
 }
 
 /// A scene replay: its scenes in order, its beats, and the ink plan they draw from.
@@ -67,12 +81,15 @@ pub struct ScenePlan {
     replay: ReplayPlan,
     scenes: Vec<Scene>,
     beats: Vec<Beat>,
+    style: Style,
 }
 
 impl ScenePlan {
     /// The scene replay of `document`, or None when it has no scenes and no frames. `pace` sets
     /// how fast the ink is drawn and in what total time; `hold_override` replaces every scene's
-    /// own hold when it is Some. `aspect` and `out_width` describe the output the camera frames for.
+    /// own hold in Draw, and every slide's time in Slides, when it is Some. `aspect` and
+    /// `out_width` describe the output the camera frames for. In Slides `pace` only sets the total
+    /// length: see [`ScenePlan::minimum_seconds`] for the shortest length it can make.
     #[allow(clippy::too_many_arguments)] // The output shape and the replay options are separate.
     pub fn new(
         document: &Document,
@@ -83,6 +100,7 @@ impl ScenePlan {
         aspect: f32,
         out_width: f32,
         rest: Rest,
+        style: Style,
     ) -> Option<ScenePlan> {
         let scenes = scenes::scenes(document);
         if scenes.is_empty() {
@@ -108,19 +126,70 @@ impl ScenePlan {
             .collect();
         let whole = geometry::content_bounds(document, |_| true)
             .map(|rect| frame_rect(rect, aspect, MARGIN, MAX_ZOOM, out_width));
-        let overview = whole.filter(|_| rest == Rest::Overview);
-        let mut beats = build_beats(&scenes, &frames, &spans, rest, overview, hold_override);
-        allocate(&mut beats, pace);
+        let beats = match style {
+            Style::Draw => {
+                let overview = whole.filter(|_| rest == Rest::Overview);
+                let mut beats =
+                    build_beats(&scenes, &frames, &spans, rest, overview, hold_override);
+                allocate(&mut beats, pace);
+                beats
+            }
+            Style::Slides => {
+                let ink = replay.ink_duration();
+                let default = scenes::slide_default(document);
+                let mut beats =
+                    build_slides(&scenes, &frames, whole, rest, ink, hold_override, default);
+                allocate_slides(&mut beats, pace);
+                beats
+            }
+        };
         Some(ScenePlan {
             replay,
             scenes,
             beats,
+            style,
         })
     }
 
     /// Seconds the replay lasts.
     pub fn duration(&self) -> f32 {
         self.beats.last().map_or(0.0, |b| b.start + b.duration)
+    }
+
+    /// The shortest replay this plan can make. In Slides that is every glide plus
+    /// `MIN_SHOW_FOR` for each slide; asking for a shorter `Duration` makes the plan longer than
+    /// asked. In Draw the length is set by the ink, so there is no minimum and this is 0.
+    pub fn minimum_seconds(&self) -> f32 {
+        match self.style {
+            Style::Draw => 0.0,
+            Style::Slides => self
+                .beats
+                .iter()
+                .map(|b| {
+                    if b.slide {
+                        scenes::MIN_SHOW_FOR
+                    } else {
+                        b.fixed
+                    }
+                })
+                .sum(),
+        }
+    }
+
+    /// Checks that a replay of `seconds` can be made by this plan. Only Slides has a minimum, so
+    /// this fails only for a Slides plan asked for less than [`ScenePlan::minimum_seconds`]. The
+    /// message names the shortest length that works.
+    pub fn check_seconds(&self, seconds: f32) -> Result<(), String> {
+        let least = self.minimum_seconds();
+        if seconds + 1e-3 >= least {
+            return Ok(());
+        }
+        let shortest = (least * 10.0).ceil() / 10.0;
+        Err(format!(
+            "Slides with {} scenes need at least {shortest:.1} seconds: the camera moves take that long and each slide stays at least {} s. Ask for {shortest:.1} seconds or more.",
+            self.scenes.len(),
+            scenes::MIN_SHOW_FOR,
+        ))
     }
 
     /// The scenes in replay order, as the plan numbers them.
@@ -280,6 +349,7 @@ fn build_beats(
                     speed: 1.0,
                     start: 0.0,
                     duration: 0.0,
+                    slide: false,
                 });
                 ink = b;
             }
@@ -303,6 +373,7 @@ impl Beat {
             speed,
             start: 0.0,
             duration: 0.0,
+            slide: false,
         }
     }
 
@@ -318,7 +389,83 @@ impl Beat {
             speed: 1.0,
             start: 0.0,
             duration: 0.0,
+            slide: false,
         }
+    }
+
+    /// A slide: the camera holds on `camera` for `seconds` with the finished drawing shown.
+    fn slide(camera: [f32; 4], scene: Option<usize>, ink: f32, seconds: f32) -> Beat {
+        Beat {
+            slide: true,
+            ..Beat::frozen(seconds, camera, camera, scene, ink)
+        }
+    }
+}
+
+/// Lays out the slides in order: an opening slide on the whole drawing (`Rest::First`), then for
+/// each scene a glide (or cut) to it and its slide. Every beat shows the finished drawing, so the
+/// ink is `ink` throughout. A closing glide to the whole drawing and its slide follow the last
+/// scene when `rest` is `Overview`.
+fn build_slides(
+    scenes: &[Scene],
+    frames: &[[f32; 4]],
+    whole: Option<[f32; 4]>,
+    rest: Rest,
+    ink: f32,
+    hold_override: Option<f32>,
+    drawing_default: Option<f32>,
+) -> Vec<Beat> {
+    let mut beats = Vec::new();
+    let other = |own: Option<f32>| scenes::slide_seconds(own, hold_override, drawing_default);
+    let mut at: Option<[f32; 4]> = None;
+    if rest == Rest::First
+        && let Some(whole) = whole
+    {
+        beats.push(Beat::slide(whole, None, ink, other(None)));
+        at = Some(whole);
+    }
+    for (i, scene) in scenes.iter().enumerate() {
+        let camera = frames[i];
+        if let Some(from) = at {
+            let fixed = match scene.transition {
+                Transition::Cut => 0.0,
+                Transition::Glide => move_seconds(from, camera),
+            };
+            beats.push(Beat::frozen(fixed, from, camera, Some(i), ink));
+        }
+        beats.push(Beat::slide(camera, Some(i), ink, other(scene.show_for)));
+        at = Some(camera);
+    }
+    if let (Rest::Overview, Some(whole), Some(from)) = (rest, whole, at) {
+        let fixed = move_seconds(from, whole);
+        beats.push(Beat::frozen(fixed, from, whole, None, ink));
+        beats.push(Beat::slide(whole, None, ink, other(None)));
+    }
+    beats
+}
+
+/// Sets each slide's time on screen and each beat's start. Moves keep their exact time. With a
+/// `Duration`, the time left after the moves is shared between the slides in proportion to their
+/// own times, each kept at `MIN_SHOW_FOR` or more. `Speed` does not change a slide, since nothing
+/// is drawn; a plan asked for less than its minimum is made at the minimum (see `check_seconds`).
+fn allocate_slides(beats: &mut [Beat], pace: ReplayPace) {
+    if let ReplayPace::Duration(target) = pace {
+        let moves: f32 = beats.iter().filter(|b| !b.slide).map(|b| b.fixed).sum();
+        let slides: Vec<usize> = (0..beats.len()).filter(|&i| beats[i].slide).collect();
+        let weights: Vec<f32> = slides.iter().map(|&i| beats[i].fixed).collect();
+        for (i, seconds) in
+            slides
+                .into_iter()
+                .zip(share(target - moves, &weights, scenes::MIN_SHOW_FOR))
+        {
+            beats[i].fixed = seconds;
+        }
+    }
+    let mut start = 0.0;
+    for beat in beats.iter_mut() {
+        beat.start = start;
+        beat.duration = beat.fixed;
+        start += beat.duration;
     }
 }
 
@@ -428,7 +575,7 @@ fn share(avail: f32, weights: &[f32], floor: f32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::scene::{Element, SceneSettings};
+    use crate::scene::{Element, SceneSettings, SlideSettings};
 
     const ASPECT: f32 = 1.6;
     const OUT: f32 = 1280.0;
@@ -451,6 +598,7 @@ mod tests {
             hold: None,
             speed: None,
             transition: Transition::Glide,
+            show_for: None,
         });
         e
     }
@@ -475,7 +623,18 @@ mod tests {
 
     fn plan_of(d: &Document, target: Option<f32>) -> ScenePlan {
         let pace = target.map_or(ReplayPace::Speed(1.0), ReplayPace::Duration);
-        ScenePlan::new(d, pace, None, None, false, ASPECT, OUT, Rest::Overview).expect("scenes")
+        ScenePlan::new(
+            d,
+            pace,
+            None,
+            None,
+            false,
+            ASPECT,
+            OUT,
+            Rest::Overview,
+            Style::Draw,
+        )
+        .expect("scenes")
     }
 
     fn plan_at(d: &Document, speed: f32, hold: Option<f32>) -> ScenePlan {
@@ -488,6 +647,7 @@ mod tests {
             ASPECT,
             OUT,
             Rest::Overview,
+            Style::Draw,
         )
         .expect("scenes")
     }
@@ -521,6 +681,7 @@ mod tests {
                 ASPECT,
                 OUT,
                 Rest::Overview,
+                Style::Draw,
             )
             .is_none()
         );
@@ -791,6 +952,7 @@ mod tests {
             ASPECT,
             OUT,
             Rest::Skip,
+            Style::Draw,
         )
         .expect("scenes");
         assert!((hold_beat(&no_overview, 1).duration - 4.0).abs() < 1e-6);
@@ -808,6 +970,7 @@ mod tests {
             ASPECT,
             OUT,
             Rest::Skip,
+            Style::Draw,
         )
         .expect("scenes");
         assert!((hold_beat(&plan, 1).duration - LAST_HOLD).abs() < 1e-6);
@@ -851,5 +1014,252 @@ mod tests {
             .find(|b| !b.drawn && b.scene == Some(1) && b.from != b.to)
             .expect("the move into scene two");
         assert_eq!(move_into_two.duration, 0.0);
+    }
+
+    fn slides_of(d: &Document, pace: ReplayPace, hold: Option<f32>, rest: Rest) -> ScenePlan {
+        ScenePlan::new(d, pace, hold, None, false, ASPECT, OUT, rest, Style::Slides)
+            .expect("scenes")
+    }
+
+    /// The beats that show a slide: each one is a hold on a frame, in order.
+    fn slide_beats(plan: &ScenePlan) -> Vec<Beat> {
+        plan.beats.iter().filter(|b| b.slide).cloned().collect()
+    }
+
+    /// Seconds the camera spends moving in the plan, which a slideshow never scales.
+    fn moves_total(plan: &ScenePlan) -> f32 {
+        plan.beats
+            .iter()
+            .filter(|b| !b.slide)
+            .map(|b| b.duration)
+            .sum()
+    }
+
+    fn slide_times(plan: &ScenePlan) -> Vec<f32> {
+        slide_beats(plan).iter().map(|b| b.duration).collect()
+    }
+
+    #[test]
+    fn a_slideshow_never_shows_partial_ink() {
+        let mut d = two_scenes();
+        d.elements.push(shape("far", 5000.0, 5000.0, 100.0, 80.0));
+        for rest in [Rest::Overview, Rest::First, Rest::Skip] {
+            for pace in [
+                ReplayPace::Speed(1.0),
+                ReplayPace::Speed(0.5),
+                ReplayPace::Duration(30.0),
+            ] {
+                let plan = slides_of(&d, pace, None, rest);
+                let whole = plan.replay.ink_duration();
+                assert!(whole > 0.0);
+                let mut t = -0.5;
+                while t <= plan.duration() + 0.5 {
+                    let ink = plan.at(t).ink_seconds;
+                    assert!(
+                        (ink - whole).abs() < 1e-5,
+                        "{rest:?} {pace:?} at {t}: {ink} of {whole}"
+                    );
+                    t += 0.05;
+                }
+            }
+        }
+        // The same plan drawn with the pen does show partial ink, so the check above can fail.
+        let drawn = plan_of(&d, Some(30.0));
+        assert!(drawn.at(0.1).ink_seconds < drawn.replay.ink_duration());
+    }
+
+    #[test]
+    fn every_frame_of_a_slideshow_is_the_finished_drawing() {
+        let mut d = two_scenes();
+        d.elements.push(shape("far", 5000.0, 5000.0, 100.0, 80.0));
+        let plan = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Overview);
+        let finished = drawn_ids(&d, &plan, plan.duration());
+        assert!(finished.contains(&"far".to_string()));
+        let mut t = 0.0;
+        while t < plan.duration() {
+            assert_eq!(drawn_ids(&d, &plan, t), finished, "at {t}");
+            t += 0.25;
+        }
+    }
+
+    #[test]
+    fn a_slideshow_lasts_its_moves_plus_each_slide_time() {
+        let mut d = two_scenes();
+        d.elements[0].scene.as_mut().unwrap().show_for = Some(3.0);
+        d.elements[3].scene.as_mut().unwrap().show_for = Some(6.0);
+        let plan = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Skip);
+        assert_eq!(plan.style, Style::Slides);
+        assert_eq!(slide_times(&plan).len(), 2);
+        assert!((slide_times(&plan)[0] - 3.0).abs() < 1e-5);
+        assert!((slide_times(&plan)[1] - 6.0).abs() < 1e-5);
+        assert!(
+            moves_total(&plan) > 0.0,
+            "the glide into scene two takes time"
+        );
+        let expected = moves_total(&plan) + 9.0;
+        assert!(
+            (plan.duration() - expected).abs() < 1e-3,
+            "{}",
+            plan.duration()
+        );
+    }
+
+    #[test]
+    fn a_cut_in_a_slideshow_takes_no_time_to_move() {
+        let mut d = two_scenes();
+        d.elements[3].scene.as_mut().unwrap().transition = Transition::Cut;
+        let plan = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Overview);
+        let into_two = plan
+            .beats
+            .iter()
+            .find(|b| !b.slide && b.scene == Some(1))
+            .expect("the move into scene two");
+        assert_eq!(into_two.duration, 0.0);
+        assert!(
+            into_two.from != into_two.to,
+            "it is a real move, which a cut skips"
+        );
+    }
+
+    #[test]
+    fn the_rest_decides_the_opening_and_closing_slides() {
+        let d = two_scenes();
+        // First: the whole drawing is the opening slide, then the glide to scene one.
+        let first = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::First);
+        assert!(first.beats[0].slide && first.beats[0].scene.is_none());
+        assert_eq!(first.beats[1].scene, Some(0));
+        assert!(!first.beats[1].slide);
+        assert_eq!(slide_beats(&first).len(), 3, "whole, scene one, scene two");
+
+        // Overview: scene one opens framed, and the plan closes on the whole drawing.
+        let overview = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Overview);
+        assert!(overview.beats[0].slide && overview.beats[0].scene == Some(0));
+        assert_eq!(overview.beats[0].start, 0.0);
+        let last = overview.beats.last().unwrap();
+        assert!(last.slide && last.scene.is_none());
+        let before = &overview.beats[overview.beats.len() - 2];
+        assert!(!before.slide && before.scene.is_none(), "a closing glide");
+        assert_eq!(before.to, last.from);
+        assert_eq!(
+            slide_beats(&overview).len(),
+            3,
+            "scene one, scene two, overview"
+        );
+
+        // Skip: no overview, so the plan ends on the last scene.
+        let skip = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Skip);
+        assert_eq!(slide_beats(&skip).len(), 2);
+        assert!(skip.beats.iter().all(|b| b.scene.is_some()));
+        assert_eq!(skip.beats.last().unwrap().scene, Some(1));
+    }
+
+    #[test]
+    fn a_slide_time_comes_from_the_scene_then_the_drawing_then_five_seconds() {
+        let mut d = two_scenes();
+        d.elements[0].scene.as_mut().unwrap().show_for = Some(1.0);
+        d.meta.slides = Some(SlideSettings {
+            show_for: Some(4.0),
+            ..Default::default()
+        });
+        let plan = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Overview);
+        // Scene one has its own time; scene two and the overview take the drawing's.
+        assert_eq!(slide_times(&plan).len(), 3);
+        assert!((slide_times(&plan)[0] - 1.0).abs() < 1e-5);
+        assert!((slide_times(&plan)[1] - 4.0).abs() < 1e-5);
+        assert!((slide_times(&plan)[2] - 4.0).abs() < 1e-5);
+        // With no drawing default, the five-second default applies.
+        d.meta.slides = None;
+        let bare = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Overview);
+        assert!((slide_times(&bare)[1] - 5.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn scene_hold_is_the_time_on_screen_in_a_slideshow() {
+        let mut d = two_scenes();
+        d.elements[0].scene.as_mut().unwrap().show_for = Some(9.0);
+        let plan = slides_of(&d, ReplayPace::Speed(1.0), Some(2.0), Rest::Skip);
+        assert_eq!(slide_times(&plan), vec![2.0, 2.0]);
+    }
+
+    #[test]
+    fn a_drawing_keeps_its_hold_and_ignores_slide_times() {
+        let mut d = two_scenes();
+        d.elements[0].scene.as_mut().unwrap().show_for = Some(30.0);
+        d.meta.slides = Some(SlideSettings {
+            show_for: Some(30.0),
+            ..Default::default()
+        });
+        let plan = plan_at(&d, 1.0, None);
+        assert!((hold_beat(&plan, 0).duration - scenes::DEFAULT_HOLD).abs() < 1e-6);
+    }
+
+    #[test]
+    fn speed_does_not_change_a_slideshow() {
+        let d = two_scenes();
+        let natural = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Overview);
+        let fast = slides_of(&d, ReplayPace::Speed(4.0), None, Rest::Overview);
+        assert!((natural.duration() - fast.duration()).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_slideshow_asked_for_a_length_scales_its_slides_to_it() {
+        let mut d = two_scenes();
+        d.elements[0].scene.as_mut().unwrap().show_for = Some(2.0);
+        d.elements[3].scene.as_mut().unwrap().show_for = Some(6.0);
+        let natural = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Overview);
+        let plan = slides_of(&d, ReplayPace::Duration(40.0), None, Rest::Overview);
+        assert!((plan.duration() - 40.0).abs() < 1e-3, "{}", plan.duration());
+        let times = slide_times(&plan);
+        // Proportional to 2 : 6 (the overview takes the five-second default).
+        assert!((times[1] / times[0] - 3.0).abs() < 1e-3, "{times:?}");
+        assert!((moves_total(&plan) - moves_total(&natural)).abs() < 1e-3);
+    }
+
+    #[test]
+    fn no_slide_is_scaled_below_half_a_second() {
+        let mut d = two_scenes();
+        d.elements[0].scene.as_mut().unwrap().show_for = Some(0.5);
+        d.elements[3].scene.as_mut().unwrap().show_for = Some(10.0);
+        let moves = moves_total(&slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Skip));
+        // Proportionally the first slide would get 2 × 0.5 / 10.5 s, under the floor.
+        let target = moves + 2.0;
+        let plan = slides_of(&d, ReplayPace::Duration(target), None, Rest::Skip);
+        assert!(
+            (plan.duration() - target).abs() < 1e-3,
+            "{}",
+            plan.duration()
+        );
+        let times = slide_times(&plan);
+        assert!((times[0] - 0.5).abs() < 1e-4, "{times:?}");
+        assert!((times[1] - 1.5).abs() < 1e-3, "{times:?}");
+        assert!(times.iter().all(|t| *t >= 0.5 - 1e-6));
+    }
+
+    #[test]
+    fn a_slideshow_asked_for_less_than_its_minimum_is_reported() {
+        let d = two_scenes();
+        let natural = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Overview);
+        // Three slides (two scenes and the overview) at half a second each, plus the moves.
+        let least = natural.minimum_seconds();
+        assert!((least - (moves_total(&natural) + 3.0 * scenes::MIN_SHOW_FOR)).abs() < 1e-4);
+        assert!(natural.check_seconds(least).is_ok());
+        assert!(natural.check_seconds(least + 10.0).is_ok());
+        let error = natural.check_seconds(least - 0.5).unwrap_err();
+        let shortest = (least * 10.0).ceil() / 10.0;
+        assert!(error.contains(&format!("{shortest:.1} seconds")), "{error}");
+        assert!(error.contains("need at least"), "{error}");
+        // The plan cannot shorten below its minimum, so a shorter ask makes the minimum.
+        let short = slides_of(&d, ReplayPace::Duration(least - 0.5), None, Rest::Overview);
+        assert!((short.duration() - least).abs() < 1e-3);
+        // A drawing paced by the ink has no minimum.
+        assert!(plan_of(&d, Some(0.5)).check_seconds(0.5).is_ok());
+    }
+
+    #[test]
+    fn a_caption_names_the_scene_a_slide_shows() {
+        let d = two_scenes();
+        let plan = slides_of(&d, ReplayPace::Speed(1.0), None, Rest::Overview);
+        let (_, start) = plan.scene_starts()[1];
+        assert_eq!(plan.caption(start + 0.5).map(|c| c.0), Some(1));
     }
 }

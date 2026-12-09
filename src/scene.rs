@@ -22,15 +22,27 @@ pub const EMBEDDED_VERSION: u32 = 3;
 /// The feature tags this build understands. A feature is a field, or a value of a field, that an
 /// older build would silently drop when it writes the drawing back. Such a field gets a tag here.
 /// Whenever a document uses the field, [`required_features`] adds the tag to `requires`, so an
-/// older build refuses to edit the drawing instead of losing data. Everything that exists today is
-/// baseline, which older builds keep intact, so no tag is needed and the list starts empty.
-pub const KNOWN_FEATURES: &[&str] = &[];
+/// older build refuses to edit the drawing instead of losing data. Everything that predates slides
+/// is baseline, which older builds keep intact.
+pub const KNOWN_FEATURES: &[&str] = &[SLIDES_FEATURE];
+
+/// The tag for slide settings: a scene's `show_for` and the drawing's `meta.slides`.
+pub const SLIDES_FEATURE: &str = "scene-slides";
 
 /// The feature tags a document needs because it uses a field that an older build would drop. This
-/// is the only place those tags are computed, and the save path adds them to `requires`. It is
-/// empty while every field is baseline.
-pub fn required_features(_document: &Document) -> BTreeSet<String> {
-    BTreeSet::new()
+/// is the only place those tags are computed, and the save path adds them to `requires`. A drawing
+/// with no slide settings needs none, so it is saved as it always was.
+pub fn required_features(document: &Document) -> BTreeSet<String> {
+    let uses_slides = document.meta.slides.is_some()
+        || document
+            .elements
+            .iter()
+            .any(|e| e.scene.as_ref().is_some_and(|s| s.show_for.is_some()));
+    if uses_slides {
+        BTreeSet::from([SLIDES_FEATURE.to_string()])
+    } else {
+        BTreeSet::new()
+    }
 }
 
 /// The tags in a document's `requires` that this build does not know. A drawing with any of them
@@ -168,6 +180,26 @@ pub struct SceneSettings {
     /// How the camera reaches this scene from the previous one.
     #[serde(default)]
     pub transition: Transition,
+    /// Seconds the scene stays on screen in Slides style and in auto-advancing presentation.
+    /// Absent means the drawing's default (`Meta::slides`), then five seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_for: Option<f32>,
+}
+
+/// How a drawing's slides behave: the defaults for every scene and the presentation's controls.
+/// Each field is left out of the file while it has its default, so a drawing that never sets one
+/// is saved as before.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SlideSettings {
+    /// Seconds each scene stays on screen when the scene sets no time of its own. Absent means 5.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub show_for: Option<f32>,
+    /// Presentation moves on by itself after each slide's time. Absent means off.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub auto_advance: bool,
+    /// After the last slide, presentation starts again from the first. Absent means off.
+    #[serde(default, rename = "loop", skip_serializing_if = "is_false")]
+    pub looping: bool,
 }
 
 /// How the replay camera moves to a scene.
@@ -212,6 +244,9 @@ pub struct Meta {
     /// Colours saved with this document, newest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub palette: Vec<String>,
+    /// Presentation settings for the drawing's slides. Absent means the defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slides: Option<SlideSettings>,
 }
 
 fn grid_default() -> f32 {
@@ -244,6 +279,7 @@ impl Default for Document {
                 grid_size: 16.0,
                 paper: None,
                 palette: Vec::new(),
+                slides: None,
             },
             viewport: Viewport::default(),
             elements: Vec::new(),
@@ -1550,10 +1586,68 @@ mod timeline_serde_tests {
                 grid_size: 16.0,
                 paper: None,
                 palette: Vec::new(),
+                slides: None,
             },
             viewport: Viewport::default(),
             elements: vec![e],
         };
         assert!(document.validate().is_err());
+    }
+
+    #[test]
+    fn a_drawing_without_slide_settings_writes_no_slide_fields_and_needs_no_tag() {
+        let text = r##"{"version":2,"meta":{"title":"T","grid_size":16.0},"viewport":{"pan_x":0.0,"pan_y":0.0,"zoom":1.0},"elements":[{"id":"s","kind":"scene","x":0.0,"y":0.0,"w":100.0,"h":80.0,"scene":{"order":1}}]}"##;
+        let document: Document = serde_json::from_str(text).unwrap();
+        assert!(document.meta.slides.is_none());
+        assert!(required_features(&document).is_empty());
+        let saved = serde_json::to_string(&document).unwrap();
+        assert!(!saved.contains("show_for"), "{saved}");
+        assert!(!saved.contains("slides"), "{saved}");
+        assert!(!saved.contains("requires"), "{saved}");
+    }
+
+    #[test]
+    fn slide_settings_round_trip_under_their_json_names_and_need_their_tag() {
+        let mut document = Document::default();
+        document.meta.slides = Some(SlideSettings {
+            show_for: Some(4.0),
+            auto_advance: true,
+            looping: true,
+        });
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "s".into();
+        scene.scene = Some(SceneSettings {
+            order: 1,
+            show_for: Some(6.5),
+            ..Default::default()
+        });
+        document.elements.push(scene);
+        let text = serde_json::to_string(&document).unwrap();
+        assert!(text.contains("\"show_for\":6.5"), "{text}");
+        assert!(text.contains("\"loop\":true"), "{text}");
+        assert!(text.contains("\"auto_advance\":true"), "{text}");
+        assert!(!text.contains("\"looping\""), "{text}");
+        let back: Document = serde_json::from_str(&text).unwrap();
+        assert_eq!(back, document);
+        assert_eq!(
+            required_features(&document),
+            BTreeSet::from([SLIDES_FEATURE.to_string()])
+        );
+        assert!(KNOWN_FEATURES.contains(&SLIDES_FEATURE));
+    }
+
+    #[test]
+    fn a_scene_time_alone_or_a_slides_object_alone_needs_the_tag() {
+        let mut scene_only = Document::default();
+        let mut e = Element::new("scene", 0.0, 0.0);
+        e.scene = Some(SceneSettings {
+            show_for: Some(2.0),
+            ..Default::default()
+        });
+        scene_only.elements.push(e);
+        assert_eq!(required_features(&scene_only).len(), 1);
+        let mut slides_only = Document::default();
+        slides_only.meta.slides = Some(SlideSettings::default());
+        assert_eq!(required_features(&slides_only).len(), 1);
     }
 }

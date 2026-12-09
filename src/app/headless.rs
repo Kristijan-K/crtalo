@@ -33,8 +33,12 @@ pub struct Headless {
     pub replay_rest: crate::scene_plan::Rest,
     /// With `--replay-speed`: drawing speed relative to natural hand pace.
     pub replay_speed: Option<f32>,
-    /// With `--replay-hold`: seconds that replace every scene's own hold.
+    /// With `--replay-hold`: seconds that replace every scene's own hold (Draw) or slide time
+    /// (Slides).
     pub replay_hold: Option<f32>,
+    /// With `--replay-style`: whether the pen draws each scene (`draw`) or the finished drawing
+    /// is shown on slides (`slides`).
+    pub replay_style: crate::scene_plan::Style,
     /// The picture size in pixels for exports and pictures. 1200x800 when absent.
     pub size: Option<[f32; 2]>,
     /// The dark theme for exports and pictures.
@@ -239,14 +243,24 @@ impl Headless {
                     out.replay_speed = Some(speed);
                     i += 1;
                 }
+                "--replay-style" => {
+                    let text = needed()?;
+                    out.replay_style = match text.as_str() {
+                        "draw" => crate::scene_plan::Style::Draw,
+                        "slides" => crate::scene_plan::Style::Slides,
+                        _ => return Err(format!("--replay-style is draw or slides: {text}")),
+                    };
+                    i += 1;
+                }
                 "--replay-hold" => {
                     let text = needed()?;
-                    let hold = text
-                        .parse::<f32>()
-                        .ok()
-                        .filter(|h| h.is_finite() && (0.0..=30.0).contains(h));
+                    // The range depends on the style, which may come later on the line, so it is
+                    // checked once every flag has been read.
+                    let hold = text.parse::<f32>().ok().filter(|h| {
+                        h.is_finite() && (0.0..=crate::scenes::MAX_SHOW_FOR).contains(h)
+                    });
                     let Some(hold) = hold else {
-                        return Err(format!("--replay-hold is 0 to 30 seconds: {text}"));
+                        return Err(format!("--replay-hold is 0 to 120 seconds: {text}"));
                     };
                     out.replay_hold = Some(hold);
                     i += 1;
@@ -261,6 +275,24 @@ impl Headless {
                 _ => {}
             }
             i += 1;
+        }
+        if let Some(hold) = out.replay_hold {
+            match out.replay_style {
+                crate::scene_plan::Style::Draw if hold > crate::scenes::MAX_HOLD => {
+                    return Err(format!(
+                        "--replay-hold is 0 to {} seconds with --replay-style draw: {hold}",
+                        crate::scenes::MAX_HOLD
+                    ));
+                }
+                crate::scene_plan::Style::Slides if hold < crate::scenes::MIN_SHOW_FOR => {
+                    return Err(format!(
+                        "--replay-hold is {} to {} seconds with --replay-style slides: {hold}",
+                        crate::scenes::MIN_SHOW_FOR,
+                        crate::scenes::MAX_SHOW_FOR
+                    ));
+                }
+                _ => {}
+            }
         }
         Ok(out)
     }
@@ -445,6 +477,36 @@ mod tests {
             .viewport(&Document::default(), [1.0, 1.0]),
             Viewport::default()
         );
+    }
+    #[test]
+    fn the_replay_style_is_draw_or_slides_and_the_hold_range_follows_it() {
+        assert_eq!(
+            parse("--replay").unwrap().replay_style,
+            crate::scene_plan::Style::Draw
+        );
+        let slides = parse("--replay --replay-camera scenes --replay-style slides").unwrap();
+        assert_eq!(slides.replay_style, crate::scene_plan::Style::Slides);
+        assert_eq!(
+            parse("--replay-style draw").unwrap().replay_style,
+            crate::scene_plan::Style::Draw
+        );
+        assert!(parse("--replay-style dance").is_err());
+        // In slides the hold is the time on screen: 0.5 to 120 seconds.
+        let long = parse("--replay-style slides --replay-hold 60").unwrap();
+        assert_eq!(long.replay_hold, Some(60.0));
+        // The style may come after the hold on the line; the range is checked once it is known.
+        assert_eq!(
+            parse("--replay-hold 4 --replay-style slides")
+                .unwrap()
+                .replay_hold,
+            Some(4.0)
+        );
+        assert!(parse("--replay-style slides --replay-hold 0.2").is_err());
+        assert!(parse("--replay-style slides --replay-hold 121").is_err());
+        // In draw the hold is the pause after the pen, at most 30 seconds.
+        assert!(parse("--replay-hold 60").is_err());
+        assert!(parse("--replay-hold 60 --replay-style draw").is_err());
+        assert!(parse("--replay-hold 30 --replay-style draw").is_ok());
     }
 }
 

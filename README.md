@@ -128,7 +128,7 @@ F5 or File > Present shows the drawing as a sequence of fitted views, with the e
 
 A **frame** is a visible box for laying out and labelling a section; without scenes, its bounds also define a slide. A **scene** is an invisible-in-export camera area, useful when you want presentation and replay views without drawing a box. Choose the Scene tool in the toolbar (or More), then drag an area; hold Shift for a free aspect ratio. Layers > Scenes shows the outlines and the scene list, where you can rename, reorder, delete, set replay holds/transitions, or use Suggest scenes and Apply. These are camera views of the same canvas, not separate pages or clipping masks, so nearby content can still appear around a view.
 
-File > Replay drawing follows scenes (or frames) in order; the scrubber has numbered scene marks, and `[` / `]` or 1–9 jump between them. Panning or zooming stops following; **Follow** resumes it. For MP4 or GIF, Export offers a fixed or scene-following camera and optional scene captions. Scene hold and transition settings apply to the replay camera; manual presentation advances when you ask it to.
+File > Replay drawing follows scenes (or frames) in order; the scrubber has numbered scene marks, and `[` / `]` or 1–9 jump between them. Panning or zooming stops following; **Follow** resumes it. For MP4 or GIF, Export offers a fixed or scene-following camera and optional scene captions. Scene hold and transition settings apply to the replay camera; manual presentation advances when you ask it to. Each scene can set how long it stays on screen (`show_for`, 5 seconds by default), and the drawing can set a default in `meta.slides`; the MCP `scenes` tool sets both. The editor does not show these yet.
 
 ![The showcase drawing with its elements on one canvas, in the light theme](demo/showcase-light.png)
 
@@ -153,6 +153,8 @@ Autosave writes saved drawings to disk with an atomic replace, and it pauses if 
 ### Replay
 
 File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. The replay is reconstructed from the document: OpenDraw redraws the strokes and does not record the screen, the pointer or the keyboard. A timeline replays as a clock: a now line sweeps up the time axis and every track grows at the same moment. In `style threads` each track is a glowing thread that rises and scrolls, with its name on its head. You can pause, seek, pick the speed and export it as MP4 or GIF. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form. Plain labels (text, sticky notes, shape labels and pins) are written a character at a time; code, Markdown and table card text appears with the finished card.
+
+A slideshow video (MP4 or GIF with scenes) skips the pen: the finished drawing stays on screen while the camera glides to each scene and waits there for its slide time. The headless MCP takes `style: "slides"` with `scene_hold` as the seconds on screen, and the command line takes `--replay-style slides`; the editor's Export dialog and replay bar do not offer it yet.
 
 ### Stamps
 

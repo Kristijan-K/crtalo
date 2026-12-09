@@ -22,6 +22,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - Feature tags on drawings. A drawing that uses a feature an older build does not know opens read-only in that build, with a note that says what to update. Viewing and export still work, and autosave is off.
 - An OpenDraw app icon: SVG and PNG for Linux, with an `.icns` for the macOS app bundle and an `.ico` for the Windows program.
 - The Help menu's **Check for updates** entry. It checks only when you ask.
+- Slideshow video: `export` with `style: "slides"` (MP4 or GIF with scenes) shows the finished drawing and glides between scenes, each on screen for its slide time, with nothing drawn. `scene_hold` is then the seconds on screen (0.5 to 120), and `seconds` sets the total by scaling every slide. The command line takes `--replay-style slides`. The editor's Export dialog does not offer it yet.
+- Scene slide times: a scene can set `show_for` (seconds on screen as a slide, 0.5 to 120, default 5 through the drawing's `meta.slides.show_for`). The `scenes` tool sets it per scene, and `slides: {show_for, auto_advance, loop}` sets the drawing's slide settings, which are saved with the drawing. Presentation does not use auto-advance yet.
 
 ### Changed
 
@@ -35,6 +37,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Upgrade notes
 
+- Drawings without slide settings are saved byte-for-byte as before. A drawing that sets `show_for` or `meta.slides` still opens in older builds, which ignore those fields and drop them when they next save the drawing. Such a drawing is not marked with a feature tag.
 - Run `bin/install` once from your checkout to move to the managed install. After that, use `opendraw update` (or Help > Check for updates in the app).
 - If you already run the headless service from a hand-written systemd unit, `opendraw service install` adopts it: it writes the managed unit in its place and keeps the same port and token file. A unit you have customised is left alone, and the command tells you so.
 - The folder `~/.local/share/opendraw/previous` (written by the older install script, about 340 MB) is no longer used. It can be deleted. OpenDraw never deletes it for you.

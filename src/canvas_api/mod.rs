@@ -382,6 +382,7 @@ pub fn speed_duration(
             aspect,
             frame.px[0] as f32,
             crate::scene_plan::Rest::Overview,
+            motion.style,
         )
         .map_or(0.0, |plan| plan.duration() as f64)
     } else {

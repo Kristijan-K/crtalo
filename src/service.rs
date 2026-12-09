@@ -222,6 +222,7 @@ fn video_motion(video: &Video, doc: &crate::scene::Document) -> crate::export::s
             .and_then(spec::rest)
             .unwrap_or(crate::scene_plan::Rest::Overview),
         scene_hold: None,
+        style: crate::scene_plan::Style::Draw,
     }
 }
 fn default_duration() -> f64 {
@@ -533,6 +534,7 @@ fn validate(req: &JobRequest) -> Result<(), String> {
             captions: video.captions,
             speed: None,
             scene_hold: None,
+            style: crate::scene_plan::Style::Draw,
             seconds_explicit: true,
             pages: spec::Pages::One,
             whole: true,

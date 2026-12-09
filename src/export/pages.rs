@@ -167,6 +167,7 @@ mod tests {
             order,
             hold: None,
             speed: None,
+            show_for: None,
             transition: Transition::Glide,
         });
         e
