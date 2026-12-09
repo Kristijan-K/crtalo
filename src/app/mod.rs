@@ -187,6 +187,14 @@ pub struct AppState {
     pub renaming: Option<(String, TextEdit)>,
     /// Whether the layers/object list panel is open.
     pub layers_panel: bool,
+    /// Minimap visibility preference: `None` auto-shows when content extends past the viewport or
+    /// the document has at least 20 elements; `Some(v)` records an explicit user toggle.
+    pub minimap_visible: Option<bool>,
+    /// Whether the pointer is currently dragging inside the minimap to pan the canvas.
+    pub(crate) minimap_dragging: bool,
+    /// Whether the minimap was mounted on the last committed `view()`, so live-only pan/zoom
+    /// commits once if auto-visibility transitions across the viewport edge.
+    pub(crate) minimap_shown_last_view: Cell<bool>,
     /// Whether the Scenes layer is shown: scenes are drawn, picked and listed. A window setting,
     /// never saved or undone. See scene_edit.rs.
     pub scenes_layer: bool,
@@ -523,6 +531,9 @@ impl AppState {
             style_drag: None,
             renaming: None,
             layers_panel: false,
+            minimap_visible: None,
+            minimap_dragging: false,
+            minimap_shown_last_view: Cell::new(false),
             scenes_layer: false,
             scene_suggestions: None,
             style_more: false,
@@ -663,17 +674,98 @@ impl AppState {
         self.editor_view() && self.replay.is_none() && self.preview.is_none()
     }
 
-    /// Whether a Move or Pan gesture (including a Space pan) is currently in flight.
+    /// Whether a Move or Pan gesture (including a Space pan or minimap drag) is currently in flight.
     pub fn is_moving_or_panning(&self) -> bool {
         matches!(
             self.gesture,
             Some(Gesture::Move { .. } | Gesture::Pan { .. })
         ) || self.space_pan.is_some()
+            || self.minimap_dragging
     }
 
-    /// Whether a pointer pan gesture (Hand tool or Space pan) is currently held.
+    /// Whether a pointer pan gesture (Hand tool, Space pan, or minimap drag) is currently held.
     fn is_panning_gesture(&self) -> bool {
-        matches!(self.gesture, Some(Gesture::Pan { .. })) || self.space_pan.is_some()
+        matches!(self.gesture, Some(Gesture::Pan { .. }))
+            || self.space_pan.is_some()
+            || self.minimap_dragging
+    }
+
+    /// Whether the minimap's auto-show heuristic wants it visible right now: non-empty document
+    /// with at least 20 elements OR visible content extending beyond the current viewport.
+    pub fn minimap_auto_should_show(&self) -> bool {
+        let doc = self.drawn_document();
+        if doc.elements.is_empty() {
+            return false;
+        }
+        let scenes_on = self.scenes_layer;
+        if doc.elements.len() >= 20 {
+            return doc
+                .elements
+                .iter()
+                .any(|e| !e.hidden && (scenes_on || e.kind != "scene"));
+        }
+        let Some(bounds) = crate::geometry::content_bounds(doc, |e| scenes_on || e.kind != "scene")
+        else {
+            return false;
+        };
+        let v = &self.store.document.viewport;
+        let zoom = if v.zoom.is_finite() && v.zoom > 0.0 {
+            v.zoom
+        } else {
+            1.0
+        };
+        let cw = self.canvas_size[0].max(420.0);
+        let ch = self.canvas_size[1].max(350.0);
+        let vx0 = -v.pan_x / zoom;
+        let vy0 = -v.pan_y / zoom;
+        let vx1 = (cw - v.pan_x) / zoom;
+        let vy1 = (ch - v.pan_y) / zoom;
+        bounds[0] < vx0 || bounds[1] < vy0 || bounds[2] > vx1 || bounds[3] > vy1
+    }
+
+    /// Effective minimap enabled state (explicit user toggle, or auto-show when `None`).
+    pub fn minimap_effective_enabled(&self) -> bool {
+        match self.minimap_visible {
+            Some(v) => v,
+            None => self.minimap_auto_should_show(),
+        }
+    }
+
+    /// Whether the minimap should be rendered in a window of height `h`.
+    pub fn minimap_is_shown(&self, h: f32) -> bool {
+        if self.modal != Modal::None
+            || self.presenting()
+            || self.canvas_only
+            || self.replay.is_some()
+            || self.replay_bar.is_some()
+        {
+            return false;
+        }
+        let doc = self.drawn_document();
+        if doc.elements.is_empty() {
+            return false;
+        }
+        if h < 520.0 && (self.layers_panel || self.ai_panel.open) {
+            return false;
+        }
+        if !self.minimap_effective_enabled() {
+            return false;
+        }
+        let scenes_on = self.scenes_layer;
+        doc.elements
+            .iter()
+            .any(|e| !e.hidden && (scenes_on || e.kind != "scene"))
+    }
+
+    /// Flip the minimap from its current effective visibility and remember the explicit choice.
+    pub fn toggle_minimap(&mut self) {
+        let on = self.minimap_effective_enabled();
+        self.minimap_visible = Some(!on);
+    }
+
+    /// Explicitly hide the minimap (e.g. from its close `×` button).
+    pub fn hide_minimap(&mut self) {
+        self.minimap_visible = Some(false);
     }
 
     /// Whether any canvas pointer gesture is currently active.
@@ -724,6 +816,8 @@ impl AppState {
     pub fn can_live_only_pan(&self) -> bool {
         self.live_overlays_clear()
             && (self.gesture.is_none() || matches!(self.gesture, Some(Gesture::Pan { .. })))
+            && self.minimap_shown_last_view.get()
+                == self.minimap_is_shown(self.canvas_size[1].max(350.0))
     }
 
     /// Whether a rigid Move drag can be drawn by the camera's live values alone.
@@ -946,7 +1040,18 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
         s.overview_tiles.set_panning(false);
         s.overview_tiles.clear();
     }
-    changed || updates || settled || pan_settled
+    let any_changed = changed || updates || settled || pan_settled;
+    if s.tiled_view()
+        && !any_changed
+        && s.gesture.is_none()
+        && !s.minimap_dragging
+        && !s.camera.is_zoom_settling()
+        && !s.camera.is_pan_draft()
+        && s.tiles.prewarm_ink(Duration::from_millis(3))
+    {
+        tx.wake_after(Duration::from_millis(16));
+    }
+    any_changed
 }
 pub fn setup(s: &mut AppState, waker: rune::Waker) {
     s.assets.set_waker(waker.clone());

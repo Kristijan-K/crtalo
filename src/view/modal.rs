@@ -289,6 +289,7 @@ pub(super) fn modal(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                             ("Ctrl+= / -", "Zoom in / out"),
                             ("Ctrl+0", "Zoom 100%"),
                             ("Shift+L", "Layers panel"),
+                            ("Alt+M", "Minimap"),
                             ("Shift+S", "Show scenes"),
                             ("Ctrl+N / O", "New / Open"),
                             ("Ctrl+S", "Save"),

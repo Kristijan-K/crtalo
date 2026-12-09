@@ -574,8 +574,8 @@ impl AppState {
         let toolbar_x = ((w - toolbar_width) / 2.0).max(170.0);
         let over_toolbar = (y < 75.0 && x >= toolbar_x && x <= toolbar_x + toolbar_width)
             || (x < 260.0 && y < 480.0)
-            || (x > w - 120.0 && y < 75.0)
-            || (y > h - 75.0 && (x < 240.0 || x > w - 180.0));
+            || (x > w - 250.0 && y < 75.0)
+            || (y > h - 75.0 && (x < 240.0 || x > w - 240.0));
         if !over_toolbar {
             self.cursor = Some([x, y]);
         }
@@ -1562,7 +1562,7 @@ impl AppState {
         let crisp_visible =
             (self.canvas_size[0] / tile_px).ceil() * (self.canvas_size[1] / tile_px).ceil();
         let want_draft =
-            (tile_zoom >= 1.5 && elem_count >= 100) || (crisp_visible >= 32.0 && elem_count >= 50);
+            (tile_zoom >= 2.0 && elem_count >= 500) || (crisp_visible >= 32.0 && elem_count >= 50);
         if self.camera.is_pan_draft() {
             self.camera
                 .touch_pan_draft(&self.store.document.viewport, now);
@@ -1586,6 +1586,8 @@ impl AppState {
                 &self.store.document.viewport,
                 self.canvas_size,
             );
+            self.camera
+                .touch_pan_draft(&self.store.document.viewport, Instant::now());
             if schedule_settle {
                 tx.wake_after(crate::camera::PAN_SETTLE);
             }
@@ -1658,6 +1660,119 @@ impl AppState {
             .borrow()
             .iter()
             .any(|&[x0, y0, x1, y1]| (x0..=x1).contains(&x) && (y0..=y1).contains(&y))
+    }
+
+    /// Centre the main canvas viewport on a world coordinate without changing zoom.
+    pub fn center_on_world(&mut self, world: [f32; 2]) {
+        let zoom = self.store.document.viewport.zoom;
+        let [w, h] = self.canvas_size;
+        self.store.document.viewport.pan_x = w * 0.5 - world[0] * zoom;
+        self.store.document.viewport.pan_y = h * 0.5 - world[1] * zoom;
+    }
+
+    /// Click, drag, or double-click inside the minimap interior (`[0..w, 0..h]`).
+    ///
+    /// - Single click: centre the camera on the clicked world point.
+    /// - Drag: smoothly live-pan the canvas via `tx.live_only()`, settling tiles on release.
+    /// - Double-click: fit all content into the viewport.
+    pub fn minimap_drag_tx(&mut self, drag: &mut Drag, tx: &mut rune::Tx) {
+        if self.modal != Modal::None || self.presenting() || self.gesture.is_some() {
+            return;
+        }
+        let Some(tf) = self.camera.minimap_transform() else {
+            return;
+        };
+        let clamp_map =
+            |x: f32, y: f32| [x.clamp(0.0, tf.map_size[0]), y.clamp(0.0, tf.map_size[1])];
+        match drag.phase {
+            Phase::Down => {
+                if drag.clicks >= 2 {
+                    self.minimap_dragging = false;
+                    self.run(super::command::Command::Fit { selection: false }, tx);
+                    return;
+                }
+                self.minimap_dragging = true;
+                let [mx, my] = clamp_map(drag.x, drag.y);
+                let world = tf.map_to_world([mx, my]);
+                self.center_on_world(world);
+                self.sync_pan_live(Instant::now(), false, tx);
+            }
+            Phase::Move => {
+                if !self.minimap_dragging {
+                    return;
+                }
+                let [mx, my] = clamp_map(drag.x, drag.y);
+                let world = tf.map_to_world([mx, my]);
+                self.center_on_world(world);
+                self.sync_pan_live(Instant::now(), false, tx);
+                if self.can_live_only_pan() {
+                    tx.live_only();
+                }
+            }
+            Phase::Up => {
+                if !self.minimap_dragging {
+                    return;
+                }
+                self.minimap_dragging = false;
+                if !drag.cancelled() {
+                    let [mx, my] = clamp_map(drag.x, drag.y);
+                    let world = tf.map_to_world([mx, my]);
+                    self.center_on_world(world);
+                }
+                self.tiles.set_panning(false);
+                self.overview_tiles.set_panning(false);
+                if self.camera.end_pan_draft() {
+                    self.overview_tiles.clear();
+                }
+                self.camera
+                    .sync_live(&self.store.document.viewport, Instant::now());
+                self.tiles
+                    .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+            }
+        }
+    }
+
+    /// Scroll wheel over the minimap interior: zoom around the mapped world point, keeping that
+    /// world coordinate fixed under its screen projection so zooming in converges on it.
+    pub fn minimap_wheel_tx(&mut self, e: WheelEvent, tx: &mut rune::Tx) -> bool {
+        if self.modal != Modal::None || self.gesture.is_some() || self.presenting() {
+            return true;
+        }
+        if e.dy.abs() <= f32::EPSILON {
+            return true;
+        }
+        let Some(tf) = self.camera.minimap_transform() else {
+            return true;
+        };
+        let mx = e.x.clamp(0.0, tf.map_size[0]);
+        let my = e.y.clamp(0.0, tf.map_size[1]);
+        let world = tf.map_to_world([mx, my]);
+        let old_zoom = self.store.document.viewport.zoom;
+        let factor = (1.0 + e.dy * 0.003).clamp(0.5, 2.0);
+        let new_zoom = (old_zoom * factor).clamp(*ZOOM.start(), *ZOOM.end());
+        let screen = self.world_to_screen(world[0], world[1]);
+        self.store.document.viewport.zoom = new_zoom;
+        self.store.document.viewport.pan_x = screen[0] - world[0] * new_zoom;
+        self.store.document.viewport.pan_y = screen[1] - world[1] * new_zoom;
+        let snapped = self
+            .camera
+            .sync_live(&self.store.document.viewport, Instant::now());
+        if snapped {
+            self.tiles.set_panning(false);
+            self.overview_tiles.set_panning(false);
+            self.overview_tiles.clear();
+        }
+        let version = self.tiles.version();
+        self.tiles
+            .sync_viewport_only(&self.store.document.viewport, self.canvas_size);
+        let remounted = self.tiles.version() != version;
+        if self.camera.is_zoom_settling() {
+            tx.wake_after(crate::camera::ZOOM_SETTLE);
+        }
+        if !snapped && !remounted && self.can_live_only_zoom() {
+            tx.live_only();
+        }
+        true
     }
 
     /// Scrolls the Markdown card under a screen point by a wheel movement, if the card has more text
@@ -1786,6 +1901,7 @@ impl AppState {
     }
 
     pub(super) fn cancel_gesture(&mut self) {
+        self.minimap_dragging = false;
         self.camera.clear_drag_offset();
         self.tiles.set_panning(false);
         self.overview_tiles.set_panning(false);

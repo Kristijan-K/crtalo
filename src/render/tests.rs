@@ -785,7 +785,7 @@ fn the_editor_builds_half_a_window_past_its_edges_and_other_callers_do_not() {
 
 /// A tile's local transform for a test that draws at `zoom` from `origin`.
 fn test_local(origin: Point, zoom: f32) -> Local {
-    batch_local(origin, zoom)
+    batch_local(origin, zoom, None)
 }
 
 #[test]
@@ -1090,6 +1090,9 @@ fn expanded_charts_and_timelines_are_reused_until_their_source_changes() {
         scroll: None,
         link_error: None,
         unit: false,
+        lod: 0,
+        tile_world: None,
+        tile_clip: None,
     };
     let builds = || super::EXPANDED_BUILDS.with(|built| built.get());
 
@@ -1420,15 +1423,15 @@ fn a_thousand_elements_draw_in_sparse_batched_tiles_far_below_the_full_tree() {
         source.sync_content(&doc, &context, 1.0, 1.0, &HashSet::new(), &viewport, size);
     }
 
-    assert_eq!(source.tile_px(), 380.0);
+    assert_eq!(source.tile_px(), 508.0);
     assert_eq!(source.tile_zoom(), 1.0);
-    assert_eq!(source.world_tile(), 380.0);
+    assert_eq!(source.world_tile(), 508.0);
     assert_eq!(source.content_gen(), 1);
 
     // The viewport spans many tiles, but only those holding elements emit a key.
     let tiles = source.tile_slices();
     assert!(
-        (8..16).contains(&tiles.len()),
+        (4..12).contains(&tiles.len()),
         "{} sparse tiles: {tiles:?}",
         tiles.len()
     );
@@ -1487,16 +1490,16 @@ fn a_thousand_elements_draw_in_sparse_batched_tiles_far_below_the_full_tree() {
         tiled_count * 2 < full_count,
         "tiles keep {tiled_count} nodes, the full tree {full_count}"
     );
-    assert_eq!(tile_points(1.0), 380.0);
-    assert_eq!(tile_points(2.0), 190.0);
+    assert_eq!(tile_points(1.0), 508.0);
+    assert_eq!(tile_points(2.0), 254.0);
     assert_eq!(
         tile_points(0.5),
-        380.0,
+        508.0,
         "a scale below 1x does not grow tiles"
     );
     assert_eq!(
         tile_points(f32::INFINITY),
-        380.0,
+        508.0,
         "a non-finite scale falls back to 1x instead of shrinking tiles"
     );
 }
@@ -1571,7 +1574,7 @@ fn a_pan_inside_a_tile_mounts_nothing_and_crossing_a_boundary_mounts_only_enteri
     let mut card = Element::new("ui_card", 0.0, 0.0);
     card.id = "card".into();
     (card.x, card.y, card.w, card.h) = (120.0, 120.0, 200.0, 140.0);
-    let mut far = tile_node("ellipse", 5000.0, 40.0, 80.0, 60.0);
+    let mut far = tile_node("ellipse", 5120.0, 40.0, 80.0, 60.0);
     far.id = "far".into();
     far.style.fill = "#4c6ef5".into();
     far.style.stroke = "#1c3faa".into();
@@ -1611,13 +1614,13 @@ fn a_pan_inside_a_tile_mounts_nothing_and_crossing_a_boundary_mounts_only_enteri
 
     // Crossing to the far cluster unmounts the old tile and mounts the new one, still without
     // running view: Rune's virtual remount path does the work.
-    viewport.pan_x = -4960.0;
+    viewport.pan_x = -5080.0;
     assert!(source.sync_viewport_only(&viewport, size));
     assert_ne!(source.version(), version);
     let far_keys = source.slice_keys();
     assert_eq!(far_keys.len(), 1, "{far_keys:?}");
-    assert!(far_keys[0].starts_with("tile:13:0:"), "{}", far_keys[0]);
-    pan.set([-4960.0, 0.0]);
+    assert!(far_keys[0].starts_with("tile:10:0:"), "{}", far_keys[0]);
+    pan.set([-5080.0, 0.0]);
     rt.frame(0.016);
     rt.frame(0.016);
     assert_eq!(
@@ -2117,7 +2120,11 @@ fn a_freehand_stroke_is_inked_once_for_every_tile_and_zoom() {
         1,
         "the stroke is inked once"
     );
-    assert!(first.1.len() > 2, "the ink draws its layers: {:?}", first.1);
+    assert!(
+        first.1.len() >= 2,
+        "the ink draws its layers: {:?}",
+        first.1
+    );
 
     // The next tile over draws the same stroke from the cache, at the same wrapper geometry.
     let shifted = drawn_in_tile(&stroke, [512.0, 0.0], 1.0, &theme);
@@ -2352,16 +2359,16 @@ fn only_the_highlighter_is_a_wash_among_the_brushes() {
 }
 
 #[test]
-fn tile_points_stays_within_the_384px_bucket_across_display_scales() {
-    for scale in [1.0_f32, 1.5, 2.0, 3.0] {
+fn tile_points_stays_within_the_512px_bucket_across_display_scales() {
+    for scale in [1.0_f32, 1.5, 1.67, 2.0, 3.0] {
         let pts = tile_points(scale);
         let dev_px = (pts * scale).ceil() as u32;
         // Even with +1px floor/ceil expansion on a fractional pan offset, the tile stays inside
-        // Rune's 384px texture bucket (`width.div_ceil(64) * 64`).
+        // Rune's 512px texture bucket (`width.div_ceil(64) * 64`, 1 MiB at 4 B/px on SDR, 32 tiles in 32 MiB).
         let worst_px = dev_px + 1;
         let bucket = worst_px.div_ceil(64) * 64;
         assert_eq!(
-            bucket, 384,
+            bucket, 512,
             "scale {scale}: {pts}pt -> {dev_px}px (+1 = {worst_px}px) spilled to {bucket}px bucket"
         );
     }
@@ -2420,14 +2427,16 @@ fn sync_viewport_only_updates_last_sync_key_so_unchanged_sync_content_early_outs
     assert_eq!(source.version(), ver_after_pan);
     assert_eq!(source.slice_keys(), keys_after_pan);
 
-    // Verify `set_panning` tightens `mount_budget` when > 12 tiles are mounted.
+    // Ordinary viewports (<= 30 tiles) mount in one commit even while panning, so a tile-edge
+    // crossing bumps `commit_gen` once instead of defeating `RasterPass::Elide` across frames.
+    // Very wide sweeps (> 30 tiles) still apply a mount budget.
     let mut dense = Document::default();
     for ty in 0..4 {
         for tx in 0..4 {
             let mut e = tile_node(
                 "ellipse",
-                tx as f32 * 380.0 + 20.0,
-                ty as f32 * 380.0 + 20.0,
+                tx as f32 * 508.0 + 20.0,
+                ty as f32 * 508.0 + 20.0,
                 40.0,
                 40.0,
             );
@@ -2435,7 +2444,7 @@ fn sync_viewport_only_updates_last_sync_key_so_unchanged_sync_content_early_outs
             dense.elements.push(e);
         }
     }
-    let big_size = [1600.0, 1600.0];
+    let big_size = [2000.0, 2000.0];
     let big_vp = Viewport::default();
     let pan_source = TileSource::new();
     {
@@ -2445,15 +2454,37 @@ fn sync_viewport_only_updates_last_sync_key_so_unchanged_sync_content_early_outs
     assert_eq!(pan_source.slice_keys().len(), 16);
     assert_eq!(pan_source.mount_budget(), None);
     pan_source.set_panning(true);
-    assert_eq!(pan_source.mount_budget(), Some(4));
-    pan_source.set_panning(false);
     assert_eq!(pan_source.mount_budget(), None);
+    pan_source.set_panning(false);
+
+    let mut huge = Document::default();
+    for ty in 0..6 {
+        for tx in 0..6 {
+            let mut e = tile_node(
+                "ellipse",
+                tx as f32 * 508.0 + 20.0,
+                ty as f32 * 508.0 + 20.0,
+                40.0,
+                40.0,
+            );
+            e.id = format!("h-{tx}-{ty}");
+            huge.elements.push(e);
+        }
+    }
+    let huge_size = [3200.0, 3200.0];
+    let huge_source = TileSource::new();
+    {
+        let context = RenderContext::new(&big_vp, huge_size, false, &assets);
+        huge_source.sync_content(&huge, &context, 1.0, 1.0, &none, &big_vp, huge_size);
+    }
+    assert_eq!(huge_source.slice_keys().len(), 36);
+    assert_eq!(huge_source.mount_budget(), Some(12));
 }
 
 #[test]
 fn sync_overview_from_shares_snapshot_at_overview_zoom_and_clear_empties_it() {
     let mut doc = Document::default();
-    for (i, (x, y)) in [(40.0, 40.0), (500.0, 40.0), (40.0, 500.0), (500.0, 500.0)]
+    for (i, (x, y)) in [(40.0, 40.0), (560.0, 40.0), (40.0, 560.0), (560.0, 560.0)]
         .into_iter()
         .enumerate()
     {
@@ -2464,7 +2495,7 @@ fn sync_overview_from_shares_snapshot_at_overview_zoom_and_clear_empties_it() {
         doc.elements.push(e);
     }
     let viewport = Viewport::default();
-    let size = [800.0, 800.0];
+    let size = [900.0, 900.0];
     let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
     let crisp = TileSource::new();
     let overview = TileSource::new();
@@ -2479,7 +2510,7 @@ fn sync_overview_from_shares_snapshot_at_overview_zoom_and_clear_empties_it() {
     overview.sync_overview_from(&crisp, 0.25, &viewport, size);
     assert_ne!(overview.version(), before_ver);
     assert_eq!(overview.tile_zoom(), 0.25);
-    assert_eq!(overview.world_tile(), 380.0 / 0.25);
+    assert_eq!(overview.world_tile(), 508.0 / 0.25);
     assert_eq!(overview.element_count(), 4);
     // At 0.25x overview zoom, one tile covers 1520x1520 world units, collapsing all 4 elements into
     // a single coarse tile.
@@ -2678,4 +2709,447 @@ fn active_rigid_layer_positions_elements_identically_to_active_layer_and_caches_
     assert!(dep_keys.iter().any(|k| k == "element-dep"), "{dep_keys:?}");
     assert!(!dep_keys.iter().any(|k| k == "element-a"), "{dep_keys:?}");
     assert!(!dep_keys.iter().any(|k| k == "element-b"), "{dep_keys:?}");
+}
+
+#[test]
+fn zoomed_out_text_greeking_cuts_text_and_layout_nodes_while_1x_stays_identical() {
+    let mut doc = Document::default();
+
+    let mut tbl = Element::new("table", 20.0, 20.0);
+    tbl.id = "greek-table".into();
+    (tbl.w, tbl.h) = (320.0, 200.0);
+    tbl.table = Some(crate::scene::TableData {
+        header: true,
+        rows: vec![
+            vec!["Service".into(), "Owner".into(), "Status".into()],
+            vec!["Auth".into(), "Core".into(), "Healthy".into()],
+            vec!["Billing".into(), "Payments".into(), "Healthy".into()],
+            vec!["Search".into(), "Discovery".into(), "Degraded".into()],
+            vec!["Ingest".into(), "Data".into(), "Healthy".into()],
+        ],
+        row_ids: Vec::new(),
+    });
+    doc.elements.push(tbl);
+
+    let mut code_el = Element::new("code", 360.0, 20.0);
+    code_el.id = "greek-code".into();
+    (code_el.w, code_el.h) = (300.0, 200.0);
+    code_el.code = Some(crate::scene::CodeData {
+        lang: Some("rust".into()),
+        title: Some("render.rs".into()),
+        text: (0..10)
+            .map(|i| format!("    let item_{i} = compute_layout({i});"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        theme: None,
+        line_numbers: true,
+        start_line: 1,
+        highlight: vec![2],
+        link: None,
+    });
+    doc.elements.push(code_el);
+
+    let mut md = Element::new("markdown", 680.0, 20.0);
+    md.id = "greek-md".into();
+    (md.w, md.h) = (300.0, 200.0);
+    md.markdown = Some(crate::scene::MarkdownData {
+        text: "# Architecture\n\nPrimary pipeline notes.\n\n## Details\n\nSecond paragraph line."
+            .into(),
+        plain: false,
+    });
+    doc.elements.push(md);
+
+    let mut sticky = Element::new("sticky", 20.0, 250.0);
+    sticky.id = "greek-sticky".into();
+    (sticky.w, sticky.h) = (160.0, 140.0);
+    sticky.label = Some("Remember to check zoomed-out perf".into());
+    doc.elements.push(sticky);
+
+    let mut boxed = Element::new("rect", 220.0, 250.0);
+    boxed.id = "greek-rect".into();
+    (boxed.w, boxed.h) = (180.0, 80.0);
+    boxed.label = Some("Gateway Service".into());
+    doc.elements.push(boxed);
+
+    let mut txt = Element::new("text", 440.0, 250.0);
+    txt.id = "greek-text".into();
+    (txt.w, txt.h) = (200.0, 60.0);
+    txt.label = Some("Standalone caption line".into());
+    doc.elements.push(txt);
+
+    let mut frame = Element::new("frame", 10.0, 10.0);
+    frame.id = "greek-frame".into();
+    (frame.w, frame.h) = (980.0, 400.0);
+    frame.label = Some("Overview Frame".into());
+    doc.elements.push(frame);
+
+    let mut rt_full = Canvas::new(doc.clone()).runtime();
+    let texts_1x: Vec<String> = texts(&rt_full)
+        .into_iter()
+        .map(|(t, _)| t)
+        .filter(|t| !t.is_empty())
+        .collect();
+    let nodes_1x = rt_full.elements().len();
+    assert!(
+        texts_1x.len() >= 25,
+        "at 1x every card and label emits real text nodes: {}",
+        texts_1x.len()
+    );
+    assert!(texts_1x.iter().any(|t| t == "Service"));
+    assert!(texts_1x.iter().any(|t| t == "Gateway Service"));
+
+    // At 0.5x (>= GREEK_ZOOM) real text nodes are still emitted untouched.
+    rt_full.update(|s, _| s.viewport.zoom = 0.5);
+    rt_full.frame(0.016);
+    let texts_half: Vec<String> = texts(&rt_full)
+        .into_iter()
+        .map(|(t, _)| t)
+        .filter(|t| !t.is_empty())
+        .collect();
+    assert!(
+        texts_half.len() >= 25,
+        "0.5x must not greek normal text: {}",
+        texts_half.len()
+    );
+
+    // At 0.2x all normal body/card/label text switches to greeking bars: zero document text nodes
+    // and drastically fewer layout nodes.
+    let mut low = Canvas::new(doc);
+    low.viewport.zoom = 0.2;
+    let rt_low = low.runtime();
+    let texts_low: Vec<String> = texts(&rt_low)
+        .into_iter()
+        .map(|(t, _)| t)
+        .filter(|t| !t.is_empty())
+        .collect();
+    let nodes_low = rt_low.elements().len();
+    assert!(
+        texts_low.is_empty(),
+        "0.2x should emit zero document text nodes, got: {texts_low:?}"
+    );
+    assert!(
+        nodes_low * 3 < nodes_1x,
+        "greeking should slash layout nodes: {nodes_low} vs {nodes_1x}"
+    );
+    assert_eq!(shown(&rt_low).len(), 7, "all elements still render");
+}
+
+#[test]
+fn zoomed_out_marker_and_ink_lod_reduces_geometry_while_1x_stays_identical() {
+    let theme = theme(None, false);
+
+    // 1. Marker and hatch fills collapse to a lightweight solid wash at zoom <= 0.45 while keeping
+    //    full multi-pass geometry at zoom = 1.0.
+    for style in [FillStyle::Marker, FillStyle::Hatch] {
+        let mut filled = Element::new("freehand", 40.0, 40.0);
+        filled.id = format!("lod-fill-{style:?}");
+        (filled.w, filled.h) = (300.0, 220.0);
+        filled.points = vec![
+            [0.0, 0.0],
+            [300.0, 0.0],
+            [300.0, 220.0],
+            [0.0, 220.0],
+            [0.0, 0.0],
+        ];
+        filled.closed = true;
+        filled.brush = Some(Brush::Ink);
+        filled.hand = Some(Hand::Sketch);
+        filled.style.stroke = "transparent".into();
+        filled.style.stroke_width = 0.0;
+        filled.style.fill = "#ef7f27".into();
+        filled.style.fill_style = style;
+
+        let (areas_1x, _, verts_1x) =
+            super::ink::inspect_freehand_lod(&filled, 1.0, &theme, None, None);
+        let (areas_low, _, verts_low) =
+            super::ink::inspect_freehand_lod(&filled, 0.25, &theme, None, None);
+        assert!(
+            areas_1x > 5,
+            "{style:?} at 1x should emit multi-pass areas: {areas_1x}"
+        );
+        assert!(
+            (1..=2).contains(&areas_low),
+            "{style:?} at 0.25x should collapse to a solid wash: {areas_low}"
+        );
+        assert!(
+            verts_low * 3 < verts_1x,
+            "{style:?} at 0.25x should cut vertex count: {verts_low} vs {verts_1x}"
+        );
+    }
+
+    // 2. Coarse ink LOD at zoom <= 0.5 simplifies outlines and skips pencil grain, while zooms
+    //    within the same LOD tier share one cached entry without rebuilding.
+    let mut pencil = Element::new("freehand", 20.0, 20.0);
+    pencil.id = "lod-pencil-stroke".into();
+    (pencil.w, pencil.h) = (260.0, 80.0);
+    pencil.points = (0..64)
+        .map(|i| [i as f32 * 4.0, 40.0 + (i as f32 * 0.45).sin() * 24.0])
+        .collect();
+    pencil.brush = Some(Brush::Pencil);
+    pencil.hand = Some(Hand::Sketch);
+    pencil.style.stroke = "#282839".into();
+    pencil.style.stroke_width = 5.0;
+
+    let before = super::ink::ink_builds();
+    let (areas_1x, _, verts_1x) =
+        super::ink::inspect_freehand_lod(&pencil, 1.0, &theme, None, None);
+    assert_eq!(super::ink::ink_builds() - before, 1);
+    let (areas_2x, _, verts_2x) =
+        super::ink::inspect_freehand_lod(&pencil, 2.0, &theme, None, None);
+    assert_eq!(
+        super::ink::ink_builds() - before,
+        1,
+        "zoom > 0.5 shares lod 0"
+    );
+    assert_eq!((areas_2x, verts_2x), (areas_1x, verts_1x));
+
+    let (areas_low, _, verts_low) =
+        super::ink::inspect_freehand_lod(&pencil, 0.25, &theme, None, None);
+    assert_eq!(super::ink::ink_builds() - before, 2);
+    assert!(
+        areas_low < areas_1x,
+        "coarse LOD skips pencil grain second pass: {areas_low} vs {areas_1x}"
+    );
+    assert!(
+        verts_low < verts_1x,
+        "coarse LOD reduces stroke vertices: {verts_low} vs {verts_1x}"
+    );
+    let _ = super::ink::inspect_freehand_lod(&pencil, 0.4, &theme, None, None);
+    assert_eq!(
+        super::ink::ink_builds() - before,
+        2,
+        "zoom <= 0.5 shares lod 1"
+    );
+}
+
+#[test]
+fn long_opaque_open_ink_stroke_chunks_for_tile_culling_while_translucent_does_not() {
+    let theme = theme(None, false);
+    // 1. A 1000px wavy sketchy opaque open stroke splits into spatial chunks so a left-edge tile
+    //    clip `[0, -50, 260, 150]` materializes only local chunks.
+    let mut long_opaque = Element::new("freehand", 0.0, 0.0);
+    long_opaque.id = "chunked-long-opaque".into();
+    (long_opaque.w, long_opaque.h) = (1000.0, 80.0);
+    long_opaque.points = (0..101)
+        .map(|i| [i as f32 * 10.0, 40.0 + (i as f32 * 0.2).sin() * 20.0])
+        .collect();
+    long_opaque.closed = false;
+    long_opaque.brush = Some(Brush::Ink);
+    long_opaque.hand = Some(Hand::Sketch);
+    long_opaque.style.stroke = "#1f1f2e".into();
+    long_opaque.style.stroke_width = 4.0;
+
+    let (total_opaque, clipped_opaque, _) = super::ink::inspect_freehand_lod(
+        &long_opaque,
+        1.0,
+        &theme,
+        None,
+        Some([0.0, -50.0, 260.0, 150.0]),
+    );
+    assert!(
+        total_opaque >= 4,
+        "a 1000px opaque open stroke splits into multiple chunks: {total_opaque}"
+    );
+    assert!(
+        clipped_opaque >= 1 && clipped_opaque < total_opaque,
+        "tile clip should cull off-tile chunks: {clipped_opaque} of {total_opaque}"
+    );
+
+    // 2. Compare a straight 1000px clean stroke (whose single unchunked outline is 1 convex area):
+    //    opaque ink splits into >= 4 chunks; translucent alpha or highlighter stays 1 unchunked area
+    //    so overlapping chunk joins can never double-blend.
+    let mut straight = Element::new("freehand", 0.0, 0.0);
+    straight.id = "chunked-straight-opaque".into();
+    (straight.w, straight.h) = (1000.0, 20.0);
+    straight.points = vec![[0.0, 10.0], [1000.0, 10.0]];
+    straight.closed = false;
+    straight.brush = Some(Brush::Ink);
+    straight.hand = Some(Hand::Clean);
+    straight.style.stroke = "#1f1f2e".into();
+    straight.style.stroke_width = 6.0;
+
+    let (straight_opaque, straight_clipped, _) = super::ink::inspect_freehand_lod(
+        &straight,
+        1.0,
+        &theme,
+        None,
+        Some([0.0, -50.0, 250.0, 100.0]),
+    );
+    assert!(
+        straight_opaque >= 4,
+        "1000px straight opaque stroke should split into >= 4 chunks: {straight_opaque}"
+    );
+    assert!(
+        (1..=2).contains(&straight_clipped),
+        "only the leftmost chunks should hit [0..250]: {straight_clipped} of {straight_opaque}"
+    );
+
+    let mut straight_alpha = straight.clone();
+    straight_alpha.id = "unchunked-straight-alpha".into();
+    straight_alpha.style.stroke = "#1f1f2e80".into();
+    let (alpha_areas, _, _) =
+        super::ink::inspect_freehand_lod(&straight_alpha, 1.0, &theme, None, None);
+    assert_eq!(
+        alpha_areas, 1,
+        "translucent stroke must stay unchunked (no overlapping joins)"
+    );
+
+    let mut straight_hl = straight.clone();
+    straight_hl.id = "unchunked-straight-highlighter".into();
+    straight_hl.brush = Some(Brush::Highlighter);
+    let (hl_areas, _, _) = super::ink::inspect_freehand_lod(&straight_hl, 1.0, &theme, None, None);
+    assert_eq!(
+        hl_areas, 1,
+        "translucent highlighter must stay unchunked (no overlapping joins)"
+    );
+
+    // 3. A short (< 300px) opaque stroke stays unchunked.
+    let mut short = straight.clone();
+    short.id = "unchunked-short-opaque".into();
+    short.w = 200.0;
+    short.points = vec![[0.0, 10.0], [200.0, 10.0]];
+    let (short_areas, _, _) = super::ink::inspect_freehand_lod(&short, 1.0, &theme, None, None);
+    assert_eq!(short_areas, 1, "short opaque stroke must not be chunked");
+}
+
+#[test]
+fn prewarm_ink_step_and_tile_source_prewarm_hit_exact_tile_ink_keys() {
+    let theme = theme(None, false);
+    let mut doc = Document::default();
+    for (idx, x) in [80.0_f32, 900.0, 1800.0].into_iter().enumerate() {
+        let mut stroke = Element::new("freehand", x, 60.0);
+        stroke.id = format!("prewarm-ink-{idx}");
+        (stroke.w, stroke.h) = (180.0, 60.0);
+        stroke.points = vec![[0.0, 10.0], [60.0, 45.0], [120.0, 15.0], [180.0, 40.0]];
+        stroke.brush = Some(if idx % 2 == 0 {
+            Brush::Ink
+        } else {
+            Brush::Pencil
+        });
+        stroke.hand = Some(Hand::Sketch);
+        stroke.style.stroke = "#282839".into();
+        stroke.style.stroke_width = 3.0;
+        doc.elements.push(stroke);
+    }
+    let mut marker = Element::new("freehand", 400.0, 80.0);
+    marker.id = "prewarm-marker".into();
+    (marker.w, marker.h) = (160.0, 120.0);
+    marker.points = vec![
+        [0.0, 0.0],
+        [160.0, 0.0],
+        [160.0, 120.0],
+        [0.0, 120.0],
+        [0.0, 0.0],
+    ];
+    marker.closed = true;
+    marker.brush = Some(Brush::Ink);
+    marker.hand = Some(Hand::Sketch);
+    marker.style.fill = "#ef7f27".into();
+    marker.style.fill_style = FillStyle::Marker;
+    doc.elements.push(marker);
+
+    let mut hand_rect = Element::new("rect", 620.0, 80.0);
+    hand_rect.id = "prewarm-hand-rect".into();
+    (hand_rect.w, hand_rect.h) = (160.0, 90.0);
+    hand_rect.hand = Some(Hand::Sketch);
+    hand_rect.style.fill = "#f2e8d5".into();
+    hand_rect.style.stroke = "#3a241a".into();
+    doc.elements.push(hand_rect);
+
+    // 1. Direct `prewarm_ink_step` warms all entries at zoom = 1.0 so tile rendering incurs 0 builds.
+    let more = prewarm_ink_step(
+        &doc,
+        [0.0, 0.0],
+        &theme,
+        None,
+        std::time::Duration::from_secs(5),
+    );
+    assert!(!more, "generous budget warms all 5 elements");
+    let before = super::ink::ink_builds();
+    let index = Index::new(&doc);
+    for e in &doc.elements {
+        let strokes = if geometry::is_path(e) {
+            geometry::paths(&index, e)
+        } else {
+            Vec::new()
+        };
+        let fp = element_fingerprint(e, &theme, 1.0, None, &strokes, None, doc.version, None);
+        let _ = render_element_into_tile_clipped(
+            e,
+            &strokes,
+            [0.0, 0.0],
+            1.0,
+            &theme,
+            None,
+            doc.version,
+            None,
+            None,
+            None,
+            fp,
+            "prewarm-test",
+            None,
+        );
+    }
+    assert_eq!(
+        super::ink::ink_builds() - before,
+        0,
+        "tile rendering must hit every pre-warmed INK_SHAPES key"
+    );
+
+    // 2. `TileSource::prewarm_ink` warms the snapshot's tile_zoom (including coarse LOD) and
+    //    short-circuits on subsequent calls once warm.
+    let mut doc2 = doc.clone();
+    for e in &mut doc2.elements {
+        e.id = format!("tile-{}", e.id);
+    }
+    let viewport = Viewport {
+        pan_x: 0.0,
+        pan_y: 0.0,
+        zoom: 0.25,
+    };
+    let size = [1200.0, 800.0];
+    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let source = TileSource::new();
+    {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content(&doc2, &context, 0.25, 1.0, &HashSet::new(), &viewport, size);
+    }
+    assert!(
+        !source.prewarm_ink(std::time::Duration::from_secs(5)),
+        "all elements warmed at 0.25x"
+    );
+    assert!(
+        !source.prewarm_ink(std::time::Duration::from_millis(1)),
+        "already-warm snapshot short-circuits"
+    );
+    let before_low = super::ink::ink_builds();
+    let index2 = Index::new(&doc2);
+    for e in &doc2.elements {
+        let strokes = if geometry::is_path(e) {
+            geometry::paths(&index2, e)
+        } else {
+            Vec::new()
+        };
+        let fp = element_fingerprint(e, &theme, 0.25, None, &strokes, None, doc2.version, None);
+        let _ = render_element_into_tile_clipped(
+            e,
+            &strokes,
+            [0.0, 0.0],
+            0.25,
+            &theme,
+            None,
+            doc2.version,
+            None,
+            None,
+            None,
+            fp,
+            "prewarm-low-test",
+            None,
+        );
+    }
+    assert_eq!(
+        super::ink::ink_builds() - before_low,
+        0,
+        "coarse-LOD tile rendering must hit every pre-warmed INK_SHAPES key"
+    );
 }

@@ -217,6 +217,23 @@ impl Placed {
     }
 }
 
+/// Zoom below which tiny projected text switches to horizontal greeking bars.
+pub const GREEK_ZOOM: f32 = 0.45;
+/// Projected font size (in screen points) below which zoomed-out text switches to greeking bars.
+pub const GREEK_POINTS: f32 = 5.0;
+/// Alpha multiplier for greeking bars so they read as muted text lines rather than solid blocks.
+pub const GREEK_ALPHA: f32 = 0.36;
+
+/// Whether text at `size` world units and `zoom` is too tiny to read and should render as
+/// lightweight horizontal greeking bars instead of Parley text nodes.
+pub fn should_greek(size: f32, zoom: f32) -> bool {
+    zoom.is_finite()
+        && size.is_finite()
+        && zoom > 0.0
+        && zoom < GREEK_ZOOM
+        && size * zoom < GREEK_POINTS
+}
+
 /// Whether text of this many points is worth drawing: smaller is unreadable and slow to shape,
 /// larger than any window only fills memory.
 pub fn drawable(points: f32) -> bool {
@@ -232,6 +249,9 @@ pub fn lines(
     width: f32,
     zoom: f32,
 ) -> El {
+    if should_greek(look.size, zoom) {
+        return greek_lines(content, look.size, color, align, width, zoom);
+    }
     if look.font == Font::Hand {
         return written(content, look, color, align, width, zoom);
     }
@@ -253,6 +273,173 @@ pub fn lines(
         );
     }
     column
+}
+
+/// Cheap horizontal greeking bars standing in for unreadable zoomed-out text lines, inside a single
+/// `canvas(...).pixel_snap(false)` with zero Parley layout or glyph nodes.
+fn greek_lines(
+    content: &[String],
+    size: f32,
+    color: Color,
+    align: Align,
+    width: f32,
+    zoom: f32,
+) -> El {
+    let w = (width * zoom).max(0.0);
+    let line_h = (size * LINE * zoom).max(0.0);
+    let h = content.len() as f32 * line_h;
+    if !w.is_finite()
+        || !h.is_finite()
+        || w < 1.0
+        || h < 0.5
+        || color.a <= 0.0
+        || content.is_empty()
+    {
+        return el().size(w.clamp(0.0, 1e6), h.clamp(0.0, 1e6));
+    }
+    let bar_h = (size * zoom * 0.55).clamp(0.8, (line_h * 0.72).max(0.8));
+    let bar_color = color.alpha((color.a * GREEK_ALPHA).clamp(0.0, 1.0));
+    let mut shape = Shape::new();
+    for (i, line) in content.iter().take(64).enumerate() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let est = (trimmed.chars().count() as f32 * size * 0.52).min(width);
+        let bar_w = (est * zoom).clamp(2.0_f32.min(w), w);
+        let x = match align {
+            Align::Left => 0.0,
+            Align::Center => ((w - bar_w) * 0.5).max(0.0),
+            Align::Right => (w - bar_w).max(0.0),
+        };
+        let y = i as f32 * line_h + (line_h - bar_h) * 0.5;
+        shape = shape.rect([x, y, bar_w, bar_h], bar_color);
+    }
+    if shape.is_empty() {
+        return el().size(w, h);
+    }
+    canvas(shape).size(w, h).pixel_snap(false)
+}
+
+/// Fast-path zoomed-out greeking for an element's box label (`text`, `sticky`, shapes, UI cards,
+/// database cards), skipping `place` / `wrap` / Parley advance calls completely.
+pub fn greek_in_box(e: &Element, color: Color, zoom: f32) -> Option<El> {
+    let content = e.label.as_deref().filter(|t| !t.trim().is_empty())?;
+    if color.a <= 0.0 || !e.w.is_finite() || !e.h.is_finite() || e.w <= 0.0 || e.h <= 0.0 {
+        return None;
+    }
+    let w = e.w * zoom;
+    let h = e.h * zoom;
+    if !w.is_finite() || !h.is_finite() || w < 2.0 || h < 1.0 {
+        return None;
+    }
+    let size = geometry::font_size(e).max(1.0);
+    let (pad_x, pad_y) = match e.kind.as_str() {
+        "text" => (0.0, 0.0),
+        "sticky" => {
+            let p = (e.w.min(e.h) * 0.1).min(14.0);
+            (p, p)
+        }
+        "ellipse" => (e.w * 0.16, e.h * 0.16),
+        "diamond" => (e.w * 0.24, e.h * 0.24),
+        _ => ((e.w * 0.1).min(8.0), (e.h * 0.1).min(4.0)),
+    };
+    let avail_w = (e.w - pad_x * 2.0).max(0.0);
+    let avail_h = (e.h - pad_y * 2.0).max(0.0);
+    if avail_w * zoom < 1.5 || avail_h * zoom < 0.8 {
+        return None;
+    }
+    let line_world = size * LINE;
+    let max_lines = ((avail_h / line_world).floor() as usize).clamp(1, 24);
+    let char_w = (size * 0.52).max(1.0);
+    let chars_per_line = (avail_w / char_w).max(1.0);
+    let mut line_widths: Vec<f32> = Vec::with_capacity(max_lines.min(8));
+    for para in content.split('\n') {
+        if line_widths.len() >= max_lines {
+            break;
+        }
+        let trimmed = para.trim();
+        if trimmed.is_empty() {
+            line_widths.push(0.0);
+            continue;
+        }
+        let chars = trimmed.chars().count() as f32;
+        let rows = ((chars / chars_per_line).ceil() as usize).max(1);
+        for r in 0..rows {
+            if line_widths.len() >= max_lines {
+                break;
+            }
+            let frac = if r + 1 < rows {
+                0.92
+            } else {
+                let rem = chars - r as f32 * chars_per_line;
+                (rem / chars_per_line).clamp(0.18, 0.96)
+            };
+            line_widths.push(avail_w * frac);
+        }
+    }
+    if line_widths.iter().all(|&lw| lw <= 0.0) {
+        return None;
+    }
+    let block_h = line_widths.len() as f32 * line_world;
+    let top_world = ((e.h - block_h) * 0.5).max(pad_y);
+    let line_h = line_world * zoom;
+    let bar_h = (size * zoom * 0.55).clamp(0.8, (line_h * 0.72).max(0.8));
+    let bar_color = color.alpha((color.a * GREEK_ALPHA).clamp(0.0, 1.0));
+    let align = geometry::align(e);
+    let avail_px = avail_w * zoom;
+    let pad_x_px = pad_x * zoom;
+    let mut shape = Shape::new();
+    for (i, lw_world) in line_widths.into_iter().enumerate() {
+        if lw_world <= 0.0 {
+            continue;
+        }
+        let bar_w = (lw_world * zoom).clamp(2.0_f32.min(avail_px), avail_px);
+        let x = pad_x_px
+            + match align {
+                Align::Left => 0.0,
+                Align::Center => ((avail_px - bar_w) * 0.5).max(0.0),
+                Align::Right => (avail_px - bar_w).max(0.0),
+            };
+        let y = (top_world * zoom) + i as f32 * line_h + (line_h - bar_h) * 0.5;
+        if y + bar_h > h {
+            break;
+        }
+        shape = shape.rect([x, y, bar_w, bar_h], bar_color);
+    }
+    (!shape.is_empty()).then(|| canvas(shape).size(w.max(1.0), h.max(1.0)).pixel_snap(false))
+}
+
+/// Fast-path zoomed-out greeking for a single-line title (frames, lanes), skipping `wrap`.
+pub fn greek_single_line(
+    content: &str,
+    size: f32,
+    width: f32,
+    color: Color,
+    align: Align,
+    zoom: f32,
+) -> Option<El> {
+    let trimmed = content.trim();
+    if trimmed.is_empty() || color.a <= 0.0 {
+        return None;
+    }
+    let w = width * zoom;
+    let line_h = size * LINE * zoom;
+    if !w.is_finite() || !line_h.is_finite() || w < 1.5 || line_h < 0.8 {
+        return None;
+    }
+    let bar_h = (size * zoom * 0.55).clamp(0.8, (line_h * 0.72).max(0.8));
+    let est = (trimmed.chars().count() as f32 * size * 0.52).min(width);
+    let bar_w = (est * zoom).clamp(2.0_f32.min(w), w);
+    let x = match align {
+        Align::Left => 0.0,
+        Align::Center => ((w - bar_w) * 0.5).max(0.0),
+        Align::Right => (w - bar_w).max(0.0),
+    };
+    let y = (line_h - bar_h) * 0.5;
+    let bar_color = color.alpha((color.a * GREEK_ALPHA).clamp(0.0, 1.0));
+    let shape = Shape::new().rect([x, y, bar_w, bar_h], bar_color);
+    Some(canvas(shape).size(w, line_h).pixel_snap(false))
 }
 
 /// One written line: its pen paths.
