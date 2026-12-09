@@ -292,6 +292,20 @@ fn read_baseline(dir: &Path, stored: &Stored) -> Result<(PathBuf, Vec<u8>), Stri
     }
 }
 
+/// The feature tags a document's content needs. Saves write them into the file, so a record that
+/// describes the same content must name them too. Derived from the content, never from a file.
+fn with_required_features(document: &mut Document) {
+    let required = crate::scene::required_features(document);
+    document.requires.extend(required);
+}
+
+/// Brings a recorded document to the form its file is written in, before it is compared with a
+/// file. Records written before the tags were stored still load, and a real edit still differs.
+fn normalise_recorded(document: &mut Document) {
+    with_required_features(document);
+    crate::scene::retire_default_fills(document);
+}
+
 fn read_baseline_file(
     dir: &Path,
     path: &Path,
@@ -314,7 +328,7 @@ fn read_baseline_file(
     }
     document.embed_assets = stored.document.embed_assets;
     let mut recorded = stored.document.clone();
-    crate::scene::retire_default_fills(&mut recorded);
+    normalise_recorded(&mut recorded);
     if document != recorded {
         return Err("The baseline does not match the recorded drawing; recover manually".into());
     }
@@ -354,6 +368,9 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), LoadErr
     let job = read_job(s, id)?;
     let path = dir.join("drawing.rune-canvas.json");
     let (stored, bytes) = if let Some(mut stored) = read_stored(&dir).map_err(|e| format!("{e}. Open the editable file in the editor and Save As; keep the entire job folder for recovery."))? {
+        // The file carries the feature tags its content needs. A record written before they were
+        // stored names none, so add them before anything is reconstructed or compared.
+        with_required_features(&mut stored.document);
         let bytes = crate::persistence::read_headless_bytes(&path)
             .map_err(|e| conflict(id, stored.revision, &e, None))?
             .ok_or_else(|| conflict(id, stored.revision, "the editable file is missing", None))?;
@@ -417,7 +434,7 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), LoadErr
             ));
         }
         // Check the legacy bytes first, then apply the same load migration to both copies.
-        crate::scene::retire_default_fills(&mut stored.document);
+        normalise_recorded(&mut stored.document);
         // A valid but damaged or independently edited record must not be trusted merely because
         // its stored digest still names the file. Compare the actual document as well.
         let file_doc = match legacy_file {
@@ -541,6 +558,8 @@ fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(), String> 
     let document = crate::persistence::embedded(&draft.document, &draft.assets)?;
     let bytes = crate::persistence::checked_bytes(&path, &document)?;
     let mut stored = Stored::from_draft(draft);
+    // The file just written carries the tags this content needs; the record must say the same.
+    with_required_features(&mut stored.document);
     let artifact_hash = checksum(&bytes);
     let (_, baseline_hash) = write_baseline(
         dir,
@@ -2547,6 +2566,78 @@ mod tests {
         crate::assets::EMBEDDED_FOLDER.with(|slot| {
             slot.replace(old_cache);
         });
+    }
+
+    fn slide_settings(f: &JobFixture, revision: u64) -> Value {
+        f.call(
+            "scenes",
+            json!({"revision": revision, "set": [
+                {"at": [0, 0], "box": [300, 200], "show_for": 4.0},
+                {"at": [400, 0], "box": [300, 200], "transition": "cut", "order": 2},
+            ], "slides": {"auto_advance": true}}),
+        )
+        .expect("slide settings are accepted")
+    }
+
+    #[test]
+    fn scene_slide_settings_do_not_make_the_next_calls_report_a_conflict() {
+        let f = JobFixture::new();
+        let shaped = f.shape(0, "box").unwrap();
+        let placed = slide_settings(&f, shaped["revision"].as_u64().unwrap());
+        let revision = placed["revision"].as_u64().unwrap();
+        let state = f.call("get_state", json!({})).unwrap();
+        assert_eq!(state["revision"], revision);
+        let next = f.shape(revision, "after slides").unwrap();
+        assert_eq!(next["revision"], revision + 1);
+        // The record written now names the tag, so it agrees with the file it describes.
+        let record: Value = serde_json::from_slice(&fs::read(f.record()).unwrap()).unwrap();
+        assert_eq!(record["document"]["requires"], json!(["scene-slides"]));
+    }
+
+    #[test]
+    fn a_drawing_recorded_before_the_slide_tag_was_stored_loads_again() {
+        let f = JobFixture::new();
+        let shaped = f.shape(0, "box").unwrap();
+        let placed = slide_settings(&f, shaped["revision"].as_u64().unwrap());
+        let revision = placed["revision"].as_u64().unwrap();
+        // Reproduce the broken state: the editable file and baseline carry the tag, but the
+        // revision record was written without it.
+        let mut record: Value = serde_json::from_slice(&fs::read(f.record()).unwrap()).unwrap();
+        record["document"]["requires"] = json!([]);
+        fs::write(f.record(), serde_json::to_vec_pretty(&record).unwrap()).unwrap();
+        let file: Value = serde_json::from_slice(&fs::read(&f.path).unwrap()).unwrap();
+        assert_eq!(file["requires"], json!(["scene-slides"]));
+        let state = f
+            .call("get_state", json!({}))
+            .expect("a drawing recorded without the tag loads again");
+        assert_eq!(state["revision"], revision);
+        assert!(f.shape(revision, "after recovery").is_ok());
+        // Owner-approved recovery of the same drawing also reads its baseline.
+        let accepted = f.accept(revision + 1).expect("recovery reads the baseline");
+        assert_eq!(accepted["revision"], revision + 2);
+    }
+
+    #[test]
+    fn a_genuine_edit_to_a_drawing_with_slide_settings_still_conflicts() {
+        let f = JobFixture::new();
+        let shaped = f.shape(0, "box").unwrap();
+        slide_settings(&f, shaped["revision"].as_u64().unwrap());
+        let record = fs::read(f.record()).unwrap();
+        let (mut outside, _) = crate::persistence::load(&f.path).unwrap();
+        assert!(outside.requires.contains("scene-slides"));
+        outside.meta.title = "Edited outside OpenDraw".into();
+        crate::persistence::write_private(&f.path, &outside).unwrap();
+        let edited = fs::read(&f.path).unwrap();
+        let conflict = f.call("get_state", json!({})).unwrap_err();
+        assert!(
+            conflict
+                .to_string()
+                .contains("Drawing conflict at recorded revision 2"),
+            "{conflict}"
+        );
+        assert_eq!(conflict["external_digest"], checksum(&edited));
+        assert_eq!(fs::read(&f.path).unwrap(), edited);
+        assert_eq!(fs::read(f.record()).unwrap(), record);
     }
 
     #[test]

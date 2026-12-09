@@ -54,6 +54,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - Renderers and other child processes start after OpenDraw is updated while it is running. On Linux they run `/proc/self/exe`, which is the build that is running, instead of a path that reads `(deleted)` once the file is replaced.
 - `place` with one number as `box` makes a code card and a chart that wide. Before, both came out square. Code keeps its natural height and a chart its default shape.
 - A scene caption no longer repeats the number when the label already starts with it: `1. Hand-drawn` under scene 1 is shown alone.
+- Scene slide settings no longer make the next MCP call report a drawing conflict. Setting a scene's `show_for` or the slides settings made every later call on that drawing fail with "the document and revision record disagree", and recovery could not repair it. The revision record now carries the same feature tags as the file. Drawings already in that state load again.
 
 ### Fixed
 
