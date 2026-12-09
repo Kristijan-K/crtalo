@@ -24,7 +24,8 @@ A replay is reconstructed from the drawing's elements and recorded strokes. It i
 - `paper`: a colour such as `#fbf8f1`, or `none` for a transparent background (the PNG is RGBA).
 - `seconds`: the length of a replay, from 2 to 300 (default 8), for `mp4` and `gif`.
 - `speed`: for `mp4` and `gif`, a drawing speed from 0.25 to 10 where 1 is natural hand pace. The length follows the drawing; give either `seconds` or `speed`, not both. A short drawing at a high speed can be under 2 seconds.
-- `scene_hold`: with scenes, hold on every scene for 0 to 30 seconds, replacing each scene's own hold. When given without `seconds` or `speed`, the replay runs at natural pace (`speed: 1`) so the hold is the only timing change.
+- `scene_hold`: with scenes, seconds each scene rests: after drawing (`style` draw) or on screen (`style` slides). In draw it is 0 to 30 and replaces each scene's own `hold`. When given without `seconds` or `speed`, the replay runs at natural pace (`speed: 1`) so the hold is the only timing change.
+- `style`: `draw` (the default) or `slides`, for `mp4` and `gif` with scenes. `draw` shows the pen drawing each scene. `slides` shows the finished drawing from the first frame: the camera glides (or cuts) to each scene and waits there for its slide time, with nothing drawn. In slides, `scene_hold` is the time on screen (0.5 to 120), overriding each scene's `show_for`; `seconds` sets the total length by scaling every slide in proportion (each stays at least 0.5 s, and a length shorter than the glides plus those minimums is refused with the shortest length that works); `speed` is refused, since nothing is drawn. Without `seconds`, the length is the sum of the moves and the slide times.
 - `camera`: `auto`, `fixed` or `scenes`. `auto` (the default) uses the scenes when the drawing has any, or its frames, and otherwise a fixed camera. `fixed` frames the whole drawing (or `crop`) for the whole replay. `scenes` moves the camera between scenes in order.
 - `captions`: `true` shows the scene's label as a small lower-third while that scene is on screen. Off by default.
 - `rest`: `overview` (the default), `first` or `skip`. Elements outside every scene are drawn during the closing overview, at the start, or not at all.
@@ -92,6 +93,16 @@ Use scenes when a drawing has chapters that should each fill the frame, such as 
 4. `export` with `{"format":"mp4","camera":"scenes"}`, then `wait`. Add `"captions":true` for the labels, `"speed"` (or `"seconds"`) and `"scene_hold"` for timing, and `"rest":"skip"` to leave out anything outside the scenes. The default draws unassigned elements in the closing overview.
 
 An element belongs to the lowest-numbered scene that contains its centre. A connector belongs to the latest of its own scene and its two ends' scenes, so it is never drawn before both ends. A scene with no elements is a camera move only.
+
+## Slideshow video
+
+A slideshow shows the finished drawing and moves between scenes without drawing anything. It is the video form of a presentation.
+
+1. Frame the scenes with `scenes` as in the recipe above, and set how long each stays on screen: `{"show_for": 6}` on a scene, or for every scene at once `{"slides": {"show_for": 5}}` (the drawing's default, 5 seconds when unset).
+2. `export` with `{"format":"mp4","camera":"scenes","style":"slides","scene_hold":4}`, then `wait`. `scene_hold: 4` puts every slide on screen for 4 seconds; leave it out to use each scene's own time. Add `"captions":true` for the labels. For a fixed length, add `"seconds":40`; each slide is then scaled to fit it.
+3. Check the first and last frames with `look` if the framing matters. The `scenes` answer lists each scene's `show_for`, and its `slides` object shows the drawing's default, auto-advance and loop settings.
+
+A GIF works the same way with `"format":"gif"`. Slides need scenes or frames and an mp4 or gif that follows them; for one still picture of the whole drawing, use `png`.
 
 ## Presentation mode
 
