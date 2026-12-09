@@ -224,6 +224,55 @@ mod tests {
         assert!(((pages[1].size[0]) / v.zoom - (pages[1].rect[2] - pages[1].rect[0])).abs() < 1e-3);
     }
 
+    /// The numbers in the attribute or key that starts with `key`, e.g. `viewBox='a b c d'`.
+    fn numbers_after(text: &str, key: &str) -> Vec<f32> {
+        let rest = text.split(key).nth(1).unwrap();
+        let body = rest.split(['\'', ']']).next().unwrap();
+        body.split_whitespace()
+            .map(|n| n.parse().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_scene_away_from_the_origin_pages_at_its_own_place_and_size() {
+        // A scene at [400, 300] of 300 by 200. At scale 1, its breathing rectangle is 318 by 212 and
+        // starts at (391, 294). The convention is corners in the scene, and origin plus size in the
+        // SVG's viewBox and the PDF's MediaBox; this test catches a mix-up of the two.
+        let mut d = Document::default();
+        d.elements
+            .push(scene("far", [400.0, 300.0, 700.0, 500.0], 1, Some("Far")));
+        let pages = plan(&d, None, Some(1.0)).unwrap();
+        let page = &pages[0];
+        assert!(
+            (page.rect[0] - 391.0).abs() < 1.0 && (page.rect[1] - 294.0).abs() < 1.0,
+            "{:?}",
+            page.rect
+        );
+        assert!(
+            (page.size[0] - 318.0).abs() < 1.0 && (page.size[1] - 212.0).abs() < 1.0,
+            "{:?}",
+            page.size
+        );
+        let drawings = svgs(&d, &pages, false, None, &[], None);
+        let view = numbers_after(&drawings[0].0, "viewBox='");
+        let expected = [391.0, 294.0, 318.0, 212.0];
+        for (got, want) in view.iter().zip(expected) {
+            assert!((got - want).abs() < 1.0, "viewBox {view:?}");
+        }
+        let (bytes, _) = pdf_bytes(&d, None, Some(1.0), false, None, &[], None).unwrap();
+        let text = String::from_utf8_lossy(&bytes);
+        let media = numbers_after(&text, "/MediaBox [");
+        assert_eq!(media.len(), 4, "{media:?}");
+        assert!(
+            (media[2] - 318.0).abs() < 1.0 && (media[3] - 212.0).abs() < 1.0,
+            "{media:?}"
+        );
+        assert!(
+            media[0] == 0.0 && media[1] == 0.0,
+            "the MediaBox starts at its own origin: {media:?}"
+        );
+    }
+
     #[test]
     fn an_exact_size_fits_each_scene_inside_it_with_its_own_aspect() {
         let pages = plan(&three(), Some([800, 600]), None).unwrap();
