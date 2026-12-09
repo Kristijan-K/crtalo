@@ -19,6 +19,35 @@ pub(crate) fn running(pid: u32) -> bool {
     pid != 0 && probe(pid).may_be_running()
 }
 
+/// The program to run for a child of this one: the renderer, the headless service or the editor.
+/// On Linux `current_exe` reads the link `/proc/self/exe`, which reads `(deleted)` once an update
+/// has replaced the binary, so a child started then cannot be found. `/proc/self/exe` itself
+/// resolves to the build that is running, so it is used there; elsewhere `current_exe` is.
+pub(crate) fn this_program() -> std::io::Result<std::path::PathBuf> {
+    #[cfg(target_os = "linux")]
+    {
+        let running = std::path::PathBuf::from("/proc/self/exe");
+        if running.exists() {
+            return Ok(running);
+        }
+    }
+    std::env::current_exe()
+}
+
+#[cfg(test)]
+mod program_tests {
+    use super::this_program;
+
+    #[test]
+    fn a_child_runs_this_build_through_proc_on_linux() {
+        let program = this_program().unwrap();
+        #[cfg(target_os = "linux")]
+        assert_eq!(program, std::path::PathBuf::from("/proc/self/exe"));
+        // Whatever the path, it must start this program: the same file as the running one.
+        assert!(std::fs::metadata(&program).is_ok(), "{program:?}");
+    }
+}
+
 #[cfg(unix)]
 fn unix_result(result: Result<(), i32>) -> Liveness {
     match result {

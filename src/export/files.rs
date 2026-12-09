@@ -77,7 +77,7 @@ fn picture(args: &[String], headless: &Headless, out: &Path) -> Result<(), Strin
     }
     let scale = headless.export_scale.unwrap_or(1.0);
     let mut command = std::process::Command::new(
-        std::env::current_exe().map_err(|e| format!("Cannot find this program: {e}"))?,
+        crate::process::this_program().map_err(|e| format!("Cannot find this program: {e}"))?,
     );
     command
         .args(&forwarded)

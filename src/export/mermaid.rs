@@ -70,7 +70,8 @@ fn draw(dir: &Path, source: &str, dark: bool) -> Result<Vec<u8>, String> {
     let input = dir.join("diagram.mmd");
     let output = dir.join("diagram.png");
     std::fs::write(&input, source).map_err(|e| format!("Cannot write the diagram: {e}"))?;
-    let program = std::env::current_exe().map_err(|e| format!("Cannot find this program: {e}"))?;
+    let program =
+        crate::process::this_program().map_err(|e| format!("Cannot find this program: {e}"))?;
     let result = Command::new(program)
         .arg(FLAG)
         .arg(&input)
