@@ -201,7 +201,7 @@ Writes editable text. Use it for words the request asks for, or a short note in 
 | `at` | The anchor point. With `align` `left` it is the top-left; with `center` the top centre; with `right` the top right. |
 | `size` | Letter height. |
 | `color` | Colour, `#rrggbb`. |
-| `font` | `sans`, `hand`, `mono` or `serif`. |
+| `font` | Only `hand` (or leave it out). `sans`, `mono` and `serif` are refused: for typeset text, make a `shapes` item with `kind` `text`, then `revise` with `style` `{ids, font}`. |
 | `width` | Wrap the text at this width. |
 | `align` | `left`, `center` or `right`. |
 | `group` | Group name. |
