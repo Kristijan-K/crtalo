@@ -8120,3 +8120,207 @@ fn tool_brush_arrange_and_chrome_hotkeys_work_without_conflicts() {
     assert_eq!(s.modal, Modal::Tutorials);
     s.close_tutorial_library();
 }
+
+// ---- Slides: the replay bar, slide times and the Scenes panel ----
+
+/// Three scenes side by side, each framing one box, for the Slides tests.
+pub(crate) fn slide_deck() -> crate::scene::Document {
+    use crate::scene::{Document, Element, SceneSettings, Transition};
+    let scene = |id: &str, order: u32, x: f32| {
+        let mut e = Element::new("scene", x, 0.0);
+        e.id = id.into();
+        e.w = 400.0;
+        e.h = 250.0;
+        e.scene = Some(SceneSettings {
+            order,
+            hold: None,
+            speed: None,
+            transition: Transition::Glide,
+            show_for: None,
+        });
+        e
+    };
+    let shape = |id: &str, x: f32| {
+        let mut e = Element::new("rect", x, 50.0);
+        e.id = id.into();
+        e.w = 100.0;
+        e.h = 80.0;
+        e
+    };
+    Document {
+        elements: vec![
+            scene("s1", 1, 0.0),
+            shape("a", 50.0),
+            scene("s2", 2, 1000.0),
+            shape("b", 1050.0),
+            scene("s3", 3, 2000.0),
+            shape("c", 2050.0),
+        ],
+        ..Default::default()
+    }
+}
+
+/// The app with the slide deck open in the replay, at a 640 by 400 canvas.
+fn open_slide_deck() -> AppState {
+    let mut s = state();
+    s.store = crate::scene::Store::new(slide_deck()).unwrap();
+    s.canvas_size = [640.0, 400.0];
+    s.open_replay();
+    s
+}
+
+fn scene_show_for(s: &AppState, id: &str) -> Option<f32> {
+    s.store
+        .document
+        .elements
+        .iter()
+        .find(|e| e.id == id)
+        .and_then(|e| e.scene.as_ref())
+        .and_then(|scene| scene.show_for)
+}
+
+#[test]
+fn switching_the_replay_to_slides_keeps_the_scene_and_never_shows_partial_ink() {
+    use crate::scene_plan::Style;
+    let mut s = open_slide_deck();
+    let starts = s.replay_bar.as_ref().unwrap().scene_starts();
+    s.seek_replay(starts[1].1 + 0.5);
+    s.set_replay_style(Style::Slides);
+    let bar = s.replay_bar.as_mut().unwrap();
+    assert_eq!(bar.style, Style::Slides);
+    assert!(bar.scene_plan.is_some());
+    // The replay is still in the second scene, from its start.
+    let slides_starts = bar.scene_starts();
+    assert_eq!(bar.position, slides_starts[1].1);
+    // Every moment is the finished drawing: the same elements as at the end.
+    let end = bar.duration;
+    bar.seek(end);
+    let finished = bar.frame.elements.clone();
+    assert!(finished.iter().any(|e| e.id == "a") && finished.iter().any(|e| e.id == "c"));
+    for step in 0..=60 {
+        let t = end * step as f32 / 60.0;
+        bar.seek(t);
+        assert_eq!(bar.frame.elements, finished, "a partial drawing at {t} s");
+    }
+    // Back to Draw keeps the scene too.
+    bar.seek(slides_starts[2].1);
+    s.set_replay_style(Style::Draw);
+    let bar = s.replay_bar.as_ref().unwrap();
+    assert_eq!(bar.style, Style::Draw);
+    assert_eq!(bar.position, bar.scene_starts()[2].1);
+}
+
+#[test]
+fn the_slide_time_replaces_every_slide_and_stays_between_half_a_second_and_two_minutes() {
+    use crate::scene_plan::Style;
+    let mut s = open_slide_deck();
+    s.set_replay_style(Style::Slides);
+    let own = s.replay_bar.as_ref().unwrap().duration;
+    assert_eq!(s.replay_bar.as_ref().unwrap().scene_hold, None);
+
+    s.set_replay_hold(Some(2.0));
+    let bar = s.replay_bar.as_ref().unwrap();
+    assert_eq!(bar.scene_hold, Some(2.0));
+    assert!(bar.duration < own, "a 2 s slide is shorter than a 5 s one");
+
+    s.set_replay_hold(Some(0.1));
+    assert_eq!(s.replay_bar.as_ref().unwrap().scene_hold, Some(0.5));
+    s.set_replay_hold(Some(500.0));
+    assert_eq!(s.replay_bar.as_ref().unwrap().scene_hold, Some(120.0));
+
+    s.set_replay_hold(None);
+    let bar = s.replay_bar.as_ref().unwrap();
+    assert_eq!(bar.scene_hold, None);
+    assert!(
+        (bar.duration - own).abs() < 1e-3,
+        "back to each slide's own time"
+    );
+
+    s.step_replay_hold(1);
+    assert_eq!(s.replay_bar.as_ref().unwrap().scene_hold, Some(6.0));
+    s.step_replay_hold(-1);
+    s.step_replay_hold(-1);
+    assert_eq!(s.replay_bar.as_ref().unwrap().scene_hold, Some(4.0));
+
+    // Draw keeps its own range: a hold of 0 is a valid pause after drawing.
+    s.set_replay_style(Style::Draw);
+    s.set_replay_hold(Some(0.0));
+    assert_eq!(s.replay_bar.as_ref().unwrap().scene_hold, Some(0.0));
+}
+
+#[test]
+fn a_slide_time_override_is_the_plan_built_with_that_time() {
+    use crate::scene_plan::{Rest, ScenePlan, Style};
+    let mut s = open_slide_deck();
+    s.set_replay_style(Style::Slides);
+    s.set_replay_hold(Some(2.0));
+    let bar = s.replay_bar.as_ref().unwrap();
+    let expected = ScenePlan::new(
+        &bar.document,
+        crate::replay::ReplayPace::Speed(1.0),
+        Some(2.0),
+        None,
+        false,
+        1.6,
+        640.0,
+        Rest::Overview,
+        Style::Slides,
+    )
+    .expect("a slide plan");
+    assert!((bar.duration - expected.duration()).abs() < 1e-3);
+}
+
+#[test]
+fn a_scene_show_for_is_kept_in_range_and_each_edit_is_one_undo_step() {
+    let mut s = state();
+    s.store = crate::scene::Store::new(slide_deck()).unwrap();
+    assert_eq!(scene_show_for(&s, "s1"), None);
+
+    s.step_scene_show_for("s1", 1);
+    assert_eq!(
+        scene_show_for(&s, "s1"),
+        Some(5.5),
+        "half a second below 10 s"
+    );
+    s.undo(false);
+    assert_eq!(scene_show_for(&s, "s1"), None, "one step undoes one edit");
+
+    s.step_scene_show_for("s1", 1000);
+    assert_eq!(scene_show_for(&s, "s1"), Some(120.0));
+    s.step_scene_show_for("s1", -1000);
+    assert_eq!(scene_show_for(&s, "s1"), Some(0.5));
+    // A step past an end changes nothing and adds no undo step.
+    let steps = s.store.history().count();
+    s.step_scene_show_for("s1", -1);
+    assert_eq!(s.store.history().count(), steps);
+
+    s.reset_scene_show_for("s1");
+    assert_eq!(
+        scene_show_for(&s, "s1"),
+        None,
+        "empty clears the scene's own time"
+    );
+    assert_eq!(scene_show_for(&s, "s2"), None, "other scenes are untouched");
+}
+
+#[test]
+fn the_drawing_slide_time_is_written_to_meta_and_scenes_without_their_own_follow_it() {
+    let mut s = state();
+    s.store = crate::scene::Store::new(slide_deck()).unwrap();
+    s.step_slide_show_for(1);
+    assert_eq!(
+        s.store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .and_then(|slides| slides.show_for),
+        Some(5.5),
+        "the drawing default is in meta.slides"
+    );
+    assert_eq!(crate::scenes::slide_default(&s.store.document), Some(5.5));
+    s.reset_slide_show_for();
+    assert_eq!(crate::scenes::slide_default(&s.store.document), None);
+    s.undo(false);
+    assert_eq!(crate::scenes::slide_default(&s.store.document), Some(5.5));
+}

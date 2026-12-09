@@ -367,6 +367,77 @@ impl AppState {
         self.commit(next);
     }
 
+    /// Lengthens (`steps` +1) or shortens (-1) a scene's time on screen in Slides, from the time it
+    /// shows now: its own, else the drawing's slide time. The step is 0.5 s below 10 s and 1 s above.
+    /// The result stays within 0.5 to 120 seconds, so a step past either end changes nothing.
+    pub fn step_scene_show_for(&mut self, id: &str, steps: i32) {
+        if steps == 0 {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let default = scenes::slide_default(&next);
+        let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
+            return;
+        };
+        let own = e.scene.as_ref().and_then(|s| s.show_for);
+        let current = scenes::slide_seconds(own, None, default);
+        let step = if current < 10.0 { 0.5 } else { 1.0 };
+        let value = show_for_within(current + step * steps as f32);
+        if (value - current).abs() < 1e-6 {
+            return;
+        }
+        e.scene.get_or_insert_with(SceneSettings::default).show_for = Some(value);
+        self.commit(next);
+    }
+
+    /// Gives a scene the drawing's slide time again, so the Show for field is empty. One step.
+    pub fn reset_scene_show_for(&mut self, id: &str) {
+        let mut next = self.store.document.clone();
+        let Some(e) = next.elements.iter_mut().find(|e| e.id == id) else {
+            return;
+        };
+        if e.scene.as_ref().and_then(|s| s.show_for).is_none() {
+            return;
+        }
+        if let Some(scene) = e.scene.as_mut() {
+            scene.show_for = None;
+        }
+        self.commit(next);
+    }
+
+    /// Lengthens or shortens the drawing's slide time, the default for every scene without its
+    /// own. Starts from the current default (five seconds when none is set). One undo step.
+    pub fn step_slide_show_for(&mut self, steps: i32) {
+        if steps == 0 {
+            return;
+        }
+        let mut next = self.store.document.clone();
+        let current = scenes::slide_seconds(None, None, scenes::slide_default(&next));
+        let step = if current < 10.0 { 0.5 } else { 1.0 };
+        let value = show_for_within(current + step * steps as f32);
+        if (value - current).abs() < 1e-6 {
+            return;
+        }
+        next.meta
+            .slides
+            .get_or_insert_with(Default::default)
+            .show_for = Some(value);
+        self.commit(next);
+    }
+
+    /// Clears the drawing's slide time, so it is five seconds again. One undo step.
+    pub fn reset_slide_show_for(&mut self) {
+        let mut next = self.store.document.clone();
+        let Some(slides) = next.meta.slides.as_mut() else {
+            return;
+        };
+        if slides.show_for.is_none() {
+            return;
+        }
+        slides.show_for = None;
+        self.commit(next);
+    }
+
     /// Cycles a scene's drawing speed through the presets. Steps +1 is faster, -1 slower. A
     /// natural 1.0 is stored as None so a default scene stays clean.
     pub fn step_scene_speed(&mut self, id: &str, steps: i32) {
@@ -400,6 +471,11 @@ impl AppState {
         self.selected = vec![id.to_owned()];
         self.delete_selected();
     }
+}
+
+/// A slide time kept within the 0.5 to 120 seconds a slide may take, to a tenth of a second.
+fn show_for_within(seconds: f32) -> f32 {
+    (seconds.clamp(scenes::MIN_SHOW_FOR, scenes::MAX_SHOW_FOR) * 10.0).round() / 10.0
 }
 
 #[cfg(test)]

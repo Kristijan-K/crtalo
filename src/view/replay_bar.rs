@@ -3,20 +3,32 @@
 use super::{Palette, button, panel, small};
 use crate::app::{AppState, Speed};
 use crate::scene::Stage;
+use crate::scene_plan::Style;
 use rune::{Color, Drag, El, Tx, el, row};
 
 const BAR_W: f32 = 680.0;
+/// A replay that follows scenes also has the Draw and Slides chip, so its bar is wider.
+const BAR_W_SCENES: f32 = 820.0;
 const PAD: f32 = 12.0;
 /// Where the style panel's right edge is: its left margin plus its width.
 const STYLE_EDGE: f32 = 256.0;
+/// Where the view controls at the bottom left end (zoom, undo, Layers, Map), so the bar clears them.
+const VIEW_CONTROLS_EDGE: f32 = 400.0;
 
 pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
     let Some(bar) = &s.replay_bar else {
         return root;
     };
-    // Centred under the canvas, but never over the style panel on the left.
-    let width = BAR_W.min(w - STYLE_EDGE - 36.0);
-    let x = ((w - width) / 2.0).max(STYLE_EDGE).min(w - width - 20.0);
+    // Centred under the canvas, but never over the style panel or the view controls.
+    let wanted = if bar.scene_plan.is_some() {
+        BAR_W_SCENES
+    } else {
+        BAR_W
+    };
+    let width = wanted.min(w - STYLE_EDGE - 36.0);
+    let x = ((w - width) / 2.0)
+        .max(VIEW_CONTROLS_EDGE)
+        .min(w - width - 20.0);
     let track_w = width - 2.0 * PAD;
     let track_x = x + PAD;
     let fraction = if bar.duration > 0.0 {
@@ -25,14 +37,6 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         0.0
     };
 
-    let mut speeds = row().gap(4.0);
-    for speed in Speed::ALL {
-        speeds = speeds.child(
-            button(p, speed_label(speed), speed == bar.speed)
-                .key(format!("replay-speed-{}", speed_key(speed)))
-                .on_press(move |s: &mut AppState| s.set_replay_speed(speed)),
-        );
-    }
     let mut controls = row()
         .gap(8.0)
         .center_y()
@@ -41,32 +45,53 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
                 .key("replay-play")
                 .on_press(|s: &mut AppState| s.toggle_replay()),
         )
-        .child(small(
-            p,
-            format!("{} / {}", clock(bar.position), clock(bar.duration)),
-        ))
-        .child(speeds);
+        .child(
+            small(
+                p,
+                format!("{} / {}", clock(bar.position), clock(bar.duration)),
+            )
+            .key("replay-clock"),
+        );
+    // Speed only changes how fast ink is drawn, so the presets are offered in Draw alone.
     if bar.scene_plan.is_some() {
-        let hold = bar
+        controls = controls.child(style_chips(bar, p));
+    }
+    if bar.style == Style::Draw {
+        let mut speeds = row().gap(4.0).key("replay-speeds");
+        for speed in Speed::ALL {
+            speeds = speeds.child(
+                button(p, speed_label(speed), speed == bar.speed)
+                    .key(format!("replay-speed-{}", speed_key(speed)))
+                    .on_press(move |s: &mut AppState| s.set_replay_speed(speed)),
+            );
+        }
+        controls = controls.child(speeds);
+    }
+    if bar.scene_plan.is_some() {
+        let (label, own) = match bar.style {
+            Style::Draw => ("Hold", "Reset to each scene's own hold"),
+            Style::Slides => ("Slide time", "Reset to each scene's own slide time"),
+        };
+        let value = bar
             .scene_hold
             .map_or_else(|| "auto".to_owned(), |h| format!("{h:.1}s"));
         controls = controls
             .child(
                 button(p, "−", false)
                     .key("replay-hold-less")
-                    .label("Shorter hold on every scene")
+                    .label(format!("Shorter {} on every scene", label.to_lowercase()))
                     .on_press(|s: &mut AppState| s.step_replay_hold(-1)),
             )
             .child(
-                button(p, format!("Hold: {hold}"), bar.scene_hold.is_some())
+                button(p, format!("{label}: {value}"), bar.scene_hold.is_some())
                     .key("replay-hold-reset")
-                    .label("Reset to each scene's own hold")
+                    .label(own)
                     .on_press(|s: &mut AppState| s.set_replay_hold(None)),
             )
             .child(
                 button(p, "+", false)
                     .key("replay-hold-more")
-                    .label("Longer hold on every scene")
+                    .label(format!("Longer {} on every scene", label.to_lowercase()))
                     .on_press(|s: &mut AppState| s.step_replay_hold(1)),
             );
     }
@@ -147,6 +172,29 @@ pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
             .child(controls)
             .child(track),
     )
+}
+
+/// Draw or Slides: whether the pen draws each scene, or the finished drawing is shown on slides.
+fn style_chips(bar: &crate::app::ReplayBar, p: &Palette) -> El {
+    let mut chips = row().gap(4.0).key("replay-style");
+    for (style, label, key) in [
+        (Style::Draw, "Draw", "replay-style-draw"),
+        (Style::Slides, "Slides", "replay-style-slides"),
+    ] {
+        chips = chips.child(
+            button(p, label, bar.style == style)
+                .key(key)
+                .label(format!("Replay as {}", label.to_lowercase()))
+                .help(match style {
+                    Style::Draw => "The pen draws each scene, then the camera holds on it.",
+                    Style::Slides => {
+                        "Each scene shows its finished drawing and stays on screen for its slide time. Nothing is drawn."
+                    }
+                })
+                .on_press(move |s: &mut AppState| s.set_replay_style(style)),
+        );
+    }
+    chips
 }
 
 fn speed_label(speed: Speed) -> &'static str {

@@ -5,6 +5,7 @@
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::{AppState, ExportPaceMode, ExportSizeMode};
 use crate::export::spec::{self, Camera, Crop, ExportScope, Format, Orientation, Theme};
+use crate::scene_plan::Style;
 use rune::tok::type_;
 use rune::{Color, El, col, el, row, text, text_input};
 
@@ -82,22 +83,43 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
     body = body.child(small(p, "THEME")).child(themes);
 
     if s.export.format.is_video() {
-        let mut pace = row()
-            .gap(6.0)
-            .center_y()
-            .child(
-                button(p, "Speed", s.export.pace == ExportPaceMode::Speed)
-                    .key("export-pace-speed")
-                    .label("Pace the drawing by speed")
-                    .on_press(|s: &mut AppState| s.set_export_pace(ExportPaceMode::Speed)),
-            )
-            .child(
-                button(p, "Length", s.export.pace == ExportPaceMode::Length)
-                    .key("export-pace-length")
-                    .label("Pace the drawing by total length")
-                    .on_press(|s: &mut AppState| s.set_export_pace(ExportPaceMode::Length)),
-            );
-        if s.export.pace == ExportPaceMode::Speed {
+        let style = s.export_style();
+        let pace_mode = s.export_pace();
+        let mut pace = row().gap(6.0).center_y().flex_wrap();
+        match style {
+            Style::Draw => {
+                pace = pace.child(
+                    button(p, "Speed", pace_mode == ExportPaceMode::Speed)
+                        .key("export-pace-speed")
+                        .label("Pace the drawing by speed")
+                        .on_press(|s: &mut AppState| s.set_export_pace(ExportPaceMode::Speed)),
+                );
+            }
+            Style::Slides => {
+                pace = pace.child(
+                    button(p, "Own times", pace_mode == ExportPaceMode::Natural)
+                        .key("export-pace-natural")
+                        .label("Each scene stays on screen for its own slide time")
+                        .help("The video lasts as long as its slides. Set Slide time to use one time for every scene.")
+                        .on_press(|s: &mut AppState| s.set_export_pace(ExportPaceMode::Natural)),
+                );
+            }
+        }
+        pace = pace.child(
+            button(p, "Length", pace_mode == ExportPaceMode::Length)
+                .key("export-pace-length")
+                .label("Pace the drawing by total length")
+                .on_press(|s: &mut AppState| s.set_export_pace(ExportPaceMode::Length)),
+        );
+        if style == Style::Slides && pace_mode == ExportPaceMode::Natural {
+            pace = pace.child(small(
+                p,
+                match s.export_preview_seconds() {
+                    Some(seconds) => format!("≈ {seconds:.1} s"),
+                    None => "The slides' own times".into(),
+                },
+            ));
+        } else if pace_mode == ExportPaceMode::Speed {
             for speed in [0.5_f32, 1.0, 2.0, 4.0] {
                 let active = s
                     .export
@@ -129,7 +151,7 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
             );
             pace = pace.child(small(
                 p,
-                match s.export_speed_seconds() {
+                match s.export_preview_seconds() {
                     Some(seconds) => format!("≈ {seconds:.1} s · 0.25 to 10"),
                     None => "0.25 to 10".into(),
                 },
@@ -155,19 +177,30 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
                     format!("seconds · {} to {}", spec::MIN_SECONDS, s.export_longest()),
                 ));
         }
-        body = body.child(small(p, "REPLAY")).child(
-            pace.child(
-                button(p, "Pen tip", s.export.show_tip)
-                    .key("export-pen")
-                    .label("Show the moving pen")
-                    .help("Widen the crop to keep the pen and its travel in the video")
-                    .on_press(|s: &mut AppState| s.toggle_export_tip()),
-            ),
-        );
+        if style == Style::Slides {
+            // Nothing is drawn in Slides, so there is no pen to show; the slide time replaces speed.
+            body = body
+                .child(small(p, "REPLAY"))
+                .child(pace)
+                .child(slide_time_row(s, p));
+        } else {
+            body = body.child(small(p, "REPLAY")).child(
+                pace.child(
+                    button(p, "Pen tip", s.export.show_tip)
+                        .key("export-pen")
+                        .label("Show the moving pen")
+                        .help("Widen the crop to keep the pen and its travel in the video")
+                        .on_press(|s: &mut AppState| s.toggle_export_tip()),
+                ),
+            );
+        }
     }
 
     if s.export_offers_scenes() {
         body = body.child(small(p, "CAMERA")).child(camera_row(s, p));
+        if s.export.camera == Camera::Scenes {
+            body = body.child(small(p, "STYLE")).child(style_row(s, p));
+        }
     }
 
     if s.export.format.supports_chrome() {
@@ -373,24 +406,74 @@ fn camera_row(s: &AppState, p: &Palette) -> El {
                 .help("A small label with the scene's number and name, shown while the camera is on that scene. Off by default.")
                 .on_press(|s: &mut AppState| s.toggle_export_captions()),
         );
-        line = line
-            .child(
-                text_input(&s.export.scene_hold, type_::BODY)
-                    .key("export-scene-hold")
-                    .label("Hold on each scene in seconds; blank keeps each scene's own")
-                    .single_line()
-                    .on_edit(|s: &mut AppState| &mut s.export.scene_hold)
-                    .caret(p.accent, p.wash)
-                    .color(p.ink)
-                    .w(58.0)
-                    .h(32.0)
-                    .padding(6.0)
-                    .radius(6.0)
-                    .fill(p.wash),
-            )
-            .child(small(p, "hold s · blank = per-scene"));
+        // In Slides the same field is the slide time, in the REPLAY section instead.
+        if s.export_style() == Style::Draw {
+            line = line
+                .child(
+                    text_input(&s.export.scene_hold, type_::BODY)
+                        .key("export-scene-hold")
+                        .label("Hold on each scene in seconds; blank keeps each scene's own")
+                        .single_line()
+                        .on_edit(|s: &mut AppState| &mut s.export.scene_hold)
+                        .caret(p.accent, p.wash)
+                        .color(p.ink)
+                        .w(58.0)
+                        .h(32.0)
+                        .padding(6.0)
+                        .radius(6.0)
+                        .fill(p.wash),
+                )
+                .child(small(p, "hold s · blank = per-scene"));
+        }
     }
     line
+}
+
+/// Draw or Slides, shown with a camera that follows the scenes. Slides shows the finished drawing
+/// on each slide: the camera glides to a scene and waits, and nothing is drawn.
+fn style_row(s: &AppState, p: &Palette) -> El {
+    let mut line = row().gap(8.0).center_y();
+    for (style, label, key) in [
+        (Style::Draw, "Draw", "export-style-draw"),
+        (Style::Slides, "Slides", "export-style-slides"),
+    ] {
+        line = line.child(
+            button(p, label, s.export.style == style)
+                .key(key)
+                .label(format!("Style {}", label.to_lowercase()))
+                .help(match style {
+                    Style::Draw => "The pen draws each scene, then the camera holds on it.",
+                    Style::Slides => "Each scene shows its finished drawing and stays on screen for its slide time. Nothing is drawn.",
+                })
+                .on_press(move |s: &mut AppState| s.set_export_style(style)),
+        );
+    }
+    line
+}
+
+/// The Slides time each scene stays on screen. Blank keeps each scene's own slide time.
+fn slide_time_row(s: &AppState, p: &Palette) -> El {
+    row()
+        .gap(8.0)
+        .center_y()
+        .child(
+            text_input(&s.export.scene_hold, type_::BODY)
+                .key("export-slide-time")
+                .label("Slide time in seconds; blank keeps each scene's own")
+                .single_line()
+                .on_edit(|s: &mut AppState| &mut s.export.scene_hold)
+                .caret(p.accent, p.wash)
+                .color(p.ink)
+                .w(58.0)
+                .h(32.0)
+                .padding(6.0)
+                .radius(6.0)
+                .fill(p.wash),
+        )
+        .child(small(
+            p,
+            "slide time s · 0.5 to 120 · blank = each scene's own",
+        ))
 }
 
 fn crop_key(crop: Crop) -> &'static str {

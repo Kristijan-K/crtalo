@@ -21,7 +21,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - Feature tags on drawings. A drawing that uses a feature an older build does not know opens read-only in that build, with a note that says what to update. Viewing and export still work, and autosave is off.
 - An OpenDraw app icon: SVG and PNG for Linux, with an `.icns` for the macOS app bundle and an `.ico` for the Windows program.
 - The Help menu's **Check for updates** entry. It checks only when you ask.
-- Slideshow video: `export` with `style: "slides"` (MP4 or GIF with scenes) shows the finished drawing and glides between scenes, each on screen for its slide time, with nothing drawn. `scene_hold` is then the seconds on screen (0.5 to 120), and `seconds` sets the total by scaling every slide. The command line takes `--replay-style slides`. The editor's Export dialog does not offer it yet.
+- Slideshow video: `export` with `style: "slides"` (MP4 or GIF with scenes) shows the finished drawing and glides between scenes, each on screen for its slide time, with nothing drawn. `scene_hold` is then the seconds on screen (0.5 to 120), and `seconds` sets the total by scaling every slide. The command line takes `--replay-style slides`.
+- Slides in the editor. The replay bar has a **Draw / Slides** chip (shown for a replay that follows scenes): Slides hides the speed presets, the Hold stepper becomes **Slide time**, and switching keeps the scene you are in. The Export dialog has **Style: Draw / Slides** under Camera for MP4 and GIF. In Slides, **Own times** (each scene's own slide time) or **Length** sets the length, a **Slide time** field overrides every scene, and the duration preview is the slides' length. Pen tip is not offered, since nothing is drawn. The Scenes panel has **Show for** on each scene and **Slide time** for the drawing (`meta.slides.show_for`); **Auto** gives back the default, five seconds.
 - Scene slide times: a scene can set `show_for` (seconds on screen as a slide, 0.5 to 120, default 5 through the drawing's `meta.slides.show_for`). The `scenes` tool sets it per scene, and `slides: {show_for, auto_advance, loop}` sets the drawing's slide settings, which are saved with the drawing. Presentation does not use auto-advance yet.
 
 ### Changed
@@ -33,6 +34,10 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - The **AI** button has moved out of the top-right corner and joined **Beautify** in one AI cluster in the bottom-right corner, beside **?**. The top-right pill is now Settings (⚙) alone, so AI and app preferences are no longer side by side. The button still counts the working jobs (`AI · 2`) and now lights up while they run. Ctrl+K and Ctrl+Enter are unchanged.
 - The File menu's recent drawings are named by their titles, not their file names, so drawings saved as `drawing.rune-canvas.json` no longer all read "drawing". Each row also shows a small preview and how long ago it was opened, and the menu is wider. The Open dialog's preview cards use the same names.
 - Keyboard shortcuts for every remaining Insert item (both direct shortcuts and `/` quick-insert chords), toolbar tools (`B` Stamps, `X` Scene, `1`/`2`/`3` brushes, `[`/`]` stroke width), File menu (`Alt+F` and per-row shortcuts), canvas arrangement (Flip, Lock, Hide, Align, Distribute, Match size, Zoom), and app panels (`Ctrl+,` Settings, `Shift+L` Layers, `Ctrl+Shift+E` Export, `Ctrl+R` Replay, `Ctrl+H` History, `F1` Tutorials).
+
+### Fixed
+
+- The replay bar overlapped the view controls at the bottom left, and with the Draw and Slides chip its last buttons ran past its edge. It is wider for a replay that follows scenes and starts clear of the view controls.
 
 ### Upgrade notes
 
