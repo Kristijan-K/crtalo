@@ -110,6 +110,34 @@ impl Motion {
     }
 }
 
+/// How a PDF is paged: one page for the drawing, or one page per scene.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Pages {
+    /// One page: the drawing, cropped as the request asks.
+    #[default]
+    One,
+    /// One page per scene, each showing that scene as a presentation does.
+    Scenes,
+}
+
+impl Pages {
+    /// The names the MCP schema and the dialog use.
+    pub const NAMES: [&'static str; 2] = ["one", "scenes"];
+
+    /// The paging named `text`, or None for any other word.
+    pub fn parse(text: &str) -> Option<Pages> {
+        match text {
+            "one" => Some(Pages::One),
+            "scenes" => Some(Pages::Scenes),
+            _ => None,
+        }
+    }
+
+    pub fn is_scenes(self) -> bool {
+        self == Pages::Scenes
+    }
+}
+
 /// A file format the renderers write.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -304,6 +332,10 @@ pub struct Checks {
     pub scene_hold: Option<f32>,
     /// Whether the caller gave an explicit length, rather than a speed or the default.
     pub seconds_explicit: bool,
+    /// How a PDF is paged. One page per scene is a PDF option.
+    pub pages: Pages,
+    /// Whether the request shows the whole drawing: scope everything and the drawing's own crop.
+    pub whole: bool,
 }
 
 /// A field name and a sentence a person can act on.
@@ -416,6 +448,32 @@ pub fn validate(checks: &Checks) -> Result<(), Problem> {
             ));
         }
     }
+    if checks.pages.is_scenes() {
+        if checks.format != Format::Pdf {
+            return Err(Problem::new(
+                "pages",
+                "Pages per scene applies to PDF only; PNG, SVG, MP4 and GIF are single pictures or replays.",
+            ));
+        }
+        if !checks.has_scenes {
+            return Err(Problem::new(
+                "pages",
+                "The drawing has no scenes or frames, so there is no page per scene. Add scenes, or use pages \"one\".",
+            ));
+        }
+        if !checks.whole {
+            return Err(Problem::new(
+                "pages",
+                "Pages per scene shows the whole drawing, one scene at a time; use scope \"everything\" and leave the crop out.",
+            ));
+        }
+        if checks.chrome {
+            return Err(Problem::new(
+                "pages",
+                "Pages per scene draws each scene, not the app window; turn off the app window.",
+            ));
+        }
+    }
     if checks.chrome {
         if !checks.format.supports_chrome() {
             return Err(Problem::new(
@@ -456,6 +514,8 @@ mod tests {
             speed: None,
             scene_hold: None,
             seconds_explicit: true,
+            pages: Pages::One,
+            whole: true,
         }
     }
 
@@ -664,5 +724,31 @@ mod tests {
         assert_eq!(validate(&request).unwrap_err().field, "scene_hold");
         request.format = Format::Png;
         assert_eq!(validate(&request).unwrap_err().field, "scene_hold");
+    }
+
+    #[test]
+    fn one_page_per_scene_is_a_pdf_option_for_a_whole_drawing_with_scenes() {
+        let mut request = checks(Format::Pdf);
+        request.pages = Pages::Scenes;
+        request.has_scenes = true;
+        assert!(validate(&request).is_ok());
+        assert_eq!(Pages::parse("scenes"), Some(Pages::Scenes));
+        assert_eq!(Pages::parse("slides"), None);
+
+        for format in [Format::Png, Format::Svg, Format::Mp4, Format::Gif] {
+            let mut other = request;
+            other.format = format;
+            assert_eq!(validate(&other).unwrap_err().field, "pages", "{format:?}");
+        }
+        request.has_scenes = false;
+        assert_eq!(validate(&request).unwrap_err().field, "pages");
+        request.has_scenes = true;
+        request.whole = false;
+        let problem = validate(&request).unwrap_err();
+        assert_eq!(problem.field, "pages");
+        assert!(problem.message.contains("scope"), "{}", problem.message);
+        request.whole = true;
+        request.chrome = true;
+        assert_eq!(validate(&request).unwrap_err().field, "pages");
     }
 }

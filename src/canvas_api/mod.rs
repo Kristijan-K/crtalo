@@ -351,6 +351,12 @@ pub struct ExportRequest {
     /// A drawing speed multiplier for a video, when the length follows the pace rather than a
     /// chosen duration. None keeps the existing length-based timing.
     pub speed: Option<f32>,
+    /// How a PDF is paged: one page, or one page per scene (see `export::pages`).
+    pub pages: crate::export::spec::Pages,
+    /// The exact size, and the scale, of each page of a PDF with a page per scene. A page keeps its
+    /// scene's aspect, and fits inside the size when one is given.
+    pub page_size: Option<[u32; 2]>,
+    pub page_scale: Option<f32>,
 }
 
 /// The exact length in seconds of a speed-driven replay, computed before rendering so the frame

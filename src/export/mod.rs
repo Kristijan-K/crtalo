@@ -4,6 +4,7 @@ mod cards;
 pub mod files;
 mod font_metrics;
 pub mod mermaid;
+pub mod pages;
 pub mod pdf;
 mod pdf_font;
 mod shadow;

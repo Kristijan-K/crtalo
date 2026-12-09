@@ -1,7 +1,7 @@
 //! Writes a document to a file: `--export OUT` on the command line, and the File menu.
 use crate::app::headless::Headless;
 use crate::assets::{embedded_folder, folder_for};
-use crate::export::{self, pdf};
+use crate::export::{self, pages, pdf};
 use crate::persistence;
 use crate::scene::Document;
 use std::path::{Path, PathBuf};
@@ -22,6 +22,9 @@ pub fn run(args: &[String]) -> Option<Result<(), String>> {
     };
     let out = headless.export.clone()?;
     Some((|| {
+        if headless.pdf_pages && extension_of(&out) != "pdf" {
+            return Err("--pdf-pages scenes writes a PDF; the file must end in .pdf".into());
+        }
         if extension_of(&out) == "png" {
             return picture(args, &headless, &out);
         }
@@ -138,6 +141,24 @@ pub fn write(
         "svg" => {
             let text = svg_text(document, headless, assets);
             std::fs::write(out, text).map_err(|e| format!("Cannot write {}: {e}", out.display()))
+        }
+        "pdf" if headless.pdf_pages => {
+            // One page per scene. Each page is drawn with the flags that frame a picture, but its
+            // own size: the flags' size and scale apply to every page.
+            let mine = headless.hand.or_else(crate::app::hand::saved);
+            let size = headless
+                .size
+                .map(|[w, h]| [w.round() as u32, h.round() as u32]);
+            let (bytes, _) = pages::pdf_bytes(
+                document,
+                size,
+                headless.pdf_scale,
+                headless.dark,
+                headless.paper.as_deref(),
+                assets,
+                mine.as_ref(),
+            )?;
+            std::fs::write(out, bytes).map_err(|e| format!("Cannot write {}: {e}", out.display()))
         }
         "pdf" => {
             let text = svg_text(document, headless, assets);

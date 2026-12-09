@@ -43,6 +43,11 @@ pub struct Headless {
     pub hand: Option<crate::ink::HandProfile>,
     /// Pixels per drawing unit for PNG exports: 1, 2 or 3.
     pub export_scale: Option<f32>,
+    /// With `--pdf-pages scenes`: a PDF with one page per scene, each as presentation shows it.
+    pub pdf_pages: bool,
+    /// With `--pdf-scale`: pixels per unit for each page of a PDF with pages per scene. With
+    /// `--size` as well, each scene is fitted into that size instead.
+    pub pdf_scale: Option<f32>,
 }
 
 impl Headless {
@@ -155,6 +160,27 @@ impl Headless {
                         ));
                     }
                     out.size = Some([n[0], n[1]]);
+                    i += 1;
+                }
+                "--pdf-pages" => {
+                    let text = needed()?;
+                    match text.as_str() {
+                        "scenes" => out.pdf_pages = true,
+                        "one" => out.pdf_pages = false,
+                        _ => return Err(format!("--pdf-pages is one or scenes: {text}")),
+                    }
+                    i += 1;
+                }
+                "--pdf-scale" => {
+                    let text = needed()?;
+                    let scale = text
+                        .parse::<f32>()
+                        .ok()
+                        .filter(|s| s.is_finite() && (0.05..=8.0).contains(s));
+                    let Some(scale) = scale else {
+                        return Err(format!("--pdf-scale is from 0.05 to 8: {text}"));
+                    };
+                    out.pdf_scale = Some(scale);
                     i += 1;
                 }
                 "--export-scale" => {

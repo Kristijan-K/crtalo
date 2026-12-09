@@ -103,6 +103,12 @@ The same scenes power OpenDraw's full-screen Presentation mode in the desktop ap
 - Controls: `Right` / `Down` / `PageDown` / `Enter` / `Space` or click to advance; `Left` / `Up` / `PageUp` / `Backspace` to go back; `Home` / `End` or `1`–`9` to jump; `r` to replay the current slide's strokes in place; `q` to toggle the laser pointer; `Esc` to exit (restoring the editor viewport exactly).
 - To build a presentation from MCP, lay out each slide on the canvas, frame them in order with `scenes`, verify each scene with `look` (`crop` set to the scene id), and use `open_in_editor` if the person wants to present it right away.
 
+## Slide deck PDF
+
+`{"format":"pdf","pages":"scenes"}` writes one PDF page per scene, in scene order (the frames stand in when there are no scene elements), with no overview page. Each page is what presentation mode shows for its scene: the scene's rectangle with the same 3% margin, and everything inside that rectangle drawn, clipped at the page edge. Each page keeps its scene's own proportions. `width` and `height` fit every scene inside that size, and `scale` gives pixels per unit on each page. A page's bookmark is the scene's label, or "Scene n" when it has none.
+
+Rules: PDF only; the drawing needs scenes or frames; the scope must stay `everything` with the default crop; not with `chrome`; at most 30 scenes, so a longer tour is exported in parts. `rest` does not apply to a PDF. Content that no scene holds is on no page, and the answer's `notes` says how many elements that is. The app's Export dialog offers the same choice as **Pages: One page / Per scene** for a PDF of a drawing with scenes.
+
 ## Opening in the app
 
 `open_in_editor` with `id` starts OpenDraw on the drawing (it runs `opendraw --file <path>`). It needs a desktop session, which the service does not have. Call it only when the person asks to see or edit the drawing. The answer is `{"opened": true, "pid": ..., "path": ...}`.

@@ -3,7 +3,7 @@
 //! drawing without scenes or frames presents as one slide. The viewport the person was working in
 //! is never changed by a presentation, so leaving it restores it exactly.
 use super::{AppState, Modal, Tool};
-use crate::camera::{ease, glide, viewport_for};
+use crate::camera::{breathing, ease, glide, viewport_for};
 use crate::geometry;
 use crate::scene::{Document, Element, Transition, Viewport};
 use crate::scenes;
@@ -23,8 +23,6 @@ const HUD_POINTER_SLOP: f32 = 4.0;
 const HUD_POINTER_GAP: Duration = Duration::from_millis(150);
 /// A press that travels less than this is a click.
 const CLICK_SLOP: f32 = 4.0;
-/// Breathing room around a slide, as a fraction of its width and height on each side.
-pub const PRESENT_MARGIN: f32 = 0.03;
 
 /// One slide of a presentation: a scene or frame, or the whole drawing when there is neither.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,13 +88,6 @@ fn visible_rect(v: &Viewport, size: [f32; 2]) -> [f32; 4] {
         (size[0] - v.pan_x) / v.zoom,
         (size[1] - v.pan_y) / v.zoom,
     ]
-}
-
-/// rect grown by PRESENT_MARGIN of its size on every side.
-fn breathing(rect: [f32; 4]) -> [f32; 4] {
-    let dx = (rect[2] - rect[0]).abs() * PRESENT_MARGIN;
-    let dy = (rect[3] - rect[1]).abs() * PRESENT_MARGIN;
-    [rect[0] - dx, rect[1] - dy, rect[2] + dx, rect[3] + dy]
 }
 
 fn lerp_rect(a: [f32; 4], b: [f32; 4], t: f32) -> [f32; 4] {
@@ -826,7 +817,7 @@ mod tests {
         let v = s.presented_viewport([1200.0, 800.0], later).unwrap();
 
         // The 300 wide scene is the limiting side: it takes 1200 / 1.06 points.
-        let expected = 1200.0 / (1.0 + 2.0 * super::PRESENT_MARGIN);
+        let expected = 1200.0 / (1.0 + 2.0 * crate::camera::PRESENT_MARGIN);
         assert!(
             (300.0 * v.zoom - expected).abs() < 0.01,
             "{}",
@@ -834,7 +825,7 @@ mod tests {
         );
         // The 3% breathing room shows as 3% of the scene's own size, on each side.
         let focus = s.presented_focus_rect([1200.0, 800.0], later).unwrap();
-        let gap = 300.0 * super::PRESENT_MARGIN * v.zoom;
+        let gap = 300.0 * crate::camera::PRESENT_MARGIN * v.zoom;
         assert!((focus[0] - gap).abs() < 0.01, "{}", focus[0]);
         assert!((1200.0 - focus[2] - gap).abs() < 0.01);
         assert!((focus[2] - focus[0] - 300.0 * v.zoom).abs() < 0.01);

@@ -7,7 +7,8 @@
 use super::{AppState, Modal};
 use crate::ai::{self, Event};
 use crate::canvas_api::{ExportFormat, ExportRequest, plan, render};
-use crate::export::spec::{self, Camera, Crop, ExportScope, Motion, Orientation, Theme};
+use crate::export::pages;
+use crate::export::spec::{self, Camera, Crop, ExportScope, Motion, Orientation, Pages, Theme};
 use crate::scene::Document;
 use crate::scene_plan::Rest;
 use rune::{FileDialogOptions, TextEdit, Tx};
@@ -55,6 +56,8 @@ pub struct ExportState {
     pub camera: Camera,
     /// Whether each scene is named while it is on screen.
     pub captions: bool,
+    /// A PDF's pages: the whole drawing, or one page per scene.
+    pub pages: Pages,
     /// The drawing shown by the replay bar, rather than the current editable document.
     pub from_replay: bool,
     /// Why the last attempt did not start; shown in the dialog.
@@ -89,6 +92,7 @@ impl ExportState {
             chrome: false,
             camera: Camera::Scenes,
             captions: false,
+            pages: Pages::One,
             from_replay: false,
             error: None,
         }
@@ -182,6 +186,24 @@ impl AppState {
         } else {
             Modal::None
         };
+    }
+
+    /// Chooses one page or a page per scene. A page per scene draws the whole drawing, one scene at a
+    /// time, so the scope and crop go back to the whole drawing.
+    pub fn set_export_pages(&mut self, pages: Pages) {
+        self.export.pages = pages;
+        if pages.is_scenes() {
+            self.export.scope = ExportScope::Everything;
+            self.export.crop = Crop::Drawing;
+        }
+        self.export.error = None;
+    }
+
+    /// Whether the dialog offers one page per scene: a PDF of a drawing with scenes or frames.
+    pub fn export_offers_pages(&self) -> bool {
+        self.export.format == ExportFormat::Pdf
+            && !self.export.from_replay
+            && self.export_has_scenes()
     }
 
     pub fn set_export_format(&mut self, format: ExportFormat) {
@@ -496,6 +518,11 @@ impl AppState {
             rest: Rest::Overview,
             scene_hold,
         };
+        let pages = if self.export_offers_pages() {
+            self.export.pages
+        } else {
+            Pages::One
+        };
         let checks = spec::Checks {
             format,
             size,
@@ -508,6 +535,8 @@ impl AppState {
             speed,
             scene_hold,
             seconds_explicit,
+            pages,
+            whole: scope == ExportScope::Everything && crop == Crop::Drawing,
         };
         if let Err(problem) = spec::validate(&checks) {
             self.export.error = Some(problem.message);
@@ -588,6 +617,12 @@ impl AppState {
                     .map(|scene| scene.id),
             );
         }
+        // Elements no page draws are named when the export finishes, so the person sees them.
+        let unplaced = if pages.is_scenes() {
+            pages::unplaced(&document)
+        } else {
+            0
+        };
         let folder = self.assets.folder().to_path_buf();
         let mine = self.mine_hand;
         let dark = self.export.theme.is_dark();
@@ -642,14 +677,16 @@ impl AppState {
                         show_tip,
                         chrome,
                         motion,
+                        pages,
                     };
+                    let note = pages::unplaced_note(unplaced);
                     let tx = s.tx.clone();
                     let waker = s.waker.clone();
                     s.close_export();
                     s.status = format!("Exporting {}…", format.extension().to_uppercase());
                     std::thread::spawn(move || {
                         let result = export_worker(job, path);
-                        let _ = tx.send(Event::Exported(result));
+                        let _ = tx.send(Event::Exported(result, note));
                         ai::wake(&waker);
                     });
                 }
@@ -678,6 +715,7 @@ struct ExportJob {
     show_tip: bool,
     chrome: bool,
     motion: Motion,
+    pages: Pages,
 }
 
 impl ExportJob {
@@ -704,6 +742,9 @@ impl ExportJob {
             script: Vec::new(),
             motion: self.motion,
             speed: self.speed,
+            pages: self.pages,
+            page_size: self.size,
+            page_scale: None,
         }
     }
 
@@ -786,6 +827,31 @@ fn export_worker(job: ExportJob, out: PathBuf) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use crate::app::tests::state;
+
+    #[test]
+    fn one_page_per_scene_is_offered_for_a_pdf_of_a_drawing_with_scenes_and_covers_the_whole_drawing()
+     {
+        let mut s = state();
+        s.open_export(ExportFormat::Pdf);
+        assert!(!s.export_offers_pages(), "no scenes or frames yet");
+        let mut frame = crate::scene::Element::new("frame", 0.0, 0.0);
+        (frame.w, frame.h) = (200.0, 100.0);
+        frame.id = "f1".into();
+        s.store.document.elements.push(frame);
+        assert!(s.export_offers_pages());
+        s.set_export_scope(ExportScope::Scenes);
+        s.set_export_pages(Pages::Scenes);
+        assert!(s.export.pages.is_scenes());
+        assert_eq!(
+            s.export.scope,
+            ExportScope::Everything,
+            "a page per scene is the whole drawing"
+        );
+        assert_eq!(s.export.crop, Crop::Drawing);
+        // Only PDF offers it: a picture of the same drawing has no pages.
+        s.set_export_format(ExportFormat::Png);
+        assert!(!s.export_offers_pages());
+    }
 
     #[test]
     fn a_new_dialog_starts_with_the_current_theme_and_a_sensible_format() {
@@ -1042,6 +1108,7 @@ mod tests {
             show_tip: false,
             chrome: false,
             motion: Motion::default(),
+            pages: Pages::One,
         };
         let all = job(ExportScope::Everything, Vec::new()).frame();
         assert!(all.world[0] < 100.0 && all.world[0] + all.world[2] > 500.0);
