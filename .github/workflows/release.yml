@@ -81,17 +81,15 @@ jobs:
 
   build-macos:
     name: macOS (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15-intel
     strategy:
       fail-fast: false
       matrix:
         include:
           - arch: arm64
             target: aarch64-apple-darwin
-            runner: macos-15
           - arch: x86_64
             target: x86_64-apple-darwin
-            runner: macos-15-intel
     steps:
       - uses: actions/checkout@v4
 
