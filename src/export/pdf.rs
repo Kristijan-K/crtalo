@@ -762,9 +762,22 @@ fn page_from_svg(svg: &str) -> Result<(Page, f32, f32), String> {
     Ok((page, width, height))
 }
 
+/// The zlib level for stream data: the default, which compresses a photo's pixels well at a speed
+/// that keeps an export quick.
+const DEFLATE_LEVEL: u8 = 6;
+
+/// A stream object: its dictionary entries, then its data. The data is zlib-compressed with
+/// `/FlateDecode` when that makes it smaller, and `/Length` is the length written. Other entries are
+/// as given, so a font program's `/Length1` stays its uncompressed length, as PDF asks.
 fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
-    let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
-    out.extend_from_slice(data);
+    let packed = miniz_oxide::deflate::compress_to_vec_zlib(data, DEFLATE_LEVEL);
+    let (filter, body) = if packed.len() < data.len() {
+        ("/Filter /FlateDecode ", packed.as_slice())
+    } else {
+        ("", data)
+    };
+    let mut out = format!("<< {dict} {filter}/Length {} >>\nstream\n", body.len()).into_bytes();
+    out.extend_from_slice(body);
     out.extend_from_slice(b"\nendstream");
     out
 }
@@ -1029,6 +1042,49 @@ fn assemble(pages: Vec<Built>) -> Vec<u8> {
     out
 }
 
+/// The first place `needle` occurs in `haystack` at or after `from`.
+#[cfg(test)]
+fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    haystack[from..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|p| p + from)
+}
+
+/// The PDF as text, with each compressed stream's data decoded, so a test can read the content
+/// streams. The raw bytes are what a reader gets; this is for tests only.
+#[cfg(test)]
+pub(crate) fn inflated(pdf: &[u8]) -> String {
+    let mut out = Vec::with_capacity(pdf.len());
+    let mut at = 0;
+    while let Some(head) = find(pdf, b"\nstream\n", at) {
+        let body = head + "\nstream\n".len();
+        let object = pdf[..head]
+            .windows(5)
+            .rposition(|w| w == b" obj\n")
+            .unwrap_or(0);
+        let dict = String::from_utf8_lossy(&pdf[object..head]).into_owned();
+        let length: usize = dict
+            .split("/Length ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|n| n.parse().ok())
+            .expect("a stream names its length");
+        let data = &pdf[body..body + length];
+        out.extend_from_slice(&pdf[at..body]);
+        if dict.contains("/FlateDecode") {
+            let decoded = miniz_oxide::inflate::decompress_to_vec_zlib(data)
+                .expect("a FlateDecode stream inflates");
+            out.extend_from_slice(&decoded);
+        } else {
+            out.extend_from_slice(data);
+        }
+        at = body + length;
+    }
+    out.extend_from_slice(&pdf[at..]);
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1079,7 +1135,7 @@ mod tests {
     fn pdf_uses_bold_italic_times_metrics_for_alignment_and_spans() {
         let svg = "<svg width='200' height='100' viewBox='0 0 200 100'><text x='100' y='50' font-family='serif' font-size='10' font-weight='bold' font-style='italic' text-anchor='middle'>W<tspan fill='#ff0000'>i</tspan></text></svg>";
         let pdf = from_svg(svg).unwrap();
-        let text = String::from_utf8_lossy(&pdf);
+        let text = inflated(&pdf);
         // Times-BoldItalic: W=889, i=278, so left=94.165 and the second run starts at 103.055.
         assert!(text.contains("/BaseFont /Times-BoldItalic"), "{text}");
         assert!(text.contains("94.165 53.500 Tm (W)"), "{text}");
@@ -1093,7 +1149,7 @@ mod tests {
     fn pdf_rounded_rects_have_circular_cubics_with_clamped_radius() {
         let svg = "<svg width='100' height='100' viewBox='0 0 100 100'><rect x='10' y='20' width='40' height='20' rx='50' fill='#ff0000'/></svg>";
         let pdf = from_svg(svg).unwrap();
-        let text = String::from_utf8_lossy(&pdf);
+        let text = inflated(&pdf);
         assert!(text.contains("20.000 20.000 m"), "{text}");
         assert!(
             text.contains("45.523 20.000 50.000 24.477 50.000 30.000 c"),
@@ -1116,7 +1172,7 @@ mod tests {
         // of both independently makes the shadow show through the face (unlike SVG and PNG).
         let svg = "<svg width='100' height='100' viewBox='0 0 100 100'><g opacity='0.5'><rect x='10' y='10' width='50' height='50' rx='8' fill='#000000' fill-opacity='0.1'/><rect x='10' y='10' width='50' height='50' rx='8' fill='#ffffff'/></g></svg>";
         let pdf = from_svg(svg).unwrap();
-        let pdf = String::from_utf8_lossy(&pdf);
+        let pdf = inflated(&pdf);
         assert!(pdf.contains("/S /Transparency"), "{pdf}");
         assert!(pdf.contains("/I true"), "{pdf}");
         assert!(pdf.contains("/Fm0 Do"), "{pdf}");
@@ -1133,7 +1189,7 @@ mod tests {
     fn a_small_drawing_becomes_a_one_page_pdf() {
         let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100' viewBox='0 0 200 100'>\n<rect x='0' y='0' width='200' height='100' fill='#fbf8f1'/>\n<g opacity='0.500'>\n<path d='M10.00 10.00 L90.00 10.00 L90.00 60.00 Z' fill='#e9772c' fill-opacity='0.550' stroke='none' stroke-opacity='1.000' stroke-width='2.00' stroke-linecap='round' stroke-linejoin='round'/>\n<text x='50.00' y='30.00' font-family='sans-serif' font-size='12.0' fill='#282839' text-anchor='middle' dominant-baseline='middle'>Hi (there)</text>\n</g>\n</svg>\n";
         let pdf = from_svg(svg).unwrap();
-        let text = String::from_utf8_lossy(&pdf);
+        let text = inflated(&pdf);
         assert!(text.starts_with("%PDF-1.4"));
         assert!(text.contains("/Type /Page /"));
         assert!(text.contains("/MediaBox [0 0 200 100]"));
@@ -1206,7 +1262,7 @@ mod tests {
         let svg = format!(
             "<svg width='400' height='60' viewBox='0 0 400 60'><text x='10' y='30' font-family='sans-serif' font-size='16' fill='#000000'{attributes}>{text}</text></svg>"
         );
-        String::from_utf8_lossy(&from_svg(&svg).unwrap()).into_owned()
+        inflated(&from_svg(&svg).unwrap())
     }
 
     #[test]
@@ -1261,7 +1317,7 @@ mod tests {
     fn a_bundled_line_is_aligned_by_the_widths_it_is_written_with() {
         let width = bundled_width(0, "čž", 16.0);
         let svg = "<svg width='400' height='60' viewBox='0 0 400 60'><text x='100' y='30' font-family='sans-serif' font-size='16' text-anchor='middle'>čž</text></svg>";
-        let pdf = String::from_utf8_lossy(&from_svg(svg).unwrap()).into_owned();
+        let pdf = inflated(&from_svg(svg).unwrap());
         let left = format!("{:.3} ", 100.0 - width / 2.0);
         assert!(pdf.contains(&left), "no line starts at {left}: {pdf}");
     }
@@ -1319,7 +1375,7 @@ mod tests {
             (page_svg(300, 150, "Three"), Some("Last".to_owned())),
         ];
         let pdf = from_svgs(&pages).unwrap();
-        let text = String::from_utf8_lossy(&pdf);
+        let text = inflated(&pdf);
         assert!(
             text.contains("/Type /Pages /Kids [3 0 R 19 0 R 23 0 R] /Count 3"),
             "{text}"
@@ -1368,7 +1424,7 @@ mod tests {
     #[test]
     fn a_one_page_drawing_has_no_outline_and_one_page() {
         let pdf = from_svg(&page_svg(200, 100, "Only")).unwrap();
-        let text = String::from_utf8_lossy(&pdf);
+        let text = inflated(&pdf);
         assert!(
             text.contains("/Pages 2 0 R >>") && !text.contains("/Outlines"),
             "{text}"
@@ -1383,7 +1439,7 @@ mod tests {
             (page_svg(200, 100, "čir"), None),
         ];
         let pdf = from_svgs(&pages).unwrap();
-        let text = String::from_utf8_lossy(&pdf);
+        let text = inflated(&pdf);
         assert_eq!(
             text.matches("/FontFile2").count(),
             1,
@@ -1414,6 +1470,94 @@ mod tests {
     #[test]
     fn an_empty_list_of_pages_is_refused() {
         assert!(from_svgs(&[]).is_err());
+    }
+
+    /// The dictionary text, data, and the `/Length` a stream object was written with.
+    fn parts(object: &[u8]) -> (String, Vec<u8>, usize) {
+        let start = find(object, b"stream\n", 0).unwrap() + "stream\n".len();
+        let dict = String::from_utf8_lossy(&object[..start]).into_owned();
+        let end = find(object, b"\nendstream", start).unwrap();
+        let length = dict
+            .split("/Length ")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        (dict, object[start..end].to_vec(), length)
+    }
+
+    #[test]
+    fn a_compressed_stream_inflates_to_what_was_written_with_its_own_length() {
+        let content = "BT /F1 12 Tf 1 0 0 1 10 10 Tm (Hello) Tj ET\n".repeat(200);
+        let object = stream("", content.as_bytes());
+        let (dict, data, length) = parts(&object);
+        assert!(dict.contains("/Filter /FlateDecode"), "{dict}");
+        assert_eq!(length, data.len(), "/Length is the compressed length");
+        assert!(data.len() < content.len() / 4, "{} bytes", data.len());
+        let inflated = miniz_oxide::inflate::decompress_to_vec_zlib(&data).unwrap();
+        assert_eq!(inflated, content.as_bytes());
+    }
+
+    #[test]
+    fn a_tiny_stream_stays_raw_and_a_font_keeps_its_uncompressed_length() {
+        let tiny = stream("", b"q Q\n");
+        let (dict, data, length) = parts(&tiny);
+        assert!(!dict.contains("/Filter"), "{dict}");
+        assert_eq!((data.as_slice(), length), (b"q Q\n".as_slice(), 4));
+
+        // A font program's Length1 is the size it has once decoded, whatever its stored size is.
+        let program = vec![7u8; 4000];
+        let font = stream(&format!("/Length1 {}", program.len()), &program);
+        let (dict, data, length) = parts(&font);
+        assert!(
+            dict.contains("/Length1 4000") && dict.contains("/FlateDecode"),
+            "{dict}"
+        );
+        assert_eq!(length, data.len());
+        assert_eq!(
+            miniz_oxide::inflate::decompress_to_vec_zlib(&data).unwrap(),
+            program
+        );
+    }
+
+    #[test]
+    fn a_large_raster_is_at_least_three_times_smaller_than_its_raw_pixels() {
+        // A 864 by 1152 picture with smooth gradients, as a photo's sky or a scanned page is.
+        let (w, h) = (864u32, 1152u32);
+        let picture = image::RgbaImage::from_fn(w, h, |x, y| {
+            image::Rgba([
+                (x * 255 / w) as u8,
+                (y * 255 / h) as u8,
+                ((x + y) * 255 / (w + h)) as u8,
+                255,
+            ])
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let svg = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='{w}' height='{h}' viewBox='0 0 {w} {h}'><image x='0' y='0' width='{w}' height='{h}' xlink:href='data:image/png;base64,{}'/></svg>",
+            STANDARD.encode(png.into_inner())
+        );
+        let pdf = from_svg(&svg).unwrap();
+        // Before compression each pixel was three bytes of colour and one of alpha, uncompressed.
+        let raw = (w * h * 4) as usize;
+        assert!(
+            pdf.len() * 3 < raw,
+            "{} bytes for {raw} bytes of raw pixels",
+            pdf.len()
+        );
+        assert!(String::from_utf8_lossy(&pdf).contains("/FlateDecode"));
+        // The colour stream still decodes to every pixel, in order: three bytes each.
+        let at = find(&pdf, b"/DeviceRGB", 0).unwrap();
+        let object = pdf[..at].windows(5).rposition(|w| w == b" obj\n").unwrap();
+        let (_, data, _) = parts(&pdf[object..]);
+        let rgb = miniz_oxide::inflate::decompress_to_vec_zlib(&data).unwrap();
+        assert_eq!(rgb.len(), (w * h * 3) as usize);
+        assert_eq!(&rgb[..3], &[0, 0, 0], "the first pixel is black");
+        assert!(inflated(&pdf).contains("/Im0 Do"));
     }
 
     #[test]

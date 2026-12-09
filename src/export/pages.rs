@@ -260,7 +260,7 @@ mod tests {
             assert!((got - want).abs() < 1.0, "viewBox {view:?}");
         }
         let (bytes, _) = pdf_bytes(&d, None, Some(1.0), false, None, &[], None).unwrap();
-        let text = String::from_utf8_lossy(&bytes);
+        let text = pdf::inflated(&bytes);
         let media = numbers_after(&text, "/MediaBox [");
         assert_eq!(media.len(), 4, "{media:?}");
         assert!(
@@ -348,7 +348,7 @@ mod tests {
         let d = three();
         let (bytes, count) = pdf_bytes(&d, None, None, false, None, &[], None).unwrap();
         assert_eq!(count, 3);
-        let text = String::from_utf8_lossy(&bytes);
+        let text = pdf::inflated(&bytes);
         assert!(text.contains("/Count 3"), "{text}");
         assert_eq!(text.matches("/Type /Page /").count(), 3, "{text}");
         assert!(

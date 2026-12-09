@@ -1334,7 +1334,7 @@ mod tests {
         }
         assert!(!svg.contains("data-shadow='rect'"));
         let pdf = pdf::from_svg(&svg).unwrap();
-        let pdf = String::from_utf8_lossy(&pdf);
+        let pdf = pdf::inflated(&pdf);
         assert!(
             pdf.matches(" c\n").count() >= 300,
             "soft rounded layers are absent: {pdf}"
@@ -1365,7 +1365,7 @@ mod tests {
         let output = svg(&d, &options);
         assert!(output.contains("<g opacity='0.400'>"));
         assert!(output.contains("<g data-shadow='ui_modal' transform='rotate(30.00"));
-        let pdf = String::from_utf8_lossy(&pdf::from_svg(&output).unwrap()).into_owned();
+        let pdf = pdf::inflated(&pdf::from_svg(&output).unwrap());
         assert!(pdf.contains("0.8660254 0.5 -0.5 0.8660254"), "{pdf}");
         d.elements[0].hidden = true;
         assert!(!svg(&d, &options).contains("data-shadow="));
@@ -1396,7 +1396,7 @@ mod tests {
         );
         assert!(svg.contains("rx='10.00'"), "{svg}");
         let pdf = pdf::from_svg(&svg).unwrap();
-        let pdf = String::from_utf8_lossy(&pdf);
+        let pdf = pdf::inflated(&pdf);
         assert!(
             pdf.contains("45.523 20.000 50.000 24.477 50.000 30.000 c"),
             "{pdf}"
