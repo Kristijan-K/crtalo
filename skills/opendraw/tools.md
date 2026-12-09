@@ -509,7 +509,8 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `scene_hold` | With `camera` `scenes`: seconds to hold on every scene, 0 to 30, replacing each scene's own hold. |
 | `camera` | `mp4` and `gif`. `auto` (default): scenes when the drawing has scenes or frames, otherwise `fixed`. `scenes`: the camera glides from scene to scene, and needs scenes or frames; `crop` does not frame it. `fixed`: the whole drawing or `crop` in one frame. |
 | `captions` | `true` labels each scene on screen while the camera is on it. Needs `camera` `scenes` (or `auto` with scenes). Off by default. |
-| `rest` | With scenes: `overview` (default), `first` or `skip`, for elements that no scene holds. |
+| `rest` | With scenes: `overview` (default), `first` or `skip`, for elements that no scene holds. Not for `pdf`. |
+| `pages` | `pdf` only. `one` (default): one page. `scenes`: one page per scene, each as presentation shows it, in scene order, bookmarked by scene label. Needs scenes or frames, the whole drawing (`scope` `everything`, default `crop`), not `chrome`, and at most 30 scenes. See `export-and-replay.md`, "Slide deck PDF". |
 | `style` | `draw` (default) or `slides`, for `mp4` and `gif` with scenes. `slides` shows the finished drawing and glides between scenes, each on screen for its slide time, with nothing drawn; it needs scenes, refuses `speed`, and `scene_hold` becomes the time on screen. See [Slideshow video](export-and-replay.md). |
 | `show_tip` | `true` shows the moving pen in a replay, and widens the crop to take it in. |
 | `chrome` | Off by default. `true` draws the app window frame with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. Not with a crop other than `drawing`, or with `scale`/`width`/`height`. A drawn frame, not a screen recording. |
