@@ -952,11 +952,18 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
             )
             .to_mcp());
         }
-        let (draft, job, dir, _) = load(s, &id).map_err(|e| e.to_mcp())?;
+        let (mut draft, job, dir, before) = load(s, &id).map_err(|e| e.to_mcp())?;
         if matches!(job.status.as_str(), "queued" | "running") {
             return Err(failure("The drawing is still being prepared"));
         }
-        return Ok(ToolResult::ok(json!({"id":id,"revision":draft.revision,"title":draft.document.meta.title,"document_path":dir.join("drawing.rune-canvas.json"),"canvas":geometry::report(draft.canvas)})).to_mcp());
+        // A mode given on reopen is the drawing's mode from now on, as it is for a new drawing.
+        // Without one the saved mode stands. Only the record changes; the revision does not.
+        if a.has("mode") && draft.mode != mode {
+            claim_for_writing(s, &dir, &draft.document.meta.title).map_err(failure)?;
+            draft.mode = mode;
+            save(&draft, &dir, Some(&before)).map_err(failure)?;
+        }
+        return Ok(ToolResult::ok(json!({"id":id,"revision":draft.revision,"title":draft.document.meta.title,"mode":draft.mode.name(),"document_path":dir.join("drawing.rune-canvas.json"),"canvas":geometry::report(draft.canvas)})).to_mcp());
     }
     let id = Uuid::new_v4().simple().to_string();
     let dir = s.root.join(&id);
@@ -2868,6 +2875,58 @@ mod tests {
             )
             .unwrap();
         assert_eq!(redacted["revision"], 2);
+    }
+
+    #[test]
+    fn reopening_with_a_mode_switches_the_saved_drawing_and_reports_it() {
+        let f = JobFixture::new();
+        let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
+        let bytes = b"a screenshot by content hash";
+        let name = crate::assets::name_for(bytes, "png");
+        let mut shot = crate::scene::Element::new("image", 10.0, 10.0);
+        shot.id = "shot1".into();
+        (shot.x, shot.y, shot.w, shot.h) = (400.0, 150.0, 200.0, 100.0);
+        shot.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [200.0, 100.0],
+            ..Default::default()
+        });
+        doc.elements.push(shot);
+        fs::write(&f.path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+        let folder = asset_dir(f.path.parent().unwrap());
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join(&name), bytes).unwrap();
+        assert_eq!(f.accept(0).unwrap()["revision"], 1);
+        let spotlight =
+            json!({"revision":1,"picture":"shot1","action":"spotlight","rect":[420,160,100,50]});
+
+        // Reopened in diagram mode: the drawing is diagram now, and a picture is not changed.
+        let diagram = f.call("canvas_open", json!({"mode":"diagram"})).unwrap();
+        assert_eq!(diagram["mode"], "diagram");
+        assert_eq!(diagram["revision"], 1);
+        let refused = f
+            .call("picture", spotlight.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("draw mode"), "{refused}");
+
+        // Reopened with draw: the switch is kept by the record, so a fresh reopen says so too.
+        let draw = f.call("canvas_open", json!({"mode":"draw"})).unwrap();
+        assert_eq!(draw["mode"], "draw");
+        let again = f.call("canvas_open", json!({})).unwrap();
+        assert_eq!(again["mode"], "draw");
+        let lit = f.call("picture", spotlight).unwrap();
+        assert_eq!(lit["revision"], 2);
+    }
+
+    #[test]
+    fn reopening_without_a_mode_keeps_the_saved_mode() {
+        let f = JobFixture::new();
+        let diagram = f.call("canvas_open", json!({"mode":"diagram"})).unwrap();
+        assert_eq!(diagram["mode"], "diagram");
+        let kept = f.call("canvas_open", json!({})).unwrap();
+        assert_eq!(kept["mode"], "diagram");
+        assert_eq!(kept["revision"], 0);
     }
 
     #[test]
