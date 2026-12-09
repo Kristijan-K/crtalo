@@ -7663,6 +7663,11 @@ fn zoomed_in_pan_uses_overview_draft_tiles_and_settles_on_release_and_wheel_stop
     // Part 2: Wheel pan at 2x enters pan draft mode live (zero view() runs) and settles after PAN_SETTLE.
     let wheel_views = view_runs();
     let wheel_crisp_version = rt.state.tiles.version();
+    // Hold the draft open while the wheel events arrive: on a loaded machine more than
+    // PAN_SETTLE of wall time can pass between two of them, which would settle the pan early.
+    rt.state
+        .camera
+        .set_pan_settle(std::time::Duration::from_secs(600));
     for _ in 0..5 {
         rt.wheel_event(WheelEvent::new(-140.0, -100.0).at(600.0, 400.0));
         rt.frame(1.0 / 120.0);
@@ -7684,6 +7689,7 @@ fn zoomed_in_pan_uses_overview_draft_tiles_and_settles_on_release_and_wheel_stop
     );
 
     // Wait past PAN_SETTLE: poll exits pan draft, clears overview tiles, and commits crisp tiles.
+    rt.state.camera.set_pan_settle(crate::camera::PAN_SETTLE);
     std::thread::sleep(crate::camera::PAN_SETTLE + std::time::Duration::from_millis(30));
     rt.frame(0.02);
     run_until_settled(&mut rt);
