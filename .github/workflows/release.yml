@@ -1,0 +1,235 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version label for manual test builds (defaults to Cargo.toml version)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Linux (x86_64)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            pkg-config \
+            libfontconfig1-dev \
+            libwayland-dev \
+            libxkbcommon-dev \
+            libvulkan1
+
+      - uses: dtolnay/rust-toolchain@master
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Resolve version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            ver="${{ inputs.version#v }}"
+          else
+            ver="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
+          fi
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+
+      - name: Build release binary
+        run: cargo build --locked --release
+
+      - name: Package tarball
+        shell: bash
+        run: |
+          ver="${{ steps.meta.outputs.version }}"
+          stage="crtalo-${ver}-linux-x86_64"
+          mkdir -p "dist/${stage}"
+          cp target/release/crtalo "dist/${stage}/crtalo"
+          chmod +x "dist/${stage}/crtalo"
+          cat > "dist/${stage}/install.sh" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          cd "$(dirname "$0")"
+          exec ./crtalo install "$@"
+          EOF
+          chmod +x "dist/${stage}/install.sh"
+          tar -C dist -czf "dist/${stage}.tar.gz" "${stage}"
+          rm -rf "dist/${stage}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux-x86_64
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  build-macos:
+    name: macOS (${{ matrix.arch }})
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            target: aarch64-apple-darwin
+          - arch: x86_64
+            target: x86_64-apple-darwin
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Resolve version
+        id: meta
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            ver="${GITHUB_REF_NAME#v}"
+          elif [[ -n "${{ inputs.version }}" ]]; then
+            ver="${{ inputs.version#v }}"
+          else
+            ver="$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n1)"
+          fi
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+
+      - name: Build release binary
+        run: cargo build --locked --release --target ${{ matrix.target }}
+
+      - name: Assemble Crtalo.app and DMG
+        shell: bash
+        run: |
+          ver="${{ steps.meta.outputs.version }}"
+          app="dmg-root/Crtalo.app"
+          mkdir -p "${app}/Contents/MacOS" "${app}/Contents/Resources"
+          cp "target/${{ matrix.target }}/release/crtalo" "${app}/Contents/MacOS/crtalo"
+          chmod +x "${app}/Contents/MacOS/crtalo"
+          cp assets/icon/crtalo.icns "${app}/Contents/Resources/crtalo.icns"
+
+          cat > "${app}/Contents/Info.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleIdentifier</key><string>app.crtalo.Crtalo</string>
+            <key>CFBundleName</key><string>Crtalo</string>
+            <key>CFBundleDisplayName</key><string>Crtalo</string>
+            <key>CFBundleExecutable</key><string>crtalo</string>
+            <key>CFBundleIconFile</key><string>crtalo</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>${ver}</string>
+            <key>CFBundleVersion</key><string>${ver}</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+          </dict>
+          </plist>
+          EOF
+
+          codesign --force --deep --sign - "${app}"
+          ln -s /Applications dmg-root/Applications
+          mkdir -p dist
+          hdiutil create -volname "Crtalo" -srcfolder dmg-root -ov -format UDZO \
+            "dist/Crtalo-${ver}-macos-${{ matrix.arch }}.dmg"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos-${{ matrix.arch }}
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  build-windows:
+    name: Windows (x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@master
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Resolve version
+        id: meta
+        shell: pwsh
+        run: |
+          if ("$env:GITHUB_REF".StartsWith("refs/tags/v")) {
+            $ver = "$env:GITHUB_REF_NAME".TrimStart('v')
+          } elseif ("${{ inputs.version }}" -ne "") {
+            $ver = "${{ inputs.version }}".TrimStart('v')
+          } else {
+            $ver = (Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1).Matches.Groups[1].Value
+          }
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
+      - name: Build release binaries
+        run: cargo build --locked --release
+
+      - name: Ensure Inno Setup is available
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Build Windows installer and portable zip
+        shell: pwsh
+        run: |
+          $ver = "${{ steps.meta.outputs.version }}"
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          & "C:\Program Files (x86)\Inno Setup 6\ISCC.exe" "/DAppVersion=$ver" "/Odist" release\windows\crtalo.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $zipStage = "dist\crtalo-$ver-windows-x86_64"
+          New-Item -ItemType Directory -Force -Path $zipStage | Out-Null
+          Copy-Item target\release\crtalo.exe "$zipStage\crtalo.exe"
+          Copy-Item target\release\crtalo-cli.exe "$zipStage\crtalo.com"
+          Compress-Archive -Path "$zipStage\*" -DestinationPath "dist\crtalo-$ver-windows-x86_64.zip" -Force
+          Remove-Item -Recurse -Force $zipStage
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-windows-x86_64
+          path: |
+            dist/*.exe
+            dist/*.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-macos, build-windows]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate checksums
+        shell: bash
+        run: |
+          cd dist
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" dist/* \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "Crtalo ${GITHUB_REF_NAME}" \
+            --generate-notes
