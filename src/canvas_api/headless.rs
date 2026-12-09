@@ -1355,6 +1355,16 @@ impl ServiceHost {
     }
 }
 
+/// What an export's file name says about it: its crop, and its scope when the scope is not the
+/// whole drawing. Every format, video included, is named this way.
+fn export_label(crop: &str, scope: &str) -> String {
+    if scope == "everything" {
+        crop.to_owned()
+    } else {
+        format!("{crop}-{scope}")
+    }
+}
+
 /// A new file in the drawing's folder for one export, named by crop and format with a counter,
 /// so an earlier export is never overwritten.
 fn export_file(dir: &Path, crop: &str, extension: &str) -> PathBuf {
@@ -1408,11 +1418,7 @@ impl Host for ServiceHost {
             mine: mine.as_ref(),
         };
         let extension = request.format.extension();
-        let label = if self.scope == "everything" {
-            self.crop.clone()
-        } else {
-            format!("{}-{}", self.crop, self.scope)
-        };
+        let label = export_label(&self.crop, &self.scope);
         let path = export_file(&self.dir, &label, extension);
         let name = path
             .file_name()
@@ -3622,6 +3628,27 @@ mod tests {
             (shown[0] - 400.0).abs() < 0.5 && (shown[1] - 300.0).abs() < 0.5,
             "{shown:?}"
         );
+    }
+
+    #[test]
+    fn every_format_including_video_is_named_with_its_scope() {
+        let dir = scratch("scoped-names");
+        for extension in ["png", "svg", "pdf", "mp4", "gif"] {
+            let scoped = export_file(&dir, &export_label("drawing", "scenes"), extension);
+            fs::write(&scoped, b"x").unwrap();
+            let name = scoped.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(
+                name.starts_with("export-drawing-scenes-001."),
+                "{extension}: {name}"
+            );
+            let whole = export_file(&dir, &export_label("drawing", "everything"), extension);
+            let name = whole.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(
+                name.starts_with("export-drawing-001."),
+                "{extension}: {name}"
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
