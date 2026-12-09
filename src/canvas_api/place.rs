@@ -28,15 +28,11 @@ const TEXT_FORMATS: &[&str] = &[
 /// The key a chart argument comes under. It is not a text format: it takes source text or a JSON object.
 const CHART_KEY: &[&str] = &["chart"];
 
-/// The source a chart argument gives: text as it is, or a JSON object converted to source text.
+/// The source a chart argument gives: text as it is, or a JSON object (or that object encoded as
+/// a string) converted to source text.
 fn chart_argument(call: &Object) -> Result<String, Problems> {
     let value = call.get("chart").cloned().unwrap_or(Value::Null);
-    let text = match &value {
-        Value::String(text) => Ok(text.clone()),
-        Value::Object(_) => crate::chart::from_json(&value),
-        _ => Err("give chart as source text, or as a JSON object with a type".to_owned()),
-    };
-    text.map_err(|e| Problems::one("chart", e))
+    crate::chart::from_value(&value).map_err(|e| Problems::one("chart", e))
 }
 
 /// The one place that calls crate::import: the format names models use, mapped to the importer's.
@@ -674,5 +670,25 @@ mod chart_place_tests {
         assert!(error.contains("line 2"), "{error}");
         let error = fails(&mut d, "place", json!({"chart": {"type": "ring"}}));
         assert!(error.contains("ring"), "{error}");
+    }
+
+    #[test]
+    fn a_chart_object_sent_as_a_json_string_places_like_the_object() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        // MCP clients often encode the object as a string: it must not reach the source parser.
+        let encoded = r#"{"type":"line","title":"Latency","categories":["Mon","Tue"],"series":[{"name":"p50","values":[12,null]}]}"#;
+        run(
+            &mut d,
+            "place",
+            json!({"chart": encoded, "at": [0, 0], "id": "c3"}),
+        );
+        let text = &d.element("c3").unwrap().chart.as_ref().unwrap().text;
+        assert!(
+            text.starts_with("chart line") && text.contains("p50"),
+            "{text}"
+        );
+        assert!(crate::chart::parse(text).is_ok());
+        let error = fails(&mut d, "place", json!({"chart": r#"{"type": "bar""#}));
+        assert!(error.contains("not valid JSON"), "{error}");
     }
 }

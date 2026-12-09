@@ -178,14 +178,40 @@ pub(super) fn chart_edit(draft: &mut Draft, arguments: &Value, host: &mut dyn Ho
     let mut problems = Problems::default();
     let call = Object::read(arguments, "", FIELDS, &mut problems);
     let id = call.id("id", &mut problems);
-    let source = call.text("source", chart::MAX_CHARS, &mut problems);
+    // A whole new source may come as text, or as the JSON object `place` takes (or that object
+    // encoded as a string, which clients send). Either way it is checked as source text.
+    let source_given = call.get("source").is_some_and(|v| !v.is_null());
+    let source = match call.get("source") {
+        Some(value)
+            if value.is_object()
+                || value
+                    .as_str()
+                    .is_some_and(|s| s.trim_start().starts_with('{')) =>
+        {
+            match chart::from_value(value) {
+                Ok(text) if text.len() <= chart::MAX_CHARS => Some(text),
+                Ok(_) => {
+                    problems.add(
+                        "source",
+                        format!("must be at most {} bytes", chart::MAX_CHARS),
+                    );
+                    None
+                }
+                Err(e) => {
+                    problems.add("source", e);
+                    None
+                }
+            }
+        }
+        _ => call.text("source", chart::MAX_CHARS, &mut problems),
+    };
     let steps = call.list("ops", MAX_OPS, &mut problems);
     let ops: Vec<Op> = steps
         .iter()
         .enumerate()
         .filter_map(|(i, item)| read_op(item, &at("ops", i), &mut problems))
         .collect();
-    if source.is_some() == !steps.is_empty() {
+    if source_given == !steps.is_empty() {
         problems.add(
             "arguments",
             "give either source (the whole new source) or ops (steps), not both and not neither",
@@ -468,5 +494,34 @@ mod tests {
             json!({"id": "a1", "revision": 3, "ops": [{"op":"set_option","key":"grid","value":true}]}),
         );
         assert!(error.contains("not a chart"), "{error}");
+    }
+
+    #[test]
+    fn a_whole_new_source_may_be_the_json_object_or_that_object_as_a_string() {
+        let mut d = draft();
+        let encoded = r#"{"type":"bar","title":"Costs","categories":["Q1"],"series":[{"name":"Cost","values":[7]}]}"#;
+        run(
+            &mut d,
+            "chart_edit",
+            json!({"id": "c1", "revision": 3, "source": encoded}),
+        );
+        assert!(
+            source(&d).starts_with("chart bar") && source(&d).contains("Cost"),
+            "{}",
+            source(&d)
+        );
+        let object = json!({"type": "line", "categories": ["Q1"], "series": [{"name": "Rate", "values": [2]}]});
+        run(
+            &mut d,
+            "chart_edit",
+            json!({"id": "c1", "revision": 4, "source": object}),
+        );
+        assert!(source(&d).starts_with("chart line") && source(&d).contains("Rate"));
+        let error = fails(
+            &mut d,
+            "chart_edit",
+            json!({"id": "c1", "revision": 5, "source": r#"{"type": "bar""#}),
+        );
+        assert!(error.contains("not valid JSON"), "{error}");
     }
 }
