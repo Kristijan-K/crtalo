@@ -422,8 +422,98 @@ impl AppState {
         self.commit(next);
     }
 
-    pub fn flip_selected(&mut self, horizontal: bool) {
-        let ids = self.selected.clone();
+    pub fn selected_any(&self, predicate: impl Fn(&Element) -> bool) -> bool {
+        self.store
+            .document
+            .elements
+            .iter()
+            .any(|e| self.selected.contains(&e.id) && predicate(e))
+    }
+
+    pub fn unlocked_selected_count(&self) -> usize {
+        self.store
+            .document
+            .elements
+            .iter()
+            .filter(|e| self.selected.contains(&e.id) && !e.locked)
+            .count()
+    }
+
+    /// Whether grouping would put at least two unlocked selected elements into a new shared group.
+    pub fn can_group(&self) -> bool {
+        let unlocked: Vec<&Element> = self
+            .store
+            .document
+            .elements
+            .iter()
+            .filter(|e| self.selected.contains(&e.id) && !e.locked)
+            .collect();
+        if unlocked.len() < 2 {
+            return false;
+        }
+        let first_group = unlocked[0].group.as_deref();
+        first_group.is_none() || unlocked.iter().any(|e| e.group.as_deref() != first_group)
+    }
+
+    /// Whether moving the selection forward or backward changes painted element order.
+    pub fn can_reorder(&self, forward: bool) -> bool {
+        let mut has_unlocked = false;
+        let mut first_sel = None;
+        let mut last_sel = None;
+        let mut first_unsel = None;
+        let mut last_unsel = None;
+        let mut pos = 0_usize;
+        for e in &self.store.document.elements {
+            if e.kind == "scene" {
+                continue;
+            }
+            if self.selected.contains(&e.id) {
+                if !e.locked {
+                    has_unlocked = true;
+                }
+                first_sel.get_or_insert(pos);
+                last_sel = Some(pos);
+            } else {
+                first_unsel.get_or_insert(pos);
+                last_unsel = Some(pos);
+            }
+            pos += 1;
+        }
+        if !has_unlocked {
+            return false;
+        }
+        if forward {
+            matches!((first_sel, last_unsel), (Some(s), Some(u)) if s < u)
+        } else {
+            matches!((last_sel, first_unsel), (Some(s), Some(u)) if s > u)
+        }
+    }
+
+    /// Whether matching width, height, or both would resize at least one unlocked selected
+    /// element after `selected[0]`.
+    pub fn can_match_size(&self, width: bool, height: bool) -> bool {
+        let Some(first_id) = self.selected.first().filter(|_| self.selected.len() >= 2) else {
+            return false;
+        };
+        let Some(reference) = self
+            .store
+            .document
+            .elements
+            .iter()
+            .find(|e| &e.id == first_id)
+        else {
+            return false;
+        };
+        let (rw, rh) = (reference.w, reference.h);
+        self.store.document.elements.iter().any(|e| {
+            self.selected[1..].contains(&e.id)
+                && !e.locked
+                && !is_fully_bound_connector(e)
+                && ((width && (e.w - rw).abs() > 1e-3) || (height && (e.h - rh).abs() > 1e-3))
+        })
+    }
+
+    fn flip_axis(&self, horizontal: bool) -> Option<f32> {
         let (mut left, mut top, mut right, mut bottom) = (
             f32::INFINITY,
             f32::INFINITY,
@@ -435,21 +525,41 @@ impl AppState {
             .document
             .elements
             .iter()
-            .filter(|e| ids.contains(&e.id) && !e.locked)
+            .filter(|e| self.selected.contains(&e.id) && !e.locked)
         {
             left = left.min(e.x);
             top = top.min(e.y);
             right = right.max(e.x + e.w);
             bottom = bottom.max(e.y + e.h);
         }
-        if !left.is_finite() {
-            return;
-        }
-        let axis = if horizontal {
-            (left + right) / 2.0
-        } else {
-            (top + bottom) / 2.0
+        left.is_finite().then(|| {
+            if horizontal {
+                (left + right) / 2.0
+            } else {
+                (top + bottom) / 2.0
+            }
+        })
+    }
+
+    /// Whether flipping horizontally or vertically would change at least one unlocked selected
+    /// element.
+    pub fn can_flip(&self, horizontal: bool) -> bool {
+        let Some(axis) = self.flip_axis(horizontal) else {
+            return false;
         };
+        self.store
+            .document
+            .elements
+            .iter()
+            .filter(|e| self.selected.contains(&e.id) && !e.locked)
+            .any(|e| element_changes_on_flip(e, horizontal, axis))
+    }
+
+    pub fn flip_selected(&mut self, horizontal: bool) {
+        let Some(axis) = self.flip_axis(horizontal) else {
+            return;
+        };
+        let ids = self.selected.clone();
         let mut next = self.store.document.clone();
         for e in next
             .elements
@@ -475,4 +585,51 @@ impl AppState {
         crate::architecture::adopt(&mut next, &ids);
         self.commit(next);
     }
+}
+
+fn is_fully_bound_connector(e: &Element) -> bool {
+    geometry::is_connector(e)
+        && e.bindings
+            .as_ref()
+            .is_some_and(|b| b.start_id.is_some() && b.end_id.is_some())
+}
+
+fn element_changes_on_flip(e: &Element, horizontal: bool, axis: f32) -> bool {
+    if is_fully_bound_connector(e) && e.points.len() <= 2 {
+        return false;
+    }
+    let center = if horizontal {
+        e.x + e.w * 0.5
+    } else {
+        e.y + e.h * 0.5
+    };
+    if (center - axis).abs() > 1e-3 {
+        return true;
+    }
+    if !matches!(e.kind.as_str(), "timeline" | "chart" | "scene") {
+        let rem = e.rotation.rem_euclid(180.0);
+        if rem > 1e-3 && (180.0 - rem) > 1e-3 {
+            return true;
+        }
+    }
+    let points_change = if horizontal {
+        e.points.iter().any(|p| (2.0 * p[0] - e.w).abs() > 1e-3)
+    } else {
+        e.points.iter().any(|p| (2.0 * p[1] - e.h).abs() > 1e-3)
+    };
+    if points_change {
+        return true;
+    }
+    if let Some(d) = e.d.as_deref() {
+        let affine = if horizontal {
+            kurbo::Affine::new([-1.0, 0.0, 0.0, 1.0, f64::from(e.w), 0.0])
+        } else {
+            kurbo::Affine::new([1.0, 0.0, 0.0, -1.0, 0.0, f64::from(e.h)])
+        };
+        if geometry::transform_svg_path(d, affine).as_deref() != Some(d) {
+            return true;
+        }
+    }
+    let axis_idx = usize::from(!horizontal);
+    e.tilt.iter().any(|t| t[axis_idx].abs() > 1e-3)
 }

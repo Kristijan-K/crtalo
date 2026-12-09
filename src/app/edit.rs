@@ -63,6 +63,14 @@ impl AppState {
         if self.gesture.is_some() || self.modal != Modal::None {
             return false;
         }
+        if let Some(table) = self.selected_ordinary_table() {
+            if table.locked {
+                return false;
+            }
+            let id = table.id.clone();
+            self.open_table_cell(&id, 0, 0);
+            return self.modal == Modal::Table;
+        }
         let Some((id, source)) = self.selected_source() else {
             return false;
         };

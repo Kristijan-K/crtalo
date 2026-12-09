@@ -25,6 +25,7 @@ mod scenes;
 mod setup_wizard;
 mod stamps;
 mod style_panel;
+mod table_editor;
 mod timeline_panel;
 mod toolbar;
 mod tutorial_browser;
@@ -204,6 +205,7 @@ const CHROME_KEYS: &[&str] = &[
     "ai-panel",
     "region-bar",
     "image-tools",
+    "table-bar",
     "timeline-bar",
     "timeline-editor",
     "recovery-banner",
@@ -395,6 +397,9 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         if let Some(bar) = chart_panel::bar(s, w, &p) {
             root = root.child(bar);
         }
+        if let Some(bar) = table_editor::bar(s, w, &p) {
+            root = root.child(bar);
+        }
         if let Some(tip) = chart_panel::hover(s, &p) {
             root = root.child(tip);
         }
@@ -488,6 +493,8 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
         root = chart_panel::inline_title(root, s, w, h, &p);
     } else if s.modal == Modal::Chart {
         root = chart_panel::editor(root, s, w, h, &p);
+    } else if s.modal == Modal::Table {
+        root = table_editor::editor(root, s, w, h, &p, &theme);
     } else if s.modal == Modal::Setup {
         root = root.child(setup_wizard(s, &p, w, h));
     } else if s.modal != Modal::None {

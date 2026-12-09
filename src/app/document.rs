@@ -442,6 +442,9 @@ pub(super) fn decide_close(s: &mut AppState, dirs: &[PathBuf]) -> CloseResponse 
 pub(super) fn keep_unsaved_work(s: &mut AppState, dirs: &[PathBuf]) -> Result<(), String> {
     let mut failures = Vec::new();
     s.cancel_gesture();
+    if s.modal == Modal::Table {
+        s.finish_table_edit(false);
+    }
     if s.modal == Modal::Text {
         s.finish_text(false);
         if s.modal == Modal::Text && s.persistence.is_some() {

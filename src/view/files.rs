@@ -1,6 +1,7 @@
-//! The Open and Save As dialog. Recent folders and the usual places sit on the left; recent
-//! drawings (with previews) and the folder's own drawings fill the right. "Other folder" opens
-//! the desktop's chooser for anything else. The state and every action are in app/files.rs.
+//! The Open and Save As dialog. Recent folders and the usual places sit on the left; the
+//! selected folder's drawings (with previews in Open) and recent drawings fill the right.
+//! "Other folder" opens the desktop's chooser for anything else. The state and every action are
+//! in app/files.rs.
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::AppState;
 use crate::app::files::{
@@ -337,29 +338,33 @@ fn sidebar(s: &AppState, d: &FilesDialog, p: &Palette) -> El {
         )
 }
 
+fn preview_cards(
+    previews: &[&Preview],
+    d: &FilesDialog,
+    key_prefix: &str,
+    now: u64,
+    p: &Palette,
+) -> El {
+    let mut cards = row().w_full().gap(10.0).flex_wrap();
+    for (i, preview) in previews.iter().enumerate() {
+        let selected = d.selected.as_ref() == Some(&preview.path);
+        cards = cards.child(preview_card(
+            preview,
+            d.thumbs.as_ref(),
+            key_prefix,
+            i,
+            selected,
+            now,
+            p,
+        ));
+    }
+    cards
+}
+
 fn main(d: &FilesDialog, p: &Palette) -> El {
     let now = files::now_secs();
     let open = d.mode == FilesMode::Open;
     let mut body = col().w_full().gap(8.0);
-
-    if open {
-        let previews = d.visible_previews();
-        if !previews.is_empty() {
-            let mut cards = row().w_full().gap(10.0).flex_wrap();
-            for (i, preview) in previews.into_iter().enumerate() {
-                let selected = d.selected.as_ref() == Some(&preview.path);
-                cards = cards.child(preview_card(
-                    preview,
-                    d.thumbs.as_ref(),
-                    i,
-                    selected,
-                    now,
-                    p,
-                ));
-            }
-            body = body.child(small(p, "RECENT DRAWINGS")).child(cards);
-        }
-    }
 
     let folder_name = d
         .folder
@@ -404,41 +409,75 @@ fn main(d: &FilesDialog, p: &Palette) -> El {
         );
     }
 
-    let rows = d.visible();
-    if !d.folder.exists() {
-        body = body.child(small(
-            p,
-            if open {
-                "This folder does not exist yet."
-            } else {
-                "This folder does not exist yet. Saving here makes it."
-            },
-        ));
-    } else if let Some(error) = &d.listing_error {
-        body = body.child(text(error.clone()).font(type_::LABEL).color(error_color()));
-    } else if rows.is_empty() {
-        body = body.child(small(
-            p,
-            if d.filter.text.trim().is_empty() || !open {
-                "No drawings or folders here."
-            } else {
-                "Nothing here matches the filter."
-            },
-        ));
-    }
-    let mut list = col().key("files-list").w_full().gap(2.0);
-    for (i, entry) in rows.into_iter().enumerate() {
-        let selected = d.selected.as_ref() == Some(&entry.path);
-        list = list.child(entry_row(entry, i, selected, d.mode, now, p));
-    }
-    body = body.child(list);
+    if open {
+        let folders = d.visible_folders();
+        let drawings = d.visible_folder_previews();
+        if !d.folder.exists() {
+            body = body.child(small(p, "This folder does not exist yet."));
+        } else if let Some(error) = &d.listing_error {
+            body = body.child(text(error.clone()).font(type_::LABEL).color(error_color()));
+        } else if folders.is_empty() && drawings.is_empty() {
+            body = body.child(small(
+                p,
+                if d.filter.text.trim().is_empty() {
+                    "No drawings or folders here."
+                } else {
+                    "Nothing here matches the filter."
+                },
+            ));
+        } else {
+            if !folders.is_empty() {
+                let mut list = col().key("files-list").w_full().gap(2.0);
+                for (i, entry) in folders.into_iter().enumerate() {
+                    let selected = d.selected.as_ref() == Some(&entry.path);
+                    list = list.child(entry_row(entry, i, selected, d.mode, now, p));
+                }
+                body = body.child(list);
+            }
+            if !drawings.is_empty() {
+                body = body.child(
+                    preview_cards(&drawings, d, "files-drawing", now, p)
+                        .key("files-folder-drawings"),
+                );
+            } else if d.filter.text.trim().is_empty() {
+                body = body.child(small(p, "No drawings in this folder."));
+            }
+        }
 
+        let previews = d.visible_previews();
+        if !previews.is_empty() {
+            body = body
+                .child(el().w_full().h(1.0).fill(p.border))
+                .child(small(p, "RECENT DRAWINGS"))
+                .child(preview_cards(&previews, d, "files-recent", now, p));
+        }
+    } else {
+        let rows = d.visible();
+        if !d.folder.exists() {
+            body = body.child(small(
+                p,
+                "This folder does not exist yet. Saving here makes it.",
+            ));
+        } else if let Some(error) = &d.listing_error {
+            body = body.child(text(error.clone()).font(type_::LABEL).color(error_color()));
+        } else if rows.is_empty() {
+            body = body.child(small(p, "No drawings or folders here."));
+        }
+        let mut list = col().key("files-list").w_full().gap(2.0);
+        for (i, entry) in rows.into_iter().enumerate() {
+            let selected = d.selected.as_ref() == Some(&entry.path);
+            list = list.child(entry_row(entry, i, selected, d.mode, now, p));
+        }
+        body = body.child(list);
+    }
+
+    let scroll_key = format!("files-scroll-{}", d.folder_seq);
     col()
         .key("files-main")
         .grow(1.0)
         .min_w(0.0)
         .min_h(0.0)
-        .child(scroll_body("files-scroll", body).grow(1.0))
+        .child(scroll_body(&scroll_key, body).grow(1.0))
 }
 
 /// A drawing's preview picture in a box of `size`, with the given corner radius. While the picture is
@@ -488,6 +527,7 @@ pub(super) fn preview_box(
 fn preview_card(
     preview: &Preview,
     thumbs: Option<&Assets>,
+    key_prefix: &str,
     i: usize,
     selected: bool,
     now: u64,
@@ -497,7 +537,7 @@ fn preview_card(
     let open = preview.path.clone();
     let thumb = preview_box(preview, thumbs, THUMB, 7.0, p, true);
     let mut card = col()
-        .key(format!("files-recent-{i}"))
+        .key(format!("{key_prefix}-{i}"))
         .w(THUMB[0] + 12.0)
         .padding(6.0)
         .gap(3.0)

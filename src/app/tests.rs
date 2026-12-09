@@ -27,6 +27,7 @@ pub(crate) fn state() -> AppState {
         edit_id: None,
         timeline_edit: timeline::TimelineEditor::default(),
         chart_edit: chart::ChartEditor::default(),
+        table_edit: table::TableEditor::default(),
         draft_text: None,
         popover: None,
         context_menu: None,
@@ -824,6 +825,124 @@ fn a_missing_recent_drawing_can_be_removed_and_the_file_menu_lists_recents() {
     rt.frame(0.016);
     assert!(on_screen(&rt, "menu-recent-0"));
     assert!(!on_screen(&rt, "menu-recent-1"));
+    drop(rt);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn selecting_a_folder_on_the_left_refreshes_the_folder_previews_on_the_right() {
+    let dir = test_directory("files-folder-previews");
+    let folder_a = dir.join("alpha");
+    let folder_b = dir.join("beta");
+    let empty_folder = dir.join("empty");
+    std::fs::create_dir_all(&folder_a).unwrap();
+    std::fs::create_dir_all(&folder_b).unwrap();
+    std::fs::create_dir_all(&empty_folder).unwrap();
+
+    let file_a = folder_a.join("a.rune-canvas.json");
+    let file_b = folder_b.join("b.rune-canvas.json");
+    let file_b_extra = folder_b.join("b2.rune-canvas.json");
+
+    let mut s = state();
+    s.insert("rect");
+    s.store.document.meta.title = "Beta Overview".into();
+    s.save_named(file_b.clone(), false).unwrap();
+
+    // Save a second drawing in beta that is not in recents, to verify folder listings also load titles.
+    std::fs::write(
+        &file_b_extra,
+        r#"{"meta":{"title":"Beta Extra"},"elements":[]}"#,
+    )
+    .unwrap();
+
+    // Save alpha second so alpha starts at the top of recents, while beta and empty are in the sidebar.
+    s.store.document.meta.title = "Alpha Diagram".into();
+    s.save_named(file_a.clone(), false).unwrap();
+    s.recents.folders.push(crate::app::files::RecentItem {
+        path: empty_folder.clone(),
+        at: 1,
+        title: None,
+    });
+    s.file = None;
+
+    let mut rt = Runtime::new(
+        s,
+        view::view,
+        (1200.0, 800.0),
+        Env {
+            system_dark: false,
+            scale: 1.0,
+        },
+    );
+    rt.on_key = Some(on_key);
+    rt.frame(0.0);
+    rt.update(|s, tx| s.open_file(tx));
+    rt.frame(0.016);
+
+    {
+        let d = rt.state.files.as_ref().unwrap();
+        assert_eq!(d.folder, folder_a);
+        assert_eq!(d.folder_previews.len(), 1);
+        assert_eq!(d.folder_previews[0].path, file_a);
+        assert_eq!(d.folder_previews[0].label, "Alpha Diagram");
+    }
+    assert!(on_screen(&rt, "files-drawing-0"));
+    assert!(!on_screen(&rt, "files-drawing-1"));
+    assert!(on_screen(&rt, "files-recent-folder-1"));
+
+    // Click beta in RECENT FOLDERS on the left.
+    let [x, y, w, h] = rect_on_screen(&rt, "files-recent-folder-1");
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.016);
+
+    {
+        let d = rt.state.files.as_ref().unwrap();
+        assert_eq!(d.folder, folder_b);
+        assert_eq!(d.folder_previews.len(), 2);
+        let paths: Vec<_> = d.folder_previews.iter().map(|p| p.path.clone()).collect();
+        assert!(paths.contains(&file_b));
+        assert!(paths.contains(&file_b_extra));
+        let labels: Vec<_> = d.folder_previews.iter().map(|p| p.label.as_str()).collect();
+        assert!(labels.contains(&"Beta Overview"));
+        assert!(labels.contains(&"Beta Extra"));
+    }
+    assert!(on_screen(&rt, "files-drawing-0"));
+    assert!(on_screen(&rt, "files-drawing-1"));
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Beta Overview"))
+    );
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some("Beta Extra"))
+    );
+
+    // Click empty folder on the left: folder previews clear.
+    let [x, y, w, h] = rect_on_screen(&rt, "files-recent-folder-2");
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.frame(0.016);
+    {
+        let d = rt.state.files.as_ref().unwrap();
+        assert_eq!(d.folder, empty_folder);
+        assert!(d.folder_previews.is_empty());
+    }
+    assert!(!on_screen(&rt, "files-drawing-0"));
+
+    // Back returns to beta and restores its previews.
+    rt.update(|s, _| s.files_back());
+    rt.frame(0.016);
+    {
+        let d = rt.state.files.as_ref().unwrap();
+        assert_eq!(d.folder, folder_b);
+        assert_eq!(d.folder_previews.len(), 2);
+    }
+    assert!(on_screen(&rt, "files-drawing-0"));
+    assert!(on_screen(&rt, "files-drawing-1"));
+
     drop(rt);
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -5105,6 +5224,12 @@ fn code_and_table_source_editors_open_on_double_click_and_keep_the_element() {
     rt.pointer_up(table_centre[0], table_centre[1]);
     rt.frame(0.10);
     assert!(
+        matches!(rt.state.modal, Modal::Table),
+        "double-clicking a table opens in-place cell editing: {:?}",
+        rt.state.modal
+    );
+    rt.update(|s, _| s.table_edit_source());
+    assert!(
         matches!(rt.state.modal, Modal::Text),
         "selected {:?}, error {:?}",
         rt.state.selected,
@@ -5112,7 +5237,7 @@ fn code_and_table_source_editors_open_on_double_click_and_keep_the_element() {
     );
     assert_eq!(
         rt.state.edit.text, source,
-        "the editor shows the table as Markdown"
+        "the source editor shows the table as Markdown"
     );
 
     // A row with the wrong number of cells is refused, and what was typed stays in the editor.
@@ -5169,6 +5294,8 @@ fn code_and_table_source_editors_open_on_double_click_and_keep_the_element() {
     rt.pointer_down(table_centre[0], table_centre[1]);
     rt.pointer_up(table_centre[0], table_centre[1]);
     rt.frame(0.14);
+    assert!(matches!(rt.state.modal, Modal::Table));
+    rt.update(|s, _| s.table_edit_source());
     assert!(matches!(rt.state.modal, Modal::Text));
     rt.update(|s, _| {
         s.edit = TextEdit::new(
@@ -8359,4 +8486,165 @@ fn the_drawing_slide_time_is_written_to_meta_and_scenes_without_their_own_follow
     assert_eq!(crate::scenes::slide_default(&s.store.document), None);
     s.undo(false);
     assert_eq!(crate::scenes::slide_default(&s.store.document), Some(5.5));
+}
+
+#[test]
+fn table_context_menu_hides_flip_and_impossible_layer_order_actions() {
+    let mut s = state();
+    let mut table = Element::new("table", 100.0, 100.0);
+    table.id = "t1".into();
+    table.table = Some(crate::scene::TableData {
+        rows: vec![
+            vec!["Column 1".into(), "Value".into()],
+            vec!["A".into(), "10".into()],
+        ],
+        header: true,
+        row_ids: Vec::new(),
+    });
+    s.store.document.elements.push(table);
+
+    let mut rt = rt_for(s);
+    rt.update(|s, _| s.open_context_menu([150.0, 150.0], [150.0, 150.0]));
+    rt.frame(0.02);
+
+    assert!(on_screen(&rt, "context-Edit text"));
+    assert!(on_screen(&rt, "context-Chart this"));
+    assert!(on_screen(&rt, "context-Save as stamp"));
+    assert!(!on_screen(&rt, "context-Flip horizontal"));
+    assert!(!on_screen(&rt, "context-Flip vertical"));
+    assert!(!on_screen(&rt, "context-Bring to front"));
+    assert!(!on_screen(&rt, "context-Bring forward"));
+    assert!(!on_screen(&rt, "context-Send backward"));
+    assert!(!on_screen(&rt, "context-Send to back"));
+
+    // Adding an element behind the table enables backward reordering, not forward.
+    rt.update(|s, _| {
+        s.context_menu = None;
+        s.store
+            .document
+            .elements
+            .insert(0, rect_at("back", 600.0, 100.0));
+        s.open_context_menu([150.0, 150.0], [150.0, 150.0]);
+    });
+    rt.frame(0.04);
+    assert!(!on_screen(&rt, "context-Bring to front"));
+    assert!(!on_screen(&rt, "context-Bring forward"));
+    assert!(on_screen(&rt, "context-Send backward"));
+    assert!(on_screen(&rt, "context-Send to back"));
+}
+
+#[test]
+fn flip_is_offered_only_when_flipping_would_change_the_selection() {
+    let mut s = state();
+    let mut table1 = Element::new("table", 100.0, 100.0);
+    table1.id = "t1".into();
+    let mut table2 = Element::new("table", 600.0, 100.0);
+    table2.id = "t2".into();
+    let mut rect = rect_at("r1", 100.0, 400.0);
+    rect.rotation = 30.0;
+    let mut timeline = Element::new("timeline", 100.0, 600.0);
+    timeline.id = "tl".into();
+    timeline.rotation = 30.0;
+    let mut h_arrow = Element::new("arrow", 100.0, 800.0);
+    h_arrow.id = "arr".into();
+    h_arrow.w = 120.0;
+    h_arrow.h = 0.0;
+    h_arrow.points = vec![[0.0, 0.0], [120.0, 0.0]];
+    let mut bound = Element::new("arrow", 100.0, 900.0);
+    bound.id = "bound".into();
+    bound.w = 100.0;
+    bound.h = 50.0;
+    bound.points = vec![[0.0, 0.0], [100.0, 50.0]];
+    bound.bindings = Some(crate::scene::Bindings {
+        start_id: Some("t1".into()),
+        end_id: Some("t2".into()),
+        ..Default::default()
+    });
+    s.store.document.elements = vec![table1, table2, rect, timeline, h_arrow, bound];
+
+    s.selected = vec!["t1".into()];
+    assert!(!s.can(&Command::FlipHorizontal));
+    assert!(!s.can(&Command::FlipVertical));
+    let before = s.store.revision;
+    let mut tx = Tx::default();
+    s.run(Command::FlipHorizontal, &mut tx);
+    assert_eq!(s.store.revision, before, "noop flip does not commit");
+
+    // Two tables side-by-side swap horizontally, not vertically.
+    s.selected = vec!["t1".into(), "t2".into()];
+    assert!(s.can(&Command::FlipHorizontal));
+    assert!(!s.can(&Command::FlipVertical));
+
+    // A tilted shape flips on both axes; a tilted timeline ignores rotation.
+    s.selected = vec!["r1".into()];
+    assert!(s.can(&Command::FlipHorizontal));
+    assert!(s.can(&Command::FlipVertical));
+    s.selected = vec!["tl".into()];
+    assert!(!s.can(&Command::FlipHorizontal));
+    assert!(!s.can(&Command::FlipVertical));
+
+    // A horizontal arrow flips horizontally (reverses head) but not vertically.
+    s.selected = vec!["arr".into()];
+    assert!(s.can(&Command::FlipHorizontal));
+    assert!(!s.can(&Command::FlipVertical));
+
+    // A 2-point connector bound at both ends is pinned by its targets.
+    s.selected = vec!["bound".into()];
+    assert!(!s.can(&Command::FlipHorizontal));
+    assert!(!s.can(&Command::FlipVertical));
+}
+
+#[test]
+fn unsupported_actions_are_hidden_for_scenes_locked_and_matching_selections() {
+    let mut s = state();
+    let mut a = rect_at("a", 100.0, 100.0);
+    a.w = 160.0;
+    a.h = 100.0;
+    let mut b = rect_at("b", 300.0, 100.0);
+    b.w = 160.0;
+    b.h = 200.0;
+    let mut locked = rect_at("c", 500.0, 100.0);
+    locked.locked = true;
+    let mut scene = Element::new("scene", 0.0, 0.0);
+    scene.id = "s1".into();
+    s.store.document.elements = vec![a, b, locked, scene];
+
+    // Locked element: cannot lock, paste style, or reorder.
+    s.selected = vec!["c".into()];
+    assert!(!s.can(&Command::Lock));
+    assert!(s.can(&Command::Unlock));
+    assert!(!s.can(&Command::PasteStyle));
+    assert!(!s.can(&Command::BringToFront));
+    assert!(!s.can(&Command::SendToBack));
+
+    // Scene element: not painted in layer order, unstyled, and not a stamp.
+    s.selected = vec!["s1".into()];
+    assert!(!s.can(&Command::BringToFront));
+    assert!(!s.can(&Command::SendToBack));
+    assert!(!s.can(&Command::Hide));
+    assert!(!s.can(&Command::CopyStyle));
+    assert!(!s.can(&Command::PasteStyle));
+    assert!(!s.can(&Command::SaveStamp));
+
+    // Same-width, different-height pair: MatchWidth is a noop, MatchHeight/Size apply.
+    s.selected = vec!["a".into(), "b".into()];
+    assert!(!s.can(&Command::MatchWidth));
+    assert!(s.can(&Command::MatchHeight));
+    assert!(s.can(&Command::MatchSize));
+
+    // 1 unlocked + 1 locked cannot Group, Align, or Match.
+    s.selected = vec!["a".into(), "c".into()];
+    assert!(!s.can(&Command::Group));
+    assert!(!s.can(&Command::Align(Align2::Left)));
+    assert!(!s.can(&Command::MatchSize));
+
+    // 2 unlocked + 1 locked cannot Distribute.
+    s.selected = vec!["a".into(), "b".into(), "c".into()];
+    assert!(!s.can(&Command::DistributeHorizontal));
+    assert!(s.can(&Command::Group));
+    let mut tx = Tx::default();
+    s.run(Command::Group, &mut tx);
+    s.selected = vec!["a".into(), "b".into()];
+    assert!(!s.can(&Command::Group), "already in the same group");
+    assert!(s.can(&Command::Ungroup));
 }

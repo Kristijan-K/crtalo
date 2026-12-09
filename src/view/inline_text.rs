@@ -17,7 +17,7 @@ use rune::{Color, El, Key, col, el, text, text_input};
 /// The accessible name of a label's field: what a person can do with it.
 const LABEL_NAME: &str = "Text · Enter saves, Shift+Enter new line";
 
-fn rune_align(align: Align) -> rune::Align {
+pub(super) fn rune_align(align: Align) -> rune::Align {
     match align {
         Align::Left => rune::Align::Start,
         Align::Center => rune::Align::Center,
@@ -226,7 +226,7 @@ pub(super) fn inline_text(
     let table = target.table.as_ref().is_some_and(|t| t.row_ids.is_empty());
     // Source text is set like an ERD table's: small, left aligned, one line per statement.
     let source = erd || timeline || code || table;
-    let font = if code { Font::Mono } else { font };
+    let font = if code || table { Font::Mono } else { font };
     let size = target
         .style
         .font_size

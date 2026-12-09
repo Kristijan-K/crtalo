@@ -378,16 +378,7 @@ impl AppState {
     /// nothing.
     pub fn can(&self, command: &Command) -> bool {
         let busy = self.modal != Modal::None || self.gesture_active();
-        let unlocked = || {
-            self.selected.iter().any(|id| {
-                self.store
-                    .document
-                    .elements
-                    .iter()
-                    .find(|e| &e.id == id)
-                    .is_some_and(|e| !e.locked)
-            })
-        };
+        let unlocked = || self.selected_any(|e| !e.locked);
         match command {
             Command::SelectTool(_) | Command::Deselect => !busy,
             Command::Insert | Command::OpenText | Command::ImportImage => !busy,
@@ -398,7 +389,8 @@ impl AppState {
             Command::StopTracing => !busy && self.selected_picture_traced(),
             Command::EditPinNote => {
                 !busy
-                    && super::annotate::selected_pin(&self.store.document, &self.selected).is_some()
+                    && super::annotate::selected_pin(&self.store.document, &self.selected)
+                        .is_some_and(|e| !e.locked)
             }
             Command::InsertLane { .. } => !busy && self.single_lane_position().is_some(),
             Command::ChartThis => !busy && self.can_chart_this(),
@@ -410,70 +402,33 @@ impl AppState {
             }
             Command::Undo => !busy && self.store.can_undo(),
             Command::Redo => !busy && self.store.can_redo(),
-            Command::Delete | Command::Lock | Command::BringToFront | Command::SendToBack => {
-                !busy && !self.selected.is_empty()
-            }
-            Command::Unlock => {
-                !busy
-                    && self.selected.iter().any(|id| {
-                        self.store
-                            .document
-                            .elements
-                            .iter()
-                            .any(|e| &e.id == id && e.locked)
-                    })
-            }
-            Command::Hide => {
-                !busy
-                    && self.selected.iter().any(|id| {
-                        self.store
-                            .document
-                            .elements
-                            .iter()
-                            .any(|e| &e.id == id && !e.hidden)
-                    })
-            }
-            Command::Show => {
-                !busy
-                    && self.selected.iter().any(|id| {
-                        self.store
-                            .document
-                            .elements
-                            .iter()
-                            .any(|e| &e.id == id && e.hidden)
-                    })
-            }
-            Command::BringForward | Command::SendBackward | Command::CopyStyle => {
-                !busy && !self.selected.is_empty() && unlocked()
+            Command::Delete => !busy && !self.selected.is_empty(),
+            Command::Lock => !busy && unlocked(),
+            Command::Unlock => !busy && self.selected_any(|e| e.locked),
+            Command::Hide => !busy && self.selected_any(|e| !e.hidden && e.kind != "scene"),
+            Command::Show => !busy && self.selected_any(|e| e.hidden && e.kind != "scene"),
+            Command::BringToFront | Command::BringForward => !busy && self.can_reorder(true),
+            Command::SendToBack | Command::SendBackward => !busy && self.can_reorder(false),
+            Command::CopyStyle | Command::PasteStyle => {
+                !busy && self.selected_any(|e| !e.locked && e.kind != "scene")
             }
             Command::SelectAll => !busy && !self.store.document.elements.is_empty(),
             Command::CycleSelection { .. } => !busy && !self.store.document.elements.is_empty(),
-            Command::Group => !busy && self.selected.len() >= 2 && unlocked(),
-            Command::SaveStamp => !busy && !self.selected.is_empty(),
-            Command::Ungroup => {
-                !busy
-                    && self.selected.iter().any(|id| {
-                        self.store
-                            .document
-                            .elements
-                            .iter()
-                            .any(|e| &e.id == id && e.group.is_some())
-                    })
-            }
-            Command::Align(_) => !busy && self.selected.len() >= 2 && unlocked(),
-            Command::FlipHorizontal | Command::FlipVertical => {
-                !busy && !self.selected.is_empty() && unlocked()
-            }
+            Command::Group => !busy && self.can_group(),
+            Command::SaveStamp => !busy && self.selected_any(|e| e.kind != "scene"),
+            Command::Ungroup => !busy && self.selected_any(|e| e.group.is_some()),
+            Command::Align(_) => !busy && self.unlocked_selected_count() >= 2,
+            Command::FlipHorizontal => !busy && self.can_flip(true),
+            Command::FlipVertical => !busy && self.can_flip(false),
             Command::DistributeHorizontal | Command::DistributeVertical => {
-                !busy && self.selected.len() >= 3 && unlocked()
+                !busy && self.unlocked_selected_count() >= 3
             }
-            Command::MatchWidth | Command::MatchHeight | Command::MatchSize => {
-                !busy && self.selected.len() >= 2 && unlocked()
-            }
-            Command::Nudge { .. } => !busy && !self.selected.is_empty() && unlocked(),
+            Command::MatchWidth => !busy && self.can_match_size(true, false),
+            Command::MatchHeight => !busy && self.can_match_size(false, true),
+            Command::MatchSize => !busy && self.can_match_size(true, true),
+            Command::Nudge { .. } => !busy && unlocked(),
             Command::Copy | Command::Cut | Command::Duplicate => !busy && !self.selected.is_empty(),
             Command::Paste | Command::PasteInPlace => !busy,
-            Command::PasteStyle => !busy && !self.selected.is_empty(),
             Command::Fit { .. }
             | Command::ZoomTo(_)
             | Command::ZoomBy(_)

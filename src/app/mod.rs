@@ -32,6 +32,7 @@ mod scene_edit;
 mod selection;
 mod setup;
 pub mod style;
+pub mod table;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod text;
@@ -102,6 +103,8 @@ pub enum Modal {
     Timeline,
     /// The chart editor: data, series, and axes and labels for a selected chart.
     Chart,
+    /// In-place cell editor for an ordinary table.
+    Table,
     /// The "My hand" calibration view: the canvas is replaced by six prompts.
     Calibrate,
     Help,
@@ -167,6 +170,8 @@ pub struct AppState {
     pub timeline_edit: timeline::TimelineEditor,
     /// The chart editor's panels and grid cell. Window state only: never saved or undone.
     pub chart_edit: chart::ChartEditor,
+    /// The in-place ordinary table cell editor. Window state only: never saved or undone.
+    pub table_edit: table::TableEditor,
     draft_text: Option<Element>,
     /// The one small dropdown open at a time (file menu, brush flyout, ...).
     pub popover: Option<Popover>,
@@ -522,6 +527,7 @@ impl AppState {
             edit_id: None,
             timeline_edit: timeline::TimelineEditor::default(),
             chart_edit: chart::ChartEditor::default(),
+            table_edit: table::TableEditor::default(),
             draft_text: None,
             popover: None,
             context_menu: None,

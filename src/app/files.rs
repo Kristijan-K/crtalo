@@ -10,13 +10,15 @@ use rune::{FileDialogOptions, Key, KeyEvent, TextEdit, Tx};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const MAX_RECENT_FILES: usize = 12;
 const MAX_RECENT_FOLDERS: usize = 8;
 /// Recent drawings shown as preview cards in the Open dialog.
 pub const MAX_PREVIEWS: usize = 8;
+/// At most this many uncached drawings in one browsed folder get background previews and title reads.
+const MAX_FOLDER_PREVIEW_JOBS: usize = 48;
 /// Recent drawings listed in the File menu.
 pub const MENU_RECENTS: usize = 5;
 /// A folder lists at most this many folders and drawings.
@@ -177,7 +179,8 @@ pub struct Entry {
     pub images: usize,
 }
 
-/// A recent drawing in the Open dialog.
+/// A recent or folder drawing preview card in the Open dialog.
+#[derive(Clone)]
 pub struct Preview {
     pub path: PathBuf,
     pub label: String,
@@ -208,10 +211,16 @@ pub struct FilesDialog {
     pub entries: Vec<Entry>,
     pub listing_error: Option<String>,
     pub previews: Vec<Preview>,
+    /// Open: drawings in `folder` shown with preview cards.
+    pub folder_previews: Vec<Preview>,
+    /// Incremented whenever the active folder changes, so the listing scrolls back to the top.
+    pub folder_seq: u64,
     /// The thumbnails folder's pictures, sharing the window's image cache and waker.
     pub thumbs: Option<Assets>,
     /// How far the previews had got when the window last drew them; see files_poll.
     pub thumbs_seen: u64,
+    /// Cancels any background thumbnail worker for the previous folder.
+    thumb_cancel: Option<Arc<AtomicBool>>,
     pub selected: Option<PathBuf>,
     /// Open: narrows the recents and the folder list.
     pub filter: TextEdit,
@@ -230,13 +239,50 @@ pub struct FilesDialog {
     pub error: Option<String>,
 }
 
+impl Drop for FilesDialog {
+    fn drop(&mut self) {
+        if let Some(cancel) = self.thumb_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+    }
+}
+
 impl FilesDialog {
     /// The folder rows that match the filter.
     pub fn visible(&self) -> Vec<&Entry> {
         let filter = self.filter_text();
         self.entries
             .iter()
-            .filter(|e| filter.is_empty() || e.label.to_lowercase().contains(&filter))
+            .filter(|e| {
+                filter.is_empty()
+                    || e.label.to_lowercase().contains(&filter)
+                    || (!e.folder
+                        && self
+                            .folder_previews
+                            .iter()
+                            .find(|p| p.path == e.path)
+                            .is_some_and(|p| p.label.to_lowercase().contains(&filter)))
+            })
+            .collect()
+    }
+
+    /// The subfolders in `folder` that match the filter.
+    pub fn visible_folders(&self) -> Vec<&Entry> {
+        let filter = self.filter_text();
+        self.entries
+            .iter()
+            .filter(|e| {
+                e.folder && (filter.is_empty() || e.label.to_lowercase().contains(&filter))
+            })
+            .collect()
+    }
+
+    /// The drawings in `folder` that match the filter.
+    pub fn visible_folder_previews(&self) -> Vec<&Preview> {
+        let filter = self.filter_text();
+        self.folder_previews
+            .iter()
+            .filter(|p| Self::matches_preview(p, &filter))
             .collect()
     }
 
@@ -245,8 +291,14 @@ impl FilesDialog {
         let filter = self.filter_text();
         self.previews
             .iter()
-            .filter(|p| filter.is_empty() || p.label.to_lowercase().contains(&filter))
+            .filter(|p| Self::matches_preview(p, &filter))
             .collect()
+    }
+
+    fn matches_preview(preview: &Preview, filter: &str) -> bool {
+        filter.is_empty()
+            || preview.label.to_lowercase().contains(filter)
+            || label(&preview.path).to_lowercase().contains(filter)
     }
 
     fn filter_text(&self) -> String {
@@ -587,8 +639,11 @@ impl AppState {
             entries: Vec::new(),
             listing_error: None,
             previews: Vec::new(),
+            folder_previews: Vec::new(),
+            folder_seq: 0,
             thumbs: None,
             thumbs_seen: 0,
+            thumb_cancel: None,
             selected: None,
             filter: TextEdit::new(""),
             name: TextEdit::new(free_name(&drawings_folder(&folder), &stem)),
@@ -623,6 +678,7 @@ impl AppState {
         }
         relist(&mut dialog);
         self.files = Some(dialog);
+        self.refresh_folder_previews();
         self.popover = None;
         self.modal = Modal::Files;
         tx.focus(
@@ -661,66 +717,84 @@ impl AppState {
 
     /// The first `limit` recent drawings, each with its cached preview or one drawn in the background.
     fn previews(&self, limit: usize) -> Vec<Preview> {
-        self.preview_list(self.recents.files.iter().take(limit))
+        self.preview_list(self.recents.files.iter().take(limit), true)
     }
 
     /// Previews for the given recent drawings. A drawing too large to read quickly, empty, or
     /// missing has no preview.
-    fn preview_list<'a>(&self, items: impl Iterator<Item = &'a RecentItem>) -> Vec<Preview> {
+    fn preview_list<'a>(
+        &self,
+        items: impl Iterator<Item = &'a RecentItem>,
+        prune: bool,
+    ) -> Vec<Preview> {
         let dark = self.dark.get();
         let thumbs = self.thumbs_dir();
-        let mut jobs = Vec::new();
+        let mut builder = PreviewBuilder::new(thumbs.as_deref(), dark);
         let previews = items
-            .map(|item| {
-                let path = item.path.clone();
-                let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file());
-                let state = Arc::new(AtomicU8::new(THUMB_NONE));
-                let thumb = Arc::new(std::sync::OnceLock::new());
-                if let (Some(meta), Some(dir)) = (&meta, &thumbs) {
-                    let key = dir.join(thumb_key(&path, meta, dark));
-                    if let Some(name) = cached_thumbnail(&key) {
-                        state.store(THUMB_READY, Ordering::Release);
-                        let _ = thumb.set(name);
-                    } else if meta.len() <= MAX_PREVIEW_BYTES {
-                        state.store(THUMB_PENDING, Ordering::Release);
-                        jobs.push(ThumbJob {
-                            path: path.clone(),
-                            key,
-                            dark,
-                            state: state.clone(),
-                            thumb: thumb.clone(),
-                        });
-                    }
-                }
-                Preview {
-                    label: recent_name(item),
-                    at: item.at,
-                    missing: meta.is_none(),
-                    thumb,
-                    state,
-                    path,
-                }
-            })
+            .map(|item| builder.build(item.path.clone(), recent_name(item), item.at, true))
             .collect();
-        if let Some(dir) = thumbs {
-            let waker = self.waker.clone();
-            // One worker draws them in turn, newest first, so the window is never starved.
-            let _ = std::thread::Builder::new()
-                .name("crtalo-thumbnails".into())
-                .spawn(move || {
-                    prune_thumbnails(&dir);
-                    for job in jobs {
-                        let ok = match draw_thumbnail(&job) {
-                            Ok(name) => job.thumb.set(name).is_ok(),
-                            Err(_) => false,
-                        };
-                        job.state
-                            .store(if ok { THUMB_READY } else { THUMB_NONE }, Ordering::Release);
-                        crate::ai::wake(&waker);
-                    }
-                });
-        }
+        builder.spawn(&self.waker, Arc::new(AtomicBool::new(false)), prune);
         previews
+    }
+
+    /// Rebuilds the preview cards for the drawings in the currently opened folder, reusing any
+    /// matching recent preview and cancelling any in-flight thumbnail worker from the prior folder.
+    fn refresh_folder_previews(&mut self) {
+        let dark = self.dark.get();
+        let thumbs = self.thumbs_dir();
+        let Some(dialog) = &mut self.files else {
+            return;
+        };
+        if let Some(cancel) = dialog.thumb_cancel.take() {
+            cancel.store(true, Ordering::Release);
+        }
+        dialog.folder_previews.clear();
+        dialog.thumbs_seen = 0;
+        if dialog.mode != FilesMode::Open {
+            return;
+        }
+        let mut builder = PreviewBuilder::new(thumbs.as_deref(), dark);
+        let mut title_reads = 0usize;
+        for entry in dialog.entries.iter().filter(|e| !e.folder) {
+            if let Some(existing) = dialog
+                .previews
+                .iter()
+                .find(|p| !p.missing && p.path == entry.path)
+            {
+                dialog.folder_previews.push(existing.clone());
+                continue;
+            }
+            let recent_title = self
+                .recents
+                .files
+                .iter()
+                .find(|r| r.path == entry.path)
+                .map(recent_name);
+            let label = match recent_title {
+                Some(name) => name,
+                None if title_reads < MAX_FOLDER_PREVIEW_JOBS => {
+                    title_reads += 1;
+                    match file_title(&entry.path).as_deref().map(str::trim) {
+                        Some(title) if !title.is_empty() && title != UNTITLED => {
+                            title.to_string()
+                        }
+                        _ => entry.label.clone(),
+                    }
+                }
+                None => entry.label.clone(),
+            };
+            let allow_job = builder.jobs.len() < MAX_FOLDER_PREVIEW_JOBS;
+            let preview = builder.build(
+                entry.path.clone(),
+                label,
+                entry.modified.unwrap_or(0),
+                allow_job,
+            );
+            dialog.folder_previews.push(preview);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        dialog.thumb_cancel = Some(cancel.clone());
+        builder.spawn(&self.waker, cancel, false);
     }
 
     /// Whether a preview was drawn or its picture loaded since the window last drew the Open
@@ -729,7 +803,8 @@ impl AppState {
     pub(super) fn files_poll(&mut self) -> bool {
         let mut changed = false;
         if let Some(dialog) = &mut self.files {
-            let progress = Self::preview_progress(&dialog.previews, dialog.thumbs.as_ref());
+            let progress = Self::preview_progress(&dialog.previews, dialog.thumbs.as_ref())
+                + Self::preview_progress(&dialog.folder_previews, dialog.thumbs.as_ref());
             changed |= progress != dialog.thumbs_seen;
             dialog.thumbs_seen = progress;
         }
@@ -787,7 +862,7 @@ impl AppState {
             .iter()
             .filter(|item| item.path.is_file())
             .take(MENU_RECENTS);
-        self.menu_previews = self.preview_list(items);
+        self.menu_previews = self.preview_list(items, true);
         self.menu_thumbs = self.thumbs_dir().map(|dir| self.assets.for_folder(dir));
         self.menu_thumbs_seen = 0;
         self.popover = Some(Popover::FileMenu);
@@ -817,6 +892,11 @@ impl AppState {
     }
 
     pub fn close_files(&mut self) {
+        if let Some(dialog) = &mut self.files
+            && let Some(cancel) = dialog.thumb_cancel.take()
+        {
+            cancel.store(true, Ordering::Release);
+        }
         self.files = None;
         if self.modal == Modal::Files {
             self.modal = Modal::None;
@@ -834,6 +914,7 @@ impl AppState {
         dialog.path_edit = None;
         dialog.new_folder = None;
         relist(dialog);
+        self.refresh_folder_previews();
     }
 
     pub fn files_back(&mut self) {
@@ -843,7 +924,9 @@ impl AppState {
         if let Some(folder) = dialog.back.pop() {
             dialog.folder = folder;
             dialog.path_edit = None;
+            dialog.new_folder = None;
             relist(dialog);
+            self.refresh_folder_previews();
         }
     }
 
@@ -1157,6 +1240,83 @@ struct ThumbJob {
     thumb: Arc<std::sync::OnceLock<String>>,
 }
 
+struct PreviewBuilder<'a> {
+    thumbs: Option<&'a Path>,
+    dark: bool,
+    jobs: Vec<ThumbJob>,
+}
+
+impl<'a> PreviewBuilder<'a> {
+    fn new(thumbs: Option<&'a Path>, dark: bool) -> Self {
+        Self {
+            thumbs,
+            dark,
+            jobs: Vec::new(),
+        }
+    }
+
+    fn build(&mut self, path: PathBuf, label: String, at: u64, allow_job: bool) -> Preview {
+        let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file());
+        let state = Arc::new(AtomicU8::new(THUMB_NONE));
+        let thumb = Arc::new(std::sync::OnceLock::new());
+        if let (Some(meta), Some(dir)) = (&meta, self.thumbs) {
+            let key = dir.join(thumb_key(&path, meta, self.dark));
+            if let Some(name) = cached_thumbnail(&key) {
+                state.store(THUMB_READY, Ordering::Release);
+                let _ = thumb.set(name);
+            } else if allow_job && meta.len() <= MAX_PREVIEW_BYTES {
+                state.store(THUMB_PENDING, Ordering::Release);
+                self.jobs.push(ThumbJob {
+                    path: path.clone(),
+                    key,
+                    dark: self.dark,
+                    state: state.clone(),
+                    thumb: thumb.clone(),
+                });
+            }
+        }
+        Preview {
+            label,
+            at,
+            missing: meta.is_none(),
+            thumb,
+            state,
+            path,
+        }
+    }
+
+    fn spawn(self, waker: &crate::ai::SharedWake, cancel: Arc<AtomicBool>, prune: bool) {
+        let Some(dir) = self.thumbs.map(Path::to_path_buf) else {
+            return;
+        };
+        if self.jobs.is_empty() && !prune {
+            return;
+        }
+        let waker = waker.clone();
+        let jobs = self.jobs;
+        // One worker draws them in turn, newest first, so the window is never starved.
+        let _ = std::thread::Builder::new()
+            .name("crtalo-thumbnails".into())
+            .spawn(move || {
+                if prune {
+                    prune_thumbnails(&dir);
+                }
+                for job in jobs {
+                    if cancel.load(Ordering::Acquire) {
+                        break;
+                    }
+                    let ok = match draw_thumbnail(&job) {
+                        Ok(name) => job.thumb.set(name).is_ok(),
+                        Err(_) => false,
+                    };
+                    job.state
+                        .store(if ok { THUMB_READY } else { THUMB_NONE }, Ordering::Release);
+                    crate::ai::wake(&waker);
+                }
+            });
+    }
+}
+
 /// The key file for a drawing's preview. It changes when the drawing's file or the theme does,
 /// and holds the picture's own name: pictures are named by their content, as image assets are,
 /// so the window's image loader reads and checks them.
@@ -1270,6 +1430,7 @@ fn prune_thumbnails(dir: &Path) {
 fn relist(dialog: &mut FilesDialog) {
     dialog.selected = None;
     dialog.error = None;
+    dialog.folder_seq += 1;
     if !dialog.folder.exists() {
         dialog.entries.clear();
         dialog.listing_error = None;

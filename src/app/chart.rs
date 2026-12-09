@@ -144,7 +144,7 @@ pub fn parse_value(text: &str) -> Result<Option<f64>, String> {
 /// Splits pasted text into a grid of cells: rows on newlines, cells on tabs if any line holds
 /// one, else on commas. A single cell with no delimiter at all is not a range: None lets the
 /// field paste the text as typed.
-fn parse_paste(text: &str) -> Option<Vec<Vec<String>>> {
+pub(super) fn parse_paste(text: &str) -> Option<Vec<Vec<String>>> {
     let mut lines: Vec<&str> = text.split('\n').map(|l| l.trim_end_matches('\r')).collect();
     if lines.len() > 1 && lines.last() == Some(&"") {
         lines.pop();

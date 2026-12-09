@@ -125,6 +125,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             Modal::InsertOptions => s.cancel_insert_options(),
             Modal::Timeline => s.close_timeline_edit(),
             Modal::Chart => s.close_chart_edit(),
+            Modal::Table => s.finish_table_edit(true),
             Modal::Tutorials if s.tutorials.selected.is_some() => s.tutorials.back(),
             Modal::Tutorials => s.close_tutorial_library(),
             Modal::Setup => s.close_setup_guide(),
@@ -186,6 +187,12 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if s.modal == Modal::Text && matches!(ev.key, Key::Command('s' | 'n' | 'o')) {
         s.finish_text(false);
         if s.modal == Modal::Text {
+            return true;
+        }
+    }
+    if s.modal == Modal::Table && matches!(ev.key, Key::Command('s' | 'n' | 'o')) {
+        s.finish_table_edit(false);
+        if s.modal == Modal::Table {
             return true;
         }
     }
@@ -766,6 +773,7 @@ impl AppState {
     pub(super) fn text_focused(&self) -> bool {
         (self.ai_panel.open && (self.prompt.focused || self.ai_panel.follow_up.focused))
             || self.edit.focused
+            || self.table_edit.cell_text.focused
             || self.renaming.as_ref().is_some_and(|(_, text)| text.focused)
             || self.stroke_hex.borrow().focused
             || self.fill_hex.borrow().focused

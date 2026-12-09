@@ -967,6 +967,17 @@ impl AppState {
                     self.selected = vec![id];
                     return;
                 }
+                if let Some(table) = self
+                    .store
+                    .document
+                    .elements
+                    .iter()
+                    .find(|e| e.id == id && e.table.as_ref().is_some_and(|t| t.row_ids.is_empty()))
+                {
+                    let (row, column) = Self::table_cell_at(table, point);
+                    self.open_table_cell(&id, row, column);
+                    return;
+                }
                 let value = self
                     .store
                     .document

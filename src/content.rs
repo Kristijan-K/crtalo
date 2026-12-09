@@ -140,6 +140,7 @@ pub fn edit_table(e: &mut Element, steps: &[TableEdit]) -> Result<(), String> {
         return Err("A table edit needs at least one step".into());
     }
     let before = table.rows.len().max(1);
+    let before_cols = width_of(&table.rows).max(1);
     let mut rows = table.rows.clone();
     for step in steps {
         match step {
@@ -218,11 +219,18 @@ pub fn edit_table(e: &mut Element, steps: &[TableEdit]) -> Result<(), String> {
     if rows.iter().flatten().map(String::len).sum::<usize>() > 500_000 {
         return Err("A table may hold at most 500,000 bytes of text".into());
     }
-    // Rows keep their height: the table grows or shrinks with its row count.
+    // Rows keep their height and columns keep their width: the table grows or shrinks with them.
     let after = rows.len();
+    let after_cols = width_of(&rows).max(1);
+    let w = if after_cols != before_cols {
+        e.w / before_cols as f32 * after_cols as f32
+    } else {
+        e.w
+    };
     let h = e.h / before as f32 * after as f32;
     let table: &mut TableData = e.table.as_mut().ok_or("This table has no rows")?;
     table.rows = rows;
+    e.w = w;
     e.h = h;
     Ok(())
 }
