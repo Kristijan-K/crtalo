@@ -136,8 +136,7 @@ fn duplicate(
             if groups.contains_key(&group) {
                 continue;
             }
-            let name = format!("grp_{}", draft.new_id());
-            groups.insert(group, draft.group(&name));
+            groups.insert(group, draft.new_group("grp_"));
         }
         let into_group = into.as_ref().map(|name| draft.group(name));
         let mut made = crate::objects::remap(
@@ -225,10 +224,7 @@ fn group(
         }
         let target = match &name {
             Some(name) => draft.group(name),
-            None => {
-                let fresh = format!("grp_{}", draft.new_id());
-                draft.group(&fresh)
-            }
+            None => draft.new_group("grp_"),
         };
         let ids_path = object.path("ids");
         let mut ok = true;

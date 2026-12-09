@@ -508,6 +508,9 @@ type Outcome = Result<ToolResult, Problems>;
 mod compat_tests;
 
 #[cfg(test)]
+mod example_tests;
+
+#[cfg(test)]
 pub(crate) mod testing {
     use super::*;
 

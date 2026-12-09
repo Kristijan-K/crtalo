@@ -480,6 +480,12 @@ impl Draft {
         self.element(id).is_some() || self.base.elements.iter().any(|e| e.id == id)
     }
 
+    /// Whether a stored group name is used by an element here or in the base drawing.
+    pub fn group_taken(&self, stored: &str) -> bool {
+        let used = |e: &Element| e.group.as_deref() == Some(stored);
+        self.document.elements.iter().any(used) || self.base.elements.iter().any(used)
+    }
+
     pub fn new_id(&mut self) -> String {
         loop {
             self.next += 1;
@@ -488,8 +494,22 @@ impl Draft {
             } else {
                 format!("{}-{}", self.prefix, self.next)
             };
-            if !self.taken(&id) {
+            // A group's name is stored in the same word as an element id, so a name a group already
+            // holds is not free for an element either.
+            if !self.taken(&id) && !self.group_taken(&id) {
                 return id;
+            }
+        }
+    }
+
+    /// A fresh group name in its stored form, for a group made by the tools. It is `label` and a
+    /// new id, and is free as an element id and as a group name.
+    pub fn new_group(&mut self, label: &str) -> String {
+        loop {
+            let name = format!("{label}{}", self.new_id());
+            let stored = self.group(&name);
+            if !self.taken(&name) && !self.taken(&stored) && !self.group_taken(&stored) {
+                return stored;
             }
         }
     }
@@ -1095,6 +1115,51 @@ mod tests {
         assert!(result.error && host.changes.is_empty());
         assert_eq!(draft.document, before.document);
         assert_eq!(draft.steps, before.steps);
+    }
+
+    #[test]
+    fn new_ids_skip_names_that_groups_already_use() {
+        let grouped = |group: String| {
+            let mut e = Element::new("rect", 0.0, 0.0);
+            e.id = "a".into();
+            e.group = Some(group);
+            Document {
+                elements: vec![e],
+                ..Document::default()
+            }
+        };
+        let mut headless = Draft::new(grouped("s1".into()), 0, Profile::Headless, Mode::Draw);
+        assert_eq!(headless.new_id(), "s2");
+        // On a shared canvas the stored group is prefixed, but an id must still avoid a group
+        // stored under the same word.
+        let mut shared = editor(Document::default(), Mode::Draw, &[]);
+        let taken = format!("{}-1", shared.prefix);
+        shared.document.elements.push({
+            let mut e = Element::new("rect", 0.0, 0.0);
+            e.id = "a".into();
+            e.group = Some(taken.clone());
+            e
+        });
+        assert_ne!(shared.new_id(), taken);
+    }
+
+    #[test]
+    fn a_new_group_name_is_free_as_an_element_id_too() {
+        let mut e = Element::new("rect", 0.0, 0.0);
+        e.id = "grp_s1".into();
+        let mut d = Draft::new(
+            Document {
+                elements: vec![e],
+                ..Document::default()
+            },
+            0,
+            Profile::Headless,
+            Mode::Draw,
+        );
+        let name = d.new_group("grp_");
+        assert_ne!(name, "grp_s1");
+        assert!(d.element(&name).is_none());
+        assert!(!d.group_taken(&name));
     }
 
     #[test]
