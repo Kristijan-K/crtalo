@@ -1604,6 +1604,21 @@ pub fn summary(chart: &Chart, e: &Element) -> Value {
     })
 }
 
+/// A chart argument as source text: a JSON object, or the same object encoded as a string, which
+/// MCP clients often send. Source text never starts with `{`, so the two cannot be confused.
+pub fn from_value(value: &Value) -> Result<String, String> {
+    match value {
+        Value::Object(_) => from_json(value),
+        Value::String(text) if text.trim_start().starts_with('{') => {
+            let parsed: Value =
+                serde_json::from_str(text).map_err(|e| format!("chart is not valid JSON: {e}"))?;
+            from_json(&parsed)
+        }
+        Value::String(text) => Ok(text.clone()),
+        _ => Err("give chart as source text, or as a JSON object with a type".to_owned()),
+    }
+}
+
 /// A chart from the JSON form `place` takes, as source text. Settings reuse the header words, so
 /// the same checks apply. Errors name the key they are about.
 pub fn from_json(value: &Value) -> Result<String, String> {

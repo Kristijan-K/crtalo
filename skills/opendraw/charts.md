@@ -4,7 +4,7 @@ A chart is one editable element whose source text holds its data and look. It is
 
 ## Placing a chart
 
-Use `place` with `chart` set to either source text or a JSON object. `at` is the top-left corner, `box` is `[w, h]` (default `[640, 420]`), and `element_id` names the chart so later calls can edit or annotate it.
+Use `place` with `chart` set to either source text or a JSON object. `at` is the top-left corner, `box` is `[w, h]` (default `[640, 420]`; one number is the width and keeps that shape), and `element_id` names the chart so later calls can edit or annotate it.
 
 Supported chart types: `bar`, `line`, `area`, `pie`, `donut`, `scatter`, and `plot` (mathematical functions and plotted points).
 
@@ -12,7 +12,7 @@ You can also import Mermaid `pie` and `xychart-beta` / `xychart` diagrams throug
 
 ### JSON form
 
-`place` accepts a JSON object under `chart` and converts it to checked source text:
+`place` accepts a JSON object under `chart` (or the same object encoded as a string) and converts it to checked source text. `chart_edit` takes the same object as its whole `source`:
 
 ```json
 {
