@@ -3231,6 +3231,34 @@ fn the_laser_leaves_a_fading_trail_without_touching_the_document() {
 }
 
 #[test]
+fn the_laser_pointer_leaves_a_trail_without_panning_the_view() {
+    let mut s = state();
+    s.tool = Tool::Laser;
+    let view = s.store.document.viewport.clone();
+    let revision = s.store.revision;
+    let mut rt = rt_for(s);
+    rt.pointer_down(400.0, 400.0);
+    rt.pointer_move(500.0, 420.0);
+    rt.pointer_move(700.0, 500.0);
+    rt.pointer_up(700.0, 500.0);
+    rt.frame(0.02);
+    assert!(
+        rt.state.laser_trail.len() >= 3,
+        "the trail follows the pointer drag: {:?}",
+        rt.state.laser_trail.len()
+    );
+    assert_eq!(
+        rt.state.store.document.viewport.pan_x, view.pan_x,
+        "the laser is a pointer, not the move hand"
+    );
+    assert_eq!(
+        rt.state.store.document.viewport.pan_y, view.pan_y,
+        "the laser is a pointer, not the move hand"
+    );
+    assert_eq!(rt.state.store.revision, revision, "the laser edits nothing");
+}
+
+#[test]
 fn the_eyedropper_picks_up_an_elements_stroke_colour() {
     let mut s = state();
     let mut a = rect_at("a", 300.0, 300.0);
