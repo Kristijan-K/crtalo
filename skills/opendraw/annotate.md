@@ -57,7 +57,7 @@ A callout is an arrow from a spot to a note. The start can be on anything: a spo
 
 ## Crop, redaction and hiding content
 
-Redaction changes the picture itself, so it is only in draw mode: open the drawing with `mode` `draw` when the request includes a crop, redaction, spotlight, trace or reset. In draw mode, `picture` changes one picture. It takes the picture id and one action:
+Redaction changes the picture itself, so it is only in draw mode: open the drawing with `mode` `draw` when the request includes a crop, redaction, spotlight, trace or reset. To change a saved drawing that was made in another mode, reopen it with `canvas_open` and its `id` and `mode` `draw`; the mode is saved with it. In draw mode, `picture` changes one picture. It takes the picture id and one action:
 
 | Action | What it does |
 |---|---|
