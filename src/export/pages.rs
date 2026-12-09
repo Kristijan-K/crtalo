@@ -1,7 +1,7 @@
 //! A PDF with one page per scene. Each page is what presentation mode shows for its scene: the
 //! scene's rectangle grown by the breathing margin, with everything drawn inside it, clipped at the
 //! page edge. Pages follow the scenes' order, and each page keeps its scene's own aspect.
-use super::{Options, pdf, svg};
+use super::{Options, page_svg, pdf};
 use crate::camera::breathing;
 use crate::ink;
 use crate::scene::{Document, Viewport};
@@ -93,7 +93,8 @@ pub fn unplaced(document: &Document) -> usize {
 }
 
 /// The SVG of each page, with its bookmark title. Each is the drawing as the picture shows it, with
-/// the page's viewport and size.
+/// the page's viewport and size. Elements that do not reach the page are left out (`page_svg`), so
+/// a page's PDF carries only what it shows.
 pub fn svgs(
     document: &Document,
     pages: &[Page],
@@ -106,7 +107,7 @@ pub fn svgs(
         .iter()
         .map(|page| {
             let viewport = page.viewport();
-            let text = svg(
+            let text = page_svg(
                 document,
                 &Options {
                     viewport: &viewport,
@@ -342,6 +343,57 @@ mod tests {
         hidden.hidden = true;
         d.elements.push(hidden);
         assert_eq!(unplaced(&d), 1);
+    }
+
+    /// An 80 by 30 box at `(x, y)` with a label, large enough that the label fits on it.
+    fn labelled(id: &str, x: f32, y: f32, label: &str) -> Element {
+        let mut e = boxed(id, x, y);
+        (e.w, e.h) = (80.0, 30.0);
+        e.label = Some(label.into());
+        e
+    }
+
+    #[test]
+    fn a_page_draws_what_reaches_it_and_nothing_far_off() {
+        let mut d = Document::default();
+        d.elements.extend([
+            scene("s1", [0.0, 0.0, 300.0, 200.0], 1, None),
+            scene("s2", [400.0, 0.0, 600.0, 100.0], 2, None),
+            scene("s3", [0.0, 300.0, 100.0, 500.0], 3, None),
+        ]);
+        let pages = plan(&d, None, None).unwrap();
+        let edge = pages[1].rect[0];
+        // A box well inside page 1; a box across page 2's left edge; a box far down on page 3.
+        d.elements.push(labelled("alpha", 20.0, 20.0, "ALPHA"));
+        d.elements.push(labelled("edge", edge - 40.0, 20.0, "EDGE"));
+        d.elements.push(labelled("charlie", 20.0, 400.0, "CHARLIE"));
+        // A connector whose two ends are off page 2 but whose line crosses it, labelled on its
+        // middle, which is on page 2.
+        let mut arrow = Element::new("arrow", 0.0, 0.0);
+        (arrow.x, arrow.y, arrow.w, arrow.h) = (340.0, 50.0, 320.0, 0.0);
+        arrow.points = vec![[0.0, 0.0], [320.0, 0.0]];
+        arrow.id = "runway".into();
+        arrow.label = Some("RUNWAY".into());
+        d.elements.push(arrow);
+
+        let drawings = svgs(&d, &pages, false, None, &[], None);
+        let drawn = |page: usize, label: &str| drawings[page].0.contains(label);
+        assert!(drawn(0, "ALPHA") && !drawn(1, "ALPHA") && !drawn(2, "ALPHA"));
+        assert!(!drawn(0, "EDGE") && drawn(1, "EDGE") && !drawn(2, "EDGE"));
+        assert!(!drawn(0, "CHARLIE") && !drawn(1, "CHARLIE") && drawn(2, "CHARLIE"));
+        assert!(!drawn(0, "RUNWAY") && drawn(1, "RUNWAY") && !drawn(2, "RUNWAY"));
+
+        // Each label is set once in the whole file: on the one page that shows it.
+        let (bytes, count) = pdf_bytes(&d, None, Some(1.0), false, None, &[], None).unwrap();
+        assert_eq!(count, 3);
+        let text = pdf::inflated(&bytes);
+        for label in ["ALPHA", "EDGE", "CHARLIE", "RUNWAY"] {
+            assert_eq!(
+                text.matches(&format!("({label}) Tj")).count(),
+                1,
+                "{label}: {text}"
+            );
+        }
     }
 
     #[test]

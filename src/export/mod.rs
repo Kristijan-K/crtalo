@@ -939,12 +939,52 @@ fn element_svg(
 
 /// The document as one SVG image, showing `options.viewport` and `options.size`.
 pub fn svg(document: &Document, options: &Options) -> String {
+    svg_with(document, options, false)
+}
+
+/// `svg` for one page of a PDF with a page per scene. An element whose painted bounds miss the
+/// page's view is left out, since none of it would show; an element that reaches the page is drawn
+/// whole, exactly as `svg` draws it. So the page looks the same, and its PDF carries only what it
+/// needs.
+pub fn page_svg(document: &Document, options: &Options) -> String {
+    svg_with(document, options, true)
+}
+
+/// Whether an element's painted bounds reach `view` (`[x0, y0, x1, y1]` in world units). The bounds
+/// are the renderer's own, and the reach grows them by the same small fringe the renderer uses.
+/// Bounds that are not finite keep the element, as it was always drawn.
+fn reaches(index: &Index, e: &Element, view: [f32; 4]) -> bool {
+    let b = if e.kind == "chart" {
+        // A chart draws from its linked table, so its box is not enough: the renderer's reach too.
+        let c = geometry::centre(e);
+        let r = e.w.abs().hypot(e.h.abs()) / 2.0 + 24.0;
+        [c[0] - r, c[1] - r, c[0] + r, c[1] + r]
+    } else {
+        let strokes = if geometry::is_path(e) {
+            geometry::paths(index, e)
+        } else {
+            Vec::new()
+        };
+        geometry::painted_bounds(e, &strokes)
+    };
+    if !b.iter().all(|v| v.is_finite()) {
+        return true;
+    }
+    const FRINGE: f32 = 2.0;
+    b[0] - FRINGE <= view[2]
+        && b[2] + FRINGE >= view[0]
+        && b[1] - FRINGE <= view[3]
+        && b[3] + FRINGE >= view[1]
+}
+
+fn svg_with(document: &Document, options: &Options, cull: bool) -> String {
     // Text is measured with the app's fonts, so lines wrap where they do on screen (the export
     // runs without the app, which is where those families are normally set).
     let _fonts = rune::text::with_families(APP_SANS, APP_MONO);
     let v = options.viewport;
     let (wx, wy) = (-v.pan_x / v.zoom, -v.pan_y / v.zoom);
     let (ww, wh) = (options.size[0] / v.zoom, options.size[1] / v.zoom);
+    let view = [wx, wy, wx + ww, wy + wh];
     let theme = Theme::on_paper(
         options.paper.or(document.meta.paper.as_deref()),
         options.dark,
@@ -973,6 +1013,9 @@ pub fn svg(document: &Document, options: &Options) -> String {
         }
         let resolved = crate::geometry::resolved_pin(&index, stored);
         let e = resolved.as_ref();
+        if cull && !reaches(&index, e, view) {
+            continue;
+        }
         let _ = writeln!(out, "<g opacity='{:.3}'>", e.style.opacity);
         element_svg(&mut out, &index, e, &theme, options.assets, options.mine);
         out.push_str("</g>\n");
