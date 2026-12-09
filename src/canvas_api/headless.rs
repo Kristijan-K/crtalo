@@ -1355,6 +1355,33 @@ impl ServiceHost {
     }
 }
 
+/// A replay longer than this is noted when its length came from its pace rather than from
+/// `seconds`: a long paced video is easy to start without meaning to.
+const LONG_REPLAY_SECONDS: f64 = 60.0;
+
+/// The note for a video whose length was worked out from its pace (speed, or a slideshow's slides)
+/// and runs past LONG_REPLAY_SECONDS. None for stills, for a length the caller asked for, and for
+/// a short replay.
+fn long_replay_note(
+    format: Option<ExportFormat>,
+    seconds_explicit: bool,
+    seconds: f64,
+    speed: Option<f32>,
+) -> Option<String> {
+    if !format.is_some_and(ExportFormat::is_video)
+        || seconds_explicit
+        || seconds <= LONG_REPLAY_SECONDS
+    {
+        return None;
+    }
+    Some(match speed {
+        Some(speed) => format!(
+            "At speed {speed} this replay lasts {seconds:.0} s; pass seconds for a fixed length."
+        ),
+        None => format!("This replay lasts {seconds:.0} s; pass seconds for a fixed length."),
+    })
+}
+
 /// What an export's file name says about it: its crop, and its scope when the scope is not the
 /// whole drawing. Every format, video included, is named this way.
 fn export_label(crop: &str, scope: &str) -> String {
@@ -1846,6 +1873,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         }
         None => (seconds, None),
     };
+    notes.extend(long_replay_note(format, seconds_explicit, seconds, speed));
     if let Some(format) = format {
         let checks = spec::Checks {
             format,
@@ -3628,6 +3656,55 @@ mod tests {
             (shown[0] - 400.0).abs() < 0.5 && (shown[1] - 300.0).abs() < 0.5,
             "{shown:?}"
         );
+    }
+
+    #[test]
+    fn a_paced_export_that_runs_past_a_minute_says_so_in_its_answer() {
+        let f = JobFixture::new();
+        // A long zigzag of ink: at a quarter of natural pace it plays for well over a minute.
+        let points: Vec<[f32; 2]> = (0..3000)
+            .map(|i| [(i * 37 % 1000) as f32, (i * 53 % 800) as f32])
+            .collect();
+        f.call("draw", json!({"revision":0,"strokes":[{"points": points}]}))
+            .unwrap();
+        let started = f
+            .call(
+                "export",
+                json!({"format":"mp4","speed":0.25,"camera":"fixed"}),
+            )
+            .unwrap();
+        let notes = started["notes"].to_string();
+        assert!(
+            notes.contains("At speed 0.25 this replay lasts") && notes.contains("pass seconds"),
+            "{notes}"
+        );
+    }
+
+    #[test]
+    fn a_long_paced_video_says_how_long_it_lasts_and_how_to_fix_it() {
+        assert_eq!(
+            long_replay_note(Some(ExportFormat::Mp4), false, 124.0, Some(1.0)).as_deref(),
+            Some("At speed 1 this replay lasts 124 s; pass seconds for a fixed length.")
+        );
+        // A slideshow's length comes from its slides, with no speed.
+        assert_eq!(
+            long_replay_note(Some(ExportFormat::Gif), false, 90.0, None).as_deref(),
+            Some("This replay lasts 90 s; pass seconds for a fixed length.")
+        );
+        // Exactly a minute is not long; a length asked for is never noted; stills are not videos.
+        assert_eq!(
+            long_replay_note(Some(ExportFormat::Mp4), false, 60.0, Some(1.0)),
+            None
+        );
+        assert_eq!(
+            long_replay_note(Some(ExportFormat::Mp4), true, 124.0, Some(1.0)),
+            None
+        );
+        assert_eq!(
+            long_replay_note(Some(ExportFormat::Png), false, 124.0, Some(1.0)),
+            None
+        );
+        assert_eq!(long_replay_note(None, false, 124.0, None), None);
     }
 
     #[test]
