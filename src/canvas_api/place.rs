@@ -9,6 +9,8 @@ use std::collections::HashSet;
 
 /// Characters of Markdown source one card may hold (the same limit the document enforces).
 const MAX_MARKDOWN: usize = 200_000;
+/// The size a chart takes when no box is given.
+const CHART_DEFAULT: [f32; 2] = [640.0, 420.0];
 
 /// Ids listed in a reply; a larger placement reports how many more it made.
 const REPORTED_IDS: usize = 200;
@@ -242,7 +244,12 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
             let source = chart_text.unwrap_or_default();
             crate::chart::parse(&source).map_err(|e| Problems::one("chart", e))?;
             let mut e = Element::new("chart", 0.0, 0.0);
-            [e.w, e.h] = size.unwrap_or([640.0, 420.0]);
+            [e.w, e.h] = match size {
+                // A single number is the width; the height keeps the default chart's shape.
+                Some([w, _]) if width_only => [w, w * CHART_DEFAULT[1] / CHART_DEFAULT[0]],
+                Some(size) => size,
+                None => CHART_DEFAULT,
+            };
             e.chart = Some(crate::scene::ChartData {
                 text: source,
                 reveal: None,
@@ -258,8 +265,14 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
                 .unwrap_or(0)
                 .clamp(20, 100) as f32;
             let lines = text.lines().count().max(1) as f32;
+            let natural = [columns * 8.4 + 72.0, lines * 20.0 + 40.0];
             let mut e = Element::new("code", 0.0, 0.0);
-            [e.w, e.h] = size.unwrap_or([columns * 8.4 + 72.0, lines * 20.0 + 40.0]);
+            [e.w, e.h] = match size {
+                // A single number is the width; the height is the code's own, one row per line.
+                Some([w, _]) if width_only => [w, natural[1]],
+                Some(size) => size,
+                None => natural,
+            };
             e.code = Some(CodeData {
                 text,
                 lang,
@@ -670,6 +683,35 @@ mod chart_place_tests {
         assert!(error.contains("line 2"), "{error}");
         let error = fails(&mut d, "place", json!({"chart": {"type": "ring"}}));
         assert!(error.contains("ring"), "{error}");
+    }
+
+    #[test]
+    fn a_single_number_box_sets_the_width_of_a_code_card_and_a_chart_and_keeps_their_shape() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram);
+        run(
+            &mut d,
+            "place",
+            json!({"code": "fn a() {\n}\n", "box": 300, "at": [0, 0], "id": "k1"}),
+        );
+        let k = d.element("k1").unwrap();
+        // Two lines of code: the height is the code's own, not a square.
+        assert_eq!([k.w, k.h], [300.0, 2.0 * 20.0 + 40.0]);
+        run(
+            &mut d,
+            "place",
+            json!({"chart": "chart bar\ndata\nQ,A\nq1,3\n", "box": 320, "at": [0, 0], "id": "c9"}),
+        );
+        let c = d.element("c9").unwrap();
+        // The default chart is 640 x 420; one number keeps that shape.
+        assert_eq!([c.w, c.h], [320.0, 320.0 * 420.0 / 640.0]);
+        // Two numbers still give the box exactly.
+        run(
+            &mut d,
+            "place",
+            json!({"code": "x", "box": [200, 150], "at": [0, 0], "id": "k2"}),
+        );
+        let k2 = d.element("k2").unwrap();
+        assert_eq!([k2.w, k2.h], [200.0, 150.0]);
     }
 
     #[test]
