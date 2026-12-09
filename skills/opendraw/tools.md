@@ -8,6 +8,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 ## Rules for every call
 
 - `id` is the drawing's id, from `canvas_open` (or the job id from `create_drawing`). It is required on every tool except `canvas_open` (for a new drawing), `create_drawing`, `list`, `stamps` and `get_drawing`, which takes `job_id`. `wait` and `open_in_editor` take the drawing or job id as `id`.
+- An element id and a group name cannot be the same word. A change that would make one is refused with a message that says so; a clash the drawing already had is left as it is.
 - `revision` is required on every edit: `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `revise`, `pins`, `callouts`, `scenes`, `place`, `picture`, `timeline_edit`, `chart_edit`, `layout_align`, `tidy`. It is optional on `finish`. It is not used by read-only tools. Use the `revision` from the newest answer: `canvas_open`, or the last edit, or a `look`.
 - A problem in a call is reported all at once, each with a `path` (for example `strokes[0].hand`) and a `problem`. Nothing changes. Send one corrected call.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
@@ -23,7 +24,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `export` `scale` | 0.05 to 8 |
 | `export` `width` and `height` | 16 to 4096 pixels; give both |
 | `export` and `wait` `seconds` | 2 to 300 for export (default 8), 0 to 60 for wait (default 20) |
-| `export` `speed` | 0.25 to 10; 1 is natural hand pace. Not with `seconds` |
+| `export` `speed` | 0.25 to 10; 1 is natural hand pace. Not with `seconds`. A video longer than 60 s whose length comes from its pace gets a note in the answer, which says `seconds` fixes the length |
 | `export` `scene_hold` | Seconds each scene rests: after drawing (`style` draw, 0 to 30, replaces each scene's own hold) or on screen (`style` slides, 0.5 to 120) |
 | `list` `limit` | 1 to 200 (default 50) |
 | `canvas_open` `size` | 50 to 20,000 on each side (default `[1200, 800]`) |
@@ -107,7 +108,7 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `size` | `[width, height]` of the page, 50 to 20,000 (default `[1200, 800]`). |
 | `paper` | Paper colour, `#rrggbb`. |
 | `theme` | `light` or `dark`. |
-| `mode` | `draw` (pen strokes, default), `annotate`, `diagram`, or `tidy`. |
+| `mode` | `draw` (pen strokes, default), `annotate`, `diagram`, or `tidy`. With `id`, a `mode` switches the saved drawing to that mode (saved with it, revision unchanged) and the answer gives it as `mode`. Without `mode`, the saved mode stands. |
 | `live` | `true` draws in an open window that allows chats to draw. Use only when the person has allowed it. |
 | `window` | Which window, an id from `list`, when several allow drawing. |
 | `scope` | Live only. The part of the window's canvas this chat draws in: `"whole"`, `{"region":[x,y,w,h]}`, `{"scene":"id"}` or `{"elements":["id", ...]}`. Give exactly one. Default: the region the person marked, else the whole canvas. |
@@ -201,7 +202,7 @@ Writes editable text. Use it for words the request asks for, or a short note in 
 | `at` | The anchor point. With `align` `left` it is the top-left; with `center` the top centre; with `right` the top right. |
 | `size` | Letter height. |
 | `color` | Colour, `#rrggbb`. |
-| `font` | `sans`, `hand`, `mono` or `serif`. |
+| `font` | Only `hand` (or leave it out). `sans`, `mono` and `serif` are refused: for typeset text, make a `shapes` item with `kind` `text`, then `revise` with `style` `{ids, font}`. |
 | `width` | Wrap the text at this width. |
 | `align` | `left`, `center` or `right`. |
 | `group` | Group name. |
@@ -413,12 +414,12 @@ Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas.
 | `sql` | CREATE TABLE statements: one ERD table per statement, with its keys, and a bound arrow for each reference. |
 | `table` | CSV or Markdown: an editable table. |
 | `timeline` | Timeline source: a first line `timeline`, then lane, track and event lines. A bad line is refused with its number. See `timeline.md`. |
-| `chart` | Chart source text, or a JSON object with `type`, `title`, `subtitle`, `x`, `y`, `y2`, `categories`, `series`, `stack`, `horizontal`, `legend`, `labels`, `palette`, `grid`, `smooth`, `markers`, `donut`, `replay`, `look`, `data_from`, or `functions` and `points` (plot). A bad source is refused with its line. Bar, line, area, pie, donut, scatter and plot; see `charts.md`. |
+| `chart` | Chart source text, or a JSON object (or that object encoded as a string, as some clients send it) with `type`, `title`, `subtitle`, `x`, `y`, `y2`, `categories`, `series`, `stack`, `horizontal`, `legend`, `labels`, `palette`, `grid`, `smooth`, `markers`, `donut`, `replay`, `look`, `data_from`, or `functions` and `points` (plot). A bad source is refused with its line. Bar, line, area, pie, donut, scatter and plot; see `charts.md`. |
 | `compose` | Docker Compose YAML (alias `docker_compose`): services and their dependencies, as editable shapes and arrows. |
 | `openapi` | OpenAPI or Swagger, JSON or YAML: the HTTP operations, grouped by their first tag. |
 | `excalidraw` | Excalidraw scene JSON: its shapes, text and arrows, translated into OpenDraw elements. External images are not loaded. |
 | `at` | The top-left corner, for every source. Without `at`, the content is centred on the page. |
-| `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. A Markdown card defaults to 520 wide, and as tall as its text up to 640. |
+| `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. A code card or a chart given one number is that width, with its natural height (one row per line of code) or its default shape (640 by 420). A Markdown card defaults to 520 wide, and as tall as its text up to 640. |
 | `alt` | Alt text for a picture. |
 | `group` | A group name for the placed element or elements, so they move together. |
 | `hand` | The hand the element is drawn with (see `hand-drawing.md`). |

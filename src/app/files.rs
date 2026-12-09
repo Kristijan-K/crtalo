@@ -1204,30 +1204,31 @@ fn draw_thumbnail(job: &ThumbJob) -> Result<String, String> {
     let dir = job.key.parent().ok_or("No thumbnails folder")?;
     persistence::create_private_dir(dir)?;
     let temp = dir.join(format!(".drawing-{}.png", uuid::Uuid::new_v4().simple()));
-    let output = std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?)
-        .arg("--headless-document")
-        .arg(&job.path)
-        .args([
-            "--canvas-only",
-            "--plain",
-            "--view",
-            &[x, y, w, h].map(|n| n.to_string()).join(","),
-            "--size",
-            &format!("{}x{}", THUMB_PIXELS[0], THUMB_PIXELS[1]),
-            "--theme",
-            if job.dark { "dark" } else { "light" },
-        ])
-        .arg("--assets")
-        .arg(assets::home_folder(&job.path, document.embed_assets))
-        .arg("--snap")
-        .arg(&temp)
-        .args(["--frames", "1", "--scale", "1"])
-        .env_remove("DISPLAY")
-        .env_remove("WAYLAND_DISPLAY")
-        .env_remove("OPENDRAW_RECENT_FILE")
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| e.to_string())?;
+    let output =
+        std::process::Command::new(crate::process::this_program().map_err(|e| e.to_string())?)
+            .arg("--headless-document")
+            .arg(&job.path)
+            .args([
+                "--canvas-only",
+                "--plain",
+                "--view",
+                &[x, y, w, h].map(|n| n.to_string()).join(","),
+                "--size",
+                &format!("{}x{}", THUMB_PIXELS[0], THUMB_PIXELS[1]),
+                "--theme",
+                if job.dark { "dark" } else { "light" },
+            ])
+            .arg("--assets")
+            .arg(assets::home_folder(&job.path, document.embed_assets))
+            .arg("--snap")
+            .arg(&temp)
+            .args(["--frames", "1", "--scale", "1"])
+            .env_remove("DISPLAY")
+            .env_remove("WAYLAND_DISPLAY")
+            .env_remove("OPENDRAW_RECENT_FILE")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .map_err(|e| e.to_string())?;
     if !output.status.success() || !temp.is_file() {
         let _ = std::fs::remove_file(&temp);
         let why = String::from_utf8_lossy(&output.stderr);

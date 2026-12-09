@@ -9,8 +9,9 @@ use crate::ai::{self, Event};
 use crate::canvas_api::{ExportFormat, ExportRequest, plan, render};
 use crate::export::pages;
 use crate::export::spec::{self, Camera, Crop, ExportScope, Motion, Orientation, Pages, Theme};
+use crate::replay::ReplayPace;
 use crate::scene::Document;
-use crate::scene_plan::{Rest, Style};
+use crate::scene_plan::{Rest, ScenePlan, Style};
 use rune::{FileDialogOptions, TextEdit, Tx};
 use std::path::PathBuf;
 
@@ -30,6 +31,23 @@ pub enum ExportPaceMode {
     Speed,
     /// A total length in seconds.
     Length,
+    /// Slides only: each scene stays on screen for its own slide time, so the length follows the
+    /// slides. Speed does not apply to a drawing that nothing is drawn in.
+    Natural,
+}
+
+/// The video options the dialog's pace, style and time fields choose, as the renderer receives
+/// them. A Slides video never has a speed: its length is the slides' or the length asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VideoTiming {
+    pub motion: Motion,
+    /// The drawing speed, for a Draw video paced by speed.
+    pub speed: Option<f32>,
+    /// The length in seconds: asked for when `seconds_explicit`, else only used by a fixed camera.
+    pub seconds: f64,
+    pub seconds_explicit: bool,
+    /// The hold (Draw) or slide time (Slides) that replaces every scene's own.
+    pub scene_hold: Option<f32>,
 }
 
 /// Everything the Export dialog remembers between openings.
@@ -54,6 +72,9 @@ pub struct ExportState {
     pub chrome: bool,
     /// Whether a replay of a drawing with scenes moves the camera between them.
     pub camera: Camera,
+    /// Whether the pen draws each scene, or the finished drawing is shown on slides. Only applies
+    /// to a video that follows scenes.
+    pub style: Style,
     /// Whether each scene is named while it is on screen.
     pub captions: bool,
     /// A PDF's pages: the whole drawing, or one page per scene.
@@ -91,6 +112,7 @@ impl ExportState {
             show_tip: true,
             chrome: false,
             camera: Camera::Scenes,
+            style: Style::Draw,
             captions: false,
             pages: Pages::One,
             from_replay: false,
@@ -109,14 +131,19 @@ fn parse_speed(edit: &TextEdit) -> Option<f32> {
     (value.is_finite() && (0.25..=10.0).contains(&value)).then_some(value)
 }
 
-/// A blank hold keeps each scene's own; otherwise it is seconds from 0 to 30.
-fn parse_hold(edit: &TextEdit) -> Option<f32> {
+/// A blank hold keeps each scene's own. Otherwise it is seconds after drawing (0 to 30) in Draw,
+/// or seconds on screen (0.5 to 120) in Slides.
+fn parse_hold(edit: &TextEdit, style: Style) -> Option<f32> {
     let text = edit.text.trim();
     if text.is_empty() {
         return None;
     }
     let value = text.parse::<f32>().ok()?;
-    (value.is_finite() && (0.0..=30.0).contains(&value)).then_some(value)
+    let (low, high) = match style {
+        Style::Draw => (0.0, crate::scenes::MAX_HOLD),
+        Style::Slides => (crate::scenes::MIN_SHOW_FOR, crate::scenes::MAX_SHOW_FOR),
+    };
+    (value.is_finite() && (low..=high).contains(&value)).then_some(value)
 }
 
 fn parse_side(edit: &TextEdit) -> Option<u32> {
@@ -155,7 +182,11 @@ impl AppState {
             } else {
                 spec::MAX_SECONDS
             };
-            state.pace = ExportPaceMode::Speed;
+            state.style = bar.style;
+            state.pace = match bar.style {
+                Style::Draw => ExportPaceMode::Speed,
+                Style::Slides => ExportPaceMode::Natural,
+            };
             state.speed = TextEdit::new(format!("{}", bar.speed.multiplier()));
             state.seconds = TextEdit::new(seconds_text(bar.duration as f64, longest));
             if let Some(hold) = bar.scene_hold {
@@ -324,13 +355,90 @@ impl AppState {
             )
     }
 
-    /// The exact length the current speed-driven video would have, for the dialog's preview.
-    /// None when the dialog is not in speed mode or the field is not a valid speed.
-    pub fn export_speed_seconds(&self) -> Option<f64> {
-        if !self.export.format.is_video() || self.export.pace != ExportPaceMode::Speed {
+    /// The style the video will use. Draw unless the camera follows scenes: a Slides video needs
+    /// the camera on the scenes, so the choice is kept but not used otherwise.
+    pub fn export_style(&self) -> Style {
+        if self.export_offers_scenes() && self.export.camera == Camera::Scenes {
+            self.export.style
+        } else {
+            Style::Draw
+        }
+    }
+
+    /// The pace the video will use, for the style it has: Speed becomes Natural in Slides, and
+    /// Natural becomes Speed in Draw, since the two differ only by the style.
+    pub fn export_pace(&self) -> ExportPaceMode {
+        match (self.export_style(), self.export.pace) {
+            (Style::Slides, ExportPaceMode::Speed) => ExportPaceMode::Natural,
+            (Style::Draw, ExportPaceMode::Natural) => ExportPaceMode::Speed,
+            (_, pace) => pace,
+        }
+    }
+
+    /// The video options the dialog's fields choose: the style, speed or length, and the hold or
+    /// slide time. Both the export and the duration preview read these, so they agree.
+    pub fn video_timing(&self) -> Result<VideoTiming, String> {
+        let format = self.export.format;
+        let pace = self.export_pace();
+        let video = format.is_video();
+        let speed = if video && pace == ExportPaceMode::Speed {
+            let Some(speed) = parse_speed(&self.export.speed) else {
+                return Err("Drawing speed must be 0.25 to 10.".into());
+            };
+            Some(speed)
+        } else {
+            None
+        };
+        let seconds_explicit = video && pace == ExportPaceMode::Length;
+        let seconds = if seconds_explicit {
+            parse_seconds(&self.export.seconds)
+                .ok_or_else(|| "Replay length must be a number of seconds.".to_string())?
+        } else {
+            spec::DEFAULT_SECONDS
+        };
+        let scenes = video && self.export_offers_scenes() && self.export.camera == Camera::Scenes;
+        let style = if scenes {
+            self.export_style()
+        } else {
+            Style::Draw
+        };
+        let scene_hold = if scenes && !self.export.scene_hold.text.trim().is_empty() {
+            let Some(hold) = parse_hold(&self.export.scene_hold, style) else {
+                return Err(match style {
+                    Style::Draw => "Scene hold must be 0 to 30 seconds.".into(),
+                    Style::Slides => "Slide time must be 0.5 to 120 seconds.".into(),
+                });
+            };
+            Some(hold)
+        } else {
+            None
+        };
+        Ok(VideoTiming {
+            motion: Motion {
+                scenes,
+                captions: scenes && self.export.captions,
+                rest: Rest::Overview,
+                scene_hold,
+                style,
+            },
+            speed,
+            seconds,
+            seconds_explicit,
+            scene_hold,
+        })
+    }
+
+    /// The exact length the video would have, for the dialog's preview: a Draw video's speed or a
+    /// Slides video's own slide times. None when the length is typed in, or a field is not valid.
+    pub fn export_preview_seconds(&self) -> Option<f64> {
+        if !self.export.format.is_video() {
             return None;
         }
-        let speed = parse_speed(&self.export.speed)?;
+        let timing = self.video_timing().ok()?;
+        if timing.seconds_explicit {
+            return None;
+        }
+        let speed = timing.speed.unwrap_or(1.0);
         let document = if self.export.from_replay {
             &self.replay_bar.as_ref()?.document
         } else {
@@ -359,34 +467,32 @@ impl AppState {
         } else {
             self.export.scope.clone()
         };
-        let target = plan::scope_target(document, &scope, crop, &selection, spec::PAGE);
-        let frame = if self.export.chrome {
-            render::chrome::frame(document, render::chrome::WINDOW)
-        } else {
-            plan::frame(target, size, None, 1600)
-        };
-        let offered = self.export_offers_scenes();
-        let scenes = offered && self.export.camera == Camera::Scenes;
-        let scene_hold = if scenes {
-            parse_hold(&self.export.scene_hold)
-        } else {
-            None
-        };
-        let motion = Motion {
-            scenes,
-            captions: scenes && self.export.captions,
-            rest: Rest::Overview,
-            scene_hold,
-            style: Style::Draw,
-        };
+        let frame = Shot {
+            document,
+            scope: &scope,
+            crop,
+            selection: &selection,
+            size,
+            format: self.export.format,
+            chrome: self.export.chrome,
+            show_tip: self.export.show_tip,
+            mine: self.mine_hand.as_ref(),
+        }
+        .frame();
         Some(crate::canvas_api::speed_duration(
             document,
-            motion,
+            timing.motion,
             speed,
             frame,
             self.export.theme.is_dark(),
             self.mine_hand.as_ref(),
         ))
+    }
+
+    /// Chooses Draw or Slides. Slides shows the finished drawing and holds on each scene.
+    pub fn set_export_style(&mut self, style: Style) {
+        self.export.style = style;
+        self.export.error = None;
     }
 
     /// The longest replay the dialog accepts: longer when the camera moves between scenes.
@@ -471,55 +577,20 @@ impl AppState {
                 }
             }
         };
-        let speed_mode = format.is_video() && self.export.pace == ExportPaceMode::Speed;
-        let speed = if speed_mode {
-            let Some(speed) = parse_speed(&self.export.speed) else {
-                self.export.error = Some("Drawing speed must be 0.25 to 10.".into());
+        let timing = match self.video_timing() {
+            Ok(timing) => timing,
+            Err(message) => {
+                self.export.error = Some(message);
                 return;
-            };
-            Some(speed)
-        } else {
-            None
+            }
         };
-        let seconds = if format.is_video() && !speed_mode {
-            let Some(seconds) = parse_seconds(&self.export.seconds) else {
-                self.export.error = Some("Replay length must be a number of seconds.".into());
-                return;
-            };
-            seconds
-        } else {
-            spec::DEFAULT_SECONDS
-        };
-        let seconds_explicit = format.is_video() && !speed_mode;
         // The camera and captions apply only where the dialog offers them.
-        let offered = self.export_offers_scenes();
-        let camera = if offered {
+        let camera = if self.export_offers_scenes() {
             self.export.camera
         } else {
             Camera::Fixed
         };
-        let scenes = offered && camera == Camera::Scenes;
-        let scene_hold = if scenes {
-            let text = self.export.scene_hold.text.trim();
-            if text.is_empty() {
-                None
-            } else {
-                let Some(hold) = parse_hold(&self.export.scene_hold) else {
-                    self.export.error = Some("Scene hold must be 0 to 30 seconds.".into());
-                    return;
-                };
-                Some(hold)
-            }
-        } else {
-            None
-        };
-        let motion = Motion {
-            scenes,
-            captions: scenes && self.export.captions,
-            rest: Rest::Overview,
-            scene_hold,
-            style: Style::Draw,
-        };
+        let motion = timing.motion;
         let pages = if self.export_offers_pages() {
             self.export.pages
         } else {
@@ -529,17 +600,17 @@ impl AppState {
             format,
             size,
             scale: None,
-            seconds,
+            seconds: timing.seconds,
             chrome: self.export.chrome,
             camera,
             has_scenes: self.export_has_scenes(),
             captions: motion.captions,
-            speed,
-            scene_hold,
-            seconds_explicit,
+            speed: timing.speed,
+            scene_hold: timing.scene_hold,
+            seconds_explicit: timing.seconds_explicit,
+            style: motion.style,
             pages,
             whole: scope == ExportScope::Everything && crop == Crop::Drawing,
-            style: Style::Draw,
         };
         if let Err(problem) = spec::validate(&checks) {
             self.export.error = Some(problem.message);
@@ -631,6 +702,33 @@ impl AppState {
         let dark = self.export.theme.is_dark();
         let show_tip = self.export.show_tip;
         let chrome = self.export.chrome;
+        let job = ExportJob {
+            document,
+            folder,
+            mine,
+            format,
+            crop,
+            scope,
+            only,
+            selection,
+            size,
+            dark,
+            seconds: timing.seconds,
+            seconds_explicit: timing.seconds_explicit,
+            speed: timing.speed,
+            show_tip,
+            chrome,
+            motion,
+            pages,
+        };
+        // A Slides length must leave room for every slide's glide and its least time on screen.
+        if job.seconds_explicit
+            && let Some(plan) = job.slides_plan()
+            && let Err(why) = plan.check_seconds(job.seconds as f32)
+        {
+            self.export.error = Some(why);
+            return;
+        }
         // Exports go beside the drawing in an Exports folder, made when the export starts.
         let directory = super::files::exports_folder(self.file.as_deref())
             .filter(|dir| std::fs::create_dir_all(dir).is_ok());
@@ -664,24 +762,6 @@ impl AppState {
                         ));
                         return;
                     }
-                    let job = ExportJob {
-                        document,
-                        folder,
-                        mine,
-                        format,
-                        crop,
-                        scope,
-                        only,
-                        selection,
-                        size,
-                        dark,
-                        seconds,
-                        speed,
-                        show_tip,
-                        chrome,
-                        motion,
-                        pages,
-                    };
                     let note = pages::unplaced_note(unplaced);
                     let tx = s.tx.clone();
                     let waker = s.waker.clone();
@@ -714,6 +794,8 @@ struct ExportJob {
     size: Option<[u32; 2]>,
     dark: bool,
     seconds: f64,
+    /// Whether `seconds` was asked for, rather than left to the drawing.
+    seconds_explicit: bool,
     speed: Option<f32>,
     show_tip: bool,
     chrome: bool,
@@ -722,6 +804,33 @@ struct ExportJob {
 }
 
 impl ExportJob {
+    /// The Slides plan this video is made from, for a video that follows scenes in Slides. A
+    /// length asked for scales the slides; otherwise each slide keeps its own time.
+    fn slides_plan(&self) -> Option<ScenePlan> {
+        if !(self.motion.scenes && self.motion.style == Style::Slides) {
+            return None;
+        }
+        let pace = if self.seconds_explicit {
+            ReplayPace::Duration(self.seconds as f32)
+        } else {
+            ReplayPace::Speed(1.0)
+        };
+        let frame = self.frame();
+        let aspect = (frame.world[2] - frame.world[0]).max(1e-6)
+            / (frame.world[3] - frame.world[1]).max(1e-6);
+        ScenePlan::new(
+            &self.document,
+            pace,
+            self.motion.scene_hold,
+            self.mine.as_ref(),
+            self.dark,
+            aspect,
+            frame.px[0] as f32,
+            Rest::Overview,
+            Style::Slides,
+        )
+    }
+
     fn request(&self, frame: crate::canvas_api::look::Frame) -> ExportRequest {
         let seconds = match self.speed {
             Some(speed) => crate::canvas_api::speed_duration(
@@ -732,6 +841,10 @@ impl ExportJob {
                 self.dark,
                 self.mine.as_ref(),
             ),
+            // A Slides video without a length asked for lasts as long as its slides.
+            None if !self.seconds_explicit && self.motion.style == Style::Slides => self
+                .slides_plan()
+                .map_or(self.seconds, |plan| f64::from(plan.duration())),
             None => self.seconds,
         };
         ExportRequest {
@@ -752,25 +865,58 @@ impl ExportJob {
     }
 
     fn frame(&self) -> crate::canvas_api::look::Frame {
+        Shot {
+            document: &self.document,
+            scope: &self.scope,
+            crop: self.crop,
+            selection: &self.selection,
+            size: self.size,
+            format: self.format,
+            chrome: self.chrome,
+            show_tip: self.show_tip,
+            mine: self.mine.as_ref(),
+        }
+        .frame()
+    }
+}
+
+/// What an export draws, borrowed so the dialog's preview can frame it without copying the
+/// drawing. The preview, the render job and the Slides plan all frame through here, so the length
+/// shown is the length rendered.
+#[derive(Clone, Copy)]
+struct Shot<'a> {
+    document: &'a Document,
+    scope: &'a ExportScope,
+    crop: Crop,
+    selection: &'a [String],
+    size: Option<[u32; 2]>,
+    format: ExportFormat,
+    chrome: bool,
+    show_tip: bool,
+    mine: Option<&'a crate::ink::HandProfile>,
+}
+
+impl Shot<'_> {
+    fn frame(self) -> crate::canvas_api::look::Frame {
         if self.chrome {
-            return render::chrome::frame(&self.document, render::chrome::WINDOW);
+            return render::chrome::frame(self.document, render::chrome::WINDOW);
         }
         let target = plan::scope_target(
-            &self.document,
-            &self.scope,
+            self.document,
+            self.scope,
             self.crop,
-            &self.selection,
+            self.selection,
             spec::PAGE,
         );
         let target = if self.format.is_video() {
             plan::scope_video_target(
-                &self.document,
-                &self.scope,
+                self.document,
+                self.scope,
                 self.crop,
                 target,
-                &self.selection,
+                self.selection,
                 self.show_tip,
-                self.mine.as_ref(),
+                self.mine,
             )
         } else {
             target
@@ -975,9 +1121,9 @@ mod tests {
         s.set_export_speed(2.0);
         assert_eq!(s.export.pace, ExportPaceMode::Speed);
         assert_eq!(s.export.speed.text, "2");
-        assert!(s.export_speed_seconds().is_some());
+        assert!(s.export_preview_seconds().is_some());
         s.export.speed = TextEdit::new("nonsense");
-        assert!(s.export_speed_seconds().is_none());
+        assert!(s.export_preview_seconds().is_none());
     }
 
     #[test]
@@ -1107,6 +1253,7 @@ mod tests {
             size: None,
             dark: false,
             seconds: spec::DEFAULT_SECONDS,
+            seconds_explicit: false,
             speed: None,
             show_tip: false,
             chrome: false,
@@ -1119,9 +1266,10 @@ mod tests {
         let scenes = job(ExportScope::Scenes, vec!["a".into()]).frame();
         assert!(scenes.world[0] > all.world[0]);
         assert!(scenes.world[0] + scenes.world[2] < 400.0);
-        // One scene keeps its own rectangle, exactly, rather than the ink inside it.
+        // One scene keeps its own rectangle, exactly, rather than the ink inside it: the scene is
+        // 400 by 250 wide, so its world is that size (not its corner, which was the old bug).
         let one = job(ExportScope::Scene("s".into()), vec!["a".into()]).frame();
-        assert_eq!(one.world, [-80.0, -50.0, 320.0, 200.0]);
+        assert_eq!(one.world, [-80.0, -50.0, 400.0, 250.0]);
         // Outside every scene is the other element.
         let outside = job(ExportScope::Outside, vec!["b".into()]).frame();
         assert!(outside.world[0] > 400.0);
@@ -1163,5 +1311,178 @@ mod tests {
             s.export.error.as_deref(),
             Some("Scene 1 holds no elements to export.")
         );
+    }
+}
+
+#[cfg(test)]
+mod slides_tests {
+    use super::*;
+    use crate::app::tests::{slide_deck, state};
+    use crate::scene::Store;
+
+    /// The dialog on the slide deck, as an MP4 that follows its scenes.
+    fn dialog() -> AppState {
+        let mut s = state();
+        s.store = Store::new(slide_deck()).unwrap();
+        s.open_export(ExportFormat::Mp4);
+        s
+    }
+
+    /// The render job the dialog would start, built from its own timing.
+    fn job_of(s: &AppState) -> ExportJob {
+        let timing = s.video_timing().expect("valid options");
+        ExportJob {
+            document: s.store.document.clone(),
+            folder: PathBuf::new(),
+            mine: None,
+            format: s.export.format,
+            crop: Crop::Drawing,
+            scope: ExportScope::Everything,
+            only: Vec::new(),
+            selection: Vec::new(),
+            size: Some([1280, 800]),
+            dark: false,
+            seconds: timing.seconds,
+            seconds_explicit: timing.seconds_explicit,
+            speed: timing.speed,
+            show_tip: s.export.show_tip,
+            chrome: false,
+            motion: timing.motion,
+            pages: Pages::One,
+        }
+    }
+
+    #[test]
+    fn a_slides_video_passes_its_style_and_never_a_speed() {
+        let mut s = dialog();
+        s.set_export_pace(ExportPaceMode::Speed);
+        let draw = s.video_timing().unwrap();
+        assert_eq!(draw.motion.style, Style::Draw);
+        assert!(draw.speed.is_some(), "Draw is paced by speed");
+
+        s.set_export_style(Style::Slides);
+        // A speed picked before the style change is not sent to a Slides video.
+        s.set_export_pace(ExportPaceMode::Speed);
+        let timing = s.video_timing().unwrap();
+        assert_eq!(timing.motion.style, Style::Slides);
+        assert_eq!(timing.speed, None);
+        assert!(!timing.seconds_explicit);
+        assert!(
+            timing
+                .motion
+                .arguments()
+                .windows(2)
+                .any(|pair| pair == ["--replay-style", "slides"]),
+            "the child renderer is told to show slides"
+        );
+        let checks = spec::Checks {
+            format: ExportFormat::Mp4,
+            size: Some([1280, 800]),
+            scale: None,
+            seconds: timing.seconds,
+            chrome: false,
+            camera: Camera::Scenes,
+            has_scenes: true,
+            captions: false,
+            speed: timing.speed,
+            scene_hold: timing.scene_hold,
+            seconds_explicit: timing.seconds_explicit,
+            style: timing.motion.style,
+            pages: Pages::One,
+            whole: true,
+        };
+        assert!(spec::validate(&checks).is_ok());
+
+        // A length keeps the length asked for, still with no speed.
+        s.set_export_pace(ExportPaceMode::Length);
+        s.export.seconds = TextEdit::new("20");
+        let timed = s.video_timing().unwrap();
+        assert!(timed.seconds_explicit && timed.speed.is_none());
+        assert_eq!(timed.seconds, 20.0);
+    }
+
+    #[test]
+    fn slide_time_is_checked_in_slides_range_and_passed_as_the_scene_hold() {
+        let mut s = dialog();
+        s.set_export_style(Style::Slides);
+        s.export.scene_hold = TextEdit::new("2.5");
+        assert_eq!(s.video_timing().unwrap().scene_hold, Some(2.5));
+        assert_eq!(s.video_timing().unwrap().motion.scene_hold, Some(2.5));
+        // Below half a second and above two minutes are refused, unlike a Draw hold.
+        s.export.scene_hold = TextEdit::new("0.2");
+        assert!(s.video_timing().unwrap_err().contains("Slide time"));
+        s.export.scene_hold = TextEdit::new("121");
+        assert!(s.video_timing().is_err());
+        s.export.scene_hold = TextEdit::new("");
+        assert_eq!(
+            s.video_timing().unwrap().scene_hold,
+            None,
+            "blank: each scene's own"
+        );
+    }
+
+    #[test]
+    fn a_fixed_camera_makes_a_draw_video_whatever_style_was_chosen() {
+        let mut s = dialog();
+        s.set_export_style(Style::Slides);
+        s.set_export_camera(Camera::Fixed);
+        assert_eq!(s.export_style(), Style::Draw);
+        assert_eq!(s.video_timing().unwrap().motion.style, Style::Draw);
+    }
+
+    #[test]
+    fn the_slides_duration_preview_is_the_length_the_render_makes() {
+        let mut s = dialog();
+        s.set_export_style(Style::Slides);
+        s.set_export_pace(ExportPaceMode::Natural);
+        let preview = s.export_preview_seconds().expect("a Slides preview");
+        let job = job_of(&s);
+        let rendered = job.request(job.frame()).seconds;
+        assert!((preview - rendered).abs() < 1e-3, "{preview} vs {rendered}");
+        // With a length asked for, the preview is not offered: the typed length is the length.
+        s.set_export_pace(ExportPaceMode::Length);
+        assert_eq!(s.export_preview_seconds(), None);
+    }
+
+    #[test]
+    fn a_slides_length_too_short_for_its_glides_and_slides_is_refused() {
+        let mut s = dialog();
+        s.set_export_style(Style::Slides);
+        s.set_export_pace(ExportPaceMode::Length);
+        s.export.seconds = TextEdit::new("2");
+        let job = job_of(&s);
+        let plan = job.slides_plan().expect("a Slides plan");
+        let why = plan.check_seconds(job.seconds as f32).unwrap_err();
+        assert!(why.contains("need at least"), "{why}");
+        // Without a length asked for, the video lasts as long as its slides, so there is no check.
+        s.set_export_pace(ExportPaceMode::Natural);
+        let natural = job_of(&s);
+        assert!(!natural.seconds_explicit);
+        let own = natural.slides_plan().unwrap().duration();
+        assert!(own > 0.0);
+    }
+
+    #[test]
+    fn the_replay_bar_style_and_slide_time_carry_into_the_export_dialog() {
+        let mut s = state();
+        s.store = Store::new(slide_deck()).unwrap();
+        s.canvas_size = [640.0, 400.0];
+        s.open_replay();
+        s.set_replay_style(Style::Slides);
+        s.set_replay_hold(Some(3.0));
+        s.open_replay_export();
+        assert_eq!(s.export.style, Style::Slides);
+        assert_eq!(s.export.pace, ExportPaceMode::Natural);
+        assert_eq!(s.export.scene_hold.text, "3.0");
+        assert_eq!(s.video_timing().unwrap().scene_hold, Some(3.0));
+    }
+
+    #[test]
+    fn the_hold_field_is_read_in_the_range_of_its_style() {
+        assert_eq!(parse_hold(&TextEdit::new("3"), Style::Slides), Some(3.0));
+        assert_eq!(parse_hold(&TextEdit::new("3"), Style::Draw), Some(3.0));
+        assert_eq!(parse_hold(&TextEdit::new("45"), Style::Draw), None);
+        assert_eq!(parse_hold(&TextEdit::new("45"), Style::Slides), Some(45.0));
+        assert_eq!(parse_hold(&TextEdit::new("0.2"), Style::Slides), None);
     }
 }

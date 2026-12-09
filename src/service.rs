@@ -745,7 +745,7 @@ fn work(s: &Service, job: &mut Job, req: JobRequest) -> Result<(), String> {
     Ok(())
 }
 fn render(doc: &FsPath, out: &FsPath, video: Option<&Video>) -> Result<(), String> {
-    let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    let mut command = Command::new(crate::process::this_program().map_err(|e| e.to_string())?);
     command
         .args([
             "--headless-document",
@@ -791,7 +791,7 @@ fn render(doc: &FsPath, out: &FsPath, video: Option<&Video>) -> Result<(), Strin
 /// The replay inside the app window: the document already carries the fitted view.
 fn render_window(doc: &FsPath, out: &FsPath, video: &Video) -> Result<(), String> {
     let frames = (video.duration_seconds * 30.0).ceil() as usize;
-    let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    let mut command = Command::new(crate::process::this_program().map_err(|e| e.to_string())?);
     command
         .args([
             "--headless-document",

@@ -236,6 +236,34 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_away_from_the_origin_is_its_own_xywh_frame() {
+        let mut document = document();
+        let mut scene = Element::new("scene", 0.0, 0.0);
+        scene.id = "c".into();
+        (scene.x, scene.y, scene.w, scene.h) = (400.0, 300.0, 300.0, 200.0);
+        scene.scene = Some(crate::scene::SceneSettings {
+            order: 1,
+            ..Default::default()
+        });
+        document.elements.push(scene);
+        let page = crate::export::spec::PAGE;
+        assert_eq!(
+            scope_bounds(&document, &ExportScope::Scene("c".into()), page),
+            [400.0, 300.0, 300.0, 200.0]
+        );
+        assert_eq!(
+            scope_target(
+                &document,
+                &ExportScope::Scene("c".into()),
+                Crop::Drawing,
+                &[],
+                page
+            ),
+            [400.0, 300.0, 300.0, 200.0]
+        );
+    }
+
+    #[test]
     fn one_scene_keeps_its_own_frame_and_other_scopes_use_their_ink() {
         let document = scoped();
         let page = crate::export::spec::PAGE;

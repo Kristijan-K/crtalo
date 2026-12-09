@@ -952,11 +952,18 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
             )
             .to_mcp());
         }
-        let (draft, job, dir, _) = load(s, &id).map_err(|e| e.to_mcp())?;
+        let (mut draft, job, dir, before) = load(s, &id).map_err(|e| e.to_mcp())?;
         if matches!(job.status.as_str(), "queued" | "running") {
             return Err(failure("The drawing is still being prepared"));
         }
-        return Ok(ToolResult::ok(json!({"id":id,"revision":draft.revision,"title":draft.document.meta.title,"document_path":dir.join("drawing.rune-canvas.json"),"canvas":geometry::report(draft.canvas)})).to_mcp());
+        // A mode given on reopen is the drawing's mode from now on, as it is for a new drawing.
+        // Without one the saved mode stands. Only the record changes; the revision does not.
+        if a.has("mode") && draft.mode != mode {
+            claim_for_writing(s, &dir, &draft.document.meta.title).map_err(failure)?;
+            draft.mode = mode;
+            save(&draft, &dir, Some(&before)).map_err(failure)?;
+        }
+        return Ok(ToolResult::ok(json!({"id":id,"revision":draft.revision,"title":draft.document.meta.title,"mode":draft.mode.name(),"document_path":dir.join("drawing.rune-canvas.json"),"canvas":geometry::report(draft.canvas)})).to_mcp());
     }
     let id = Uuid::new_v4().simple().to_string();
     let dir = s.root.join(&id);
@@ -1318,7 +1325,7 @@ fn open_editor(s: &Service, args: &Value) -> Result<Value, Value> {
     // A matching old drawing gains its baseline before an editor is launched. A conflict is
     // deliberately still openable, so its owner can inspect it and save a separate copy.
     let _ = load(s, &id);
-    let child = Command::new(std::env::current_exe().map_err(|e| failure(e.to_string()))?)
+    let child = Command::new(crate::process::this_program().map_err(|e| failure(e.to_string()))?)
         .arg("--file")
         .arg(&path)
         .stdin(Stdio::null())
@@ -1345,6 +1352,43 @@ impl ServiceHost {
         let mut folders = self.local.readable.clone();
         folders.push(asset_dir(&self.dir));
         folders
+    }
+}
+
+/// A replay longer than this is noted when its length came from its pace rather than from
+/// `seconds`: a long paced video is easy to start without meaning to.
+const LONG_REPLAY_SECONDS: f64 = 60.0;
+
+/// The note for a video whose length was worked out from its pace (speed, or a slideshow's slides)
+/// and runs past LONG_REPLAY_SECONDS. None for stills, for a length the caller asked for, and for
+/// a short replay.
+fn long_replay_note(
+    format: Option<ExportFormat>,
+    seconds_explicit: bool,
+    seconds: f64,
+    speed: Option<f32>,
+) -> Option<String> {
+    if !format.is_some_and(ExportFormat::is_video)
+        || seconds_explicit
+        || seconds <= LONG_REPLAY_SECONDS
+    {
+        return None;
+    }
+    Some(match speed {
+        Some(speed) => format!(
+            "At speed {speed} this replay lasts {seconds:.0} s; pass seconds for a fixed length."
+        ),
+        None => format!("This replay lasts {seconds:.0} s; pass seconds for a fixed length."),
+    })
+}
+
+/// What an export's file name says about it: its crop, and its scope when the scope is not the
+/// whole drawing. Every format, video included, is named this way.
+fn export_label(crop: &str, scope: &str) -> String {
+    if scope == "everything" {
+        crop.to_owned()
+    } else {
+        format!("{crop}-{scope}")
     }
 }
 
@@ -1401,11 +1445,7 @@ impl Host for ServiceHost {
             mine: mine.as_ref(),
         };
         let extension = request.format.extension();
-        let label = if self.scope == "everything" {
-            self.crop.clone()
-        } else {
-            format!("{}-{}", self.crop, self.scope)
-        };
+        let label = export_label(&self.crop, &self.scope);
         let path = export_file(&self.dir, &label, extension);
         let name = path
             .file_name()
@@ -1874,6 +1914,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         }
         None => (seconds, None),
     };
+    notes.extend(long_replay_note(format, seconds_explicit, seconds, speed));
     if let Some(format) = format {
         let checks = spec::Checks {
             format,
@@ -2917,6 +2958,58 @@ mod tests {
     }
 
     #[test]
+    fn reopening_with_a_mode_switches_the_saved_drawing_and_reports_it() {
+        let f = JobFixture::new();
+        let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
+        let bytes = b"a screenshot by content hash";
+        let name = crate::assets::name_for(bytes, "png");
+        let mut shot = crate::scene::Element::new("image", 10.0, 10.0);
+        shot.id = "shot1".into();
+        (shot.x, shot.y, shot.w, shot.h) = (400.0, 150.0, 200.0, 100.0);
+        shot.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [200.0, 100.0],
+            ..Default::default()
+        });
+        doc.elements.push(shot);
+        fs::write(&f.path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+        let folder = asset_dir(f.path.parent().unwrap());
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join(&name), bytes).unwrap();
+        assert_eq!(f.accept(0).unwrap()["revision"], 1);
+        let spotlight =
+            json!({"revision":1,"picture":"shot1","action":"spotlight","rect":[420,160,100,50]});
+
+        // Reopened in diagram mode: the drawing is diagram now, and a picture is not changed.
+        let diagram = f.call("canvas_open", json!({"mode":"diagram"})).unwrap();
+        assert_eq!(diagram["mode"], "diagram");
+        assert_eq!(diagram["revision"], 1);
+        let refused = f
+            .call("picture", spotlight.clone())
+            .unwrap_err()
+            .to_string();
+        assert!(refused.contains("draw mode"), "{refused}");
+
+        // Reopened with draw: the switch is kept by the record, so a fresh reopen says so too.
+        let draw = f.call("canvas_open", json!({"mode":"draw"})).unwrap();
+        assert_eq!(draw["mode"], "draw");
+        let again = f.call("canvas_open", json!({})).unwrap();
+        assert_eq!(again["mode"], "draw");
+        let lit = f.call("picture", spotlight).unwrap();
+        assert_eq!(lit["revision"], 2);
+    }
+
+    #[test]
+    fn reopening_without_a_mode_keeps_the_saved_mode() {
+        let f = JobFixture::new();
+        let diagram = f.call("canvas_open", json!({"mode":"diagram"})).unwrap();
+        assert_eq!(diagram["mode"], "diagram");
+        let kept = f.call("canvas_open", json!({})).unwrap();
+        assert_eq!(kept["mode"], "diagram");
+        assert_eq!(kept["revision"], 0);
+    }
+
+    #[test]
     fn recovery_and_edits_reject_missing_or_corrupted_assets_before_writing() {
         let f = JobFixture::new();
         let record = fs::read(f.record()).unwrap();
@@ -3642,6 +3735,94 @@ mod tests {
         );
         assert!(page.file_name().unwrap().to_string_lossy().contains("page"));
         assert_eq!(first.parent(), Some(dir.as_path()));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_crop_by_scene_id_exports_exactly_the_scene_wherever_it_sits() {
+        let mut d = Document::default();
+        let mut scene = crate::scene::Element::new("scene", 0.0, 0.0);
+        scene.id = "c".into();
+        (scene.x, scene.y, scene.w, scene.h) = (400.0, 300.0, 300.0, 200.0);
+        d.elements.push(scene);
+        // The export takes the scene's [x, y, w, h] as its target and frames exactly that.
+        let target = crate::canvas_api::scenes::frame_of(&d, "c").unwrap();
+        assert_eq!(target, [400.0, 300.0, 300.0, 200.0]);
+        let shown = plan::frame(target, None, None, 1600).world;
+        assert!(geometry::inside(target, shown, 0.5), "{shown:?}");
+        assert!(
+            (shown[0] - 400.0).abs() < 0.5 && (shown[1] - 300.0).abs() < 0.5,
+            "{shown:?}"
+        );
+    }
+
+    #[test]
+    fn a_paced_export_that_runs_past_a_minute_says_so_in_its_answer() {
+        let f = JobFixture::new();
+        // A long zigzag of ink: at a quarter of natural pace it plays for well over a minute.
+        let points: Vec<[f32; 2]> = (0..3000)
+            .map(|i| [(i * 37 % 1000) as f32, (i * 53 % 800) as f32])
+            .collect();
+        f.call("draw", json!({"revision":0,"strokes":[{"points": points}]}))
+            .unwrap();
+        let started = f
+            .call(
+                "export",
+                json!({"format":"mp4","speed":0.25,"camera":"fixed"}),
+            )
+            .unwrap();
+        let notes = started["notes"].to_string();
+        assert!(
+            notes.contains("At speed 0.25 this replay lasts") && notes.contains("pass seconds"),
+            "{notes}"
+        );
+    }
+
+    #[test]
+    fn a_long_paced_video_says_how_long_it_lasts_and_how_to_fix_it() {
+        assert_eq!(
+            long_replay_note(Some(ExportFormat::Mp4), false, 124.0, Some(1.0)).as_deref(),
+            Some("At speed 1 this replay lasts 124 s; pass seconds for a fixed length.")
+        );
+        // A slideshow's length comes from its slides, with no speed.
+        assert_eq!(
+            long_replay_note(Some(ExportFormat::Gif), false, 90.0, None).as_deref(),
+            Some("This replay lasts 90 s; pass seconds for a fixed length.")
+        );
+        // Exactly a minute is not long; a length asked for is never noted; stills are not videos.
+        assert_eq!(
+            long_replay_note(Some(ExportFormat::Mp4), false, 60.0, Some(1.0)),
+            None
+        );
+        assert_eq!(
+            long_replay_note(Some(ExportFormat::Mp4), true, 124.0, Some(1.0)),
+            None
+        );
+        assert_eq!(
+            long_replay_note(Some(ExportFormat::Png), false, 124.0, Some(1.0)),
+            None
+        );
+        assert_eq!(long_replay_note(None, false, 124.0, None), None);
+    }
+
+    #[test]
+    fn every_format_including_video_is_named_with_its_scope() {
+        let dir = scratch("scoped-names");
+        for extension in ["png", "svg", "pdf", "mp4", "gif"] {
+            let scoped = export_file(&dir, &export_label("drawing", "scenes"), extension);
+            fs::write(&scoped, b"x").unwrap();
+            let name = scoped.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(
+                name.starts_with("export-drawing-scenes-001."),
+                "{extension}: {name}"
+            );
+            let whole = export_file(&dir, &export_label("drawing", "everything"), extension);
+            let name = whole.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(
+                name.starts_with("export-drawing-001."),
+                "{extension}: {name}"
+            );
+        }
         let _ = fs::remove_dir_all(&dir);
     }
 

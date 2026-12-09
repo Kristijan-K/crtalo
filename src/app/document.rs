@@ -365,7 +365,7 @@ pub(super) fn render_png(
         )
         .map_err(|e| e.to_string())?;
         let mut command =
-            std::process::Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+            std::process::Command::new(crate::process::this_program().map_err(|e| e.to_string())?);
         command
             .args([
                 "--headless-document",

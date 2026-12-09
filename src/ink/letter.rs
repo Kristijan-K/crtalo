@@ -17,6 +17,10 @@ const MAX_TEXT: usize = 20_000;
 const ASCENT: f64 = 0.86;
 const LINE: f64 = 1.28;
 const SPACE: f64 = 31.0;
+/// Punctuation narrower than this (in hundredths of the size) is a mark: a stop, a comma, a colon.
+const MARK_WIDTH: f64 = 8.0;
+/// The white a letter keeps after a mark, in hundredths of the size.
+const MARK_GAP: f64 = 3.0;
 /// A nib that suits the letters, as a share of the size.
 const PEN: f64 = 0.075;
 
@@ -408,12 +412,17 @@ struct Placed {
     x: f64,
 }
 
-/// Glyph positions along a line, in glyph units.
+/// Glyph positions along a line, in glyph units. Each glyph is kerned against the ink of every
+/// glyph already placed on the line, not just the one before it: a small mark such as `.` has
+/// ink at one height only, so against its neighbour alone a digit after it could tuck over the
+/// glyph before the mark. Each position depends only on the characters before it.
 fn place(line: &[Cluster]) -> Vec<Placed> {
     let font = font();
     let mut out: Vec<Placed> = Vec::with_capacity(line.len());
-    // Where the last inked glyph sits, and any space since.
-    let mut last: Option<(&Glyph, f64)> = None;
+    // The right edge of all the ink placed so far, at each height bin.
+    let mut edge = [f64::NEG_INFINITY; BINS];
+    // Where the last glyph ends, if it is a narrow mark such as a stop or comma.
+    let mut mark: Option<f64> = None;
     let mut space = 0.0;
     for &cluster in line {
         if cluster.0 == ' ' {
@@ -421,17 +430,24 @@ fn place(line: &[Cluster]) -> Vec<Placed> {
             continue;
         }
         let glyph = font.glyph(cluster.0);
-        let x = match last {
-            None => space - glyph.x0 + 2.0,
-            // The crude box-to-box gap used here before ignored height, so a punctuation mark
-            // whose ink sits away from the baseline (the tail of `;`, the loop of `%`) could
-            // still touch or overlap the next glyph. The same height-aware measure as an ordinary
-            // kern avoids that; the space itself adds on top of it.
-            Some((g, x)) if space > 0.0 => x + g.advance(glyph) + space,
-            Some((g, x)) => x + g.advance(glyph),
+        // The space itself adds on top of the kern.
+        let mut x = if out.is_empty() {
+            space - glyph.x0 + 2.0
+        } else {
+            Glyph::kern(&edge, glyph) + space
         };
+        // The kern works height by height, so a letter may start left of a mark's ink at a height
+        // the mark does not reach (the crossbar of a 4 beside a stop). A letter after a mark starts
+        // to its right, so a digit after a decimal point is never tucked under the point.
+        if let Some(end) = mark {
+            x = x.max(end + MARK_GAP - glyph.x0);
+        }
+        for (reach, right) in edge.iter_mut().zip(glyph.right) {
+            *reach = reach.max(x + right);
+        }
+        let narrow = glyph.x1 - glyph.x0 < MARK_WIDTH && !cluster.0.is_alphanumeric();
+        mark = narrow.then_some(x + glyph.x1);
         space = 0.0;
-        last = Some((glyph, x));
         out.push(Placed { cluster, x });
     }
     out
@@ -497,18 +513,20 @@ impl Glyph {
         g
     }
 
-    /// Distance from this glyph's origin to the next one's, so the white between them is even.
-    fn advance(&self, next: &Glyph) -> f64 {
+    /// Where `next` goes on a line whose placed ink reaches `edge` (its right edge at each height
+    /// bin, in glyph units from the line's origin): the place that keeps the white between them
+    /// even, without tucking it under any of that ink.
+    fn kern(edge: &[f64; BINS], next: &Glyph) -> f64 {
         const FAR: f64 = 25.0;
         const WHITE: f64 = 17.0;
         const CLOSEST: f64 = 10.5;
-        let touching = self.x1 - next.x0;
-        let white = |advance: f64| {
+        let reach = edge.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+        let touching = reach - next.x0;
+        let white = |x: f64| {
             let (mut sum, mut n, mut least) = (0.0, 0.0, f64::INFINITY);
-            for b in 0..BINS {
+            for (b, &r) in edge.iter().enumerate() {
                 // A single-bin vertical margin keeps strokes apart without making
                 // a T's high crossbar collide with the bowl of a lowercase o.
-                let r = self.right[b];
                 let l = next.left[b.saturating_sub(1)..=(b + 1).min(BINS - 1)]
                     .iter()
                     .copied()
@@ -519,7 +537,7 @@ impl Glyph {
                 let gap = if r == f64::NEG_INFINITY || l == f64::INFINITY {
                     FAR
                 } else {
-                    advance + l - r
+                    x + l - r
                 };
                 // Tall strokes need a little more air beside a capital's crossbar
                 // than a short bowl tucked underneath it.
@@ -1081,5 +1099,114 @@ mod tests {
             }
         }
         assert!(!wrap(&"word ".repeat(2_000), 12.0, f32::NAN).is_empty());
+    }
+
+    /// Each glyph's ink as (height band, lowest x, highest x) of its points, in writing order and
+    /// with spaces left out. Written at size 100, so the units are glyph units.
+    fn ink_bands(text: &str) -> Vec<Vec<(i32, f64, f64)>> {
+        let written = letter(text, 100.0);
+        let mut out: Vec<Vec<(i32, f64, f64)>> = Vec::new();
+        for stroke in &written.strokes {
+            if out.len() <= stroke.glyph {
+                out.resize_with(stroke.glyph + 1, Vec::new);
+            }
+            for p in &stroke.points {
+                let y = f64::from(written.ascent) - f64::from(p[1]);
+                let band = ((y - BOTTOM) / BIN).floor() as i32;
+                let x = f64::from(p[0]);
+                match out[stroke.glyph].iter_mut().find(|e| e.0 == band) {
+                    Some(e) => {
+                        e.1 = e.1.min(x);
+                        e.2 = e.2.max(x);
+                    }
+                    None => out[stroke.glyph].push((band, x, x)),
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn no_glyph_runs_over_earlier_ink_at_the_same_height() {
+        // The jitter of a hand moves points by a unit or two.
+        const TOLERANCE: f64 = 2.0;
+        for text in ["1.4 m", "10.25 kg", "3.14", "a.b", "i.j", "1,5", "x: y"] {
+            let bands = ink_bands(text);
+            for j in 1..bands.len() {
+                for i in 0..j {
+                    for &(band, _, hi) in &bands[i] {
+                        if let Some(&(_, lo, _)) = bands[j].iter().find(|e| e.0 == band) {
+                            assert!(
+                                lo >= hi - TOLERANCE,
+                                "{text:?}: glyph {j} starts at {lo:.2}, under glyph {i} which \
+                                 ends at {hi:.2} in band {band}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_digit_after_a_mark_starts_right_of_the_mark() {
+        for text in ["1.4 m", "10.25 kg", "3.14", "a.b", "i.j", "1,5", "x: y"] {
+            let chars: Vec<char> = text.chars().filter(|&c| c != ' ').collect();
+            let bands = ink_bands(text);
+            // The whole of the next glyph's ink starts right of the whole of the mark's ink.
+            let extent = |glyph: &[(i32, f64, f64)]| {
+                glyph
+                    .iter()
+                    .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), e| {
+                        (lo.min(e.1), hi.max(e.2))
+                    })
+            };
+            for k in 0..chars.len() - 1 {
+                if !matches!(chars[k], '.' | ',' | ':') {
+                    continue;
+                }
+                let (_, mark_end) = extent(&bands[k]);
+                let (next_start, _) = extent(&bands[k + 1]);
+                assert!(
+                    next_start > mark_end,
+                    "{text:?}: {} starts at {next_start:.2}, the mark {} ends at {mark_end:.2}",
+                    chars[k + 1],
+                    chars[k]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn ordinary_words_keep_their_width_and_typed_letters_stay_put() {
+        // Widths at size 100 before a glyph was kerned against all the ink on its line, not just
+        // the glyph before it: they moved by well under a per cent.
+        for (text, before) in [
+            ("Hamburgefonstiv", 674.677),
+            ("Fox den", 301.576),
+            ("Payments", 367.700),
+        ] {
+            let now = f64::from(advance(text, 100.0));
+            assert!(
+                (now - before).abs() / before < 0.05,
+                "{text}: {now:.3} was {before:.3}"
+            );
+        }
+        // Writing one character at a time, the letters already written never move.
+        let whole = label_line("1.4 m, 10.25 kg", 20.0);
+        let mut typed = String::new();
+        for c in "1.4 m, 10.25 kg".chars() {
+            typed.push(c);
+            let part = label_line(&typed, 20.0);
+            assert_eq!(
+                whole.strokes[..part.strokes.len()],
+                part.strokes[..],
+                "{typed:?}"
+            );
+            assert!(
+                (advance(&typed, 20.0) - part.width).abs() < 1.0,
+                "{typed:?}"
+            );
+        }
     }
 }

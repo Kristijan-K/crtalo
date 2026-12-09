@@ -57,7 +57,10 @@ pub struct ReplayBar {
     pub duration: f32,
     pub playing: bool,
     pub speed: Speed,
-    /// A hold that replaces every scene's own, in seconds. None keeps each scene's default.
+    /// Whether the pen draws each scene, or the finished drawing is shown on slides. Session only.
+    pub style: Style,
+    /// A hold that replaces every scene's own, in seconds: the hold after drawing in Draw, or the
+    /// time on screen in Slides. None keeps each scene's default.
     pub scene_hold: Option<f32>,
     pub stages: Vec<StageRange>,
     /// The moment at `position`, shown on the canvas.
@@ -80,8 +83,8 @@ pub struct ReplayBar {
 }
 
 impl ReplayBar {
-    /// A replay of `document`. With `canvas`, a drawing with scenes or frames follows them,
-    /// fitted to that canvas; without it the replay keeps one camera.
+    /// A replay of `document` in Draw style. With `canvas`, a drawing with scenes or frames follows
+    /// them, fitted to that canvas; without it the replay keeps one camera.
     fn new(
         document: Document,
         speed: Speed,
@@ -89,6 +92,18 @@ impl ReplayBar {
         mine: Option<crate::ink::HandProfile>,
         dark: bool,
         canvas: Option<[f32; 2]>,
+    ) -> Self {
+        Self::build(document, speed, scene_hold, mine, dark, canvas, Style::Draw)
+    }
+
+    fn build(
+        document: Document,
+        speed: Speed,
+        scene_hold: Option<f32>,
+        mine: Option<crate::ink::HandProfile>,
+        dark: bool,
+        canvas: Option<[f32; 2]>,
+        style: Style,
     ) -> Self {
         let count = scenes::scenes(&document).len();
         let pace = ReplayPace::Speed(speed.multiplier());
@@ -102,7 +117,7 @@ impl ReplayBar {
                 canvas[0] / canvas[1],
                 canvas[0],
                 Rest::Overview,
-                Style::Draw,
+                style,
             )
         });
         let prepared =
@@ -117,6 +132,7 @@ impl ReplayBar {
             duration,
             playing: false,
             speed,
+            style,
             scene_hold,
             stages,
             frame: Document::default(),
@@ -166,29 +182,61 @@ impl ReplayBar {
 
     /// Changes the pace and keeps the same place in the drawing.
     pub fn set_speed(&mut self, speed: Speed) {
-        self.rebuild(speed, self.scene_hold);
+        self.rebuild(speed, self.style, self.scene_hold);
     }
 
     /// Replaces every scene's hold, or restores their own holds with None. Keeps the place.
     pub fn set_hold(&mut self, hold: Option<f32>) {
-        self.rebuild(self.speed, hold);
+        self.rebuild(self.speed, self.style, hold);
     }
 
-    fn rebuild(&mut self, speed: Speed, hold: Option<f32>) {
+    /// The range a hold may take: 0 to 30 seconds after drawing in Draw, and 0.5 to 120 seconds on
+    /// screen in Slides.
+    pub fn hold_range(&self) -> (f32, f32) {
+        match self.style {
+            Style::Draw => (0.0, scenes::MAX_HOLD),
+            Style::Slides => (scenes::MIN_SHOW_FOR, scenes::MAX_SHOW_FOR),
+        }
+    }
+
+    /// Switches between drawing each scene and showing the finished drawing on slides. The scene
+    /// the replay is in stays the one it is in, from its start; each scene's own times apply again,
+    /// since a hold after drawing means nothing as a time on screen.
+    pub fn set_style(&mut self, style: Style) {
+        if style == self.style {
+            return;
+        }
+        let scene = self
+            .scene_starts()
+            .into_iter()
+            .rev()
+            .find(|(_, start)| *start <= self.position + 1e-3)
+            .map(|(index, _)| index);
+        self.rebuild(self.speed, style, None);
+        if let Some(index) = scene
+            && let Some(&(_, start)) = self.scene_starts().iter().find(|(i, _)| *i == index)
+        {
+            self.seek(start);
+        }
+    }
+
+    fn rebuild(&mut self, speed: Speed, style: Style, hold: Option<f32>) {
         let fraction = if self.duration > 0.0 {
             self.position / self.duration
         } else {
             0.0
         };
-        let fresh = ReplayBar::new(
+        let fresh = ReplayBar::build(
             self.document.clone(),
             speed,
             hold,
             self.mine,
             self.dark,
             self.canvas,
+            style,
         );
         self.speed = speed;
+        self.style = style;
         self.scene_hold = hold;
         self.duration = fresh.duration;
         self.stages = fresh.stages;
@@ -288,15 +336,18 @@ impl AppState {
         }
     }
 
-    /// Replaces every scene's hold, or restores their own holds with None.
+    /// Replaces every scene's hold (Draw) or time on screen (Slides), or restores their own with
+    /// None. The value is kept within the range of the current style.
     pub fn set_replay_hold(&mut self, hold: Option<f32>) {
         if let Some(bar) = self.replay_bar.as_mut() {
-            bar.set_hold(hold.map(|h| h.clamp(0.0, scenes::MAX_HOLD)));
+            let (low, high) = bar.hold_range();
+            bar.set_hold(hold.map(|h| h.clamp(low, high)));
         }
     }
 
-    /// Lengthens (steps +1) or shortens (-1) the hold by half a second from the current value,
-    /// where an automatic hold starts from the default. Stops at 0 and 30 seconds.
+    /// Lengthens (steps +1) or shortens (-1) the hold from the current value, where an automatic
+    /// one starts from the scene default (Draw) or the drawing's slide time (Slides). Draw moves
+    /// by half a second and Slides by a second; both keep to half seconds and stay in range.
     pub fn step_replay_hold(&mut self, steps: i32) {
         let Some(bar) = self.replay_bar.as_ref() else {
             return;
@@ -304,9 +355,28 @@ impl AppState {
         if steps == 0 || bar.scene_plan.is_none() {
             return;
         }
-        let current = bar.scene_hold.unwrap_or(scenes::DEFAULT_HOLD);
-        let next = (current + 0.5 * steps as f32).clamp(0.0, scenes::MAX_HOLD);
+        let (low, high) = bar.hold_range();
+        let (default, step) = match bar.style {
+            Style::Draw => (scenes::DEFAULT_HOLD, 0.5),
+            Style::Slides => (
+                scenes::slide_default(&bar.document).unwrap_or(scenes::DEFAULT_SHOW_FOR),
+                1.0,
+            ),
+        };
+        let current = bar.scene_hold.unwrap_or(default);
+        let next = (current + step * steps as f32).clamp(low, high);
         self.set_replay_hold(Some((next * 2.0).round() / 2.0));
+    }
+
+    /// Switches the replay between Draw and Slides, keeping the scene it is in. Session only.
+    pub fn set_replay_style(&mut self, style: Style) {
+        if let Some(bar) = self
+            .replay_bar
+            .as_mut()
+            .filter(|bar| bar.scene_plan.is_some())
+        {
+            bar.set_style(style);
+        }
     }
 
     /// Takes the camera back after the person has panned or zoomed.

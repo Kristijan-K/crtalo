@@ -127,7 +127,7 @@ fn letter() -> Tool {
         title: "Write text",
         read_only: false,
         destructive: false,
-        description: r##"Editable text. at anchors align: top left (default), top centre (center), top right (right). size is letter height. Only when requested. Example: {"text":"Fig. 1","at":[90,720],"size":28}"##,
+        description: r##"Editable handwritten text (font hand only; for typeset text use shapes kind text). at anchors align: top left (default), top centre (center), top right (right). size is letter height. Only when requested. Example: {"text":"Fig. 1","at":[90,720],"size":28}"##,
         schema: object(
             &["text", "at"],
             json!({
@@ -135,7 +135,7 @@ fn letter() -> Tool {
                 "at": point(),
                 "size": number(),
                 "color": text("#rrggbb"),
-                "font": choice(Font::NAMES),
+                "font": {"type":"string","enum":Font::NAMES,"description":"hand only; sans, serif and mono are refused"},
                 "width": {"type":"number","description":"Wrap at this width"},
                 "align": choice(&["left", "center", "right"]),
                 "group": {"type":"string"},

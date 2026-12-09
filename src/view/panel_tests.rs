@@ -2546,3 +2546,148 @@ fn right_side_panels_stay_clear_of_minimap_and_short_windows_hide_minimap() {
         "ai-panel {ai:?} overlaps minimap {minimap:?}"
     );
 }
+
+// ---- Slides: the replay bar chip, the export style and the Scenes panel fields ----
+
+#[test]
+fn the_replay_bar_offers_draw_or_slides_and_slides_hides_the_speed_presets() {
+    let mut s = state();
+    s.store = crate::scene::Store::new(crate::app::tests::slide_deck()).unwrap();
+    s.canvas_size = [640.0, 400.0];
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    rt.state.open_replay();
+    rt.frame(0.02);
+    assert!(has(&rt, "replay-style-draw") && has(&rt, "replay-style-slides"));
+    assert!(has(&rt, "replay-speed-1x"), "Draw has the speed presets");
+
+    click(&mut rt, "replay-style-slides");
+    rt.frame(0.02);
+    assert_eq!(
+        rt.state.replay_bar.as_ref().unwrap().style,
+        crate::scene_plan::Style::Slides
+    );
+    assert!(
+        !has(&rt, "replay-speed-1x"),
+        "Slides draws nothing, so no speed"
+    );
+    assert!(
+        has(&rt, "replay-hold-reset"),
+        "the slide time stepper stays"
+    );
+    // The bar stays inside the window with the chip and the slide time on it.
+    let [x, _, w, _] = rect_of(&rt, "replay-bar");
+    assert!(
+        x >= 0.0 && x + w <= 1440.0,
+        "the bar fits the window: {x} {w}"
+    );
+    let [bx, _, bw, _] = rect_of(&rt, "replay-close");
+    assert!(bx + bw <= x + w, "Close stays inside the bar");
+
+    click(&mut rt, "replay-style-draw");
+    rt.frame(0.02);
+    assert!(has(&rt, "replay-speed-1x"), "Draw brings the speeds back");
+}
+
+#[test]
+fn the_export_dialog_offers_draw_or_slides_for_a_video_that_follows_scenes() {
+    let mut s = state();
+    s.store = crate::scene::Store::new(crate::app::tests::slide_deck()).unwrap();
+    s.open_export(crate::app::ExportFormat::Mp4);
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    rt.frame(0.02);
+    assert!(has(&rt, "export-style-draw") && has(&rt, "export-style-slides"));
+    assert!(
+        has(&rt, "export-scene-hold"),
+        "Draw keeps the hold under the camera"
+    );
+
+    click(&mut rt, "export-style-slides");
+    rt.frame(0.02);
+    assert_eq!(rt.state.export.style, crate::scene_plan::Style::Slides);
+    assert!(has(&rt, "export-pace-natural") && has(&rt, "export-slide-time"));
+    assert!(!has(&rt, "export-speed"), "Slides offers no speed");
+    assert!(!has(&rt, "export-pen"), "nothing is drawn, so no pen");
+    assert!(
+        !has(&rt, "export-scene-hold"),
+        "the slide time is in the REPLAY section"
+    );
+
+    // A length still works, and the field is seconds.
+    click(&mut rt, "export-pace-length");
+    rt.frame(0.02);
+    assert!(has(&rt, "export-seconds"));
+
+    // A PNG has no camera, so no style.
+    click(&mut rt, "export-cancel");
+    let mut s = state();
+    s.store = crate::scene::Store::new(crate::app::tests::slide_deck()).unwrap();
+    s.open_export(crate::app::ExportFormat::Png);
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    rt.frame(0.02);
+    assert!(!has(&rt, "export-style-slides"));
+}
+
+#[test]
+fn the_scenes_panel_sets_each_scenes_show_for_and_the_drawing_slide_time() {
+    let mut s = state();
+    s.layers_panel = true;
+    s.scenes_layer = true;
+    for (id, order, x) in [("a", 1, 0.0), ("b", 2, 400.0), ("c", 3, 800.0)] {
+        s.store
+            .document
+            .elements
+            .push(scene_at(id, order, x, 0.0, 300.0, 188.0));
+    }
+    let mut rt = rt_sized(s, 1440.0, 900.0);
+    assert!(
+        has(&rt, "scene-show-for-1"),
+        "each row shows its time on screen"
+    );
+    assert!(
+        has(&rt, "slides-show-for"),
+        "the drawing's slide time is listed"
+    );
+
+    let steps = history_len(&rt);
+    click(&mut rt, "scene-show-for-more-1");
+    assert_eq!(
+        scene_element(&rt, "a").scene.as_ref().unwrap().show_for,
+        Some(5.5)
+    );
+    assert_eq!(history_len(&rt), steps + 1, "one undo step");
+
+    click(&mut rt, "scene-show-for-reset-1");
+    assert_eq!(
+        scene_element(&rt, "a").scene.as_ref().unwrap().show_for,
+        None
+    );
+
+    click(&mut rt, "slides-show-for-more");
+    assert_eq!(
+        rt.state
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .and_then(|slides| slides.show_for),
+        Some(5.5),
+        "the drawing default is written to meta.slides"
+    );
+    click(&mut rt, "slides-show-for-reset");
+    assert_eq!(crate::scenes::slide_default(&rt.state.store.document), None);
+
+    let panel = rect_of(&rt, "layers-panel");
+    for key in [
+        "scene-show-for-more-1",
+        "scene-show-for-reset-1",
+        "slides-show-for-more",
+        "slides-show-for-reset",
+    ] {
+        let r = rect_of(&rt, key);
+        assert!(
+            r[0] >= panel[0] && r[0] + r[2] <= panel[0] + panel[2] + 0.5,
+            "{key} overflows layers-panel: {r:?} vs {panel:?}"
+        );
+    }
+}

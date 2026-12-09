@@ -231,7 +231,7 @@ fn run(mut command: Command, out: &Path, timeout: Duration) -> Result<(), String
 
 fn program() -> Result<Command, String> {
     Ok(Command::new(
-        std::env::current_exe().map_err(|e| e.to_string())?,
+        crate::process::this_program().map_err(|e| e.to_string())?,
     ))
 }
 

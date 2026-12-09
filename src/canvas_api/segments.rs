@@ -137,7 +137,7 @@ fn join(
     fps: f64,
     jobs: usize,
 ) -> Result<(), String> {
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let exe = crate::process::this_program().map_err(|e| e.to_string())?;
     let parts: Vec<PathBuf> = (0..segments.len()).map(|k| part_path(out, k)).collect();
     let next = AtomicUsize::new(0);
     let stop = AtomicBool::new(false);

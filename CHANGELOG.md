@@ -22,7 +22,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - Feature tags on drawings. A drawing that uses a feature an older build does not know opens read-only in that build, with a note that says what to update. Viewing and export still work, and autosave is off.
 - An OpenDraw app icon: SVG and PNG for Linux, with an `.icns` for the macOS app bundle and an `.ico` for the Windows program.
 - The Help menu's **Check for updates** entry. It checks only when you ask.
-- Slideshow video: `export` with `style: "slides"` (MP4 or GIF with scenes) shows the finished drawing and glides between scenes, each on screen for its slide time, with nothing drawn. `scene_hold` is then the seconds on screen (0.5 to 120), and `seconds` sets the total by scaling every slide. The command line takes `--replay-style slides`. The editor's Export dialog does not offer it yet.
+- Slideshow video: `export` with `style: "slides"` (MP4 or GIF with scenes) shows the finished drawing and glides between scenes, each on screen for its slide time, with nothing drawn. `scene_hold` is then the seconds on screen (0.5 to 120), and `seconds` sets the total by scaling every slide. The command line takes `--replay-style slides`.
+- Slides in the editor. The replay bar has a **Draw / Slides** chip (shown for a replay that follows scenes): Slides hides the speed presets, the Hold stepper becomes **Slide time**, and switching keeps the scene you are in. The Export dialog has **Style: Draw / Slides** under Camera for MP4 and GIF. In Slides, **Own times** (each scene's own slide time) or **Length** sets the length, a **Slide time** field overrides every scene, and the duration preview is the slides' length. Pen tip is not offered, since nothing is drawn. The Scenes panel has **Show for** on each scene and **Slide time** for the drawing (`meta.slides.show_for`); **Auto** gives back the default, five seconds.
 - Scene slide times: a scene can set `show_for` (seconds on screen as a slide, 0.5 to 120, default 5 through the drawing's `meta.slides.show_for`). The `scenes` tool sets it per scene, and `slides: {show_for, auto_advance, loop}` sets the drawing's slide settings, which are saved with the drawing.
 - Presentation auto-advance. File > Present > Auto-advance (saved with the drawing, one undo step) moves the show on after each slide's time. The presenter bar has a play/pause button, a slide-time stepper, a Loop toggle and a thin progress line, and P pauses or resumes the clock. The clock holds during a replay (R) and for 2 seconds after the last laser point. Without Loop the show stops on the last slide with "End · Esc to exit".
 
@@ -35,9 +36,26 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - The **AI** button has moved out of the top-right corner and joined **Beautify** in one AI cluster in the bottom-right corner, beside **?**. The top-right pill is now Settings (⚙) alone, so AI and app preferences are no longer side by side. The button still counts the working jobs (`AI · 2`) and now lights up while they run. Ctrl+K and Ctrl+Enter are unchanged.
 - The File menu's recent drawings are named by their titles, not their file names, so drawings saved as `drawing.rune-canvas.json` no longer all read "drawing". Each row also shows a small preview and how long ago it was opened, and the menu is wider. The Open dialog's preview cards use the same names.
 - Keyboard shortcuts for every remaining Insert item (both direct shortcuts and `/` quick-insert chords), toolbar tools (`B` Stamps, `X` Scene, `1`/`2`/`3` brushes, `[`/`]` stroke width), File menu (`Alt+F` and per-row shortcuts), canvas arrangement (Flip, Lock, Hide, Align, Distribute, Match size, Zoom), and app panels (`Ctrl+,` Settings, `Shift+L` Layers, `Ctrl+Shift+E` Export, `Ctrl+R` Replay, `Ctrl+H` History, `F1` Tutorials).
+- `canvas_open` with an `id` and a `mode` switches the saved drawing to that mode and reports it as `mode`. The mode is saved with the drawing, and the revision does not change. Without `mode` the saved mode stands, as before.
+- An element id and a group name cannot be the same word. A change that would make one (a group named after an element, or an element named after a group, in either order) is refused with a message that says so. A clash a drawing already has is left alone.
+- A paced MP4 or GIF (a length worked out from `speed`, or a slideshow's slides) that runs past 60 seconds says so in the export answer's `notes`, and that `seconds` gives a fixed length.
+- Export file names come from one rule for every format, with the crop and the scope (`export-drawing-scenes-001.mp4`). A test pins it for video as well as stills.
+
+### Fixed
+
+- Scene crops: `look` with a scene id, and `export` with a scene crop or scope, framed the wrong place for any scene that is not at the top-left corner of the drawing. Each now frames exactly its scene, `[x, y, w, h]`.
+- `place` with `chart` as a JSON object sent as a string (the form some MCP clients use) is read as that object, not as source text. `chart_edit` takes the same object as its whole `source`.
+- Renderers and other child processes start after OpenDraw is updated while it is running. On Linux they run `/proc/self/exe`, which is the build that is running, instead of a path that reads `(deleted)` once the file is replaced.
+- `place` with one number as `box` makes a code card and a chart that wide. Before, both came out square. Code keeps its natural height and a chart its default shape.
+- A scene caption no longer repeats the number when the label already starts with it: `1. Hand-drawn` under scene 1 is shown alone.
+
+### Fixed
+
+- The replay bar overlapped the view controls at the bottom left, and with the Draw and Slides chip its last buttons ran past its edge. It is wider for a replay that follows scenes and starts clear of the view controls.
 
 ### Upgrade notes
 
+- A drawing that already uses one word for an element and a group still opens and can be edited. Only a change that makes a new clash is refused.
 - Drawings without slide settings are saved byte-for-byte as before. A drawing that sets `show_for` or `meta.slides` is marked with the `scene-slides` feature tag, so an older build opens it read-only rather than dropping those fields.
 - Run `bin/install` once from your checkout to move to the managed install. After that, use `opendraw update` (or Help > Check for updates in the app).
 - If you already run the headless service from a hand-written systemd unit, `opendraw service install` adopts it: it writes the managed unit in its place and keeps the same port and token file. A unit you have customised is left alone, and the command tells you so.

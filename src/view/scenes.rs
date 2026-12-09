@@ -7,7 +7,7 @@ use super::{Palette, button, small};
 use crate::app::AppState;
 use crate::geometry::Point;
 use crate::scene::{Element, Transition, Viewport};
-use crate::scenes::DEFAULT_HOLD;
+use crate::scenes::{self, DEFAULT_HOLD};
 use rune::tok::type_;
 use rune::{Color, El, LineCap, Shape, canvas, col, el, row, text};
 
@@ -223,6 +223,7 @@ pub(super) fn section(s: &AppState, p: &Palette) -> El {
                 ),
         );
     }
+    body = body.child(drawing_slide_time(s, p));
     let ids = s.scene_ids();
     if ids.is_empty() {
         body = body.child(small(
@@ -236,6 +237,38 @@ pub(super) fn section(s: &AppState, p: &Palette) -> El {
         }
     }
     body
+}
+
+/// The drawing's slide time: how long each scene stays on screen in Slides, unless the scene sets
+/// its own. Default gives the drawing's own time back, five seconds when it has none.
+fn drawing_slide_time(s: &AppState, p: &Palette) -> El {
+    let default = scenes::slide_default(&s.store.document);
+    let shown = scenes::slide_seconds(None, None, default);
+    row()
+        .gap(4.0)
+        .items_center()
+        .child(small(p, "Slide time"))
+        .child(el().grow(1.0))
+        .child(
+            button(p, "−", false)
+                .key("slides-show-for-less")
+                .label("Shorter slide time")
+                .on_press(|s: &mut AppState| s.step_slide_show_for(-1)),
+        )
+        .child(small(p, format!("{shown:.1} s")).key("slides-show-for"))
+        .child(
+            button(p, "+", false)
+                .key("slides-show-for-more")
+                .label("Longer slide time")
+                .on_press(|s: &mut AppState| s.step_slide_show_for(1)),
+        )
+        .child(
+            button(p, "Auto", default.is_none())
+                .key("slides-show-for-reset")
+                .label("Use the default slide time")
+                .help("How long each scene stays on screen in Slides, unless the scene sets its own time. Auto is five seconds.")
+                .on_press(|s: &mut AppState| s.reset_slide_show_for()),
+        )
 }
 
 /// One scene in the Scenes section: its name, reorder and delete buttons, and its transition and
@@ -362,6 +395,37 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
                 .label("Faster drawing")
                 .on_press(move |s: &mut AppState| s.step_scene_speed(&faster, 1)),
         );
+    let shown = scenes::slide_seconds(
+        settings.show_for,
+        None,
+        scenes::slide_default(&s.store.document),
+    );
+    let (shorter, longer, reset) = (id.clone(), id.clone(), id.clone());
+    let show_for_row = row()
+        .gap(4.0)
+        .items_center()
+        .child(small(p, "Show for"))
+        .child(el().grow(1.0))
+        .child(
+            button(p, "−", false)
+                .key(format!("scene-show-for-less-{n}"))
+                .label("Shorter time on screen in Slides")
+                .on_press(move |s: &mut AppState| s.step_scene_show_for(&shorter, -1)),
+        )
+        .child(small(p, format!("{shown:.1} s")).key(format!("scene-show-for-{n}")))
+        .child(
+            button(p, "+", false)
+                .key(format!("scene-show-for-more-{n}"))
+                .label("Longer time on screen in Slides")
+                .on_press(move |s: &mut AppState| s.step_scene_show_for(&longer, 1)),
+        )
+        .child(
+            button(p, "Auto", settings.show_for.is_none())
+                .key(format!("scene-show-for-reset-{n}"))
+                .label("Use the drawing's slide time")
+                .help("The scene uses the drawing's slide time, which is five seconds unless changed.")
+                .on_press(move |s: &mut AppState| s.reset_scene_show_for(&reset)),
+        );
     let selected = s.selected.contains(&id);
     let (select, rename) = (id.clone(), id.clone());
     col()
@@ -378,6 +442,7 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
         .child(top)
         .child(hold_row)
         .child(speed_row)
+        .child(show_for_row)
         .on_press(move |s: &mut AppState| s.select_scene(&select))
         .on_double_press(move |s: &mut AppState| {
             let label = s
