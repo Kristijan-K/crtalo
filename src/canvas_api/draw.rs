@@ -1764,7 +1764,7 @@ mod tests {
         run(
             &mut d,
             "draw",
-            json!({"group":"cat","strokes":[{"id":"cat","points":[[0,0],[10,10]]}]}),
+            json!({"group":"pet","strokes":[{"id":"cat","points":[[0,0],[10,10]]}]}),
         );
         run(
             &mut d,

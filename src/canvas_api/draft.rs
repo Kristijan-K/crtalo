@@ -3,7 +3,7 @@ use super::args::Problems;
 use super::geometry::{self, Rect};
 use super::{Host, Mode, Picture, Profile, look::Snapshot};
 use crate::scene::{Document, Element, Patch, Stage, Store, VERSION, apply_patch, detach_deleted};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -607,6 +607,14 @@ impl Draft {
         if let Err(e) = next.validate() {
             return refuse(e);
         }
+        // An element id and a group name are looked up by the same word, so one name cannot be both.
+        // Only a clash this change makes is refused; one a drawing already had is left alone.
+        let before = name_clashes(&self.document);
+        if let Some(name) = name_clashes(&next).difference(&before).next() {
+            return refuse(format!(
+                "{name:?} would be both an element id and a group name; give the element or the group another name"
+            ));
+        }
         let (delete_ids, upsert_elements) = diff(&self.base, &next);
         // A lock set during this draft protects the element as much as one the person set
         // before it. Unlocking is the one change it accepts.
@@ -701,6 +709,23 @@ pub fn diff(base: &Document, next: &Document) -> (Vec<String>, Vec<Element>) {
     (deleted, changed)
 }
 
+/// Names that are both an element id and a group name in a document. Ids and group names are
+/// both looked up by a word, so a word that is both would point at two things.
+fn name_clashes(document: &Document) -> BTreeSet<String> {
+    let groups: HashSet<&str> = document
+        .elements
+        .iter()
+        .filter_map(|e| e.group.as_deref())
+        .collect();
+    document
+        .elements
+        .iter()
+        .map(|e| e.id.as_str())
+        .filter(|id| groups.contains(id))
+        .map(str::to_owned)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::testing::{Recorder, fails, run};
@@ -708,6 +733,49 @@ mod tests {
     use super::*;
     use crate::scene::{Bindings, Element};
     use serde_json::json;
+
+    #[test]
+    fn an_element_and_a_group_cannot_share_a_name_in_either_order() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        // The element exists, then a group takes its name.
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "fox", "kind": "rect", "at": [0, 0], "box": [50, 50]}]}),
+        );
+        let message = fails(
+            &mut d,
+            "draw",
+            json!({"group": "fox", "strokes": [{"id": "tail", "points": [[0, 0], [10, 10]]}]}),
+        );
+        assert!(
+            message.contains("both an element id and a group name"),
+            "{message}"
+        );
+        assert!(d.document.elements.iter().all(|e| e.group.is_none()));
+        // The group exists, then an element takes its name.
+        run(
+            &mut d,
+            "draw",
+            json!({"group": "head", "strokes": [{"id": "ear", "points": [[0, 0], [10, 10]]}]}),
+        );
+        let message = fails(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "head", "kind": "rect", "at": [0, 0], "box": [50, 50]}]}),
+        );
+        assert!(
+            message.contains("both an element id and a group name"),
+            "{message}"
+        );
+        assert!(d.element("head").is_none());
+        // Names that are only one or the other are fine.
+        run(
+            &mut d,
+            "shapes",
+            json!({"shapes": [{"id": "lamp", "kind": "rect", "at": [0, 0], "box": [50, 50]}]}),
+        );
+    }
 
     fn editor(document: Document, mode: Mode, selection: &[&str]) -> Draft {
         let selection: Vec<String> = selection.iter().map(|s| (*s).to_owned()).collect();
