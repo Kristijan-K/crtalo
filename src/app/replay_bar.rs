@@ -8,7 +8,7 @@ use crate::ink::timeline::StageRange;
 use crate::replay::{self, ReplayPace};
 use crate::scene::{Document, Viewport};
 use crate::scene_frame;
-use crate::scene_plan::{Rest, ScenePlan};
+use crate::scene_plan::{Rest, ScenePlan, Style};
 use crate::scenes;
 use std::time::Instant;
 
@@ -102,6 +102,7 @@ impl ReplayBar {
                 canvas[0] / canvas[1],
                 canvas[0],
                 Rest::Overview,
+                Style::Draw,
             )
         });
         let prepared =
@@ -456,6 +457,7 @@ mod tests {
                 hold: None,
                 speed: None,
                 transition: Transition::Glide,
+                show_for: None,
             });
             e
         };

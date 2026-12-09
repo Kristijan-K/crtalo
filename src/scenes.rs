@@ -12,6 +12,13 @@ pub const DEFAULT_HOLD: f32 = 0.6;
 pub const LAST_HOLD: f32 = 1.2;
 /// The longest hold a scene or a replay may ask for, in seconds.
 pub const MAX_HOLD: f32 = 30.0;
+/// Seconds a scene stays on screen in Slides style and auto-advancing presentation when neither
+/// the scene nor the drawing sets a time.
+pub const DEFAULT_SHOW_FOR: f32 = 5.0;
+/// The shortest time a slide may stay on screen, in seconds.
+pub const MIN_SHOW_FOR: f32 = 0.5;
+/// The longest time a slide may stay on screen, in seconds.
+pub const MAX_SHOW_FOR: f32 = 120.0;
 /// The slowest a drawing may be played, as a multiplier of natural hand pace.
 pub const MIN_SPEED: f32 = 0.25;
 /// The fastest a drawing may be played, as a multiplier of natural hand pace.
@@ -36,11 +43,40 @@ pub struct Scene {
     /// Drawing speed multiplier for this scene, when it sets one explicitly.
     pub speed: Option<f32>,
     pub transition: Transition,
+    /// Seconds the scene stays on screen in Slides style, when the scene sets one explicitly.
+    pub show_for: Option<f32>,
     /// True when the scene is a frame used as a scene because the drawing has no scene elements.
     pub from_frame: bool,
 }
 
+/// The drawing's own default slide time, from `meta.slides`, when it sets one.
+pub fn slide_default(doc: &Document) -> Option<f32> {
+    doc.meta.slides.as_ref().and_then(|s| s.show_for)
+}
+
+/// Seconds a slide stays on screen: `override_`, else the slide's own time, else the drawing's
+/// default, else DEFAULT_SHOW_FOR. A value that is not a number is ignored, and the result is kept
+/// within MIN_SHOW_FOR to MAX_SHOW_FOR. A closing or opening slide that is not a scene passes None
+/// for `own`.
+pub fn slide_seconds(
+    own: Option<f32>,
+    override_: Option<f32>,
+    drawing_default: Option<f32>,
+) -> f32 {
+    let usable = |s: Option<f32>| s.filter(|s| s.is_finite());
+    usable(override_)
+        .or(usable(own))
+        .or(usable(drawing_default))
+        .unwrap_or(DEFAULT_SHOW_FOR)
+        .clamp(MIN_SHOW_FOR, MAX_SHOW_FOR)
+}
+
 impl Scene {
+    /// Seconds this scene stays on screen as a slide. See [`slide_seconds`] for the precedence.
+    pub fn effective_show_for(&self, override_: Option<f32>, drawing_default: Option<f32>) -> f32 {
+        slide_seconds(self.show_for, override_, drawing_default)
+    }
+
     /// Seconds the camera holds on this scene. A replay-level override wins, then the scene's own
     /// hold, then LAST_HOLD for a last scene with no closing overview, else DEFAULT_HOLD.
     pub fn effective_hold(
@@ -86,6 +122,7 @@ pub fn scenes(doc: &Document) -> Vec<Scene> {
                     hold: None,
                     speed: None,
                     transition: Transition::Glide,
+                    show_for: None,
                 };
                 (order, index, scene_of(e, settings, true))
             })
@@ -104,6 +141,7 @@ fn scene_of(e: &Element, settings: SceneSettings, from_frame: bool) -> Scene {
         hold: settings.hold,
         speed: settings.speed,
         transition: settings.transition,
+        show_for: settings.show_for,
         from_frame,
     }
 }
@@ -364,6 +402,7 @@ mod tests {
             hold: None,
             speed: None,
             transition: Transition::Glide,
+            show_for: None,
         });
         e
     }
@@ -701,5 +740,67 @@ mod tests {
         let mut e = Element::new("rect", 0.0, 0.0);
         e.id = "plain".into();
         e
+    }
+
+    fn bare_scene(show_for: Option<f32>) -> Scene {
+        Scene {
+            id: "s".into(),
+            rect: [0.0, 0.0, 100.0, 80.0],
+            order: 1,
+            label: None,
+            hold: None,
+            speed: None,
+            transition: Transition::Glide,
+            show_for,
+            from_frame: false,
+        }
+    }
+
+    #[test]
+    fn a_slide_time_comes_from_the_override_then_the_scene_then_the_drawing_then_five_seconds() {
+        let scene = bare_scene(Some(7.0));
+        assert_eq!(scene.effective_show_for(Some(2.0), Some(9.0)), 2.0);
+        assert_eq!(scene.effective_show_for(None, Some(9.0)), 7.0);
+        let bare = bare_scene(None);
+        assert_eq!(bare.effective_show_for(None, Some(9.0)), 9.0);
+        assert_eq!(bare.effective_show_for(None, None), DEFAULT_SHOW_FOR);
+        assert_eq!(DEFAULT_SHOW_FOR, 5.0);
+        assert_eq!(bare.effective_show_for(Some(f32::NAN), Some(3.0)), 3.0);
+    }
+
+    #[test]
+    fn a_slide_time_is_kept_between_half_a_second_and_two_minutes() {
+        let bare = bare_scene(None);
+        assert_eq!(bare.effective_show_for(Some(0.1), None), MIN_SHOW_FOR);
+        assert_eq!(bare.effective_show_for(Some(500.0), None), MAX_SHOW_FOR);
+        assert_eq!((MIN_SHOW_FOR, MAX_SHOW_FOR), (0.5, 120.0));
+    }
+
+    #[test]
+    fn the_drawing_default_is_read_from_meta_slides() {
+        let mut d = Document::default();
+        assert_eq!(slide_default(&d), None);
+        d.meta.slides = Some(crate::scene::SlideSettings {
+            show_for: Some(4.0),
+            ..Default::default()
+        });
+        assert_eq!(slide_default(&d), Some(4.0));
+        d.meta.slides = Some(Default::default());
+        assert_eq!(slide_default(&d), None);
+    }
+
+    #[test]
+    fn a_scene_element_carries_its_slide_time_into_the_scene() {
+        let mut e = element("s", "scene", 0.0, 0.0, 300.0, 200.0);
+        e.scene = Some(SceneSettings {
+            order: 1,
+            show_for: Some(8.0),
+            ..Default::default()
+        });
+        let d = Document {
+            elements: vec![e],
+            ..Default::default()
+        };
+        assert_eq!(scenes(&d)[0].show_for, Some(8.0));
     }
 }

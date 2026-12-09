@@ -68,6 +68,7 @@ fn kitchen_sink() -> Document {
             hold: Some(1.5),
             speed: Some(0.5),
             transition: Transition::Cut,
+            show_for: Some(6.5),
         }),
         brush: Some(Brush::Marker),
         hand: Some(Hand::Mine),
@@ -153,6 +154,11 @@ fn kitchen_sink() -> Document {
             grid_size: 8.0,
             paper: Some("#fbf8f1".into()),
             palette: vec!["#ff0000".into()],
+            slides: Some(crate::scene::SlideSettings {
+                show_for: Some(4.0),
+                auto_advance: true,
+                looping: true,
+            }),
         },
         viewport: Viewport {
             pan_x: 4.0,
@@ -349,4 +355,24 @@ fn a_known_drawing_reports_no_refusal() {
     let document = Document::default();
     assert!(crate::scene::unknown_features(&document).is_empty());
     assert!(crate::scene::read_only_refusal(&document).is_none());
+}
+
+#[test]
+fn a_drawing_with_slide_settings_records_its_tag_when_it_is_saved() {
+    let mut document = Document::default();
+    document.meta.slides = Some(crate::scene::SlideSettings {
+        show_for: Some(5.0),
+        ..Default::default()
+    });
+    let text =
+        String::from_utf8(persistence::document_bytes(&document).expect("it saves")).unwrap();
+    let saved: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        saved["requires"],
+        serde_json::json!(["scene-slides"]),
+        "{text}"
+    );
+    // This build knows the tag, so the drawing reads back with no feature it cannot handle.
+    let again = persistence::read_document(text.as_bytes()).expect("it reads back");
+    assert!(crate::scene::unknown_features(&again).is_empty());
 }

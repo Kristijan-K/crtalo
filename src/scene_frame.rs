@@ -114,6 +114,7 @@ mod tests {
             hold: None,
             speed: None,
             transition: Transition::Glide,
+            show_for: None,
         });
         e
     }
@@ -143,6 +144,7 @@ mod tests {
             1.6,
             640.0,
             Rest::Overview,
+            crate::scene_plan::Style::Draw,
         )
         .expect("scenes")
     }

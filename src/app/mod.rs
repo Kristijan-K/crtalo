@@ -439,14 +439,21 @@ impl AppState {
                         canvas[0] / canvas[1],
                         canvas[0],
                         headless.replay_rest,
+                        headless.replay_style,
                     )
                 })
-                .flatten()
-                .map(|plan| SceneReplay {
-                    plan,
-                    captions: headless.replay_captions,
-                    dark: headless.dark,
-                });
+                .flatten();
+            if let (Some(plan), crate::replay::ReplayPace::Duration(seconds)) = (&scenes, pace)
+                && let Err(message) = plan.check_seconds(seconds)
+            {
+                eprintln!("OpenDraw: {message}");
+                std::process::exit(2);
+            }
+            let scenes = scenes.map(|plan| SceneReplay {
+                plan,
+                captions: headless.replay_captions,
+                dark: headless.dark,
+            });
             (document, tip, prepared, scenes)
         });
         let mut assets = match (&headless.assets, &file) {

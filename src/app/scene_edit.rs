@@ -53,6 +53,7 @@ pub fn new_scene(order: u32, rect: [f32; 4]) -> Element {
         hold: None,
         speed: None,
         transition: Transition::Glide,
+        show_for: None,
     });
     e
 }

@@ -2977,6 +2977,7 @@ mod timeline_replay_tests {
                 grid_size: 16.0,
                 paper: None,
                 palette: Vec::new(),
+                slides: None,
             },
             viewport: crate::scene::Viewport::default(),
             elements: vec![e],

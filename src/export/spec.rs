@@ -5,7 +5,8 @@
 //! when the current format supports it; [validate] is the final guard for a request assembled
 //! elsewhere.
 
-use crate::scene_plan::Rest;
+use crate::scene_plan::{Rest, Style};
+use crate::scenes::{MAX_HOLD, MAX_SHOW_FOR, MIN_SHOW_FOR};
 
 /// The smallest side of a fixed output, in pixels.
 pub const MIN_SIDE: u32 = 16;
@@ -81,8 +82,11 @@ pub struct Motion {
     pub captions: bool,
     /// What happens to the elements that belong to no scene.
     pub rest: Rest,
-    /// A hold that replaces every scene's own, in seconds.
+    /// A hold that replaces every scene's own, in seconds: the hold after drawing in Draw, or the
+    /// time on screen in Slides.
     pub scene_hold: Option<f32>,
+    /// Whether the pen draws each scene, or the finished drawing is shown on slides.
+    pub style: Style,
 }
 
 impl Motion {
@@ -101,6 +105,10 @@ impl Motion {
             .into();
         if self.captions {
             args.push("--replay-captions".into());
+        }
+        if self.style == Style::Slides {
+            args.push("--replay-style".into());
+            args.push("slides".into());
         }
         if let Some(hold) = self.scene_hold {
             args.push("--replay-hold".into());
@@ -300,10 +308,13 @@ pub struct Checks {
     pub captions: bool,
     /// A drawing speed multiplier for a video: 1 is natural pace.
     pub speed: Option<f32>,
-    /// A hold that replaces every scene's own, in seconds.
+    /// A hold that replaces every scene's own, in seconds: the hold after drawing in Draw, or the
+    /// time on screen in Slides.
     pub scene_hold: Option<f32>,
     /// Whether the caller gave an explicit length, rather than a speed or the default.
     pub seconds_explicit: bool,
+    /// Draw the scenes' ink, or show the finished drawing on slides.
+    pub style: Style,
 }
 
 /// A field name and a sentence a person can act on.
@@ -346,6 +357,26 @@ pub fn validate(checks: &Checks) -> Result<(), Problem> {
     {
         return Err(Problem::new("scale", "Scale must be from 0.05 to 8."));
     }
+    if checks.style == Style::Slides {
+        if !checks.format.is_video() {
+            return Err(Problem::new(
+                "style",
+                "Slides are a video: export MP4 or GIF. For one picture of the finished drawing, use format \"png\".",
+            ));
+        }
+        if !checks.has_scenes {
+            return Err(Problem::new(
+                "style",
+                "Slides show each scene in turn, and this drawing has no scenes or frames. Add scenes, or export a PNG of the whole drawing.",
+            ));
+        }
+        if !checks.camera.follows_scenes(checks.has_scenes) {
+            return Err(Problem::new(
+                "style",
+                "Slides follow scenes, and camera \"fixed\" would be one still frame. Use camera \"scenes\", or export a PNG of the whole drawing.",
+            ));
+        }
+    }
     if checks.camera == Camera::Scenes && !checks.has_scenes {
         return Err(Problem::new(
             "camera",
@@ -366,6 +397,12 @@ pub fn validate(checks: &Checks) -> Result<(), Problem> {
         ));
     }
     if let Some(speed) = checks.speed {
+        if checks.style == Style::Slides {
+            return Err(Problem::new(
+                "speed",
+                "Slides draw nothing; set scene_hold or seconds.",
+            ));
+        }
         if checks.seconds_explicit {
             return Err(Problem::new(
                 "speed",
@@ -383,11 +420,18 @@ pub fn validate(checks: &Checks) -> Result<(), Problem> {
         }
     }
     if let Some(hold) = checks.scene_hold {
-        if !hold.is_finite() || !(0.0..=30.0).contains(&hold) {
-            return Err(Problem::new(
-                "scene_hold",
-                "Scene hold must be 0 to 30 seconds.",
-            ));
+        let (low, high) = match checks.style {
+            Style::Draw => (0.0, MAX_HOLD),
+            Style::Slides => (MIN_SHOW_FOR, MAX_SHOW_FOR),
+        };
+        if !hold.is_finite() || !(low..=high).contains(&hold) {
+            let message = match checks.style {
+                Style::Draw => "Scene hold must be 0 to 30 seconds.".to_string(),
+                Style::Slides => format!(
+                    "In Slides, scene hold is the time each scene stays on screen: {MIN_SHOW_FOR} to {MAX_SHOW_FOR} seconds."
+                ),
+            };
+            return Err(Problem::new("scene_hold", message));
         }
         if !scenes {
             return Err(Problem::new(
@@ -456,7 +500,92 @@ mod tests {
             speed: None,
             scene_hold: None,
             seconds_explicit: true,
+            style: Style::Draw,
         }
+    }
+
+    /// A video of a drawing with scenes, following them, in Slides.
+    fn slides() -> Checks {
+        let mut request = checks(Format::Mp4);
+        request.has_scenes = true;
+        request.camera = Camera::Scenes;
+        request.style = Style::Slides;
+        request.seconds_explicit = false;
+        request
+    }
+
+    #[test]
+    fn slides_need_a_video_that_follows_scenes() {
+        assert!(validate(&slides()).is_ok());
+        let mut gif = slides();
+        gif.format = Format::Gif;
+        assert!(validate(&gif).is_ok());
+
+        let mut no_scenes = slides();
+        no_scenes.has_scenes = false;
+        let problem = validate(&no_scenes).unwrap_err();
+        assert_eq!(problem.field, "style");
+        assert!(problem.message.contains("PNG"), "{}", problem.message);
+
+        let mut fixed = slides();
+        fixed.camera = Camera::Fixed;
+        let problem = validate(&fixed).unwrap_err();
+        assert_eq!(problem.field, "style");
+        assert!(problem.message.contains("PNG"), "{}", problem.message);
+
+        let mut picture = slides();
+        picture.format = Format::Png;
+        assert_eq!(validate(&picture).unwrap_err().field, "style");
+    }
+
+    #[test]
+    fn slides_draw_nothing_so_a_speed_is_refused() {
+        let mut request = slides();
+        request.speed = Some(2.0);
+        let problem = validate(&request).unwrap_err();
+        assert_eq!(problem.field, "speed");
+        assert_eq!(
+            problem.message,
+            "Slides draw nothing; set scene_hold or seconds."
+        );
+    }
+
+    #[test]
+    fn slides_scene_hold_is_a_time_on_screen_from_half_a_second_to_two_minutes() {
+        let mut request = slides();
+        request.scene_hold = Some(0.5);
+        assert!(validate(&request).is_ok());
+        request.scene_hold = Some(120.0);
+        assert!(validate(&request).is_ok());
+        request.scene_hold = Some(0.4);
+        assert_eq!(validate(&request).unwrap_err().field, "scene_hold");
+        request.scene_hold = Some(120.1);
+        assert_eq!(validate(&request).unwrap_err().field, "scene_hold");
+        // Draw keeps its own range: 0 to 30 seconds after the drawing.
+        let mut draw = slides();
+        draw.style = Style::Draw;
+        draw.scene_hold = Some(60.0);
+        assert_eq!(validate(&draw).unwrap_err().field, "scene_hold");
+    }
+
+    #[test]
+    fn motion_names_the_slides_style_only_when_it_is_slides() {
+        let motion = Motion {
+            scenes: true,
+            style: Style::Slides,
+            ..Default::default()
+        };
+        let args = motion.arguments();
+        let at = args
+            .iter()
+            .position(|a| a == "--replay-style")
+            .expect("the style flag");
+        assert_eq!(args[at + 1], "slides");
+        let draw = Motion {
+            scenes: true,
+            ..Default::default()
+        };
+        assert!(!draw.arguments().iter().any(|a| a == "--replay-style"));
     }
 
     #[test]
@@ -581,6 +710,7 @@ mod tests {
             captions: true,
             rest: Rest::First,
             scene_hold: Some(1.5),
+            style: Style::Draw,
         };
         assert_eq!(
             motion.arguments(),

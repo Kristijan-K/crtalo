@@ -507,6 +507,7 @@ mod tests {
             hold: None,
             speed: None,
             transition,
+            show_for: None,
         });
         e
     }
@@ -594,6 +595,7 @@ mod tests {
             hold: None,
             speed: None,
             transition: Transition::Glide,
+            show_for: None,
         });
         s.store.document.elements.push(scene);
         assert_eq!(
