@@ -8,7 +8,7 @@ use crate::version;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "Usage: crtalo install [--from-checkout DIR] [--channel stable|edge|checkout] [--skip-integration]";
+const USAGE: &str = "Usage: crtalo install [--from-checkout DIR] [--channel stable|edge|checkout] [--launcher PATH] [--skip-integration]";
 
 /// Runs `crtalo install ...`. Returns `None` for any other command line, so `main` carries on.
 pub fn run_cli(args: &[String]) -> Option<Result<(), String>> {
@@ -27,6 +27,7 @@ pub fn run_cli(args: &[String]) -> Option<Result<(), String>> {
 pub struct InstallArgs {
     pub from_checkout: Option<PathBuf>,
     pub channel: Option<Channel>,
+    pub launcher: Option<PathBuf>,
     pub skip_integration: bool,
 }
 
@@ -49,6 +50,10 @@ pub fn parse_install_args(args: &[String]) -> Result<InstallArgs, String> {
             "--channel" => {
                 let value = take_value(args, &mut i, inline, &flag)?;
                 parsed.channel = Some(parse_channel(&value)?);
+            }
+            "--launcher" => {
+                let value = take_value(args, &mut i, inline, &flag)?;
+                parsed.launcher = Some(PathBuf::from(value));
             }
             "--skip-integration" => {
                 if inline.is_some() {
@@ -135,7 +140,11 @@ fn run_install(args: &[String]) -> Result<(), String> {
     let scratch = env.crtalo_home.is_some();
     check_build_allowed(cfg!(debug_assertions), scratch)?;
 
-    let dirs = paths::resolve(&env, Platform::current())?;
+    let mut dirs = paths::resolve(&env, Platform::current())?;
+    if let Some(launcher) = parsed.launcher {
+        dirs.launcher = std::path::absolute(&launcher)
+            .map_err(|e| format!("Could not resolve {}: {e}", launcher.display()))?;
+    }
     let current =
         std::env::current_exe().map_err(|e| format!("Could not find the running program: {e}"))?;
     if is_installed_copy(&current, &dirs.launcher) {
@@ -152,9 +161,16 @@ fn run_install(args: &[String]) -> Result<(), String> {
         ),
         None => None,
     };
-    // On Windows the console shim is built beside the program, so it is found next to the running binary.
+    // On Windows the console shim is beside the program (crtalo-cli.exe in target/, crtalo.com in zips).
     let shim = if cfg!(windows) {
-        current.parent().map(|dir| dir.join("crtalo-cli.exe"))
+        current.parent().map(|dir| {
+            let cli = dir.join("crtalo-cli.exe");
+            if cli.is_file() {
+                cli
+            } else {
+                dir.join("crtalo.com")
+            }
+        })
     } else {
         None
     };

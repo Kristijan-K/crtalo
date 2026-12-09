@@ -11,7 +11,7 @@ use rune::{Color, El, col, el, row, text};
 fn phase_label(phase: &str) -> &'static str {
     match phase {
         "fetch" => "Fetch the new version",
-        "build" => "Build (the first build can take many minutes)",
+        "build" => "Download or build the new version",
         "verify" => "Verify the new build",
         "switch" => "Switch to the new build",
         "migrate" => "Migrate your files",
@@ -89,7 +89,7 @@ fn check_section(s: &AppState, p: &Palette) -> El {
             .gap(10.0)
             .child(body(
                 p,
-                "Crtalo checks for a newer release only when you ask. A check reads the release tags; it installs nothing.",
+                "Crtalo checks for a newer release only when you ask. A check reads the latest releases; it installs nothing.",
             ))
             .child(check_button(p)),
         Check::Checking => col()
@@ -135,7 +135,7 @@ fn check_section(s: &AppState, p: &Palette) -> El {
                     .child(spacer()),
             ).child(small(
                 p,
-                "The update builds in its own copy and runs in the background, so you can keep working. A first build can take many minutes.",
+                "The update downloads and verifies in the background, so you can keep working.",
             ))
         }
     }

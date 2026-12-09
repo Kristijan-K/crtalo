@@ -111,7 +111,7 @@ pub fn install(dirs: &Dirs, opts: &InstallOptions) -> Result<Outcome, String> {
             };
             (dirty, Some(source))
         }
-        None => (false, None),
+        None => (false, existing.and_then(|m| m.source)),
     };
 
     let record = Manifest {
@@ -212,6 +212,54 @@ pub fn bundle_root(launcher: &Path) -> Option<PathBuf> {
         .ancestors()
         .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("app")))
         .map(Path::to_path_buf)
+}
+
+/// Synthesizes a `Manifest` for a release build running from an installed location (such as
+/// `%LOCALAPPDATA%\Programs\Crtalo\crtalo.exe`, `~/.local/bin/crtalo`, or `/Applications/Crtalo.app`)
+/// when no `install.json` exists yet.
+pub fn implicit_manifest(dirs: &Dirs, current_exe: &Path) -> Option<Manifest> {
+    implicit_manifest_for(
+        dirs,
+        current_exe,
+        !cfg!(debug_assertions),
+        cfg!(target_os = "macos"),
+    )
+}
+
+pub(crate) fn implicit_manifest_for(
+    dirs: &Dirs,
+    current_exe: &Path,
+    release_build: bool,
+    is_macos: bool,
+) -> Option<Manifest> {
+    if !release_build {
+        return None;
+    }
+    let matches_launcher = {
+        let cur = fs::canonicalize(current_exe).unwrap_or_else(|_| current_exe.to_path_buf());
+        let expected = fs::canonicalize(&dirs.launcher).unwrap_or_else(|_| dirs.launcher.clone());
+        if cfg!(windows) {
+            cur.to_string_lossy()
+                .eq_ignore_ascii_case(&expected.to_string_lossy())
+        } else {
+            cur == expected
+        }
+    };
+    let in_macos_bundle = is_macos && bundle_root(current_exe).is_some();
+    if !matches_launcher && !in_macos_bundle {
+        return None;
+    }
+    Some(Manifest {
+        manifest: manifest::MANIFEST_VERSION,
+        version: version::VERSION.to_string(),
+        commit: version::COMMIT.to_string(),
+        channel: Channel::Stable,
+        dirty: false,
+        source: None,
+        launcher: current_exe.to_path_buf(),
+        previous: vec![],
+        installed_at: String::new(),
+    })
 }
 
 /// Builds `<bundle>.new` with the program, `Info.plist` and icon, signs it when asked, and swaps it in for

@@ -384,8 +384,14 @@ impl UpdateState {
         };
         self.seen_mtime = modified(&manifest::path(&dirs));
         match manifest::load(&dirs) {
-            Ok(found) => {
-                self.manifest = found;
+            Ok(Some(found)) => {
+                self.manifest = Some(found);
+                self.manifest_error = None;
+            }
+            Ok(None) => {
+                self.manifest = std::env::current_exe()
+                    .ok()
+                    .and_then(|exe| crate::install::implicit_manifest(&dirs, &exe));
                 self.manifest_error = None;
             }
             Err(e) => {

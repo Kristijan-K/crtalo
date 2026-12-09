@@ -230,6 +230,7 @@ fn the_check_json_has_exactly_the_shape_the_app_reads() {
         commit: "e4f5a6b".to_string(),
         notes: "- new".to_string(),
         downgrade: false,
+        release: None,
     };
     let value = check_json(Some(&installed), Some(&candidate), None);
     let mut top: Vec<String> = value
@@ -440,6 +441,8 @@ fn the_switch_runs_install_then_migrate_then_reports_whether_chats_need_reload()
     let plan = Plan {
         channel: Channel::Stable,
         build_dir: build.clone(),
+        from_checkout: true,
+        target_launcher: None,
         candidate: None,
     };
     let prepared = Prepared {
@@ -500,6 +503,8 @@ fn a_failed_migration_rolls_back_to_the_kept_build_and_says_so() {
     let plan = Plan {
         channel: Channel::Stable,
         build_dir: build.clone(),
+        from_checkout: true,
+        target_launcher: None,
         candidate: None,
     };
     let prepared = Prepared {
@@ -590,4 +595,214 @@ fn pinned_channel_reads_a_plain_toolchain_name() {
         pinned_channel("[toolchain]\nchannel = \"1.98; rm -rf\"\n"),
         None
     );
+}
+
+#[test]
+fn github_repo_parses_https_and_ssh_remotes() {
+    assert_eq!(
+        github_repo("https://github.com/Kristijan-K/crtalo.git").as_deref(),
+        Some("Kristijan-K/crtalo")
+    );
+    assert_eq!(
+        github_repo("git@github.com:Kristijan-K/crtalo.git").as_deref(),
+        Some("Kristijan-K/crtalo")
+    );
+    assert_eq!(github_repo("/local/repo.git"), None);
+}
+
+#[test]
+fn find_release_candidate_picks_newest_complete_release_for_platform() {
+    let releases = json!([
+        {
+            "tag_name": "v0.4.0",
+            "draft": false,
+            "prerelease": true,
+            "body": "rc",
+            "assets": [
+                {"name": "Crtalo-0.4.0-macos-arm64.dmg", "browser_download_url": "https://example.invalid/0.4.0.dmg"},
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/0.4.0.sha"}
+            ]
+        },
+        {
+            "tag_name": "v0.3.1",
+            "draft": false,
+            "prerelease": false,
+            "body": "still uploading",
+            "assets": [
+                {"name": "Crtalo-0.3.1-macos-arm64.dmg", "browser_download_url": "https://example.invalid/0.3.1.dmg"}
+            ]
+        },
+        {
+            "tag_name": "v0.3.0",
+            "draft": false,
+            "prerelease": false,
+            "body": "Bug fixes",
+            "assets": [
+                {"name": "Crtalo-0.3.0-macos-arm64.dmg", "browser_download_url": "https://example.invalid/0.3.0.dmg"},
+                {"name": "crtalo-0.3.0-windows-x86_64.zip", "browser_download_url": "https://example.invalid/0.3.0.zip"},
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/0.3.0.sha"}
+            ]
+        }
+    ])
+    .to_string();
+
+    let mac = find_release_candidate(&releases, "0.2.0", None, "macos", "aarch64")
+        .expect("ok")
+        .expect("v0.3.0 picked");
+    assert_eq!(mac.version, "0.3.0");
+    assert_eq!(mac.notes, "Bug fixes");
+    assert_eq!(
+        mac.release.as_ref().unwrap().name,
+        "Crtalo-0.3.0-macos-arm64.dmg"
+    );
+
+    let win = find_release_candidate(&releases, "0.2.0", None, "windows", "x86_64")
+        .expect("ok")
+        .expect("windows zip picked");
+    assert_eq!(
+        win.release.as_ref().unwrap().name,
+        "crtalo-0.3.0-windows-x86_64.zip"
+    );
+
+    let same = find_release_candidate(&releases, "0.3.0", None, "windows", "x86_64").expect("ok");
+    assert!(same.is_none());
+}
+
+#[test]
+fn sha256sums_parser_and_file_verifier_enforce_exact_hash() {
+    let root = scratch("sha256");
+    let file = root.join("crtalo-0.3.0-linux-x86_64.tar.gz");
+    write(&file, "abc");
+    let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let sums = format!(
+        "0000000000000000000000000000000000000000000000000000000000000000  other.zip\n{digest}  ./crtalo-0.3.0-linux-x86_64.tar.gz\n"
+    );
+    let parsed = parse_sha256sums(&sums, "crtalo-0.3.0-linux-x86_64.tar.gz").expect("found");
+    assert_eq!(parsed, digest);
+    verify_file_sha256(&file, &parsed).expect("matches");
+    let bad = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff";
+    assert!(verify_file_sha256(&file, bad).is_err());
+    let _ = fs::remove_dir_all(root);
+}
+
+struct MockReleases {
+    releases_json: String,
+    sha256sums: String,
+    archive_bytes: Vec<u8>,
+}
+
+impl Releases for MockReleases {
+    fn list_releases(&self, _repo: &str) -> Result<String, String> {
+        Ok(self.releases_json.clone())
+    }
+    fn fetch_text(&self, _url: &str) -> Result<String, String> {
+        Ok(self.sha256sums.clone())
+    }
+    fn download(&self, _url: &str, dest: &Path) -> Result<(), String> {
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(dest, &self.archive_bytes).map_err(|e| e.to_string())
+    }
+}
+
+#[test]
+fn release_without_source_checkout_checks_and_updates_via_github_releases() {
+    let root = scratch("release-update");
+    let dirs = dirs_in(&root);
+    write(&dirs.launcher, "old");
+    let manifest = Manifest {
+        manifest: 1,
+        version: "0.2.0".to_string(),
+        commit: "a1b2c3d".to_string(),
+        channel: Channel::Stable,
+        dirty: false,
+        source: None,
+        launcher: dirs.launcher.clone(),
+        previous: Vec::new(),
+        installed_at: "2026-12-09T10:00:00Z".to_string(),
+    };
+    manifest::save(&dirs, &manifest).unwrap();
+
+    let asset_name =
+        release_asset_name("0.3.0", std::env::consts::OS, std::env::consts::ARCH).expect("asset");
+    let archive_bytes = b"fake-archive".to_vec();
+    let digest =
+        Sha256::digest(&archive_bytes)
+            .iter()
+            .fold(String::with_capacity(64), |mut out, b| {
+                let _ = write!(out, "{b:02x}");
+                out
+            });
+    let releases = MockReleases {
+        releases_json: json!([{
+            "tag_name": "v0.3.0",
+            "draft": false,
+            "prerelease": false,
+            "body": "Faster updates",
+            "assets": [
+                {"name": asset_name, "browser_download_url": "https://example.invalid/pkg"},
+                {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.invalid/sums"}
+            ]
+        }])
+        .to_string(),
+        sha256sums: format!("{digest}  {asset_name}\n"),
+        archive_bytes,
+    };
+
+    let check_args = UpdateArgs {
+        check: true,
+        json: true,
+        ..Default::default()
+    };
+    let script = Script::new(Vec::new());
+    let mut out = Vec::new();
+    let mut reporter = Reporter::new(true, &mut out, None);
+    let mut ask = |_: &str| true;
+    run_with_releases(
+        &dirs,
+        &check_args,
+        &script,
+        &releases,
+        &mut reporter,
+        false,
+        &mut ask,
+    )
+    .expect("check");
+    drop(reporter);
+    let report: Value = serde_json::from_slice(&out).expect("json");
+    assert_eq!(report["available"]["version"], "0.3.0");
+    assert_eq!(report["available"]["notes"], "Faster updates");
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn implicit_manifest_only_applies_to_installed_release_paths() {
+    let root = scratch("implicit-manifest");
+    let dirs = dirs_in(&root);
+    write(&dirs.launcher, "bin");
+    assert!(
+        crate::install::implicit_manifest_for(&dirs, &dirs.launcher, false, false).is_none(),
+        "debug builds never synthesize a manifest"
+    );
+    let m = crate::install::implicit_manifest_for(&dirs, &dirs.launcher, true, false)
+        .expect("installed launcher gets stable fallback");
+    assert_eq!(m.channel, Channel::Stable);
+    assert_eq!(m.launcher, dirs.launcher);
+
+    let checkout_bin = root.join("target/release/crtalo");
+    write(&checkout_bin, "bin");
+    assert!(
+        crate::install::implicit_manifest_for(&dirs, &checkout_bin, true, false).is_none(),
+        "uninstalled target binary gets no manifest"
+    );
+
+    let mac_app = root.join("Applications/Crtalo.app/Contents/MacOS/crtalo");
+    write(&mac_app, "bin");
+    assert!(
+        crate::install::implicit_manifest_for(&dirs, &mac_app, true, true).is_some(),
+        "macOS .app bundle gets stable fallback"
+    );
+    let _ = fs::remove_dir_all(root);
 }

@@ -12,9 +12,12 @@ use crate::paths::{self, Dirs};
 use crate::service_manager::{self, Restart};
 use crate::setup_assistant;
 use crate::version;
+use serde::Deserialize;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -68,6 +71,110 @@ impl From<String> for Failed {
 
 type Step<T> = Result<T, Failed>;
 
+const DEFAULT_GITHUB_REPO: &str = "Kristijan-K/crtalo";
+const RELEASES_TIMEOUT: Duration = Duration::from_secs(30);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// A prebuilt release archive published on GitHub Releases along with its checksums file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseAsset {
+    pub name: String,
+    pub download_url: String,
+    pub sha256_url: String,
+}
+
+/// Fetches GitHub release metadata and downloadable release archives. Tests pass an in-memory mock.
+pub trait Releases {
+    fn list_releases(&self, repo: &str) -> Result<String, String>;
+    fn fetch_text(&self, url: &str) -> Result<String, String>;
+    fn download(&self, url: &str, dest: &Path) -> Result<(), String>;
+}
+
+/// Live GitHub Releases client backed by `reqwest::blocking`.
+pub struct GitHubReleases;
+
+impl GitHubReleases {
+    fn client(&self, timeout: Duration) -> Result<reqwest::blocking::Client, String> {
+        reqwest::blocking::Client::builder()
+            .timeout(timeout)
+            .user_agent(format!("crtalo/{}", version::VERSION))
+            .build()
+            .map_err(|e| format!("Could not start the download client: {e}"))
+    }
+}
+
+impl Releases for GitHubReleases {
+    fn list_releases(&self, repo: &str) -> Result<String, String> {
+        let url = format!("https://api.github.com/repos/{repo}/releases?per_page=30");
+        let response = self
+            .client(RELEASES_TIMEOUT)?
+            .get(&url)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .map_err(|e| format!("Could not reach GitHub releases ({url}): {e}"))?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "GitHub releases returned HTTP {} for {url}.",
+                response.status()
+            ));
+        }
+        response
+            .text()
+            .map_err(|e| format!("Could not read GitHub releases: {e}"))
+    }
+
+    fn fetch_text(&self, url: &str) -> Result<String, String> {
+        let response = self
+            .client(RELEASES_TIMEOUT)?
+            .get(url)
+            .send()
+            .map_err(|e| format!("Could not fetch {url}: {e}"))?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "Download of {url} returned HTTP {}.",
+                response.status()
+            ));
+        }
+        response
+            .text()
+            .map_err(|e| format!("Could not read {url}: {e}"))
+    }
+
+    fn download(&self, url: &str, dest: &Path) -> Result<(), String> {
+        let mut response = self
+            .client(DOWNLOAD_TIMEOUT)?
+            .get(url)
+            .send()
+            .map_err(|e| format!("Could not download {url}: {e}"))?;
+        if !response.status().is_success() {
+            return Err(format!(
+                "Download of {url} returned HTTP {}.",
+                response.status()
+            ));
+        }
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Could not create {}: {e}", parent.display()))?;
+        }
+        let part = dest.with_extension("part");
+        let result = (|| -> Result<(), String> {
+            let mut file = File::create(&part)
+                .map_err(|e| format!("Could not create {}: {e}", part.display()))?;
+            std::io::copy(&mut response, &mut file)
+                .map_err(|e| format!("Could not write {}: {e}", part.display()))?;
+            file.sync_all()
+                .map_err(|e| format!("Could not flush {}: {e}", part.display()))?;
+            fs::rename(&part, dest)
+                .map_err(|e| format!("Could not finish {}: {e}", dest.display()))?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&part);
+        }
+        result
+    }
+}
+
 /// A newer build that can be installed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
@@ -82,6 +189,8 @@ pub struct Candidate {
     pub notes: String,
     /// True when the candidate is older than the installed build, which only `--to` can pick.
     pub downgrade: bool,
+    /// Present when this update comes from a prebuilt GitHub Release archive instead of building from source.
+    pub release: Option<ReleaseAsset>,
 }
 
 /// What the updater worked out before it builds anything.
@@ -89,6 +198,8 @@ pub struct Candidate {
 pub struct Plan {
     pub channel: Channel,
     pub build_dir: PathBuf,
+    pub from_checkout: bool,
+    pub target_launcher: Option<PathBuf>,
     pub candidate: Option<Candidate>,
 }
 
@@ -360,10 +471,24 @@ pub fn run_with(
     terminal: bool,
     ask: &mut dyn FnMut(&str) -> bool,
 ) -> Result<(), String> {
+    let releases = GitHubReleases;
+    run_with_releases(dirs, parsed, exec, &releases, reporter, terminal, ask)
+}
+
+/// Same as `run_with`, with an injectable GitHub Releases client for tests.
+pub fn run_with_releases(
+    dirs: &Dirs,
+    parsed: &UpdateArgs,
+    exec: &dyn Exec,
+    releases: &dyn Releases,
+    reporter: &mut Reporter,
+    terminal: bool,
+    ask: &mut dyn FnMut(&str) -> bool,
+) -> Result<(), String> {
     if parsed.check {
-        return check(dirs, parsed, exec, reporter);
+        return check(dirs, parsed, exec, releases, reporter);
     }
-    let outcome = update(dirs, parsed, exec, reporter, terminal, ask);
+    let outcome = update(dirs, parsed, exec, releases, reporter, terminal, ask);
     match outcome {
         Ok(()) => Ok(()),
         Err(failed) => {
@@ -378,19 +503,29 @@ pub fn run_with(
     }
 }
 
+fn load_manifest(dirs: &Dirs) -> Result<Option<Manifest>, String> {
+    if let Some(m) = manifest::load(dirs)? {
+        return Ok(Some(m));
+    }
+    Ok(std::env::current_exe()
+        .ok()
+        .and_then(|exe| super::implicit_manifest(dirs, &exe)))
+}
+
 /// `update --check`: reports what is installed and what is available. Builds nothing.
 fn check(
     dirs: &Dirs,
     parsed: &UpdateArgs,
     exec: &dyn Exec,
+    releases: &dyn Releases,
     reporter: &mut Reporter,
 ) -> Result<(), String> {
-    let manifest = match manifest::load(dirs) {
+    let manifest = match load_manifest(dirs) {
         Ok(Some(manifest)) => manifest,
         Ok(None) => return check_failed(reporter, None, NOT_INSTALLED.to_string()),
         Err(e) => return check_failed(reporter, None, e),
     };
-    match plan(&manifest, parsed, exec, reporter) {
+    match plan(dirs, &manifest, parsed, exec, releases, reporter) {
         Ok(plan) => {
             match &plan.candidate {
                 Some(candidate) => {
@@ -465,24 +600,236 @@ pub fn check_json(
     })
 }
 
-/// Works out the channel and the candidate. Fetches the build checkout and reads its tags or branch. Refuses
-/// an unsigned release when signers are set up. Builds nothing.
+/// Parses `owner/repo` from a GitHub HTTPS or SSH remote URL.
+pub fn github_repo(remote: &str) -> Option<String> {
+    let trimmed = remote.trim().trim_end_matches('/').trim_end_matches(".git");
+    let path = trimmed
+        .strip_prefix("https://github.com/")
+        .or_else(|| trimmed.strip_prefix("http://github.com/"))
+        .or_else(|| trimmed.strip_prefix("git@github.com:"))
+        .or_else(|| trimmed.strip_prefix("ssh://git@github.com/"))?;
+    let mut parts = path.split('/');
+    let owner = parts.next().filter(|s| !s.is_empty())?;
+    let repo = parts.next().filter(|s| !s.is_empty())?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some(format!("{owner}/{repo}"))
+}
+
+/// The expected GitHub Release archive name for `version` on `(os, arch)`.
+pub fn release_asset_name(version: &str, os: &str, arch: &str) -> Option<String> {
+    match (os, arch) {
+        ("linux", "x86_64") => Some(format!("crtalo-{version}-linux-x86_64.tar.gz")),
+        ("macos", "aarch64") => Some(format!("Crtalo-{version}-macos-arm64.dmg")),
+        ("macos", "x86_64") => Some(format!("Crtalo-{version}-macos-x86_64.dmg")),
+        ("windows", "x86_64") => Some(format!("crtalo-{version}-windows-x86_64.zip")),
+        _ => None,
+    }
+}
+
+#[derive(Deserialize)]
+struct GitHubRelease {
+    tag_name: String,
+    #[serde(default)]
+    draft: bool,
+    #[serde(default)]
+    prerelease: bool,
+    #[serde(default)]
+    body: String,
+    #[serde(default)]
+    assets: Vec<GitHubAsset>,
+}
+
+#[derive(Deserialize)]
+struct GitHubAsset {
+    name: String,
+    browser_download_url: String,
+}
+
+/// Picks the newest GitHub Release (or `--to` release) that ships an asset for `(os, arch)` and `SHA256SUMS.txt`.
+pub fn find_release_candidate(
+    releases_json: &str,
+    installed: &str,
+    to: Option<&str>,
+    os: &str,
+    arch: &str,
+) -> Result<Option<Candidate>, String> {
+    let releases: Vec<GitHubRelease> = serde_json::from_str(releases_json)
+        .map_err(|e| format!("Could not read GitHub releases: {e}"))?;
+    let mut best: Option<((u64, u64, u64), Candidate)> = None;
+    for release in releases {
+        if release.draft || release.prerelease {
+            continue;
+        }
+        let Some(triple) = parse_tag(&release.tag_name) else {
+            continue;
+        };
+        if let Some(target_tag) = to {
+            if release.tag_name != target_tag {
+                continue;
+            }
+            if installed_triple(installed) == Some(triple) {
+                return Ok(None);
+            }
+        } else if installed_triple(installed).is_some_and(|now| triple <= now) {
+            continue;
+        }
+        let ver = release.tag_name.trim_start_matches('v').to_string();
+        let Some(asset_name) = release_asset_name(&ver, os, arch) else {
+            continue;
+        };
+        let Some(asset) = release.assets.iter().find(|a| a.name == asset_name) else {
+            continue;
+        };
+        let Some(sums) = release.assets.iter().find(|a| a.name == "SHA256SUMS.txt") else {
+            continue;
+        };
+        let downgrade = installed_triple(installed).is_some_and(|now| now > triple);
+        let notes = release.body.trim().to_string();
+        let candidate = Candidate {
+            channel: Channel::Stable,
+            version: ver,
+            reference: release.tag_name.clone(),
+            commit: String::new(),
+            notes,
+            downgrade,
+            release: Some(ReleaseAsset {
+                name: asset.name.clone(),
+                download_url: asset.browser_download_url.clone(),
+                sha256_url: sums.browser_download_url.clone(),
+            }),
+        };
+        if best.as_ref().is_none_or(|(prev, _)| triple > *prev) {
+            best = Some((triple, candidate));
+        }
+    }
+    Ok(best.map(|(_, candidate)| candidate))
+}
+
+/// Extracts the lowercase 64-hex sha256 for `filename` from a `SHA256SUMS.txt` file.
+pub fn parse_sha256sums(text: &str, filename: &str) -> Option<String> {
+    for line in text.lines() {
+        let trimmed = line.trim();
+        let Some((hash, rest)) = trimmed.split_once(char::is_whitespace) else {
+            continue;
+        };
+        let name = rest.trim().trim_start_matches('*').trim_start_matches("./");
+        if name == filename && hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Some(hash.to_ascii_lowercase());
+        }
+    }
+    None
+}
+
+fn verify_file_sha256(path: &Path, expected_hex: &str) -> Result<(), String> {
+    let mut file =
+        File::open(path).map_err(|e| format!("Could not open {}: {e}", path.display()))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file
+            .read(&mut buf)
+            .map_err(|e| format!("Could not read {}: {e}", path.display()))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let actual = hasher
+        .finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut out, b| {
+            let _ = write!(out, "{b:02x}");
+            out
+        });
+    if actual != expected_hex.to_ascii_lowercase() {
+        return Err(format!(
+            "Checksum mismatch for {}: expected {expected_hex}, got {actual}.",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+/// Works out the channel and the candidate. For stable installs, prefers prebuilt GitHub Releases and falls
+/// back to the source checkout when recorded. Builds nothing.
 fn plan(
+    dirs: &Dirs,
     manifest: &Manifest,
     parsed: &UpdateArgs,
     exec: &dyn Exec,
+    releases: &dyn Releases,
     reporter: &mut Reporter,
 ) -> Step<Plan> {
     let channel = resolve_channel(manifest, parsed)?;
-    let source = manifest.source.clone().ok_or_else(|| {
-        "This install has no source to update from. Run bin/install in your checkout again."
-            .to_string()
-    })?;
     if parsed.to.is_some() && channel != Channel::Stable {
         return Err("--to only applies to the stable channel."
             .to_string()
             .into());
     }
+    let target_launcher = (!manifest.launcher.as_os_str().is_empty()
+        && manifest.launcher != dirs.launcher)
+        .then(|| manifest.launcher.clone());
+
+    if channel == Channel::Stable {
+        let repo = match &manifest.source {
+            Some(source) => github_repo(&source.remote),
+            None => Some(DEFAULT_GITHUB_REPO.to_string()),
+        };
+        if let Some(repo) = repo {
+            match releases.list_releases(&repo).and_then(|json| {
+                find_release_candidate(
+                    &json,
+                    &manifest.version,
+                    parsed.to.as_deref(),
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                )
+            }) {
+                Ok(Some(candidate)) => {
+                    return Ok(Plan {
+                        channel,
+                        build_dir: manifest
+                            .source
+                            .as_ref()
+                            .map(|s| s.build_dir.clone())
+                            .unwrap_or_default(),
+                        from_checkout: false,
+                        target_launcher,
+                        candidate: Some(candidate),
+                    });
+                }
+                Ok(None) if manifest.source.is_none() => {
+                    if let Some(tag) = parsed.to.as_deref()
+                        && installed_triple(&manifest.version) != parse_tag(tag)
+                    {
+                        return Err(format!(
+                            "There is no published release {tag} with a prebuilt package for this system."
+                        )
+                        .into());
+                    }
+                    return Ok(Plan {
+                        channel,
+                        build_dir: PathBuf::new(),
+                        from_checkout: false,
+                        target_launcher,
+                        candidate: None,
+                    });
+                }
+                Ok(None) => {}
+                Err(err) if manifest.source.is_none() => return Err(err.into()),
+                Err(err) => reporter.warn(&format!(
+                    "Could not check prebuilt releases ({err}); checking source tags instead."
+                )),
+            }
+        }
+    }
+
+    let source = manifest.source.clone().ok_or_else(|| {
+        "This install has no source to update from. Run bin/install in your checkout again."
+            .to_string()
+    })?;
     ensure_checkout(exec, &source)?;
     let build = source.build_dir.clone();
     let candidate = find_candidate(
@@ -498,6 +845,8 @@ fn plan(
     Ok(Plan {
         channel,
         build_dir: build,
+        from_checkout: true,
+        target_launcher,
         candidate,
     })
 }
@@ -609,6 +958,7 @@ pub fn find_candidate(
                 commit,
                 notes,
                 downgrade,
+                release: None,
             }))
         }
         Channel::Edge => {
@@ -630,6 +980,7 @@ pub fn find_candidate(
                 commit,
                 notes,
                 downgrade: false,
+                release: None,
             }))
         }
         Channel::Checkout => Err(
@@ -790,13 +1141,14 @@ fn update(
     dirs: &Dirs,
     parsed: &UpdateArgs,
     exec: &dyn Exec,
+    releases: &dyn Releases,
     reporter: &mut Reporter,
     terminal: bool,
     ask: &mut dyn FnMut(&str) -> bool,
 ) -> Step<()> {
-    let manifest = manifest::load(dirs)?.ok_or_else(|| NOT_INSTALLED.to_string())?;
+    let manifest = load_manifest(dirs)?.ok_or_else(|| NOT_INSTALLED.to_string())?;
     reporter.phase("fetch", "Fetching the release list...");
-    let plan = plan(&manifest, parsed, exec, reporter)?;
+    let plan = plan(dirs, &manifest, parsed, exec, releases, reporter)?;
     let Some(candidate) = plan.candidate.clone() else {
         let text = format!(
             "Up to date ({}, {})",
@@ -832,7 +1184,7 @@ fn update(
         &format!("Found {} ({}).", candidate.version, candidate.reference),
     );
 
-    let prepared = prepare(dirs, &plan, &candidate, exec, reporter)?;
+    let prepared = prepare(dirs, &plan, &candidate, exec, releases, reporter)?;
     let timing = Timing {
         job_wait: JOB_WAIT,
         restart_wait: RESTART_WAIT,
@@ -890,23 +1242,29 @@ fn exe_name() -> &'static str {
 /// The console command that waits for the install on Windows, beside the new program. Elsewhere it is the program itself.
 fn installer_program(binary: &Path) -> PathBuf {
     if cfg!(windows) {
-        let cli = binary.with_file_name("crtalo-cli.exe");
-        if cli.is_file() {
-            return cli;
+        for name in ["crtalo-cli.exe", "crtalo.com"] {
+            let cli = binary.with_file_name(name);
+            if cli.is_file() {
+                return cli;
+            }
         }
     }
     binary.to_path_buf()
 }
 
-/// Phase A: checks out the candidate in the build checkout, builds it, and checks the binary. Nothing the
-/// person uses is touched.
+/// Phase A: downloads and verifies a prebuilt GitHub Release when available, or checks out and builds from
+/// source. Nothing the person uses is touched.
 pub fn prepare(
     dirs: &Dirs,
     plan: &Plan,
     candidate: &Candidate,
     exec: &dyn Exec,
+    releases: &dyn Releases,
     reporter: &mut Reporter,
 ) -> Step<Prepared> {
+    if let Some(asset) = &candidate.release {
+        return prepare_release(dirs, plan, candidate, asset, exec, releases, reporter);
+    }
     let git_found = setup_assistant::find_program(std::env::var_os("PATH").as_deref(), "git");
     if git_found.is_none() {
         return Err(
@@ -1041,6 +1399,165 @@ pub fn prepare(
     verify_binary(dirs, plan, candidate, &binary, exec, reporter)
 }
 
+fn prepare_release(
+    dirs: &Dirs,
+    plan: &Plan,
+    candidate: &Candidate,
+    asset: &ReleaseAsset,
+    exec: &dyn Exec,
+    releases: &dyn Releases,
+    reporter: &mut Reporter,
+) -> Step<Prepared> {
+    let stage = dirs.cache.join("releases").join(&candidate.version);
+    if stage.exists() {
+        let _ = fs::remove_dir_all(&stage);
+    }
+    fs::create_dir_all(&stage).map_err(|e| format!("Could not create {}: {e}", stage.display()))?;
+
+    reporter.phase("build", &format!("Downloading {}...", asset.name));
+    let sums = releases.fetch_text(&asset.sha256_url)?;
+    let expected = parse_sha256sums(&sums, &asset.name).ok_or_else(|| {
+        format!(
+            "SHA256SUMS.txt in {} does not list {}.",
+            candidate.reference, asset.name
+        )
+    })?;
+    let archive = stage.join(&asset.name);
+    releases.download(&asset.download_url, &archive)?;
+
+    reporter.phase("verify", &format!("Verifying {}...", asset.name));
+    verify_file_sha256(&archive, &expected)?;
+
+    let extract = stage.join("extracted");
+    fs::create_dir_all(&extract)
+        .map_err(|e| format!("Could not create {}: {e}", extract.display()))?;
+    let binary = extract_release_asset(&archive, &extract, exec)?;
+    verify_binary(dirs, plan, candidate, &binary, exec, reporter)
+}
+
+fn extract_release_asset(archive: &Path, extract: &Path, exec: &dyn Exec) -> Step<PathBuf> {
+    let name = archive
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default();
+    if name.ends_with(".tar.gz") {
+        let out = exec.run(
+            "tar",
+            &[
+                "-xzf".to_string(),
+                archive.to_string_lossy().into_owned(),
+                "-C".to_string(),
+                extract.to_string_lossy().into_owned(),
+            ],
+            None,
+            &[],
+            &mut |_| {},
+        )?;
+        if !out.success {
+            return Err(format!("Could not unpack {name}: {}", exec::failure_text(&out)).into());
+        }
+    } else if name.ends_with(".zip") {
+        let quote = |p: &Path| p.to_string_lossy().replace('\'', "''");
+        let script = format!(
+            "Expand-Archive -LiteralPath '{}' -DestinationPath '{}' -Force",
+            quote(archive),
+            quote(extract)
+        );
+        let out = exec.run(
+            "powershell",
+            &["-NoProfile".to_string(), "-Command".to_string(), script],
+            None,
+            &[],
+            &mut |_| {},
+        )?;
+        if !out.success {
+            return Err(format!("Could not unpack {name}: {}", exec::failure_text(&out)).into());
+        }
+    } else if name.ends_with(".dmg") {
+        let mount = extract.join("mount");
+        fs::create_dir_all(&mount)
+            .map_err(|e| format!("Could not create {}: {e}", mount.display()))?;
+        let attach = exec.run(
+            "hdiutil",
+            &[
+                "attach".to_string(),
+                "-nobrowse".to_string(),
+                "-readonly".to_string(),
+                "-mountpoint".to_string(),
+                mount.to_string_lossy().into_owned(),
+                archive.to_string_lossy().into_owned(),
+            ],
+            None,
+            &[],
+            &mut |_| {},
+        )?;
+        if !attach.success {
+            return Err(format!("Could not mount {name}: {}", exec::failure_text(&attach)).into());
+        }
+        let app_bin = mount.join("Crtalo.app/Contents/MacOS").join(exe_name());
+        let dest = extract.join(exe_name());
+        let copy_result = fs::copy(&app_bin, &dest)
+            .map(|_| ())
+            .map_err(|e| format!("Could not read {}: {e}", app_bin.display()));
+        let _ = exec.run(
+            "hdiutil",
+            &[
+                "detach".to_string(),
+                mount.to_string_lossy().into_owned(),
+                "-force".to_string(),
+            ],
+            None,
+            &[],
+            &mut |_| {},
+        );
+        copy_result?;
+        set_executable(&dest)?;
+    } else {
+        return Err(format!("Unsupported release archive format: {name}").into());
+    }
+
+    find_extracted_binary(extract, exe_name()).ok_or_else(|| {
+        format!(
+            "The downloaded archive {name} did not contain {}.",
+            exe_name()
+        )
+        .into()
+    })
+}
+
+fn find_extracted_binary(dir: &Path, wanted: &str) -> Option<PathBuf> {
+    let direct = dir.join(wanted);
+    if direct.is_file() {
+        return Some(direct);
+    }
+    let entries = fs::read_dir(dir).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir()
+            && let Some(found) = find_extracted_binary(&path, wanted)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+#[cfg(unix)]
+fn set_executable(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = fs::metadata(path)
+        .map_err(|e| format!("Could not read permissions of {}: {e}", path.display()))?
+        .permissions();
+    perms.set_mode(0o755);
+    fs::set_permissions(path, perms)
+        .map_err(|e| format!("Could not mark {} executable: {e}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn set_executable(_path: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 /// The `channel` of a rust-toolchain.toml, when it is a plain toolchain name (letters, digits, dots,
 /// dashes and underscores), so it can be passed to cargo as `+channel`.
 pub fn pinned_channel(text: &str) -> Option<String> {
@@ -1169,34 +1686,36 @@ fn verify_binary(
         .join("demo")
         .join("region")
         .join("checkout-messy.rune-canvas.json");
-    let smoke_dir = dirs.cache.join("smoke");
-    let smoke = smoke_dir.join("smoke.svg");
-    let _ = fs::remove_file(&smoke);
-    fs::create_dir_all(&smoke_dir)
-        .map_err(|e| format!("Could not create {}: {e}", smoke_dir.display()))?;
-    let export = exec.run(
-        &program,
-        &[
-            "--headless-document".to_string(),
-            demo.to_string_lossy().into_owned(),
-            "--export".to_string(),
-            smoke.to_string_lossy().into_owned(),
-        ],
-        None,
-        &[],
-        &mut |_| {},
-    )?;
-    if !export.success {
-        reporter.warn(&format!(
-            "The headless export check did not run here ({}). The build still passed its version and settings checks.",
-            exec::failure_text(&export)
-        ));
-    } else if !fs::metadata(&smoke).is_ok_and(|m| m.len() > 0) {
-        return Err(
-            "The headless export check finished but wrote nothing, so the build was not installed."
-                .to_string()
-                .into(),
-        );
+    if demo.is_file() {
+        let smoke_dir = dirs.cache.join("smoke");
+        let smoke = smoke_dir.join("smoke.svg");
+        let _ = fs::remove_file(&smoke);
+        fs::create_dir_all(&smoke_dir)
+            .map_err(|e| format!("Could not create {}: {e}", smoke_dir.display()))?;
+        let export = exec.run(
+            &program,
+            &[
+                "--headless-document".to_string(),
+                demo.to_string_lossy().into_owned(),
+                "--export".to_string(),
+                smoke.to_string_lossy().into_owned(),
+            ],
+            None,
+            &[],
+            &mut |_| {},
+        )?;
+        if !export.success {
+            reporter.warn(&format!(
+                "The headless export check did not run here ({}). The build still passed its version and settings checks.",
+                exec::failure_text(&export)
+            ));
+        } else if !fs::metadata(&smoke).is_ok_and(|m| m.len() > 0) {
+            return Err(
+                "The headless export check finished but wrote nothing, so the build was not installed."
+                    .to_string()
+                    .into(),
+            );
+        }
     }
     Ok(Prepared {
         binary: binary.to_path_buf(),
@@ -1233,13 +1752,21 @@ pub fn switch(
 
     reporter.phase("switch", &format!("Installing {}...", prepared.version));
     let installer = installer_program(&prepared.binary);
-    let install_args = vec![
+    let mut install_args = vec![
         "install".to_string(),
         "--channel".to_string(),
         plan.channel.as_str().to_string(),
-        "--from-checkout".to_string(),
-        plan.build_dir.to_string_lossy().into_owned(),
     ];
+    if plan.from_checkout {
+        install_args.push("--from-checkout".to_string());
+        install_args.push(plan.build_dir.to_string_lossy().into_owned());
+    }
+    if let Some(target_launcher) = &plan.target_launcher
+        && target_launcher != &dirs.launcher
+    {
+        install_args.push("--launcher".to_string());
+        install_args.push(target_launcher.to_string_lossy().into_owned());
+    }
     let install = exec.run(
         &installer.to_string_lossy(),
         &install_args,
@@ -1256,7 +1783,12 @@ pub fn switch(
     }
 
     reporter.phase("migrate", "Upgrading your settings and drawings...");
-    let launcher = dirs.launcher.to_string_lossy().into_owned();
+    let launcher = plan
+        .target_launcher
+        .as_deref()
+        .unwrap_or(&dirs.launcher)
+        .to_string_lossy()
+        .into_owned();
     let migrate = exec.run(
         &launcher,
         &["migrate".to_string(), "--json".to_string()],
