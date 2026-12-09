@@ -798,7 +798,7 @@ mod tests {
             );
         }
         let pdf = crate::export::pdf::from_svg(&svg).unwrap();
-        let pdf = String::from_utf8_lossy(&pdf);
+        let pdf = crate::export::pdf::inflated(&pdf);
         assert!(pdf.contains("966.418 400.000 970.000 403.582 970.000 408.000 c"));
     }
 

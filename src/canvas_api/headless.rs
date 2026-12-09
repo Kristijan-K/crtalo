@@ -1468,6 +1468,10 @@ impl Host for ServiceHost {
             "fixed"
         });
         answer["scenes"] = json!(crate::scenes::scenes(document).len());
+        if request.pages.is_scenes() {
+            let pages = crate::export::pages::plan(document, request.page_size, request.page_scale);
+            answer["pages"] = json!(pages.map_or(0, |pages| pages.len()));
+        }
         Ok(answer)
     }
 }
@@ -1496,6 +1500,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             ("captions", &[]),
             ("rest", &[]),
             ("scene_hold", &[]),
+            ("pages", &[]),
             ("style", &[]),
         ],
         &mut p,
@@ -1635,6 +1640,15 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let rest = a
         .one_of("rest", &spec::REST_NAMES, spec::rest, &[], &mut p)
         .unwrap_or(crate::scene_plan::Rest::Overview);
+    let pages_mode = a
+        .one_of(
+            "pages",
+            &spec::Pages::NAMES,
+            spec::Pages::parse,
+            &[],
+            &mut p,
+        )
+        .unwrap_or_default();
     let raw_script = args.get("ui_script").filter(|v| !v.is_null());
     if raw_script.is_some() && !chrome {
         p.add(
@@ -1647,6 +1661,13 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     }
     if format.is_none() {
         p.add("format", "required: png, svg, pdf, mp4 or gif");
+    }
+    // A PDF is one picture per page, not a replay: its rest has nothing to apply to.
+    if format == Some(ExportFormat::Pdf) && args.get("rest").is_some_and(|v| !v.is_null()) {
+        p.add(
+            "rest",
+            "rest applies to MP4 and GIF replays that follow scenes; a PDF is not a replay",
+        );
     }
     checked(p)?;
     let _guard = s
@@ -1721,6 +1742,20 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             "the app window shows the whole drawing; use scope \"everything\"",
         );
     }
+    if pages_mode.is_scenes() {
+        if scope != spec::ExportScope::Everything {
+            late.add(
+                "scope",
+                "one page per scene shows the whole drawing; use scope \"everything\", or pages \"one\"",
+            );
+        }
+        if content != spec::Crop::Drawing {
+            late.add(
+                "crop",
+                "each page is one scene's rectangle, so crop does not apply; leave crop out with pages \"scenes\"",
+            );
+        }
+    }
     checked(late)?;
     // One scene or the world outside them has no scene camera to follow: stay on its frame.
     let requested_camera = camera;
@@ -1760,6 +1795,12 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         )
     {
         notes.push("The content scope is one area, so the camera stays fixed on it.".into());
+    }
+    if pages_mode.is_scenes()
+        && let Some(note) =
+            crate::export::pages::unplaced_note(crate::export::pages::unplaced(&draft.document))
+    {
+        notes.push(note);
     }
     // A scene has no ink: its crop is its rectangle, exactly, and takes no video padding.
     let scene = crate::canvas_api::scenes::frame_of(&draft.document, &crop);
@@ -1887,6 +1928,8 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
             speed,
             scene_hold,
             seconds_explicit,
+            pages: pages_mode,
+            whole: scope == spec::ExportScope::Everything && content == spec::Crop::Drawing,
             style,
         };
         let mut checked_options = Problems::default();
@@ -1906,6 +1949,9 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         script,
         motion,
         speed,
+        pages: pages_mode,
+        page_size: size,
+        page_scale: scale,
     };
     let scene_count = scene_list.len();
     let camera_used = if scenes_used { "scenes" } else { "fixed" };
@@ -3523,6 +3569,58 @@ mod tests {
             .call("export", json!({"format":"mp4","seconds":301}))
             .unwrap_err();
         assert!(long.to_string().contains("300"), "{long}");
+    }
+
+    #[test]
+    fn pages_per_scene_is_a_pdf_of_the_whole_drawing_and_is_refused_otherwise() {
+        let plain = JobFixture::new();
+        plain.shape(0, "box").unwrap();
+        let none = plain
+            .call("export", json!({"format":"pdf","pages":"scenes"}))
+            .unwrap_err();
+        assert!(none.to_string().contains("no scenes or frames"), "{none}");
+
+        let framed = JobFixture::new();
+        three_frames(&framed);
+        let picture = framed
+            .call("export", json!({"format":"png","pages":"scenes"}))
+            .unwrap_err();
+        assert!(picture.to_string().contains("PDF only"), "{picture}");
+        let scoped = framed
+            .call(
+                "export",
+                json!({"format":"pdf","pages":"scenes","scope":"scenes"}),
+            )
+            .unwrap_err();
+        assert!(scoped.to_string().contains("whole drawing"), "{scoped}");
+        let cropped = framed
+            .call(
+                "export",
+                json!({"format":"pdf","pages":"scenes","crop":"page"}),
+            )
+            .unwrap_err();
+        assert!(
+            cropped.to_string().contains("crop does not apply"),
+            "{cropped}"
+        );
+        let window = framed
+            .call(
+                "export",
+                json!({"format":"pdf","pages":"scenes","chrome":true}),
+            )
+            .unwrap_err();
+        assert!(
+            window.to_string().contains("not the app window"),
+            "{window}"
+        );
+        let replay = framed
+            .call("export", json!({"format":"pdf","rest":"first"}))
+            .unwrap_err();
+        assert!(replay.to_string().contains("not a replay"), "{replay}");
+        let unknown = framed
+            .call("export", json!({"format":"pdf","pages":"slides"}))
+            .unwrap_err();
+        assert!(unknown.to_string().contains("pages"), "{unknown}");
     }
 
     #[test]

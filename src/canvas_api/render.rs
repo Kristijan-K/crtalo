@@ -250,6 +250,7 @@ pub fn export(
     match request.format {
         ExportFormat::Png => replace_private(out, &picture(shot, directory)?),
         ExportFormat::Svg => svg(shot, out, directory),
+        ExportFormat::Pdf if request.pages.is_scenes() => pdf_pages(shot, request, out, directory),
         ExportFormat::Pdf => pdf(shot, out, directory),
         ExportFormat::Mp4 => video(
             shot,
@@ -440,6 +441,64 @@ pub fn svg(shot: &Shot, out: &Path, directory: &Path) -> Result<(), String> {
 /// The same frame as `svg`, written as a PDF by the renderer's --export flag.
 pub fn pdf(shot: &Shot, out: &Path, directory: &Path) -> Result<(), String> {
     vector(shot, out, directory, "pdf")
+}
+
+/// A PDF with one page per scene, written by one renderer process. Each page is what presentation
+/// mode shows for its scene. A PDF takes longer with more pages, so the time allowed grows with them.
+fn pdf_pages(
+    shot: &Shot,
+    request: &super::ExportRequest,
+    out: &Path,
+    directory: &Path,
+) -> Result<(), String> {
+    if !SVG_EXPORT {
+        return Err(
+            "Vector export is not available yet in this build. Export png, mp4 or gif.".into(),
+        );
+    }
+    let pages = crate::export::pages::plan(shot.document, request.page_size, request.page_scale)?;
+    let timeout = PICTURE_TIMEOUT * pages.len().max(1) as u32;
+    let _slot = Slot::take(timeout)?;
+    let scene = Scene::write(shot, directory)?;
+    let part = scene.path.with_extension("pdf");
+    let mut command = program()?;
+    command
+        .args(pages_arguments(shot, request, &scene.path))
+        .arg("--export")
+        .arg(&part);
+    let result = run(command, &part, timeout)
+        .and_then(|()| fs::rename(&part, out).map_err(|e| e.to_string()));
+    let _ = fs::remove_file(&part);
+    result
+}
+
+/// The renderer's flags for a PDF with a page per scene. The frame's view and size are not passed:
+/// each page has its own, and the request's size and scale apply to every page.
+fn pages_arguments(shot: &Shot, request: &super::ExportRequest, scene: &Path) -> Vec<OsString> {
+    let mut args: Vec<OsString> =
+        ["--headless-document".into(), scene.as_os_str().to_owned()].into();
+    let mut add = |text: &str| args.push(text.into());
+    add("--theme");
+    add(if shot.dark { "dark" } else { "light" });
+    if let Some(paper) = shot.paper {
+        add("--paper");
+        add(paper);
+    }
+    add("--pdf-pages");
+    add("scenes");
+    if let Some([w, h]) = request.page_size {
+        add("--size");
+        add(&format!("{w}x{h}"));
+    }
+    if let Some(scale) = request.page_scale {
+        add("--pdf-scale");
+        add(&scale.to_string());
+    }
+    if let Some(hand) = shot.mine {
+        add("--hand-json");
+        add(&serde_json::to_string(hand).unwrap_or_default());
+    }
+    args
 }
 
 /// A vector file of the frame: the child process writes `extension` at `out`.
@@ -769,6 +828,9 @@ mod tests {
             script: Vec::new(),
             motion: Default::default(),
             speed: None,
+            pages: Default::default(),
+            page_size: None,
+            page_scale: None,
         };
         let root = scratch("chrome-svg");
         let error = export(&shot, &request, &root.join("out.svg"), &root).unwrap_err();
