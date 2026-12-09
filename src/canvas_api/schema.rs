@@ -722,6 +722,7 @@ fn headless() -> Vec<Tool> {
                     "camera": {"type":"string","enum":["auto","fixed","scenes"],"description":"mp4/gif. auto: scenes when present; scenes: glide scene to scene; crop is ignored then"},
                     "captions": {"type":"boolean","description":"With scenes: name each scene on screen. Off by default"},
                     "rest": {"type":"string","enum":["overview","first","skip"],"description":"With scenes: elements in no scene go to the closing overview (default), first, or skip"},
+                    "pages": {"type":"string","enum":["one","scenes"],"description":"pdf: one page, or a page per scene"},
                     "show_tip": {"type":"boolean","description":"Widen the video crop for the pen"},
                     "chrome": {"type":"boolean","description":"Off by default: draw the app window frame around the replay (png, mp4, gif). Drawn, not a screen recording"},
                     "ui_script": {"type":"array","maxItems":300,"description":"With chrome: synthetic clicks, drags and keys played on a copy, not recorded. See the skill","items":{"type":"object"}},

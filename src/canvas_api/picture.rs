@@ -331,7 +331,7 @@ mod tests {
             .expect("found")
     }
 
-    /// The one picture in a PDF, which the writer does not compress.
+    /// The one picture in a PDF, decoded from its stream.
     fn pdf_picture(pdf: &[u8]) -> image::RgbImage {
         let at = find(pdf, b"/Subtype /Image");
         let open = (0..at)
@@ -351,7 +351,13 @@ mod tests {
                 .unwrap()
         };
         let (w, h, len) = (number("/Width"), number("/Height"), number("/Length"));
-        image::RgbImage::from_raw(w as u32, h as u32, pdf[start..start + len].to_vec()).unwrap()
+        let data = &pdf[start..start + len];
+        let raw = if dict.contains("/FlateDecode") {
+            miniz_oxide::inflate::decompress_to_vec_zlib(data).unwrap()
+        } else {
+            data.to_vec()
+        };
+        image::RgbImage::from_raw(w as u32, h as u32, raw).unwrap()
     }
 
     fn close(pixel: &image::Rgb<u8>, colour: [u8; 3]) -> bool {

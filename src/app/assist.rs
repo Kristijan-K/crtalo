@@ -529,8 +529,13 @@ impl AppState {
                         self.fail_job(index, message);
                     }
                 }
-                Event::Exported(Ok(path)) => self.status = format!("Exported {}", path.display()),
-                Event::Exported(Err(e)) => self.error = Some(e),
+                Event::Exported(Ok(path), note) => {
+                    self.status = match note {
+                        Some(note) => format!("Exported {}. {note}", path.display()),
+                        None => format!("Exported {}", path.display()),
+                    };
+                }
+                Event::Exported(Err(e), _) => self.error = Some(e),
                 _ => {}
             }
         }

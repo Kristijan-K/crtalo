@@ -33,6 +33,8 @@ kurbo = "0.11"
 roxmltree = "0.20"
 serde_yaml_ng = "0.10"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# zlib for PDF streams (FlateDecode). Already in the lock file through flate2 and image.
+miniz_oxide = "0.9.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

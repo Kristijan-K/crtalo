@@ -12,6 +12,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
+- PDF with one page per scene. `export` takes `pages: "scenes"` for a PDF (`--pdf-pages scenes` on the command line), and the Export dialog offers **Pages: One page / Per scene** for a PDF of a drawing with scenes. Each page is what presentation mode shows for its scene: the scene's rectangle with the same margin, everything inside it drawn, and the page keeps the scene's proportions. Pages follow scene order, each is bookmarked by its scene's label (or "Scene n"), and the fonts are shared across pages. The export says how many elements no page draws. Up to 30 scenes; PDF only, for the whole drawing, not with the app window.
 - Install, update, rollback, doctor and uninstall commands. `opendraw install` puts a managed copy of the program in a fixed place and keeps the previous build for rollback. `opendraw update` builds and installs a signed release tag, `opendraw rollback` goes back to the previous build, `opendraw doctor` checks the installation, and `opendraw uninstall` removes the program and integration files and keeps your data unless you ask otherwise.
 - `bin/install` for Linux and macOS, and `bin\install.ps1` for Windows. Both build a release version and hand over to `opendraw install`.
 - `opendraw service install`, `uninstall`, `start`, `stop`, `restart` and `status`, for a background service that starts at login: a systemd user unit on Linux, a LaunchAgent on macOS and a logon task on Windows.

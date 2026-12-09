@@ -536,6 +536,8 @@ fn validate(req: &JobRequest) -> Result<(), String> {
             scene_hold: None,
             style: crate::scene_plan::Style::Draw,
             seconds_explicit: true,
+            pages: spec::Pages::One,
+            whole: true,
         };
         if let Err(problem) = spec::validate(&checks) {
             return Err(if problem.field == "seconds" {

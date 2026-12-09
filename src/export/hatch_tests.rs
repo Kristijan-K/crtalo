@@ -90,7 +90,7 @@ fn outside_by(p: Point, outline: &[Point]) -> f32 {
 }
 
 fn pdf_text(svg: &str) -> String {
-    String::from_utf8_lossy(&pdf::from_svg(svg).unwrap()).into_owned()
+    pdf::inflated(&pdf::from_svg(svg).unwrap())
 }
 
 #[test]
