@@ -385,8 +385,7 @@ fn add_callout(
     callout: &Wanted,
     page: Option<Rect4>,
 ) -> (String, Option<String>) {
-    let name = draft.new_id();
-    let group = draft.group(&name);
+    let group = draft.new_group("");
     let (end_id, end_point, note_id) = match &callout.target {
         Target::Element(id) => {
             let centre = next
@@ -909,6 +908,50 @@ mod tests {
     /// Whether two points are the same to half a unit.
     fn same(a: [f32; 2], b: [f32; 2]) -> bool {
         (a[0] - b[0]).hypot(a[1] - b[1]) < 0.5
+    }
+
+    #[test]
+    fn pins_after_callouts_on_a_chart_do_not_take_a_callout_group_name() {
+        let mut d = Draft::new(
+            Document {
+                elements: vec![chart("sales", 20.0, 20.0)],
+                ..Document::default()
+            },
+            0,
+            Profile::Headless,
+            Mode::Diagram,
+        );
+        run(
+            &mut d,
+            "callouts",
+            json!({"callouts": [{"on": "sales", "mark": "q2", "note": "Best quarter"}]}),
+        );
+        // A later call counts its ids from the start again, so it meets the group the callout made.
+        let mut later = Draft::new(
+            d.document.clone(),
+            d.revision,
+            Profile::Headless,
+            Mode::Diagram,
+        );
+        run(
+            &mut later,
+            "pins",
+            json!({"pins": [{"on": "sales", "mark": "q2", "note": "Launch"}]}),
+        );
+        let groups: std::collections::HashSet<String> = later
+            .document
+            .elements
+            .iter()
+            .filter_map(|e| e.group.clone())
+            .collect();
+        assert!(!groups.is_empty(), "the callout made a group");
+        for e in &later.document.elements {
+            assert!(
+                !groups.contains(&e.id),
+                "{} is both an element id and a group name",
+                e.id
+            );
+        }
     }
 
     #[test]

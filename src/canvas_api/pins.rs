@@ -79,10 +79,7 @@ pub(super) fn pins(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) ->
             });
         }
         e.author = Some(Author::Ai);
-        let group = pin.note.is_some().then(|| {
-            let name = draft.new_id();
-            draft.group(&name)
-        });
+        let group = pin.note.is_some().then(|| draft.new_group(""));
         e.group = group.clone();
         ids.push(e.id.clone());
         hosts.push((e.id.clone(), on.clone(), series));
