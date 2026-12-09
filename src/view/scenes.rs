@@ -239,36 +239,65 @@ pub(super) fn section(s: &AppState, p: &Palette) -> El {
     body
 }
 
+/// Every stepper row ends the same way, so the −, value and + of Speed, Hold, Show for and the
+/// drawing's slide time share one set of columns. The value sits in a fixed-width box, and the
+/// last slot is 48 px wide: Auto where a row has one, an empty slot where it does not.
+const STEP_VALUE_W: f32 = 38.0;
+const STEP_TAIL_W: f32 = 48.0;
+/// The whole − value + tail group: two 27 px buttons, the value box, the tail and three 2 px gaps.
+/// Narrow enough that "Slide time" and the group still fit the panel's row.
+const STEP_GROUP_W: f32 = 146.0;
+
+/// A stepper's value, centred in the fixed-width box so the buttons on either side never move.
+fn stepper_value(p: &Palette, text: String, key: String) -> El {
+    col()
+        .w(STEP_VALUE_W)
+        .center()
+        .child(small(p, text).key(key))
+}
+
+/// One stepper's right-hand group, always STEP_GROUP_W wide, so every row's buttons land at the
+/// same x whatever the label or the value.
+fn stepper_group(less: El, value: El, more: El, tail: El) -> El {
+    row()
+        .w(STEP_GROUP_W)
+        .gap(2.0)
+        .items_center()
+        .child(less)
+        .child(value)
+        .child(more)
+        .child(tail)
+}
+
 /// The drawing's slide time: how long each scene stays on screen in Slides, unless the scene sets
 /// its own. Default gives the drawing's own time back, five seconds when it has none.
 fn drawing_slide_time(s: &AppState, p: &Palette) -> El {
     let default = scenes::slide_default(&s.store.document);
     let shown = scenes::slide_seconds(None, None, default);
+    let group = stepper_group(
+        button(p, "−", false)
+            .key("slides-show-for-less")
+            .label("Shorter slide time")
+            .on_press(|s: &mut AppState| s.step_slide_show_for(-1)),
+        stepper_value(p, format!("{shown:.1} s"), "slides-show-for".into()),
+        button(p, "+", false)
+            .key("slides-show-for-more")
+            .label("Longer slide time")
+            .on_press(|s: &mut AppState| s.step_slide_show_for(1)),
+        button(p, "Auto", default.is_none())
+            .w(STEP_TAIL_W)
+            .key("slides-show-for-reset")
+            .label("Use the default slide time")
+            .help("How long each scene stays on screen in Slides, unless the scene sets its own time. Auto is five seconds.")
+            .on_press(|s: &mut AppState| s.reset_slide_show_for()),
+    );
     row()
         .gap(4.0)
         .items_center()
+        .px(6.0)
         .child(small(p, "Slide time"))
         .child(el().grow(1.0))
-        .child(
-            button(p, "−", false)
-                .key("slides-show-for-less")
-                .label("Shorter slide time")
-                .on_press(|s: &mut AppState| s.step_slide_show_for(-1)),
-        )
-        .child(small(p, format!("{shown:.1} s")).key("slides-show-for"))
-        .child(
-            button(p, "+", false)
-                .key("slides-show-for-more")
-                .label("Longer slide time")
-                .on_press(|s: &mut AppState| s.step_slide_show_for(1)),
-        )
-        .child(
-            button(p, "Auto", default.is_none())
-                .key("slides-show-for-reset")
-                .label("Use the default slide time")
-                .help("How long each scene stays on screen in Slides, unless the scene sets its own time. Auto is five seconds.")
-                .on_press(|s: &mut AppState| s.reset_slide_show_for()),
-        )
+        .child(group)
 }
 
 /// One scene in the Scenes section: its name, reorder and delete buttons, and its transition and
@@ -352,6 +381,18 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
     let (toggle, less, more) = (id.clone(), id.clone(), id.clone());
     let (slower, faster) = (id.clone(), id.clone());
     let hold = settings.hold.unwrap_or(DEFAULT_HOLD);
+    let hold_group = stepper_group(
+        button(p, "−", false)
+            .key(format!("scene-hold-less-{n}"))
+            .label("Shorter hold")
+            .on_press(move |s: &mut AppState| s.step_scene_hold(&less, -1)),
+        stepper_value(p, format!("{hold:.1} s"), format!("scene-hold-{n}")),
+        button(p, "+", false)
+            .key(format!("scene-hold-more-{n}"))
+            .label("Longer hold")
+            .on_press(move |s: &mut AppState| s.step_scene_hold(&more, 1)),
+        el().w(STEP_TAIL_W),
+    );
     let hold_row = row()
         .gap(4.0)
         .items_center()
@@ -362,70 +403,56 @@ fn scene_row(s: &AppState, p: &Palette, n: usize, e: &Element) -> El {
                 .on_press(move |s: &mut AppState| s.toggle_scene_transition(&toggle)),
         )
         .child(el().grow(1.0))
-        .child(
-            button(p, "−", false)
-                .key(format!("scene-hold-less-{n}"))
-                .label("Shorter hold")
-                .on_press(move |s: &mut AppState| s.step_scene_hold(&less, -1)),
-        )
-        .child(small(p, format!("{hold:.1} s")).key(format!("scene-hold-{n}")))
-        .child(
-            button(p, "+", false)
-                .key(format!("scene-hold-more-{n}"))
-                .label("Longer hold")
-                .on_press(move |s: &mut AppState| s.step_scene_hold(&more, 1)),
-        );
+        .child(hold_group);
+    let speed_group = stepper_group(
+        button(p, "−", false)
+            .key(format!("scene-speed-less-{n}"))
+            .label("Slower drawing")
+            .on_press(move |s: &mut AppState| {
+                s.step_scene_speed(&slower, -1);
+            }),
+        stepper_value(p, speed_text(settings.speed), format!("scene-speed-{n}")),
+        button(p, "+", false)
+            .key(format!("scene-speed-more-{n}"))
+            .label("Faster drawing")
+            .on_press(move |s: &mut AppState| s.step_scene_speed(&faster, 1)),
+        el().w(STEP_TAIL_W),
+    );
     let speed_row = row()
         .gap(4.0)
         .items_center()
         .child(small(p, "Speed"))
         .child(el().grow(1.0))
-        .child(
-            button(p, "−", false)
-                .key(format!("scene-speed-less-{n}"))
-                .label("Slower drawing")
-                .on_press(move |s: &mut AppState| {
-                    s.step_scene_speed(&slower, -1);
-                }),
-        )
-        .child(small(p, speed_text(settings.speed)).key(format!("scene-speed-{n}")))
-        .child(
-            button(p, "+", false)
-                .key(format!("scene-speed-more-{n}"))
-                .label("Faster drawing")
-                .on_press(move |s: &mut AppState| s.step_scene_speed(&faster, 1)),
-        );
+        .child(speed_group);
     let shown = scenes::slide_seconds(
         settings.show_for,
         None,
         scenes::slide_default(&s.store.document),
     );
     let (shorter, longer, reset) = (id.clone(), id.clone(), id.clone());
+    let show_for_group = stepper_group(
+        button(p, "−", false)
+            .key(format!("scene-show-for-less-{n}"))
+            .label("Shorter time on screen in Slides")
+            .on_press(move |s: &mut AppState| s.step_scene_show_for(&shorter, -1)),
+        stepper_value(p, format!("{shown:.1} s"), format!("scene-show-for-{n}")),
+        button(p, "+", false)
+            .key(format!("scene-show-for-more-{n}"))
+            .label("Longer time on screen in Slides")
+            .on_press(move |s: &mut AppState| s.step_scene_show_for(&longer, 1)),
+        button(p, "Auto", settings.show_for.is_none())
+            .w(STEP_TAIL_W)
+            .key(format!("scene-show-for-reset-{n}"))
+            .label("Use the drawing's slide time")
+            .help("The scene uses the drawing's slide time, which is five seconds unless changed.")
+            .on_press(move |s: &mut AppState| s.reset_scene_show_for(&reset)),
+    );
     let show_for_row = row()
         .gap(4.0)
         .items_center()
         .child(small(p, "Show for"))
         .child(el().grow(1.0))
-        .child(
-            button(p, "−", false)
-                .key(format!("scene-show-for-less-{n}"))
-                .label("Shorter time on screen in Slides")
-                .on_press(move |s: &mut AppState| s.step_scene_show_for(&shorter, -1)),
-        )
-        .child(small(p, format!("{shown:.1} s")).key(format!("scene-show-for-{n}")))
-        .child(
-            button(p, "+", false)
-                .key(format!("scene-show-for-more-{n}"))
-                .label("Longer time on screen in Slides")
-                .on_press(move |s: &mut AppState| s.step_scene_show_for(&longer, 1)),
-        )
-        .child(
-            button(p, "Auto", settings.show_for.is_none())
-                .key(format!("scene-show-for-reset-{n}"))
-                .label("Use the drawing's slide time")
-                .help("The scene uses the drawing's slide time, which is five seconds unless changed.")
-                .on_press(move |s: &mut AppState| s.reset_scene_show_for(&reset)),
-        );
+        .child(show_for_group);
     let selected = s.selected.contains(&id);
     let (select, rename) = (id.clone(), id.clone());
     col()

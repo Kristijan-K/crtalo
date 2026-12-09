@@ -7,10 +7,20 @@ use rune::tok::type_;
 use rune::{Color, El, Shape, canvas, col, el, row, text};
 use std::time::Instant;
 
-/// The HUD's width and height, and how far its bottom sits above the window's bottom edge.
-const HUD_WIDTH: f32 = 660.0;
+/// The HUD's widest width, height, and how far its bottom sits above the window's bottom edge.
+const HUD_WIDTH: f32 = 720.0;
 const HUD_HEIGHT: f32 = 44.0;
 const HUD_BOTTOM: f32 = 20.0;
+/// The HUD keeps this much clear on each side of a narrow window.
+const HUD_MARGIN: f32 = 12.0;
+/// Below this width the scene's label leaves the counter, which then shows only "n / m". The
+/// fixed controls need about 540 px, so the label only ever gets the room that is left over.
+const HUD_LABEL_MIN: f32 = 680.0;
+
+/// The HUD's width in a window of width w: its widest, or the window less a margin each side.
+fn hud_width(w: f32) -> f32 {
+    HUD_WIDTH.min(w - 2.0 * HUD_MARGIN).max(0.0)
+}
 
 /// Four dimming strips around `rect`, plus a subtle border on the scene itself. Everything outside
 /// the focused scene fades back so the scene pops; nothing here takes input.
@@ -90,15 +100,16 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
     let Some((index, count, label)) = s.slide_position() else {
         return root;
     };
-    let hud_x = (w - HUD_WIDTH) / 2.0;
+    let hud_w = hud_width(w);
+    let hud_x = (w - hud_w) / 2.0;
     if let Some(presenting) = s.slideshow.as_ref() {
         presenting
             .hud_rect
-            .set(Some([hud_x, hud_y, hud_x + HUD_WIDTH, hud_y + HUD_HEIGHT]));
+            .set(Some([hud_x, hud_y, hud_x + hud_w, hud_y + HUD_HEIGHT]));
     }
     let counter = match label.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
-        Some(label) => format!("{} / {} · {}", index + 1, count, label),
-        None => format!("{} / {}", index + 1, count),
+        Some(label) if hud_w >= HUD_LABEL_MIN => format!("{} / {} · {}", index + 1, count, label),
+        _ => format!("{} / {}", index + 1, count),
     };
     let clock = s.hud_clock(now);
     let counter = match clock {
@@ -136,10 +147,13 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
                 .on_press(|s: &mut AppState| s.present_previous()),
         )
         .child(
+            // The counter gives way first: it takes what the fixed controls leave and truncates,
+            // so a long scene label can never push Loop, Replay, Laser or Exit out of the HUD.
             col()
                 .grow(1.0)
+                .min_w(0.0)
                 .center()
-                .child(text(counter).font(type_::LABEL).color(p.muted)),
+                .child(text(counter).font(type_::LABEL).color(p.muted).truncate()),
         )
         .child(
             hud_button(
@@ -246,16 +260,15 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
     // A thin strip along the HUD's foot shows how much of the slide's time is left. It is part of
     // the HUD, so it is drawn only while the HUD is, and never keeps the window busy by itself.
     let fraction = clock.progress.unwrap_or(0.0);
-    let strip = row().w_full().h(2.0).child(
-        el().w(HUD_WIDTH * fraction)
-            .h(2.0)
-            .fill(p.accent.alpha(alpha)),
-    );
+    let strip = row()
+        .w_full()
+        .h(2.0)
+        .child(el().w(hud_w * fraction).h(2.0).fill(p.accent.alpha(alpha)));
     root.child(
         panel(p)
             .key("present-hud")
             .absolute(hud_x, hud_y)
-            .w(HUD_WIDTH)
+            .w(hud_w)
             .fill(p.panel.alpha(alpha))
             .border(1.0, p.border.alpha(alpha))
             .child(bar)

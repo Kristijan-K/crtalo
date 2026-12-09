@@ -25,8 +25,6 @@ const HUD_POINTER_GAP: Duration = Duration::from_millis(150);
 const CLICK_SLOP: f32 = 4.0;
 /// Auto-advance waits this long after the last laser point before it resumes.
 const LASER_RESUME: Duration = Duration::from_secs(2);
-/// The slide time the steppers start from when the drawing sets none (the scene default).
-const STEP_START: f32 = 5.0;
 
 /// One slide of a presentation: a scene or frame, or the whole drawing when there is neither.
 #[derive(Clone, Debug, PartialEq)]
@@ -710,10 +708,10 @@ impl AppState {
         let now = Instant::now();
         let moved = p
             .hud_pointer
-            .map_or(true, |q| (q[0] - x).hypot(q[1] - y) > HUD_POINTER_SLOP);
-        let waited = p.hud_pointer_at.map_or(true, |at| {
-            now.saturating_duration_since(at) > HUD_POINTER_GAP
-        });
+            .is_none_or(|q| (q[0] - x).hypot(q[1] - y) > HUD_POINTER_SLOP);
+        let waited = p
+            .hud_pointer_at
+            .is_none_or(|at| now.saturating_duration_since(at) > HUD_POINTER_GAP);
         if moved || waited {
             p.hud_at = Some(now);
             p.hud_pointer = Some([x, y]);

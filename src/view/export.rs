@@ -300,12 +300,12 @@ fn content_rows(s: &AppState, p: &Palette) -> El {
         ),
     ];
     for (candidate, key, label, help) in offered {
-        let active = match (&candidate, scope) {
-            (ExportScope::Everything, ExportScope::Everything) => true,
-            (ExportScope::Scenes, ExportScope::Scenes) => true,
-            (ExportScope::Outside, ExportScope::Outside) => true,
-            _ => false,
-        };
+        let active = matches!(
+            (&candidate, scope),
+            (ExportScope::Everything, ExportScope::Everything)
+                | (ExportScope::Scenes, ExportScope::Scenes)
+                | (ExportScope::Outside, ExportScope::Outside)
+        );
         let no_scenes = candidate.needs_scenes() && choices.is_empty();
         let mut control = button(p, label, active)
             .key(key)

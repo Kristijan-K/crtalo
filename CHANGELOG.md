@@ -46,6 +46,9 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - Scene crops: `look` with a scene id, and `export` with a scene crop or scope, framed the wrong place for any scene that is not at the top-left corner of the drawing. Each now frames exactly its scene, `[x, y, w, h]`.
 - `place` with `chart` as a JSON object sent as a string (the form some MCP clients use) is read as that object, not as source text. `chart_edit` takes the same object as its whole `source`.
+- The replay bar runs past the window below about 1100 px. Below 1240 px, where the one-row bar no longer fits beside the bottom-left view controls, it takes the window's width (up to 900 px), sits above the view controls and the status, and sets its controls in two rows over the track. Wide windows keep the one-row layout.
+- The Scenes panel's stepper rows were out of line where a row had an extra **Auto** button. Every row's − / value / + now sits in the same columns, with Auto in a fixed slot on the right.
+- The presenter HUD spilled Loop, Replay, Laser and Exit out of its panel when a scene had a long label. The HUD is now at most 720 px and fits a window down to 800 px; the counter takes the room the controls leave and truncates, and below 680 px it shows only "n / m".
 - Renderers and other child processes start after OpenDraw is updated while it is running. On Linux they run `/proc/self/exe`, which is the build that is running, instead of a path that reads `(deleted)` once the file is replaced.
 - `place` with one number as `box` makes a code card and a chart that wide. Before, both came out square. Code keeps its natural height and a chart its default shape.
 - A scene caption no longer repeats the number when the label already starts with it: `1. Hand-drawn` under scene 1 is shown alone.
