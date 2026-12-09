@@ -138,10 +138,10 @@ syncs. Where the build differs from the plan above:
 - **P with auto-advance off** turns `meta.slides.auto_advance` on (one undo step) and plays. With it on, P
   pauses or resumes. The HUD play button does the same.
 - **The last slide's time runs.** With Loop off the show stops when that time ends: "End · Esc to exit", and
-  the play button is disabled. It does not stop on arrival at the last slide.
-- **The HUD's − and +** change `meta.slides.show_for`, the drawing's default. A scene with its own `show_for`
-  keeps that time, so the HUD's "5 s" can differ from the slide's wait. Showing the current slide's own time
-  is still open.
+  the play button is disabled, and the HUD stays fully shown (no fade) until the person moves on or leaves.
+  It does not stop on arrival at the last slide.
+- **The HUD's time is the current slide's effective time.** A slide with its own `show_for` shows "8 s · slide"
+  and − / + change that scene; otherwise − / + change `meta.slides.show_for`. One undo step per press.
 - **Loop on a single slide** restarts it in place.
 - The HUD is 660 points wide, and the progress line is part of it. It is drawn only while the HUD is visible.
 
