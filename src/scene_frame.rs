@@ -51,7 +51,7 @@ pub fn frame(
 /// doubled.
 pub fn caption_text(label: &Option<String>, order: u32) -> String {
     match label.as_deref().map(str::trim) {
-        Some(label) if label.is_empty() => order.to_string(),
+        Some("") => order.to_string(),
         Some(label) if leads_with(label, order) => label.to_owned(),
         Some(label) => format!("{order} · {label}"),
         None => order.to_string(),

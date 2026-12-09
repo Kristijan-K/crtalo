@@ -269,19 +269,20 @@ fn data_panel(s: &AppState, e: &crate::scene::Element, p: &Palette) -> El {
     };
     // A pie or donut only ever draws its first series; the rest are named here, since nothing on
     // the chart itself shows them.
-    if let Ok(model) = s.chart_model(e) {
-        if model.kind.is_pie() && model.series.len() > 1 {
-            let used = model.series[0].name.clone();
-            let unused = model.series[1..]
-                .iter()
-                .map(|s| s.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            col_body = col_body.child(small(
-                p,
-                format!("A pie or donut draws one series: {used}. Not shown: {unused}."),
-            ));
-        }
+    if let Ok(model) = s.chart_model(e)
+        && model.kind.is_pie()
+        && model.series.len() > 1
+    {
+        let used = model.series[0].name.clone();
+        let unused = model.series[1..]
+            .iter()
+            .map(|s| s.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        col_body = col_body.child(small(
+            p,
+            format!("A pie or donut draws one series: {used}. Not shown: {unused}."),
+        ));
     }
     if let Some(table) = &grid.table {
         col_body = col_body.child(
@@ -643,14 +644,14 @@ fn axes_panel(s: &AppState, e: &crate::scene::Element, p: &Palette) -> El {
         ("None", "none"),
         ("Auto", "auto"),
     ] {
-        let on = match (value, legend) {
-            ("auto", Some(chart::Legend::Auto)) => true,
-            ("top", Some(chart::Legend::Top))
-            | ("right", Some(chart::Legend::Right))
-            | ("bottom", Some(chart::Legend::Bottom))
-            | ("none", Some(chart::Legend::Off)) => true,
-            _ => false,
-        };
+        let on = matches!(
+            (value, legend),
+            ("auto", Some(chart::Legend::Auto))
+                | ("top", Some(chart::Legend::Top))
+                | ("right", Some(chart::Legend::Right))
+                | ("bottom", Some(chart::Legend::Bottom))
+                | ("none", Some(chart::Legend::Off))
+        );
         legend_row = legend_row.child(
             button(p, word, on)
                 .key(format!("chart-legend-{value}"))

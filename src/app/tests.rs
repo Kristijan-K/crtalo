@@ -2909,7 +2909,8 @@ fn dropping_a_csv_makes_a_table_and_the_chooser_turns_it_into_a_chart_in_one_und
     std::fs::write(&file, "Month,Sales\nJan,10\nFeb,14\n").unwrap();
     let mut rt = rt_for(state());
     let revision = rt.state.store.revision;
-    rt.state.paste_files(&[file.clone()], [600.0, 400.0]);
+    rt.state
+        .paste_files(std::slice::from_ref(&file), [600.0, 400.0]);
     rt.frame(0.02);
     assert_eq!(
         rt.state.store.revision,
@@ -5962,11 +5963,13 @@ fn an_opened_drawing_is_fitted_once_the_window_knows_its_size() {
 fn an_empty_drawing_opens_at_the_default_view_and_keeps_its_stored_view() {
     let dir = test_directory("open-empty");
     let path = dir.join("empty.rune-canvas.json");
-    let mut doc = Document::default();
-    doc.viewport = Viewport {
-        pan_x: 5.0,
-        pan_y: 7.0,
-        zoom: 0.5,
+    let doc = Document {
+        viewport: Viewport {
+            pan_x: 5.0,
+            pan_y: 7.0,
+            zoom: 0.5,
+        },
+        ..Document::default()
     };
     write_drawing(&path, &doc);
     let mut s = state();

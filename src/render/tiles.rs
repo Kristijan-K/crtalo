@@ -1621,13 +1621,19 @@ fn viewport_center(viewport: &Viewport, size: [f32; 2]) -> [f32; 2] {
     ]
 }
 
+/// A tile's entries by cache key, and the keys each tile coordinate draws.
+type TileEntries = HashMap<String, TileEntry>;
+type TileKeys = HashMap<(i32, i32), Vec<String>>;
+/// One tile's cache keys and entries, as `build_tile` returns them.
+type TileSlices = Vec<(String, TileEntry)>;
+
 /// Build the tiles for `coords`, reusing one resolved copy of an element across every tile it
 /// touches and the snapshot's shared `DocCache`.
 fn build_tiles(
     snapshot: &Snapshot,
     coords: &[(i32, i32)],
     prepared: &mut HashMap<usize, Rc<Prepared>>,
-) -> (HashMap<String, TileEntry>, HashMap<(i32, i32), Vec<String>>) {
+) -> (TileEntries, TileKeys) {
     let mut index: Option<Index<'_>> = None;
     let cache = &snapshot.doc_cache;
     let mut tiles = HashMap::new();
@@ -1654,7 +1660,7 @@ fn build_tile<'a>(
     cache: &DocCache,
     tx: i32,
     ty: i32,
-) -> Option<(Vec<String>, Vec<(String, TileEntry)>)> {
+) -> Option<(Vec<String>, TileSlices)> {
     let fringe = 2.0 / snapshot.tile_zoom.max(1e-4);
     let x = tx as f32 * snapshot.world_tile;
     let y = ty as f32 * snapshot.world_tile;

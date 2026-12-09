@@ -120,6 +120,8 @@ fn text(d: &mut Document, id: &str, x: f32, y: f32, w: f32, label: &str, size: f
     e
 }
 
+// Builders take one element's fields flat, so each call site reads as its element's geometry.
+#[allow(clippy::too_many_arguments)]
 fn boxed(
     d: &mut Document,
     id: &str,
@@ -142,6 +144,7 @@ fn boxed(
     e
 }
 
+#[allow(clippy::too_many_arguments)] // Same builder shape as `boxed`.
 fn ellipse(
     d: &mut Document,
     id: &str,
@@ -247,6 +250,7 @@ fn sticky(d: &mut Document, id: &str, x: f32, y: f32, w: f32, h: f32, label: &st
     e
 }
 
+#[allow(clippy::too_many_arguments)] // Same builder shape as `boxed`.
 fn code_card(
     d: &mut Document,
     id: &str,

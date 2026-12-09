@@ -201,9 +201,9 @@ impl Parser {
                 node.cluster = Some(first);
             }
         }
-        for c in 0..first {
-            if self.g.clusters[c].parent == Some(top) && c != first {
-                self.g.clusters[c].parent = Some(first);
+        for cluster in self.g.clusters.iter_mut().take(first) {
+            if cluster.parent == Some(top) {
+                cluster.parent = Some(first);
             }
         }
         for is_end in [false, true] {

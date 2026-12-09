@@ -311,10 +311,12 @@ mod tests {
 
     #[test]
     fn back_preserves_search_and_category_and_reset_starts_a_fresh_visit() {
-        let mut state = TutorialState::default();
-        state.query = TextEdit::new("connector");
-        state.selected = Some("arrows");
-        state.category = Some("Shapes & connectors");
+        let mut state = TutorialState {
+            query: TextEdit::new("connector"),
+            selected: Some("arrows"),
+            category: Some("Shapes & connectors"),
+            ..TutorialState::default()
+        };
         state.back();
         assert_eq!(state.query.text, "connector");
         assert_eq!(state.selected, None);

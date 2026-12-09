@@ -680,7 +680,7 @@ impl AppState {
         }
         match grid.table.clone() {
             Some(table) => {
-                self.paste_into_table(&table, &grid.rows, row, column, pasted, height, width)
+                self.paste_into_table(&table, &grid.rows, (row, column), pasted, (height, width))
             }
             None => self.paste_into_chart(&grid.rows, row, column, pasted, height, width),
         }
@@ -692,11 +692,9 @@ impl AppState {
         &mut self,
         table: &str,
         rows: &[Vec<String>],
-        row: usize,
-        column: usize,
+        (row, column): (usize, usize),
         pasted: &[Vec<String>],
-        height: usize,
-        width: usize,
+        (height, width): (usize, usize),
     ) -> Result<(), String> {
         let current_width = rows.iter().map(Vec::len).max().unwrap_or(0);
         let needed_width = current_width.max(column + width);
@@ -761,22 +759,22 @@ impl AppState {
             });
             categories.push(name);
         }
-        if row == 0 {
-            if let Some(line) = pasted.first() {
-                for (j, text) in line.iter().enumerate() {
-                    let c = column + j;
-                    if c == 0 {
-                        continue;
-                    }
-                    let index = c - 1;
-                    let to = text.trim().to_owned();
-                    if !to.is_empty() && series.get(index).is_some_and(|s| s != &to) {
-                        ops.push(Op::RenameSeries {
-                            from: series[index].clone(),
-                            to: to.clone(),
-                        });
-                        series[index] = to;
-                    }
+        if row == 0
+            && let Some(line) = pasted.first()
+        {
+            for (j, text) in line.iter().enumerate() {
+                let c = column + j;
+                if c == 0 {
+                    continue;
+                }
+                let index = c - 1;
+                let to = text.trim().to_owned();
+                if !to.is_empty() && series.get(index).is_some_and(|s| s != &to) {
+                    ops.push(Op::RenameSeries {
+                        from: series[index].clone(),
+                        to: to.clone(),
+                    });
+                    series[index] = to;
                 }
             }
         }

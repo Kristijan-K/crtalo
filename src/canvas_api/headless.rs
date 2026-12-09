@@ -1982,7 +1982,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         .to_mcp());
     }
     s.active
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
             (n < super::MAX_JOBS).then_some(n + 1)
         })
         .map_err(|_| failure("Too many active jobs; retry later"))?;

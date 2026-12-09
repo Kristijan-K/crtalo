@@ -148,6 +148,8 @@ fn round(v: f64) -> f64 {
 pub fn axis_scale(axis: &Axis, lo: f64, hi: f64) -> (Scale, Vec<f64>, f64) {
     if axis.log {
         // The limits keep the decades within 1e-12 to 1e300, so a silly range cannot make billions of ticks.
+        // Not clamp: a NaN minimum must fall back to the bound rather than stay NaN.
+        #[allow(clippy::manual_clamp)]
         let lo = axis.min.unwrap_or(lo).max(1e-12).min(1e299);
         let hi = axis.max.unwrap_or(hi).max(lo * 10.0).min(1e300);
         let first = lo.log10().floor() as i32;
@@ -1140,17 +1142,15 @@ fn cartesian(chart: &Chart, plan: &mut Plan, mut frame: Frame) {
         let at = plan.when(Phase::Labels, 0.0);
         plan.text(at, rect, title, TEXT_SIZE, align);
     }
-    if right_axis_active {
-        if let Some(title) = &chart.y2.title {
-            let at = plan.when(Phase::Labels, 0.0);
-            plan.text(
-                at,
-                [frame.l, title_top, frame.r, title_top + ROW_H],
-                title,
-                TEXT_SIZE,
-                Align::Right,
-            );
-        }
+    if right_axis_active && let Some(title) = &chart.y2.title {
+        let at = plan.when(Phase::Labels, 0.0);
+        plan.text(
+            at,
+            [frame.l, title_top, frame.r, title_top + ROW_H],
+            title,
+            TEXT_SIZE,
+            Align::Right,
+        );
     }
 
     let stacked = chart.stack != Stack::Off;
@@ -1745,8 +1745,8 @@ fn overlay_series(
             Kind::Line | Kind::Area => {
                 let mut runs: Vec<Vec<(usize, Point)>> = Vec::new();
                 let mut run: Vec<(usize, Point)> = Vec::new();
-                for c in 0..rows {
-                    let point = chart.series[s].values[c].and_then(|v| {
+                for (c, value) in chart.series[s].values.iter().enumerate().take(rows) {
+                    let point = value.and_then(|v| {
                         let p = [cat_centre(c), at(v)];
                         (finite_point(p) && inside(p, &frame)).then_some(p)
                     });
@@ -2454,18 +2454,18 @@ fn plot_functions(
             point: at,
             rect: [at[0] - 6.0, at[1] - 6.0, at[0] + 6.0, at[1] + 6.0],
         });
-        if let Some(label) = &f.label {
-            if let Some(last) = runs.last().and_then(|r| r.last()) {
-                // A function's label is written when its curve is finished.
-                let done = plan.when(Phase::Data, (k as f32 + 1.0) / weight);
-                plan.text(
-                    done,
-                    [last[0] - 60.0, last[1] - 20.0, last[0] + 4.0, last[1] - 4.0],
-                    label,
-                    TEXT_SIZE,
-                    Align::Right,
-                );
-            }
+        if let Some(label) = &f.label
+            && let Some(last) = runs.last().and_then(|r| r.last())
+        {
+            // A function's label is written when its curve is finished.
+            let done = plan.when(Phase::Data, (k as f32 + 1.0) / weight);
+            plan.text(
+                done,
+                [last[0] - 60.0, last[1] - 20.0, last[0] + 4.0, last[1] - 4.0],
+                label,
+                TEXT_SIZE,
+                Align::Right,
+            );
         }
     }
 }
