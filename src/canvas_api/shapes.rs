@@ -2,9 +2,7 @@
 use super::args::{self, End, Field, Object, Problems, at};
 use super::draw::{Look, check_id, fields, parent, receipt, text_width};
 use super::{Draft, Host, Mode, Outcome, ToolResult, geometry, marks, review};
-use crate::scene::{
-    Author, Bindings, Document, Element, FillStyle, Font, Hand, Route, arrow_points,
-};
+use crate::scene::{Author, Bindings, Document, Element, FillStyle, Font, Route, arrow_points};
 use serde_json::{Value, json};
 use std::collections::{HashMap, HashSet};
 
@@ -261,7 +259,8 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             e.label = label.filter(|l| !l.is_empty());
         }
         e.author = Some(Author::Ai);
-        e.hand = Some(draft.mode.hand()).filter(|h| *h != Hand::Clean);
+        // A shape is exact geometry by default, in every mode; `look` gives it a hand only when
+        // the call asks for one.
         e.style.font_size = font_size;
         e.style.text_color = text_color;
         e.style.corner_radius = radius.unwrap_or(e.style.corner_radius);
@@ -436,7 +435,6 @@ pub(super) fn shapes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         }
         e.label = label.filter(|l| !l.is_empty());
         e.author = Some(Author::Ai);
-        e.hand = Some(draft.mode.hand()).filter(|h| *h != Hand::Clean);
         e.style.fill = "transparent".into();
         e.style.fill_style = FillStyle::None;
         e.style.route = route.unwrap_or(Route::Straight);
@@ -722,7 +720,7 @@ mod tests {
     use super::super::testing::{fails, run};
     use super::super::{Draft, Mode, Profile};
     use super::*;
-    use crate::scene::{Anchor, Arrowhead};
+    use crate::scene::{Anchor, Arrowhead, Hand};
 
     fn diagram() -> Draft {
         Draft::new(Document::default(), 0, Profile::Headless, Mode::Diagram)
@@ -771,6 +769,33 @@ mod tests {
             "connectors follow"
         );
         assert_eq!(d.group("x"), "x");
+    }
+
+    #[test]
+    fn shapes_and_arrows_are_clean_by_default_in_a_drawing_unless_a_hand_is_asked_for() {
+        let mut d = Draft::new(Document::default(), 0, Profile::Headless, Mode::Draw);
+        run(
+            &mut d,
+            "shapes",
+            json!({
+            "shapes":[
+                {"id":"plain","kind":"rect","at":[0,0]},
+                {"id":"pen","kind":"rect","at":[300,0],"hand":"sketch"}],
+            "arrows":[{"id":"plain-arrow","from":"plain","to":"pen"}]}),
+        );
+        assert!(
+            d.element("plain").unwrap().hand.is_none(),
+            "a shape is exact even in Draw mode"
+        );
+        assert!(
+            d.element("plain-arrow").unwrap().hand.is_none(),
+            "so is its arrow"
+        );
+        assert_eq!(
+            d.element("pen").unwrap().hand,
+            Some(Hand::Sketch),
+            "an asked-for hand is kept"
+        );
     }
 
     #[test]

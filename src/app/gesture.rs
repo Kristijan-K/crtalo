@@ -2596,28 +2596,29 @@ mod family_default_tests {
     fn pen_width_and_hand_do_not_reach_the_next_box_or_arrow() {
         let mut s = state();
         s.tool = Tool::Pen;
-        s.set_hand(Hand::Clean);
+        s.set_hand(Hand::Loose);
         let mut rt = rt_for(s);
         drag_width_slider(&mut rt, 0.4);
         assert!(
             (rt.state.defaults.width - 16.0).abs() < 0.5,
             "the pen's width is what the slider set"
         );
-        assert_eq!(rt.state.defaults.hand, Hand::Clean);
+        assert_eq!(rt.state.defaults.hand, Hand::Loose);
 
-        // Toolbar click, toolbar drag and Insert: each box comes out Sketch and 1.5 wide.
+        // Toolbar click, toolbar drag and Insert: each box comes out exact and 1.5 wide, however
+        // the pen is set, because a new shape is Clean unless a hand is picked for shapes.
         for kind in [Tool::Rect, Tool::Ellipse, Tool::Diamond] {
             rt.state.tool = kind;
             rt.update(|s, tx| s.run(Command::Insert, tx));
             let clicked = last_element(&rt);
-            assert_eq!(clicked.hand, Some(Hand::Sketch), "{:?}", clicked.kind);
+            assert_eq!(clicked.hand, None, "{:?}", clicked.kind);
             assert_eq!(clicked.style.stroke_width, 1.5);
             assert_eq!(clicked.style.fill_style, crate::scene::FillStyle::None);
 
             rt.state.tool = kind;
             drag(&mut rt, [500.0, 420.0], [580.0, 480.0]);
             let dragged = last_element(&rt);
-            assert_eq!(dragged.hand, Some(Hand::Sketch), "{:?}", dragged.kind);
+            assert_eq!(dragged.hand, None, "{:?}", dragged.kind);
             assert_eq!(dragged.style.stroke_width, 1.5);
             assert_eq!(dragged.style.fill_style, crate::scene::FillStyle::None);
 
@@ -2628,7 +2629,7 @@ mod family_default_tests {
             };
             rt.state.insert(kind_name);
             let inserted = last_element(&rt);
-            assert_eq!(inserted.hand, Some(Hand::Sketch), "{kind_name} from Insert");
+            assert_eq!(inserted.hand, None, "{kind_name} from Insert");
             assert_eq!(inserted.style.stroke_width, 1.5);
             assert_eq!(inserted.style.fill_style, crate::scene::FillStyle::None);
         }
@@ -2639,6 +2640,21 @@ mod family_default_tests {
         let arrow = last_element(&rt);
         assert_eq!(arrow.kind, "arrow");
         assert_eq!(arrow.style.stroke_width, 1.5);
+
+        // A hand picked for boxes reaches the next box and leaves the pen's own alone.
+        rt.state.tool = Tool::Rect;
+        rt.update(|s, _| {
+            s.selected.clear();
+            s.set_hand(Hand::Sketch);
+        });
+        assert_eq!(rt.state.defaults.shape.hand, Hand::Sketch);
+        assert_eq!(
+            rt.state.defaults.hand,
+            Hand::Loose,
+            "the pen keeps its hand"
+        );
+        drag(&mut rt, [500.0, 700.0], [580.0, 760.0]);
+        assert_eq!(last_element(&rt).hand, Some(Hand::Sketch));
     }
 
     #[test]

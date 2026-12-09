@@ -841,7 +841,7 @@ mod preview_tests {
     use super::preview_look;
     use crate::app::tests::{rt_for, state};
     use crate::app::{AppState, Tool};
-    use crate::scene::{Element, Hand};
+    use crate::scene::Element;
     use rune::Runtime;
 
     /// The element the last commit added.
@@ -1003,7 +1003,7 @@ mod preview_tests {
         let during = last(&rt);
         assert_eq!(during.kind, "rect");
         assert_eq!(during.style.stroke_width, 1.5);
-        assert_eq!(during.hand, Some(Hand::Sketch));
+        assert_eq!(during.hand, None, "a new box is exact by default");
         rt.pointer_up(600.0, 480.0);
         rt.frame(0.02);
         let after = last(&rt);

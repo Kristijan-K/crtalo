@@ -43,7 +43,7 @@ The stage names are the schema's: `construct`, `contour`, `detail`, `colour` (Br
 | Field | Values | Use |
 |---|---|---|
 | `brush` | `ink`, `pencil`, `marker`, `highlighter` | `ink` for lines and bold outlines (`size` 5–6), `pencil` for construction and shading, `marker` for solid, even strokes on top of the ink, `highlighter` for a see-through band behind the ink (colour areas: `fill` with style `marker`, or the highlighter) |
-| `hand` | `sketch`, `careful`, `loose`, `clean`, `mine` | Draw mode uses `sketch` by default; diagram and tidy modes use `clean`. `careful` is steadier, `loose` suits construction and scribbles. `mine` only when the person has calibrated their own hand (Settings, My hand). |
+| `hand` | `sketch`, `careful`, `loose`, `clean`, `mine` | Pen strokes use `sketch` by default in draw mode; shapes are `clean` by default in every mode. `careful` is steadier, `loose` suits construction and scribbles. `mine` only when the person has calibrated their own hand (Settings, My hand). |
 
 `hand` is set on a `draw` or `place` call, and on each shape in `shapes`. It is not set per stroke.
 
