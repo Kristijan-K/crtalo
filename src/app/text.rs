@@ -29,6 +29,9 @@ impl AppState {
                 }
             } else {
                 e.label = (!name.is_empty()).then(|| name.to_owned());
+                if e.kind == "text" {
+                    crate::render::text::fit_text_box(e);
+                }
             }
         } else {
             return;

@@ -610,6 +610,71 @@ pub fn place(e: &Element) -> Option<Placed> {
     place_text(e, content)
 }
 
+/// Expands a `"text"` element's box when needed so its label stays visible after a font, size or
+/// text change. Never shrinks the box below its current dimensions.
+pub fn fit_text_box(e: &mut Element) {
+    if e.kind != "text" {
+        return;
+    }
+    let look = Type {
+        font: geometry::font(e),
+        size: geometry::font_size(e),
+        weight: 550.0,
+    };
+    let line_h = (look.size * LINE).max(1.0);
+    let align = geometry::align(e);
+    let old_w = if e.w.is_finite() { e.w.max(0.0) } else { 0.0 };
+    let old_h = if e.h.is_finite() { e.h.max(0.0) } else { 0.0 };
+
+    let (needed_w, line_count) = match e.label.as_deref().filter(|t| !t.trim().is_empty()) {
+        Some(content) => {
+            let mut widest_word: f32 = 0.0;
+            for paragraph in content.split('\n') {
+                let paragraph = paragraph.trim_end_matches('\r').replace('\t', "    ");
+                for word in paragraph.split(' ') {
+                    if !word.is_empty() {
+                        widest_word = widest_word.max(advance(word, look));
+                    }
+                }
+            }
+            let min_w = if widest_word.is_finite() {
+                (widest_word + 2.0).ceil().min(1_000_000.0)
+            } else {
+                0.0
+            };
+            let target_w = old_w.max(min_w);
+            let wrapped = wrap(content, look, target_w, MAX_LINES);
+            (target_w, wrapped.lines.len().max(1))
+        }
+        None => (old_w, 1),
+    };
+
+    let raw_h = (line_count as f32 * line_h + 0.01).ceil();
+    let mut needed_h = if raw_h.is_finite() {
+        old_h.max(raw_h).min(1_000_000.0)
+    } else {
+        old_h
+    };
+    while (needed_h / line_h).floor() < line_count as f32 && needed_h < 1_000_000.0 {
+        needed_h += 1.0;
+    }
+
+    let dw = (needed_w - old_w).max(0.0);
+    let dh = (needed_h - old_h).max(0.0);
+    if dw > 0.0 {
+        e.w = needed_w;
+        e.x -= match align {
+            Align::Left => 0.0,
+            Align::Center => dw / 2.0,
+            Align::Right => dw,
+        };
+    }
+    if dh > 0.0 {
+        e.h = needed_h;
+        e.y -= dh / 2.0;
+    }
+}
+
 /// `content` set as the label of `e`, with the font, size, weight, align and wrap width that
 /// `place` gives `e`. An inline editor shows the live text with this, so the text it covers is
 /// the text the canvas draws once it is saved. Empty text is one blank line, where the first line
@@ -842,5 +907,26 @@ mod tests {
         assert!(wrapped.lines.last().unwrap().ends_with('…'));
         assert!(widest(&wrapped.lines, LOOK) <= 100.5);
         WIDTHS.with_borrow(|cache| assert!(cache.bytes <= MAX_WIDTH_CACHE_BYTES));
+    }
+
+    #[test]
+    fn fit_text_box_expands_so_large_or_multi_line_text_never_disappears() {
+        let mut e = Element::new("text", 200.0, 200.0);
+        e.label = Some("asdas".into());
+        assert_eq!((e.w, e.h), (160.0, 36.0));
+
+        // Increasing size past `h / LINE` used to make `place` return `None`.
+        e.style.font_size = Some(80.0);
+        assert!(place(&e).is_none());
+        fit_text_box(&mut e);
+        let placed = place(&e).expect("text stays visible after fitting");
+        assert_eq!(placed.lines, ["asdas"]);
+        assert_eq!(placed.look.size, 80.0);
+        assert!(e.h >= 80.0 * LINE);
+
+        // Switching to Hand or Mono keeps the single word unbroken and visible.
+        e.style.font = Some(Font::Hand);
+        fit_text_box(&mut e);
+        assert_eq!(place(&e).expect("hand fits").lines, ["asdas"]);
     }
 }

@@ -10,7 +10,10 @@
 //! The cache is kept per thread and bounded, keyed by a structural fingerprint of the document,
 //! so the renderer, hit-testing, selection, snapping and the wheel can share one build per frame.
 use crate::geometry::{self, Index};
-use crate::scene::{Anchor, Document, Element};
+use crate::scene::{
+    Anchor, ChartData, CodeData, Document, Element, ImageData, LaneData, MarkdownData, Style,
+    TableData, TimelineData,
+};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -128,54 +131,115 @@ fn fingerprint(document: &Document) -> Fingerprint {
 }
 
 fn hash_element(f: &mut Fp, e: &Element) {
-    f.string(&e.id);
-    f.string(&e.kind);
-    for value in [e.x, e.y, e.w, e.h, e.rotation] {
+    let Element {
+        id,
+        kind,
+        x,
+        y,
+        w,
+        h,
+        label,
+        style,
+        points,
+        bindings,
+        rotation,
+        group: _,
+        parent,
+        pin,
+        locked: _,
+        hidden,
+        author: _,
+        stage: _,
+        scene: _,
+        brush,
+        hand,
+        closed,
+        d,
+        pressure,
+        time_ms,
+        tilt,
+        image,
+        code,
+        table,
+        markdown,
+        lane,
+        source: _,
+        timeline,
+        chart,
+    } = e;
+    f.string(id);
+    f.string(kind);
+    for value in [*x, *y, *w, *h, *rotation] {
         f.f32(value);
     }
-    f.opt_string(e.label.as_deref());
-    f.opt_string(e.parent.as_deref());
-    f.bool(e.hidden);
-    f.bool(e.pin);
+    f.opt_string(label.as_deref());
+    f.opt_string(parent.as_deref());
+    f.bool(*hidden);
+    f.bool(*pin);
 
     // Paths and ink: the exact points, the SVG source and the ink settings all shape what is
     // painted, so each is part of the fingerprint. Length plus endpoints is not enough: a point
     // dragged in the middle of a stroke moves paint without moving the box or the endpoints.
-    f.word(e.points.len() as u64);
-    for p in &e.points {
+    f.word(points.len() as u64);
+    for p in points {
         f.word((p[0].to_bits() as u64) | ((p[1].to_bits() as u64) << 32));
     }
-    f.word(e.pressure.len() as u64);
-    for v in &e.pressure {
+    f.word(pressure.len() as u64);
+    for v in pressure {
         f.f32(*v);
     }
-    f.word(e.tilt.len() as u64);
-    for t in &e.tilt {
+    f.word(tilt.len() as u64);
+    for t in tilt {
         f.f32(t[0]);
         f.f32(t[1]);
     }
-    f.word(e.time_ms.len() as u64);
-    for t in &e.time_ms {
+    f.word(time_ms.len() as u64);
+    for t in time_ms {
         f.u32(*t);
     }
-    f.opt_string(e.d.as_deref());
-    f.bool(e.closed);
-    f.opt_string(e.brush.map(|b| b.name()));
-    f.opt_string(e.hand.map(|h| h.name()));
+    f.opt_string(d.as_deref());
+    f.bool(*closed);
+    f.opt_string(brush.map(|b| b.name()));
+    f.opt_string(hand.map(|h| h.name()));
 
-    let style = &e.style;
-    f.f32(style.stroke_width);
-    f.string(&style.stroke);
-    f.string(&style.fill);
-    f.string(style.fill_style.name());
-    f.f32(style.corner_radius);
-    f.string(style.route.name());
-    f.opt_string(style.arrow_start.map(|a| a.name()));
-    f.opt_string(style.arrow_end.map(|a| a.name()));
-    f.opt_f32(style.arrow_size);
-    f.opt_f32(style.font_size);
+    let Style {
+        stroke,
+        fill,
+        stroke_width,
+        corner_radius,
+        roughness,
+        opacity,
+        fill_style,
+        fill_angle,
+        dash,
+        route,
+        arrow_start,
+        arrow_end,
+        arrow_size,
+        font,
+        font_size,
+        align,
+        text_color,
+    } = style;
+    f.f32(*stroke_width);
+    f.string(stroke);
+    f.string(fill);
+    f.string(fill_style.name());
+    f.opt_f32(*fill_angle);
+    f.f32(*corner_radius);
+    f.f32(*roughness);
+    f.f32(*opacity);
+    f.string(dash.name());
+    f.string(route.name());
+    f.opt_string(arrow_start.map(|a| a.name()));
+    f.opt_string(arrow_end.map(|a| a.name()));
+    f.opt_f32(*arrow_size);
+    f.opt_string(font.map(|font| font.name()));
+    f.opt_f32(*font_size);
+    f.opt_string(align.map(|align| align.name()));
+    f.opt_string(text_color.as_deref());
 
-    match &e.bindings {
+    match bindings {
         Some(bindings) => {
             f.word(1);
             f.opt_string(bindings.start_id.as_deref());
@@ -186,46 +250,109 @@ fn hash_element(f: &mut Fp, e: &Element) {
         None => f.word(0),
     }
 
-    if let Some(image) = &e.image {
-        match image.crop {
+    if let Some(image) = image {
+        let ImageData {
+            asset,
+            natural,
+            crop,
+            redact,
+            alt,
+            source: _,
+            spotlight,
+            trace: _,
+        } = image;
+        f.word(1);
+        f.string(asset);
+        f.f32(natural[0]);
+        f.f32(natural[1]);
+        f.opt_string(alt.as_deref());
+        match crop {
             Some(crop) => {
                 f.word(1);
                 for v in crop {
-                    f.f32(v);
+                    f.f32(*v);
+                }
+            }
+            None => f.word(0),
+        }
+        f.word(redact.len() as u64);
+        for rect in redact {
+            for v in rect {
+                f.f32(*v);
+            }
+        }
+        match spotlight {
+            Some(spotlight) => {
+                f.word(1);
+                for v in spotlight {
+                    f.f32(*v);
                 }
             }
             None => f.word(0),
         }
     }
-    if let Some(code) = &e.code {
+    if let Some(code) = code {
+        let CodeData {
+            text,
+            lang,
+            title,
+            line_numbers,
+            start_line,
+            highlight,
+            link,
+            theme,
+        } = code;
         f.word(1);
-        f.string(&code.text);
-        f.bool(code.line_numbers);
-        f.u32(code.start_line);
+        f.string(text);
+        f.opt_string(lang.as_deref());
+        f.opt_string(title.as_deref());
+        f.bool(*line_numbers);
+        f.u32(*start_line);
+        f.word(highlight.len() as u64);
+        for line in highlight {
+            f.u32(*line);
+        }
+        f.opt_string(link.as_deref());
+        f.opt_string(theme.as_deref());
     }
-    if let Some(table) = &e.table {
+    if let Some(table) = table {
+        let TableData {
+            rows,
+            header,
+            row_ids: _,
+        } = table;
         f.word(1);
-        f.word(table.rows.len() as u64);
-        for row in &table.rows {
+        f.bool(*header);
+        f.word(rows.len() as u64);
+        for row in rows {
             f.word(row.len() as u64);
             for cell in row {
                 f.string(cell);
             }
         }
     }
-    if let Some(timeline) = &e.timeline {
+    if let Some(markdown) = markdown {
+        let MarkdownData { text, plain } = markdown;
         f.word(1);
-        f.string(&timeline.text);
-        f.opt_f32(timeline.until);
+        f.string(text);
+        f.bool(*plain);
     }
-    if let Some(chart) = &e.chart {
+    if let Some(lane) = lane {
+        let LaneData { orientation } = lane;
         f.word(1);
-        f.string(&chart.text);
-        f.opt_f32(chart.reveal);
+        f.string(orientation.name());
     }
-    if let Some(lane) = &e.lane {
+    if let Some(timeline) = timeline {
+        let TimelineData { text, until } = timeline;
         f.word(1);
-        f.string(lane.orientation.name());
+        f.string(text);
+        f.opt_f32(*until);
+    }
+    if let Some(chart) = chart {
+        let ChartData { text, reveal } = chart;
+        f.word(1);
+        f.string(text);
+        f.opt_f32(*reveal);
     }
 }
 
@@ -733,5 +860,64 @@ mod tests {
             let _ = DocCache::cached_for_key(&doc, Some(k));
         }
         KEY_CACHED.with_borrow(|entries| assert_eq!(entries.len(), CACHE_SLOTS));
+    }
+
+    #[test]
+    fn fingerprint_changes_for_non_geometric_style_and_card_fields() {
+        use crate::scene::{Align, Dash, Font, MarkdownData};
+
+        let mut base = Document::default();
+        let mut rect = Element::new("rect", 10.0, 20.0);
+        rect.id = "r".into();
+        rect.label = Some("hello".into());
+        let mut md = Element::new("markdown", 200.0, 20.0);
+        md.id = "m".into();
+        md.markdown = Some(MarkdownData {
+            text: "# Title".into(),
+            plain: false,
+        });
+        base.elements = vec![rect, md];
+        let base_fp = DocCache::cached(&base).fingerprint();
+
+        let mutated = |change: fn(&mut Document)| {
+            let mut doc = base.clone();
+            change(&mut doc);
+            DocCache::cached(&doc).fingerprint()
+        };
+
+        assert_ne!(
+            mutated(|d| d.elements[0].style.dash = Dash::Dashed),
+            base_fp
+        );
+        assert_ne!(
+            mutated(|d| d.elements[0].style.dash = Dash::Dotted),
+            base_fp
+        );
+        assert_ne!(
+            mutated(|d| d.elements[0].style.font = Some(Font::Mono)),
+            base_fp
+        );
+        assert_ne!(
+            mutated(|d| d.elements[0].style.align = Some(Align::Left)),
+            base_fp
+        );
+        assert_ne!(
+            mutated(|d| d.elements[0].style.text_color = Some("#e03131".into())),
+            base_fp
+        );
+        assert_ne!(mutated(|d| d.elements[0].style.opacity = 0.5), base_fp);
+        assert_ne!(
+            mutated(|d| d.elements[0].style.fill_angle = Some(45.0)),
+            base_fp
+        );
+        assert_ne!(mutated(|d| d.elements[0].style.roughness = 1.5), base_fp);
+        assert_ne!(
+            mutated(|d| d.elements[1].markdown.as_mut().unwrap().text = "# Updated".into()),
+            base_fp
+        );
+        assert_ne!(
+            mutated(|d| d.elements[1].markdown.as_mut().unwrap().plain = true),
+            base_fp
+        );
     }
 }

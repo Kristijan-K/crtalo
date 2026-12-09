@@ -368,6 +368,9 @@ impl AppState {
             let source = self.edit.text.clone();
             if let Some(mut e) = draft.filter(|_| !value.is_empty()) {
                 e.label = Some(value.clone());
+                if e.kind == "text" {
+                    crate::render::text::fit_text_box(&mut e);
+                }
                 let id = e.id.clone();
                 next.elements.push(e);
                 super::annotate::adopt(&mut next, std::slice::from_ref(&id));
@@ -455,7 +458,12 @@ impl AppState {
                     } else {
                         match e.markdown.as_mut() {
                             Some(markdown) => markdown.text = source,
-                            None => e.label = (!value.is_empty()).then_some(value),
+                            None => {
+                                e.label = (!value.is_empty()).then_some(value);
+                                if e.kind == "text" {
+                                    crate::render::text::fit_text_box(e);
+                                }
+                            }
                         }
                     }
                 } else {

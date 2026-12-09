@@ -3153,3 +3153,59 @@ fn prewarm_ink_step_and_tile_source_prewarm_hit_exact_tile_ink_keys() {
         "coarse-LOD tile rendering must hit every pre-warmed INK_SHAPES key"
     );
 }
+
+#[test]
+fn tile_source_rebuilds_when_dash_font_align_opacity_or_fill_angle_changes() {
+    use crate::scene::{Align, Font};
+
+    let viewport = Viewport {
+        pan_x: 0.0,
+        pan_y: 0.0,
+        zoom: 1.0,
+    };
+    let size = [800.0, 600.0];
+    let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
+    let source = TileSource::new();
+
+    let mut doc = Document::default();
+    let mut rect = Element::new("rect", 120.0, 120.0);
+    rect.id = "box".into();
+    rect.style.fill_style = FillStyle::Hatch;
+    let mut label = Element::new("text", 120.0, 260.0);
+    label.id = "txt".into();
+    label.label = Some("hello".into());
+    doc.elements = vec![rect, label];
+
+    let sync = |doc: &Document| {
+        let context = RenderContext::new(&viewport, size, false, &assets);
+        source.sync_content(doc, &context, 1.0, 1.0, &HashSet::new(), &viewport, size);
+    };
+
+    sync(&doc);
+    let mut prev_ver = source.version();
+    let mut prev_gen = source.content_gen();
+    let mut prev_keys = source.slice_keys();
+
+    let mut assert_rebuilds = |what: &str, mutate: &dyn Fn(&mut Document)| {
+        mutate(&mut doc);
+        sync(&doc);
+        assert_ne!(source.content_gen(), prev_gen, "{what}: content_gen");
+        assert_ne!(source.version(), prev_ver, "{what}: version");
+        assert_ne!(source.slice_keys(), prev_keys, "{what}: slice_keys");
+        prev_ver = source.version();
+        prev_gen = source.content_gen();
+        prev_keys = source.slice_keys();
+    };
+
+    assert_rebuilds("dash", &|d| d.elements[0].style.dash = Dash::Dashed);
+    assert_rebuilds("dash solid", &|d| d.elements[0].style.dash = Dash::Solid);
+    assert_rebuilds("font", &|d| d.elements[1].style.font = Some(Font::Mono));
+    assert_rebuilds("align", &|d| d.elements[1].style.align = Some(Align::Left));
+    assert_rebuilds("text_color", &|d| {
+        d.elements[1].style.text_color = Some("#e03131".into());
+    });
+    assert_rebuilds("opacity", &|d| d.elements[0].style.opacity = 0.5);
+    assert_rebuilds("fill_angle", &|d| {
+        d.elements[0].style.fill_angle = Some(45.0);
+    });
+}

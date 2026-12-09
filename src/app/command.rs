@@ -191,6 +191,7 @@ impl Defaults {
             e.style.font = Some(self.font);
             e.style.font_size = Some(self.font_size);
             e.style.align = Some(self.align);
+            crate::render::text::fit_text_box(&mut e);
         }
         if kind == "freehand" {
             e.brush = Some(self.brush);

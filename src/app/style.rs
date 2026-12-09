@@ -2,7 +2,9 @@
 //! One commit per change; a slider's drag coalesces into a single commit on release.
 use super::AppState;
 use super::command::{Defaults, Tool};
-use crate::scene::{Align, Arrowhead, Author, Brush, Dash, FillStyle, Font, Hand, Route, Style};
+use crate::scene::{
+    Align, Arrowhead, Author, Brush, Dash, Element, FillStyle, Font, Hand, Route, Style,
+};
 use rune::{Phase, TextEdit};
 
 /// A value read across the selection: the same on every element, or mixed (shown as "mixed",
@@ -84,6 +86,14 @@ impl AppState {
     /// selected (so the next element drawn picks it up). With a creation tool active, the change
     /// to the selection also goes into the defaults, so the next element matches it.
     fn apply(&mut self, on_style: impl Fn(&mut Style), on_defaults: impl FnOnce(&mut Defaults)) {
+        self.apply_element(|e| on_style(&mut e.style), on_defaults);
+    }
+
+    fn apply_element(
+        &mut self,
+        on_element: impl Fn(&mut Element),
+        on_defaults: impl FnOnce(&mut Defaults),
+    ) {
         if self.selected.is_empty() {
             on_defaults(&mut self.defaults);
             return;
@@ -91,7 +101,7 @@ impl AppState {
         let mut next = self.store.document.clone();
         for e in &mut next.elements {
             if self.selected.contains(&e.id) {
-                on_style(&mut e.style);
+                on_element(e);
                 // A style the person set is theirs, so it is kept as they left it on reload.
                 e.author.get_or_insert(Author::User);
             }
@@ -246,7 +256,15 @@ impl AppState {
     }
 
     pub fn set_font(&mut self, font: Font) {
-        self.apply(move |s| s.font = Some(font), move |d| d.font = font);
+        self.apply_element(
+            move |e| {
+                e.style.font = Some(font);
+                if e.kind == "text" {
+                    crate::render::text::fit_text_box(e);
+                }
+            },
+            move |d| d.font = font,
+        );
     }
 
     pub fn set_align(&mut self, align: Align) {
@@ -284,9 +302,23 @@ impl AppState {
         if phase == Phase::Down && self.style_drag.is_none() {
             self.style_drag = Some(self.store.document.clone());
         }
-        for e in &mut self.store.document.elements {
+        let before = self.style_drag.as_ref();
+        for (index, e) in self.store.document.elements.iter_mut().enumerate() {
             if self.selected.contains(&e.id) {
+                let prev_font_size = e.style.font_size;
                 on_style(&mut e.style);
+                if e.kind == "text" && e.style.font_size != prev_font_size {
+                    if let Some(orig) = before
+                        .and_then(|doc| doc.elements.get(index))
+                        .filter(|orig| orig.id == e.id)
+                    {
+                        e.x = orig.x;
+                        e.y = orig.y;
+                        e.w = orig.w;
+                        e.h = orig.h;
+                    }
+                    crate::render::text::fit_text_box(e);
+                }
             }
         }
         if phase == Phase::Up {
@@ -381,5 +413,52 @@ mod fill_tests {
             s.set_fill("#e03131");
             assert_eq!(s.defaults.fill_style, style);
         }
+    }
+}
+
+#[cfg(test)]
+mod text_size_tests {
+    use crate::app::tests::state;
+    use crate::render::text::place;
+    use crate::scene::Font;
+    use rune::Phase;
+
+    #[test]
+    fn font_size_slider_expands_text_box_so_it_never_vanishes_and_restores_when_dragged_back() {
+        let mut s = state();
+        let mut e = s.defaults.element("text", 200.0, 200.0);
+        e.label = Some("asdas".into());
+        let id = e.id.clone();
+        let (x0, y0, w0, h0) = (e.x, e.y, e.w, e.h);
+        s.store.document.elements.push(e);
+        s.selected = vec![id];
+
+        s.style_slider(Phase::Down, |st| st.font_size = Some(40.0), |_| {});
+        assert!(place(&s.store.document.elements[0]).is_some());
+        s.style_slider(Phase::Move, |st| st.font_size = Some(90.0), |_| {});
+        let large = &s.store.document.elements[0];
+        assert!(large.h > h0);
+        assert_eq!(
+            place(large).expect("large text stays visible").lines,
+            ["asdas"]
+        );
+
+        // Dragging back to 14pt in the same gesture restores the starting box.
+        s.style_slider(Phase::Move, |st| st.font_size = Some(14.0), |_| {});
+        let back = &s.store.document.elements[0];
+        assert_eq!((back.x, back.y, back.w, back.h), (x0, y0, w0, h0));
+
+        // Releasing at 80pt commits one step with the fitted box.
+        s.style_slider(Phase::Up, |st| st.font_size = Some(80.0), |_| {});
+        assert!(place(&s.store.document.elements[0]).is_some());
+
+        s.set_font(Font::Hand);
+        assert_eq!(
+            place(&s.store.document.elements[0])
+                .expect("hand text stays visible")
+                .look
+                .font,
+            Font::Hand
+        );
     }
 }
