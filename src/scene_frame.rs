@@ -46,12 +46,23 @@ pub fn frame(
     moment
 }
 
-/// The words of a caption: the scene's number, then its label when it has one.
+/// The words of a caption: the scene's number, then its label when it has one. A label that
+/// already starts with the scene's number ("1. Hand-drawn") is shown alone, so the number is not
+/// doubled.
 pub fn caption_text(label: &Option<String>, order: u32) -> String {
     match label.as_deref().map(str::trim) {
-        Some(label) if !label.is_empty() => format!("{order} · {label}"),
-        _ => order.to_string(),
+        Some(label) if label.is_empty() => order.to_string(),
+        Some(label) if leads_with(label, order) => label.to_owned(),
+        Some(label) => format!("{order} · {label}"),
+        None => order.to_string(),
     }
+}
+
+/// True when the label's first run of digits is the number, as in "1", "1. x", "1 x", "1) x",
+/// "1 - x" or "1: x". "10 x" does not lead with 1.
+fn leads_with(label: &str, order: u32) -> bool {
+    let digits: String = label.chars().take_while(char::is_ascii_digit).collect();
+    !digits.is_empty() && digits.parse::<u32>().ok() == Some(order)
 }
 
 /// A caption at the lower left of the camera's rectangle, sized to stay the same on screen at
@@ -247,5 +258,20 @@ mod tests {
         assert_eq!(caption_text(&None, 3), "3");
         assert_eq!(caption_text(&Some("  ".into()), 3), "3");
         assert_eq!(caption_text(&Some("ERD".into()), 3), "3 · ERD");
+    }
+
+    #[test]
+    fn a_label_that_already_starts_with_the_number_is_not_numbered_twice() {
+        for label in ["1. Hand-drawn", "1 Hand", "1) x", "1 - x", "1: x", "1"] {
+            assert_eq!(
+                caption_text(&Some(label.into()), 1),
+                label,
+                "label {label:?}"
+            );
+        }
+        // A different leading number, or a number inside the words, is still a label to number.
+        assert_eq!(caption_text(&Some("10 Things".into()), 1), "1 · 10 Things");
+        assert_eq!(caption_text(&Some("Step 1".into()), 1), "1 · Step 1");
+        assert_eq!(caption_text(&Some("2. Next".into()), 1), "1 · 2. Next");
     }
 }
