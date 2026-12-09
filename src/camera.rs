@@ -349,6 +349,9 @@ pub struct InteractiveCamera {
     pan_draft: Cell<bool>,
     /// When the pan last moved while in draft mode; cleared once crisp tiles take back over.
     pan_moved_at: Cell<Option<Instant>>,
+    /// How long a draft pan rests before it settles: [`PAN_SETTLE`], except where a test holds
+    /// it open so wall-clock delays on a busy machine cannot settle a pan mid-gesture.
+    pan_settle: Cell<Duration>,
     /// Live window-space offset `[x, 0.0]` of the vertical snap guide line.
     snap_v_offset: Live<[f32; 2]>,
     /// Live opacity of the vertical snap guide line (`1.0` when active, `0.0` when hidden).
@@ -398,6 +401,7 @@ impl InteractiveCamera {
             overview_zoom: Cell::new(1.0),
             pan_draft: Cell::new(false),
             pan_moved_at: Cell::new(None),
+            pan_settle: Cell::new(PAN_SETTLE),
             snap_v_offset: Live::new([0.0, 0.0]),
             snap_v_opacity: Live::new(0.0),
             snap_h_offset: Live::new([0.0, 0.0]),
@@ -588,6 +592,13 @@ impl InteractiveCamera {
 
     /// Hand back to the crisp tile layer once a draft pan has rested for [`PAN_SETTLE`]. Returns
     /// `true` when the transition happens so the caller can ensure crisp tiles are ready.
+    /// Overrides how long a draft pan rests before it settles. Tests use it to keep a pan in
+    /// draft mode regardless of how slowly the machine runs them.
+    #[cfg(test)]
+    pub fn set_pan_settle(&self, settle: Duration) {
+        self.pan_settle.set(settle);
+    }
+
     pub fn settle_pan_if_due(&self, now: Instant) -> bool {
         if !self.pan_draft.get() {
             return false;
@@ -595,7 +606,7 @@ impl InteractiveCamera {
         let Some(moved_at) = self.pan_moved_at.get() else {
             return false;
         };
-        if now.duration_since(moved_at) >= PAN_SETTLE {
+        if now.duration_since(moved_at) >= self.pan_settle.get() {
             self.end_pan_draft();
             true
         } else {
