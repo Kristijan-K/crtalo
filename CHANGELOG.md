@@ -40,6 +40,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - An element id and a group name cannot be the same word. A change that would make one (a group named after an element, or an element named after a group, in either order) is refused with a message that says so. A clash a drawing already has is left alone.
 - A paced MP4 or GIF (a length worked out from `speed`, or a slideshow's slides) that runs past 60 seconds says so in the export answer's `notes`, and that `seconds` gives a fixed length.
 - Export file names come from one rule for every format, with the crop and the scope (`export-drawing-scenes-001.mp4`). A test pins it for video as well as stills.
+- A PDF with one page per scene is much smaller. A picture that several pages draw is stored once instead of once per page, and each page leaves out what does not reach it, so no page carries the whole drawing in its content. A three-scene drawing with one photo went from 4.6 MB to 1.5 MB, and the pages look the same. Single-page PDFs are byte-for-byte unchanged, except one that draws the same picture twice, which now stores it once.
 
 ### Fixed
 

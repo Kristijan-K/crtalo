@@ -356,8 +356,11 @@ fn decode_image(href: &str, page: [f32; 2]) -> Option<(u32, u32, Vec<u8>, Vec<u8
     Some((w, h, colour, alpha))
 }
 
+/// A picture as the PDF stores it: width, height, colour bytes (RGB) and alpha bytes.
+type Picture = (u32, u32, Vec<u8>, Vec<u8>);
+
 struct Images {
-    list: Vec<(u32, u32, Vec<u8>, Vec<u8>)>,
+    list: Vec<Picture>,
 }
 
 /// Builds the page, keeping track of resources as it goes.
@@ -797,8 +800,6 @@ struct Layout {
     resources: usize,
     /// The first alpha state. The states are consecutive.
     alphas: usize,
-    /// The first image. Each takes two objects: the picture and its alpha mask.
-    images: usize,
     /// The first transparency form. Each takes one object.
     forms: usize,
 }
@@ -820,11 +821,18 @@ fn text_string(text: &str) -> String {
 /// Object numbers: 1 is the catalog and 2 the pages tree. The first page is 3 (page), 4 (content)
 /// and 5 (resources); the twelve base fonts follow at 6 to 17, shared by every page. So a one-page
 /// file is numbered as it always was. Each later page takes three numbers, then its alpha states,
-/// images and forms. The bundled faces come after the pages, one subset each carrying the glyphs
-/// of every page, and the outline (when a page has a title) comes last.
+/// its pictures (two each, unless an earlier page already has the picture) and its forms. The
+/// bundled faces come after the pages, one subset each carrying the glyphs of every page, and the
+/// outline (when a page has a title) comes last.
 fn assemble(pages: Vec<Built>) -> Vec<u8> {
     let mut next = 6 + BASE_FONTS.len();
     let mut layout = Vec::with_capacity(pages.len());
+    // A picture that several pages draw is one image, not one copy per page: the first page that
+    // draws it takes its two objects (the picture and its alpha mask), and later pages name them.
+    // Pictures are compared whole, so only identical ones share. `pictures` pairs each distinct
+    // picture with its first object, and `picture_of[p]` lists the objects page `p` names, in order.
+    let mut pictures: Vec<(&Picture, usize)> = Vec::new();
+    let mut picture_of: Vec<Vec<usize>> = Vec::with_capacity(pages.len());
     for (i, built) in pages.iter().enumerate() {
         let (page, content, resources) = if i == 0 {
             (3, 4, 5)
@@ -835,8 +843,19 @@ fn assemble(pages: Vec<Built>) -> Vec<u8> {
         };
         let alphas = next;
         next += built.page.alphas.len();
-        let images = next;
-        next += 2 * built.page.images.list.len();
+        let mut named = Vec::with_capacity(built.page.images.list.len());
+        for image in &built.page.images.list {
+            let at = match pictures.iter().find(|(known, _)| *known == image) {
+                Some(&(_, at)) => at,
+                None => {
+                    pictures.push((image, next));
+                    next += 2;
+                    next - 2
+                }
+            };
+            named.push(at);
+        }
+        picture_of.push(named);
         let forms = next;
         next += built.page.forms.len();
         layout.push(Layout {
@@ -844,7 +863,6 @@ fn assemble(pages: Vec<Built>) -> Vec<u8> {
             content,
             resources,
             alphas,
-            images,
             forms,
         });
     }
@@ -900,7 +918,7 @@ fn assemble(pages: Vec<Built>) -> Vec<u8> {
         .into_bytes();
     }
 
-    for (built, at) in pages.iter().zip(&layout) {
+    for ((built, at), named) in pages.iter().zip(&layout).zip(&picture_of) {
         let page = &built.page;
         let mut font_resources: String = BASE_FONTS
             .iter()
@@ -920,22 +938,8 @@ fn assemble(pages: Vec<Built>) -> Vec<u8> {
                 format!("<< /Type /ExtGState /ca {a:.5} /CA {a:.5} >>").into_bytes();
         }
         let mut xobjects = String::new();
-        for (index, (w, h, colour, alpha)) in page.images.list.iter().enumerate() {
-            let picture = at.images + 2 * index;
+        for (index, picture) in named.iter().enumerate() {
             xobjects.push_str(&format!("/Im{index} {picture} 0 R "));
-            objects[picture - 1] = stream(
-                &format!(
-                    "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {} 0 R",
-                    picture + 1
-                ),
-                colour,
-            );
-            objects[picture] = stream(
-                &format!(
-                    "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8"
-                ),
-                alpha,
-            );
         }
         let [x0, y0, x1, y1] = page.view;
         for (index, form) in page.forms.iter().enumerate() {
@@ -959,6 +963,23 @@ fn assemble(pages: Vec<Built>) -> Vec<u8> {
             "<< /Font << {font_resources}>> /ExtGState << {resources_gs}>> /XObject << {xobjects}>> >>"
         )
         .into_bytes();
+    }
+
+    for &(data, picture) in &pictures {
+        let (w, h, colour, alpha) = data;
+        objects[picture - 1] = stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {} 0 R",
+                picture + 1
+            ),
+            colour,
+        );
+        objects[picture] = stream(
+            &format!(
+                "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8"
+            ),
+            alpha,
+        );
     }
 
     for (index, face) in faces.iter().enumerate() {
@@ -1470,6 +1491,73 @@ mod tests {
     #[test]
     fn an_empty_list_of_pages_is_refused() {
         assert!(from_svgs(&[]).is_err());
+    }
+
+    /// A drawing with a noisy 160 by 120 picture at its top left. The noise does not compress, so a
+    /// copy of the picture costs about its raw size, and a test can tell one copy from three.
+    fn photo_svg() -> String {
+        let (pw, ph) = (160u32, 120u32);
+        let mut state = 1u32;
+        let picture = image::RgbaImage::from_fn(pw, ph, |_, _| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            image::Rgba([
+                (state >> 24) as u8,
+                (state >> 16) as u8,
+                (state >> 8) as u8,
+                255,
+            ])
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='200' height='150' viewBox='0 0 200 150'><image x='10' y='10' width='{pw}' height='{ph}' xlink:href='data:image/png;base64,{}'/></svg>",
+            STANDARD.encode(png.into_inner())
+        )
+    }
+
+    #[test]
+    fn a_picture_on_two_pages_is_one_image_that_both_pages_name() {
+        let pages = vec![
+            (photo_svg(), Some("One".to_owned())),
+            (page_svg(200, 150, "Two"), Some("Two".to_owned())),
+            (photo_svg(), Some("Three".to_owned())),
+        ];
+        let pdf = from_svgs(&pages).unwrap();
+        let text = inflated(&pdf);
+        // One picture and its alpha mask, not one pair for each page that draws it.
+        assert_eq!(text.matches("/Subtype /Image").count(), 2, "{text}");
+        // The two pages that draw it name the same object for it: `/Im0 n 0 R` in their resources.
+        // The content's `/Im0 Do` is not a reference, so only a number after the name counts.
+        let named: Vec<&str> = text
+            .match_indices("/Im0 ")
+            .filter_map(|(at, _)| text[at + 5..].split_whitespace().next())
+            .filter(|word| word.parse::<u32>().is_ok())
+            .collect();
+        assert_eq!(named.len(), 2, "{text}");
+        assert_eq!(named[0], named[1], "{text}");
+        assert_eq!(
+            xref_entries(&pdf).len(),
+            text.matches(" 0 obj\n").count(),
+            "every object is in the table"
+        );
+    }
+
+    #[test]
+    fn a_photo_on_three_pages_costs_about_one_copy_not_three() {
+        let one = from_svg(&photo_svg()).unwrap().len();
+        let three = from_svgs(&[
+            (photo_svg(), None),
+            (photo_svg(), None),
+            (photo_svg(), None),
+        ])
+        .unwrap()
+        .len();
+        // Each page used to embed its own copy, so three pages cost about three times one. Shared,
+        // they cost about one: at least twice as small as three copies.
+        assert!(
+            three * 2 <= one * 3,
+            "{three} bytes for three pages, {one} for one"
+        );
     }
 
     /// The dictionary text, data, and the `/Length` a stream object was written with.
