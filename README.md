@@ -126,9 +126,11 @@ A note whose text is taller than it is scrolls with the mouse wheel in the windo
 
 F5 or File > Present shows the drawing as a sequence of fitted views, with the editor controls hidden. **Scenes** take precedence, in their numbered order; if there are no scenes, frame objects supply the views in document order; if there are neither, the whole drawing is one view. Arrow keys, Space or a click go to the next slide; Left, Up, Backspace or PageUp go back. R replays the current slide. Q gives a laser pointer. Esc leaves, and the drawing's own view is unchanged.
 
+**Auto-advance** moves the show on by itself. File > Present > Auto-advance turns it on for the drawing, and it is saved with the drawing. Each slide stays on screen for its slide time (`show_for`: the scene's own time, else the drawing's default of 5 seconds). The clock starts when the move to a slide lands. The presenter bar's play/pause button and P pause the clock and keep the time left, so resuming carries on from it. Its − and + change the drawing's default slide time, in half-second steps below 2 seconds and whole seconds above, and Loop starts the show again after the last slide with a cut. Without Loop the show stops on the last slide and the bar says "End · Esc to exit". Moving to another slide by hand restarts the clock there. R holds the clock while the replay is open, and the laser holds it until 2 seconds after the last point. Space still means next, so the timer never moves on by a key you did not press.
+
 A **frame** is a visible box for laying out and labelling a section; without scenes, its bounds also define a slide. A **scene** is an invisible-in-export camera area, useful when you want presentation and replay views without drawing a box. Choose the Scene tool in the toolbar (or More), then drag an area; hold Shift for a free aspect ratio. Layers > Scenes shows the outlines and the scene list, where you can rename, reorder, delete, set replay holds/transitions, or use Suggest scenes and Apply. These are camera views of the same canvas, not separate pages or clipping masks, so nearby content can still appear around a view.
 
-File > Replay drawing follows scenes (or frames) in order; the scrubber has numbered scene marks, and `[` / `]` or 1–9 jump between them. Panning or zooming stops following; **Follow** resumes it. For MP4 or GIF, Export offers a fixed or scene-following camera and optional scene captions. Scene hold and transition settings apply to the replay camera; manual presentation advances when you ask it to. Each scene can set how long it stays on screen (`show_for`, 5 seconds by default), and the drawing can set a default in `meta.slides`; the MCP `scenes` tool sets both. The editor does not show these yet.
+File > Replay drawing follows scenes (or frames) in order; the scrubber has numbered scene marks, and `[` / `]` or 1–9 jump between them. Panning or zooming stops following; **Follow** resumes it. For MP4 or GIF, Export offers a fixed or scene-following camera and optional scene captions. Scene hold and transition settings apply to the replay camera; presentation advances when you press a key, or by itself when auto-advance is on. Each scene can set how long it stays on screen (`show_for`, 5 seconds by default), and the drawing can set a default in `meta.slides`; the MCP `scenes` tool sets both. The Scenes panel does not show these yet.
 
 ![The showcase drawing with its elements on one canvas, in the light theme](demo/showcase-light.png)
 
@@ -394,6 +396,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Left, Up, Backspace, PageUp | Previous slide |
 | R | Replay the current slide |
 | Q | Laser pointer |
+| P | Pause or resume auto-advance (turns it on when it is off) |
 | Esc | Leave presentation |
 | **Replay bar** | |
 | Space | Play or pause |

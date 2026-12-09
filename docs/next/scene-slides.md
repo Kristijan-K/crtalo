@@ -131,6 +131,20 @@ Presentation already skips the pen. What it lacks is a timer.
 - `Presenting` gets `wait_from: Option<Instant>`, `paused: bool` and `remaining: Option<Duration>` (kept so a
   resume continues where the pause left off). `camera()` does not change.
 
+**Built (present.rs, `tick_presentation`).** The clock is one `sync_clock(now)` that starts, stops or resumes
+the wait from what the presentation wants at `now`. Every event (move, P, R, laser) only changes state and
+syncs. Where the build differs from the plan above:
+
+- **P with auto-advance off** turns `meta.slides.auto_advance` on (one undo step) and plays. With it on, P
+  pauses or resumes. The HUD play button does the same.
+- **The last slide's time runs.** With Loop off the show stops when that time ends: "End · Esc to exit", and
+  the play button is disabled. It does not stop on arrival at the last slide.
+- **The HUD's − and +** change `meta.slides.show_for`, the drawing's default. A scene with its own `show_for`
+  keeps that time, so the HUD's "5 s" can differ from the slide's wait. Showing the current slide's own time
+  is still open.
+- **Loop on a single slide** restarts it in place.
+- The HUD is 660 points wide, and the progress line is part of it. It is drawn only while the HUD is visible.
+
 ## 8. PDF: one page per scene
 
 **Behaviour**

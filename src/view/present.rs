@@ -2,13 +2,13 @@
 //! auto-hiding presenter HUD, and the replay's hint. The matte is drawn with `canvas`, so it is
 //! purely visual and never blocks a click or a drag from reaching the drawing.
 use super::{Palette, button, panel, small};
-use crate::app::{AppState, Modal, Tool};
+use crate::app::{AppState, HudClock, Modal, Tool};
 use rune::tok::type_;
 use rune::{Color, El, Shape, canvas, col, el, row, text};
 use std::time::Instant;
 
 /// The HUD's width and height, and how far its bottom sits above the window's bottom edge.
-const HUD_WIDTH: f32 = 420.0;
+const HUD_WIDTH: f32 = 660.0;
 const HUD_HEIGHT: f32 = 44.0;
 const HUD_BOTTOM: f32 = 20.0;
 
@@ -100,6 +100,29 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
         Some(label) => format!("{} / {} · {}", index + 1, count, label),
         None => format!("{} / {}", index + 1, count),
     };
+    let clock = s.hud_clock(now);
+    let counter = match clock {
+        Some(c) if c.ended => "End · Esc to exit".to_string(),
+        _ => counter,
+    };
+    let clock = clock.unwrap_or(HudClock {
+        auto_advance: false,
+        paused: false,
+        looping: false,
+        ended: false,
+        seconds: 5.0,
+        progress: None,
+    });
+    let playing = clock.auto_advance && !clock.paused && !clock.ended;
+    let play_help = if clock.ended {
+        "The show has ended"
+    } else if !clock.auto_advance {
+        "Auto-advance on and play (P)"
+    } else if clock.paused {
+        "Resume auto-advance (P)"
+    } else {
+        "Pause auto-advance (P)"
+    };
     let laser = s.tool == Tool::Laser;
     let bar = row()
         .gap(4.0)
@@ -127,6 +150,58 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
                 "Next scene",
             )
             .on_press(|s: &mut AppState| s.present_next()),
+        )
+        .child(el().w(1.0).h(18.0).fill(p.border.alpha(alpha)))
+        .child(
+            hud_button(
+                p,
+                if playing { "⏸" } else { "⏵" },
+                "present-play",
+                playing,
+                !clock.ended,
+                play_help,
+            )
+            .on_press(|s: &mut AppState| s.toggle_pause()),
+        )
+        .child(
+            hud_button(
+                p,
+                "−",
+                "present-time-less",
+                false,
+                true,
+                "Shorter slide time",
+            )
+            .on_press(|s: &mut AppState| s.step_slide_time(false)),
+        )
+        .child(
+            col().center().w(46.0).child(
+                text(format!("{} s", clock.seconds))
+                    .font(type_::LABEL)
+                    .color(p.muted),
+            ),
+        )
+        .child(
+            hud_button(
+                p,
+                "+",
+                "present-time-more",
+                false,
+                true,
+                "Longer slide time",
+            )
+            .on_press(|s: &mut AppState| s.step_slide_time(true)),
+        )
+        .child(
+            hud_button(
+                p,
+                "Loop",
+                "present-loop",
+                clock.looping,
+                true,
+                "Loop back to the first slide after the last",
+            )
+            .on_press(|s: &mut AppState| s.toggle_loop()),
         )
         .child(el().w(1.0).h(18.0).fill(p.border.alpha(alpha)))
         .child(
@@ -162,6 +237,14 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
             )
             .on_press_tx(|s: &mut AppState, tx| s.stop_presenting(tx)),
         );
+    // A thin strip along the HUD's foot shows how much of the slide's time is left. It is part of
+    // the HUD, so it is drawn only while the HUD is, and never keeps the window busy by itself.
+    let fraction = clock.progress.unwrap_or(0.0);
+    let strip = row().w_full().h(2.0).child(
+        el().w(HUD_WIDTH * fraction)
+            .h(2.0)
+            .fill(p.accent.alpha(alpha)),
+    );
     root.child(
         panel(p)
             .key("present-hud")
@@ -169,6 +252,7 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
             .w(HUD_WIDTH)
             .fill(p.panel.alpha(alpha))
             .border(1.0, p.border.alpha(alpha))
-            .child(bar),
+            .child(bar)
+            .child(strip),
     )
 }

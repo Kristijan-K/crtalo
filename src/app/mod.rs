@@ -24,6 +24,7 @@ mod lease;
 pub mod palette;
 pub mod paste;
 mod present;
+pub use present::HudClock;
 mod recovery;
 pub mod region;
 mod replay_bar;
@@ -1023,7 +1024,12 @@ pub fn poll(s: &mut AppState, clock: f64, tx: &mut Tx) -> bool {
     let theme_changed = s.theme_tick(now, tx);
     let updates = s.poll_updates(now, tx);
     let previews = s.files_poll();
-    let changed = s.poll(tx) || expired || presenting || theme_changed || previews;
+    // A presentation's auto-advance clock: wakes at its deadline rather than polling. See present.rs.
+    let clock = s.tick_presentation(now);
+    if let Some(wait) = clock.wake {
+        tx.wake_after(wait);
+    }
+    let changed = s.poll(tx) || expired || presenting || theme_changed || previews || clock.changed;
     // A zoom that has rested for the settle period owes a crisp rebuild: mark the frame changed
     // so the view reruns and the tiles rasterize at the new zoom. See `camera::ZOOM_SETTLE`.
     let settle_now = Instant::now();

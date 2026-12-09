@@ -5,7 +5,7 @@
 use super::{AppState, Modal, Tool};
 use crate::camera::{ease, glide, viewport_for};
 use crate::geometry;
-use crate::scene::{Document, Element, Transition, Viewport};
+use crate::scene::{Document, Element, SlideSettings, Transition, Viewport};
 use crate::scenes;
 use rune::{Drag, Key, KeyEvent, Phase, Tx};
 use std::cell::Cell;
@@ -23,6 +23,10 @@ const HUD_POINTER_SLOP: f32 = 4.0;
 const HUD_POINTER_GAP: Duration = Duration::from_millis(150);
 /// A press that travels less than this is a click.
 const CLICK_SLOP: f32 = 4.0;
+/// Auto-advance waits this long after the last laser point before it resumes.
+const LASER_RESUME: Duration = Duration::from_secs(2);
+/// The slide time the steppers start from when the drawing sets none (the scene default).
+const STEP_START: f32 = 5.0;
 /// Breathing room around a slide, as a fraction of its width and height on each side.
 pub const PRESENT_MARGIN: f32 = 0.03;
 
@@ -33,6 +37,8 @@ pub struct Slide {
     pub order: u32,
     pub label: Option<String>,
     pub transition: Transition,
+    /// The scene's own slide time, when it sets one. None means the drawing's default.
+    pub show_for: Option<f32>,
 }
 
 /// The slides of a drawing in presentation order: its scenes (frames stand in when there are no
@@ -47,6 +53,7 @@ pub fn slide_list(document: &Document) -> Vec<Slide> {
                 order: s.order,
                 label: s.label,
                 transition: s.transition,
+                show_for: s.show_for,
             })
             .collect();
     }
@@ -56,6 +63,7 @@ pub fn slide_list(document: &Document) -> Vec<Slide> {
             order: 1,
             label: None,
             transition: Transition::Glide,
+            show_for: None,
         })
         .into_iter()
         .collect()
@@ -144,6 +152,61 @@ pub struct Presenting {
     hud_pointer_at: Option<Instant>,
     /// The HUD's screen rectangle from the last view, so a click on it never advances a slide.
     pub hud_rect: Cell<Option<[f32; 4]>>,
+    /// When the current slide lands: a cut at once, a glide MOVE after it starts.
+    landed: Instant,
+    /// When the running clock began its wait, or None while the clock is stopped. It can lie in
+    /// the future while a glide is still landing; the wait then has not begun.
+    wait_from: Option<Instant>,
+    /// The time left in the wait when the clock last stopped, or None for a whole wait. A
+    /// resume carries on from it.
+    remaining: Option<Duration>,
+    /// P or the HUD's play button paused the clock. It keeps the time left.
+    paused: bool,
+    /// A replay of this slide holds the clock; closing the replay restarts it in full.
+    replayed: bool,
+    /// The last laser point. The clock stays held until LASER_RESUME after it.
+    laser_at: Option<Instant>,
+    /// The last slide's time ran out with Loop off, so the presentation stopped there.
+    ended: bool,
+}
+
+/// What the presenter HUD shows of the clock.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HudClock {
+    pub auto_advance: bool,
+    pub paused: bool,
+    pub looping: bool,
+    pub ended: bool,
+    /// The drawing's default slide time, in seconds.
+    pub seconds: f32,
+    /// How much of the current slide's time is left, from 0 to 1. None when no time is running.
+    pub progress: Option<f32>,
+}
+
+/// What one tick of the clock did, and when the next one is due.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct PresentTick {
+    /// The slide changed, so the frame must be drawn again.
+    pub changed: bool,
+    /// How long until the clock next needs a tick, or None when nothing is timed.
+    pub wake: Option<Duration>,
+}
+
+/// One step of the slide time stepper: 0.5 s steps up to 2 s, then 1 s steps, clamped to 0.5–120.
+pub fn stepped_show_for(seconds: f32, up: bool) -> f32 {
+    let step = match (up, seconds < 2.0) {
+        (true, true) | (false, true) => 0.5,
+        (true, false) => 1.0,
+        (false, false) => {
+            if seconds <= 2.0 {
+                0.5
+            } else {
+                1.0
+            }
+        }
+    };
+    let next = if up { seconds + step } else { seconds - step };
+    (next.clamp(0.5, 120.0) * 10.0).round() / 10.0
 }
 
 /// The camera at now for p showing slide in a window of size.
@@ -192,20 +255,26 @@ impl AppState {
         self.selected.clear();
         self.laser_trail.clear();
         tx.set_full_screen(true);
+        let cut = target.transition == Transition::Cut;
         self.slideshow = Some(Presenting {
             slide: index,
             from_rect: visible_rect(&self.store.document.viewport, self.canvas_size),
             from_slide: target.rect,
-            moved_at: match target.transition {
-                Transition::Cut => None,
-                Transition::Glide => Some(now),
-            },
+            moved_at: if cut { None } else { Some(now) },
             hud_at: Some(now),
             was_full_screen: self.full_screen.get(),
             hud_pointer: None,
             hud_pointer_at: None,
             hud_rect: Cell::new(None),
+            landed: if cut { now } else { now + MOVE },
+            wait_from: None,
+            remaining: None,
+            paused: false,
+            replayed: false,
+            laser_at: None,
+            ended: false,
         });
+        self.sync_clock(now);
         self.status = "Presenting · Esc to stop".into();
     }
 
@@ -233,6 +302,17 @@ impl AppState {
     /// Shows slide index (clamped to the slides there are). A Cut scene snaps; a Glide scene
     /// moves there smoothly.
     pub fn present_go(&mut self, index: usize) {
+        self.present_go_at(index, Instant::now());
+    }
+
+    /// present_go at a given time. The slide's clock restarts when its transition lands.
+    fn present_go_at(&mut self, index: usize, now: Instant) {
+        self.move_to(index, now, false);
+    }
+
+    /// Moves to slide index at now. `force_cut` snaps even a glide scene (the loop back to the
+    /// first slide does).
+    fn move_to(&mut self, index: usize, now: Instant, force_cut: bool) {
         let size = self.canvas_size;
         let found = slide_list(&self.store.document);
         let Some(current) = self.slideshow.clone() else {
@@ -245,10 +325,9 @@ impl AppState {
         if index == current.slide {
             return;
         }
-        let now = Instant::now();
         let shown = &found[current.slide.min(found.len() - 1)];
         let from = camera(&current, shown, size, now);
-        let cut = found[index].transition == Transition::Cut;
+        let cut = force_cut || found[index].transition == Transition::Cut;
         self.laser_trail.clear();
         self.slideshow = Some(Presenting {
             slide: index,
@@ -260,7 +339,15 @@ impl AppState {
             hud_pointer: current.hud_pointer,
             hud_pointer_at: current.hud_pointer_at,
             hud_rect: Cell::new(None),
+            landed: if cut { now } else { now + MOVE },
+            wait_from: None,
+            remaining: None,
+            paused: current.paused,
+            replayed: current.replayed,
+            laser_at: current.laser_at,
+            ended: false,
         });
+        self.sync_clock(now);
     }
 
     pub fn present_next(&mut self) {
@@ -275,6 +362,230 @@ impl AppState {
             let previous = p.slide.saturating_sub(1);
             self.present_go(previous);
         }
+    }
+
+    /// How long the current slide stays on screen: its own time, else the drawing's default.
+    fn slide_wait(&self, index: usize) -> Duration {
+        let doc = &self.store.document;
+        let own = slide_list(doc).get(index).and_then(|s| s.show_for);
+        Duration::from_secs_f32(scenes::slide_seconds(own, None, scenes::slide_default(doc)))
+    }
+
+    /// Whether the clock should be running at now: auto-advance is on, nobody paused it, no replay
+    /// or laser is holding it, and the show has not already run out past its last slide. The last
+    /// slide's own time does run; it is when that time ends that the show stops (see advance_at).
+    fn clock_wanted(&self, now: Instant) -> bool {
+        let Some(p) = self.slideshow.as_ref() else {
+            return false;
+        };
+        let slides = self.store.document.meta.slides.clone().unwrap_or_default();
+        if !slides.auto_advance || p.paused || self.modal == Modal::Replay {
+            return false;
+        }
+        if p.laser_at.is_some_and(|at| now < at + LASER_RESUME) {
+            return false;
+        }
+        !(p.ended && !slides.looping)
+    }
+
+    /// Starts, stops or resumes the clock to match what the presentation wants at now. Stopping
+    /// keeps the time left, so resuming carries on from it.
+    fn sync_clock(&mut self, now: Instant) {
+        let wanted = self.clock_wanted(now);
+        let index = self.slideshow.as_ref().map_or(0, |p| p.slide);
+        let budget = self.slide_wait(index);
+        let Some(p) = self.slideshow.as_mut() else {
+            return;
+        };
+        match (wanted, p.wait_from) {
+            // A glide that is still landing starts its wait when it lands.
+            (true, None) => p.wait_from = Some(now.max(p.landed)),
+            (false, Some(started)) => {
+                let spent = now.saturating_duration_since(started);
+                let left = p.remaining.unwrap_or(budget).saturating_sub(spent);
+                p.remaining = Some(left);
+                p.wait_from = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// The instant the current slide's time runs out, while the clock is running.
+    fn deadline(&self) -> Option<Instant> {
+        let p = self.slideshow.as_ref()?;
+        let start = p.wait_from?;
+        let budget = p.remaining.unwrap_or_else(|| self.slide_wait(p.slide));
+        Some(start + budget)
+    }
+
+    /// Moves on when the slide's time has run out: the next slide, the first slide again with a
+    /// cut when Loop is on, or a stop on the last slide that shows "End".
+    fn advance_at(&mut self, now: Instant) {
+        let Some(index) = self.slideshow.as_ref().map(|p| p.slide) else {
+            return;
+        };
+        let count = slide_list(&self.store.document).len();
+        let looping = self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .is_some_and(|s| s.looping);
+        if index + 1 < count {
+            self.move_to(index + 1, now, false);
+        } else if looping && index == 0 {
+            // One slide with Loop on: it starts again in place.
+            if let Some(p) = self.slideshow.as_mut() {
+                p.remaining = None;
+                p.wait_from = Some(now);
+            }
+        } else if looping {
+            self.move_to(0, now, true);
+        } else if let Some(p) = self.slideshow.as_mut() {
+            p.wait_from = None;
+            p.remaining = None;
+            p.ended = true;
+            p.hud_at = Some(now);
+        }
+    }
+
+    /// The clock's work at now, called once a frame. It restarts after a replay, moves on when a
+    /// slide's time is up, and says when it next needs a frame. It never asks for a frame while
+    /// it only waits, so an idle slide costs nothing.
+    pub(super) fn tick_presentation(&mut self, now: Instant) -> PresentTick {
+        let mut out = PresentTick {
+            changed: false,
+            wake: None,
+        };
+        let Some(p) = self.slideshow.as_mut() else {
+            return out;
+        };
+        if p.replayed && self.modal != Modal::Replay {
+            // The replay closed: the slide's time starts again in full.
+            p.replayed = false;
+            p.remaining = None;
+            p.wait_from = None;
+        }
+        self.sync_clock(now);
+        if self.deadline().is_some_and(|d| now >= d) {
+            self.advance_at(now);
+            out.changed = true;
+        }
+        if let Some(deadline) = self.deadline() {
+            out.wake = Some(deadline.saturating_duration_since(now));
+        }
+        // A laser hold ends LASER_RESUME after its last point; wake then to resume the clock.
+        if let Some(at) = self.slideshow.as_ref().and_then(|p| p.laser_at) {
+            let until = at + LASER_RESUME;
+            if now < until {
+                let wait = until - now;
+                out.wake = Some(out.wake.map_or(wait, |w| w.min(wait)));
+            }
+        }
+        out
+    }
+
+    /// Changes the drawing's slide settings as one undo step, and re-syncs a running presentation.
+    /// Returns whether the change was committed.
+    fn edit_slides(&mut self, change: impl FnOnce(&mut SlideSettings)) -> bool {
+        let mut next = self.store.document.clone();
+        change(next.meta.slides.get_or_insert_with(Default::default));
+        let committed = self.commit(next);
+        if self.presenting() {
+            self.sync_clock(Instant::now());
+        }
+        committed
+    }
+
+    /// File > Present > Auto-advance: turns the drawing's auto-advance setting on or off.
+    pub fn toggle_auto_advance(&mut self) {
+        if self.gesture.is_some() || self.modal != Modal::None {
+            return;
+        }
+        let on = !self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .is_some_and(|s| s.auto_advance);
+        self.edit_slides(|s| s.auto_advance = on);
+    }
+
+    /// The presenter HUD's Loop toggle: whether the show starts again after its last slide.
+    pub fn toggle_loop(&mut self) {
+        self.edit_slides(|s| s.looping = !s.looping);
+    }
+
+    /// The presenter HUD's − and +: the drawing's default slide time, one step.
+    pub fn step_slide_time(&mut self, up: bool) {
+        self.edit_slides(|s| {
+            let now = s.show_for.unwrap_or(STEP_START);
+            s.show_for = Some(stepped_show_for(now, up));
+        });
+    }
+
+    /// P and the HUD's play button. With auto-advance off, it turns auto-advance on and plays;
+    /// otherwise it pauses or resumes the clock, keeping the time left.
+    pub fn toggle_pause(&mut self) {
+        self.pause_at(Instant::now());
+    }
+
+    fn pause_at(&mut self, now: Instant) {
+        if !self.presenting() {
+            return;
+        }
+        let auto = self
+            .store
+            .document
+            .meta
+            .slides
+            .as_ref()
+            .is_some_and(|s| s.auto_advance);
+        if auto {
+            if let Some(p) = self.slideshow.as_mut() {
+                p.paused = !p.paused;
+            }
+            self.sync_clock(now);
+        } else {
+            if let Some(p) = self.slideshow.as_mut() {
+                p.paused = false;
+            }
+            self.edit_slides(|s| s.auto_advance = true);
+        }
+    }
+
+    /// Records a laser point at now, which holds the clock until LASER_RESUME after it.
+    fn laser_point(&mut self, now: Instant) {
+        if let Some(p) = self.slideshow.as_mut() {
+            p.laser_at = Some(now);
+        }
+        self.sync_clock(now);
+    }
+
+    /// What the presenter HUD shows of the clock at now.
+    pub fn hud_clock(&self, now: Instant) -> Option<HudClock> {
+        let p = self.slideshow.as_ref()?;
+        let slides = self.store.document.meta.slides.clone().unwrap_or_default();
+        let budget = self.slide_wait(p.slide).as_secs_f32();
+        let left = match self.deadline() {
+            Some(deadline) => Some(deadline.saturating_duration_since(now)),
+            None => p.remaining,
+        };
+        let progress = if slides.auto_advance {
+            left.map(|l| (l.as_secs_f32() / budget).clamp(0.0, 1.0))
+        } else {
+            None
+        };
+        Some(HudClock {
+            auto_advance: slides.auto_advance,
+            paused: p.paused,
+            looping: slides.looping,
+            ended: p.ended && !slides.looping,
+            seconds: scenes::slide_seconds(None, None, scenes::slide_default(&self.store.document)),
+            progress,
+        })
     }
 
     /// Switches between the laser pointer and selecting while presenting.
@@ -393,6 +704,7 @@ impl AppState {
             Key::Text(c) if c == " " => self.present_next(),
             Key::Text(c) if c == "r" => self.replay_slide(),
             Key::Text(c) if c == "q" => self.toggle_laser(),
+            Key::Text(c) if c == "p" || c == "P" => self.toggle_pause(),
             Key::Text(c) if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() => {
                 let n = c.parse::<usize>().unwrap_or(1);
                 if (1..=9).contains(&n) {
@@ -419,11 +731,13 @@ impl AppState {
         match self.tool {
             crate::app::Tool::Laser => {
                 if matches!(drag.phase, Phase::Down | Phase::Move) {
+                    let now = Instant::now();
                     let v = self
-                        .presented_viewport(self.canvas_size, Instant::now())
+                        .presented_viewport(self.canvas_size, now)
                         .unwrap_or_default();
                     let point = [(drag.x - v.pan_x) / v.zoom, (drag.y - v.pan_y) / v.zoom];
-                    self.laser_trail.push((point, Instant::now()));
+                    self.laser_trail.push((point, now));
+                    self.laser_point(now);
                 }
             }
             _ => {
@@ -466,6 +780,13 @@ impl AppState {
                 .retain(|_| assigned.next().unwrap_or(false));
         }
         self.open_replay_document(document);
+        // The replay holds the clock until it closes, when the slide's time starts again in full.
+        if self.modal == Modal::Replay {
+            if let Some(p) = self.slideshow.as_mut() {
+                p.replayed = true;
+            }
+            self.sync_clock(Instant::now());
+        }
     }
 }
 
@@ -1019,5 +1340,323 @@ mod tests {
         assert!(shown.contains(&"inside"));
         assert!(!shown.contains(&"outside"));
         assert!(!shown.contains(&"b"));
+    }
+
+    /// Auto-advance on, with the drawing's default slide time and Loop as given.
+    fn auto(s: &mut AppState, seconds: f32, looping: bool) {
+        s.store.document.meta.slides = Some(crate::scene::SlideSettings {
+            show_for: Some(seconds),
+            auto_advance: true,
+            looping,
+        });
+    }
+
+    /// When the current slide's wait began (its landing), while the clock is running.
+    fn landed(s: &AppState) -> Instant {
+        s.slideshow
+            .as_ref()
+            .and_then(|p| p.wait_from)
+            .expect("the clock is running")
+    }
+
+    /// Whole milliseconds, so the arithmetic on Instants is exact.
+    fn secs(n: f32) -> Duration {
+        Duration::from_millis((n * 1000.0).round() as u64)
+    }
+
+    #[test]
+    fn the_clock_advances_exactly_at_landing_plus_wait_and_not_before() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut s, 2.0, false);
+        s.start_presenting(&mut Tx::default());
+        let land = landed(&s);
+        // The first slide glides in, so its wait starts MOVE after the presentation begins.
+        let p = s.slideshow.as_ref().unwrap();
+        assert_eq!(land.duration_since(p.moved_at.unwrap()), super::MOVE);
+
+        let out = s.tick_presentation(land + secs(2.0) - Duration::from_millis(1));
+        assert!(!out.changed);
+        assert_eq!(index_of(&s), 0);
+        let out = s.tick_presentation(land + secs(2.0));
+        assert!(out.changed);
+        assert_eq!(index_of(&s), 1);
+    }
+
+    #[test]
+    fn a_cut_lands_at_once_and_a_glide_after_its_move() {
+        let mut s = scene_deck(vec![
+            scene("a", 1, 0.0, 0.0, None, Transition::Glide),
+            scene("b", 2, 1000.0, 0.0, None, Transition::Cut),
+        ]);
+        auto(&mut s, 2.0, false);
+        s.start_presenting(&mut Tx::default());
+        let t = Instant::now();
+        s.present_go_at(1, t);
+        let p = s.slideshow.as_ref().unwrap();
+        assert!(p.moved_at.is_none());
+        assert_eq!(p.wait_from, Some(t), "a cut's wait starts at the change");
+
+        s.present_go_at(0, t);
+        let p = s.slideshow.as_ref().unwrap();
+        assert_eq!(
+            p.wait_from,
+            Some(t + super::MOVE),
+            "a glide waits for its move"
+        );
+    }
+
+    #[test]
+    fn each_scene_uses_its_own_time_and_the_drawing_default_otherwise() {
+        let mut s = scene_deck(vec![
+            scene("a", 1, 0.0, 0.0, None, Transition::Glide),
+            scene("b", 2, 400.0, 0.0, None, Transition::Glide),
+        ]);
+        s.store.document.elements[0]
+            .scene
+            .as_mut()
+            .unwrap()
+            .show_for = Some(3.0);
+        auto(&mut s, 6.0, false);
+        assert_eq!(s.slide_wait(0), secs(3.0));
+        assert_eq!(s.slide_wait(1), secs(6.0));
+
+        // Frames without scene settings, and a whole-drawing slide, take the drawing default.
+        let mut frames = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut frames, 6.0, false);
+        assert_eq!(frames.slide_wait(1), secs(6.0));
+        let mut whole = state();
+        whole
+            .store
+            .document
+            .elements
+            .push(rect_at("box", 100.0, 100.0));
+        auto(&mut whole, 4.0, false);
+        assert_eq!(whole.slide_wait(0), secs(4.0));
+
+        // The first slide's own time ends its wait, not the default.
+        s.start_presenting(&mut Tx::default());
+        let land = landed(&s);
+        s.tick_presentation(land + secs(3.0) - Duration::from_millis(1));
+        assert_eq!(index_of(&s), 0);
+        s.tick_presentation(land + secs(3.0));
+        assert_eq!(index_of(&s), 1);
+    }
+
+    #[test]
+    fn loop_wraps_to_the_first_slide_with_a_cut() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut s, 1.0, true);
+        s.start_presenting(&mut Tx::default());
+        let land0 = landed(&s);
+        s.tick_presentation(land0 + secs(1.0));
+        assert_eq!(index_of(&s), 1);
+        let land1 = landed(&s);
+        s.tick_presentation(land1 + secs(1.0));
+        assert_eq!(index_of(&s), 0);
+        let p = s.slideshow.as_ref().unwrap();
+        assert!(p.moved_at.is_none(), "the wrap is a cut, not a glide");
+        assert_eq!(p.wait_from, Some(land1 + secs(1.0)));
+    }
+
+    #[test]
+    fn without_loop_the_last_slide_holds_and_says_so() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut s, 1.0, false);
+        s.start_presenting(&mut Tx::default());
+        let land0 = landed(&s);
+        s.tick_presentation(land0 + secs(1.0));
+        let land1 = landed(&s);
+        let out = s.tick_presentation(land1 + secs(1.0));
+        assert!(out.changed);
+        assert_eq!(index_of(&s), 1);
+        assert_eq!(out.wake, None, "nothing is timed at the end");
+        let hud = s.hud_clock(land1 + secs(1.0)).unwrap();
+        assert!(hud.ended);
+        // Going back clears the end.
+        s.present_go(0);
+        assert!(!s.hud_clock(Instant::now()).unwrap().ended);
+    }
+
+    #[test]
+    fn a_manual_move_restarts_the_clock_on_the_new_slide() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0), ("c", 800.0, 0.0)]);
+        auto(&mut s, 2.0, false);
+        s.start_presenting(&mut Tx::default());
+        let land0 = landed(&s);
+        let moved = land0 + secs(1.5);
+        s.present_go_at(1, moved);
+        let land1 = landed(&s);
+        assert_eq!(land1, moved + super::MOVE);
+
+        // The old slide's deadline passes without moving on.
+        s.tick_presentation(land0 + secs(2.0));
+        assert_eq!(index_of(&s), 1);
+        s.tick_presentation(land1 + secs(2.0) - Duration::from_millis(1));
+        assert_eq!(index_of(&s), 1);
+        s.tick_presentation(land1 + secs(2.0));
+        assert_eq!(index_of(&s), 2);
+    }
+
+    #[test]
+    fn replay_holds_the_clock_and_closing_it_restarts_the_slide_in_full() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut s, 2.0, false);
+        s.start_presenting(&mut Tx::default());
+        let land0 = landed(&s);
+        s.replay_slide();
+        assert!(matches!(s.modal, Modal::Replay));
+        assert!(s.slideshow.as_ref().unwrap().wait_from.is_none());
+
+        // While the replay is open, time passes without moving on.
+        let out = s.tick_presentation(land0 + secs(10.0));
+        assert!(!out.changed);
+        assert_eq!(index_of(&s), 0);
+        assert_eq!(out.wake, None);
+
+        // Closing the replay starts the slide's full time from that moment.
+        s.modal = Modal::None;
+        let closed = land0 + secs(10.0);
+        s.tick_presentation(closed);
+        assert_eq!(landed(&s), closed);
+        s.tick_presentation(closed + secs(2.0) - Duration::from_millis(1));
+        assert_eq!(index_of(&s), 0);
+        s.tick_presentation(closed + secs(2.0));
+        assert_eq!(index_of(&s), 1);
+    }
+
+    #[test]
+    fn the_laser_pauses_the_clock_and_resumes_two_seconds_after_its_last_point() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut s, 2.0, false);
+        s.start_presenting(&mut Tx::default());
+        let land0 = landed(&s);
+        let t = land0 + secs(0.5);
+        s.laser_point(t);
+        assert_eq!(s.slideshow.as_ref().unwrap().remaining, Some(secs(1.5)));
+        assert_eq!(s.slideshow.as_ref().unwrap().wait_from, None);
+
+        let out = s.tick_presentation(t + secs(1.9));
+        assert_eq!(index_of(&s), 0);
+        assert_eq!(out.wake, Some(secs(0.1)), "wakes when the laser lets go");
+
+        // Resumes 2 s after the point, with the 1.5 s that were left.
+        s.tick_presentation(t + secs(2.0));
+        assert_eq!(landed(&s), t + secs(2.0));
+        s.tick_presentation(t + secs(3.5) - Duration::from_millis(1));
+        assert_eq!(index_of(&s), 0);
+        s.tick_presentation(t + secs(3.5));
+        assert_eq!(index_of(&s), 1);
+    }
+
+    #[test]
+    fn pausing_keeps_the_time_left_and_resuming_continues_from_it() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut s, 2.0, false);
+        s.start_presenting(&mut Tx::default());
+        let land0 = landed(&s);
+        s.pause_at(land0 + secs(0.5));
+        assert!(s.slideshow.as_ref().unwrap().paused);
+        assert_eq!(s.slideshow.as_ref().unwrap().remaining, Some(secs(1.5)));
+
+        let out = s.tick_presentation(land0 + secs(10.0));
+        assert_eq!(index_of(&s), 0);
+        assert_eq!(out.wake, None);
+
+        s.pause_at(land0 + secs(10.0));
+        assert!(!s.slideshow.as_ref().unwrap().paused);
+        s.tick_presentation(land0 + secs(11.5) - Duration::from_millis(1));
+        assert_eq!(index_of(&s), 0);
+        s.tick_presentation(land0 + secs(11.5));
+        assert_eq!(index_of(&s), 1);
+    }
+
+    #[test]
+    fn p_is_the_pause_key_while_presenting() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut s, 2.0, false);
+        s.start_presenting(&mut Tx::default());
+        s.present_key(&key(Key::Text("p".into())));
+        assert!(s.slideshow.as_ref().unwrap().paused);
+        s.present_key(&key(Key::Text("p".into())));
+        assert!(!s.slideshow.as_ref().unwrap().paused);
+    }
+
+    #[test]
+    fn presentation_is_not_busy_while_only_waiting() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut s, 10.0, false);
+        s.start_presenting(&mut Tx::default());
+        let land0 = landed(&s);
+        assert!(!s.presentation_busy(land0 + secs(5.0)));
+        assert!(s.presentation_busy(land0), "the glide is still moving");
+    }
+
+    #[test]
+    fn the_tick_asks_to_be_woken_for_the_time_remaining() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        auto(&mut s, 2.0, false);
+        s.start_presenting(&mut Tx::default());
+        let land0 = landed(&s);
+        assert_eq!(s.tick_presentation(land0).wake, Some(secs(2.0)));
+        assert_eq!(s.tick_presentation(land0 + secs(0.5)).wake, Some(secs(1.5)));
+        let progress = s.hud_clock(land0 + secs(0.5)).unwrap().progress.unwrap();
+        assert!((progress - 0.75).abs() < 0.001, "{progress}");
+
+        // A paused clock asks for nothing.
+        s.pause_at(land0 + secs(0.5));
+        assert_eq!(s.tick_presentation(land0 + secs(1.0)).wake, None);
+    }
+
+    #[test]
+    fn toggling_auto_advance_is_one_undo_step_and_saved_in_the_drawing() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        let before = s.store.document.clone();
+        let revision = s.store.revision;
+        s.toggle_auto_advance();
+        assert_eq!(s.store.revision, revision + 1);
+        assert!(s.store.document.meta.slides.as_ref().unwrap().auto_advance);
+        let saved = serde_json::to_string(&s.store.document).unwrap();
+        assert!(saved.contains("\"auto_advance\":true"), "{saved}");
+
+        assert!(s.store.undo());
+        assert_eq!(s.store.document, before);
+        assert!(
+            !s.store
+                .document
+                .meta
+                .slides
+                .as_ref()
+                .is_some_and(|x| x.auto_advance)
+        );
+    }
+
+    #[test]
+    fn play_turns_auto_advance_on_while_presenting_as_one_step() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.start_presenting(&mut Tx::default());
+        assert!(s.slideshow.as_ref().unwrap().wait_from.is_none());
+        let revision = s.store.revision;
+        s.toggle_pause();
+        assert_eq!(s.store.revision, revision + 1);
+        assert!(s.store.document.meta.slides.as_ref().unwrap().auto_advance);
+        let p = s.slideshow.as_ref().unwrap();
+        assert!(p.wait_from.is_some(), "playing starts the clock");
+        assert!(!p.paused);
+    }
+
+    #[test]
+    fn the_slide_time_steps_by_half_seconds_then_whole_seconds() {
+        assert_eq!(super::stepped_show_for(5.0, true), 6.0);
+        assert_eq!(super::stepped_show_for(6.0, false), 5.0);
+        assert_eq!(super::stepped_show_for(2.0, true), 3.0);
+        assert_eq!(super::stepped_show_for(2.0, false), 1.5);
+        assert_eq!(super::stepped_show_for(1.5, true), 2.0);
+        assert_eq!(super::stepped_show_for(1.5, false), 1.0);
+        assert_eq!(super::stepped_show_for(0.5, false), 0.5, "clamped at 0.5");
+        assert_eq!(
+            super::stepped_show_for(120.0, true),
+            120.0,
+            "clamped at 120"
+        );
     }
 }

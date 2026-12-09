@@ -1149,6 +1149,7 @@ pub(super) fn file_menu(
     p: &Palette,
     embed: bool,
     scenes: bool,
+    auto_advance: bool,
     previews: &[Preview],
     thumbs: Option<&Assets>,
 ) -> El {
@@ -1255,6 +1256,21 @@ pub(super) fn file_menu(
             item("menu-present", "Present", "F5").on_press_tx(|s: &mut AppState, tx| {
                 s.popover = None;
                 s.start_presenting(tx);
+            }),
+        )
+        .child(
+            item(
+                "menu-auto-advance",
+                if auto_advance {
+                    "✓ Auto-advance"
+                } else {
+                    "Auto-advance"
+                },
+                "",
+            )
+            .on_press(|s: &mut AppState| {
+                s.popover = None;
+                s.toggle_auto_advance();
             }),
         )
         .child(el().h(1.0).fill(p.border))
