@@ -44,7 +44,7 @@ mod tests;
 pub enum Format {
     /// A Mermaid diagram drawn as a picture. Not a reading of text: only the paste chooser offers it.
     Picture,
-    OpenDraw,
+    Crtalo,
     Excalidraw,
     Svg,
     Mermaid,
@@ -195,7 +195,7 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
         Format::Excalidraw => excalidraw::import(source, options.hand)?,
         Format::Svg => svg::import(source, options.hand)?,
         Format::OpenApi => openapi::import(source, options.hand)?,
-        Format::OpenDraw => opendraw(source, options.hand)?,
+        Format::Crtalo => crtalo(source, options.hand)?,
         Format::Text | Format::Prose | Format::Url => {
             let mut canvas = build::Canvas::new(options.hand);
             let clipped = text::clip(text, 8_000);
@@ -211,15 +211,15 @@ pub fn import(format: Format, text: &str, options: &Options) -> Result<Imported,
     finish(&mut canvas, format, text, options)
 }
 
-fn opendraw(text: &str, hand: Hand) -> Result<build::Canvas, String> {
+fn crtalo(text: &str, hand: Hand) -> Result<build::Canvas, String> {
     preflight::json(text)?;
     let value: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| format!("Invalid OpenDraw JSON: {e}"))?;
+        serde_json::from_str(text).map_err(|e| format!("Invalid Crtalo JSON: {e}"))?;
     let elements: Vec<Element> = if value.is_array() {
-        serde_json::from_value(value).map_err(|e| format!("Invalid OpenDraw elements: {e}"))?
+        serde_json::from_value(value).map_err(|e| format!("Invalid Crtalo elements: {e}"))?
     } else {
         let doc: Document =
-            serde_json::from_value(value).map_err(|e| format!("Invalid OpenDraw document: {e}"))?;
+            serde_json::from_value(value).map_err(|e| format!("Invalid Crtalo document: {e}"))?;
         doc.validate()?;
         doc.elements
     };
@@ -291,7 +291,7 @@ fn finish(
 fn format_name(format: Format) -> &'static str {
     match format {
         Format::Picture => "picture",
-        Format::OpenDraw => "opendraw",
+        Format::Crtalo => "crtalo",
         Format::Excalidraw => "excalidraw",
         Format::Svg => "svg",
         Format::Mermaid => "mermaid",
@@ -358,7 +358,7 @@ pub fn to_mermaid(elements: &[Element]) -> String {
 mod api_tests {
     use super::*;
     #[test]
-    fn opendraw_roundtrip_remaps_bindings_and_other_formats_validate() {
+    fn crtalo_roundtrip_remaps_bindings_and_other_formats_validate() {
         let options = Options::default();
         let initial = import(Format::Mermaid, "flowchart LR\nA-->B", &options).unwrap();
         let doc = Document {
@@ -366,7 +366,7 @@ mod api_tests {
             ..Document::default()
         };
         let json = serde_json::to_string(&doc).unwrap();
-        let copied = import(Format::OpenDraw, &json, &options).unwrap();
+        let copied = import(Format::Crtalo, &json, &options).unwrap();
         assert_ne!(doc.elements[0].id, copied.elements[0].id);
         let arrow = copied.elements.iter().find(|e| e.kind == "arrow").unwrap();
         let b = arrow.bindings.as_ref().unwrap();

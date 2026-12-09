@@ -1,6 +1,6 @@
 """Isolated MCP regression: an editor save is never replaced by a headless call.
 
-Run with: python3 tests/headless_conflict.py /path/to/opendraw
+Run with: python3 tests/headless_conflict.py /path/to/crtalo
 No model, display, or user documents are used.
 """
 import hashlib
@@ -19,8 +19,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 
 def main():
-    binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/opendraw").resolve()
-    with tempfile.TemporaryDirectory(prefix="opendraw-conflict-") as temporary:
+    binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "target/debug/crtalo").resolve()
+    with tempfile.TemporaryDirectory(prefix="crtalo-conflict-") as temporary:
         root = pathlib.Path(temporary)
         token = "t" * 64
         token_file = root / "token"

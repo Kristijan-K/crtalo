@@ -1,4 +1,4 @@
-//! Upgrades the settings and data that OpenDraw keeps between versions, and refuses to write user
+//! Upgrades the settings and data that Crtalo keeps between versions, and refuses to write user
 //! files when a newer build has been here first.
 //!
 //! The config folder's `schema.json` records the data version that its files were written for. A
@@ -194,7 +194,7 @@ fn dry_run_with(ctx: &Ctx, steps: &[(u32, Step)], target: u32) -> Result<Outcome
         return Ok(unchanged(found));
     }
     let scratch = std::env::temp_dir().join(format!(
-        "opendraw-migrate-dry-run-{}",
+        "crtalo-migrate-dry-run-{}",
         Uuid::new_v4().simple()
     ));
     let copy = Ctx {
@@ -285,12 +285,12 @@ pub fn write_allowed() -> Result<(), String> {
 /// so the process keeps running but its writers refuse to change the user's files.
 pub fn on_startup() {
     if let Err(error) = ensure_current(&Ctx::current()) {
-        eprintln!("OpenDraw: {error}");
+        eprintln!("Crtalo: {error}");
         let _ = STARTUP_FAILURE.set(error);
     }
 }
 
-/// The `opendraw migrate` command, or None when the arguments are for another command. The
+/// The `crtalo migrate` command, or None when the arguments are for another command. The
 /// arguments exclude the program name.
 pub fn run_cli(args: &[String]) -> Option<Result<(), String>> {
     if args.first().map(String::as_str) != Some("migrate") {
@@ -412,7 +412,7 @@ fn decide(found: u32, known: u32, failure: Option<&str>) -> Result<(), String> {
     }
     if let Some(error) = failure {
         return Err(format!(
-            "Settings could not be upgraded: {error}. Your previous settings are unchanged; run `opendraw migrate --status`."
+            "Settings could not be upgraded: {error}. Your previous settings are unchanged; run `crtalo migrate --status`."
         ));
     }
     Ok(())
@@ -420,7 +420,7 @@ fn decide(found: u32, known: u32, failure: Option<&str>) -> Result<(), String> {
 
 fn ahead_message(found: u32, known: u32) -> String {
     format!(
-        "These settings were saved by a newer OpenDraw (data version {found}; this build knows {known}). Update OpenDraw, or run `opendraw rollback`, to change them."
+        "These settings were saved by a newer Crtalo (data version {found}; this build knows {known}). Update Crtalo, or run `crtalo rollback`, to change them."
     )
 }
 
@@ -601,10 +601,8 @@ mod tests {
 
     impl Scratch {
         fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "opendraw-migrate-{name}-{}",
-                Uuid::new_v4().simple()
-            ));
+            let root = std::env::temp_dir()
+                .join(format!("crtalo-migrate-{name}-{}", Uuid::new_v4().simple()));
             let ctx = Ctx {
                 config: root.join("config"),
                 data: root.join("data"),
@@ -798,7 +796,7 @@ mod tests {
         write(&c.config.join(SCHEMA_FILE), schema);
         let steps: &[(u32, Step)] = &[(1, rename_key)];
         let error = ensure_current_with(c, steps, 1).unwrap_err();
-        assert!(error.contains("newer OpenDraw"), "{error}");
+        assert!(error.contains("newer Crtalo"), "{error}");
         assert_eq!(read(&c.config.join(SCHEMA_FILE)), schema);
         assert!(!c.data.exists());
     }
@@ -884,11 +882,11 @@ mod tests {
         assert!(decide(1, 2, None).is_ok());
         assert_eq!(
             decide(2, 1, None).unwrap_err(),
-            "These settings were saved by a newer OpenDraw (data version 2; this build knows 1). Update OpenDraw, or run `opendraw rollback`, to change them."
+            "These settings were saved by a newer Crtalo (data version 2; this build knows 1). Update Crtalo, or run `crtalo rollback`, to change them."
         );
         assert_eq!(
             decide(1, 1, Some("disk on fire")).unwrap_err(),
-            "Settings could not be upgraded: disk on fire. Your previous settings are unchanged; run `opendraw migrate --status`."
+            "Settings could not be upgraded: disk on fire. Your previous settings are unchanged; run `crtalo migrate --status`."
         );
         // A newer build owns the files, so its message wins over a failure recorded here.
         assert!(

@@ -291,7 +291,7 @@ fn the_more_flyout_lists_tools_only_and_leaves_insert_actions_to_insert() {
 #[test]
 fn the_insert_menu_imports_an_image() {
     let dir = std::env::temp_dir().join(format!(
-        "opendraw-insert-image-{}",
+        "crtalo-insert-image-{}",
         uuid::Uuid::new_v4().simple()
     ));
     std::fs::create_dir_all(&dir).unwrap();

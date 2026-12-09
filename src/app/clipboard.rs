@@ -8,7 +8,7 @@ use uuid::Uuid;
 
 const MAX_CLIPBOARD_ELEMENTS: usize = 2_000;
 const MAX_CLIPBOARD_BYTES: usize = 8 * 1024 * 1024;
-const MAGIC: &str = "opendraw-clipboard";
+const MAGIC: &str = "crtalo-clipboard";
 
 /// Which of Ctrl+V, Ctrl+Shift+V or Ctrl+Alt+V requested the clipboard read in flight, since
 /// the OS answers them all through the same hook.

@@ -29,7 +29,7 @@ pub(super) fn dialog(s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .w_full()
         .gap(12.0)
         .child(small(p, "UPDATES"))
-        .child(title(p, format!("OpenDraw {}", version::long())));
+        .child(title(p, format!("Crtalo {}", version::long())));
     content = match &s.updates.manifest {
         _ if s.updates.manifest_error.is_some() => content.child(body(
             p,
@@ -89,7 +89,7 @@ fn check_section(s: &AppState, p: &Palette) -> El {
             .gap(10.0)
             .child(body(
                 p,
-                "OpenDraw checks for a newer release only when you ask. A check reads the release tags; it installs nothing.",
+                "Crtalo checks for a newer release only when you ask. A check reads the release tags; it installs nothing.",
             ))
             .child(check_button(p)),
         Check::Checking => col()
@@ -112,7 +112,7 @@ fn check_section(s: &AppState, p: &Palette) -> El {
                 .gap(10.0)
                 .child(body(
                     p,
-                    format!("OpenDraw {} is available.", available.version),
+                    format!("Crtalo {} is available.", available.version),
                 ));
             if !available.notes.trim().is_empty() {
                 // Long notes scroll inside their own short window, so the buttons stay in view.
@@ -190,7 +190,7 @@ fn run_section(run: &Run, p: &Palette) -> El {
         } => {
             let mut section = col().w_full().gap(10.0).child(body(
                 p,
-                format!("Installed {installed}. Restart OpenDraw to use it."),
+                format!("Installed {installed}. Restart Crtalo to use it."),
             ));
             if *restart_windows {
                 section = section.child(small(
@@ -201,7 +201,7 @@ fn run_section(run: &Run, p: &Palette) -> El {
             if *reload_chats {
                 section = section.child(body(
                     p,
-                    "OpenCode chats: run /reload to get OpenDraw's new tools.",
+                    "OpenCode chats: run /reload to get Crtalo's new tools.",
                 ));
             }
             section.child(
@@ -219,7 +219,7 @@ fn run_section(run: &Run, p: &Palette) -> El {
             rolled_back,
         } => {
             let note = if *rolled_back {
-                "OpenDraw rolled back to the version you had."
+                "Crtalo rolled back to the version you had."
             } else {
                 "The update did not finish. Your installed version is unchanged unless the message above says otherwise."
             };

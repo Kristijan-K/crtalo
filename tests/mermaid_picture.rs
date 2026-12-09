@@ -4,7 +4,7 @@ use std::process::Command;
 
 #[test]
 fn a_mermaid_file_is_drawn_to_png_headless() {
-    let dir = std::env::temp_dir().join(format!("opendraw-picture-test-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("crtalo-picture-test-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let input = dir.join("pie.mmd");
     let output = dir.join("pie.png");
@@ -13,7 +13,7 @@ fn a_mermaid_file_is_drawn_to_png_headless() {
         "pie showData\n  title Pets\n  \"Dogs\" : 386\n  \"Cats\" : 85\n",
     )
     .unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_opendraw"))
+    let result = Command::new(env!("CARGO_BIN_EXE_crtalo"))
         .arg("--render-mermaid")
         .arg(&input)
         .args(["--snap"])

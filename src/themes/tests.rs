@@ -8,8 +8,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 fn scratch(name: &str) -> PathBuf {
-    let dir =
-        std::env::temp_dir().join(format!("opendraw-theme-test-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("crtalo-theme-test-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir
@@ -160,11 +159,11 @@ fn a_choice_round_trips_through_its_setting() {
 }
 
 #[test]
-fn the_catalogue_holds_both_opendraw_palettes_and_every_bundled_omarchy_theme() {
+fn the_catalogue_holds_both_crtalo_palettes_and_every_bundled_omarchy_theme() {
     let catalogue = Catalogue::load(&Roots::none());
     let names: Vec<&str> = catalogue.entries().map(|e| e.slug.as_str()).collect();
-    assert_eq!(names[0], "opendraw-light");
-    assert_eq!(names[1], "opendraw-dark");
+    assert_eq!(names[0], "crtalo-light");
+    assert_eq!(names[1], "crtalo-dark");
     // 23 Omarchy themes (osaka-jade has no colors.toml) plus the two built-ins.
     assert!(names.len() >= 25, "only {} themes", names.len());
     assert_eq!(names.len(), 25);
@@ -244,10 +243,10 @@ fn auto_follows_omarchy_then_the_system_setting() {
         Chrome::derive(&ThemeColors::parse(NORD).unwrap())
     );
     let light = resolve(&ThemeChoice::Auto, &catalogue, false, None);
-    assert_eq!(light.name, "OpenDraw Light");
+    assert_eq!(light.name, "Crtalo Light");
     assert!(!light.chrome.dark);
     let dark = resolve(&ThemeChoice::Auto, &catalogue, true, None);
-    assert_eq!(dark.name, "OpenDraw Dark");
+    assert_eq!(dark.name, "Crtalo Dark");
     assert!(dark.chrome.dark);
 }
 
@@ -263,11 +262,11 @@ fn system_ignores_omarchy() {
     };
     assert_eq!(
         resolve(&ThemeChoice::System, &catalogue, false, Some(&omarchy)).name,
-        "OpenDraw Light"
+        "Crtalo Light"
     );
     assert_eq!(
         resolve(&ThemeChoice::System, &catalogue, true, Some(&omarchy)).name,
-        "OpenDraw Dark"
+        "Crtalo Dark"
     );
 }
 
@@ -297,14 +296,14 @@ fn a_named_theme_wins_and_a_missing_one_falls_back_to_auto() {
     );
     assert_eq!(missing_with_omarchy.name, "Nord");
     let missing = resolve(&ThemeChoice::Named("gone".into()), &catalogue, true, None);
-    assert_eq!(missing.name, "OpenDraw Dark");
+    assert_eq!(missing.name, "Crtalo Dark");
     let built_in = resolve(
-        &ThemeChoice::Named("opendraw-light".into()),
+        &ThemeChoice::Named("crtalo-light".into()),
         &catalogue,
         true,
         Some(&omarchy),
     );
-    assert_eq!(built_in.name, "OpenDraw Light");
+    assert_eq!(built_in.name, "Crtalo Light");
 }
 
 #[test]
@@ -341,7 +340,7 @@ fn omarchy_appearing_later_is_picked_up() {
     let dir = scratch("late");
     let roots = roots_in(&dir);
     let mut themes = Themes::load(roots.clone(), ThemeChoice::Auto);
-    assert_eq!(themes.resolve(false).name, "OpenDraw Light");
+    assert_eq!(themes.resolve(false).name, "Crtalo Light");
     set_current(&roots, NORD, "nord", "1");
     assert!(themes.refresh());
     assert_eq!(themes.resolve(false).name, "Nord");
@@ -409,8 +408,8 @@ fn an_unreadable_theme_is_nudged_until_it_is_readable() {
 }
 
 #[test]
-fn the_opendraw_palettes_are_exactly_todays_colours() {
-    let light = Chrome::opendraw(false);
+fn the_crtalo_palettes_are_exactly_todays_colours() {
+    let light = Chrome::crtalo(false);
     assert_eq!(light.paper.hex(), "#f9f8fd");
     assert_eq!(light.ink.hex(), "#282839");
     assert_eq!(light.muted.hex(), "#656378");
@@ -422,7 +421,7 @@ fn the_opendraw_palettes_are_exactly_todays_colours() {
     assert_eq!(light.shadow_alpha, 0.25);
     assert!(!light.dark);
 
-    let dark = Chrome::opendraw(true);
+    let dark = Chrome::crtalo(true);
     assert_eq!(dark.paper.hex(), "#18161f");
     assert_eq!(dark.ink.hex(), "#f0eef8");
     assert_eq!(dark.muted.hex(), "#b8b2ca");

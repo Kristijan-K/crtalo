@@ -1361,11 +1361,11 @@ fn shown(element: &Element, only: Option<&HashSet<String>>) -> bool {
     let cursor = element
         .source
         .as_ref()
-        .is_some_and(|source| source.format == "opendraw-replay-cursor");
+        .is_some_and(|source| source.format == "crtalo-replay-cursor");
     let replay = element
         .source
         .as_ref()
-        .filter(|source| source.format == "opendraw-replay");
+        .filter(|source| source.format == "crtalo-replay");
     only.contains(&element.id) || cursor || replay.is_some_and(|source| only.contains(&source.text))
 }
 

@@ -1,6 +1,6 @@
 //! Opt-in pixel audit of copied documents. No live folders or desktop are touched.
 //!
-//! CROP_CHECK_DIR=/path/to/copied/scenes CROP_CHECK_BIN=/path/to/opendraw \
+//! CROP_CHECK_DIR=/path/to/copied/scenes CROP_CHECK_BIN=/path/to/crtalo \
 //!   cargo test --locked crop_check::audit -- --ignored --nocapture
 use super::{geometry, look};
 use std::path::{Path, PathBuf};
@@ -192,7 +192,7 @@ fn ink_bounds(image: &image::RgbaImage, frame: look::Frame) -> Option<geometry::
 fn hand_shape_ink_has_the_same_world_bounds_at_different_zooms() {
     let bin = PathBuf::from(std::env::var_os("CROP_CHECK_BIN").expect("CROP_CHECK_BIN"));
     let scratch = std::env::temp_dir().join(format!(
-        "opendraw-zoom-audit-{}",
+        "crtalo-zoom-audit-{}",
         uuid::Uuid::new_v4().simple()
     ));
     std::fs::create_dir_all(&scratch).unwrap();
@@ -234,7 +234,7 @@ fn audit() {
     let source = PathBuf::from(std::env::var_os("CROP_CHECK_DIR").expect("CROP_CHECK_DIR"));
     let bin = PathBuf::from(std::env::var_os("CROP_CHECK_BIN").expect("CROP_CHECK_BIN"));
     let scratch = std::env::temp_dir().join(format!(
-        "opendraw-crop-audit-{}",
+        "crtalo-crop-audit-{}",
         uuid::Uuid::new_v4().simple()
     ));
     std::fs::create_dir_all(&scratch).unwrap();

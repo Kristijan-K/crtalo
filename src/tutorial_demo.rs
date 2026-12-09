@@ -1,6 +1,6 @@
 //! Looping demo drawings for the tutorial library.
 //!
-//! Every tutorial's detail page shows a small, animated OpenDraw drawing that demonstrates the
+//! Every tutorial's detail page shows a small, animated Crtalo drawing that demonstrates the
 //! feature: it is played back with the same replay engine as the real canvas. A person can also
 //! record their own version by saving the current drawing as the tutorial's demo; that saved file
 //! wins over the built-in demonstration until it is reset.
@@ -1782,7 +1782,7 @@ fn annotate_cli(id: &str) -> Document {
         330.0,
         150.0,
         "shell",
-        "opendraw annotate screenshot.png \\\n  --pin 420,180 \"Error here\"\n",
+        "crtalo annotate screenshot.png \\\n  --pin 420,180 \"Error here\"\n",
         "bash",
     );
     picture(&mut d, &id_of(id, "shot"), 420.0, 104.0, 170.0, 140.0);
@@ -2308,7 +2308,7 @@ fn headless_export(id: &str) -> Document {
         500.0,
         190.0,
         "shell",
-        "opendraw render drawing.rune-canvas.json \\\n  --png out.png --width 1600\n",
+        "crtalo render drawing.rune-canvas.json \\\n  --png out.png --width 1600\n",
         "bash",
     );
     text(
@@ -2511,7 +2511,7 @@ fn live_window(id: &str) -> Document {
         104.0,
         400.0,
         230.0,
-        "OpenDraw",
+        "Crtalo",
     );
     ellipse(
         &mut d,
@@ -2566,7 +2566,7 @@ fn http_jobs(id: &str) -> Document {
         112.0,
         170.0,
         130.0,
-        "OpenDraw",
+        "Crtalo",
     );
     arrow(
         &mut d,
@@ -2657,7 +2657,7 @@ fn headless_conflict(id: &str) -> Document {
         80.0,
         318.0,
         520.0,
-        "OpenDraw asks which version to keep; it never guesses.",
+        "Crtalo asks which version to keep; it never guesses.",
         13.0,
     );
     d
@@ -2738,7 +2738,7 @@ fn stamps(id: &str) -> Document {
 }
 
 fn fallback(id: &str) -> Document {
-    let mut d = base("OpenDraw");
+    let mut d = base("Crtalo");
     boxed(
         &mut d,
         &id_of(id, "a"),

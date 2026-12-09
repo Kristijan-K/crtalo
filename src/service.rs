@@ -310,7 +310,7 @@ fn private_dir(path: &FsPath) -> Result<(), String> {
     }
     Ok(())
 }
-/// The file a running service writes about itself, in the state folder. `opendraw service status`
+/// The file a running service writes about itself, in the state folder. `crtalo service status`
 /// shows it. It never holds the token.
 pub const RECORD_FILE: &str = "service.json";
 
@@ -424,7 +424,7 @@ pub fn run() -> Result<(), String> {
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     recover_interrupted(&state);
     println!(
-        "OpenDraw service listening at http://127.0.0.1:{port}; jobs: {}",
+        "Crtalo service listening at http://127.0.0.1:{port}; jobs: {}",
         state.root.display()
     );
     // The record is informational, so a folder that cannot hold it does not stop the service.
@@ -432,7 +432,7 @@ pub fn run() -> Result<(), String> {
         Ok(record) => Some(record),
         Err(error) => {
             eprintln!(
-                "OpenDraw service: cannot record this process ({error}); status will not show it."
+                "Crtalo service: cannot record this process ({error}); status will not show it."
             );
             None
         }
@@ -482,7 +482,7 @@ pub(crate) fn document(plan: &Plan) -> Result<Document, String> {
     doc.meta.title = plan
         .title
         .clone()
-        .unwrap_or_else(|| "OpenDraw drawing".into());
+        .unwrap_or_else(|| "Crtalo drawing".into());
     doc.elements = plan.elements.clone();
     if doc.elements.iter().any(|e| {
         matches!(e.kind.as_str(), "line" | "arrow") && e.points.len() < 2
@@ -1071,7 +1071,7 @@ async fn mcp(State(s): State<Service>, headers: HeaderMap, body: Bytes) -> Respo
         };
     let answer = move || {
         let server = canvas_api::rpc::Server {
-            name: "opendraw-headless",
+            name: "crtalo-headless",
             profile: canvas_api::Profile::Headless,
         };
         canvas_api::rpc::respond(&server, &request, |params| tool_call(&s, params))
@@ -1091,10 +1091,8 @@ mod tests {
 
     #[cfg(unix)]
     fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "opendraw-service-{name}-{}",
-            Uuid::new_v4().simple()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("crtalo-service-{name}-{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -1206,7 +1204,7 @@ mod tests {
         let doc = super::document(&plan).unwrap();
         assert_eq!(doc.elements[0].author, Some(crate::scene::Author::Ai));
         let dir =
-            std::env::temp_dir().join(format!("opendraw-plan-{}", uuid::Uuid::new_v4().simple()));
+            std::env::temp_dir().join(format!("crtalo-plan-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("plan.rune-canvas.json");
         crate::persistence::write_private(&path, &doc).unwrap();
@@ -1324,7 +1322,7 @@ mod tests {
     }
     #[test]
     fn the_start_time_is_field_twenty_two_even_when_the_name_has_brackets() {
-        let plain = "42 (opendraw) S 1 42 42 0 -1 4194304 1 2 3 4 5 6 7 8 9 10 11 12 778899 5";
+        let plain = "42 (crtalo) S 1 42 42 0 -1 4194304 1 2 3 4 5 6 7 8 9 10 11 12 778899 5";
         assert_eq!(parse_start_time(plain), Some(778899));
         let tricky = "42 (a) b) S 1 42 42 0 -1 4194304 1 2 3 4 5 6 7 8 9 10 11 12 778899 5";
         assert_eq!(parse_start_time(tricky), Some(778899));
@@ -1356,7 +1354,7 @@ mod tests {
     #[cfg(any(unix, windows))]
     #[test]
     fn interrupted_job_recovery_preserves_live_owners_and_fails_dead_ones() {
-        let dir = std::env::temp_dir().join(format!("opendraw-jobs-{}", Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("crtalo-jobs-{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         let service = Service {
             token: Arc::new(String::new()),
@@ -1453,7 +1451,7 @@ mod record_tests {
 
     #[test]
     fn a_stopping_service_removes_only_its_own_record() {
-        let root = std::env::temp_dir().join(format!("opendraw-record-{}", Uuid::new_v4()));
+        let root = std::env::temp_dir().join(format!("crtalo-record-{}", Uuid::new_v4()));
         let path = root.join(RECORD_FILE);
         {
             let record = Record::write(&root, 7332).expect("write the record");

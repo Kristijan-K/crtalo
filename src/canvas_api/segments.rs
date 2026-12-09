@@ -213,7 +213,7 @@ impl Segment<'_> {
             .env_remove("DISPLAY");
         let result =
             crate::ai::output_with_timeout(&mut command, SEGMENT_TIMEOUT).map_err(|e| {
-                eprintln!("opendraw: a video segment did not run: {e}");
+                eprintln!("crtalo: a video segment did not run: {e}");
                 "A video segment did not run (code start). The details are in the service log."
                     .to_owned()
             })?;
@@ -251,7 +251,7 @@ fn concat(out: &Path, parts: &[PathBuf]) -> Result<(), String> {
     let result = crate::ai::output_with_timeout(&mut command, JOIN_TIMEOUT);
     let _ = fs::remove_file(&list);
     let result = result.map_err(|e| {
-        eprintln!("opendraw: ffmpeg did not run to join the video: {e}");
+        eprintln!("crtalo: ffmpeg did not run to join the video: {e}");
         "Joining the video segments did not run. The details are in the service log.".to_owned()
     })?;
     if !result.status.success() || !out.is_file() {

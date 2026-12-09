@@ -79,7 +79,7 @@ fn capture_card(s: &AppState, w: f32, p: &Palette) -> El {
         .w((w - 48.0).min(560.0))
         .padding(22.0)
         .gap(11.0)
-        .child(small(p, format!("TEACH OPENDRAW YOUR HAND · {} OF 6", step + 1)))
+        .child(small(p, format!("TEACH CRTALO YOUR HAND · {} OF 6", step + 1)))
         .child(title(p, format!("Draw {prompt}")))
         .child(note(
             p,
@@ -112,7 +112,7 @@ fn preview_card(s: &AppState, w: f32, p: &Palette) -> El {
         .child(title(p, "Sketch on the left, your hand on the right"))
         .child(note(
             p,
-            "Saved, your hand draws with Mine. It is kept as hand.json in your OpenDraw config folder.",
+            "Saved, your hand draws with Mine. It is kept as hand.json in your Crtalo config folder.",
         ));
     if let Some(error) = &s.error {
         card = card.child(text(error.clone()).wrap().font(type_::LABEL).color(p.ink));

@@ -141,7 +141,7 @@ const fn base64_len(n: u64) -> u64 {
 /// of it needs. Every refusal is an error; nothing is written.
 pub fn plan(bytes: &[u8], folder: &Path) -> Result<Plan, String> {
     let mut document = persistence::read_document(bytes)
-        .map_err(|_| "This file is not an OpenDraw drawing".to_string())?;
+        .map_err(|_| "This file is not a Crtalo drawing".to_string())?;
     document.validate()?;
     let mut names: Vec<String> = assets::referenced(&document)
         .into_iter()

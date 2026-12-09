@@ -170,7 +170,7 @@ fn materialise_with(
     let mut kept = Vec::new();
     let mut sum = 0u64;
     for (name, text) in embedded {
-        let skip = |reason: &str| eprintln!("OpenDraw: skipped embedded image {name:?}: {reason}");
+        let skip = |reason: &str| eprintln!("Crtalo: skipped embedded image {name:?}: {reason}");
         if !valid_asset(&name) {
             skip("not an image name");
             continue;
@@ -407,7 +407,7 @@ pub(crate) fn document_bytes(document: &Document) -> Result<Vec<u8>, String> {
     let unknown = crate::scene::unknown_features(document);
     if !unknown.is_empty() {
         return Err(format!(
-            "This drawing needs a newer OpenDraw ({}); this build does not save it, so nothing was written.",
+            "This drawing needs a newer Crtalo ({}); this build does not save it, so nothing was written.",
             unknown.join(", ")
         ));
     }
@@ -496,7 +496,7 @@ pub(crate) fn lock_document(path: &Path) -> Result<fs::File, String> {
         .file_name()
         .ok_or("Document has no filename")?
         .to_string_lossy();
-    let lock = parent.join(format!(".{name}.opendraw-lock"));
+    let lock = parent.join(format!(".{name}.crtalo-lock"));
     let mut options = OpenOptions::new();
     options.read(true).write(true).create(true);
     #[cfg(unix)]
@@ -529,7 +529,7 @@ pub fn create_new(path: &Path, document: &Document) -> Result<Option<Vec<u8>>, S
     ensure_assets(path, document)?;
     let parent = path.parent().ok_or("Document has no parent directory")?;
     fs::create_dir_all(parent).map_err(|e| format!("Cannot create {}: {e}", parent.display()))?;
-    let temp = parent.join(format!(".opendraw-{}.tmp", Uuid::new_v4().simple()));
+    let temp = parent.join(format!(".crtalo-{}.tmp", Uuid::new_v4().simple()));
     let result = (|| -> Result<Option<Vec<u8>>, String> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -581,7 +581,7 @@ fn sync_directory(directory: &Path) {
     {
         let synced = fs::File::open(directory).and_then(|handle| handle.sync_all());
         if let Err(e) = synced {
-            eprintln!("OpenDraw: could not sync {}: {e}", directory.display());
+            eprintln!("Crtalo: could not sync {}: {e}", directory.display());
         }
     }
     #[cfg(not(unix))]
@@ -609,7 +609,7 @@ pub(crate) fn sync_recovery_directory(directory: &Path) -> Result<(), String> {
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("Document has no parent directory")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-    let temp = parent.join(format!(".opendraw-{}.tmp", Uuid::new_v4().simple()));
+    let temp = parent.join(format!(".crtalo-{}.tmp", Uuid::new_v4().simple()));
     let result = (|| -> Result<(), String> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -881,7 +881,7 @@ fn worker(
                         &mut verified,
                     )
                 {
-                    eprintln!("OpenDraw: could not save on worker shutdown: {e}");
+                    eprintln!("Crtalo: could not save on worker shutdown: {e}");
                 }
                 break;
             }
@@ -988,7 +988,7 @@ mod tests {
 
     #[test]
     fn new_file_creation_is_exclusive_even_under_concurrency() {
-        let dir = std::env::temp_dir().join(format!("opendraw-create-{}", Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("crtalo-create-{}", Uuid::new_v4().simple()));
         let path = dir.join("drawing.json");
         let barrier = std::sync::Arc::new(std::sync::Barrier::new(8));
         let threads: Vec<_> = (0..8)
@@ -1021,7 +1021,7 @@ mod tests {
     /// The sleeping fox an old headless plan saved, with lavender on every element it did not colour.
     #[test]
     fn an_old_plan_loses_its_lavender_on_load_and_the_next_save_keeps_that() {
-        let dir = std::env::temp_dir().join(format!("opendraw-legacy-{}", Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("crtalo-legacy-{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("fox.rune-canvas.json");
         let old = include_bytes!("../tests/fixtures/legacy-plan-fox.json");
@@ -1043,7 +1043,7 @@ mod tests {
 
     #[test]
     fn an_editor_shape_keeps_the_lavender_it_was_drawn_with() {
-        let dir = std::env::temp_dir().join(format!("opendraw-editor-{}", Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("crtalo-editor-{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("shapes.rune-canvas.json");
         let mut document = Document::default();
@@ -1063,7 +1063,7 @@ mod tests {
 
     #[test]
     fn atomic_round_trip_and_external_change_detection() {
-        let dir = std::env::temp_dir().join(format!("opendraw-test-{}", Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("crtalo-test-{}", Uuid::new_v4().simple()));
         let path = dir.join("test.rune-canvas.json");
         let p = Persistence::start(
             path.clone(),
@@ -1095,7 +1095,7 @@ mod tests {
 
     #[test]
     fn flush_waits_for_durable_save_and_never_overwrites_a_conflict() {
-        let dir = std::env::temp_dir().join(format!("opendraw-flush-{}", Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("crtalo-flush-{}", Uuid::new_v4().simple()));
         let path = dir.join("test.rune-canvas.json");
         let p = Persistence::start(
             path.clone(),
@@ -1135,7 +1135,7 @@ mod tests {
 
     /// A drawing folder for one test, whose shared embedded-image folder is the test's own.
     fn drawing_folder(name: &str) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("opendraw-{name}-{}", Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("crtalo-{name}-{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         let cache = dir.join("embedded-assets");
         assets::EMBEDDED_FOLDER.with(|f| *f.borrow_mut() = Some(cache.clone()));
@@ -1340,7 +1340,7 @@ mod tests {
 
     #[test]
     fn oversized_canvas_never_replaces_the_original() {
-        let dir = std::env::temp_dir().join(format!("opendraw-size-{}", Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("crtalo-size-{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         let path = dir.join("drawing.json");
         let original = Document::default();
@@ -1364,7 +1364,7 @@ mod tests {
     }
 
     fn private_test_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("opendraw-{name}-{}", Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("crtalo-{name}-{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }

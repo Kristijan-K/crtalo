@@ -51,9 +51,9 @@ pub fn recovery_dir() -> PathBuf {
 pub fn close_recovery_dirs() -> Vec<PathBuf> {
     let mut dirs = vec![recovery_dir()];
     if let Some(runtime) = crate::paths::PathEnv::current().xdg_runtime_dir {
-        dirs.push(runtime.join("opendraw-recovery"));
+        dirs.push(runtime.join("crtalo-recovery"));
     }
-    dirs.push(std::env::temp_dir().join(format!("opendraw-recovery-{}", std::process::id())));
+    dirs.push(std::env::temp_dir().join(format!("crtalo-recovery-{}", std::process::id())));
     dirs
 }
 
@@ -72,7 +72,7 @@ pub fn recovery_search_dirs() -> Vec<PathBuf> {
                 entry
                     .file_name()
                     .to_string_lossy()
-                    .starts_with("opendraw-recovery-")
+                    .starts_with("crtalo-recovery-")
             })
             .map(|entry| entry.path())
             .filter(|path| owned_by_this_user(path))
@@ -272,7 +272,7 @@ impl AppState {
         if self.recovery_due(now)
             && let Err(e) = self.write_recovery_to(&recovery_dir())
         {
-            eprintln!("OpenDraw: could not write a recovery copy: {e}");
+            eprintln!("Crtalo: could not write a recovery copy: {e}");
         }
     }
 
@@ -381,7 +381,7 @@ mod tests {
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "opendraw-recovery-{name}-{}",
+            "crtalo-recovery-{name}-{}",
             uuid::Uuid::new_v4().simple()
         ));
         std::fs::create_dir_all(&dir).unwrap();
@@ -454,10 +454,8 @@ mod tests {
 
     #[test]
     fn headless_runs_never_write_recovery_copies() {
-        let dir = std::env::temp_dir().join(format!(
-            "opendraw-headless-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("crtalo-headless-{}", uuid::Uuid::new_v4().simple()));
         let mut s = super::super::tests::state();
         s.snapshot_only = true;
         let mut next = s.store.document.clone();

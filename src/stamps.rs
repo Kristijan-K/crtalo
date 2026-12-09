@@ -1,7 +1,7 @@
 //! Stamps: a selection saved as a small drawing to place again, in any window.
 //!
 //! A stamp is a document with one JSON file (`<slug>.rune-canvas.json`, the title is its name)
-//! and a folder of the images it uses (`<slug>.assets`), in the stamps folder of OpenDraw's data folder.
+//! and a folder of the images it uses (`<slug>.assets`), in the stamps folder of Crtalo's data folder.
 use crate::app::{AppState, Modal, Popover};
 use crate::assets::{Assets, referenced};
 use crate::canvas_api::render::{private_directory, replace_private};
@@ -30,7 +30,7 @@ pub struct Stamp {
     pub assets: Arc<Assets>,
 }
 
-/// The stamps folder in OpenDraw's data folder, or `None` when no home folder can be found.
+/// The stamps folder in Crtalo's data folder, or `None` when no home folder can be found.
 pub fn dir() -> Option<PathBuf> {
     crate::paths::try_current()
         .ok()
@@ -367,10 +367,7 @@ mod tests {
     use crate::scene::{Element, ImageData};
 
     fn folder(name: &str) -> PathBuf {
-        std::env::temp_dir().join(format!(
-            "opendraw-stamps-{name}-{}",
-            Uuid::new_v4().simple()
-        ))
+        std::env::temp_dir().join(format!("crtalo-stamps-{name}-{}", Uuid::new_v4().simple()))
     }
 
     fn png(side: u32) -> Vec<u8> {

@@ -1,7 +1,7 @@
 //! Colour themes for the window.
 //!
-//! The choice is Auto (Omarchy's current theme when there is one, else OpenDraw by the system's
-//! dark setting), System (OpenDraw by the system's setting), or one named theme. Only the
+//! The choice is Auto (Omarchy's current theme when there is one, else Crtalo by the system's
+//! dark setting), System (Crtalo by the system's setting), or one named theme. Only the
 //! interactive window follows a theme; headless renders and exports never read one.
 
 mod catalogue;
@@ -56,7 +56,7 @@ pub fn resolve(
     system_dark: bool,
     omarchy: Option<&Entry>,
 ) -> Resolved {
-    let system = catalogue.opendraw(system_dark);
+    let system = catalogue.crtalo(system_dark);
     let entry = match choice {
         ThemeChoice::System => system,
         ThemeChoice::Auto => omarchy.unwrap_or(system),
@@ -146,7 +146,7 @@ impl Themes {
 
     /// The Settings list: Auto, System, then every catalogued theme.
     pub fn rows(&self, system_dark: bool) -> Vec<Row> {
-        let system = self.catalogue.opendraw(system_dark);
+        let system = self.catalogue.crtalo(system_dark);
         let (auto_label, auto_colors) = match &self.omarchy {
             Some(omarchy) => (format!("Auto (Omarchy: {})", omarchy.name), omarchy.colors),
             None => (

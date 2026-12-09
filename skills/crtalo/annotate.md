@@ -8,7 +8,7 @@ Use this reference when the person wants marks over something that already exist
 2. `place` the picture with an `element_id` you will use later:
    - `image` is an absolute path string, or `{"data": "<base64>"}` for a picture you do not have a path for.
    - `at` is the top-left point, and `box` is the width. The height follows the picture's aspect ratio (a 400 by 240 picture placed with `box` 600 is 600 by 360).
-   - A path inside a hidden folder (such as `~/.cache`) or inside OpenDraw's own folders is refused with "That image path is not allowed". Send base64 instead.
+   - A path inside a hidden folder (such as `~/.cache`) or inside Crtalo's own folders is refused with "That image path is not allowed". Send base64 instead.
 3. `look` with `ids` set to the picture's `element_id` and `grid` on. Read exact positions from the grid, or convert a pixel with the `note` (see below).
 4. Mark the spot with `draw`: `stage` `finish`, a contrasting `color` such as `#e03131`, `size` 3–5, and `on` set to the picture's element id. A circle is one closed stroke, for example `{"d": "M205 300 C205 220 300 205 365 205 C430 205 525 220 525 300 C525 380 430 395 365 395 C300 395 205 380 205 300 Z", "closed": true, "size": 4}`. `on` ties the marks to the picture: when the picture moves, they move with it.
 5. Write the note beside the picture, not over it. Use a `shapes` box with a short label such as `1  Dark block`, and an arrow whose `from` is the note and whose `to` is a point on the mark, for example `[525, 300]`. A `letter` call also works for a short note: give `at`, `size` and `color`.
@@ -69,6 +69,6 @@ Redaction changes the picture itself, so it is only in draw mode: open the drawi
 
 Give `rect` as `[x, y, w, h]` in world units, inside the visible picture, for `crop`, `redact` and `spotlight`. A locked picture refuses every action except restoring its own trace.
 
-Redaction protects the export, not the source. OpenDraw leaves the original image file unchanged, and `reset` can bring the area back, so do not call a redaction secure deletion or promise that the content is gone from the drawing, its assets or its history. If the person needs the original destroyed, say that the source picture must be edited outside OpenDraw.
+Redaction protects the export, not the source. Crtalo leaves the original image file unchanged, and `reset` can bring the area back, so do not call a redaction secure deletion or promise that the content is gone from the drawing, its assets or its history. If the person needs the original destroyed, say that the source picture must be edited outside Crtalo.
 
 A box drawn with `draw` over a picture covers it in the drawing but is not a redaction: it does not change the image data. Do not report content as redacted when only a box covers it.

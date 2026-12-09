@@ -1,4 +1,4 @@
-# OpenDraw tutorial catalog
+# Crtalo tutorial catalog
 
 This is the human-readable index of the tutorial cards. The machine-readable source is
 [`src/tutorials.rs`](../src/tutorials.rs); both are grouped by the same categories, in the same
@@ -52,7 +52,7 @@ Draw a mark, move around, undo, and find every shortcut.
 
 **Keywords:** start, new, first run, onboarding, tour, shortcuts, help, undo, pan, zoom
 
-**Demo:** [demo/opendraw-tour.mp4](../demo/opendraw-tour.mp4)
+**Demo:** [demo/crtalo-tour.mp4](../demo/crtalo-tour.mp4)
 
 ### Open & save files
 
@@ -75,7 +75,7 @@ Switch the window theme without changing drawing exports.
 
 1. Open Settings with the gear beside AI.
 2. Choose Auto to follow Omarchy, or System light or dark to ignore it.
-3. Pick any named OpenDraw or Omarchy theme; it applies and saves at once.
+3. Pick any named Crtalo or Omarchy theme; it applies and saves at once.
 4. Only the window changes; drawings and exports keep their own setting.
 
 **Keywords:** theme, dark, light, omarchy, system, appearance, colours, settings
@@ -141,7 +141,7 @@ Set colour, fill, width, and opacity for new or selected items.
 Measure your natural hand once, then draw with Mine.
 
 1. Open Settings with the gear beside AI.
-2. Choose Teach OpenDraw your hand….
+2. Choose Teach Crtalo your hand….
 3. Draw the six sample strokes the calibration asks for.
 4. Pick Mine in the HAND row and new strokes use your hand.
 
@@ -153,12 +153,12 @@ Measure your natural hand once, then draw with Mine.
 
 Get pressure, tilt, and the eraser end from a tablet.
 
-1. Connect the tablet before you start OpenDraw.
-2. Start OpenDraw with OPENDRAW_PRESSURE=1 to read pressure and tilt.
+1. Connect the tablet before you start Crtalo.
+2. Start Crtalo with CRTALO_PRESSURE=1 to read pressure and tilt.
 3. Pressure changes stroke width; tilt widens Pencil strokes.
 4. The pen's eraser end erases while it is down.
 
-**Keywords:** tablet, stylus, pen, pressure, tilt, eraser, OPENDRAW_PRESSURE
+**Keywords:** tablet, stylus, pen, pressure, tilt, eraser, CRTALO_PRESSURE
 
 ## Shapes & connectors
 
@@ -501,8 +501,8 @@ Point from any spot to a typed note with an arrow.
 
 Open a screenshot as a drawing from a file or a pipe.
 
-1. Run opendraw annotate FILE.png to open it ready to mark up.
-2. Run opendraw annotate - to read a picture from standard input.
+1. Run crtalo annotate FILE.png to open it ready to mark up.
+2. Run crtalo annotate - to read a picture from standard input.
 3. Capture a region with grim and slurp, then pipe it in.
 4. Add pins, callouts, redaction, or a spotlight, then save.
 
@@ -540,7 +540,7 @@ Describe a drawing and watch the model draw live.
 
 **ID** `ai-setup` · **Shortcut** — · **Icon** `settings`
 
-Point OpenDraw at a signed-in OpenCode service and a model.
+Point Crtalo at a signed-in OpenCode service and a model.
 
 1. AI is optional; drawing, saving, and export work without it.
 2. Start a signed-in OpenCode service, then open Settings.
@@ -682,7 +682,7 @@ Render a replay video with an optional drawn app window.
 
 Export stills or video from the command line, no window.
 
-1. Run opendraw --headless-document drawing.json --export out.png.
+1. Run crtalo --headless-document drawing.json --export out.png.
 2. Add --snap for the window UI, or --canvas-only for ink alone.
 3. Set --theme, --size, and --fit or --view for repeatable framing.
 4. Use --video out.mp4 for a replay; video needs ffmpeg.
@@ -713,7 +713,7 @@ Embed images so one JSON file is the whole drawing.
 1. Choose File > Save as single file…, or tick Single file in Save As.
 2. Every save, version, and recovery copy then embeds the images.
 3. Each image is checked against its SHA-256 name on open.
-4. Older OpenDraw builds refuse this version 3 file.
+4. Older Crtalo builds refuse this version 3 file.
 
 **Keywords:** single file, embed, images, assets, save, portable, version 3
 
@@ -754,7 +754,7 @@ Run the local service so chats can create drawings.
 1. Create a token file that only you can read.
 2. Run bin/install to install the app and the skill.
 3. Start the service with --serve, --port, and --token-file.
-4. Add the opendraw-headless server to OpenCode and restart the chat.
+4. Add the crtalo-headless server to OpenCode and restart the chat.
 
 **Keywords:** MCP, OpenCode, chat, service, token, server, connect, skill, 127.0.0.1, 7332
 

@@ -103,7 +103,7 @@ One unit test checks that the plan and the presentation agree on each slide's wa
   headless host (`rune` rev 22c732e, `tooling/headless/frame.rs`). It draws, reads back and writes
   every frame in the range: `gate()` is hard-wired to `Gate::Draw`, and nothing lets the app say
   "this frame equals the last one". The replay clock is Rune's accumulated `self.clock + dt`, so
-  opendraw cannot make the child skip frames either. Measured on a three-scene fixture (360 frames
+  crtalo cannot make the child skip frames either. Measured on a three-scene fixture (360 frames
   at 30 fps, 640×400), using lossless `--out` PNG dumps:
   - Slides: 293 of 360 frames repeat the previous frame (four holds of 74–75 frames, 67 distinct
     runs). Draw: 180 of 360 repeat (short pauses, 2–36 frames). Repeats in the H.264 output are
@@ -118,7 +118,7 @@ One unit test checks that the plan and the presentation agree on each slide's wa
   1. **Renderer change (preferred):** in Rune's headless host, let the app report that a frame's
      picture is unchanged (for replays, a key from `ScenePlan`), and re-deliver the previous
      readback for that frame instead of drawing it. Keeps one frame clock and one encode.
-  2. **opendraw-only:** render each unique frame index with `--out`, map the child's clock to
+  2. **crtalo-only:** render each unique frame index with `--out`, map the child's clock to
      the timeline of unique frames, then expand to CFR with ffmpeg from PNGs (exact pixels, one
      encode). It touches `segments.rs` (part files become PNG directories), the replay `poll`
      mapping in `app/mod.rs`, and the parent's plan construction in `render.rs`.

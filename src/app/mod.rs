@@ -372,7 +372,7 @@ impl AppState {
         let (document, opened, error) = startup_document(path);
         let headless = Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
             .unwrap_or_else(|e| {
-                eprintln!("OpenDraw: {e}");
+                eprintln!("Crtalo: {e}");
                 std::process::exit(2);
             });
         let until = headless.until;
@@ -406,8 +406,8 @@ impl AppState {
         });
         let file = opened.map(|(path, _)| path);
         // Snapshot, video and headless runs neither read nor change the person's recent list.
-        // OPENDRAW_RECENT_FILE names another list, for demos and scripted checks.
-        let recents_path = std::env::var_os("OPENDRAW_RECENT_FILE")
+        // CRTALO_RECENT_FILE names another list, for demos and scripted checks.
+        let recents_path = std::env::var_os("CRTALO_RECENT_FILE")
             .map(PathBuf::from)
             .or_else(|| (!snapshot_only && !canvas_only).then(|| app_data().join("recent.json")));
         // First-run detection is decided here but the welcome is opened by setup(), after
@@ -455,7 +455,7 @@ impl AppState {
             if let (Some(plan), crate::replay::ReplayPace::Duration(seconds)) = (&scenes, pace)
                 && let Err(message) = plan.check_seconds(seconds)
             {
-                eprintln!("OpenDraw: {message}");
+                eprintln!("Crtalo: {message}");
                 std::process::exit(2);
             }
             let scenes = scenes.map(|plan| SceneReplay {
@@ -483,9 +483,9 @@ impl AppState {
             Roots::from_env(),
             ThemeChoice::from_setting(&settings.theme),
         );
-        // A headless snapshot does not talk to OpenCode, unless OPENDRAW_SNAPSHOT_AI is set: the
+        // A headless snapshot does not talk to OpenCode, unless CRTALO_SNAPSHOT_AI is set: the
         // claims screenshot needs running AI jobs, and those need a client.
-        let client_result = if snapshot_only && std::env::var_os("OPENDRAW_SNAPSHOT_AI").is_none() {
+        let client_result = if snapshot_only && std::env::var_os("CRTALO_SNAPSHOT_AI").is_none() {
             None
         } else {
             Some(Client::start(settings.clone()))

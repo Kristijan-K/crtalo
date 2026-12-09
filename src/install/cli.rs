@@ -1,4 +1,4 @@
-//! The `opendraw install` command line: argument parsing, the two guards (debug builds and the installed
+//! The `crtalo install` command line: argument parsing, the two guards (debug builds and the installed
 //! copy itself) and the summary the command prints.
 
 use super::manifest::Channel;
@@ -8,9 +8,9 @@ use crate::version;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "Usage: opendraw install [--from-checkout DIR] [--channel stable|edge|checkout] [--skip-integration]";
+const USAGE: &str = "Usage: crtalo install [--from-checkout DIR] [--channel stable|edge|checkout] [--skip-integration]";
 
-/// Runs `opendraw install ...`. Returns `None` for any other command line, so `main` carries on.
+/// Runs `crtalo install ...`. Returns `None` for any other command line, so `main` carries on.
 pub fn run_cli(args: &[String]) -> Option<Result<(), String>> {
     match args.first().map(String::as_str) {
         Some("install") => Some(run_install(&args[1..])),
@@ -22,7 +22,7 @@ pub fn run_cli(args: &[String]) -> Option<Result<(), String>> {
     }
 }
 
-/// The options of `opendraw install`, as typed.
+/// The options of `crtalo install`, as typed.
 #[derive(Debug, Default, PartialEq)]
 pub struct InstallArgs {
     pub from_checkout: Option<PathBuf>,
@@ -91,7 +91,7 @@ pub fn parse_channel(text: &str) -> Result<Channel, String> {
     }
 }
 
-/// Refuses a debug build unless a scratch `OPENDRAW_HOME` is set. A debug build is slow and not what
+/// Refuses a debug build unless a scratch `CRTALO_HOME` is set. A debug build is slow and not what
 /// users should run, and installing it would replace the release build.
 pub fn check_build_allowed(debug_build: bool, scratch_home: bool) -> Result<(), String> {
     if debug_build && !scratch_home {
@@ -132,7 +132,7 @@ fn normalise(text: &str) -> String {
 fn run_install(args: &[String]) -> Result<(), String> {
     let parsed = parse_install_args(args)?;
     let env = PathEnv::current();
-    let scratch = env.opendraw_home.is_some();
+    let scratch = env.crtalo_home.is_some();
     check_build_allowed(cfg!(debug_assertions), scratch)?;
 
     let dirs = paths::resolve(&env, Platform::current())?;
@@ -140,7 +140,7 @@ fn run_install(args: &[String]) -> Result<(), String> {
         std::env::current_exe().map_err(|e| format!("Could not find the running program: {e}"))?;
     if is_installed_copy(&current, &dirs.launcher) {
         return Err(
-            "This is already the installed copy. Run `opendraw update`, or run bin/install in a checkout."
+            "This is already the installed copy. Run `crtalo update`, or run bin/install in a checkout."
                 .to_string(),
         );
     }
@@ -154,7 +154,7 @@ fn run_install(args: &[String]) -> Result<(), String> {
     };
     // On Windows the console shim is built beside the program, so it is found next to the running binary.
     let shim = if cfg!(windows) {
-        current.parent().map(|dir| dir.join("opendraw-cli.exe"))
+        current.parent().map(|dir| dir.join("crtalo-cli.exe"))
     } else {
         None
     };
@@ -174,7 +174,7 @@ fn run_install(args: &[String]) -> Result<(), String> {
 /// Prints what the install did, in plain sentences, and the reminders about services and chats.
 fn print_summary(dirs: &Dirs, outcome: &Outcome) {
     println!(
-        "Installed OpenDraw {} at {}.",
+        "Installed Crtalo {} at {}.",
         version::long(),
         outcome.launcher.display()
     );
@@ -203,7 +203,7 @@ fn print_summary(dirs: &Dirs, outcome: &Outcome) {
             }
             for path in &report.skipped_customised {
                 println!(
-                    "Left {} alone: it is your own file, not managed by OpenDraw. Delete it to let OpenDraw manage it.",
+                    "Left {} alone: it is your own file, not managed by Crtalo. Delete it to let Crtalo manage it.",
                     path.display()
                 );
             }
@@ -224,14 +224,14 @@ fn print_summary(dirs: &Dirs, outcome: &Outcome) {
     }
     if let Some(bytes) = outcome.stale_previous_bytes {
         println!(
-            "The folder {} ({} bytes) is left over from the old install script. OpenDraw no longer uses it and you can delete it. OpenDraw never deletes it for you.",
+            "The folder {} ({} bytes) is left over from the old install script. Crtalo no longer uses it and you can delete it. Crtalo never deletes it for you.",
             dirs.data.join("previous").display(),
             bytes
         );
     }
     path_note(dirs);
-    println!("If you use the background service, restart it: opendraw service restart");
-    println!("OpenCode chats: run /reload if OpenDraw's tools changed.");
+    println!("If you use the background service, restart it: crtalo service restart");
+    println!("OpenCode chats: run /reload if Crtalo's tools changed.");
 }
 
 /// On Windows, tells the person how to put the launcher folder on PATH when it is not there. PATH is not changed here.
@@ -245,7 +245,7 @@ fn path_note(dirs: &Dirs) {
     let path_var = std::env::var("PATH").unwrap_or_default();
     if !path_contains(&path_var, folder) {
         println!(
-            "To type `opendraw` in a terminal, add {} to your user PATH (Settings, System, About, Advanced system settings, Environment Variables), then open a new terminal. OpenDraw does not change PATH itself.",
+            "To type `crtalo` in a terminal, add {} to your user PATH (Settings, System, About, Advanced system settings, Environment Variables), then open a new terminal. Crtalo does not change PATH itself.",
             folder.display()
         );
     }

@@ -25,7 +25,7 @@ fn replace_file_in_place(new: &Path, target: &Path) -> Result<(), String> {
         let spare = aside_path(target)?;
         retry(|| fs::rename(target, &spare)).map_err(|e| {
             format!(
-                "Could not move the running {} aside ({e}). Close OpenDraw windows and try again.",
+                "Could not move the running {} aside ({e}). Close Crtalo windows and try again.",
                 target.display()
             )
         })?;
@@ -53,7 +53,7 @@ fn aside_path(target: &Path) -> Result<PathBuf, String> {
     (1..100)
         .map(|n| aside_name(target, Some(n)))
         .find(|p| !p.exists())
-        .ok_or_else(|| "Too many old copies of OpenDraw are still in use.".to_string())
+        .ok_or_else(|| "Too many old copies of Crtalo are still in use.".to_string())
 }
 
 #[cfg(windows)]

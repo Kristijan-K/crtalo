@@ -1,5 +1,5 @@
 //! The notice shown while another holder has this drawing's writer lease: an AI chat is editing it,
-//! or another OpenDraw window has it open. Take over makes this window the writer. See app/lease.rs.
+//! or another Crtalo window has it open. Take over makes this window the writer. See app/lease.rs.
 use super::{Palette, button, panel, small};
 use crate::app::AppState;
 use crate::file_lease::Holder;
@@ -19,7 +19,7 @@ pub(super) fn banner(root: El, s: &AppState, w: f32, p: &Palette) -> El {
             "An AI chat (headless) is editing this drawing. Its next change will stop with a conflict if you edit here."
         }
         Holder::Window => {
-            "Another OpenDraw window has this drawing open. Take over to make this window its writer."
+            "Another Crtalo window has this drawing open. Take over to make this window its writer."
         }
     };
     root.child(

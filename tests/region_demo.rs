@@ -4,7 +4,7 @@ use std::process::Command;
 fn snap(dir: &std::path::Path, mark: &str) -> image::RgbImage {
     let root = env!("CARGO_MANIFEST_DIR");
     let out = dir.join(format!("{mark}.png"));
-    let result = Command::new(env!("CARGO_BIN_EXE_opendraw"))
+    let result = Command::new(env!("CARGO_BIN_EXE_crtalo"))
         .arg("--headless-document")
         .arg(format!(
             "{root}/demo/region/checkout-messy.rune-canvas.json"
@@ -40,8 +40,7 @@ fn crop(image: &image::RgbImage, x: u32, y: u32, w: u32, h: u32) -> Vec<u8> {
 
 #[test]
 fn tidy_in_the_marked_region_leaves_the_rest_of_the_picture_untouched() {
-    let dir =
-        std::env::temp_dir().join(format!("opendraw-region-{}", uuid::Uuid::new_v4().simple()));
+    let dir = std::env::temp_dir().join(format!("crtalo-region-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(dir.join("runtime")).unwrap();
     let marked = snap(&dir, "region-marked");
     let tidied = snap(&dir, "tidied");

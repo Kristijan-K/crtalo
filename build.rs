@@ -1,5 +1,5 @@
 //! Build script. Records the git commit and the build target so `src/version.rs` can report them, and
-//! embeds the OpenDraw icon in the Windows executable.
+//! embeds the Crtalo icon in the Windows executable.
 //!
 //! Neither step can fail the build. Without git (a source tarball, a machine without git) the commit is
 //! reported as "unknown"; without a Windows resource compiler the executable simply has no icon.
@@ -24,13 +24,13 @@ fn git(args: &[&str]) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
-/// Sets OPENDRAW_GIT_COMMIT and OPENDRAW_TARGET. Only HEAD and the branch refs are watched, so a plain
+/// Sets CRTALO_GIT_COMMIT and CRTALO_TARGET. Only HEAD and the branch refs are watched, so a plain
 /// `git add` does not rebuild the crate.
 fn record_version() {
     let commit = git(&["rev-parse", "--short=7", "HEAD"]).unwrap_or_else(|| "unknown".into());
     let target = std::env::var("TARGET").unwrap_or_else(|_| "unknown".into());
-    println!("cargo:rustc-env=OPENDRAW_GIT_COMMIT={commit}");
-    println!("cargo:rustc-env=OPENDRAW_TARGET={target}");
+    println!("cargo:rustc-env=CRTALO_GIT_COMMIT={commit}");
+    println!("cargo:rustc-env=CRTALO_TARGET={target}");
     // In a worktree .git is a file, so ask git where HEAD and the refs really live.
     for name in ["HEAD", "refs/heads", "packed-refs"] {
         if let Some(path) = git(&["rev-parse", "--git-path", name]) {
@@ -39,21 +39,21 @@ fn record_version() {
     }
 }
 
-/// Compiles `assets/icon/opendraw.ico` into the executable as its icon resource (ID 1, which Windows
+/// Compiles `assets/icon/crtalo.ico` into the executable as its icon resource (ID 1, which Windows
 /// reads for the file). The resource script is written into OUT_DIR with the icon's absolute path, so the
 /// resource compiler finds the icon from any working directory. When the resource compiler is missing,
 /// as in a type-check cross-compile, this warns and the build goes on without an icon: an icon must
 /// never stop the program from building.
 fn embed_windows_icon() {
-    println!("cargo:rerun-if-changed=assets/icon/opendraw.ico");
+    println!("cargo:rerun-if-changed=assets/icon/crtalo.ico");
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
     let out = PathBuf::from(std::env::var_os("OUT_DIR").unwrap_or_default());
-    let icon = manifest.join("assets").join("icon").join("opendraw.ico");
+    let icon = manifest.join("assets").join("icon").join("crtalo.ico");
     // Resource scripts read backslashes as escapes, so the path uses forward slashes.
-    let script = out.join("opendraw-icon.rc");
+    let script = out.join("crtalo-icon.rc");
     let line = format!(
         "1 ICON \"{}\"\n",
         icon.display().to_string().replace('\\', "/")

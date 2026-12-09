@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to OpenDraw are recorded here.
+All notable changes to Crtalo are recorded here.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses [Semantic Versioning](https://semver.org/). Each release has its own section, newest first, with these headings where they apply: **Added**, **Changed**, **Deprecated**, **Removed**, **Fixed** and **Security**.
 
@@ -13,14 +13,14 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Added
 
 - PDF with one page per scene. `export` takes `pages: "scenes"` for a PDF (`--pdf-pages scenes` on the command line), and the Export dialog offers **Pages: One page / Per scene** for a PDF of a drawing with scenes. Each page is what presentation mode shows for its scene: the scene's rectangle with the same margin, everything inside it drawn, and the page keeps the scene's proportions. Pages follow scene order, each is bookmarked by its scene's label (or "Scene n"), and the fonts are shared across pages. The export says how many elements no page draws. Up to 30 scenes; PDF only, for the whole drawing, not with the app window.
-- Install, update, rollback, doctor and uninstall commands. `opendraw install` puts a managed copy of the program in a fixed place and keeps the previous build for rollback. `opendraw update` builds and installs a signed release tag, `opendraw rollback` goes back to the previous build, `opendraw doctor` checks the installation, and `opendraw uninstall` removes the program and integration files and keeps your data unless you ask otherwise.
-- `bin/install` for Linux and macOS, and `bin\install.ps1` for Windows. Both build a release version and hand over to `opendraw install`.
-- `opendraw service install`, `uninstall`, `start`, `stop`, `restart` and `status`, for a background service that starts at login: a systemd user unit on Linux, a LaunchAgent on macOS and a logon task on Windows.
-- `opendraw migrate`, with `--status`, `--dry-run` and `--json`. Settings files carry a data version, and an upgrade takes a snapshot of your settings and recovery copies before it changes anything. Older builds do not write a file that a newer build has upgraded.
-- `opendraw --version` (and `-V`), which prints the version, the commit and the platform.
+- Install, update, rollback, doctor and uninstall commands. `crtalo install` puts a managed copy of the program in a fixed place and keeps the previous build for rollback. `crtalo update` builds and installs a signed release tag, `crtalo rollback` goes back to the previous build, `crtalo doctor` checks the installation, and `crtalo uninstall` removes the program and integration files and keeps your data unless you ask otherwise.
+- `bin/install` for Linux and macOS, and `bin\install.ps1` for Windows. Both build a release version and hand over to `crtalo install`.
+- `crtalo service install`, `uninstall`, `start`, `stop`, `restart` and `status`, for a background service that starts at login: a systemd user unit on Linux, a LaunchAgent on macOS and a logon task on Windows.
+- `crtalo migrate`, with `--status`, `--dry-run` and `--json`. Settings files carry a data version, and an upgrade takes a snapshot of your settings and recovery copies before it changes anything. Older builds do not write a file that a newer build has upgraded.
+- `crtalo --version` (and `-V`), which prints the version, the commit and the platform.
 - macOS and Windows support in the code. It type-checks on Linux; building and running it on real machines is still to be confirmed.
 - Feature tags on drawings. A drawing that uses a feature an older build does not know opens read-only in that build, with a note that says what to update. Viewing and export still work, and autosave is off.
-- An OpenDraw app icon: SVG and PNG for Linux, with an `.icns` for the macOS app bundle and an `.ico` for the Windows program.
+- A Crtalo app icon: SVG and PNG for Linux, with an `.icns` for the macOS app bundle and an `.ico` for the Windows program.
 - The Help menu's **Check for updates** entry. It checks only when you ask.
 - Slideshow video: `export` with `style: "slides"` (MP4 or GIF with scenes) shows the finished drawing and glides between scenes, each on screen for its slide time, with nothing drawn. `scene_hold` is then the seconds on screen (0.5 to 120), and `seconds` sets the total by scaling every slide. The command line takes `--replay-style slides`.
 - Slides in the editor. The replay bar has a **Draw / Slides** chip (shown for a replay that follows scenes): Slides hides the speed presets, the Hold stepper becomes **Slide time**, and switching keeps the scene you are in. The Export dialog has **Style: Draw / Slides** under Camera for MP4 and GIF. In Slides, **Own times** (each scene's own slide time) or **Length** sets the length, a **Slide time** field overrides every scene, and the duration preview is the slides' length. Pen tip is not offered, since nothing is drawn. The Scenes panel has **Show for** on each scene and **Slide time** for the drawing (`meta.slides.show_for`); **Auto** gives back the default, five seconds.
@@ -51,7 +51,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - The replay bar runs past the window below about 1100 px. Below 1240 px, where the one-row bar no longer fits beside the bottom-left view controls, it takes the window's width (up to 900 px), sits above the view controls and the status, and sets its controls in two rows over the track. Wide windows keep the one-row layout.
 - The Scenes panel's stepper rows were out of line where a row had an extra **Auto** button. Every row's − / value / + now sits in the same columns, with Auto in a fixed slot on the right.
 - The presenter HUD spilled Loop, Replay, Laser and Exit out of its panel when a scene had a long label. The HUD is now at most 720 px and fits a window down to 800 px; the counter takes the room the controls leave and truncates, and below 680 px it shows only "n / m".
-- Renderers and other child processes start after OpenDraw is updated while it is running. On Linux they run `/proc/self/exe`, which is the build that is running, instead of a path that reads `(deleted)` once the file is replaced.
+- Renderers and other child processes start after Crtalo is updated while it is running. On Linux they run `/proc/self/exe`, which is the build that is running, instead of a path that reads `(deleted)` once the file is replaced.
 - `place` with one number as `box` makes a code card and a chart that wide. Before, both came out square. Code keeps its natural height and a chart its default shape.
 - A scene caption no longer repeats the number when the label already starts with it: `1. Hand-drawn` under scene 1 is shown alone.
 - Auto-made ids no longer take a name that a group already holds. After `callouts` on a chart, a `pins` call on the same chart was refused with "would be both an element id and a group name"; the callout's group now keeps its name and the pins get their own ids. Generated `grp_` group names skip element ids the same way.
@@ -65,9 +65,9 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 - A drawing that already uses one word for an element and a group still opens and can be edited. Only a change that makes a new clash is refused.
 - Drawings without slide settings are saved byte-for-byte as before. A drawing that sets `show_for` or `meta.slides` is marked with the `scene-slides` feature tag, so an older build opens it read-only rather than dropping those fields.
-- Run `bin/install` once from your checkout to move to the managed install. After that, use `opendraw update` (or Help > Check for updates in the app).
-- If you already run the headless service from a hand-written systemd unit, `opendraw service install` adopts it: it writes the managed unit in its place and keeps the same port and token file. A unit you have customised is left alone, and the command tells you so.
-- The folder `~/.local/share/opendraw/previous` (written by the older install script, about 340 MB) is no longer used. It can be deleted. OpenDraw never deletes it for you.
+- Run `bin/install` once from your checkout to move to the managed install. After that, use `crtalo update` (or Help > Check for updates in the app).
+- If you already run the headless service from a hand-written systemd unit, `crtalo service install` adopts it: it writes the managed unit in its place and keeps the same port and token file. A unit you have customised is left alone, and the command tells you so.
+- The folder `~/.local/share/crtalo/previous` (written by the older install script, about 340 MB) is no longer used. It can be deleted. Crtalo never deletes it for you.
 - OpenCode chats: run `/reload` after the update, so chats see the current tool list. Chats that were already open keep their old tools until you do.
 - The recent list (`recent.json`) keeps each drawing's title. Lists from before this change still load; their titles are filled in the first time the File menu or the Open dialog opens. Nothing to do.
-- Restart any open OpenDraw windows, and restart the service with `opendraw service restart`, to run the new version.
+- Restart any open Crtalo windows, and restart the service with `crtalo service restart`, to run the new version.

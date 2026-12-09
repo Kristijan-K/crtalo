@@ -1,27 +1,27 @@
-# OpenDraw
+# Crtalo
 
-OpenDraw is a desktop drawing app for Linux, macOS and Windows. It draws in a hand-drawn ink style or as clean diagrams, pastes almost anything into a drawing (a Mermaid chart, a screenshot, a table, code) and lets you annotate pictures. Drawings stay editable: every shape, stroke and label is a real element. An AI panel can draw into the open window, and OpenCode chats can draw stroke by stroke through a local service. OpenDraw is built with [Rune](https://github.com/anomalyco/rune).
+Crtalo is a desktop drawing app for Linux, macOS and Windows. It draws in a hand-drawn ink style or as clean diagrams, pastes almost anything into a drawing (a Mermaid chart, a screenshot, a table, code) and lets you annotate pictures. Drawings stay editable: every shape, stroke and label is a real element. An AI panel can draw into the open window, and OpenCode chats can draw stroke by stroke through a local service. Crtalo is built with [Rune](https://github.com/anomalyco/rune).
 
 **Status:** early development build, built from source. Linux is tested. macOS and Windows code type-checks on Linux, but has not yet been built or run on a real Mac or Windows machine. Read [Current limitations](#current-limitations) before you use it for work that matters.
 
-![A sleeping fox drawn in OpenDraw, in the light theme](demo/fox-light.png)
+![A sleeping fox drawn in Crtalo, in the light theme](demo/fox-light.png)
 
-[Watch the 53-second tour (MP4)](demo/opendraw-tour.mp4)
+[Watch the 53-second tour (MP4)](demo/crtalo-tour.mp4)
 
 ## Build and run
 
-To install OpenDraw for everyday use (the launcher, updates and the background service), follow [INSTALL.md](INSTALL.md). It covers the tools for each system and the one-command install.
+To install Crtalo for everyday use (the launcher, updates and the background service), follow [INSTALL.md](INSTALL.md). It covers the tools for each system and the one-command install.
 
 The commands below run a development build from a checkout. You need Rust 1.98.1 (rustup installs it from `rust-toolchain.toml`), a Vulkan- or OpenGL-capable graphics stack and, on Linux, an X11 or Wayland desktop. Open and Save dialogs use the XDG desktop portal on Linux and the native dialogs elsewhere.
 
 ```bash
 cargo build --locked
-./target/debug/opendraw
+./target/debug/crtalo
 # or open an existing drawing:
-./target/debug/opendraw --file /absolute/path/to/drawing.rune-canvas.json
+./target/debug/crtalo --file /absolute/path/to/drawing.rune-canvas.json
 ```
 
-Without a file argument, OpenDraw opens a blank, unsaved drawing. AI is optional. It needs the OpenCode V2 CLI and a running, signed-in OpenCode service (see [AI in the app](#ai-in-the-app)). Local drawing, saving and export work without it.
+Without a file argument, Crtalo opens a blank, unsaved drawing. AI is optional. It needs the OpenCode V2 CLI and a running, signed-in OpenCode service (see [AI in the app](#ai-in-the-app)). Local drawing, saving and export work without it.
 
 Run the tests with `cargo test --locked`. The GPU render tests and the headless service test are opt-in; see [Tests and headless rendering](#tests-and-headless-rendering).
 
@@ -33,7 +33,7 @@ The guided tour highlights the real controls in the editor. Its prompts are not 
 
 The in-app tutorial library has searchable visual cards with shortcuts and step-by-step instructions. It works offline. The same topics are indexed in [Tutorials](docs/tutorials.md); existing [replay demos](#replay-videos-and-the-window-frame) supplement the cards. For maintainers, [Tutorial authoring](docs/tutorial-authoring.md) explains how to keep the catalog and documentation in sync.
 
-AI setup uses an existing OpenCode service and shows enabled models that support tools. OpenCode handles provider sign-in; OpenDraw does not ask for provider credentials. Connecting a chat to the separate local MCP service is optional, as is allowing a chat to draw into a particular open window. Review the instructions and permissions before making either connection.
+AI setup uses an existing OpenCode service and shows enabled models that support tools. OpenCode handles provider sign-in; Crtalo does not ask for provider credentials. Connecting a chat to the separate local MCP service is optional, as is allowing a chat to draw into a particular open window. Review the instructions and permissions before making either connection.
 
 Setup never rewrites your OpenCode configuration: it prepares a fragment to merge by hand, so comments and unrelated settings stay as they are. Checking the connection without approval sends no token; a separate, clearly labelled action can send the token to the local listener after you approve the exposure. Creating a token or starting the local service happens only after its own confirmation, never at startup or login.
 
@@ -43,7 +43,7 @@ Setup never rewrites your OpenCode configuration: it prepares a fragment to merg
 
 ![The fox drawing in the dark theme](demo/fox-dark.png)
 
-Pick a tool with a single key (full list in [Keyboard shortcuts](#keyboard-shortcuts)). The pen draws with three brushes (pencil, ink and marker) and four hands: clean, careful, sketch and loose. Each new pen stroke records its points and timing. OpenDraw does not invent pressure when the device does not give it.
+Pick a tool with a single key (full list in [Keyboard shortcuts](#keyboard-shortcuts)). The pen draws with three brushes (pencil, ink and marker) and four hands: clean, careful, sketch and loose. Each new pen stroke records its points and timing. Crtalo does not invent pressure when the device does not give it.
 
 The **style panel** sets stroke, fill, width, opacity, dash and fill style for new and selected elements. It has palettes, a recent-colours row and a hex field. A **My hand** calibration (Settings) measures your own handwriting from six strokes. Choose the **Mine** hand to draw with it.
 
@@ -61,14 +61,14 @@ Double-click a newly inserted ERD table to edit it, or select it and choose **Ed
 
 Select a connector and open **More** in the style panel to set each end to **0..1** (circle and bar), **1** (two bars), **0..*** (circle and crow's foot) or **1..*** (bar and crow's foot). The older **one** and **many** styles retain their previous appearance. Mermaid ER import and export preserve the four optionalities.
 
-A **Timeline** is a life or project story on a time axis. Its lanes are columns such as Home, School and Work. Its tracks are people or systems, drawn as coloured lines that can move between lanes, split, merge or end, and its events are labelled dots. The source is plain text (`timeline`, then `lane` and `track` lines, then lines such as `2008 move ana work First job`), so you can double-click to edit it, select it and choose **Edit text** (Ctrl+E), paste it, or send it with the `place` tool. A source error is shown in the box with its line number. Select a timeline and use **Edit timeline** in its bar to add, rename or remove lanes, tracks and events, or **Edit source** for the whole text; every change keeps the timeline's place and its milestone arrows. The MCP `timeline_edit` tool makes the same change in place. See `skills/opendraw/timeline.md` for the full format.
+A **Timeline** is a life or project story on a time axis. Its lanes are columns such as Home, School and Work. Its tracks are people or systems, drawn as coloured lines that can move between lanes, split, merge or end, and its events are labelled dots. The source is plain text (`timeline`, then `lane` and `track` lines, then lines such as `2008 move ana work First job`), so you can double-click to edit it, select it and choose **Edit text** (Ctrl+E), paste it, or send it with the `place` tool. A source error is shown in the box with its line number. Select a timeline and use **Edit timeline** in its bar to add, rename or remove lanes, tracks and events, or **Edit source** for the whole text; every change keeps the timeline's place and its milestone arrows. The MCP `timeline_edit` tool makes the same change in place. See `skills/crtalo/timeline.md` for the full format.
 
 ### Paste anything
 
-Paste at the pointer with Ctrl+V. OpenDraw reads what you pasted, places its best guess and shows a small chooser (for example **Shapes**, **Code**, **Picture** or **Text**) so you can switch the reading. It understands:
+Paste at the pointer with Ctrl+V. Crtalo reads what you pasted, places its best guess and shows a small chooser (for example **Shapes**, **Code**, **Picture** or **Text**) so you can switch the reading. It understands:
 
 - Mermaid diagrams such as flowcharts and ER diagrams, SQL DDL, docker-compose and OpenAPI, as editable diagrams with bound arrows
-- OpenDraw and Excalidraw JSON
+- Crtalo and Excalidraw JSON
 - SVG, PNG, JPEG and WebP images, and image files
 - CSV and Markdown tables, as tables
 - Markdown text, as a Markdown note: headings, lists, code, tables and links rendered as formatted text
@@ -77,7 +77,7 @@ Paste at the pointer with Ctrl+V. OpenDraw reads what you pasted, places its bes
 
 Files work the same way. A `.md` or `.markdown` file becomes a Markdown note, a `.txt`, `.log` or `.text` file becomes a note that shows its text exactly as written, and a `.csv` or `.tsv` file becomes an editable table.
 
-![A Mermaid ER diagram pasted into OpenDraw, drawn as editable tables and relationships](demo/paste-er-diagram.png)
+![A Mermaid ER diagram pasted into Crtalo, drawn as editable tables and relationships](demo/paste-er-diagram.png)
 
 Files dragged in from a file manager do not reach native Wayland windows yet (see [Current limitations](#current-limitations)).
 
@@ -94,7 +94,7 @@ Select a picture to show the image toolbar:
 
 Pins, callouts, drawing over a picture and locking use the normal tools: the Pin tool (**N**), the Callout tool (**K**), the Pen, and the right-click menu's **Lock**. A picture traced by the MCP `picture` tool shows **Stop tracing** in its right-click menu, which restores its opacity and lock.
 
-The MCP `picture` tool applies the same crop, redaction, spotlight, trace and reset to one picture in draw mode. A redaction is a property of the picture, not a separate box: SVG, PDF, PNG and MP4 exports draw its area black. The source image file is not changed, and Reset brings the area back, so redaction protects an export rather than securely deleting the original. To destroy the original pixels, edit the source picture outside OpenDraw before placing it.
+The MCP `picture` tool applies the same crop, redaction, spotlight, trace and reset to one picture in draw mode. A redaction is a property of the picture, not a separate box: SVG, PDF, PNG and MP4 exports draw its area black. The source image file is not changed, and Reset brings the area back, so redaction protects an export rather than securely deleting the original. To destroy the original pixels, edit the source picture outside Crtalo before placing it.
 
 Marks drawn over a picture belong to it. They move, scale and delete with it. Ctrl+Shift+C copies the selection, or the whole drawing, as a PNG.
 
@@ -102,13 +102,13 @@ Pins are numbered markers on anything: a picture, code card, table, shape, lane 
 
 The Callout tool (**K**) works on anything too: drag from a spot on a picture, a code line, a table row, a shape or the canvas to a note, which opens for typing, or release on another element such as a screenshot to point at it.
 
-To mark up a screenshot straight from the command line, use `opendraw annotate`. On Omarchy you can bind a region capture to it:
+To mark up a screenshot straight from the command line, use `crtalo annotate`. On Omarchy you can bind a region capture to it:
 
 ```bash
-grim -g "$(slurp)" - | opendraw annotate -
+grim -g "$(slurp)" - | crtalo annotate -
 ```
 
-`opendraw annotate FILE.png` opens a new untitled drawing with the picture at 100% (fitted if larger than the window). `opendraw annotate -` reads a PNG, JPEG or WebP from standard input, up to 32 MB.
+`crtalo annotate FILE.png` opens a new untitled drawing with the picture at 100% (fitted if larger than the window). `crtalo annotate -` reads a PNG, JPEG or WebP from standard input, up to 32 MB.
 
 ![A screenshot from a grim capture, annotated with steps, a redaction and a callout](demo/annotated-screenshot.png)
 
@@ -138,25 +138,25 @@ The replay bar has a **Draw / Slides** chip for a replay that follows scenes. Sl
 
 ### Open and Save As
 
-Ctrl+O (File > Open…) and Ctrl+Shift+S (File > Save as…) open OpenDraw's own file dialog. On the left are your recent folders (up to 8) and the usual places: the OpenDraw folder, Home, Desktop, Documents, Downloads and Pictures. **Other folder…** opens the desktop's folder chooser for anything else. The right side lists the current folder's subfolders and drawings, with each drawing's date and size (its images included). Hidden files and `name.assets` folders are left out.
+Ctrl+O (File > Open…) and Ctrl+Shift+S (File > Save as…) open Crtalo's own file dialog. On the left are your recent folders (up to 8) and the usual places: the Crtalo folder, Home, Desktop, Documents, Downloads and Pictures. **Other folder…** opens the desktop's folder chooser for anything else. The right side lists the current folder's subfolders and drawings, with each drawing's date and size (its images included). Hidden files and `name.assets` folders are left out.
 
 - **Open** shows up to 8 recent drawings as preview cards above the folder list. Type to filter both. Double-click a drawing, or select it and press Enter. A recent drawing that was moved or deleted is greyed out with a **Remove** button.
-- **Save As** starts in the current drawing's folder, else the newest recent folder, and suggests a name that is free there. A drawing saved in a general folder goes into a **Drawings** folder inside it, made on the first save; the footer shows the full path. A folder that is already called Drawings, or OpenDraw's own folder, is used as it is. Drawings already in the folder are dimmed. A taken name is flagged as you type, and saving under it is refused. You can make a **New folder**. **Single file** puts the images inside the file, and the dialog estimates the size the drawing will take. File > *Save as single file…* opens the same dialog with Single file ticked.
+- **Save As** starts in the current drawing's folder, else the newest recent folder, and suggests a name that is free there. A drawing saved in a general folder goes into a **Drawings** folder inside it, made on the first save; the footer shows the full path. A folder that is already called Drawings, or Crtalo's own folder, is used as it is. Drawings already in the folder are dimmed. A taken name is flagged as you type, and saving under it is refused. You can make a **New folder**. **Single file** puts the images inside the file, and the dialog estimates the size the drawing will take. File > *Save as single file…* opens the same dialog with Single file ticked.
 - **Keys.** ↑/↓ move through the list, Enter opens or saves, Alt+↑ goes up a folder, Alt+← goes back, Backspace in an empty Open filter goes up, Ctrl+L types a path (`~` works), and Esc closes the dialog.
 
-The File menu also lists the 5 most recent drawings, each with a small preview, the drawing's title (its file name when it has none) and how long ago it was opened. Recents are kept in `~/.local/share/opendraw/recent.json`, with each drawing's title, and are written only by the editor window. Snapshot, video and headless runs never read or change them; `OPENDRAW_RECENT_FILE` points a run at another list. A preview is drawn once in the background at 300×188 and kept in `~/.local/share/opendraw/thumbnails/` (about 10–30 KB each). A preview is drawn again when the drawing or the theme changes, and previews older than 30 days are deleted. Drawings over 4 MB get no preview.
+The File menu also lists the 5 most recent drawings, each with a small preview, the drawing's title (its file name when it has none) and how long ago it was opened. Recents are kept in `~/.local/share/crtalo/recent.json`, with each drawing's title, and are written only by the editor window. Snapshot, video and headless runs never read or change them; `CRTALO_RECENT_FILE` points a run at another list. A preview is drawn once in the background at 300×188 and kept in `~/.local/share/crtalo/thumbnails/` (about 10–30 KB each). A preview is drawn again when the drawing or the theme changes, and previews older than 30 days are deleted. Drawings over 4 MB get no preview.
 
 ### History and recovery
 
 Ctrl+Alt+S saves a named version of a saved drawing next to it, in `<name>.history/`. File > History lists the versions, newest first. You can preview one read-only, restore it (the current content is first saved as a "Before restore" version) or rename it. The list is paged, so every version is reachable. Versions are not pruned automatically, so the history folder grows until you delete old versions yourself.
 
-Autosave writes saved drawings to disk with an atomic replace, and it pauses if it detects an external change. An untitled drawing is never written as a document. While it has changes, OpenDraw keeps a recovery copy every 30 seconds and on close. Saves and copies are synced to disk before and after the atomic rename. If the recovery folder cannot take the close-time copy, it goes to `$XDG_RUNTIME_DIR/opendraw-recovery/` or a private folder in the system temp directory. If nothing can be kept, the window stays open and says why; closing it again closes it anyway. The next start offers to recover the newest copy left by a window that is no longer running, from any of these folders.
+Autosave writes saved drawings to disk with an atomic replace, and it pauses if it detects an external change. An untitled drawing is never written as a document. While it has changes, Crtalo keeps a recovery copy every 30 seconds and on close. Saves and copies are synced to disk before and after the atomic rename. If the recovery folder cannot take the close-time copy, it goes to `$XDG_RUNTIME_DIR/crtalo-recovery/` or a private folder in the system temp directory. If nothing can be kept, the window stays open and says why; closing it again closes it anyway. The next start offers to recover the newest copy left by a window that is no longer running, from any of these folders.
 
-**Single-file drawings.** File > *Save as single file…* (or **Single file** in Save As) writes a drawing that carries its images inside the JSON, so the file alone is the whole drawing. *Embed images in file* in the same menu turns this on or off for the open drawing; while it is on, every save, version and recovery copy embeds the images it uses. Each image is encoded once and its text is reused by later saves, up to 512 MB of text. On open, each embedded image is checked against its SHA-256 name (mismatches are skipped) and kept in `~/.local/share/opendraw/embedded-assets/`. An image may be at most 32 MB and a drawing's images 256 MB in total. An embedded drawing is written as document version 3, which older OpenDraw builds refuse to open, so open single-file drawings with this build or later. See [Files and folders](#files-and-folders).
+**Single-file drawings.** File > *Save as single file…* (or **Single file** in Save As) writes a drawing that carries its images inside the JSON, so the file alone is the whole drawing. *Embed images in file* in the same menu turns this on or off for the open drawing; while it is on, every save, version and recovery copy embeds the images it uses. Each image is encoded once and its text is reused by later saves, up to 512 MB of text. On open, each embedded image is checked against its SHA-256 name (mismatches are skipped) and kept in `~/.local/share/crtalo/embedded-assets/`. An image may be at most 32 MB and a drawing's images 256 MB in total. An embedded drawing is written as document version 3, which older Crtalo builds refuse to open, so open single-file drawings with this build or later. See [Files and folders](#files-and-folders).
 
 ### Replay
 
-File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. The replay is reconstructed from the document: OpenDraw redraws the strokes and does not record the screen, the pointer or the keyboard. A timeline replays as a clock: a now line sweeps up the time axis and every track grows at the same moment. In `style threads` each track is a glowing thread that rises and scrolls, with its name on its head. You can pause, seek, pick the speed and export it as MP4 or GIF. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form. Plain labels (text, sticky notes, shape labels and pins) are written a character at a time; code, Markdown and table card text appears with the finished card.
+File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. The replay is reconstructed from the document: Crtalo redraws the strokes and does not record the screen, the pointer or the keyboard. A timeline replays as a clock: a now line sweeps up the time axis and every track grows at the same moment. In `style threads` each track is a glowing thread that rises and scrolls, with its name on its head. You can pause, seek, pick the speed and export it as MP4 or GIF. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form. Plain labels (text, sticky notes, shape labels and pins) are written a character at a time; code, Markdown and table card text appears with the finished card.
 
 A slideshow video (MP4 or GIF with scenes) skips the pen: the finished drawing stays on screen while the camera glides to each scene and waits there for its slide time. The headless MCP takes `style: "slides"` with `scene_hold` as the seconds on screen, and the command line takes `--replay-style slides`. The editor's Export dialog offers the same under **Style: Draw / Slides** (MP4 or GIF with scenes): in Slides, **Own times** or **Length** sets the length and **Slide time** overrides every scene, and the preview shows the slides' length.
 
@@ -176,7 +176,7 @@ File > Export opens one dialog for PNG, SVG, PDF, MP4 and GIF. For a PDF of a dr
 
 The **App window** option renders a 1280×800 window with the drawing and the app's toolbar and panels around it. It is a drawn frame around the reconstructed replay, not a screen recording, and it does not record pointer or keyboard activity; the headless service can additionally play a checked `ui_script`.
 
-Excalidraw drawings can still be pasted in; OpenDraw no longer writes them.
+Excalidraw drawings can still be pasted in; Crtalo no longer writes them.
 
 Save As and every export need a new path, so they never replace an unrelated file. Rendering goes to a hidden file beside the destination and then links it into place, so a file created after the dialog closed is never overwritten. Drawings saved in a general folder go into its `Drawings` folder, and exports of a saved drawing go into the `Exports` folder beside it.
 
@@ -205,19 +205,19 @@ Press `Z` (or pick **Region** in the toolbar, the last tool) and drag a rectangl
 
 Selecting a few elements works the same way: Tidy and the AI panel act on the selection when there is no region. The tests cover the scope rules (`canvas_api::draft`), the shared deterministic engine (`canvas_api::tidy`), the toolbar flow (`view::panel_tests`) and parity between the toolbar and MCP (`canvas_api::tidy`). [A 24-second scripted video](demo/region/region-scope.mp4) shows the whole flow rendered in the real window: it types a request but does not run the AI. It is played from a script, not captured from a screen.
 
-**A real AI run.** In [demo/region/real-ai](demo/region/real-ai) the real window (not an offscreen render) is driven by [window.script.json](demo/region/real-ai/window.script.json) with Rune's `--window-script`: two pen strokes (a fish and a house), the Region tool around the fish, Ask AI in Draw mode, and the prompt "Color this fish and make it look nicer…". The model (`openai/gpt-6-luna#max`) took about 4½ minutes and replaced the fish stroke with 57 elements (outline, fins, orange and teal colour, scales, an eye, shading). The saved drawing shows all 57 inside the region and the house untouched. This run calls a real model and costs credits, so it is a manual check and not part of `cargo test`: `opendraw --file X.rune-canvas.json --window-script SCRIPT.json` on a scratch copy.
+**A real AI run.** In [demo/region/real-ai](demo/region/real-ai) the real window (not an offscreen render) is driven by [window.script.json](demo/region/real-ai/window.script.json) with Rune's `--window-script`: two pen strokes (a fish and a house), the Region tool around the fish, Ask AI in Draw mode, and the prompt "Color this fish and make it look nicer…". The model (`openai/gpt-6-luna#max`) took about 4½ minutes and replaced the fish stroke with 57 elements (outline, fins, orange and teal colour, scales, an eye, shading). The saved drawing shows all 57 inside the region and the house untouched. This run calls a real model and costs credits, so it is a manual check and not part of `cargo test`: `crtalo --file X.rune-canvas.json --window-script SCRIPT.json` on a scratch copy.
 
 ### AI from OpenCode chats (MCP and HTTP)
 
-OpenDraw also runs a separate local service. It draws independent drawings while the editor is open or closed, and it never changes the open window's document. Its MCP tool takes a structured plan written by the chat's own model, so it makes no extra model call. The HTTP API also accepts a prompt, which uses the OpenDraw OpenCode settings.
+Crtalo also runs a separate local service. It draws independent drawings while the editor is open or closed, and it never changes the open window's document. Its MCP tool takes a structured plan written by the chat's own model, so it makes no extra model call. The HTTP API also accepts a prompt, which uses the Crtalo OpenCode settings.
 
 **Connect OpenCode.** Create a token that only you can read, then start the service in the foreground (manage it with your own service manager if you want it always on):
 
 ```bash
-mkdir -p "$HOME/.config/opendraw"
-(umask 077; set -C; openssl rand -hex 32 > "$HOME/.config/opendraw/service-token")
-./target/debug/opendraw --serve --port 7332 \
-  --token-file "$HOME/.config/opendraw/service-token"
+mkdir -p "$HOME/.config/crtalo"
+(umask 077; set -C; openssl rand -hex 32 > "$HOME/.config/crtalo/service-token")
+./target/debug/crtalo --serve --port 7332 \
+  --token-file "$HOME/.config/crtalo/service-token"
 ```
 
 The service binds **only** `127.0.0.1` and needs a bearer token on every route. `--import-root DIR` is optional and off by default: it lets the `import_copy` tool make a new drawing from a COPY of a `.rune-canvas.json` file in that one folder. The original is only read, never written or moved; links, `..` parts, special files, files over 64 MiB and images that do not match their hashes are refused. Merge this fragment into the OpenCode V2 configuration, replacing `/home/YOU` with your absolute home path:
@@ -225,31 +225,31 @@ The service binds **only** `127.0.0.1` and needs a bearer token on every route. 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "mcp": { "servers": { "opendraw-headless": {
+  "mcp": { "servers": { "crtalo-headless": {
     "type": "remote",
     "url": "http://127.0.0.1:7332/mcp",
     "oauth": false,
     "codemode": false,
     "protocol": "legacy",
-    "headers": { "Authorization": "Bearer {file:/home/YOU/.config/opendraw/service-token}" }
+    "headers": { "Authorization": "Bearer {file:/home/YOU/.config/crtalo/service-token}" }
   } } }
 }
 ```
 
-**Install the skill.** `bin/install` copies `skills/opendraw` to `~/.config/opencode/skills/opendraw/` and replaces only that folder. OpenCode offers the skill when someone asks for a drawing, a sketch, a flowchart or sequence diagram, an architecture or ERD (swimlanes, databases, cardinalities), a wireframe, an annotated screenshot, or a replay video. `SKILL.md` gives the workflow and says which reference to read: `hand-drawing.md`, `diagrams.md`, `architecture.md`, `timeline.md`, `charts.md`, `annotate.md`, `export-and-replay.md` and `tools.md` (every tool and argument, errors and warnings). `examples/` holds complete call sequences for eleven pictures. The same files are MCP resources at `opendraw://skill/<file>` (start with `opendraw://skill/SKILL.md`), and the server instructions tell a client to load the skill when it has one. `cargo test` checks every example against the tool schema and runs its drawing calls, so the examples cannot drift from the server.
+**Install the skill.** `bin/install` copies `skills/crtalo` to `~/.config/opencode/skills/crtalo/` and replaces only that folder. OpenCode offers the skill when someone asks for a drawing, a sketch, a flowchart or sequence diagram, an architecture or ERD (swimlanes, databases, cardinalities), a wireframe, an annotated screenshot, or a replay video. `SKILL.md` gives the workflow and says which reference to read: `hand-drawing.md`, `diagrams.md`, `architecture.md`, `timeline.md`, `charts.md`, `annotate.md`, `export-and-replay.md` and `tools.md` (every tool and argument, errors and warnings). `examples/` holds complete call sequences for eleven pictures. The same files are MCP resources at `crtalo://skill/<file>` (start with `crtalo://skill/SKILL.md`), and the server instructions tell a client to load the skill when it has one. `cargo test` checks every example against the tool schema and runs its drawing calls, so the examples cannot drift from the server.
 
-Then check `opencode mcp list`. An example chat request: "Use OpenDraw to create an editable three-box checkout diagram, and make a short drawing replay video. Return the document and preview." For a diagram the model calls `opendraw-headless_create_drawing` with a plan, then `opendraw-headless_get_drawing` until the job completes. For a hand drawing the model should use `canvas_open` and the staged tools (`draw`, `fill`, `look`, `finish`, `export`), which draw stroke by stroke: pencil construction, ink, marker colour, shading. A `create_drawing` plan with no arrows, frames, sticky notes, UI kinds, bound lines or labelled shapes is also drawn as a hand drawing: smoothed ink, thin light-grey strokes as pencil construction without fill, and fills as marker colouring after their outlines. Elements without `style.fill` get no fill. After installing a new build, restart the service and reconnect OpenCode to it; chats that were already open keep their old tool list. `include_preview: true` returns a PNG in the result when it is at most 2 MB. The result has authenticated artifact URLs and absolute local paths. The returned document opens in OpenDraw.
+Then check `opencode mcp list`. An example chat request: "Use Crtalo to create an editable three-box checkout diagram, and make a short drawing replay video. Return the document and preview." For a diagram the model calls `crtalo-headless_create_drawing` with a plan, then `crtalo-headless_get_drawing` until the job completes. For a hand drawing the model should use `canvas_open` and the staged tools (`draw`, `fill`, `look`, `finish`, `export`), which draw stroke by stroke: pencil construction, ink, marker colour, shading. A `create_drawing` plan with no arrows, frames, sticky notes, UI kinds, bound lines or labelled shapes is also drawn as a hand drawing: smoothed ink, thin light-grey strokes as pencil construction without fill, and fills as marker colouring after their outlines. Elements without `style.fill` get no fill. After installing a new build, restart the service and reconnect OpenCode to it; chats that were already open keep their old tool list. `include_preview: true` returns a PNG in the result when it is at most 2 MB. The result has authenticated artifact URLs and absolute local paths. The returned document opens in Crtalo.
 
-For architecture, use `canvas_open` in `diagram` mode, then `shapes` with `lane`, `database` and `erd_table` kinds. `place` also imports Mermaid (flowchart, sequence, state, class and ER), SQL `CREATE TABLE`, SVG and CSV or Markdown tables as editable elements, with `at` as the top-left corner and `box` as the size, and `stamps` lists the saved stamps. ERD fields take `{id,name,type,key}`; arrow ends can use `{id,field}`. Use `diagram` to change lane membership or edit/reorder fields without losing relationships; `revise` to move lanes with their contents, duplicate, group, flip, lock, hide or match the size of objects; `get_state` with full detail to inspect field IDs; `layout_align` to snap, align or distribute elements; `tidy` for the app's deterministic region tidy over exact ids or a region; and `timeline_edit` to change a timeline's lanes, tracks and events in place without losing milestone arrows. Each headless edit requires the latest `revision`; the same shapes and diagram tools are available to the in-editor Diagram and Tidy agents. The complete workflow, with worked examples, is the OpenDraw skill (`opendraw://skill/SKILL.md`); `opendraw://guide/drawing` is the short version.
+For architecture, use `canvas_open` in `diagram` mode, then `shapes` with `lane`, `database` and `erd_table` kinds. `place` also imports Mermaid (flowchart, sequence, state, class and ER), SQL `CREATE TABLE`, SVG and CSV or Markdown tables as editable elements, with `at` as the top-left corner and `box` as the size, and `stamps` lists the saved stamps. ERD fields take `{id,name,type,key}`; arrow ends can use `{id,field}`. Use `diagram` to change lane membership or edit/reorder fields without losing relationships; `revise` to move lanes with their contents, duplicate, group, flip, lock, hide or match the size of objects; `get_state` with full detail to inspect field IDs; `layout_align` to snap, align or distribute elements; `tidy` for the app's deterministic region tidy over exact ids or a region; and `timeline_edit` to change a timeline's lanes, tracks and events in place without losing milestone arrows. Each headless edit requires the latest `revision`; the same shapes and diagram tools are available to the in-editor Diagram and Tidy agents. The complete workflow, with worked examples, is the Crtalo skill (`crtalo://skill/SKILL.md`); `crtalo://guide/drawing` is the short version.
 
-Headless drawings and editor windows are not automatically synchronized. If an editor saves the editable file, headless detects the mismatch and refuses to overwrite either version. Preserve the file with `open_in_editor` and Save As, along with `drawing.assets`, `canvas.json` and any `baseline-<revision>-<digest>.rune-canvas.json` files. After the owner explicitly chooses the file, `canvas_open` with `id`, `accept_external: true`, the recorded `revision` and the exact `external_digest` from the conflict error validates and adopts it, backs up the old record and a reopenable copy with images embedded, and returns a new revision. The digest binds the approval to those exact bytes: if the file changes between review and approval, the call is refused and reports the new digest, so ask the owner again. This is not a merge. Each recorded version also keeps a self-contained baseline in the job folder with its images embedded, so the previous version can be preserved after an editor prunes its shared image cache. Interrupted saves can leave an exact `drawing-before-save-<id>.rune-canvas.json` backup; for a non-embedded file, copy `drawing.assets` to `drawing-before-save-<id>.assets` before opening that backup. Cooperating OpenDraw processes serialize saves with a persistent hidden lock file; other programs must not remove that lock file or write concurrently. Use one service process per data folder. Before upgrading, stop or quiesce any older OpenDraw service or editor build that does not take that lock: a non-cooperating writer can still change a file after a check, and the service can report that only as a later conflict, never as a merge.
+Headless drawings and editor windows are not automatically synchronized. If an editor saves the editable file, headless detects the mismatch and refuses to overwrite either version. Preserve the file with `open_in_editor` and Save As, along with `drawing.assets`, `canvas.json` and any `baseline-<revision>-<digest>.rune-canvas.json` files. After the owner explicitly chooses the file, `canvas_open` with `id`, `accept_external: true`, the recorded `revision` and the exact `external_digest` from the conflict error validates and adopts it, backs up the old record and a reopenable copy with images embedded, and returns a new revision. The digest binds the approval to those exact bytes: if the file changes between review and approval, the call is refused and reports the new digest, so ask the owner again. This is not a merge. Each recorded version also keeps a self-contained baseline in the job folder with its images embedded, so the previous version can be preserved after an editor prunes its shared image cache. Interrupted saves can leave an exact `drawing-before-save-<id>.rune-canvas.json` backup; for a non-embedded file, copy `drawing.assets` to `drawing-before-save-<id>.assets` before opening that backup. Cooperating Crtalo processes serialize saves with a persistent hidden lock file; other programs must not remove that lock file or write concurrently. Use one service process per data folder. Before upgrading, stop or quiesce any older Crtalo service or editor build that does not take that lock: a non-cooperating writer can still change a file after a check, and the service can report that only as a later conflict, never as a merge.
 
 
 
 **Over HTTP.** `POST /v1/jobs` returns HTTP 202 and a job ID. Send exactly one of `plan` or `prompt`:
 
 ```bash
-TOKEN="$(cat "$HOME/.config/opendraw/service-token")"
+TOKEN="$(cat "$HOME/.config/crtalo/service-token")"
 curl -sS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   http://127.0.0.1:7332/v1/jobs -d '{
     "plan": {"title":"Checkout", "elements":[
@@ -282,10 +282,10 @@ at once, and the choice is saved with your other settings.
 - **Auto** (the default) follows Omarchy. If Omarchy is installed and has a current theme, the window
   uses it, and changes within about a second when you switch Omarchy's theme, with no restart. The row
   names the Omarchy theme it follows, for example "Auto (Omarchy: Nord)". Without Omarchy it uses
-  OpenDraw Light or Dark, by your system's light or dark setting.
-- **System light/dark** uses OpenDraw Light or Dark by the system setting, and ignores Omarchy.
-- **Any named theme** is one of OpenDraw Light, OpenDraw Dark, the Omarchy themes bundled with
-  OpenDraw (see `assets/themes/omarchy/README.md`), or an Omarchy theme installed on this machine.
+  Crtalo Light or Dark, by your system's light or dark setting.
+- **System light/dark** uses Crtalo Light or Dark by the system setting, and ignores Omarchy.
+- **Any named theme** is one of Crtalo Light, Crtalo Dark, the Omarchy themes bundled with
+  Crtalo (see `assets/themes/omarchy/README.md`), or an Omarchy theme installed on this machine.
   Installed themes are read from `/usr/share/omarchy/themes` and `~/.config/omarchy/themes/<name>/colors.toml`.
   An installed theme with the same name replaces the bundled copy, and a new one appears when you open Settings.
 
@@ -412,21 +412,21 @@ Mouse and trackpad: scroll pans; Ctrl+scroll zooms at the pointer; the zoom butt
 
 | Command | Effect |
 |---|---|
-| `opendraw` | Start with a blank, unsaved drawing |
-| `opendraw --version` (or `-V`) | Print the version, commit and platform, then exit. No window opens |
-| `opendraw --file PATH` | Open a drawing |
-| `opendraw annotate FILE` | Open a picture as a new untitled drawing. `-` reads the picture from standard input |
-| `opendraw --serve --token-file PATH [--port N] [--data-dir DIR] [--import-root DIR]` | Run the headless service. Default port 7332; default data folder `$XDG_DATA_HOME/opendraw/jobs`. `--import-root` allows `import_copy` to read from that one folder; without it importing is off |
-| `opendraw --smoke-ai` | Check the configured model. Calls the real model and can use credits |
+| `crtalo` | Start with a blank, unsaved drawing |
+| `crtalo --version` (or `-V`) | Print the version, commit and platform, then exit. No window opens |
+| `crtalo --file PATH` | Open a drawing |
+| `crtalo annotate FILE` | Open a picture as a new untitled drawing. `-` reads the picture from standard input |
+| `crtalo --serve --token-file PATH [--port N] [--data-dir DIR] [--import-root DIR]` | Run the headless service. Default port 7332; default data folder `$XDG_DATA_HOME/crtalo/jobs`. `--import-root` allows `import_copy` to read from that one folder; without it importing is off |
+| `crtalo --smoke-ai` | Check the configured model. Calls the real model and can use credits |
 
 Environment variables:
 
 | Variable | Effect |
 |---|---|
-| `OPENDRAW_BACKEND=auto` (default) | Use XWayland when a tablet is connected at launch and XWayland is available; otherwise native Wayland |
-| `OPENDRAW_BACKEND=x11` | Force XWayland (or X11) |
-| `OPENDRAW_BACKEND=wayland` | Keep native Wayland |
-| `OPENDRAW_PRESSURE=1` | Read stylus pressure, tilt and the eraser end from XInput2. Needs XWayland (or X11) and a tablet. Off by default |
+| `CRTALO_BACKEND=auto` (default) | Use XWayland when a tablet is connected at launch and XWayland is available; otherwise native Wayland |
+| `CRTALO_BACKEND=x11` | Force XWayland (or X11) |
+| `CRTALO_BACKEND=wayland` | Keep native Wayland |
+| `CRTALO_PRESSURE=1` | Read stylus pressure, tilt and the eraser end from XInput2. Needs XWayland (or X11) and a tablet. Off by default |
 
 ### Installing, updating and services
 
@@ -434,20 +434,20 @@ These run without a window and without a display. See [INSTALL.md](INSTALL.md) f
 
 | Command | Effect |
 |---|---|
-| `opendraw install [--from-checkout DIR] [--channel stable\|edge\|checkout] [--skip-integration]` | Install a managed copy of the program, the launcher entry, icon and OpenCode skill, and record what was installed. `bin/install` and `bin\install.ps1` build first and then run this |
-| `opendraw update [--check] [--channel stable\|edge] [--to vX.Y.Z] [--yes] [--json]` | Check for a newer signed release, or build and install it. Your settings and drawings are kept. Nothing is installed without your go-ahead |
-| `opendraw rollback [--yes] [--json]` | Go back to the build before the last update, and restore the settings saved before its migrations |
-| `opendraw uninstall [--remove-data] [--yes]` | Remove the program and its launcher, icon, skill and service. Keeps your settings and data unless `--remove-data` is given. Drawings are not in those folders and are never removed |
-| `opendraw doctor [--json]` | Check the paths, installed and data versions, the service, the skill and the OpenCode entry, and say what to fix |
-| `opendraw service install [--port N] [--create-token]`, `uninstall`, `start`, `stop`, `restart`, `status` | Manage the background service for OpenCode chats: a systemd user unit on Linux, a LaunchAgent on macOS, a logon task on Windows. The service always runs the installed launcher |
-| `opendraw migrate [--status] [--dry-run] [--json]` | Show or apply upgrades of the settings files. This normally happens by itself at start; the snapshot is kept under `backups/` |
+| `crtalo install [--from-checkout DIR] [--channel stable\|edge\|checkout] [--skip-integration]` | Install a managed copy of the program, the launcher entry, icon and OpenCode skill, and record what was installed. `bin/install` and `bin\install.ps1` build first and then run this |
+| `crtalo update [--check] [--channel stable\|edge] [--to vX.Y.Z] [--yes] [--json]` | Check for a newer signed release, or build and install it. Your settings and drawings are kept. Nothing is installed without your go-ahead |
+| `crtalo rollback [--yes] [--json]` | Go back to the build before the last update, and restore the settings saved before its migrations |
+| `crtalo uninstall [--remove-data] [--yes]` | Remove the program and its launcher, icon, skill and service. Keeps your settings and data unless `--remove-data` is given. Drawings are not in those folders and are never removed |
+| `crtalo doctor [--json]` | Check the paths, installed and data versions, the service, the skill and the OpenCode entry, and say what to fix |
+| `crtalo service install [--port N] [--create-token]`, `uninstall`, `start`, `stop`, `restart`, `status` | Manage the background service for OpenCode chats: a systemd user unit on Linux, a LaunchAgent on macOS, a logon task on Windows. The service always runs the installed launcher |
+| `crtalo migrate [--status] [--dry-run] [--json]` | Show or apply upgrades of the settings files. This normally happens by itself at start; the snapshot is kept under `backups/` |
 
 ### Pictures and exports (no window)
 
 These run without a window. They use a GPU and do not need a display.
 
 ```bash
-./target/debug/opendraw --headless-document drawing.rune-canvas.json \
+./target/debug/crtalo --headless-document drawing.rune-canvas.json \
   --snap out.png --theme light --size 1440x900 --scale 1 --frames 1
 ```
 
@@ -478,51 +478,51 @@ These run without a window. They use a GPU and do not need a display.
 | `--script FILE.json` | Drive the window with scripted input (clicks, keys, paste, drags). Used for tests and demos |
 | `--keys`, `--pointer`, `--duration S` | With `--script` and `--video`: show key presses, show the pointer, set the length |
 
-The `--video`, `--script`, `--keys`, `--pointer` and `--duration` flags come from Rune. The others are OpenDraw's.
+The `--video`, `--script`, `--keys`, `--pointer` and `--duration` flags come from Rune. The others are Crtalo's.
 
 ## Privacy and security
 
 - **What goes to a model.** Only when you use AI. The prompt, the frozen canvas as structured data, and for vision models the frozen canvas as a PNG go to the OpenCode service you configure. That service sends them to its model provider. Local drawing, saving and export never call a model.
-- **OpenCode CLI arguments.** OpenDraw passes request data to the OpenCode CLI as command-line arguments. On a shared machine, other local users may be able to read them.
-- **Chats are not archived.** Each AI prompt runs in a fresh OpenCode session with only the three OpenDraw canvas tools allowed. OpenDraw archives that session after the prompt. It never archives your ordinary chat sessions.
+- **OpenCode CLI arguments.** Crtalo passes request data to the OpenCode CLI as command-line arguments. On a shared machine, other local users may be able to read them.
+- **Chats are not archived.** Each AI prompt runs in a fresh OpenCode session with only the three Crtalo canvas tools allowed. Crtalo archives that session after the prompt. It never archives your ordinary chat sessions.
 - **The service.** `--serve` listens on `127.0.0.1` only. Every route needs the bearer token. It rejects requests that carry a browser `Origin`. Keep the token in a file only you can read, outside version control. Do not put the service behind a network proxy or share the token. It accepts at most four jobs at once. Jobs stay on disk until you remove them; the service does not delete them. On restart, jobs whose process is gone are marked interrupted.
 - **Live drawing from chats.** OpenCode chats draw in an open window only when **Let OpenCode chats draw in this window** (Settings > OpenCode connection) is on. It is **off** by default, and you can turn it off at any time. The AI panel only runs when you send a prompt.
-- **Updates.** `opendraw update --check` and Help > Check for updates contact the git remote of your installation (by default the repository's `origin`) to list release tags, and `update` downloads the source from there to build it. They run only when you ask. Nothing else goes online for updates: there are no automatic checks, no installs without your go-ahead, and no telemetry.
+- **Updates.** `crtalo update --check` and Help > Check for updates contact the git remote of your installation (by default the repository's `origin`) to list release tags, and `update` downloads the source from there to build it. They run only when you ask. Nothing else goes online for updates: there are no automatic checks, no installs without your go-ahead, and no telemetry.
 - **Images.** Images are stored beside the drawing, named by their SHA-256 hash, and are checked before they are stored. PNG, JPEG, WebP and SVG are accepted. Files up to 32 MB (SVG up to 4 MB), up to 8,192 pixels per side and 48 million pixels in total. Saving pauses if a referenced image is missing.
 
 ## Files and folders
 
-The paths below are for Linux. On macOS and Windows the same folders are under `~/Library/Application Support/OpenDraw` and `%APPDATA%\OpenDraw` / `%LOCALAPPDATA%\OpenDraw`, as [INSTALL.md](INSTALL.md) lists. Setting `OPENDRAW_HOME` moves all of them under one folder, which is how the tests and scratch installs run.
+The paths below are for Linux. On macOS and Windows the same folders are under `~/Library/Application Support/Crtalo` and `%APPDATA%\Crtalo` / `%LOCALAPPDATA%\Crtalo`, as [INSTALL.md](INSTALL.md) lists. Setting `CRTALO_HOME` moves all of them under one folder, which is how the tests and scratch installs run.
 
 | Path | What it is |
 |---|---|
 | `name.rune-canvas.json` | A saved drawing (format version 2). Version 1 drawings open and upgrade on the first edit |
 | `name.assets/` | Images for that drawing, named by SHA-256. Move or copy it with the JSON file, or save a single-file drawing instead |
 | `name.history/` | Named versions of that drawing. Automatic "Before restore" versions end in `-auto` |
-| `~/Pictures/OpenDraw/` | Default folder for Save, and the OpenDraw place in Open and Save As. Files are named with the date and an index, such as `2026-12-03-1.rune-canvas.json` |
+| `~/Pictures/Crtalo/` | Default folder for Save, and the Crtalo place in Open and Save As. Files are named with the date and an index, such as `2026-12-03-1.rune-canvas.json` |
 | `Drawings/` | Made inside a general folder when a drawing is saved there in Save As, so drawings do not mix with other files |
 | `Exports/` | Where an export of a saved drawing starts, beside its `Drawings` folder |
-| `~/.local/share/opendraw/recovery/` | Recovery copies of unsaved drawings. `trash/` holds discarded copies and is emptied after seven days |
-| `~/.local/share/opendraw/embedded-assets/` | Images read from single-file drawings, named by SHA-256. A drawing that uses one marks it as used; at start, one unused for 30 days is deleted and restored from its drawing the next time that opens |
-| `~/.local/share/opendraw/recent.json` | Recent drawings and folders for Open, Save As and the File menu |
-| `~/.local/share/opendraw/thumbnails/` | Preview pictures of recent drawings. Safe to delete; they are drawn again |
-| `~/.local/share/opendraw/stamps/` | Saved stamps |
-| `~/.local/share/opendraw/jobs/` | Service jobs (default; set with `--data-dir`) |
-| `~/.config/opendraw/settings.json` | Settings: the OpenCode server, the model, and `mcp_port` (default 7331) |
-| `~/.config/opendraw/hand.json` | Your calibrated hand, from Settings > My hand |
-| `~/.config/opendraw/service-token` | The service's bearer token (you create it; keep it private) |
-| `~/.config/opendraw/schema.json` | The data version the settings files were written for. Written by the app; a missing file means the oldest layout |
-| `~/.local/share/opendraw/install.json` | The install record: installed version and commit, channel, the source remote and the previous builds. Written by `opendraw install` and `update` |
-| `~/.local/share/opendraw/versions/` | Previous builds kept for rollback. The newest two are kept |
-| `~/.local/share/opendraw/backups/` | Copies of your settings, `recent.json`, stamps and recovery copies, taken before a settings upgrade. The newest three are kept |
-| `~/.local/share/opendraw/source/` | A clean clone of the repository that `opendraw update` builds from. Your own checkout is never touched |
-| `~/.local/state/opendraw/service.json` | How the background service was installed and last started |
-| `~/.local/state/opendraw/update.log` | A log of updates and rollbacks |
-| `~/.cache/opendraw/target/` | Build output of `opendraw update`. Safe to delete; the next update rebuilds it |
+| `~/.local/share/crtalo/recovery/` | Recovery copies of unsaved drawings. `trash/` holds discarded copies and is emptied after seven days |
+| `~/.local/share/crtalo/embedded-assets/` | Images read from single-file drawings, named by SHA-256. A drawing that uses one marks it as used; at start, one unused for 30 days is deleted and restored from its drawing the next time that opens |
+| `~/.local/share/crtalo/recent.json` | Recent drawings and folders for Open, Save As and the File menu |
+| `~/.local/share/crtalo/thumbnails/` | Preview pictures of recent drawings. Safe to delete; they are drawn again |
+| `~/.local/share/crtalo/stamps/` | Saved stamps |
+| `~/.local/share/crtalo/jobs/` | Service jobs (default; set with `--data-dir`) |
+| `~/.config/crtalo/settings.json` | Settings: the OpenCode server, the model, and `mcp_port` (default 7331) |
+| `~/.config/crtalo/hand.json` | Your calibrated hand, from Settings > My hand |
+| `~/.config/crtalo/service-token` | The service's bearer token (you create it; keep it private) |
+| `~/.config/crtalo/schema.json` | The data version the settings files were written for. Written by the app; a missing file means the oldest layout |
+| `~/.local/share/crtalo/install.json` | The install record: installed version and commit, channel, the source remote and the previous builds. Written by `crtalo install` and `update` |
+| `~/.local/share/crtalo/versions/` | Previous builds kept for rollback. The newest two are kept |
+| `~/.local/share/crtalo/backups/` | Copies of your settings, `recent.json`, stamps and recovery copies, taken before a settings upgrade. The newest three are kept |
+| `~/.local/share/crtalo/source/` | A clean clone of the repository that `crtalo update` builds from. Your own checkout is never touched |
+| `~/.local/state/crtalo/service.json` | How the background service was installed and last started |
+| `~/.local/state/crtalo/update.log` | A log of updates and rollbacks |
+| `~/.cache/crtalo/target/` | Build output of `crtalo update`. Safe to delete; the next update rebuilds it |
 
-Environment variables `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` change these locations as usual, and `HOME` sets where they start. `OPENDRAW_HOME` puts every folder under one directory instead.
+Environment variables `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME` and `XDG_CACHE_HOME` change these locations as usual, and `HOME` sets where they start. `CRTALO_HOME` puts every folder under one directory instead.
 
-Settings files with a newer data version than this build knows are read where possible but not written. The app then says that they were upgraded by a newer OpenDraw, and that you can update or run `opendraw rollback`.
+Settings files with a newer data version than this build knows are read where possible but not written. The app then says that they were upgraded by a newer Crtalo, and that you can update or run `crtalo rollback`.
 
 Autosave replaces the file with a new one, so it does not follow a symlink. Open the real file directly.
 
@@ -530,20 +530,20 @@ Autosave replaces the file with a new one, so it does not follow a symlink. Open
 
 ## Current limitations
 
-- **Screen and workflow recording.** Not implemented. Replay MP4/GIF files are reconstructed from the drawing, and `chrome` or `ui_script` videos are drawn or scripted on a copy of the app. Recording a real workflow would need an external capture tool and explicit consent; OpenDraw does not read the screen or input devices for this.
+- **Screen and workflow recording.** Not implemented. Replay MP4/GIF files are reconstructed from the drawing, and `chrome` or `ui_script` videos are drawn or scripted on a copy of the app. Recording a real workflow would need an external capture tool and explicit consent; Crtalo does not read the screen or input devices for this.
 - **Platforms.** Linux is the only platform tested by hand. There is no CI: the test suite runs on Linux before every merge. macOS and Windows code type-checks on Linux, but neither has been built or run on a real machine yet, so window, GPU, file dialog and service behaviour are unconfirmed there. This is not a packaged desktop release: there are no signed installers, and macOS and Windows install from source with `bin/install` or `bin\install.ps1`.
-- **Tablets.** Rune's native Wayland backend does not receive tablet pen events yet. With a tablet connected at launch, OpenDraw uses XWayland so the stylus works as a pointer. Connect the tablet before you start the app, or restart it after you plug the tablet in. Pressure, tilt and the eraser end need XWayland (or X11) and `OPENDRAW_PRESSURE=1`. None of them has been tested on hardware. Tilt widens pencil strokes as the pen leans. The eraser end is found by its device name containing "eraser" (the Wacom tool-type property is not read); while it is down it erases, whatever tool is selected.
+- **Tablets.** Rune's native Wayland backend does not receive tablet pen events yet. With a tablet connected at launch, Crtalo uses XWayland so the stylus works as a pointer. Connect the tablet before you start the app, or restart it after you plug the tablet in. Pressure, tilt and the eraser end need XWayland (or X11) and `CRTALO_PRESSURE=1`. None of them has been tested on hardware. Tilt widens pencil strokes as the pen leans. The eraser end is found by its device name containing "eraser" (the Wacom tool-type property is not read); while it is down it erases, whatever tool is selected.
 - **Drag and drop.** Rune is pinned to `d248a58a`, which includes native Wayland file drops (anomalyco/rune #1808, #1866, #1872). Native delivery has not been verified on a real Wayland compositor yet. Files land where they are dropped; a drop over a panel lands at the nearest free canvas point. Paste always works. Rune's `tooling` feature is on so release builds accept the headless render flags (without it, Rune #1775 makes the headless service need a display). Rune is not moved past `d248a58a`, because revisions from #2943 on paint marker colour outside its region.
 - **Fonts and scaling.** Fractional scaling and other XWayland behaviour may differ from native Wayland.
 - **AI previews** use a fixed 1200×800 view and Rune's default appearance, which can differ from the window.
 - **Replay** draws each stroke progressively with the pencil nib on the stroke head. `create_drawing` text in a hand drawing is written as hand lettering; clean text, sticky notes, shape labels and pins are written a character at a time, including turned labels. Code, Markdown and table cards replay as a plain outline and then their finished card, rather than typing their text. Solid fills are revealed under their marker passes, with no jump at the end. Replays are reconstructed, not screen recordings; `chrome` draws a window frame and `ui_script` replays synthetic events. Old documents lose the old plan default lavender fill (#eeebff on elements with no author and no editor id) when they load.
 - **Marker colour** is clipped to its region. Regions too complex for the clipping budget are painted as one solid wash, and the result carries a `marker_clip_budget` warning. Shade is lighter than the prototype because Rune layers have no multiply blend. SVG/PDF export marker colour as a wash with clipped marks, not per-pass layers.
 - **Exports.** SVG and PDF draw soft card shadows, exact rounded corners and clipped hatch lines. PDF text outside WinAnsi (Latin Extended-A such as č ć š ž đ, Greek, Cyrillic) uses an embedded subset of the bundled Inter (`assets/fonts/`, SIL OFL); other scripts and emoji still become `?`, and such text is upright even when italic.
-- **Architecture.** Lanes are resized and reordered by hand, and an AI run does not do it for you; rotating a lane turns its members but does not reassign them. ERD fields use a pipe-delimited editor; write a literal `|` as `\|` and a backslash as `\\`. SQL and Mermaid ER imports get stable ERD field IDs; CSV and Markdown tables, and tables in older drawings, do not. Older OpenDraw builds cannot read the new lane and database kinds or the four new endpoint values.
+- **Architecture.** Lanes are resized and reordered by hand, and an AI run does not do it for you; rotating a lane turns its members but does not reassign them. ERD fields use a pipe-delimited editor; write a literal `|` as `\|` and a backslash as `\\`. SQL and Mermaid ER imports get stable ERD field IDs; CSV and Markdown tables, and tables in older drawings, do not. Older Crtalo builds cannot read the new lane and database kinds or the four new endpoint values.
 - **Held keys and drags.** On a native window, Rune ends a drag when a held key auto-repeats. Space panning works around it and keeps panning while Space and the button stay down; other drags (moving, drawing, the Hand tool) still end if you hold a non-modifier key during them.
 - **External changes** are detected on a best-effort basis. This is not multi-writer synchronisation.
 - **Single-file drawings** rewrite every image's text on a save that changes the drawing, so very large embedded drawings take longer to write; the text of each image is cached, not re-encoded. Older builds refuse these files. The embedded-image folder is shared: an image unused for 30 days is deleted at start, and the drawing that uses it restores it.
-- **Acceptance.** Local editing, autosave, pointer interaction and a live AI generation flow have been exercised. Golden pictures cover every brush, hand and theme (`cargo test --locked --test golden_render -- --ignored`; `OPENDRAW_UPDATE_GOLDEN=1` regenerates them). They were made on one GPU and driver, so another machine may need its own. The fixed prompt set on three models is not done.
+- **Acceptance.** Local editing, autosave, pointer interaction and a live AI generation flow have been exercised. Golden pictures cover every brush, hand and theme (`cargo test --locked --test golden_render -- --ignored`; `CRTALO_UPDATE_GOLDEN=1` regenerates them). They were made on one GPU and driver, so another machine may need its own. The fixed prompt set on three models is not done.
 
 ## Tests and headless rendering
 
@@ -553,7 +553,7 @@ cargo build --locked && python3 tests/headless_service.py  # opt-in: needs a GPU
 cargo build --locked && python3 tests/import_copy_service.py  # opt-in: copy import over the MCP endpoint, no GPU
 cargo test --locked --test golden_render -- --ignored   # opt-in: golden pictures, needs a GPU
 python3 tests/replay_frames.py   # opt-in: replay frames, incl. a redacted picture; needs a GPU and ffmpeg
-./target/debug/opendraw --smoke-ai   # opt-in: calls the real configured model
+./target/debug/crtalo --smoke-ai   # opt-in: calls the real configured model
 ```
 
 The test suite covers rendering and shared geometry, assets and save ordering, headless flags, editor zoom and pen recording, the scene patch boundary, one-step undo, persistence conflicts and recovery, and Rune input routing.
@@ -562,22 +562,22 @@ The pictures in this README were rendered headless at 1440×900, and the tour at
 
 ## Replay videos and the window frame
 
-**These are replays, not screen recordings.** A replay redraws the drawing from its elements and its recorded strokes. OpenDraw does not capture the display, the window, the pointer, the keyboard or the desktop, and it keeps no recording in the background. The app window is a *drawn* frame around that replay, off by default:
+**These are replays, not screen recordings.** A replay redraws the drawing from its elements and its recorded strokes. Crtalo does not capture the display, the window, the pointer, the keyboard or the desktop, and it keeps no recording in the background. The app window is a *drawn* frame around that replay, off by default:
 
 - **Live app:** File > Replay drawing, then **Export…** on the replay bar. Choose MP4 or GIF; **App window** renders the drawing inside the whole window instead of the canvas alone. It is a drawn window frame, not a recording of UI activity; only the drawing is replayed.
-- **Headless service (MCP and HTTP):** `export` takes `chrome: true` for `png`, `mp4` and `gif`, and `create_drawing`'s `video` takes `chrome: true`. This draws the same window frame. `export` also takes `ui_script`: a list of synthetic clicks, drags and key presses replayed on a copy of the app, with a ripple where the pointer presses and keycaps for keys, so a video shows how an option is chosen. This is scripted playback for a demo, not a recording of a person, and it cannot reach files, dialogs, the clipboard or the network. Events can name drawing elements by id, so no pixel coordinates are needed. See `skills/opendraw/export-and-replay.md`.
+- **Headless service (MCP and HTTP):** `export` takes `chrome: true` for `png`, `mp4` and `gif`, and `create_drawing`'s `video` takes `chrome: true`. This draws the same window frame. `export` also takes `ui_script`: a list of synthetic clicks, drags and key presses replayed on a copy of the app, with a ripple where the pointer presses and keycaps for keys, so a video shows how an option is chosen. This is scripted playback for a demo, not a recording of a person, and it cannot reach files, dialogs, the clipboard or the network. Events can name drawing elements by id, so no pixel coordinates are needed. See `skills/crtalo/export-and-replay.md`.
 - **From a script:** `bin/record-demo DOCUMENT SCRIPT.json OUT.mp4` renders any Rune input script on a copy of the document, without a display, a model or your settings. It is an offscreen render of a script, not screen capture. `demo/region/region-tidy.script.json` is the script of the region demo.
 
-A real screen or workflow recording needs an external capture tool and the person's consent; OpenDraw does not provide one.
+A real screen or workflow recording needs an external capture tool and the person's consent; Crtalo does not provide one.
 
 - [Region demo (MP4, 24 s)](demo/region/region-scope.mp4), rendered with `bin/record-demo`, and its stills in [demo/region](demo/region): the Region tool, the marked region, Tidy inside it only, one undo, a second region, and the AI panel scoped to it.
 - [The same through the headless MCP (MP4, 10 s)](demo/region/headless-ui-demo.mp4), from `export` with `chrome` and the `ui_script` in [headless-ui-script.json](demo/region/headless-ui-script.json).
 
-- [Tour (MP4, 53 s)](demo/opendraw-tour.mp4): draws, colour changes, a pasted Mermaid chart, a pasted screenshot with a callout and a redaction, the AI panel with a typed (not run) request, the fox drawing's replay, and one presented slide.
-- Earlier external captures on an isolated X11 desktop: [live generation and editing (80 s)](demo/opendraw-live.mp4) and [live AI cleanup (85 s)](demo/opendraw-editing-live.mp4). The diagrams there came from OpenCode Go / DeepSeek. The first shows the safety-updated build with an idle interval trimmed; the cleanup recording was made before those fixes. The [fixture prototype](demo/opendraw-design-preview.mp4) is separate and is labelled as such.
+- [Tour (MP4, 53 s)](demo/crtalo-tour.mp4): draws, colour changes, a pasted Mermaid chart, a pasted screenshot with a callout and a redaction, the AI panel with a typed (not run) request, the fox drawing's replay, and one presented slide.
+- Earlier external captures on an isolated X11 desktop: [live generation and editing (80 s)](demo/crtalo-live.mp4) and [live AI cleanup (85 s)](demo/crtalo-editing-live.mp4). The diagrams there came from OpenCode Go / DeepSeek. The first shows the safety-updated build with an idle interval trimmed; the cleanup recording was made before those fixes. The [fixture prototype](demo/crtalo-design-preview.mp4) is separate and is labelled as such.
 
 ## More
 
 - [DESIGN.md](DESIGN.md): the design record, with a status section at the top.
 - [docs/next/design.md](docs/next/design.md) and [docs/next/contract.md](docs/next/contract.md): the planning notes for the ink engine, paste, AI protocol and document format 2.
-- The OpenCode tool guide is in `src/canvas_api/guide.md`; the OpenCode skill that goes with it is in `skills/opendraw/`.
+- The OpenCode tool guide is in `src/canvas_api/guide.md`; the OpenCode skill that goes with it is in `skills/crtalo/`.

@@ -5,7 +5,7 @@ use super::*;
 use crate::scene::{Document, Element};
 use serde_json::json;
 
-const REFUSAL: &str = "Made with a newer OpenDraw (needs: future-thing). Update OpenDraw to edit this drawing. Viewing and exporting still work.";
+const REFUSAL: &str = "Made with a newer Crtalo (needs: future-thing). Update Crtalo to edit this drawing. Viewing and exporting still work.";
 
 fn newer() -> Draft {
     let mut rect = Element::new("rect", 100.0, 100.0);

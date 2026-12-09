@@ -481,7 +481,7 @@ mod tests {
     use crate::themes::Chrome;
 
     fn light_palette() -> Palette {
-        Palette::from_chrome(&Chrome::opendraw(false))
+        Palette::from_chrome(&Chrome::crtalo(false))
     }
 
     #[test]

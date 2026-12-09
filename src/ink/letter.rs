@@ -1,4 +1,4 @@
-//! A single-stroke handwriting font, drawn for OpenDraw.
+//! A single-stroke handwriting font, drawn for Crtalo.
 //!
 //! Glyphs are written as the pen strokes that make them, in hundredths of the size with the
 //! baseline at zero, y up, x-height 46 and capitals 70. They are spaced by the white between

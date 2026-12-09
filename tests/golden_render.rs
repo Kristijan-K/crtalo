@@ -6,7 +6,7 @@
 //! Opt-in, because it needs a GPU:
 //!   cargo test --locked --test golden_render -- --ignored
 //! After an intended change to the ink, render or theme, regenerate the goldens and review them:
-//!   OPENDRAW_UPDATE_GOLDEN=1 cargo test --locked --test golden_render -- --ignored
+//!   CRTALO_UPDATE_GOLDEN=1 cargo test --locked --test golden_render -- --ignored
 //! A mismatch writes the actual picture and a diff (differing pixels in red) to target/golden-diff/
 //! and fails with both paths. Every picture runs with its own HOME and XDG folders, so a saved hand
 //! (for `Hand::Mine`) never leaks in and the render does not depend on the person's settings.
@@ -68,7 +68,7 @@ fn case_document(brush: &str, hand: &str) -> Value {
 /// Draws `document` to `png` as the canvas only, in `theme`, with no display in the environment.
 fn render(root: &Path, document: &Path, theme: &str, png: &Path) -> Output {
     let size = format!("{WIDTH}x{HEIGHT}");
-    Command::new(env!("CARGO_BIN_EXE_opendraw"))
+    Command::new(env!("CARGO_BIN_EXE_crtalo"))
         .arg("--headless-document")
         .arg(document)
         .args([
@@ -151,7 +151,7 @@ fn check(actual_path: &Path, golden_path: &Path, name: &str) -> Result<(), Strin
         Ok(picture) => picture.to_rgba8(),
         Err(e) => {
             return Err(format!(
-                "{name}: no golden picture at {} ({e}); run with OPENDRAW_UPDATE_GOLDEN=1",
+                "{name}: no golden picture at {} ({e}); run with CRTALO_UPDATE_GOLDEN=1",
                 golden_path.display()
             ));
         }
@@ -180,9 +180,9 @@ fn check(actual_path: &Path, golden_path: &Path, name: &str) -> Result<(), Strin
 #[test]
 #[ignore = "needs a GPU: cargo test --locked --test golden_render -- --ignored"]
 fn every_brush_and_hand_matches_its_golden_picture_in_both_themes() {
-    let update = std::env::var("OPENDRAW_UPDATE_GOLDEN").is_ok_and(|v| v == "1");
+    let update = std::env::var("CRTALO_UPDATE_GOLDEN").is_ok_and(|v| v == "1");
     let scratch = Scratch(
-        std::env::temp_dir().join(format!("opendraw-golden-{}", uuid::Uuid::new_v4().simple())),
+        std::env::temp_dir().join(format!("crtalo-golden-{}", uuid::Uuid::new_v4().simple())),
     );
     fs::create_dir_all(&scratch.0).unwrap();
     let mut failures = Vec::new();

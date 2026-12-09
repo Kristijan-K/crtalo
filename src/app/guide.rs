@@ -5,7 +5,7 @@
 //! spotlights them from `Cx::window_layout`. Someone can use the real toolbar and draw on the
 //! real canvas while it is open; the overlay never puts a scrim over the target.
 //!
-//! Onboarding state is kept in `onboarding.json` in OpenDraw's config folder and only ever
+//! Onboarding state is kept in `onboarding.json` in Crtalo's config folder and only ever
 //! writes that file. Nothing here touches settings, models, MCP or the drawing itself.
 use super::document::app_data;
 use super::{AppState, Modal, Tool};
@@ -162,7 +162,7 @@ pub struct EvidencePaths {
 
 impl EvidencePaths {
     /// The paths this run would use. `recents` is the already-resolved recent list, so an
-    /// OPENDRAW_RECENT_FILE override is honoured.
+    /// CRTALO_RECENT_FILE override is honoured.
     pub fn current(recents: Option<&Path>) -> Self {
         let config_dir = config_dir();
         Self {
@@ -181,7 +181,7 @@ fn dir_has_entries(path: &Path) -> bool {
     std::fs::read_dir(path).is_ok_and(|mut entries| entries.next().is_some())
 }
 
-/// Whether anything on disk says this person has used OpenDraw before.
+/// Whether anything on disk says this person has used Crtalo before.
 pub fn has_existing_user_evidence(paths: &EvidencePaths) -> bool {
     let exists = |path: &Option<PathBuf>| path.as_deref().is_some_and(Path::exists);
     paths
@@ -209,7 +209,7 @@ pub struct StartupFacts {
     pub has_elements: bool,
     /// A recovery copy is waiting for a decision.
     pub recovery: bool,
-    /// The person has used OpenDraw before.
+    /// The person has used Crtalo before.
     pub evidence: bool,
     /// The welcome was already shown once.
     pub welcome_seen: bool,
@@ -316,16 +316,16 @@ impl Record {
     }
 }
 
-/// OpenDraw's config folder, or `None` when no home folder can be found. Onboarding is then not
+/// Crtalo's config folder, or `None` when no home folder can be found. Onboarding is then not
 /// saved, rather than being written to a guessed place.
 pub fn config_dir() -> Option<PathBuf> {
     crate::paths::try_current().ok().map(|dirs| dirs.config)
 }
 
-/// Where onboarding state is kept. `OPENDRAW_ONBOARDING_FILE` is for scratch runs and demos;
+/// Where onboarding state is kept. `CRTALO_ONBOARDING_FILE` is for scratch runs and demos;
 /// scripted runs never pass `persist`.
 pub fn state_path() -> Option<PathBuf> {
-    std::env::var_os("OPENDRAW_ONBOARDING_FILE")
+    std::env::var_os("CRTALO_ONBOARDING_FILE")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
         .or_else(|| config_dir().map(|dir| dir.join("onboarding.json")))
@@ -647,7 +647,7 @@ mod tests {
     #[test]
     fn onboarding_state_round_trips_with_a_version() {
         let dir = std::env::temp_dir().join(format!(
-            "opendraw-onboarding-{}",
+            "crtalo-onboarding-{}",
             uuid::Uuid::new_v4().simple()
         ));
         let path = dir.join("onboarding.json");
@@ -668,7 +668,7 @@ mod tests {
     #[test]
     fn a_newer_state_file_is_read_but_never_rewritten() {
         let dir = std::env::temp_dir().join(format!(
-            "opendraw-onboarding-newer-{}",
+            "crtalo-onboarding-newer-{}",
             uuid::Uuid::new_v4().simple()
         ));
         std::fs::create_dir_all(&dir).unwrap();
@@ -693,10 +693,8 @@ mod tests {
 
     #[test]
     fn existing_user_evidence_does_not_depend_on_settings_alone() {
-        let dir = std::env::temp_dir().join(format!(
-            "opendraw-evidence-{}",
-            uuid::Uuid::new_v4().simple()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("crtalo-evidence-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let none = EvidencePaths {
             config_dir: Some(dir.join("config")),
@@ -714,7 +712,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
 
         let dir = std::env::temp_dir().join(format!(
-            "opendraw-evidence-stamps-{}",
+            "crtalo-evidence-stamps-{}",
             uuid::Uuid::new_v4().simple()
         ));
         std::fs::create_dir_all(dir.join("stamps")).unwrap();

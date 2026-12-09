@@ -197,7 +197,7 @@ fn nav_row(d: &FilesDialog, p: &Palette) -> El {
     line
 }
 
-/// The folder as clickable parts: Home / Pictures / OpenDraw. Long paths keep their start and
+/// The folder as clickable parts: Home / Pictures / Crtalo. Long paths keep their start and
 /// their last three parts.
 fn breadcrumb(folder: &Path, p: &Palette) -> El {
     let mut parts: Vec<(String, PathBuf)> = Vec::new();

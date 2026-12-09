@@ -1198,7 +1198,7 @@ fn plain(part: &Part, stroke: &ink::InkStroke, index: usize) -> Option<Element> 
         let polygon = stroke.outline_polygon();
         if polygon.len() >= 3 {
             let mut element = solid(
-                format!("opendraw-replay-{}-{index}", part.source),
+                format!("crtalo-replay-{}-{index}", part.source),
                 &polygon,
                 &part.colour,
                 part.opacity * ink::look(part.brush).opacity,
@@ -1221,7 +1221,7 @@ fn plain(part: &Part, stroke: &ink::InkStroke, index: usize) -> Option<Element> 
             ]
         });
     let mut e = Element::new("freehand", 0.0, 0.0);
-    e.id = format!("opendraw-replay-{}-{index}", part.source);
+    e.id = format!("crtalo-replay-{}-{index}", part.source);
     [e.x, e.y, e.w, e.h] = [b[0], b[1], (b[2] - b[0]).max(1.0), (b[3] - b[1]).max(1.0)];
     e.points = points
         .into_iter()
@@ -1269,7 +1269,7 @@ fn solid(id: String, points: &[Point], fill: &str, opacity: f32) -> Element {
     e.style.stroke_width = 0.0;
     e.style.opacity = opacity;
     e.source = Some(SourceData {
-        format: "opendraw-replay-cursor".into(),
+        format: "crtalo-replay-cursor".into(),
         text: String::new(),
     });
     e
@@ -1295,7 +1295,7 @@ fn cursor(pose: &Pose, ink: &str) -> Vec<Element> {
         .map(|&p| turn(p, shadow_offset))
         .collect();
     let mut out = vec![solid(
-        "opendraw-replay-shadow".into(),
+        "crtalo-replay-shadow".into(),
         &shadow,
         "#000000",
         shadow_opacity,
@@ -1303,7 +1303,7 @@ fn cursor(pose: &Pose, ink: &str) -> Vec<Element> {
     for (i, (points, fill)) in pencil_parts(ink).into_iter().enumerate() {
         let placed: Vec<Point> = points.iter().map(|&p| turn(p, [0.0, 0.0])).collect();
         out.push(solid(
-            format!("opendraw-replay-tool-{i}"),
+            format!("crtalo-replay-tool-{i}"),
             &placed,
             &fill,
             1.0,
@@ -1627,7 +1627,7 @@ impl ReplayPlan {
                     .count();
                 let opacity = element.style.opacity * done as f32 / fills as f32;
                 for (k, piece) in solid.pieces.iter().enumerate() {
-                    let id = format!("opendraw-replay-{ei}-whole-{k}");
+                    let id = format!("crtalo-replay-{ei}-whole-{k}");
                     under.push(revealed(id, piece, element, opacity));
                 }
             }
@@ -1668,7 +1668,7 @@ impl ReplayPlan {
                                 }
                             };
                             if shown > 0 {
-                                let id = format!("opendraw-replay-{ei}-text-{i}");
+                                let id = format!("crtalo-replay-{ei}-text-{i}");
                                 over.push(written(id, element, writing, shown));
                             }
                         }
@@ -1698,7 +1698,7 @@ impl ReplayPlan {
                                 .unwrap_or_default()
                         };
                         for (k, piece) in pieces.iter().enumerate() {
-                            let id = format!("opendraw-replay-{ei}-fill-{i}-{k}");
+                            let id = format!("crtalo-replay-{ei}-fill-{i}-{k}");
                             under.push(revealed(id, piece, element, element.style.opacity));
                         }
                     }
@@ -1753,7 +1753,7 @@ fn with_reveal(element: &Element, reveal: f32) -> Element {
 /// A synthetic replay stroke keeps its original ID for `--only` filtering.
 fn tag_source(mut part: Element, source: &Element) -> Element {
     part.source = Some(SourceData {
-        format: "opendraw-replay".into(),
+        format: "crtalo-replay".into(),
         text: source.id.clone(),
     });
     part
@@ -1885,7 +1885,7 @@ mod tests {
         let nib = frame
             .elements
             .iter()
-            .find(|e| e.id == "opendraw-replay-tool-0")?;
+            .find(|e| e.id == "crtalo-replay-tool-0")?;
         let nib = [nib.x + nib.points[0][0], nib.y + nib.points[0][1]];
         let head = [head.x, head.y];
         let mut worst = 0.0_f32;
@@ -2028,7 +2028,7 @@ mod tests {
             plan.moment(&doc, t, false)
                 .elements
                 .iter()
-                .filter(|e| e.id.starts_with("opendraw-replay-0-whole-"))
+                .filter(|e| e.id.starts_with("crtalo-replay-0-whole-"))
                 .map(|e| e.style.opacity)
                 .collect()
         };
@@ -2043,7 +2043,7 @@ mod tests {
             !finished
                 .elements
                 .iter()
-                .any(|e| e.id.starts_with("opendraw-replay-0-"))
+                .any(|e| e.id.starts_with("crtalo-replay-0-"))
         );
     }
 
@@ -2092,7 +2092,7 @@ mod tests {
             let shown: Vec<String> = frame
                 .elements
                 .iter()
-                .filter(|e| e.id.starts_with("opendraw-replay-0-text-"))
+                .filter(|e| e.id.starts_with("crtalo-replay-0-text-"))
                 .filter_map(|e| e.label.clone())
                 .collect();
             assert!(shown.len() <= 1, "{shown:?}");
@@ -2121,7 +2121,7 @@ mod tests {
             !finished
                 .elements
                 .iter()
-                .any(|e| e.id.starts_with("opendraw-replay-0-text-"))
+                .any(|e| e.id.starts_with("crtalo-replay-0-text-"))
         );
     }
 
@@ -2140,7 +2140,7 @@ mod tests {
         frame
             .elements
             .iter()
-            .filter(|e| e.id.starts_with(&format!("opendraw-replay-{source}-text-")))
+            .filter(|e| e.id.starts_with(&format!("crtalo-replay-{source}-text-")))
             .filter_map(|e| e.label.clone())
             .collect()
     }
@@ -2256,7 +2256,7 @@ mod tests {
         let overlay = frame
             .elements
             .iter()
-            .find(|e| e.id.starts_with("opendraw-replay-0-text-"))
+            .find(|e| e.id.starts_with("crtalo-replay-0-text-"))
             .expect("a written overlay");
         assert!((overlay.rotation - label.rotation).abs() < 1e-4);
         let placed = crate::render::text::place(&label).unwrap();
@@ -2364,7 +2364,7 @@ mod tests {
             for e in frame
                 .elements
                 .iter()
-                .filter(|e| e.id.starts_with("opendraw-replay-"))
+                .filter(|e| e.id.starts_with("crtalo-replay-"))
             {
                 partials += 1;
                 let radius = if e.style.stroke == "transparent" {
@@ -2527,7 +2527,7 @@ mod tests {
                 let partial = frame
                     .elements
                     .iter()
-                    .find(|e| e.id == format!("opendraw-replay-0-{i}"))
+                    .find(|e| e.id == format!("crtalo-replay-0-{i}"))
                     .unwrap();
                 let expected = prepared.parts[i].stroke.at(current.time).unwrap();
                 let head = if partial.closed {
@@ -2550,9 +2550,9 @@ mod tests {
                         .unwrap()
                 };
                 let nib_id = if pose.brush == Brush::Pencil {
-                    "opendraw-replay-tool-2"
+                    "crtalo-replay-tool-2"
                 } else {
-                    "opendraw-replay-tool-1"
+                    "crtalo-replay-tool-1"
                 };
                 let nib = frame.elements.iter().find(|e| e.id == nib_id).unwrap();
                 let nib = [nib.x + nib.points[0][0], nib.y + nib.points[0][1]];
@@ -2730,7 +2730,7 @@ mod tests {
             .iter()
             .filter(|e| e.closed && e.style.fill != "transparent")
             .flat_map(|e| {
-                if e.id.starts_with("opendraw-replay-") {
+                if e.id.starts_with("crtalo-replay-") {
                     vec![e.points.iter().map(|p| [e.x + p[0], e.y + p[1]]).collect()]
                 } else {
                     crate::ink::fill::solid_loops(&world_region(e))
@@ -2848,13 +2848,13 @@ mod tests {
         let tool = mid
             .elements
             .iter()
-            .filter(|e| e.id.starts_with("opendraw-replay-tool"))
+            .filter(|e| e.id.starts_with("crtalo-replay-tool"))
             .count();
         assert!(tool >= 3, "{tool} tool parts");
         assert!(
             mid.elements
                 .iter()
-                .any(|e| e.id.starts_with("opendraw-replay-shadow"))
+                .any(|e| e.id.starts_with("crtalo-replay-shadow"))
         );
         assert_eq!(moment(&doc, 1.0, Some(1.0), true), doc);
     }
@@ -3071,7 +3071,7 @@ mod timeline_replay_tests {
             frame
                 .elements
                 .iter()
-                .any(|e| e.id.starts_with("opendraw-replay-1-text-") && e.label.is_some())
+                .any(|e| e.id.starts_with("crtalo-replay-1-text-") && e.label.is_some())
         );
         let (duration, _) = plan.schedule().unwrap();
         assert_eq!(plan.moment(&doc, duration, false), doc);
@@ -3477,7 +3477,7 @@ mod milestone_replay_tests {
                 .elements
                 .iter()
                 .enumerate()
-                .any(|(i, e)| i > picture_at && e.id.starts_with("opendraw-replay-1-"))
+                .any(|(i, e)| i > picture_at && e.id.starts_with("crtalo-replay-1-"))
             {
                 drawn_while_shown = true;
             }
@@ -3525,8 +3525,7 @@ mod milestone_replay_tests {
             assert_eq!(frame.elements[pic_at].image, pic.image, "at {t}s");
             // Nothing from the markup is drawn beneath the picture it sits on.
             for (i, e) in frame.elements.iter().enumerate() {
-                if e.id.starts_with("opendraw-replay-1-") || e.id.starts_with("opendraw-replay-2-")
-                {
+                if e.id.starts_with("crtalo-replay-1-") || e.id.starts_with("crtalo-replay-2-") {
                     assert!(i > pic_at, "{} is beneath the picture at {t}s", e.id);
                 }
             }
@@ -3704,7 +3703,7 @@ mod chart_replay_tests {
             let Some(cursor) = frame
                 .elements
                 .iter()
-                .find(|e| e.id == "opendraw-replay-tool-0")
+                .find(|e| e.id == "crtalo-replay-tool-0")
             else {
                 continue;
             };
@@ -3783,7 +3782,7 @@ mod chart_replay_tests {
             mid.elements.iter().any(|e| {
                 e.source
                     .as_ref()
-                    .is_some_and(|s| s.format == "opendraw-replay" && s.text == "sales")
+                    .is_some_and(|s| s.format == "crtalo-replay" && s.text == "sales")
             }),
             "the pen draws parts tagged with the chart"
         );
@@ -3951,7 +3950,7 @@ mod chart_replay_tests {
             .expect("the first bar finishes");
         let frame = plan.moment(&doc, when, false);
         let drawn = |i: usize| {
-            let id = format!("opendraw-replay-0-{i}");
+            let id = format!("crtalo-replay-0-{i}");
             frame.elements.iter().find(|e| e.id == id)
         };
         // A variable-width outline is replayed as an ink shape in the series colour, otherwise as a stroke.

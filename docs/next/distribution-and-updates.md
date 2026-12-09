@@ -4,7 +4,7 @@ Status: approved 2026-12-07, being built (section 16 holds the implementation co
 
 ## 1. Goal
 
-- Anyone with access can clone the repo and build OpenDraw on **Linux, macOS or Windows** with one command.
+- Anyone with access can clone the repo and build Crtalo on **Linux, macOS or Windows** with one command.
 - Once installed, they get updates with one command (or one click), and **nothing they set up is lost**: settings, model choice, theme, calibrated hand, stamps, recents, recovery copies, the service token, the headless service, the OpenCode MCP entry and skill, and of course their drawings.
 - A bad update can be **rolled back** in one command, including any settings it migrated.
 - No signed installers, app stores or notarisation in phase 1. Prebuilt downloads are an optional phase 3 that reuses the same update engine.
@@ -13,12 +13,12 @@ Status: approved 2026-12-07, being built (section 16 holds the implementation co
 
 | Area | Today | Problem |
 |---|---|---|
-| Install | `bin/install` (bash): `cargo build --release`, `cp -f` to `~/.local/bin/opendraw`, copies the skill, writes a `.desktop` file once | Linux only; not atomic; the `.desktop` file is never refreshed (`if [ ! -f ]`); the icon it names is never shipped; no record of what version is installed |
-| Version | `Cargo.toml` is `0.1.0` forever; no tags; no `opendraw --version`; MCP `serverInfo.version` reports 0.1.0 | No way to tell an old install from a new one, or to say "update available" |
+| Install | `bin/install` (bash): `cargo build --release`, `cp -f` to `~/.local/bin/crtalo`, copies the skill, writes a `.desktop` file once | Linux only; not atomic; the `.desktop` file is never refreshed (`if [ ! -f ]`); the icon it names is never shipped; no record of what version is installed |
+| Version | `Cargo.toml` is `0.1.0` forever; no tags; no `crtalo --version`; MCP `serverInfo.version` reports 0.1.0 | No way to tell an old install from a new one, or to say "update available" |
 | Paths | ~13 files hand-roll XDG from `HOME` (`src/ai.rs`, `src/service.rs`, `src/app/guide.rs`, `src/stamps.rs`, `src/app/hand.rs`, `src/canvas_api/render.rs`, `src/setup_assistant.rs`, ...) | On Windows `HOME` is normally unset, so these become **relative paths in the current folder**. Must be unified before Windows works |
-| Service | Started by the setup wizard as a plain child process (`setup_assistant::start_service`); your own `opendraw-headless.service` unit was written by hand | No standard autostart on any OS; an update has nothing to restart |
+| Service | Started by the setup wizard as a plain child process (`setup_assistant::start_service`); your own `crtalo-headless.service` unit was written by hand | No standard autostart on any OS; an update has nothing to restart |
 | Service path | The setup wizard bakes `std::env::current_exe()` into start commands | If someone runs setup from `target/release`, the service points at a build folder that `cargo clean` deletes |
-| Rollback | `~/.local/share/opendraw/previous/` holds 7 old binaries (343 MB), unbounded, written by an older install script | No rollback command, no pruning, no settings snapshot |
+| Rollback | `~/.local/share/crtalo/previous/` holds 7 old binaries (343 MB), unbounded, written by an older install script | No rollback command, no pruning, no settings snapshot |
 | Settings files | `settings.json` and `hand.json` use `#[serde(default)]` (good: new fields don't reset them). `onboarding.json` already has a version and **refuses to overwrite a file from a newer build** (`src/app/guide.rs`) | Only onboarding has that protection. No migration framework |
 | Drawings | `version: 2` (3 = single file); unknown element `kind` is refused (`src/scene.rs` validate) | Unknown **fields** on known kinds are silently dropped by serde. An older build (after a rollback, or a friend not yet updated) opens a newer drawing, autosaves, and loses e.g. per-scene speed or chart links |
 | Platform code | Linux-only pieces are mostly gated (tablet/x11rb, backend switch); Omarchy themes fall back cleanly; `process.rs`/`assets.rs`/`persistence.rs` have Windows/macOS branches that type-check but never ran | Never built or run on macOS/Windows; no CI |
@@ -38,19 +38,19 @@ Status: approved 2026-12-07, being built (section 16 holds the implementation co
 Move the logic out of bash into Rust subcommands so it is identical on all three OSes and covered by tests. The scripts shrink to "build, then hand over":
 
 ```
-bin/install        (bash, Linux/macOS)   cargo build --locked --release && target/release/opendraw install --from-checkout .
+bin/install        (bash, Linux/macOS)   cargo build --locked --release && target/release/crtalo install --from-checkout .
 bin/install.ps1    (PowerShell, Windows) same two steps
 ```
 
 | Command | What it does |
 |---|---|
-| `opendraw --version` | `0.4.0 (a1b2c3d, stable, linux-x86_64)`. Version from Cargo.toml, commit via a small `build.rs` |
-| `opendraw install [--from-checkout DIR] [--service]` | Copies itself to the stable location, writes app-owned integration files, records the install manifest, optionally registers the service |
-| `opendraw update [--check] [--channel stable\|edge] [--to vX.Y.Z]` | Fetch, build, verify, swap, migrate, restart (section 7) |
-| `opendraw rollback` | Swap back to the previous build and restore the settings snapshot taken before its migrations |
-| `opendraw service install\|uninstall\|restart\|status` | Per-OS autostart (section 9) |
-| `opendraw doctor` | Paths, versions, data version, service, skill and MCP consistency; extends today's setup checks |
-| `opendraw uninstall [--keep-data]` | Removes app-owned files; keeps user data unless told otherwise |
+| `crtalo --version` | `0.4.0 (a1b2c3d, stable, linux-x86_64)`. Version from Cargo.toml, commit via a small `build.rs` |
+| `crtalo install [--from-checkout DIR] [--service]` | Copies itself to the stable location, writes app-owned integration files, records the install manifest, optionally registers the service |
+| `crtalo update [--check] [--channel stable\|edge] [--to vX.Y.Z]` | Fetch, build, verify, swap, migrate, restart (section 7) |
+| `crtalo rollback` | Swap back to the previous build and restore the settings snapshot taken before its migrations |
+| `crtalo service install\|uninstall\|restart\|status` | Per-OS autostart (section 9) |
+| `crtalo doctor` | Paths, versions, data version, service, skill and MCP consistency; extends today's setup checks |
+| `crtalo uninstall [--keep-data]` | Removes app-owned files; keeps user data unless told otherwise |
 
 ## 5. Where things live (per OS)
 
@@ -58,17 +58,17 @@ Linux paths stay **exactly** as today, so existing installs need no move.
 
 | | Linux | macOS | Windows |
 |---|---|---|---|
-| Launcher (stable path) | `~/.local/bin/opendraw` | `~/Applications/OpenDraw.app/Contents/MacOS/opendraw` + symlink `~/.local/bin/opendraw` | `%LOCALAPPDATA%\Programs\OpenDraw\opendraw.exe` |
-| Config (settings, hand, token) | `$XDG_CONFIG_HOME/opendraw` | `~/Library/Application Support/OpenDraw/config` | `%APPDATA%\OpenDraw\config` |
-| Data (stamps, recents, recovery, jobs) | `$XDG_DATA_HOME/opendraw` | `~/Library/Application Support/OpenDraw/data` | `%LOCALAPPDATA%\OpenDraw\data` |
-| State (AI instance markers) | `$XDG_STATE_HOME/opendraw` | `~/Library/Application Support/OpenDraw/state` | `%LOCALAPPDATA%\OpenDraw\state` |
-| Cache (thumbnails, build target) | `$XDG_CACHE_HOME/opendraw` | `~/Library/Caches/OpenDraw` | `%LOCALAPPDATA%\OpenDraw\cache` |
+| Launcher (stable path) | `~/.local/bin/crtalo` | `~/Applications/Crtalo.app/Contents/MacOS/crtalo` + symlink `~/.local/bin/crtalo` | `%LOCALAPPDATA%\Programs\Crtalo\crtalo.exe` |
+| Config (settings, hand, token) | `$XDG_CONFIG_HOME/crtalo` | `~/Library/Application Support/Crtalo/config` | `%APPDATA%\Crtalo\config` |
+| Data (stamps, recents, recovery, jobs) | `$XDG_DATA_HOME/crtalo` | `~/Library/Application Support/Crtalo/data` | `%LOCALAPPDATA%\Crtalo\data` |
+| State (AI instance markers) | `$XDG_STATE_HOME/crtalo` | `~/Library/Application Support/Crtalo/state` | `%LOCALAPPDATA%\Crtalo\state` |
+| Cache (thumbnails, build target) | `$XDG_CACHE_HOME/crtalo` | `~/Library/Caches/Crtalo` | `%LOCALAPPDATA%\Crtalo\cache` |
 | Old builds for rollback | data dir `/versions/<version>/` (keep 2) | same | same |
-| Launcher entry | `~/.local/share/applications/opendraw.desktop` + hicolor icon | the `.app` bundle itself | Start-menu shortcut |
+| Launcher entry | `~/.local/share/applications/crtalo.desktop` + hicolor icon | the `.app` bundle itself | Start-menu shortcut |
 | Service | systemd user unit | LaunchAgent plist | logon task in Task Scheduler |
-| Default drawings folder | `~/Pictures/OpenDraw` | `~/Pictures/OpenDraw` | `Pictures\OpenDraw` |
+| Default drawings folder | `~/Pictures/Crtalo` | `~/Pictures/Crtalo` | `Pictures\Crtalo` |
 
-Implementation: one new `src/paths.rs` that every module uses. Linux keeps the XDG rules; macOS/Windows use the folders above (from `HOME`/`USERPROFILE`, `APPDATA`, `LOCALAPPDATA`). XDG variables still win on macOS if set, which keeps the test suite's scratch-HOME trick working. `OPENDRAW_HOME` overrides all of it for tests and portable runs.
+Implementation: one new `src/paths.rs` that every module uses. Linux keeps the XDG rules; macOS/Windows use the folders above (from `HOME`/`USERPROFILE`, `APPDATA`, `LOCALAPPDATA`). XDG variables still win on macOS if set, which keeps the test suite's scratch-HOME trick working. `CRTALO_HOME` overrides all of it for tests and portable runs.
 
 ## 6. Versions, releases and channels
 
@@ -86,9 +86,9 @@ The install manifest (app-owned, in the data dir) records what is installed:
 {
   "manifest": 1,
   "version": "0.4.0", "commit": "a1b2c3d", "channel": "stable",
-  "source": { "remote": "https://github.com/Kristijan-K/opendraw.git", "build_dir": "<data>/source" },
-  "launcher": "/home/u/.local/bin/opendraw",
-  "service": { "kind": "systemd", "name": "opendraw-headless.service", "port": 7332 },
+  "source": { "remote": "https://github.com/Kristijan-K/crtalo.git", "build_dir": "<data>/source" },
+  "launcher": "/home/u/.local/bin/crtalo",
+  "service": { "kind": "systemd", "name": "crtalo-headless.service", "port": 7332 },
   "previous": ["0.3.2"],
   "installed_at": "2026-12-07T15:00:00Z"
 }
@@ -96,7 +96,7 @@ The install manifest (app-owned, in the data dir) records what is installed:
 
 The updater builds in **its own clean checkout** (`<data>/source`, a clone of `source.remote`) with `CARGO_TARGET_DIR=<cache>/target`. It never touches the user's own clone, which matters for you: your dev checkout is usually dirty and has worktrees hanging off it. Later builds are incremental (your release build takes about a minute warm; a first build will take a lot longer and needs ~4 GB of disk).
 
-`opendraw update` runs in two phases. Nothing user-visible changes until phase B, and phase B can be undone.
+`crtalo update` runs in two phases. Nothing user-visible changes until phase B, and phase B can be undone.
 
 **Phase A: prepare (safe to cancel at any point)**
 1. `git fetch --tags` in the build checkout. Pick the newest signed tag newer than the installed version (or `origin/main` on edge). Show the changelog section(s) being skipped over, including their Upgrade notes.
@@ -109,13 +109,13 @@ The updater builds in **its own clean checkout** (`<data>/source`, a clone of `s
 6. Copy the current binary to `versions/<old>/`; prune to the last 2.
 7. Place the new binary with an atomic swap (section 8).
 8. Run `new migrate`: snapshot user files, apply migrations (section 11). On failure: restore snapshot, swap the old binary back, report.
-9. Replace app-owned integration files: skill folder (copy to `opendraw.new`, then rename over, never `rm -rf` first), launcher entry, icon, service definition.
+9. Replace app-owned integration files: skill folder (copy to `crtalo.new`, then rename over, never `rm -rf` first), launcher entry, icon, service definition.
 10. Restart the service; poll the MCP `initialize` until `serverInfo.version` reports the new version.
 11. Write the manifest. Tell the user what's left:
-    - "Open OpenDraw windows are still on 0.3.2. They'll show 'Restart to update'."
+    - "Open Crtalo windows are still on 0.3.2. They'll show 'Restart to update'."
     - "MCP tools changed: run /reload in OpenCode chats." (Only when the new tool list differs. Compare a hash of `tools/list` from both binaries.)
 
-**Rollback:** `opendraw rollback` swaps `versions/<previous>` back in, restores the pre-migration snapshot only if a migration ran, rewrites integration files from the old binary, and restarts the service. The drawings themselves are never migrated in bulk, so they need no restore (see 11.3 for how an older build treats a newer drawing).
+**Rollback:** `crtalo rollback` swaps `versions/<previous>` back in, restores the pre-migration snapshot only if a migration ran, rewrites integration files from the old binary, and restarts the service. The drawings themselves are never migrated in bulk, so they need no restore (see 11.3 for how an older build treats a newer drawing).
 
 **In the app:** Help ▸ Check for updates runs `update --check` (a `git ls-remote --tags`, no build) and offers "Update now". That opens a progress panel which runs the same command as a child process, so closing the window never interrupts a swap. A setting `updates: "manual" | "notify"` (default `manual`) allows a once-a-day check. It never installs by itself.
 
@@ -125,17 +125,17 @@ The updater builds in **its own clean checkout** (`<data>/source`, a clone of `s
 
 | OS | Method |
 |---|---|
-| Linux | Write `opendraw.new` beside the launcher, `fsync`, `rename` over. Running processes keep the old inode (as you already see with the service today). |
-| macOS | Build the new `OpenDraw.app` next to the old one, ad-hoc sign it (`codesign --force --sign -`; it is free and local), then rename. **Never write into the existing binary in place.** On Apple Silicon a rewritten signed file gets the process killed (`Killed: 9`) because of the kernel's signature cache. Locally built apps carry no quarantine flag, so Gatekeeper does not get involved. |
-| Windows | A running `.exe` cannot be overwritten but can be renamed: rename `opendraw.exe` to `opendraw.old.exe`, move the new one in, and delete `*.old.exe` on the next start. If the rename fails because of antivirus, retry for a few seconds, then ask to close OpenDraw. |
+| Linux | Write `crtalo.new` beside the launcher, `fsync`, `rename` over. Running processes keep the old inode (as you already see with the service today). |
+| macOS | Build the new `Crtalo.app` next to the old one, ad-hoc sign it (`codesign --force --sign -`; it is free and local), then rename. **Never write into the existing binary in place.** On Apple Silicon a rewritten signed file gets the process killed (`Killed: 9`) because of the kernel's signature cache. Locally built apps carry no quarantine flag, so Gatekeeper does not get involved. |
+| Windows | A running `.exe` cannot be overwritten but can be renamed: rename `crtalo.exe` to `crtalo.old.exe`, move the new one in, and delete `*.old.exe` on the next start. If the rename fails because of antivirus, retry for a few seconds, then ask to close Crtalo. |
 
 ## 9. The headless service and OpenCode across updates
 
-- `opendraw service install` writes the per-OS definition, always pointing at the **stable launcher path from the manifest**, never at `current_exe()`. The setup wizard switches to the same source. It stays opt-in, with the same confirmations as today.
-  - Linux: `~/.config/systemd/user/opendraw-headless.service` (your current hand-written unit becomes managed). Restart with `systemctl --user restart`.
-  - macOS: `~/Library/LaunchAgents/dev.opendraw.headless.plist` with `KeepAlive`. Restart with `launchctl kickstart -k gui/<uid>/dev.opendraw.headless`.
-  - Windows: a logon task created with `schtasks /Create /SC ONLOGON` running `opendraw.exe --serve ...` with no console window. Restart = stop the PID recorded in the state dir, then `schtasks /Run`.
-- **Managed files carry a marker** (`# Managed by OpenDraw` / `X-OpenDraw-Managed=true`). The updater regenerates them on every update, but if the user deleted the marker (they customised it), it leaves the file alone and says so.
+- `crtalo service install` writes the per-OS definition, always pointing at the **stable launcher path from the manifest**, never at `current_exe()`. The setup wizard switches to the same source. It stays opt-in, with the same confirmations as today.
+  - Linux: `~/.config/systemd/user/crtalo-headless.service` (your current hand-written unit becomes managed). Restart with `systemctl --user restart`.
+  - macOS: `~/Library/LaunchAgents/app.crtalo.headless.plist` with `KeepAlive`. Restart with `launchctl kickstart -k gui/<uid>/app.crtalo.headless`.
+  - Windows: a logon task created with `schtasks /Create /SC ONLOGON` running `crtalo.exe --serve ...` with no console window. Restart = stop the PID recorded in the state dir, then `schtasks /Run`.
+- **Managed files carry a marker** (`# Managed by Crtalo` / `X-Crtalo-Managed=true`). The updater regenerates them on every update, but if the user deleted the marker (they customised it), it leaves the file alone and says so.
 - **Skill and binary move together.** The skill folder gets a `VERSION` file; `doctor` flags a mismatch. The service already serves the same skill as MCP resources, so it can never drift.
 - **`opencode.json` is never edited**, matching today's setup rule. Since the port, token path and URL never change, the entry the user merged once stays valid. A release that needs a config change says so in Upgrade notes and in `doctor`.
 - **Jobs survive:** they live in the data dir; on restart, unfinished ones are marked interrupted (existing behaviour). Step 5 waits so this rarely happens.
@@ -187,16 +187,16 @@ Code work needed before macOS/Windows actually work (on top of `src/paths.rs`):
 
 - A `schema.json` in the config dir: `{ "data_version": 3, "written_by": "0.4.0" }`. A missing file means data version 1 (today's layout).
 - `src/migrate.rs`: an ordered list of steps `(from, to, fn)`. Each step must be idempotent and covered by a test that starts from a captured fixture of the older layout.
-- Migrations run in `opendraw migrate` (called by the updater) **and** at the start of any process (window or service) that finds `data_version` behind. That way someone who just does `git pull && bin/install` is covered too. A lock file in the data dir stops the window and the service from migrating at the same time.
+- Migrations run in `crtalo migrate` (called by the updater) **and** at the start of any process (window or service) that finds `data_version` behind. That way someone who just does `git pull && bin/install` is covered too. A lock file in the data dir stops the window and the service from migrating at the same time.
 - Before the first step: snapshot config + `recent.json` + `stamps/` + `recovery/` to `<data>/backups/<timestamp>-d<from>-to-d<to>/` (private permissions, last 3 kept). `jobs/`, thumbnails and embedded assets are not copied.
-- **Forward guard everywhere:** a build that finds `data_version` newer than it knows reads what it can but writes no user file. It shows "These settings were upgraded by OpenDraw 0.5. Update, or run `opendraw rollback`." This generalises the onboarding rule in `src/app/guide.rs`.
+- **Forward guard everywhere:** a build that finds `data_version` newer than it knows reads what it can but writes no user file. It shows "These settings were upgraded by Crtalo 0.5. Update, or run `crtalo rollback`." This generalises the onboarding rule in `src/app/guide.rs`.
 - Every settings struct keeps `#[serde(default)]`. **Renames go through a migration, never a serde `alias` alone**, so the file on disk converges.
 
 ### 11.3 Drawings across versions
 
 Drawings move between machines (shared with friends) and between versions (rollback), so they need their own rule. The updater never bulk-migrates them. Proposed:
 - Add an optional `requires: ["scenes", "chart-links", ...]` list to the document. A build writes a feature tag whenever it saves a field that an older build would silently drop.
-- On open, an unknown tag puts the drawing in **read-only mode** with "Made with a newer OpenDraw (needs: chart-links). Update to edit." Viewing and exporting still work; autosave is off. This closes today's silent-loss hole without bumping `version` for every feature.
+- On open, an unknown tag puts the drawing in **read-only mode** with "Made with a newer Crtalo (needs: chart-links). Update to edit." Viewing and exporting still work; autosave is off. This closes today's silent-loss hole without bumping `version` for every feature.
 - Bump `version` (refuse to open) only for changes old builds cannot even display.
 - `version: 1 → 2` upgrade-on-edit stays as it is. A future bump writes a `.history/` "Before upgrade" version first, so the old file is recoverable from inside the app.
 - Tests: a fixture drawing per feature tag, and a test that fails when a new `Element`/`Meta`/scene field is added without either a feature tag or an explicit "safe to drop" annotation.
@@ -204,7 +204,7 @@ Drawings move between machines (shared with friends) and between versions (rollb
 ## 12. Sharing with other people
 
 - The repo is private on GitHub. Simplest: add people as read-only collaborators; they clone over HTTPS with `gh auth login`, and the updater uses the same credentials. Alternative: a public "releases" repo that only receives signed tags, if you'd rather not expose the working history.
-- Their first run: `git clone ... && cd opendraw && bin/install` (or `bin\install.ps1`). After that, `opendraw update` from a terminal, or Help ▸ Check for updates.
+- Their first run: `git clone ... && cd crtalo && bin/install` (or `bin\install.ps1`). After that, `crtalo update` from a terminal, or Help ▸ Check for updates.
 - A short `INSTALL.md` with the per-OS prerequisites from section 10 and a "what's kept on update / how to roll back" note.
 
 ## 13. Phase 3 (optional): prebuilt downloads
@@ -212,14 +212,14 @@ Drawings move between machines (shared with friends) and between versions (rollb
 If friends don't want a Rust toolchain, the same engine can fetch a binary instead of building one:
 - CI on a stable tag builds Linux x86_64 (tar.gz), macOS arm64 (zipped `.app`, ad-hoc signed) and Windows x86_64 (zip). It publishes them to a GitHub Release with `SHA256SUMS` signed by a key whose public half is compiled into the binary (minisign or an SSH signature).
 - `update` gains `source: "binary"`: download, verify the signature, then the same phase B. Migrations, snapshot and rollback don't change.
-- The catches: the **first** download on macOS is blocked by Gatekeeper (right-click → Open once, or `xattr -dr com.apple.quarantine`), and on Windows SmartScreen shows a warning. Updates downloaded by OpenDraw itself don't get the quarantine flag. Removing those first-run warnings properly costs money (Apple developer account $99/yr for notarisation; a Windows code-signing certificate). Release assets in a private repo also need a token to download.
+- The catches: the **first** download on macOS is blocked by Gatekeeper (right-click → Open once, or `xattr -dr com.apple.quarantine`), and on Windows SmartScreen shows a warning. Updates downloaded by Crtalo itself don't get the quarantine flag. Removing those first-run warnings properly costs money (Apple developer account $99/yr for notarisation; a Windows code-signing certificate). Release assets in a private repo also need a token to download.
 - `cargo-dist` could generate the CI, shell/PowerShell installers and Homebrew formula. Worth evaluating then, but the migration/rollback part stays ours either way.
 
 ## 14. Build order
 
 | Phase | Contents | Unlocks |
 |---|---|---|
-| 1. Foundation (Linux) | `--version` + `build.rs`; `src/paths.rs` (Linux paths unchanged); install manifest; `opendraw install` replaces bash logic; managed launcher + icon; `service install/restart` (systemd); `schema.json` + migration framework + snapshot + forward guard; `update` (stable/edge/checkout) + `rollback`; first tag `v0.2.0` + CHANGELOG | You and Linux friends update safely |
+| 1. Foundation (Linux) | `--version` + `build.rs`; `src/paths.rs` (Linux paths unchanged); install manifest; `crtalo install` replaces bash logic; managed launcher + icon; `service install/restart` (systemd); `schema.json` + migration framework + snapshot + forward guard; `update` (stable/edge/checkout) + `rollback`; first tag `v0.2.0` + CHANGELOG | You and Linux friends update safely |
 | 2. macOS + Windows | Path backends; `.app` bundle + LaunchAgent; Windows rename-swap + logon task + Start-menu shortcut + `install.ps1`; PATHEXT, token ACL, Cmd shortcuts; CI matrix; INSTALL.md | Mac/Windows friends build and update from source |
 | 2b. Drawing compatibility | `requires` feature tags + read-only mode + field-coverage test | Safe rollback and mixed-version sharing |
 | 3. Optional | Prebuilt signed downloads | No-toolchain installs |
@@ -247,7 +247,7 @@ impl Platform { pub fn current() -> Self }
 /// Raw inputs. Empty values are None; relative XDG values are None (the XDG spec says ignore them).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PathEnv {
-    pub opendraw_home: Option<PathBuf>,   // OPENDRAW_HOME (absolute only)
+    pub crtalo_home: Option<PathBuf>,   // CRTALO_HOME (absolute only)
     pub xdg_config_home: Option<PathBuf>, pub xdg_data_home: Option<PathBuf>,
     pub xdg_state_home: Option<PathBuf>,  pub xdg_cache_home: Option<PathBuf>,
     pub xdg_runtime_dir: Option<PathBuf>,
@@ -262,7 +262,7 @@ pub struct Dirs {
     pub config: PathBuf, pub data: PathBuf, pub state: PathBuf, pub cache: PathBuf,
     pub runtime: PathBuf,
     pub launcher: PathBuf,         // the stable installed binary
-    pub bin_link: Option<PathBuf>, // macOS: ~/.local/bin/opendraw symlink; None elsewhere
+    pub bin_link: Option<PathBuf>, // macOS: ~/.local/bin/crtalo symlink; None elsewhere
     pub applications: PathBuf,     // .desktop dir / ~/Applications / Start-menu Programs
     pub icons: PathBuf,            // Linux hicolor root; data/icons elsewhere
     pub opencode_config: PathBuf,  // (XDG_CONFIG_HOME or HOME/.config)/opencode on every OS
@@ -275,22 +275,22 @@ pub fn current() -> Dirs;   // resolve(PathEnv::current(), Platform::current());
 ```
 
 Rules:
-- `OPENDRAW_HOME=H` (absolute) puts everything under H: `H/config`, `H/data`, `H/state`, `H/cache`, launcher `H/bin/opendraw[.exe]`, and every integration folder under `H/integration/{applications,icons,opencode,services}`. A scratch install never touches the real system. Tests and CI use this.
+- `CRTALO_HOME=H` (absolute) puts everything under H: `H/config`, `H/data`, `H/state`, `H/cache`, launcher `H/bin/crtalo[.exe]`, and every integration folder under `H/integration/{applications,icons,opencode,services}`. A scratch install never touches the real system. Tests and CI use this.
 - Absolute XDG variables win on **every** platform.
 - Linux defaults are byte-identical to today. macOS/Windows defaults follow the table in section 5.
-- `runtime`: `XDG_RUNTIME_DIR` if set, else `std::env::temp_dir().join("opendraw")`.
-- If no home can be found, `current()` falls back to `temp_dir()/opendraw-nohome/...`. It never returns a path relative to the current folder.
+- `runtime`: `XDG_RUNTIME_DIR` if set, else `std::env::temp_dir().join("crtalo")`.
+- If no home can be found, `current()` falls back to `temp_dir()/crtalo-nohome/...`. It never returns a path relative to the current folder.
 
 ### 16.2 `src/version.rs` + `build.rs` (wave 1)
 
 ```rust
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const COMMIT: &str = env!("OPENDRAW_GIT_COMMIT");   // short sha or "unknown"
-pub const TARGET: &str = env!("OPENDRAW_TARGET");       // e.g. "x86_64-unknown-linux-gnu"
+pub const COMMIT: &str = env!("CRTALO_GIT_COMMIT");   // short sha or "unknown"
+pub const TARGET: &str = env!("CRTALO_TARGET");       // e.g. "x86_64-unknown-linux-gnu"
 pub fn platform_label() -> &'static str;                // "linux-x86_64", "macos-aarch64", "windows-x86_64"
 pub fn long() -> String;                                // "0.2.0 (a1b2c3d, linux-x86_64)"
 ```
-`opendraw --version` / `-V` prints `opendraw <long()>` and exits before anything else (no window, no display). `build.rs` never fails without git.
+`crtalo --version` / `-V` prints `crtalo <long()>` and exits before anything else (no window, no display). `build.rs` never fails without git.
 
 ### 16.3 `src/install/` (wave 2: install; wave 3: update/rollback/uninstall/doctor)
 
@@ -314,19 +314,19 @@ pub fn replace_dir(new: &Path, target: &Path) -> Result<(), String>;
 pub fn cleanup_stale(launcher: &Path);                 // deletes *.old.exe leftovers; called at startup
 
 // integrate.rs
-pub const MANAGED_MARKER: &str = "Managed by OpenDraw";
+pub const MANAGED_MARKER: &str = "Managed by Crtalo";
 pub struct IntegrationReport { pub written: Vec<PathBuf>, pub skipped_customised: Vec<PathBuf>, pub warnings: Vec<String> }
 pub fn integrate(dirs: &Dirs) -> IntegrationReport;  // launcher entry, icon, skill
 pub fn install_skill(dirs: &Dirs) -> Result<PathBuf, String>; // from canvas_api::skill::FILES + VERSION file
 
-// versions.rs — data_dir/versions/<version>-<commit>/opendraw[.exe], keep the newest 2
+// versions.rs — data_dir/versions/<version>-<commit>/crtalo[.exe], keep the newest 2
 pub fn keep_previous(dirs: &Dirs, binary: &Path, version: &str, commit: &str) -> Result<PreviousBuild, String>;
 ```
 
 CLI (dispatched from `main.rs` through `install::run_cli(&args) -> Option<Result<(), String>>`):
-- `opendraw install [--from-checkout DIR] [--channel stable|edge|checkout] [--skip-integration]`
-- `opendraw update [--check] [--channel stable|edge] [--to vX.Y.Z] [--yes] [--json]` (wave 3)
-- `opendraw rollback [--yes] [--json]`, `opendraw uninstall [--remove-data] [--yes]`, `opendraw doctor [--json]` (wave 3)
+- `crtalo install [--from-checkout DIR] [--channel stable|edge|checkout] [--skip-integration]`
+- `crtalo update [--check] [--channel stable|edge] [--to vX.Y.Z] [--yes] [--json]` (wave 3)
+- `crtalo rollback [--yes] [--json]`, `crtalo uninstall [--remove-data] [--yes]`, `crtalo doctor [--json]` (wave 3)
 
 JSON for the app (wave 3; the UI agent relies on it exactly):
 - `update --check --json` prints one object: `{"installed":{"version","commit","channel"},"available":{"version","ref","commit","notes"}|null,"error":string|null}`
@@ -347,7 +347,7 @@ pub fn uninstall(dirs: &Dirs) -> Result<String, String>;
 pub enum Restart { NotInstalled, Restarted, Skipped(String) }
 pub fn restart_if_installed(dirs: &Dirs) -> Result<Restart, String>;
 ```
-Names: systemd `opendraw-headless.service`, launchd label `dev.opendraw.headless`, Windows task `OpenDraw Headless`. CLI `opendraw service install|uninstall|restart|status [--port N]`.
+Names: systemd `crtalo-headless.service`, launchd label `app.crtalo.headless`, Windows task `Crtalo Headless`. CLI `crtalo service install|uninstall|restart|status [--port N]`.
 
 ### 16.5 `src/migrate.rs` (wave 2)
 
@@ -364,7 +364,7 @@ pub fn snapshots(data: &Path) -> Vec<PathBuf>;                  // newest first,
 pub fn restore(snapshot: &Path, ctx: &Ctx) -> Result<(), String>;
 pub fn write_allowed() -> Result<(), String>;                   // the forward guard used by every user-file writer
 ```
-CLI `opendraw migrate [--dry-run] [--status] [--json]`. Called at startup of the window and of `--serve` only.
+CLI `crtalo migrate [--dry-run] [--status] [--json]`. Called at startup of the window and of `--serve` only.
 
 ### 16.6 Drawing feature tags (wave 1)
 
@@ -372,5 +372,5 @@ CLI `opendraw migrate [--dry-run] [--status] [--json]`. Called at startup of the
 
 ### 16.7 Integration rules
 - Every branch keeps Linux behaviour identical unless its brief says otherwise.
-- Platform code is checked with `~/.cache/opendraw-cross/cross-check.sh win|mac` (type-check only, no linking).
+- Platform code is checked with `~/.cache/crtalo-cross/cross-check.sh win|mac` (type-check only, no linking).
 - Generated text (units, plists, desktop entries, task XML) comes from pure functions with unit tests that run on Linux.

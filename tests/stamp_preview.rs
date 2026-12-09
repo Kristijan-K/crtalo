@@ -8,8 +8,8 @@ use uuid::Uuid;
 
 #[test]
 fn picker_draws_the_saved_stamps_image() {
-    let dir = std::env::temp_dir().join(format!("opendraw-preview-{}", Uuid::new_v4().simple()));
-    let library = dir.join("data/opendraw/stamps");
+    let dir = std::env::temp_dir().join(format!("crtalo-preview-{}", Uuid::new_v4().simple()));
+    let library = dir.join("data/crtalo/stamps");
     let assets = library.join("photo.assets");
     std::fs::create_dir_all(&assets).unwrap();
     let mut image = Cursor::new(Vec::new());
@@ -32,7 +32,7 @@ fn picker_draws_the_saved_stamps_image() {
     // window the same button lives in the More flyout.
     std::fs::write(&script, r#"[{"t":0,"type":"click","key":"tool-stamps"}]"#).unwrap();
     let picture = dir.join("picker.png");
-    let result = Command::new(env!("CARGO_BIN_EXE_opendraw"))
+    let result = Command::new(env!("CARGO_BIN_EXE_crtalo"))
         .args(["--script"])
         .arg(&script)
         .args(["--snap"])

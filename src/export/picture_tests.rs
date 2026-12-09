@@ -87,7 +87,7 @@ fn picture_svg() -> Vec<u8> {
 /// A folder with both assets, as an export reads them.
 fn picture_folder() -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "opendraw-picture-tests-{}",
+        "crtalo-picture-tests-{}",
         uuid::Uuid::new_v4().simple()
     ));
     std::fs::create_dir_all(&dir).unwrap();

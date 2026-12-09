@@ -1,4 +1,4 @@
-//! `opendraw update`: finds the newest release (or the tip of main), builds it in the clean build checkout, checks
+//! `crtalo update`: finds the newest release (or the tip of main), builds it in the clean build checkout, checks
 //! the new program, and only then switches to it under a lock. Nothing the person uses changes before the switch,
 //! and a failed migration rolls back to the kept build.
 
@@ -22,7 +22,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod tests;
 
 const USAGE: &str =
-    "Usage: opendraw update [--check] [--channel stable|edge] [--to vX.Y.Z] [--yes] [--json]";
+    "Usage: crtalo update [--check] [--channel stable|edge] [--to vX.Y.Z] [--yes] [--json]";
 /// The free space the build needs where its target folder lives. A first build with its dependencies takes about 4 GB.
 const MIN_FREE_BYTES: u64 = 5 * 1024 * 1024 * 1024;
 /// How long a running service job may keep the update waiting before the update goes ahead anyway.
@@ -36,10 +36,10 @@ const LOCK_FILE: &str = "update.lock";
 const LOG_FILE: &str = "update.log";
 const NOTES_LINES: &str = "30";
 const NOTES_FALLBACK: &str = "10";
-/// Whether the open OpenDraw windows must be restarted after an update. They keep running the old code until then.
+/// Whether the open Crtalo windows must be restarted after an update. They keep running the old code until then.
 const RESTART_WINDOWS: bool = true;
 
-/// The options of `opendraw update`, as typed.
+/// The options of `crtalo update`, as typed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct UpdateArgs {
     pub check: bool,
@@ -280,7 +280,8 @@ pub fn acquire_lock(dirs: &Dirs) -> Result<File, String> {
     match file.try_lock() {
         Ok(()) => Ok(file),
         Err(TryLockError::WouldBlock) => Err(
-            "Another OpenDraw update or rollback is running. Wait for it to finish, then try again.".to_string(),
+            "Another Crtalo update or rollback is running. Wait for it to finish, then try again."
+                .to_string(),
         ),
         Err(TryLockError::Error(e)) => Err(format!("Could not lock {}: {e}", path.display())),
     }
@@ -333,7 +334,7 @@ pub fn record_version(state: &Path) -> Option<String> {
     value["version"].as_str().map(str::to_string)
 }
 
-/// Runs `opendraw update`.
+/// Runs `crtalo update`.
 pub fn run(args: &[String]) -> Result<(), String> {
     let parsed = parse_args(args)?;
     let dirs = paths::current();
@@ -394,7 +395,7 @@ fn check(
             match &plan.candidate {
                 Some(candidate) => {
                     let text = format!(
-                        "OpenDraw {} is available (you have {}){}{}",
+                        "Crtalo {} is available (you have {}){}{}",
                         candidate.version,
                         manifest.version,
                         if candidate.downgrade {
@@ -440,7 +441,7 @@ fn check_failed(
 }
 
 const NOT_INSTALLED: &str =
-    "OpenDraw was not installed with `opendraw install`. Run bin/install in your checkout first.";
+    "Crtalo was not installed with `crtalo install`. Run bin/install in your checkout first.";
 
 /// The JSON of `update --check --json`, as the app reads it.
 pub fn check_json(
@@ -507,7 +508,7 @@ pub fn resolve_channel(manifest: &Manifest, parsed: &UpdateArgs) -> Result<Chann
     match (parsed.channel, manifest.channel) {
         (Some(channel), _) => Ok(channel),
         (None, Channel::Checkout) => Err(
-            "Installed from a checkout: run bin/install there again, or use `opendraw update --channel stable` (or edge)."
+            "Installed from a checkout: run bin/install there again, or use `crtalo update --channel stable` (or edge)."
                 .to_string(),
         ),
         (None, channel) => Ok(channel),
@@ -538,7 +539,7 @@ pub fn ensure_checkout(exec: &dyn Exec, source: &Source) -> Step<()> {
     let origin = exec::git(exec, build, &["remote", "get-url", "origin"])?;
     if !origin.success || origin.stdout.trim() != source.remote.trim() {
         return Err(format!(
-            "The build checkout {} does not fetch from {}, so it was not used. Move that folder aside and run opendraw update again.",
+            "The build checkout {} does not fetch from {}, so it was not used. Move that folder aside and run crtalo update again.",
             build.display(),
             source.remote
         )
@@ -565,7 +566,7 @@ fn git_failure(remote: &str, output: &Output) -> String {
         || lower.contains("permission denied")
     {
         format!(
-            "Git could not sign in to {remote}. Check your git credentials for that address (a private repository needs them), then run opendraw update again. Git said: {text}"
+            "Git could not sign in to {remote}. Check your git credentials for that address (a private repository needs them), then run crtalo update again. Git said: {text}"
         )
     } else {
         format!("Git could not reach {remote}: {text}")
@@ -632,7 +633,7 @@ pub fn find_candidate(
             }))
         }
         Channel::Checkout => Err(
-            "Installed from a checkout: run bin/install there again, or use `opendraw update --channel stable` (or edge)."
+            "Installed from a checkout: run bin/install there again, or use `crtalo update --channel stable` (or edge)."
                 .to_string()
                 .into(),
         ),
@@ -727,11 +728,8 @@ pub fn verify_release(
         );
         return Ok(());
     }
-    let file = std::env::temp_dir().join(format!(
-        "opendraw-signers-{}-{}",
-        std::process::id(),
-        nanos()
-    ));
+    let file =
+        std::env::temp_dir().join(format!("crtalo-signers-{}-{}", std::process::id(), nanos()));
     fs::write(&file, signers).map_err(|e| format!("Could not write {}: {e}", file.display()))?;
     let args = vec![
         "-C".to_string(),
@@ -816,7 +814,7 @@ fn update(
     }
     if terminal && !parsed.yes && !parsed.json {
         reporter.note(&format!(
-            "OpenDraw {} is available (you have {}).",
+            "Crtalo {} is available (you have {}).",
             candidate.version, manifest.version
         ));
         if !candidate.notes.is_empty() {
@@ -842,7 +840,7 @@ fn update(
     let done = switch(dirs, &plan, &prepared, exec, reporter, &timing)?;
 
     let text = format!(
-        "Updated OpenDraw from {} to {}.\nOpen OpenDraw windows are still on {}. They will show \"Restart to update\".{}",
+        "Updated Crtalo from {} to {}.\nOpen Crtalo windows are still on {}. They will show \"Restart to update\".{}",
         manifest.version,
         done.installed,
         manifest.version,
@@ -883,16 +881,16 @@ pub struct Done {
 
 fn exe_name() -> &'static str {
     if cfg!(windows) {
-        "opendraw.exe"
+        "crtalo.exe"
     } else {
-        "opendraw"
+        "crtalo"
     }
 }
 
 /// The console command that waits for the install on Windows, beside the new program. Elsewhere it is the program itself.
 fn installer_program(binary: &Path) -> PathBuf {
     if cfg!(windows) {
-        let cli = binary.with_file_name("opendraw-cli.exe");
+        let cli = binary.with_file_name("crtalo-cli.exe");
         if cli.is_file() {
             return cli;
         }
@@ -912,14 +910,14 @@ pub fn prepare(
     let git_found = setup_assistant::find_program(std::env::var_os("PATH").as_deref(), "git");
     if git_found.is_none() {
         return Err(
-            "git was not found on PATH. Install git, then run opendraw update again."
+            "git was not found on PATH. Install git, then run crtalo update again."
                 .to_string()
                 .into(),
         );
     }
     if setup_assistant::find_program(std::env::var_os("PATH").as_deref(), "cargo").is_none() {
         return Err(
-            "Rust is not installed (cargo was not found). Install Rust from https://rustup.rs, then run opendraw update again."
+            "Rust is not installed (cargo was not found). Install Rust from https://rustup.rs, then run crtalo update again."
                 .to_string()
                 .into(),
         );
@@ -929,7 +927,7 @@ pub fn prepare(
     match free_bytes(&dirs.cache) {
         Some(free) if free < MIN_FREE_BYTES => {
             return Err(format!(
-                "The build needs about 5 GB free in {}, but only {} is free. Free some space and run opendraw update again.",
+                "The build needs about 5 GB free in {}, but only {} is free. Free some space and run crtalo update again.",
                 dirs.cache.display(),
                 human(free)
             )
@@ -1277,7 +1275,7 @@ pub fn switch(
         return match rollback::roll_back(dirs, exec, &ctx, &manifest_now, reporter) {
             Ok(rolled) => Err(Failed {
                 message: format!(
-                    "The new build could not upgrade your settings ({reason}). OpenDraw went back to {}.",
+                    "The new build could not upgrade your settings ({reason}). Crtalo went back to {}.",
                     rolled.version
                 ),
                 rolled_back: true,
@@ -1295,7 +1293,7 @@ pub fn switch(
     match service_manager::restart_if_installed_using(dirs, &runner) {
         Ok(Restart::Restarted) => {
             if !wait_for_record(&dirs.state, &prepared.version, timing.restart_wait) {
-                reporter.warn("The service did not report the new version in time. Run opendraw service status to check it.");
+                reporter.warn("The service did not report the new version in time. Run crtalo service status to check it.");
             }
         }
         Ok(Restart::Skipped(reason)) => {
@@ -1303,7 +1301,7 @@ pub fn switch(
         }
         Ok(Restart::NotInstalled) => {}
         Err(error) => reporter.warn(&format!(
-            "The service could not be restarted: {error}. Run opendraw service restart."
+            "The service could not be restarted: {error}. Run crtalo service restart."
         )),
     }
 

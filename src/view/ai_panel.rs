@@ -62,7 +62,7 @@ pub(super) fn panel_view(
             col()
                 .gap(2.0)
                 .grow(1.0)
-                .child(small(p, "OPENDRAW  /  AI"))
+                .child(small(p, "CRTALO  /  AI"))
                 .child(title(p, "Draw with AI")),
         )
         .child(

@@ -88,7 +88,7 @@ pub fn load(dirs: &Dirs) -> Result<Option<Manifest>, String> {
         .map_err(|e| format!("{} could not be read ({e}).", file.display()))
 }
 
-/// Writes the manifest atomically. Refuses to overwrite a manifest written by a newer OpenDraw.
+/// Writes the manifest atomically. Refuses to overwrite a manifest written by a newer Crtalo.
 pub fn save(dirs: &Dirs, manifest: &Manifest) -> Result<(), String> {
     let file = path(dirs);
     if let Ok(text) = fs::read_to_string(&file)
@@ -109,7 +109,7 @@ fn check_version(file: &Path, value: &serde_json::Value) -> Result<(), String> {
         .unwrap_or(0);
     if found > u64::from(MANIFEST_VERSION) {
         return Err(format!(
-            "{} was written by a newer OpenDraw (manifest version {found}). Install a newer build instead; this one leaves the file alone.",
+            "{} was written by a newer Crtalo (manifest version {found}). Install a newer build instead; this one leaves the file alone.",
             file.display()
         ));
     }

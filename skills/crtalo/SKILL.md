@@ -1,11 +1,11 @@
 ---
-name: opendraw
-description: Draw, sketch, illustrate, diagram, chart or annotate with OpenDraw, the local drawing app, through its opendraw-headless MCP tools. Use this whenever the person asks to draw, sketch or doodle something by hand (an animal, a person, an object, a scene), to make a flowchart, sequence, swimlane or architecture diagram, a database or ERD (entity relationship) diagram with cardinalities, a chart (bar, line, area, pie, donut, scatter, function plot) or timeline, a UI wireframe or mockup, to circle, label or annotate a screenshot or picture, to organise scenes for a feature tour or full-screen presentation, to export a drawing as PNG, SVG or PDF, to make a replay video (mp4) or GIF (with speed or scene camera controls), or to continue or edit an existing OpenDraw drawing. Also use it whenever OpenDraw, canvas_open, draw, fill, look or finish is mentioned.
+name: crtalo
+description: Draw, sketch, illustrate, diagram, chart or annotate with Crtalo, the local drawing app, through its crtalo-headless MCP tools. Use this whenever the person asks to draw, sketch or doodle something by hand (an animal, a person, an object, a scene), to make a flowchart, sequence, swimlane or architecture diagram, a database or ERD (entity relationship) diagram with cardinalities, a chart (bar, line, area, pie, donut, scatter, function plot) or timeline, a UI wireframe or mockup, to circle, label or annotate a screenshot or picture, to organise scenes for a feature tour or full-screen presentation, to export a drawing as PNG, SVG or PDF, to make a replay video (mp4) or GIF (with speed or scene camera controls), or to continue or edit an existing Crtalo drawing. Also use it whenever Crtalo, canvas_open, draw, fill, look or finish is mentioned.
 ---
 
-# OpenDraw
+# Crtalo
 
-OpenDraw keeps each drawing on this computer as an editable document. You work on it through the `opendraw-headless` MCP tools: open a drawing, add strokes or shapes in calls, look at the picture, fix what is wrong, finish, export. Each call that changes a drawing takes the `revision` from the previous answer. Each answer lists measured bounds, coverage and warnings. Read the warnings before you go on.
+Crtalo keeps each drawing on this computer as an editable document. You work on it through the `crtalo-headless` MCP tools: open a drawing, add strokes or shapes in calls, look at the picture, fix what is wrong, finish, export. Each call that changes a drawing takes the `revision` from the previous answer. Each answer lists measured bounds, coverage and warnings. Read the warnings before you go on.
 
 ## Pick the reference
 
@@ -24,7 +24,7 @@ Read only what the task needs.
 | A scene-tracked replay (feature tour) or full-screen presentation | `export-and-replay.md`, then `examples/feature-tour-scenes.json` |
 | Complete call sequences to copy | `examples/README.md` and the JSON files in `examples/` |
 
-If your client reads MCP resources instead of this folder, the same files are at `opendraw://skill/<file>`, for example `opendraw://skill/hand-drawing.md` or `opendraw://skill/examples/fox-sleeping.json`.
+If your client reads MCP resources instead of this folder, the same files are at `crtalo://skill/<file>`, for example `crtalo://skill/hand-drawing.md` or `crtalo://skill/examples/fox-sleeping.json`.
 
 ## The loop
 
@@ -48,7 +48,7 @@ If your client reads MCP resources instead of this folder, the same files are at
 ## Do not
 
 - Place a saved stamp unless the person asks for that stamp. `stamps` (with `{}`) lists them.
-- Call a redaction secure deletion. `picture` redacts exports, but OpenDraw keeps the source image and `reset` can bring the area back (see `annotate.md`).
+- Call a redaction secure deletion. `picture` redacts exports, but Crtalo keeps the source image and `reset` can bring the area back (see `annotate.md`).
 - Use `live` unless the person has allowed OpenCode chats to draw in an open window. With `live`, pass a `scope` (a region, a scene or some elements) and stay inside it; other chats may be drawing elsewhere in the same window.
 
 ## What to report back

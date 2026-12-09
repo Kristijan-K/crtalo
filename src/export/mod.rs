@@ -28,7 +28,7 @@ pub struct Options<'a> {
     pub only: Option<&'a HashSet<String>>,
     /// Folders to look for image assets in, nearest first.
     pub assets: &'a [PathBuf],
-    /// The hand the person taught OpenDraw, drawn for elements with `Hand::Mine`, as on screen.
+    /// The hand the person taught Crtalo, drawn for elements with `Hand::Mine`, as on screen.
     /// Without one, Mine is drawn as Sketch.
     pub mine: Option<&'a ink::HandProfile>,
 }

@@ -53,13 +53,13 @@ fn view(s: &Picture, _cx: &mut Cx<Picture>) -> El {
 
 /// Runs the picture mode: the diagram in the file, in a window that `--snap` renders.
 pub fn run_picture() {
-    let spec = AppSpec::new("OpenDraw", (1200.0, 900.0), init, view);
+    let spec = AppSpec::new("Crtalo", (1200.0, 900.0), init, view);
     rune::App::new(spec).run();
 }
 
 /// The diagram `source` as PNG bytes, cut to the drawing. Runs this program in picture mode.
 pub fn render_png(source: &str, dark: bool) -> Result<Vec<u8>, String> {
-    let dir = std::env::temp_dir().join(format!("opendraw-mermaid-{}", uuid::Uuid::new_v4()));
+    let dir = std::env::temp_dir().join(format!("crtalo-mermaid-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&dir).map_err(|e| format!("Cannot make a folder to draw in: {e}"))?;
     let result = draw(&dir, source, dark);
     let _ = std::fs::remove_dir_all(&dir);

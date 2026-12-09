@@ -1,4 +1,4 @@
-//! Tests for the install flow. Each test builds its own scratch `OPENDRAW_HOME` under the system temporary
+//! Tests for the install flow. Each test builds its own scratch `CRTALO_HOME` under the system temporary
 //! folder, passes every input as a parameter, and never reads or changes the process environment.
 
 use super::cli::{check_build_allowed, is_installed_copy, parse_install_args, path_contains};
@@ -21,17 +21,17 @@ fn scratch(name: &str) -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!(
-        "opendraw-install-test-{name}-{}-{nanos}",
+        "crtalo-install-test-{name}-{}-{nanos}",
         std::process::id()
     ));
     fs::create_dir_all(&dir).expect("create scratch folder");
     dir
 }
 
-/// The folders of a scratch `OPENDRAW_HOME` on this platform.
+/// The folders of a scratch `CRTALO_HOME` on this platform.
 fn dirs_in(home: &Path) -> Dirs {
     let env = PathEnv {
-        opendraw_home: Some(home.to_path_buf()),
+        crtalo_home: Some(home.to_path_buf()),
         temp_dir: Some(std::env::temp_dir()),
         ..Default::default()
     };
@@ -60,7 +60,7 @@ fn options(source: PathBuf) -> InstallOptions {
 fn first_install_places_the_program_and_writes_the_manifest() {
     let home = scratch("first");
     let dirs = dirs_in(&home);
-    let source = fake_binary(&home.join("build"), "opendraw-build", "build one");
+    let source = fake_binary(&home.join("build"), "crtalo-build", "build one");
 
     let outcome = install(&dirs, &options(source)).expect("install");
 
@@ -127,7 +127,7 @@ fn manifest_round_trips_and_a_newer_manifest_is_refused() {
         channel: Channel::Edge,
         dirty: true,
         source: Some(Source {
-            remote: "https://example.invalid/opendraw.git".into(),
+            remote: "https://example.invalid/crtalo.git".into(),
             checkout: None,
             build_dir: home.join("source"),
         }),
@@ -162,10 +162,10 @@ fn manifest_round_trips_and_a_newer_manifest_is_refused() {
 
 #[test]
 fn desktop_entry_names_the_launcher_and_carries_the_marker() {
-    let text = desktop_entry(Path::new("/home/u/.local/bin/opendraw"));
-    assert!(text.contains("Exec=\"/home/u/.local/bin/opendraw\" --file %F"));
-    assert!(text.contains("Icon=opendraw"));
-    assert!(text.contains("X-OpenDraw-Managed=true"));
+    let text = desktop_entry(Path::new("/home/u/.local/bin/crtalo"));
+    assert!(text.contains("Exec=\"/home/u/.local/bin/crtalo\" --file %F"));
+    assert!(text.contains("Icon=crtalo"));
+    assert!(text.contains("X-Crtalo-Managed=true"));
     assert!(
         text.lines()
             .next()
@@ -175,8 +175,8 @@ fn desktop_entry_names_the_launcher_and_carries_the_marker() {
 
 #[test]
 fn desktop_entry_quotes_paths_with_spaces_and_doubles_percent() {
-    let text = desktop_entry(Path::new("/home/u/My Apps/50%/opendraw"));
-    assert!(text.contains("Exec=\"/home/u/My Apps/50%%/opendraw\" --file %F"));
+    let text = desktop_entry(Path::new("/home/u/My Apps/50%/crtalo"));
+    assert!(text.contains("Exec=\"/home/u/My Apps/50%%/crtalo\" --file %F"));
 }
 
 #[cfg(target_os = "linux")]
@@ -184,9 +184,9 @@ fn desktop_entry_quotes_paths_with_spaces_and_doubles_percent() {
 fn customised_desktop_entry_is_left_alone() {
     let home = scratch("customised");
     let dirs = dirs_in(&home);
-    let desktop = dirs.applications.join("opendraw.desktop");
+    let desktop = dirs.applications.join("crtalo.desktop");
     fs::create_dir_all(&dirs.applications).expect("applications");
-    let original = "[Desktop Entry]\nName=My OpenDraw\nExec=/usr/bin/mine\n";
+    let original = "[Desktop Entry]\nName=My Crtalo\nExec=/usr/bin/mine\n";
     fs::write(&desktop, original).expect("own entry");
 
     let report = integrate::integrate(&dirs, false);
@@ -201,10 +201,10 @@ fn customised_desktop_entry_is_left_alone() {
 fn legacy_desktop_entry_from_the_old_script_is_adopted() {
     let home = scratch("legacy");
     let dirs = dirs_in(&home);
-    let desktop = dirs.applications.join("opendraw.desktop");
+    let desktop = dirs.applications.join("crtalo.desktop");
     fs::create_dir_all(&dirs.applications).expect("applications");
     let legacy = format!(
-        "[Desktop Entry]\nType=Application\nName=OpenDraw\nExec={} --file %F\nIcon=opendraw\n",
+        "[Desktop Entry]\nType=Application\nName=Crtalo\nExec={} --file %F\nIcon=crtalo\n",
         dirs.launcher.display()
     );
     fs::write(&desktop, &legacy).expect("legacy entry");
@@ -213,7 +213,7 @@ fn legacy_desktop_entry_from_the_old_script_is_adopted() {
 
     let text = fs::read_to_string(&desktop).expect("entry");
     assert!(
-        text.contains("X-OpenDraw-Managed=true"),
+        text.contains("X-Crtalo-Managed=true"),
         "the legacy entry is rewritten"
     );
     assert!(report.written.contains(&desktop));
@@ -226,11 +226,11 @@ fn legacy_desktop_entry_from_the_old_script_is_adopted() {
 fn managed_desktop_entry_is_replaced_and_icons_are_written() {
     let home = scratch("managed");
     let dirs = dirs_in(&home);
-    let desktop = dirs.applications.join("opendraw.desktop");
+    let desktop = dirs.applications.join("crtalo.desktop");
     fs::create_dir_all(&dirs.applications).expect("applications");
     fs::write(
         &desktop,
-        "# old\n[Desktop Entry]\nName=OpenDraw\nX-OpenDraw-Managed=true\n",
+        "# old\n[Desktop Entry]\nName=Crtalo\nX-Crtalo-Managed=true\n",
     )
     .expect("old");
 
@@ -241,8 +241,8 @@ fn managed_desktop_entry_is_replaced_and_icons_are_written() {
             .expect("entry")
             .contains(&format!("Exec=\"{}\"", dirs.launcher.display()))
     );
-    assert!(dirs.icons.join("scalable/apps/opendraw.svg").is_file());
-    assert!(dirs.icons.join("256x256/apps/opendraw.png").is_file());
+    assert!(dirs.icons.join("scalable/apps/crtalo.svg").is_file());
+    assert!(dirs.icons.join("256x256/apps/crtalo.png").is_file());
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);
     let _ = fs::remove_dir_all(home);
 }
@@ -252,8 +252,8 @@ fn skill_install_writes_every_file_and_replaces_only_its_folder() {
     let home = scratch("skill");
     let dirs = dirs_in(&home);
     let skills = dirs.opencode_config.join("skills");
-    fs::create_dir_all(skills.join("opendraw")).expect("old skill folder");
-    fs::write(skills.join("opendraw").join("stale.md"), "old").expect("stale file");
+    fs::create_dir_all(skills.join("crtalo")).expect("old skill folder");
+    fs::write(skills.join("crtalo").join("stale.md"), "old").expect("stale file");
     fs::create_dir_all(skills.join("other")).expect("other skill");
     fs::write(skills.join("other").join("SKILL.md"), "keep").expect("other file");
 
@@ -273,7 +273,7 @@ fn skill_install_writes_every_file_and_replaces_only_its_folder() {
         !target.join("stale.md").exists(),
         "the old folder is replaced"
     );
-    assert!(!skills.join("opendraw.new").exists());
+    assert!(!skills.join("crtalo.new").exists());
     assert_eq!(
         fs::read_to_string(skills.join("other").join("SKILL.md")).expect("other"),
         "keep"
@@ -300,25 +300,25 @@ fn integration_notes_when_opencode_is_not_installed() {
 fn info_plist_carries_the_version_and_the_bundle_identity() {
     let text = info_plist("0.2.0");
     assert!(text.contains("<key>CFBundleShortVersionString</key><string>0.2.0</string>"));
-    assert!(text.contains("<string>dev.opendraw.OpenDraw</string>"));
+    assert!(text.contains("<string>app.crtalo.Crtalo</string>"));
     assert!(text.contains("<key>LSMinimumSystemVersion</key><string>11.0</string>"));
     assert!(text.contains("<key>NSHighResolutionCapable</key><true/>"));
-    assert!(text.contains("<key>CFBundleExecutable</key><string>opendraw</string>"));
+    assert!(text.contains("<key>CFBundleExecutable</key><string>crtalo</string>"));
 }
 
 #[test]
 fn macos_bundle_is_assembled_and_swapped_in_twice() {
     let home = scratch("bundle");
-    let bundle = home.join("Applications").join("OpenDraw.app");
+    let bundle = home.join("Applications").join("Crtalo.app");
     let first = fake_binary(&home, "one", "bundle one");
     let second = fake_binary(&home, "two", "bundle two");
 
-    let warnings = place_macos_bundle(&bundle, &first, "opendraw", "0.2.0", false).expect("first");
+    let warnings = place_macos_bundle(&bundle, &first, "crtalo", "0.2.0", false).expect("first");
     assert!(warnings.is_empty());
-    place_macos_bundle(&bundle, &second, "opendraw", "0.3.0", false).expect("second");
+    place_macos_bundle(&bundle, &second, "crtalo", "0.3.0", false).expect("second");
 
     assert_eq!(
-        fs::read(bundle.join("Contents/MacOS/opendraw")).expect("binary"),
+        fs::read(bundle.join("Contents/MacOS/crtalo")).expect("binary"),
         b"bundle two"
     );
     assert!(
@@ -326,8 +326,8 @@ fn macos_bundle_is_assembled_and_swapped_in_twice() {
             .expect("plist")
             .contains("<string>0.3.0</string>")
     );
-    assert!(bundle.join("Contents/Resources/opendraw.icns").is_file());
-    assert!(!home.join("Applications").join("OpenDraw.app.new").exists());
+    assert!(bundle.join("Contents/Resources/crtalo.icns").is_file());
+    assert!(!home.join("Applications").join("Crtalo.app.new").exists());
     let _ = fs::remove_dir_all(home);
 }
 
@@ -335,11 +335,11 @@ fn macos_bundle_is_assembled_and_swapped_in_twice() {
 fn bundle_root_finds_the_app_folder_around_the_launcher() {
     assert_eq!(
         bundle_root(Path::new(
-            "/Users/u/Applications/OpenDraw.app/Contents/MacOS/opendraw"
+            "/Users/u/Applications/Crtalo.app/Contents/MacOS/crtalo"
         )),
-        Some(PathBuf::from("/Users/u/Applications/OpenDraw.app"))
+        Some(PathBuf::from("/Users/u/Applications/Crtalo.app"))
     );
-    assert_eq!(bundle_root(Path::new("/home/u/.local/bin/opendraw")), None);
+    assert_eq!(bundle_root(Path::new("/home/u/.local/bin/crtalo")), None);
 }
 
 #[test]
@@ -381,34 +381,34 @@ fn replace_dir_swaps_the_folder_and_leaves_no_old_copy() {
 
 #[test]
 fn stale_names_match_only_old_launcher_copies() {
-    assert!(stale_name("opendraw.old.exe", "opendraw"));
-    assert!(stale_name("opendraw.old-2.exe", "opendraw"));
-    assert!(stale_name("opendraw.old.com", "opendraw"));
-    assert!(!stale_name("opendraw.exe", "opendraw"));
-    assert!(!stale_name("opendraw-cli.exe", "opendraw"));
-    assert!(!stale_name("other.old.exe", "opendraw"));
+    assert!(stale_name("crtalo.old.exe", "crtalo"));
+    assert!(stale_name("crtalo.old-2.exe", "crtalo"));
+    assert!(stale_name("crtalo.old.com", "crtalo"));
+    assert!(!stale_name("crtalo.exe", "crtalo"));
+    assert!(!stale_name("crtalo-cli.exe", "crtalo"));
+    assert!(!stale_name("other.old.exe", "crtalo"));
 }
 
 #[test]
 fn shortcut_script_doubles_single_quotes() {
     let script = shortcut_script(
-        Path::new("C:\\Users\\O'Neil\\Start\\OpenDraw.lnk"),
-        Path::new("C:\\Users\\O'Neil\\opendraw.exe"),
+        Path::new("C:\\Users\\O'Neil\\Start\\Crtalo.lnk"),
+        Path::new("C:\\Users\\O'Neil\\crtalo.exe"),
     );
-    assert!(script.contains("'C:\\Users\\O''Neil\\Start\\OpenDraw.lnk'"));
-    assert!(script.contains("$s.IconLocation = 'C:\\Users\\O''Neil\\opendraw.exe,0'"));
+    assert!(script.contains("'C:\\Users\\O''Neil\\Start\\Crtalo.lnk'"));
+    assert!(script.contains("$s.IconLocation = 'C:\\Users\\O''Neil\\crtalo.exe,0'"));
 }
 
 #[test]
 fn version_line_parses_and_a_missing_one_falls_back() {
     assert_eq!(
-        parse_version_line("opendraw 0.1.0 (abc1234, linux-x86_64)\n"),
+        parse_version_line("crtalo 0.1.0 (abc1234, linux-x86_64)\n"),
         Some(("0.1.0".to_string(), "abc1234".to_string()))
     );
     assert_eq!(parse_version_line("something else"), None);
 
     let home = scratch("describe");
-    let not_a_program = fake_binary(&home, "opendraw", "not runnable");
+    let not_a_program = fake_binary(&home, "crtalo", "not runnable");
     let (version, commit) = versions::describe(&not_a_program);
     assert_eq!(version, "unknown");
     assert_eq!(commit.len(), 8, "the fallback commit is a YYYYMMDD date");
@@ -437,7 +437,7 @@ fn the_installed_copy_is_recognised_and_other_programs_are_not() {
 fn install_arguments_accept_both_flag_forms_and_reject_unknown_ones() {
     let args: Vec<String> = [
         "--from-checkout",
-        "/src/opendraw",
+        "/src/crtalo",
         "--channel=edge",
         "--skip-integration",
     ]
@@ -445,7 +445,7 @@ fn install_arguments_accept_both_flag_forms_and_reject_unknown_ones() {
     .map(|s| s.to_string())
     .collect();
     let parsed = parse_install_args(&args).expect("parses");
-    assert_eq!(parsed.from_checkout, Some(PathBuf::from("/src/opendraw")));
+    assert_eq!(parsed.from_checkout, Some(PathBuf::from("/src/crtalo")));
     assert_eq!(parsed.channel, Some(Channel::Edge));
     assert!(parsed.skip_integration);
 
@@ -459,9 +459,9 @@ fn install_arguments_accept_both_flag_forms_and_reject_unknown_ones() {
 
 #[test]
 fn windows_path_lookup_ignores_case_and_trailing_slashes() {
-    let dir = Path::new(r"C:\Users\u\AppData\Local\Programs\OpenDraw");
+    let dir = Path::new(r"C:\Users\u\AppData\Local\Programs\Crtalo");
     assert!(path_contains(
-        r"C:\Windows;c:\users\u\appdata\local\programs\opendraw\;D:\x",
+        r"C:\Windows;c:\users\u\appdata\local\programs\crtalo\;D:\x",
         dir
     ));
     assert!(!path_contains(r"C:\Windows;D:\x", dir));
@@ -471,7 +471,7 @@ fn windows_path_lookup_ignores_case_and_trailing_slashes() {
 fn a_checkout_install_records_the_checkout_in_the_manifest() {
     let home = scratch("checkout");
     let dirs = dirs_in(&home);
-    let source = fake_binary(&home.join("build"), "opendraw", "built");
+    let source = fake_binary(&home.join("build"), "crtalo", "built");
     let mut opts = options(source);
     opts.from_checkout = Some(home.join("not-a-git-checkout"));
 

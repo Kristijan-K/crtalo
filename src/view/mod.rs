@@ -211,7 +211,7 @@ const CHROME_KEYS: &[&str] = &[
 ];
 
 pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
-    // The window's theme: Auto, System or a named one. Headless snapshots keep OpenDraw's palette.
+    // The window's theme: Auto, System or a named one. Headless snapshots keep Crtalo's palette.
     let system_dark = cx.env().system_dark;
     s.system_dark.set(system_dark);
     s.full_screen.set(cx.is_full_screen());
@@ -342,7 +342,7 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
     let canvas_palette = if context.follows_theme(s.drawn_document()) {
         p
     } else {
-        Palette::from_chrome(&Chrome::opendraw(theme.dark))
+        Palette::from_chrome(&Chrome::crtalo(theme.dark))
     };
     if !(s.canvas_only && s.headless.plain) && !s.presenting() {
         root = root.child(canvas::grid(s, &context, &canvas_palette));
@@ -714,10 +714,10 @@ mod palette_tests {
         rune::color::hex(text).expect("a colour")
     }
 
-    /// The window's chrome for OpenDraw's own palettes is exactly what it was before themes.
+    /// The window's chrome for Crtalo's own palettes is exactly what it was before themes.
     #[test]
-    fn opendraw_palettes_are_todays_palette() {
-        let light = Palette::from_chrome(&Chrome::opendraw(false));
+    fn crtalo_palettes_are_todays_palette() {
+        let light = Palette::from_chrome(&Chrome::crtalo(false));
         assert_eq!(light.ink, hex("#282839"));
         assert_eq!(light.muted, hex("#656378"));
         assert_eq!(light.accent, hex("#5541bf"));
@@ -727,7 +727,7 @@ mod palette_tests {
         assert_eq!(light.shadow, hex("#c8c1df").alpha(0.25));
         assert!(!light.dark);
 
-        let dark = Palette::from_chrome(&Chrome::opendraw(true));
+        let dark = Palette::from_chrome(&Chrome::crtalo(true));
         assert_eq!(dark.ink, hex("#f0eef8"));
         assert_eq!(dark.muted, hex("#b8b2ca"));
         assert_eq!(dark.accent, hex("#bda9ff"));

@@ -159,7 +159,7 @@ pub fn is_diagram(format: Format) -> bool {
             | Format::Excalidraw
             | Format::Svg
             | Format::OpenApi
-            | Format::OpenDraw
+            | Format::Crtalo
     )
 }
 

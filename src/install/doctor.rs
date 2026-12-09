@@ -1,4 +1,4 @@
-//! `opendraw doctor`: one line per check, each with a hint when something needs doing. Every check is read-only:
+//! `crtalo doctor`: one line per check, each with a hint when something needs doing. Every check is read-only:
 //! it never sends the service token, never changes a file and never starts or stops the service.
 
 use super::exec::{Exec, ServiceCommands};
@@ -57,7 +57,7 @@ fn check(id: &'static str, level: Level, summary: impl Into<String>, hint: Optio
     }
 }
 
-/// Runs `opendraw doctor [--json]`.
+/// Runs `crtalo doctor [--json]`.
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut json_out = false;
     for arg in args {
@@ -65,7 +65,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "--json" => json_out = true,
             other => {
                 return Err(format!(
-                    "Unknown option {other}. Usage: opendraw doctor [--json]"
+                    "Unknown option {other}. Usage: crtalo doctor [--json]"
                 ));
             }
         }
@@ -87,7 +87,7 @@ pub fn checks(dirs: &Dirs, exec: &dyn Exec) -> Vec<Check> {
     let mut out = vec![check(
         "build",
         Level::Ok,
-        format!("OpenDraw {}", version::long()),
+        format!("Crtalo {}", version::long()),
         None,
     )];
     manifest_checks(dirs, exec, &mut out);
@@ -108,7 +108,7 @@ fn manifest_checks(dirs: &Dirs, exec: &dyn Exec, out: &mut Vec<Check>) -> Option
             out.push(check(
                 "manifest",
                 Level::Warn,
-                "Not installed with opendraw install, so there are no updates",
+                "Not installed with crtalo install, so there are no updates",
                 Some("Run bin/install in your checkout."),
             ));
             return None;
@@ -178,7 +178,7 @@ fn manifest_checks(dirs: &Dirs, exec: &dyn Exec, out: &mut Vec<Check>) -> Option
                     "The program reports {said:?}, but the manifest says {}",
                     manifest.version
                 ),
-                Some("Run opendraw update, or bin/install again from the build you want."),
+                Some("Run crtalo update, or bin/install again from the build you want."),
             ));
         }
         Err(error) => out.push(check(
@@ -211,7 +211,7 @@ fn data_check(dirs: &Dirs) -> Check {
             "data",
             Level::Warn,
             format!("Settings are at data version {from} and upgrade to {to} at the next start"),
-            Some("Nothing to do: the upgrade runs by itself when OpenDraw next starts."),
+            Some("Nothing to do: the upgrade runs by itself when Crtalo next starts."),
         ),
         migrate::State::Ahead { found, known } => check(
             "data",
@@ -236,7 +236,7 @@ fn service_check(dirs: &Dirs, exec: &dyn Exec) -> Check {
             "service",
             Level::Warn,
             "The background service is installed but not running",
-            Some("Start it with opendraw service start."),
+            Some("Start it with crtalo service start."),
         ),
         ServiceStatus::Installed {
             customised: true, ..
@@ -273,7 +273,7 @@ fn service_version_check(dirs: &Dirs) -> Check {
                 "The running service is on {found}, but the installed build is {}",
                 version::VERSION
             ),
-            Some("Restart the service: opendraw service restart."),
+            Some("Restart the service: crtalo service restart."),
         ),
         None => check(
             "service_version",
@@ -285,7 +285,7 @@ fn service_version_check(dirs: &Dirs) -> Check {
 }
 
 fn skill_check(dirs: &Dirs) -> Check {
-    let skill = dirs.opencode_config.join("skills").join("opendraw");
+    let skill = dirs.opencode_config.join("skills").join("crtalo");
     if !dirs.opencode_config.is_dir() {
         return check(
             "skill",
@@ -309,27 +309,27 @@ fn skill_check(dirs: &Dirs) -> Check {
                 found.trim(),
                 version::long()
             ),
-            Some("Run opendraw install (or opendraw update) to rewrite it."),
+            Some("Run crtalo install (or crtalo update) to rewrite it."),
         ),
         Err(_) => check(
             "skill",
             Level::Warn,
             "The OpenCode skill is not installed",
-            Some("Run opendraw install to add it."),
+            Some("Run crtalo install to add it."),
         ),
     }
 }
 
-/// Whether an OpenCode config names an OpenDraw MCP server, in either layout: servers listed under
+/// Whether an OpenCode config names a Crtalo MCP server, in either layout: servers listed under
 /// `mcp.servers` (OpenCode 2, which the setup assistant writes) or directly under `mcp` (OpenCode 1).
-fn names_opendraw(config: &serde_json::Value) -> bool {
+fn names_crtalo(config: &serde_json::Value) -> bool {
     let has = |servers: Option<&serde_json::Map<String, serde_json::Value>>| {
-        servers.is_some_and(|servers| servers.keys().any(|name| name.contains("opendraw")))
+        servers.is_some_and(|servers| servers.keys().any(|name| name.contains("crtalo")))
     };
     has(config["mcp"]["servers"].as_object()) || has(config["mcp"].as_object())
 }
 
-/// Whether the OpenCode config names an OpenDraw MCP server. Only the names are read; no token is read or sent.
+/// Whether the OpenCode config names a Crtalo MCP server. Only the names are read; no token is read or sent.
 /// OPENCODE_CONFIG comes first when it is set, as it does for OpenCode itself.
 fn opencode_check(dirs: &Dirs) -> Check {
     let explicit = std::env::var_os("OPENCODE_CONFIG")
@@ -346,27 +346,27 @@ fn opencode_check(dirs: &Dirs) -> Check {
         return check(
             "opencode",
             Level::Warn,
-            "OpenCode has no config that names OpenDraw",
-            Some("Connect OpenCode from OpenDraw: Settings, OpenCode connection."),
+            "OpenCode has no config that names Crtalo",
+            Some("Connect OpenCode from Crtalo: Settings, OpenCode connection."),
         );
     };
     let text = fs::read_to_string(file).unwrap_or_default();
     match setup_assistant::parse_jsonc(&text) {
         Ok(parsed) => {
-            let named = names_opendraw(&parsed.value);
+            let named = names_crtalo(&parsed.value);
             if named {
                 check(
                     "opencode",
                     Level::Ok,
-                    "OpenCode's config names the OpenDraw MCP server",
+                    "OpenCode's config names the Crtalo MCP server",
                     None,
                 )
             } else {
                 check(
                     "opencode",
                     Level::Warn,
-                    format!("{} does not name the OpenDraw MCP server", file.display()),
-                    Some("Connect OpenCode from OpenDraw: Settings, OpenCode connection."),
+                    format!("{} does not name the Crtalo MCP server", file.display()),
+                    Some("Connect OpenCode from Crtalo: Settings, OpenCode connection."),
                 )
             }
         }
@@ -445,19 +445,19 @@ pub fn render(checks: &[Check]) -> Vec<String> {
 
 #[cfg(test)]
 mod names_tests {
-    use super::names_opendraw;
+    use super::names_crtalo;
     use serde_json::json;
 
     #[test]
     fn finds_the_server_in_either_opencode_layout() {
-        assert!(names_opendraw(
-            &json!({"mcp": {"servers": {"opendraw-headless": {"type": "remote"}}}})
+        assert!(names_crtalo(
+            &json!({"mcp": {"servers": {"crtalo-headless": {"type": "remote"}}}})
         ));
-        assert!(names_opendraw(
-            &json!({"mcp": {"opendraw-headless": {"type": "remote"}}})
+        assert!(names_crtalo(
+            &json!({"mcp": {"crtalo-headless": {"type": "remote"}}})
         ));
-        assert!(!names_opendraw(&json!({"mcp": {"servers": {"slack": {}}}})));
-        assert!(!names_opendraw(&json!({"theme": "x"})));
+        assert!(!names_crtalo(&json!({"mcp": {"servers": {"slack": {}}}})));
+        assert!(!names_crtalo(&json!({"theme": "x"})));
     }
 }
 
@@ -486,10 +486,9 @@ mod tests {
 
     #[test]
     fn the_json_report_is_one_object_with_a_checks_list_of_id_status_summary_and_hint() {
-        let root =
-            std::env::temp_dir().join(format!("opendraw-doctor-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("crtalo-doctor-test-{}", std::process::id()));
         let env = PathEnv {
-            opendraw_home: Some(root.join("home")),
+            crtalo_home: Some(root.join("home")),
             xdg_runtime_dir: Some(root.join("run")),
             ..PathEnv::default()
         };

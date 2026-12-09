@@ -1,7 +1,7 @@
 # Replay scenes: a camera that follows the drawing
 
 Proposal, 2026-12-05; decisions confirmed the same day (section 10). Based on `main` at `483bc89` and the feature tour video
-(`~/Videos/opendraw-feature-tour-2026-12-05.mp4`, 2:08). Nothing in the code has been changed.
+(`~/Videos/crtalo-feature-tour-2026-12-05.mp4`, 2:08). Nothing in the code has been changed.
 
 ## 1. The problem
 
@@ -118,7 +118,7 @@ so all three show the same picture.
 
 **Suggest scenes** makes the showcase case one click. It groups content by spatial gaps: bounding boxes
 are grown by about 120 units and overlapping ones merged. The groups are ordered by their earliest element
-in the document, and each is fitted to the aspect. On the tour drawing (`opendraw-tour-source/full.json`)
+in the document, and each is fitted to the aspect. On the tour drawing (`crtalo-tour-source/full.json`)
 this should find the chapters, because each chapter was panned to empty space. You review the suggestion
 and edit it; nothing is applied silently.
 

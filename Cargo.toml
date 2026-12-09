@@ -1,11 +1,11 @@
 [package]
-name = "opendraw"
+name = "crtalo"
 version = "0.1.0"
 edition = "2024"
 description = "A local-first diagram and wireframe canvas"
 publish = false
-# `cargo run` keeps starting the app now that the package also builds the console shim `opendraw-cli`.
-default-run = "opendraw"
+# `cargo run` keeps starting the app now that the package also builds the console shim `crtalo-cli`.
+default-run = "crtalo"
 
 [dependencies]
 # rune-kit needs `syntax` for its built-in code highlighting (code cards) since it became an optional feature.

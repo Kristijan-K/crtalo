@@ -1,4 +1,4 @@
-//! `opendraw rollback`: puts back the build the updater kept. It restores a settings snapshot only when the data
+//! `crtalo rollback`: puts back the build the updater kept. It restores a settings snapshot only when the data
 //! is newer than the older build understands, asks that build to rewrite the skill and launcher entry, and
 //! restarts the service. Drawings are never migrated in bulk, so they need no restore.
 
@@ -13,7 +13,7 @@ use crate::service_manager::{self, Restart};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-const NOTHING_KEPT: &str = "There is nothing to roll back to: no earlier build is kept. OpenDraw keeps the build from before each install.";
+const NOTHING_KEPT: &str = "There is nothing to roll back to: no earlier build is kept. Crtalo keeps the build from before each install.";
 
 /// What a rollback put back.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -25,13 +25,13 @@ pub struct Rolled {
     pub fallback: bool,
 }
 
-/// Runs `opendraw rollback [--yes] [--json]`.
+/// Runs `crtalo rollback [--yes] [--json]`.
 pub fn run(args: &[String]) -> Result<(), String> {
     let (yes, json) = parse_args(args)?;
     let dirs = paths::current();
     let _lock = acquire_lock(&dirs)?;
     let manifest = manifest::load(&dirs)?.ok_or_else(|| {
-        "OpenDraw was not installed with `opendraw install`, so there is nothing to roll back."
+        "Crtalo was not installed with `crtalo install`, so there is nothing to roll back."
             .to_string()
     })?;
     let previous = manifest
@@ -45,7 +45,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if json || !terminal {
             return Err("This needs --yes: there is no terminal to ask in.".to_string());
         }
-        if !ask_yes_no(&format!("Roll back to OpenDraw {}?", previous.version)) {
+        if !ask_yes_no(&format!("Roll back to Crtalo {}?", previous.version)) {
             return Err("Cancelled. Nothing was changed.".to_string());
         }
     }
@@ -60,7 +60,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     match roll_back(&dirs, &exec, &ctx, &manifest, &mut reporter) {
         Ok(rolled) => {
             let text = format!(
-                "Rolled back to OpenDraw {}.\nOpenCode chats: run /reload.",
+                "Rolled back to Crtalo {}.\nOpenCode chats: run /reload.",
                 rolled.version
             );
             reporter.result(
@@ -91,7 +91,7 @@ fn parse_args(args: &[String]) -> Result<(bool, bool), String> {
             "--json" => json = true,
             other => {
                 return Err(format!(
-                    "Unknown option {other}. Usage: opendraw rollback [--yes] [--json]"
+                    "Unknown option {other}. Usage: crtalo rollback [--yes] [--json]"
                 ));
             }
         }
@@ -125,7 +125,7 @@ pub fn roll_back(
     if found > known {
         let chosen = pick_snapshot(&migrate::snapshots(&ctx.data), known).ok_or_else(|| {
             format!(
-                "Your settings are at data version {found}, which OpenDraw {} does not understand, and no snapshot from before that upgrade was found. Nothing was rolled back.",
+                "Your settings are at data version {found}, which Crtalo {} does not understand, and no snapshot from before that upgrade was found. Nothing was rolled back.",
                 previous.version
             )
         })?;
@@ -139,7 +139,7 @@ pub fn roll_back(
 
     reporter.phase(
         "switch",
-        &format!("Putting back OpenDraw {}...", previous.version),
+        &format!("Putting back Crtalo {}...", previous.version),
     );
     let installer = installer_program(&previous.path);
     let mut args = vec![
@@ -178,7 +178,7 @@ pub fn roll_back(
             reporter.warn(&format!("The service was not restarted: {reason}"))
         }
         Err(error) => reporter.warn(&format!(
-            "The service could not be restarted: {error}. Run opendraw service restart."
+            "The service could not be restarted: {error}. Run crtalo service restart."
         )),
     }
     Ok(Rolled {
@@ -229,7 +229,7 @@ pub fn known_data_version(exec: &dyn Exec, build: &Path) -> u32 {
 /// The program that runs `install` for a kept build. On Windows the console command beside it is preferred when present.
 fn installer_program(build: &Path) -> PathBuf {
     if cfg!(windows) {
-        let cli = build.with_file_name("opendraw-cli.exe");
+        let cli = build.with_file_name("crtalo-cli.exe");
         if cli.is_file() {
             return cli;
         }

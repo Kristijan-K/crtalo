@@ -116,10 +116,10 @@ Rules:
 - `src/view/style_panel.rs`: three brush buttons and new tooltips; `Tool::Highlighter` wants no brush row.
 - `src/tutorial_demo.rs`, `docs/tutorials.md`, README ("Tilt widens pencil and brush strokes"):
   drop Brush, describe the new marker/highlighter rule.
-- `skills/opendraw/hand-drawing.md` + `tools.md`: `brush` → `ink` (size 5–6 for bold outlines and
+- `skills/crtalo/hand-drawing.md` + `tools.md`: `brush` → `ink` (size 5–6 for bold outlines and
   for the finish-stage white highlights); `marker` = "solid flat line, on top"; colour areas use
   `fill` with style `marker` (unchanged) or `highlighter`.
-- `tests/golden_render.rs`: drop `brush` from `BRUSHES`; regenerate with `OPENDRAW_UPDATE_GOLDEN=1`
+- `tests/golden_render.rs`: drop `brush` from `BRUSHES`; regenerate with `CRTALO_UPDATE_GOLDEN=1`
   and inspect the new pictures by eye.
 
 ## Compatibility
@@ -128,7 +128,7 @@ Rules:
 - Old user marker strokes (no stage) move from "behind everything" to their drawing order and
   become opaque. AI colour passes are unaffected because they are in the colour/shade stages,
   which stay washes. Accepted: no per-file versioning.
-- Older OpenDraw builds open new files unchanged (no new enum values).
+- Older Crtalo builds open new files unchanged (no new enum values).
 
 ## Tests
 

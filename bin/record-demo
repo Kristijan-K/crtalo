@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Records the OpenDraw window, with its toolbar and panels, playing a script of clicks, drags and keys.
+# Records the Crtalo window, with its toolbar and panels, playing a script of clicks, drags and keys.
 #
-#   bin/record-demo DOCUMENT SCRIPT.json OUT.mp4 [extra opendraw flags]
+#   bin/record-demo DOCUMENT SCRIPT.json OUT.mp4 [extra crtalo flags]
 #   bin/record-demo demo/region/checkout-messy.rune-canvas.json demo/region/region-tidy.script.json /tmp/region.mp4
 #
 # DOCUMENT is a .rune-canvas.json file. SCRIPT is a Rune input script: a JSON list of events such as
@@ -15,7 +15,7 @@
 #
 # It needs a GPU, ffmpeg with libx264, and no display (it renders offscreen). The run is isolated: it
 # uses a scratch HOME, so it never reads your settings, never starts the AI client and never writes
-# next to your drawing. Set OPENDRAW to use another binary, SIZE (default 1280x800), THEME (light or
+# next to your drawing. Set CRTALO to use another binary, SIZE (default 1280x800), THEME (light or
 # dark) and FPS (default 30).
 set -euo pipefail
 
@@ -25,8 +25,8 @@ if [ "$#" -lt 3 ]; then
 fi
 document=$(realpath "$1"); script=$(realpath "$2"); out=$3; shift 3
 here=$(cd "$(dirname "$0")/.." && pwd)
-binary=${OPENDRAW:-$here/target/release/opendraw}
-[ -x "$binary" ] || binary=$here/target/debug/opendraw
+binary=${CRTALO:-$here/target/release/crtalo}
+[ -x "$binary" ] || binary=$here/target/debug/crtalo
 [ -x "$binary" ] || { echo "build first: cargo build --locked" >&2; exit 1; }
 [ -f "$document" ] && [ -f "$script" ] || { echo "document or script not found" >&2; exit 1; }
 [ ! -e "$out" ] || { echo "$out exists; choose a new file" >&2; exit 1; }

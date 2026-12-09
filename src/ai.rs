@@ -646,9 +646,9 @@ impl Client {
         }
         if !turn.follow_up {
             let mut body = json!({
-                "id":id,"title":"OpenDraw request","agent":turn.mode.agent(),
+                "id":id,"title":"Crtalo request","agent":turn.mode.agent(),
                 "location":{"directory":self.location},
-                "metadata":{"application":"opendraw","ephemeral":true},
+                "metadata":{"application":"crtalo","ephemeral":true},
                 "permissions":permissions(turn.mode)
             });
             if let Some(model_ref) = self.settings.model_ref()? {
@@ -824,7 +824,7 @@ impl Client {
                 .map_err(|_| "Invalid canvas preview path")?
                 .to_string();
             let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("png");
-            files.push(json!({"uri":uri,"name":format!("{name}.{extension}"),"description":format!("The frozen OpenDraw canvas: {what}")}));
+            files.push(json!({"uri":uri,"name":format!("{name}.{extension}"),"description":format!("The frozen Crtalo canvas: {what}")}));
         }
         let mut prompt = json!({"id":format!("msg_{}", Uuid::new_v4().simple()),"text":text});
         if !files.is_empty() {
@@ -848,7 +848,7 @@ fn config(location: &Path, port: u16) -> Value {
         .into_iter()
         .map(|mode| {
             let agent = json!({
-                "description": format!("OpenDraw canvas, {} mode", mode.name()),
+                "description": format!("Crtalo canvas, {} mode", mode.name()),
                 "mode": "primary",
                 "system": canvas_api::system(mode),
                 "steps": STEPS,
@@ -860,7 +860,7 @@ fn config(location: &Path, port: u16) -> Value {
     let token = format!("Bearer {{file:{}}}", location.join("token").display());
     json!({
         "$schema":"https://opencode.ai/config.json",
-        "mcp":{"servers":{"opendraw":{"type":"remote","url":format!("http://127.0.0.1:{port}/mcp"),"oauth":false,"codemode":false,"headers":{"Authorization":token}}}},
+        "mcp":{"servers":{"crtalo":{"type":"remote","url":format!("http://127.0.0.1:{port}/mcp"),"oauth":false,"codemode":false,"headers":{"Authorization":token}}}},
         "agents": agents
     })
 }
@@ -1063,7 +1063,7 @@ fn admit_and_archive(
     );
     if let Err(e) = result {
         let _ = request("post", &interrupt_path, None);
-        return Err(format!("Could not archive OpenDraw session: {e}"));
+        return Err(format!("Could not archive Crtalo session: {e}"));
     }
     if !active() {
         let _ = request("post", &interrupt_path, None);
@@ -1079,7 +1079,7 @@ fn finish_archive(
     match archive() {
         Ok(()) => (result, true),
         Err(e) => {
-            let warning = format!("Could not archive OpenDraw session; recovery will retry: {e}");
+            let warning = format!("Could not archive Crtalo session; recovery will retry: {e}");
             (
                 Err(match result {
                     Ok(()) => warning,
@@ -1098,7 +1098,7 @@ fn permissions(mode: Mode) -> Value {
         "canvas_layout_align",
         "canvas_apply_patch",
     ]) {
-        rules.push(json!({"action":format!("opendraw_{name}"),"resource":"*","effect":"allow"}));
+        rules.push(json!({"action":format!("crtalo_{name}"),"resource":"*","effect":"allow"}));
     }
     json!(rules)
 }
@@ -1220,10 +1220,8 @@ struct Body {
 
 impl Body {
     fn new() -> Result<Self, String> {
-        let path = std::env::temp_dir().join(format!(
-            "opendraw-response-{}.json",
-            Uuid::new_v4().simple()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("crtalo-response-{}.json", Uuid::new_v4().simple()));
         let mut options = fs::OpenOptions::new();
         options.read(true).write(true).create_new(true);
         #[cfg(unix)]
@@ -1299,7 +1297,7 @@ fn archive(settings: &Settings, id: &str) -> Result<(), String> {
     .map(|_| ())
 }
 
-/// Retry only markers written by a previous, no-longer-running OpenDraw instance.
+/// Retry only markers written by a previous, no-longer-running Crtalo instance.
 fn recover_owned_sessions(settings: &Settings) {
     let Ok(dirs) = fs::read_dir(crate::paths::state_dir()) else {
         return;
@@ -1403,7 +1401,7 @@ pub fn smoke() -> Result<(), String> {
         Request { document: Document::default(), revision: 0, selection: Vec::new(), pointer: [500.0, 360.0], window: [1200.0, 800.0], dark: false, text: "Create a simple left-to-right checkout diagram with three labelled boxes: Browser, Checkout API, Payments. Connect them with arrows.".into(), mode: Mode::Diagram, assets: None, region: None },
         tx, Arc::new(Mutex::new(None)),
     )?;
-    println!("OpenDraw live AI check started: {id}");
+    println!("Crtalo live AI check started: {id}");
     loop {
         match rx.recv_timeout(std::time::Duration::from_secs(180)) {
             Ok(Event::Preview { patch, .. }) => {
@@ -1595,9 +1593,9 @@ mod tests {
             assert_eq!(rules[0]["effect"], "deny");
             for name in mode.allowed() {
                 assert!(
-                    rules.iter().any(
-                        |r| r["action"] == format!("opendraw_{name}") && r["effect"] == "allow"
-                    )
+                    rules
+                        .iter()
+                        .any(|r| r["action"] == format!("crtalo_{name}") && r["effect"] == "allow")
                 );
             }
             for name in [
@@ -1608,14 +1606,14 @@ mod tests {
                 assert!(
                     rules
                         .iter()
-                        .any(|r| r["action"] == format!("opendraw_{name}"))
+                        .any(|r| r["action"] == format!("crtalo_{name}"))
                 );
             }
         }
         assert!(
             !permissions(Mode::Annotate)
                 .to_string()
-                .contains("opendraw_layout_align")
+                .contains("crtalo_layout_align")
         );
     }
 

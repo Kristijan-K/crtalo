@@ -1,12 +1,12 @@
 //! Autostart for the headless MCP service, so the service comes back after a login and an update
-//! can restart it. `opendraw service install|uninstall|restart|start|stop|status` drives it.
+//! can restart it. `crtalo service install|uninstall|restart|start|stop|status` drives it.
 //!
 //! The definitions are pure functions, so every kind is tested on every operating system. The
 //! commands go through `Runner`, so tests record what would run instead of running it. Every
 //! generated file carries `MANAGED_MARKER`. Once a person deletes the marker the file is theirs:
-//! OpenDraw never overwrites it, though install and restart still act on the service.
+//! Crtalo never overwrites it, though install and restart still act on the service.
 //!
-//! With `OPENDRAW_HOME` set (a scratch install), only the definition files are written. No command
+//! With `CRTALO_HOME` set (a scratch install), only the definition files are written. No command
 //! runs, so a scratch run never touches the real service manager.
 
 use crate::install::integrate::MANAGED_MARKER;
@@ -25,19 +25,19 @@ const MARKER_TAIL: &str =
 /// The same explanation for the XML files, whose marker is a comment.
 const XML_MARKER_TAIL: &str =
     "Delete this comment to keep your own changes; updates will then leave this file alone.";
-const SYSTEMD_UNIT: &str = "opendraw-headless.service";
-const LAUNCHD_LABEL: &str = "dev.opendraw.headless";
-const LAUNCHD_FILE: &str = "dev.opendraw.headless.plist";
-const TASK_NAME: &str = "OpenDraw Headless";
-const TASK_FILE: &str = "opendraw-headless.xml";
+const SYSTEMD_UNIT: &str = "crtalo-headless.service";
+const LAUNCHD_LABEL: &str = "app.crtalo.headless";
+const LAUNCHD_FILE: &str = "app.crtalo.headless.plist";
+const TASK_NAME: &str = "Crtalo Headless";
+const TASK_FILE: &str = "crtalo-headless.xml";
 /// The file in the state folder that launchd writes the service's output to.
 const LOG_FILE: &str = "service.log";
 /// Commands that register or start a service are given this long before they are abandoned.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
 const SCRATCH_NOTE: &str = "scratch home: not registered with the system";
-const NO_TOKEN: &str = "No service token yet. Create one in OpenDraw: Settings > OpenCode connection, or run `opendraw service install --create-token`.";
-const NOT_INSTALLED: &str = "The service is not installed. Run `opendraw service install` first.";
-const USAGE: &str = "Usage: opendraw service install [--port N] [--create-token] | uninstall | restart | start | stop | status";
+const NO_TOKEN: &str = "No service token yet. Create one in Crtalo: Settings > OpenCode connection, or run `crtalo service install --create-token`.";
+const NOT_INSTALLED: &str = "The service is not installed. Run `crtalo service install` first.";
+const USAGE: &str = "Usage: crtalo service install [--port N] [--create-token] | uninstall | restart | start | stop | status";
 
 /// The service manager on this operating system.
 #[allow(dead_code)] // Outside the tests only the current platform's kind is ever constructed.
@@ -152,7 +152,7 @@ pub fn install(dirs: &Dirs, spec: &ServiceSpec) -> Result<String, String> {
     install_with(&Ctx::current(dirs, &SystemRunner), spec)
 }
 
-/// Stops the service, unregisters it and removes the definition when OpenDraw owns it.
+/// Stops the service, unregisters it and removes the definition when Crtalo owns it.
 pub fn uninstall(dirs: &Dirs) -> Result<String, String> {
     uninstall_with(&Ctx::current(dirs, &SystemRunner))
 }
@@ -182,7 +182,7 @@ pub fn stop(dirs: &Dirs) -> Result<String, String> {
     stop_with(&Ctx::current(dirs, &SystemRunner))
 }
 
-/// The plain-English lines that `opendraw service status` prints, one fact per line.
+/// The plain-English lines that `crtalo service status` prints, one fact per line.
 pub fn report(dirs: &Dirs) -> Vec<String> {
     let kind = Kind::current();
     let scratch = scratch_home();
@@ -191,7 +191,7 @@ pub fn report(dirs: &Dirs) -> Vec<String> {
         Status::NotInstalled => {
             lines.push("The service is not installed.".into());
             lines.push(format!(
-                "Install it with `opendraw service install`; its definition would be {}.",
+                "Install it with `crtalo service install`; its definition would be {}.",
                 definition_path(kind, dirs).display()
             ));
         }
@@ -203,9 +203,9 @@ pub fn report(dirs: &Dirs) -> Vec<String> {
             lines.push("The service is installed.".into());
             lines.push(format!("Definition: {}", path.display()));
             lines.push(if customised {
-                "The definition is customised, so OpenDraw will not overwrite it.".into()
+                "The definition is customised, so Crtalo will not overwrite it.".into()
             } else {
-                "The definition is managed by OpenDraw.".into()
+                "The definition is managed by Crtalo.".into()
             });
             lines.push(if running {
                 "The service is running.".into()
@@ -238,7 +238,7 @@ pub fn report(dirs: &Dirs) -> Vec<String> {
     lines
 }
 
-/// Handles `opendraw service ...`. It returns None for any other command line, so the caller
+/// Handles `crtalo service ...`. It returns None for any other command line, so the caller
 /// carries on with the normal startup.
 pub fn run_cli(args: &[String]) -> Option<Result<(), String>> {
     if args.first().map(String::as_str) != Some("service") {
@@ -287,7 +287,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
     }
     if verb != "install" && (port.is_some() || create_token) {
         return Err(format!(
-            "--port and --create-token apply to `opendraw service install` only. {USAGE}"
+            "--port and --create-token apply to `crtalo service install` only. {USAGE}"
         ));
     }
     match verb.as_str() {
@@ -431,7 +431,7 @@ fn systemd_text(spec: &ServiceSpec) -> String {
     format!(
         "# {MANAGED_MARKER}. {MARKER_TAIL}\n\
          [Unit]\n\
-         Description=OpenDraw headless drawing API and MCP\n\
+         Description=Crtalo headless drawing API and MCP\n\
          \n\
          [Service]\n\
          Type=simple\n\
@@ -505,7 +505,7 @@ fn task_text(spec: &ServiceSpec) -> String {
 <!-- {MANAGED_MARKER}. {XML_MARKER_TAIL} -->
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo>
-    <Description>OpenDraw headless drawing API and MCP. Starts when you log on and restarts after a failure.</Description>
+    <Description>Crtalo headless drawing API and MCP. Starts when you log on and restarts after a failure.</Description>
   </RegistrationInfo>
   <Triggers>
     <LogonTrigger>
@@ -617,14 +617,14 @@ fn systemd_port(text: &str) -> Option<u16> {
     None
 }
 
-/// Whether a hand-written systemd unit has the ExecStart OpenDraw would write, so OpenDraw can
+/// Whether a hand-written systemd unit has the ExecStart Crtalo would write, so Crtalo can
 /// adopt it. The comparison ignores whitespace only, so any other change keeps the file customised.
 fn adoptable(text: &str, spec: &ServiceSpec) -> bool {
     exec_start_value(text).is_some_and(|value| value == normalise(&exec_start(spec)))
 }
 
-/// Whether OpenDraw may rewrite a definition: it carries the marker, or it is a systemd unit that
-/// OpenDraw would have written for this spec.
+/// Whether Crtalo may rewrite a definition: it carries the marker, or it is a systemd unit that
+/// Crtalo would have written for this spec.
 fn owned(kind: Kind, text: &str, spec: &ServiceSpec) -> bool {
     text.contains(MANAGED_MARKER) || (kind == Kind::Systemd && adoptable(text, spec))
 }
@@ -738,7 +738,7 @@ fn current_uid() -> u32 {
 /// Whether this run is a scratch install. Any value counts, even a relative one, so a broken
 /// setting never lets a command reach the real service manager.
 fn scratch_home() -> bool {
-    std::env::var_os("OPENDRAW_HOME").is_some_and(|value| !value.is_empty())
+    std::env::var_os("CRTALO_HOME").is_some_and(|value| !value.is_empty())
 }
 
 fn definition_path(kind: Kind, dirs: &Dirs) -> PathBuf {
@@ -780,7 +780,7 @@ fn write_definition(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 /// The spec a status or uninstall check compares against. It uses the port the unit already has, so
-/// a unit installed on another port is still recognised as OpenDraw's.
+/// a unit installed on another port is still recognised as Crtalo's.
 fn status_spec(ctx: &Ctx, text: &str) -> ServiceSpec {
     ServiceSpec {
         launcher: ctx.dirs.launcher.clone(),
@@ -834,7 +834,7 @@ fn query(ctx: &Ctx, present: bool) -> (bool, bool) {
 fn status_with(ctx: &Ctx) -> Status {
     let path = definition_path(ctx.kind, ctx.dirs);
     let present = exists(&path);
-    // A file that cannot be read is reported as customised, because OpenDraw cannot prove it owns it.
+    // A file that cannot be read is reported as customised, because Crtalo cannot prove it owns it.
     let text = read_definition(&path).ok().flatten();
     let customised = present
         && text
@@ -896,7 +896,7 @@ fn install_with(ctx: &Ctx, spec: &ServiceSpec) -> Result<String, String> {
         .is_some_and(|text| !owned(ctx.kind, text, spec));
     let note = if customised {
         format!(
-            "Left {} alone: it is customised, so OpenDraw will not overwrite it.",
+            "Left {} alone: it is customised, so Crtalo will not overwrite it.",
             path.display()
         )
     } else {
@@ -945,7 +945,7 @@ fn uninstall_with(ctx: &Ctx) -> Result<String, String> {
         format!("Removed {}.", path.display())
     } else {
         format!(
-            "Left {} alone: it is customised, so OpenDraw did not remove it.",
+            "Left {} alone: it is customised, so Crtalo did not remove it.",
             path.display()
         )
     };
@@ -1046,7 +1046,7 @@ mod tests {
     impl TempRoot {
         fn new(name: &str) -> Self {
             let root = std::env::temp_dir()
-                .join(format!("opendraw-service-{name}-{}", uuid::Uuid::new_v4()));
+                .join(format!("crtalo-service-{name}-{}", uuid::Uuid::new_v4()));
             fs::create_dir_all(&root).expect("create the temporary folder");
             Self(root)
         }
@@ -1065,7 +1065,7 @@ mod tests {
             state: root.join("state"),
             cache: root.join("cache"),
             runtime: root.join("runtime"),
-            launcher: root.join("bin").join("opendraw"),
+            launcher: root.join("bin").join("crtalo"),
             bin_link: None,
             applications: root.join("applications"),
             icons: root.join("icons"),
@@ -1149,19 +1149,19 @@ mod tests {
     #[test]
     fn systemd_definition_matches_the_golden_text() {
         let spec = ServiceSpec {
-            launcher: PathBuf::from("/home/kkosu/.local/bin/opendraw"),
+            launcher: PathBuf::from("/home/kkosu/.local/bin/crtalo"),
             port: 7332,
-            token_file: PathBuf::from("/home/kkosu/.config/opendraw/service-token"),
-            log_file: PathBuf::from("/home/kkosu/.local/state/opendraw/service.log"),
+            token_file: PathBuf::from("/home/kkosu/.config/crtalo/service-token"),
+            log_file: PathBuf::from("/home/kkosu/.local/state/crtalo/service.log"),
             user: None,
         };
-        let expected = "# Managed by OpenDraw. Delete this line to keep your own changes; updates will then leave this file alone.\n\
+        let expected = "# Managed by Crtalo. Delete this line to keep your own changes; updates will then leave this file alone.\n\
 [Unit]\n\
-Description=OpenDraw headless drawing API and MCP\n\
+Description=Crtalo headless drawing API and MCP\n\
 \n\
 [Service]\n\
 Type=simple\n\
-ExecStart=/home/kkosu/.local/bin/opendraw --serve --port 7332 --token-file /home/kkosu/.config/opendraw/service-token\n\
+ExecStart=/home/kkosu/.local/bin/crtalo --serve --port 7332 --token-file /home/kkosu/.config/crtalo/service-token\n\
 Restart=on-failure\n\
 RestartSec=2s\n\
 \n\
@@ -1173,56 +1173,54 @@ WantedBy=default.target\n";
     #[test]
     fn launchd_definition_has_the_label_arguments_keepalive_and_logs() {
         let spec = ServiceSpec {
-            launcher: PathBuf::from("/Users/me/.local/bin/opendraw"),
+            launcher: PathBuf::from("/Users/me/.local/bin/crtalo"),
             port: 7340,
-            token_file: PathBuf::from(
-                "/Users/me/Library/Application Support/opendraw/service-token",
-            ),
-            log_file: PathBuf::from("/Users/me/Library/Application Support/opendraw/service.log"),
+            token_file: PathBuf::from("/Users/me/Library/Application Support/crtalo/service-token"),
+            log_file: PathBuf::from("/Users/me/Library/Application Support/crtalo/service.log"),
             user: None,
         };
         let text = definition_text(Kind::Launchd, &spec);
-        assert!(text.contains("<!-- Managed by OpenDraw. Delete this comment"));
-        assert!(text.contains("<string>dev.opendraw.headless</string>"));
+        assert!(text.contains("<!-- Managed by Crtalo. Delete this comment"));
+        assert!(text.contains("<string>app.crtalo.headless</string>"));
         assert!(text.contains(
-            "<string>/Users/me/.local/bin/opendraw</string>\n    <string>--serve</string>"
+            "<string>/Users/me/.local/bin/crtalo</string>\n    <string>--serve</string>"
         ));
         assert!(text.contains("<string>7340</string>"));
         assert!(text.contains(
-            "<string>/Users/me/Library/Application Support/opendraw/service-token</string>"
+            "<string>/Users/me/Library/Application Support/crtalo/service-token</string>"
         ));
         assert!(text.contains("<key>RunAtLoad</key>\n  <true/>"));
         assert!(text.contains("<key>SuccessfulExit</key>\n    <false/>"));
-        assert!(text.contains("<key>StandardOutPath</key>\n  <string>/Users/me/Library/Application Support/opendraw/service.log</string>"));
+        assert!(text.contains("<key>StandardOutPath</key>\n  <string>/Users/me/Library/Application Support/crtalo/service.log</string>"));
         assert!(text.contains("<key>StandardErrorPath</key>"));
     }
 
     #[test]
     fn xml_escapes_ampersands_and_brackets_in_paths() {
         let spec = ServiceSpec {
-            launcher: PathBuf::from("C:\\Tools & Co\\opendraw.exe"),
+            launcher: PathBuf::from("C:\\Tools & Co\\crtalo.exe"),
             port: 7332,
             token_file: PathBuf::from("C:\\Users\\me\\service-token"),
             log_file: PathBuf::from("C:\\state\\service.log"),
             user: Some("DESKTOP\\me".into()),
         };
         let text = definition_text(Kind::ScheduledTask, &spec);
-        assert!(text.contains("<Command>C:\\Tools &amp; Co\\opendraw.exe</Command>"));
+        assert!(text.contains("<Command>C:\\Tools &amp; Co\\crtalo.exe</Command>"));
         assert!(text.contains("<UserId>DESKTOP\\me</UserId>"));
     }
 
     #[test]
     fn task_definition_has_the_logon_trigger_and_restart_policy() {
         let spec = ServiceSpec {
-            launcher: PathBuf::from("C:\\Users\\me\\AppData\\Local\\OpenDraw\\bin\\opendraw.exe"),
+            launcher: PathBuf::from("C:\\Users\\me\\AppData\\Local\\Crtalo\\bin\\crtalo.exe"),
             port: 7332,
-            token_file: PathBuf::from("C:\\Users\\me\\AppData\\Roaming\\OpenDraw\\service-token"),
+            token_file: PathBuf::from("C:\\Users\\me\\AppData\\Roaming\\Crtalo\\service-token"),
             log_file: PathBuf::from("C:\\state\\service.log"),
             user: Some("DESKTOP\\me".into()),
         };
         let text = definition_text(Kind::ScheduledTask, &spec);
         assert!(text.starts_with("<?xml version=\"1.0\" encoding=\"UTF-16\"?>"));
-        assert!(text.contains("<!-- Managed by OpenDraw. Delete this comment"));
+        assert!(text.contains("<!-- Managed by Crtalo. Delete this comment"));
         assert!(text.contains("<LogonTrigger>"));
         assert!(text.contains("<MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>"));
         assert!(text.contains("<ExecutionTimeLimit>PT0S</ExecutionTimeLimit>"));
@@ -1230,13 +1228,13 @@ WantedBy=default.target\n";
         assert!(text.contains("<StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>"));
         assert!(text.contains("<Interval>PT1M</Interval>"));
         assert!(text.contains("<Count>3</Count>"));
-        assert!(text.contains("<Arguments>--serve --port 7332 --token-file C:\\Users\\me\\AppData\\Roaming\\OpenDraw\\service-token</Arguments>"));
+        assert!(text.contains("<Arguments>--serve --port 7332 --token-file C:\\Users\\me\\AppData\\Roaming\\Crtalo\\service-token</Arguments>"));
     }
 
     #[test]
     fn task_file_is_utf16_with_a_byte_order_mark_and_round_trips() {
         let spec = ServiceSpec {
-            launcher: PathBuf::from("C:\\opendraw.exe"),
+            launcher: PathBuf::from("C:\\crtalo.exe"),
             port: 7332,
             token_file: PathBuf::from("C:\\token"),
             log_file: PathBuf::from("C:\\log"),
@@ -1253,7 +1251,7 @@ WantedBy=default.target\n";
     #[test]
     fn arguments_with_spaces_are_quoted_for_each_platform() {
         let spec = ServiceSpec {
-            launcher: PathBuf::from("/home/me/My Apps/opendraw"),
+            launcher: PathBuf::from("/home/me/My Apps/crtalo"),
             port: 7332,
             token_file: PathBuf::from("/home/me/Open Draw/service-token"),
             log_file: PathBuf::from("/home/me/state/service.log"),
@@ -1261,14 +1259,14 @@ WantedBy=default.target\n";
         };
         assert_eq!(
             exec_start(&spec),
-            "\"/home/me/My Apps/opendraw\" --serve --port 7332 --token-file \"/home/me/Open Draw/service-token\""
+            "\"/home/me/My Apps/crtalo\" --serve --port 7332 --token-file \"/home/me/Open Draw/service-token\""
         );
         assert_eq!(systemd_word("a\"b c"), "\"a\\\"b c\"");
         assert_eq!(systemd_word("cost$5%"), "cost$$5%%");
         assert_eq!(systemd_word(""), "\"\"");
         assert_eq!(
-            windows_word("C:\\Program Files\\opendraw.exe"),
-            "\"C:\\Program Files\\opendraw.exe\""
+            windows_word("C:\\Program Files\\crtalo.exe"),
+            "\"C:\\Program Files\\crtalo.exe\""
         );
         assert_eq!(windows_word("7332"), "7332");
     }
@@ -1276,14 +1274,14 @@ WantedBy=default.target\n";
     #[test]
     fn a_hand_written_unit_with_the_same_exec_start_is_adopted() {
         let spec = ServiceSpec {
-            launcher: PathBuf::from("/home/kkosu/.local/bin/opendraw"),
+            launcher: PathBuf::from("/home/kkosu/.local/bin/crtalo"),
             port: 7332,
-            token_file: PathBuf::from("/home/kkosu/.config/opendraw/service-token"),
+            token_file: PathBuf::from("/home/kkosu/.config/crtalo/service-token"),
             log_file: PathBuf::from("/unused.log"),
             user: None,
         };
         // The hand-written unit the person already had: no marker, extra spaces and tabs.
-        let hand = "[Unit]\nDescription=my service\n\n[Service]\nExecStart=/home/kkosu/.local/bin/opendraw   --serve\t--port 7332 --token-file /home/kkosu/.config/opendraw/service-token\nRestart=always\n\n[Install]\nWantedBy=default.target\n";
+        let hand = "[Unit]\nDescription=my service\n\n[Service]\nExecStart=/home/kkosu/.local/bin/crtalo   --serve\t--port 7332 --token-file /home/kkosu/.config/crtalo/service-token\nRestart=always\n\n[Install]\nWantedBy=default.target\n";
         assert!(adoptable(hand, &spec));
         assert!(owned(Kind::Systemd, hand, &spec));
         // The same text on another port is the person's own choice, so it stays customised.
@@ -1297,7 +1295,7 @@ WantedBy=default.target\n";
         let marked = format!("# {MANAGED_MARKER}.\n{other_token}");
         assert!(owned(Kind::Systemd, &marked, &spec));
         // ExecStart in a different section does not count.
-        let wrong_section = "[Install]\nExecStart=/home/kkosu/.local/bin/opendraw --serve --port 7332 --token-file /home/kkosu/.config/opendraw/service-token\n";
+        let wrong_section = "[Install]\nExecStart=/home/kkosu/.local/bin/crtalo --serve --port 7332 --token-file /home/kkosu/.config/crtalo/service-token\n";
         assert!(!adoptable(wrong_section, &spec));
         assert_eq!(systemd_port(hand), Some(7332));
     }
@@ -1320,7 +1318,7 @@ WantedBy=default.target\n";
             recorder.lines(),
             vec![
                 "systemctl --user daemon-reload".to_string(),
-                "systemctl --user enable --now opendraw-headless.service".to_string(),
+                "systemctl --user enable --now crtalo-headless.service".to_string(),
             ]
         );
         assert!(message.contains("registered and running"));
@@ -1365,8 +1363,8 @@ WantedBy=default.target\n";
         assert_eq!(
             restart.lines(),
             vec![
-                "systemctl --user is-active opendraw-headless.service".to_string(),
-                "systemctl --user restart opendraw-headless.service".to_string(),
+                "systemctl --user is-active crtalo-headless.service".to_string(),
+                "systemctl --user restart crtalo-headless.service".to_string(),
             ]
         );
     }
@@ -1388,7 +1386,7 @@ WantedBy=default.target\n";
         let context = ctx(Kind::Systemd, &dirs, &recorder, false);
         install_with(&context, &spec_for(&dirs)).expect("install");
         let text = fs::read_to_string(&unit).expect("unit");
-        assert!(text.starts_with("# Managed by OpenDraw."));
+        assert!(text.starts_with("# Managed by Crtalo."));
         assert_eq!(
             status_with(&context),
             Status::Installed {
@@ -1414,7 +1412,7 @@ WantedBy=default.target\n";
         assert_eq!(
             recorder.lines(),
             vec![
-                "systemctl --user disable --now opendraw-headless.service".to_string(),
+                "systemctl --user disable --now crtalo-headless.service".to_string(),
                 "systemctl --user daemon-reload".to_string(),
             ]
         );
@@ -1442,7 +1440,7 @@ WantedBy=default.target\n";
         assert_eq!(
             recorder.lines(),
             vec![
-                "launchctl bootout gui/501/dev.opendraw.headless".to_string(),
+                "launchctl bootout gui/501/app.crtalo.headless".to_string(),
                 format!("launchctl bootstrap gui/501 {}", plist.display()),
             ]
         );
@@ -1462,7 +1460,7 @@ WantedBy=default.target\n";
             "launchctl print",
             output(
                 true,
-                "gui/501/dev.opendraw.headless = {\n\tstate = running\n}\n",
+                "gui/501/app.crtalo.headless = {\n\tstate = running\n}\n",
             ),
         );
         assert_eq!(
@@ -1475,7 +1473,7 @@ WantedBy=default.target\n";
         );
         assert_eq!(
             running.lines(),
-            vec!["launchctl print gui/501/dev.opendraw.headless".to_string()]
+            vec!["launchctl print gui/501/app.crtalo.headless".to_string()]
         );
         // With no file and no registration, the service is not installed.
         let absent = Recorder::default().replying("launchctl print", output(false, ""));
@@ -1501,8 +1499,8 @@ WantedBy=default.target\n";
         assert_eq!(
             recorder.lines(),
             vec![
-                "launchctl print gui/501/dev.opendraw.headless".to_string(),
-                "launchctl kickstart -k gui/501/dev.opendraw.headless".to_string(),
+                "launchctl print gui/501/app.crtalo.headless".to_string(),
+                "launchctl kickstart -k gui/501/app.crtalo.headless".to_string(),
             ]
         );
 
@@ -1510,7 +1508,7 @@ WantedBy=default.target\n";
         uninstall_with(&ctx(Kind::Launchd, &dirs, &removing, false)).expect("uninstall");
         assert_eq!(
             removing.lines(),
-            vec!["launchctl bootout gui/501/dev.opendraw.headless".to_string()]
+            vec!["launchctl bootout gui/501/app.crtalo.headless".to_string()]
         );
         assert!(!plist.exists());
     }
@@ -1533,10 +1531,10 @@ WantedBy=default.target\n";
             recorder.lines(),
             vec![
                 format!(
-                    "schtasks /Create /TN \"OpenDraw Headless\" /XML {} /F",
+                    "schtasks /Create /TN \"Crtalo Headless\" /XML {} /F",
                     xml.display()
                 ),
-                "schtasks /Run /TN \"OpenDraw Headless\"".to_string(),
+                "schtasks /Run /TN \"Crtalo Headless\"".to_string(),
             ]
         );
     }
@@ -1550,7 +1548,7 @@ WantedBy=default.target\n";
             "schtasks /Query",
             output(
                 true,
-                "Folder: \\\nHostName: PC\nTaskName: \\OpenDraw Headless\nStatus: Running\n",
+                "Folder: \\\nHostName: PC\nTaskName: \\Crtalo Headless\nStatus: Running\n",
             ),
         );
         assert_eq!(
@@ -1584,9 +1582,9 @@ WantedBy=default.target\n";
         assert_eq!(
             recorder.lines(),
             vec![
-                "schtasks /Query /TN \"OpenDraw Headless\" /FO LIST /V".to_string(),
-                "schtasks /End /TN \"OpenDraw Headless\"".to_string(),
-                "schtasks /Run /TN \"OpenDraw Headless\"".to_string(),
+                "schtasks /Query /TN \"Crtalo Headless\" /FO LIST /V".to_string(),
+                "schtasks /End /TN \"Crtalo Headless\"".to_string(),
+                "schtasks /Run /TN \"Crtalo Headless\"".to_string(),
             ]
         );
         let removing = Recorder::default();
@@ -1594,8 +1592,8 @@ WantedBy=default.target\n";
         assert_eq!(
             removing.lines(),
             vec![
-                "schtasks /End /TN \"OpenDraw Headless\"".to_string(),
-                "schtasks /Delete /TN \"OpenDraw Headless\" /F".to_string(),
+                "schtasks /End /TN \"Crtalo Headless\"".to_string(),
+                "schtasks /Delete /TN \"Crtalo Headless\" /F".to_string(),
             ]
         );
         assert!(!xml.exists());
@@ -1720,7 +1718,7 @@ WantedBy=default.target\n";
 
     #[test]
     fn command_line_quotes_arguments_with_spaces() {
-        let call = call("schtasks", &["/TN", "OpenDraw Headless", "/F"]);
-        assert_eq!(command_line(&call), "schtasks /TN \"OpenDraw Headless\" /F");
+        let call = call("schtasks", &["/TN", "Crtalo Headless", "/F"]);
+        assert_eq!(command_line(&call), "schtasks /TN \"Crtalo Headless\" /F");
     }
 }

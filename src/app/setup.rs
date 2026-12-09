@@ -170,7 +170,7 @@ impl SetupGuide {
             .and_then(|report| report.preview.as_ref())
             .map(|preview| preview.external_port)
             .unwrap_or(setup_assistant::DEFAULT_EXTERNAL_PORT);
-        format!("Send your local token to 127.0.0.1:{port} to verify it is OpenDraw?")
+        format!("Send your local token to 127.0.0.1:{port} to verify it is Crtalo?")
     }
 
     fn paths(&self) -> Option<&SetupPaths> {
@@ -225,7 +225,7 @@ impl SetupGuide {
     pub fn copy_text(&self) -> Option<String> {
         let preview = self.preview()?;
         let mut text =
-            String::from("OpenDraw: connect a chat app to the local headless MCP service.\n\n");
+            String::from("Crtalo: connect a chat app to the local headless MCP service.\n\n");
         text.push_str(&self.instructions());
         text.push_str("\nMerge this into the OpenCode V2 configuration under mcp.servers:\n");
         text.push_str(&preview.fragment);
@@ -375,7 +375,7 @@ impl AppState {
         self.setup.events = Some(rx);
         let waker = self.waker.clone();
         let spawned = std::thread::Builder::new()
-            .name("opendraw-setup-check".into())
+            .name("crtalo-setup-check".into())
             .spawn(move || {
                 let report = work();
                 let _ = tx.send(Event::Report(Box::new(report)));
@@ -428,7 +428,7 @@ impl AppState {
         self.setup.events = Some(rx);
         let waker = self.waker.clone();
         let spawned = std::thread::Builder::new()
-            .name("opendraw-setup-start".into())
+            .name("crtalo-setup-start".into())
             .spawn(move || {
                 let result =
                     setup_assistant::create_token(&paths, UserConsent::after_explicit_approval())
@@ -519,9 +519,9 @@ mod tests {
             data_home: "/home/t/.local/share".into(),
             opencode_config_dir: "/home/t/.config/opencode".into(),
             opencode_config_candidates: vec!["/home/t/.config/opencode/opencode.json".into()],
-            token_path: "/home/t/.config/opendraw/token".into(),
-            data_dir: "/home/t/.local/share/opendraw".into(),
-            executable: "/usr/bin/opendraw".into(),
+            token_path: "/home/t/.config/crtalo/token".into(),
+            data_dir: "/home/t/.local/share/crtalo".into(),
+            executable: "/usr/bin/crtalo".into(),
         }
     }
 
@@ -557,9 +557,9 @@ mod tests {
         for (probe, expected) in [
             (
                 ServiceReachability::Authenticated {
-                    server_name: "opendraw-headless".into(),
+                    server_name: "crtalo-headless".into(),
                 },
-                "Connected to opendraw-headless on 127.0.0.1:7332.",
+                "Connected to crtalo-headless on 127.0.0.1:7332.",
             ),
             (
                 ServiceReachability::TokenRejected,
@@ -600,10 +600,10 @@ mod tests {
             "Creates an owner-only token file (0600, reused if present) and starts the local MCP service on 127.0.0.1:7332. Does not edit OpenCode config."
         );
         assert!(!start.contains("--token-file"), "no wall of CLI flags");
-        assert!(!start.contains("/usr/bin/opendraw"), "no raw paths");
+        assert!(!start.contains("/usr/bin/crtalo"), "no raw paths");
         assert_eq!(
             s.setup.verify_warning(),
-            "Send your local token to 127.0.0.1:7332 to verify it is OpenDraw?"
+            "Send your local token to 127.0.0.1:7332 to verify it is Crtalo?"
         );
         assert!(!s.setup.starting(), "reviewing starts nothing");
         assert!(!s.setup.verifying(), "reviewing sends nothing");

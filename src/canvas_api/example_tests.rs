@@ -37,7 +37,7 @@ fn replay(example: &str) -> (Document, Vec<String>) {
 #[test]
 fn the_sales_chart_example_replays_and_its_ids_stay_apart_from_its_groups() {
     let (document, ran) = replay(include_str!(
-        "../../skills/opendraw/examples/sales-chart.json"
+        "../../skills/crtalo/examples/sales-chart.json"
     ));
     assert!(ran.iter().any(|t| t == "callouts"), "{ran:?}");
     assert!(ran.iter().any(|t| t == "pins"), "{ran:?}");

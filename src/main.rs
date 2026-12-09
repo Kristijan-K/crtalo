@@ -71,7 +71,7 @@ fn main() {
     // Answered before anything else, so neither flag starts Rune or needs a display.
     match std::env::args().nth(1).as_deref() {
         Some("--version" | "-V") => {
-            println!("opendraw {}", version::long());
+            println!("crtalo {}", version::long());
             return;
         }
         // Hidden: the release tooling compares this digest to decide whether chats need `/reload`.
@@ -95,7 +95,7 @@ fn main() {
                 // Name the command that was typed: install's handler also runs update, rollback,
                 // uninstall and doctor.
                 let typed = args.first().map(String::as_str).unwrap_or(name);
-                eprintln!("OpenDraw {typed}: {e}");
+                eprintln!("Crtalo {typed}: {e}");
                 std::process::exit(1);
             }
             return;
@@ -103,14 +103,14 @@ fn main() {
     }
     if std::env::args().any(|a| a == "--serve") {
         if let Err(e) = service::run() {
-            eprintln!("OpenDraw service: {e}");
+            eprintln!("Crtalo service: {e}");
             std::process::exit(1);
         }
         return;
     }
     if let Some(result) = canvas_api::segments::run(&args) {
         if let Err(e) = result {
-            eprintln!("OpenDraw video: {e}");
+            eprintln!("Crtalo video: {e}");
             std::process::exit(1);
         }
         return;
@@ -125,21 +125,21 @@ fn main() {
                 let _ = app::annotate::PENDING.set(bytes);
             }
             Err(e) => {
-                eprintln!("OpenDraw: {e}");
+                eprintln!("Crtalo: {e}");
                 std::process::exit(2);
             }
         }
     }
     if let Some(result) = export::files::run(&args) {
         if let Err(e) = result {
-            eprintln!("OpenDraw export: {e}");
+            eprintln!("Crtalo export: {e}");
             std::process::exit(1);
         }
         return;
     }
     if std::env::args().any(|a| a == "--smoke-ai") {
         if let Err(e) = ai::smoke() {
-            eprintln!("OpenDraw live AI check: {e}");
+            eprintln!("Crtalo live AI check: {e}");
             std::process::exit(1);
         }
         return;
@@ -147,7 +147,7 @@ fn main() {
     #[cfg(target_os = "linux")]
     linux_backend::prefer_tablet_backend();
     if tablet::enabled() && !tablet::start() {
-        eprintln!("OpenDraw: no pen pressure, tilt or eraser (it needs an X server and a tablet)");
+        eprintln!("Crtalo: no pen pressure, tilt or eraser (it needs an X server and a tablet)");
     }
     // A Windows update moves the old executable aside; remove those copies now that this one is running.
     #[cfg(windows)]
@@ -156,7 +156,7 @@ fn main() {
     if !rune::is_headless() {
         migrate::on_startup();
     }
-    rune::set_app_id("opendraw");
+    rune::set_app_id("crtalo");
     // A transparent picture needs a transparent surface. Bad flags are reported by the app state.
     let transparent = rune::is_headless()
         && app::headless::Headless::parse(&std::env::args().skip(1).collect::<Vec<_>>())
@@ -171,7 +171,7 @@ fn main() {
             "Inter",
             "JetBrains Mono, JetBrainsMono Nerd Font, JetBrainsMono NF, ui-monospace",
         ),
-        ..AppSpec::new("OpenDraw", (1200.0, 800.0), app::AppState::new, view::view)
+        ..AppSpec::new("Crtalo", (1200.0, 800.0), app::AppState::new, view::view)
     };
     let mut app = rune::App::new(spec)
         .on_close_request(app::close_request)

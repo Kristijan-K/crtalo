@@ -1,4 +1,4 @@
-# OpenDraw next: drawing like a hand, and the editor it is missing
+# Crtalo next: drawing like a hand, and the editor it is missing
 
 Proposal, 2026-12-03. Based on `main` at `9065498`, the fox MCP run and the two in-editor fish runs. Nothing in the repo has been changed.
 
@@ -7,7 +7,7 @@ Proposal, 2026-12-03. Based on `main` at `9065498`, the fox MCP run and the two 
 | | |
 |---|---|
 | **Today.** The fox from the MCP test, as rendered. | **Same model points**, new ink engine. The line now reads as a hand; the drawing is still wrong. |
-| **Staged plan + ink engine** (prototype). | **Same strokes drawn by the real OpenDraw binary**, as 5,544 variable-width segments. Rune needs no GPU work. |
+| **Staged plan + ink engine** (prototype). | **Same strokes drawn by the real Crtalo binary**, as 5,544 variable-width segments. Rune needs no GPU work. |
 
 
 Prototype replay, 18 s. Construction, contour, detail, marker colour, shade.
@@ -64,7 +64,7 @@ One pure function, used by the window, PNG, replay and exports: `ink(stroke, han
 6. **Colouring.** `fill_style: none | solid | hatch | marker`. Hatch and marker generate zig-zag passes that stay slightly inside the line, so colouring replays as strokes.
 7. **Lettering.** A single-stroke font for handwritten text, so labels are written letter by letter instead of popping in.
 
-**Hands:** `clean` (diagrams), `careful`, `sketch`, `loose`, and **`mine`**: draw six calibration strokes once and OpenDraw measures your speed, wobble, overshoot, taper and slant. AI drawings then come out in your hand.
+**Hands:** `clean` (diagrams), `careful`, `sketch`, `loose`, and **`mine`**: draw six calibration strokes once and Crtalo measures your speed, wobble, overshoot, taper and slant. AI drawings then come out in your hand.
 
 **Replay** runs at 30 fps with a real pencil, marker or pen cursor with a shadow that lifts between strokes. To hit a target duration it shortens pauses first and only then speeds up the hand. `natural` keeps true timing.
 
@@ -91,7 +91,7 @@ All stages belong to one run and commit as **one undo step**, as today. The mode
 | `export {png, svg, pdf, mp4, gif}` | Theme, background, crop-to-content and scale are explicit. |
 | `list`, `open_in_editor` | Find earlier drawings, open one in the app. |
 
-`create_drawing` stays for compatibility and simple diagrams. Add MCP `prompts` and a `opendraw://guide/drawing` resource with craft rules: big masses first, far to near, hidden lines are not drawn, light source, 30–90 strokes for an animal, always colour when asked, always `look` before finishing. Reject unknown fields with "did you mean `stroke`?", and report every bad element at once.
+`create_drawing` stays for compatibility and simple diagrams. Add MCP `prompts` and a `crtalo://guide/drawing` resource with craft rules: big masses first, far to near, hidden lines are not drawn, light source, 30–90 strokes for an animal, always colour when asked, always `look` before finishing. Reject unknown fields with "did you mean `stroke`?", and report every bad element at once.
 
 ### Four modes instead of Generate and Beautify
 
@@ -149,7 +149,7 @@ Paste at the pointer. Detect, insert the best guess, then show a small chooser t
 
 | Pasted | Becomes |
 |---|---|
-| OpenDraw or Excalidraw JSON | Editable elements |
+| Crtalo or Excalidraw JSON | Editable elements |
 | PNG, screenshot, image file | Image |
 | SVG | Editable paths, or picture |
 | Mermaid, SQL DDL, docker-compose, OpenAPI | Editable diagram, bound arrows, auto layout |
@@ -166,7 +166,7 @@ Paste at the pointer. Detect, insert the best guess, then show a small chooser t
 
 ## 6. More
 
-- **Omarchy capture:** `opendraw annotate -` reads a PNG from stdin, so `grim -g "$(slurp)" - | opendraw annotate -` can be one keybinding. Copy result on close.
+- **Omarchy capture:** `crtalo annotate -` reads a PNG from stdin, so `grim -g "$(slurp)" - | crtalo annotate -` can be one keybinding. Copy result on close.
 - **Presentation:** frames as slides, replay a stage per click, laser that fades.
 - **Voice-over:** record narration while drawing, export one MP4.
 - **Stroke library:** save a drawing as a stamp ("my server icon") that AI may also use.

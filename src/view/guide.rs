@@ -25,8 +25,8 @@ pub(super) fn welcome(_s: &AppState, w: f32, h: f32, p: &Palette) -> El {
         .padding(22.0)
         .gap(10.0)
         .role("dialog")
-        .label("Welcome to OpenDraw")
-        .child(title(p, "Welcome to OpenDraw"))
+        .label("Welcome to Crtalo")
+        .child(title(p, "Welcome to Crtalo"))
         .child(
             text("Sketch, diagram, and annotate — all stored locally.")
                 .font(type_::BODY)

@@ -101,7 +101,7 @@ pub(super) struct Actions {
     pub(super) next_model: fn(&mut AppState),
     /// Try the next variant of the chosen model.
     pub(super) next_variant: fn(&mut AppState),
-    /// Save the model and server in OpenDraw's settings.
+    /// Save the model and server in Crtalo's settings.
     pub(super) save_settings: fn(&mut AppState),
     /// Run the MCP preflight again and update the status the caller passes in.
     pub(super) check_mcp: fn(&mut AppState),
@@ -261,7 +261,7 @@ fn footer(p: &Palette, wizard: &SetupWizard<'_>, step: usize) -> El {
             .child(
                 button(p, "Skip", false)
                     .key("setup-skip")
-                    .help("Leave the guide; OpenDraw draws without AI")
+                    .help("Leave the guide; Crtalo draws without AI")
                     .on_press(wizard.actions.skip),
             )
             .child(
@@ -392,7 +392,7 @@ fn model_body(wizard: &SetupWizard<'_>, p: &Palette, compact: bool) -> El {
         actions.child(el().grow(1.0)).child(
             button(p, "Save", true)
                 .key("setup-save-model")
-                .help("Keep this model and server in OpenDraw's settings")
+                .help("Keep this model and server in Crtalo's settings")
                 .on_press(wizard.actions.save_settings),
         ),
     )
@@ -443,7 +443,7 @@ fn model_status_text(message: &str) -> String {
 fn chat_body(wizard: &SetupWizard<'_>, p: &Palette) -> El {
     let mut body = col().key("setup-chat-body").gap(9.0).w_full().child(note(
         p,
-        "Connect external chats (like OpenCode) via OpenDraw's local MCP service.",
+        "Connect external chats (like OpenCode) via Crtalo's local MCP service.",
     ));
     if let Some(status) = status_line(p, "setup-mcp-status", "Connection", wizard.mcp_status) {
         body = body.child(status);
@@ -604,7 +604,7 @@ fn chat_body(wizard: &SetupWizard<'_>, p: &Palette) -> El {
     body.child(
         small(
             p,
-            "Live drawing in this window stays off until you allow it. OpenDraw never edits your chat config.",
+            "Live drawing in this window stays off until you allow it. Crtalo never edits your chat config.",
         )
         .key("setup-chat-note")
         .wrap()
@@ -724,7 +724,7 @@ mod tests {
     }
 
     fn copied(_s: &mut AppState, tx: &mut Tx) {
-        tx.copy("opendraw setup instructions");
+        tx.copy("crtalo setup instructions");
     }
 
     fn nothing(_s: &mut AppState) {}
@@ -808,7 +808,7 @@ mod tests {
             model_caption: "2 of 6 · Model name",
             model_ready: Some(true),
             mcp_status: "Local service ready on 127.0.0.1:7332",
-            mcp_preview: "{\"opendraw\":{\"url\":\"http://127.0.0.1:7332/mcp\"}}",
+            mcp_preview: "{\"crtalo\":{\"url\":\"http://127.0.0.1:7332/mcp\"}}",
             mcp_start_info: "Create or reuse a private token, then start the service. No config is changed.",
             mcp_start_confirmation: s.edit_id.as_deref() == Some("review-start"),
             mcp_start_busy: false,
@@ -824,7 +824,7 @@ mod tests {
     /// The wizard alone, in a full-window root so the harness knows the window size.
     fn test_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> El {
         let layout = cx.layout("root").unwrap_or([0.0, 0.0, 1200.0, 800.0]);
-        let p = Palette::from_chrome(&Chrome::opendraw(false));
+        let p = Palette::from_chrome(&Chrome::crtalo(false));
         el().key("root")
             .w_full()
             .h_full()
@@ -836,7 +836,7 @@ mod tests {
     /// The same page with every optional string absent.
     fn bare_view(s: &AppState, cx: &mut rune::Cx<AppState>) -> El {
         let layout = cx.layout("root").unwrap_or([0.0, 0.0, 1200.0, 800.0]);
-        let p = Palette::from_chrome(&Chrome::opendraw(false));
+        let p = Palette::from_chrome(&Chrome::crtalo(false));
         let wizard = SetupWizard {
             opencode_status: "",
             model_status: "",
@@ -939,7 +939,7 @@ mod tests {
             rt.elements().iter().any(|e| e
                 .text
                 .as_deref()
-                .is_some_and(|t| t.contains("OpenDraw's local MCP service"))),
+                .is_some_and(|t| t.contains("Crtalo's local MCP service"))),
             "one short line introduces the page"
         );
         assert!(
@@ -1031,7 +1031,7 @@ mod tests {
             state(),
             |s: &AppState, cx: &mut rune::Cx<AppState>| {
                 let layout = cx.layout("root").unwrap_or([0.0, 0.0, 1200.0, 800.0]);
-                let p = Palette::from_chrome(&Chrome::opendraw(false));
+                let p = Palette::from_chrome(&Chrome::crtalo(false));
                 let wizard = SetupWizard {
                     model_ready: Some(false),
                     ..wizard_for(s)
@@ -1114,7 +1114,7 @@ mod tests {
             state(),
             |s: &AppState, cx: &mut rune::Cx<AppState>| {
                 let layout = cx.layout("root").unwrap_or([0.0, 0.0, 1200.0, 800.0]);
-                let p = Palette::from_chrome(&Chrome::opendraw(false));
+                let p = Palette::from_chrome(&Chrome::crtalo(false));
                 let wizard = SetupWizard {
                     model_status: "Models unavailable: Cannot run opencode: No such file or directory (os error 2)",
                     ..wizard_for(s)

@@ -11,10 +11,10 @@ use std::sync::OnceLock;
 /// The version from `Cargo.toml`, the single source for `--version` and the MCP `serverInfo`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The short git commit of the build, or "unknown" when the build had no git repository.
-pub const COMMIT: &str = env!("OPENDRAW_GIT_COMMIT");
+pub const COMMIT: &str = env!("CRTALO_GIT_COMMIT");
 /// The Rust target triple the binary was built for, such as "x86_64-unknown-linux-gnu".
 #[allow(dead_code)] // Read by the installer and updater, which come in a later change.
-pub const TARGET: &str = env!("OPENDRAW_TARGET");
+pub const TARGET: &str = env!("CRTALO_TARGET");
 /// The signers that may sign release tags, in the OpenSSH allowed_signers format.
 #[allow(dead_code)] // Read by the updater's tag check, which comes in a later change.
 pub const ALLOWED_SIGNERS: &str = include_str!("../release/allowed_signers");
@@ -151,9 +151,9 @@ mod tests {
             "# header only\n\n   \n# another comment\n"
         ));
         assert!(signers_have_entries(
-            "# header\nopendraw-release ssh-ed25519 AAAAC3 key\n"
+            "# header\ncrtalo-release ssh-ed25519 AAAAC3 key\n"
         ));
-        assert!(signers_have_entries("opendraw-release ssh-ed25519 AAAAC3"));
+        assert!(signers_have_entries("crtalo-release ssh-ed25519 AAAAC3"));
     }
 
     #[test]

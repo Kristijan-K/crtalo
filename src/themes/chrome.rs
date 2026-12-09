@@ -24,8 +24,8 @@ pub const MUTED_CONTRAST: f32 = 4.5;
 pub const ACCENT_CONTRAST: f32 = 3.0;
 
 impl Chrome {
-    /// OpenDraw's own light and dark palettes, exactly as the window has always drawn them.
-    pub fn opendraw(dark: bool) -> Self {
+    /// Crtalo's own light and dark palettes, exactly as the window has always drawn them.
+    pub fn crtalo(dark: bool) -> Self {
         if dark {
             Self {
                 dark,

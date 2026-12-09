@@ -259,7 +259,7 @@ mod tests {
 
     fn folder_with(tag: &str, asset: &str, bytes: &[u8]) -> (PathBuf, Vec<u8>) {
         let dir = std::env::temp_dir().join(format!(
-            "opendraw-picture-{tag}-{}",
+            "crtalo-picture-{tag}-{}",
             uuid::Uuid::new_v4().simple()
         ));
         std::fs::create_dir_all(&dir).unwrap();

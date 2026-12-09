@@ -1,4 +1,4 @@
-//! Pen pressure, tilt and the eraser end. Rune reports none of these, so with `OPENDRAW_PRESSURE=1` and an
+//! Pen pressure, tilt and the eraser end. Rune reports none of these, so with `CRTALO_PRESSURE=1` and an
 //! X server (XWayland for a tablet), XInput2 raw events supply them. Pressure and tilt are kept with their
 //! arrival time and a pen stroke takes the nearest one for each of its points. The eraser end of a pen is a
 //! device of its own: while its tip is down, pointer gestures erase. Off by default, and inert without a pen.
@@ -27,7 +27,7 @@ thread_local! {
 /// XInput2, so every other platform reports false and never starts the reader.
 #[cfg(target_os = "linux")]
 pub fn enabled() -> bool {
-    std::env::var_os("OPENDRAW_PRESSURE").is_some_and(|v| v == "1")
+    std::env::var_os("CRTALO_PRESSURE").is_some_and(|v| v == "1")
 }
 
 /// Whether the environment asked for pressure, tilt and the eraser end. Always false off Linux, where no

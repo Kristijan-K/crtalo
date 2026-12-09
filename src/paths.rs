@@ -1,5 +1,5 @@
-//! Where OpenDraw keeps its files on each operating system. Every module asks this one place, so
-//! the rules for XDG variables, macOS and Windows folders and the scratch `OPENDRAW_HOME` live
+//! Where Crtalo keeps its files on each operating system. Every module asks this one place, so
+//! the rules for XDG variables, macOS and Windows folders and the scratch `CRTALO_HOME` live
 //! together. Linux results are the same as the XDG rules the app always used.
 //!
 //! `resolve` is pure: it takes the raw inputs and the platform as parameters, so the tests can
@@ -33,8 +33,8 @@ impl Platform {
 /// to ignore them. `resolve` applies the same rule to every field it reads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PathEnv {
-    /// `OPENDRAW_HOME`, which puts every OpenDraw folder under one absolute root.
-    pub opendraw_home: Option<PathBuf>,
+    /// `CRTALO_HOME`, which puts every Crtalo folder under one absolute root.
+    pub crtalo_home: Option<PathBuf>,
     pub xdg_config_home: Option<PathBuf>,
     pub xdg_data_home: Option<PathBuf>,
     pub xdg_state_home: Option<PathBuf>,
@@ -67,7 +67,7 @@ impl PathEnv {
             }
         });
         Self {
-            opendraw_home: abs_var("OPENDRAW_HOME"),
+            crtalo_home: abs_var("CRTALO_HOME"),
             xdg_config_home: abs_var("XDG_CONFIG_HOME"),
             xdg_data_home: abs_var("XDG_DATA_HOME"),
             xdg_state_home: abs_var("XDG_STATE_HOME"),
@@ -81,18 +81,18 @@ impl PathEnv {
     }
 }
 
-/// The folders OpenDraw uses on one machine. Every path is absolute when the inputs are.
+/// The folders Crtalo uses on one machine. Every path is absolute when the inputs are.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Dirs {
     pub config: PathBuf,
     pub data: PathBuf,
     pub state: PathBuf,
     pub cache: PathBuf,
-    /// The per-user runtime folder: `XDG_RUNTIME_DIR` when set, else `temp/opendraw`.
+    /// The per-user runtime folder: `XDG_RUNTIME_DIR` when set, else `temp/crtalo`.
     pub runtime: PathBuf,
     /// The stable installed binary that launchers and services start.
     pub launcher: PathBuf,
-    /// macOS only: a `~/.local/bin/opendraw` symlink to the launcher, for command-line use.
+    /// macOS only: a `~/.local/bin/crtalo` symlink to the launcher, for command-line use.
     pub bin_link: Option<PathBuf>,
     /// The launcher-entry folder: `.desktop` files, `~/Applications`, or the Start-menu programs.
     pub applications: PathBuf,
@@ -131,19 +131,19 @@ fn absolute(value: &Option<PathBuf>) -> Option<PathBuf> {
 
 fn binary_name(platform: Platform) -> &'static str {
     if platform == Platform::Windows {
-        "opendraw.exe"
+        "crtalo.exe"
     } else {
-        "opendraw"
+        "crtalo"
     }
 }
 
 /// The runtime folder rule, shared by `resolve` and the fallback in `current`.
 fn runtime_of(env: &PathEnv) -> Option<PathBuf> {
     absolute(&env.xdg_runtime_dir)
-        .or_else(|| absolute(&env.temp_dir).map(|temp| temp.join("opendraw")))
+        .or_else(|| absolute(&env.temp_dir).map(|temp| temp.join("crtalo")))
 }
 
-/// Works out every OpenDraw folder from the raw inputs. This is pure: it never reads the
+/// Works out every Crtalo folder from the raw inputs. This is pure: it never reads the
 /// environment. Errors name the missing input and never repeat a path.
 pub fn resolve(env: &PathEnv, platform: Platform) -> Result<Dirs, String> {
     let runtime = runtime_of(env).ok_or_else(|| {
@@ -151,9 +151,9 @@ pub fn resolve(env: &PathEnv, platform: Platform) -> Result<Dirs, String> {
     })?;
     let home = absolute(&env.home);
 
-    // OPENDRAW_HOME puts everything under one root on every platform, and the XDG variables do
+    // CRTALO_HOME puts everything under one root on every platform, and the XDG variables do
     // not apply to it. Scratch runs and tests use it so the real system is never touched.
-    if let Some(root) = absolute(&env.opendraw_home) {
+    if let Some(root) = absolute(&env.crtalo_home) {
         let integration = root.join("integration");
         return Ok(Dirs {
             config: root.join("config"),
@@ -172,13 +172,13 @@ pub fn resolve(env: &PathEnv, platform: Platform) -> Result<Dirs, String> {
     }
 
     let home = home.ok_or_else(|| {
-        "No home folder is known. Set HOME (or USERPROFILE on Windows), or set OPENDRAW_HOME to an \
+        "No home folder is known. Set HOME (or USERPROFILE on Windows), or set CRTALO_HOME to an \
          absolute folder."
             .to_string()
     })?;
     let config_root = absolute(&env.xdg_config_home).unwrap_or_else(|| home.join(".config"));
     let opencode_config = config_root.join("opencode");
-    let override_of = |value: &Option<PathBuf>| absolute(value).map(|root| root.join("opendraw"));
+    let override_of = |value: &Option<PathBuf>| absolute(value).map(|root| root.join("crtalo"));
 
     let dirs = match platform {
         Platform::Linux => {
@@ -188,12 +188,12 @@ pub fn resolve(env: &PathEnv, platform: Platform) -> Result<Dirs, String> {
                 absolute(&env.xdg_state_home).unwrap_or_else(|| home.join(".local/state"));
             let cache_root = absolute(&env.xdg_cache_home).unwrap_or_else(|| home.join(".cache"));
             Dirs {
-                config: config_root.join("opendraw"),
-                data: data_root.join("opendraw"),
-                state: state_root.join("opendraw"),
-                cache: cache_root.join("opendraw"),
+                config: config_root.join("crtalo"),
+                data: data_root.join("crtalo"),
+                state: state_root.join("crtalo"),
+                cache: cache_root.join("crtalo"),
                 runtime,
-                launcher: home.join(".local/bin/opendraw"),
+                launcher: home.join(".local/bin/crtalo"),
                 bin_link: None,
                 applications: data_root.join("applications"),
                 icons: data_root.join("icons/hicolor"),
@@ -203,18 +203,18 @@ pub fn resolve(env: &PathEnv, platform: Platform) -> Result<Dirs, String> {
             }
         }
         Platform::MacOs => {
-            let support = home.join("Library/Application Support/OpenDraw");
+            let support = home.join("Library/Application Support/Crtalo");
             let data = override_of(&env.xdg_data_home).unwrap_or_else(|| support.join("data"));
             Dirs {
                 config: override_of(&env.xdg_config_home).unwrap_or_else(|| support.join("config")),
                 state: override_of(&env.xdg_state_home).unwrap_or_else(|| support.join("state")),
                 cache: override_of(&env.xdg_cache_home)
-                    .unwrap_or_else(|| home.join("Library/Caches/OpenDraw")),
+                    .unwrap_or_else(|| home.join("Library/Caches/Crtalo")),
                 icons: data.join("icons"),
                 data,
                 runtime,
-                launcher: home.join("Applications/OpenDraw.app/Contents/MacOS/opendraw"),
-                bin_link: Some(home.join(".local/bin/opendraw")),
+                launcher: home.join("Applications/Crtalo.app/Contents/MacOS/crtalo"),
+                bin_link: Some(home.join(".local/bin/crtalo")),
                 applications: home.join("Applications"),
                 opencode_config,
                 services: home.join("Library/LaunchAgents"),
@@ -225,15 +225,15 @@ pub fn resolve(env: &PathEnv, platform: Platform) -> Result<Dirs, String> {
             let appdata = absolute(&env.appdata).unwrap_or_else(|| home.join("AppData/Roaming"));
             let localappdata =
                 absolute(&env.localappdata).unwrap_or_else(|| home.join("AppData/Local"));
-            let local = localappdata.join("OpenDraw");
+            let local = localappdata.join("Crtalo");
             let data = override_of(&env.xdg_data_home).unwrap_or_else(|| local.join("data"));
             Dirs {
                 config: override_of(&env.xdg_config_home)
-                    .unwrap_or_else(|| appdata.join("OpenDraw/config")),
+                    .unwrap_or_else(|| appdata.join("Crtalo/config")),
                 state: override_of(&env.xdg_state_home).unwrap_or_else(|| local.join("state")),
                 cache: override_of(&env.xdg_cache_home).unwrap_or_else(|| local.join("cache")),
                 launcher: localappdata
-                    .join("Programs/OpenDraw")
+                    .join("Programs/Crtalo")
                     .join(binary_name(platform)),
                 bin_link: None,
                 applications: appdata.join("Microsoft/Windows/Start Menu/Programs"),
@@ -253,13 +253,13 @@ pub fn resolve(env: &PathEnv, platform: Platform) -> Result<Dirs, String> {
 /// `current` never returns a path that depends on the current folder. Absolute XDG variables still
 /// apply, because they say where the person wants their files.
 fn fallback(env: &PathEnv, platform: Platform) -> Dirs {
-    let base = std::env::temp_dir().join("opendraw-nohome");
+    let base = std::env::temp_dir().join("crtalo-nohome");
     let under = |value: &Option<PathBuf>, name: &str| {
         absolute(value)
-            .map(|root| root.join("opendraw"))
+            .map(|root| root.join("crtalo"))
             .unwrap_or_else(|| base.join(name))
     };
-    let runtime = runtime_of(env).unwrap_or_else(|| std::env::temp_dir().join("opendraw"));
+    let runtime = runtime_of(env).unwrap_or_else(|| std::env::temp_dir().join("crtalo"));
     Dirs {
         config: under(&env.xdg_config_home, "config"),
         data: under(&env.xdg_data_home, "data"),
@@ -288,29 +288,29 @@ pub fn try_current() -> Result<Dirs, String> {
     resolve(&PathEnv::current(), Platform::current())
 }
 
-/// The runtime root without the OpenDraw name: `XDG_RUNTIME_DIR` when set, else the system
+/// The runtime root without the Crtalo name: `XDG_RUNTIME_DIR` when set, else the system
 /// temporary folder. Call sites that already name their own folder use this, so their location
 /// stays as it was.
 pub fn runtime_base() -> PathBuf {
     absolute(&PathEnv::current().xdg_runtime_dir).unwrap_or_else(std::env::temp_dir)
 }
 
-/// OpenDraw's config folder (settings, hand profile, service token).
+/// Crtalo's config folder (settings, hand profile, service token).
 pub fn config_dir() -> PathBuf {
     current().config
 }
 
-/// OpenDraw's data folder (stamps, recents, recovery copies, jobs).
+/// Crtalo's data folder (stamps, recents, recovery copies, jobs).
 pub fn data_dir() -> PathBuf {
     current().data
 }
 
-/// OpenDraw's state folder (AI instance markers, live sessions).
+/// Crtalo's state folder (AI instance markers, live sessions).
 pub fn state_dir() -> PathBuf {
     current().state
 }
 
-/// OpenDraw's cache folder (thumbnails, the build target).
+/// Crtalo's cache folder (thumbnails, the build target).
 #[allow(dead_code)] // The installer and service code, which come in later changes, read these.
 pub fn cache_dir() -> PathBuf {
     current().cache
@@ -334,7 +334,7 @@ pub fn jobs_dir() -> PathBuf {
 }
 
 /// Folders the AI `place` tool must never read images from, besides hidden folders. These are
-/// OpenDraw's own config, state and job folders, and on macOS and Windows the account folders
+/// Crtalo's own config, state and job folders, and on macOS and Windows the account folders
 /// that hold application data (`~/Library`, `AppData`). Reading them would expose other apps'
 /// secrets, so the guard stays on even though the paths are not hidden. The list is pure: the
 /// caller canonicalizes the entries before it compares paths.
@@ -381,12 +381,12 @@ mod tests {
     fn linux_layout_matches_the_xdg_rules() {
         let dirs = resolve(&base("/home/u"), Platform::Linux).unwrap();
         let home = Path::new("/home/u");
-        assert_eq!(dirs.config, home.join(".config/opendraw"));
-        assert_eq!(dirs.data, home.join(".local/share/opendraw"));
-        assert_eq!(dirs.state, home.join(".local/state/opendraw"));
-        assert_eq!(dirs.cache, home.join(".cache/opendraw"));
-        assert_eq!(dirs.runtime, PathBuf::from("/tmp/scratch-temp/opendraw"));
-        assert_eq!(dirs.launcher, home.join(".local/bin/opendraw"));
+        assert_eq!(dirs.config, home.join(".config/crtalo"));
+        assert_eq!(dirs.data, home.join(".local/share/crtalo"));
+        assert_eq!(dirs.state, home.join(".local/state/crtalo"));
+        assert_eq!(dirs.cache, home.join(".cache/crtalo"));
+        assert_eq!(dirs.runtime, PathBuf::from("/tmp/scratch-temp/crtalo"));
+        assert_eq!(dirs.launcher, home.join(".local/bin/crtalo"));
         assert_eq!(dirs.bin_link, None);
         assert_eq!(dirs.applications, home.join(".local/share/applications"));
         assert_eq!(dirs.icons, home.join(".local/share/icons/hicolor"));
@@ -406,10 +406,10 @@ mod tests {
             ..base("/home/u")
         };
         let dirs = resolve(&env, Platform::Linux).unwrap();
-        assert_eq!(dirs.config, PathBuf::from("/xdg/config/opendraw"));
-        assert_eq!(dirs.data, PathBuf::from("/xdg/data/opendraw"));
-        assert_eq!(dirs.state, PathBuf::from("/xdg/state/opendraw"));
-        assert_eq!(dirs.cache, PathBuf::from("/xdg/cache/opendraw"));
+        assert_eq!(dirs.config, PathBuf::from("/xdg/config/crtalo"));
+        assert_eq!(dirs.data, PathBuf::from("/xdg/data/crtalo"));
+        assert_eq!(dirs.state, PathBuf::from("/xdg/state/crtalo"));
+        assert_eq!(dirs.cache, PathBuf::from("/xdg/cache/crtalo"));
         assert_eq!(dirs.runtime, PathBuf::from("/run/user/1000"));
         assert_eq!(dirs.applications, PathBuf::from("/xdg/data/applications"));
         assert_eq!(dirs.opencode_config, PathBuf::from("/xdg/config/opencode"));
@@ -420,23 +420,23 @@ mod tests {
             ..base("/home/u")
         };
         let dirs = resolve(&relative, Platform::Linux).unwrap();
-        assert_eq!(dirs.config, PathBuf::from("/home/u/.config/opendraw"));
+        assert_eq!(dirs.config, PathBuf::from("/home/u/.config/crtalo"));
     }
 
     #[test]
     fn macos_layout_uses_the_library_folders() {
         let home = Path::new("/Users/u");
         let dirs = resolve(&base("/Users/u"), Platform::MacOs).unwrap();
-        let support = home.join("Library/Application Support/OpenDraw");
+        let support = home.join("Library/Application Support/Crtalo");
         assert_eq!(dirs.config, support.join("config"));
         assert_eq!(dirs.data, support.join("data"));
         assert_eq!(dirs.state, support.join("state"));
-        assert_eq!(dirs.cache, home.join("Library/Caches/OpenDraw"));
+        assert_eq!(dirs.cache, home.join("Library/Caches/Crtalo"));
         assert_eq!(
             dirs.launcher,
-            home.join("Applications/OpenDraw.app/Contents/MacOS/opendraw")
+            home.join("Applications/Crtalo.app/Contents/MacOS/crtalo")
         );
-        assert_eq!(dirs.bin_link, Some(home.join(".local/bin/opendraw")));
+        assert_eq!(dirs.bin_link, Some(home.join(".local/bin/crtalo")));
         assert_eq!(dirs.applications, home.join("Applications"));
         assert_eq!(dirs.icons, support.join("data/icons"));
         assert_eq!(dirs.opencode_config, home.join(".config/opencode"));
@@ -451,13 +451,13 @@ mod tests {
             ..base("/Users/u")
         };
         let dirs = resolve(&env, Platform::MacOs).unwrap();
-        assert_eq!(dirs.config, PathBuf::from("/xdg/config/opendraw"));
-        assert_eq!(dirs.cache, PathBuf::from("/xdg/cache/opendraw"));
+        assert_eq!(dirs.config, PathBuf::from("/xdg/config/crtalo"));
+        assert_eq!(dirs.cache, PathBuf::from("/xdg/cache/crtalo"));
         assert_eq!(dirs.opencode_config, PathBuf::from("/xdg/config/opencode"));
         let home = Path::new("/Users/u");
         assert_eq!(
             dirs.data,
-            home.join("Library/Application Support/OpenDraw/data")
+            home.join("Library/Application Support/Crtalo/data")
         );
     }
 
@@ -474,14 +474,14 @@ mod tests {
             ..Default::default()
         };
         let dirs = resolve(&env, Platform::Windows).unwrap();
-        assert_eq!(dirs.config, appdata.join("OpenDraw").join("config"));
-        assert_eq!(dirs.data, local.join("OpenDraw").join("data"));
-        assert_eq!(dirs.state, local.join("OpenDraw").join("state"));
-        assert_eq!(dirs.cache, local.join("OpenDraw").join("cache"));
-        assert_eq!(dirs.runtime, win(r"C:\Temp").join("opendraw"));
+        assert_eq!(dirs.config, appdata.join("Crtalo").join("config"));
+        assert_eq!(dirs.data, local.join("Crtalo").join("data"));
+        assert_eq!(dirs.state, local.join("Crtalo").join("state"));
+        assert_eq!(dirs.cache, local.join("Crtalo").join("cache"));
+        assert_eq!(dirs.runtime, win(r"C:\Temp").join("crtalo"));
         assert_eq!(
             dirs.launcher,
-            local.join("Programs").join("OpenDraw").join("opendraw.exe")
+            local.join("Programs").join("Crtalo").join("crtalo.exe")
         );
         assert_eq!(dirs.bin_link, None);
         assert_eq!(
@@ -504,8 +504,8 @@ mod tests {
         let dirs = resolve(&env, Platform::Windows).unwrap();
         let appdata = home.join("AppData").join("Roaming");
         let local = home.join("AppData").join("Local");
-        assert_eq!(dirs.config, appdata.join("OpenDraw").join("config"));
-        assert_eq!(dirs.data, local.join("OpenDraw").join("data"));
+        assert_eq!(dirs.config, appdata.join("Crtalo").join("config"));
+        assert_eq!(dirs.data, local.join("Crtalo").join("data"));
 
         let env = PathEnv {
             xdg_config_home: Some(win(r"D:\xdg\config")),
@@ -513,16 +513,16 @@ mod tests {
             ..env
         };
         let dirs = resolve(&env, Platform::Windows).unwrap();
-        assert_eq!(dirs.config, win(r"D:\xdg\config").join("opendraw"));
-        assert_eq!(dirs.data, win(r"D:\xdg\data").join("opendraw"));
+        assert_eq!(dirs.config, win(r"D:\xdg\config").join("crtalo"));
+        assert_eq!(dirs.data, win(r"D:\xdg\data").join("crtalo"));
         assert_eq!(dirs.opencode_config, win(r"D:\xdg\config").join("opencode"));
     }
 
     #[test]
-    fn opendraw_home_puts_everything_under_one_root_on_every_platform() {
+    fn crtalo_home_puts_everything_under_one_root_on_every_platform() {
         let root = win(r"C:\scratch\od");
         let env = PathEnv {
-            opendraw_home: Some(root.clone()),
+            crtalo_home: Some(root.clone()),
             xdg_config_home: Some(PathBuf::from("/xdg/config")),
             ..base("/home/u")
         };
@@ -546,23 +546,23 @@ mod tests {
             assert_eq!(dirs.services, root.join("integration").join("services"));
         }
         let linux = resolve(&env, Platform::Linux).unwrap();
-        assert_eq!(linux.launcher, root.join("bin").join("opendraw"));
+        assert_eq!(linux.launcher, root.join("bin").join("crtalo"));
         let windows = resolve(&env, Platform::Windows).unwrap();
-        assert_eq!(windows.launcher, root.join("bin").join("opendraw.exe"));
+        assert_eq!(windows.launcher, root.join("bin").join("crtalo.exe"));
     }
 
     #[test]
-    fn relative_opendraw_home_is_ignored() {
+    fn relative_crtalo_home_is_ignored() {
         let env = PathEnv {
-            opendraw_home: Some(PathBuf::from("relative/od")),
+            crtalo_home: Some(PathBuf::from("relative/od")),
             ..base("/home/u")
         };
         let dirs = resolve(&env, Platform::Linux).unwrap();
-        assert_eq!(dirs.config, PathBuf::from("/home/u/.config/opendraw"));
+        assert_eq!(dirs.config, PathBuf::from("/home/u/.config/crtalo"));
     }
 
     #[test]
-    fn missing_home_is_an_error_unless_opendraw_home_is_set() {
+    fn missing_home_is_an_error_unless_crtalo_home_is_set() {
         let env = PathEnv {
             temp_dir: Some(PathBuf::from("/tmp/scratch-temp")),
             ..Default::default()
@@ -572,7 +572,7 @@ mod tests {
             assert!(error.contains("HOME"), "{platform:?}: {error}");
         }
         let with_home = PathEnv {
-            opendraw_home: Some(PathBuf::from("/scratch/od")),
+            crtalo_home: Some(PathBuf::from("/scratch/od")),
             ..env
         };
         assert!(resolve(&with_home, Platform::Linux).is_ok());
@@ -581,7 +581,7 @@ mod tests {
     #[test]
     fn runtime_uses_the_temp_folder_when_xdg_runtime_is_unset() {
         let without = resolve(&base("/home/u"), Platform::Linux).unwrap();
-        assert_eq!(without.runtime, PathBuf::from("/tmp/scratch-temp/opendraw"));
+        assert_eq!(without.runtime, PathBuf::from("/tmp/scratch-temp/crtalo"));
         let with = PathEnv {
             xdg_runtime_dir: Some(PathBuf::from("/run/user/7")),
             ..base("/home/u")
@@ -616,12 +616,12 @@ mod tests {
         };
         assert_eq!(
             fallback(&xdg, Platform::Linux).data,
-            PathBuf::from("/xdg/data/opendraw")
+            PathBuf::from("/xdg/data/crtalo")
         );
     }
 
     #[test]
-    fn private_folders_cover_opendraw_and_the_account_folders_of_each_platform() {
+    fn private_folders_cover_crtalo_and_the_account_folders_of_each_platform() {
         let env = base("/home/u");
         let dirs = resolve(&env, Platform::Linux).unwrap();
         let linux = private_folders(&env, Platform::Linux, &dirs);

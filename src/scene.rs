@@ -62,7 +62,7 @@ pub fn read_only_refusal(document: &Document) -> Option<String> {
     let unknown = unknown_features(document);
     (!unknown.is_empty()).then(|| {
         format!(
-            "Made with a newer OpenDraw (needs: {}). Update OpenDraw to edit this drawing. Viewing and exporting still work.",
+            "Made with a newer Crtalo (needs: {}). Update Crtalo to edit this drawing. Viewing and exporting still work.",
             unknown.join(", ")
         )
     })

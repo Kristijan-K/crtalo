@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Build OpenDraw (release) and install it for this user: the launcher, the app launcher entry and icons,
-# and the OpenCode skill. Re-running after a git pull is safe: it replaces only the files OpenDraw owns.
+# Build Crtalo (release) and install it for this user: the launcher, the app launcher entry and icons,
+# and the OpenCode skill. Re-running after a git pull is safe: it replaces only the files Crtalo owns.
 # Pass --skip-integration to install the program alone.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 cargo build --locked --release
-exec target/release/opendraw install --from-checkout "$PWD" "$@"
+exec target/release/crtalo install --from-checkout "$PWD" "$@"

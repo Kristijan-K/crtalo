@@ -143,7 +143,7 @@ mod tests {
         use std::io::Read;
         use std::process::{Command, Stdio};
 
-        const CHILD: &str = "OPENDRAW_LIVENESS_TEST_CHILD";
+        const CHILD: &str = "CRTALO_LIVENESS_TEST_CHILD";
         if std::env::var_os(CHILD).is_some() {
             // The parent keeps stdin open while checking this process, then closes it.
             let _ = std::io::stdin().read(&mut [0u8]);

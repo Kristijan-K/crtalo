@@ -10,7 +10,7 @@ pub(super) const CHECK_EVERY: Duration = Duration::from_secs(1);
 
 impl AppState {
     /// Whether the window follows the chosen theme. Snapshots, canvas-only renders and headless
-    /// drawing keep OpenDraw's own palette, so their pictures do not depend on the machine.
+    /// drawing keep Crtalo's own palette, so their pictures do not depend on the machine.
     pub fn themed(&self) -> bool {
         !self.canvas_only && !self.snapshot_only
     }

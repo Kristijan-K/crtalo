@@ -72,7 +72,7 @@ pub fn hostile() -> Vec<(&'static str, String)> {
     ]
 }
 pub const FORMATS: [Format; 12] = [
-    Format::OpenDraw,
+    Format::Crtalo,
     Format::Excalidraw,
     Format::Svg,
     Format::Mermaid,
@@ -89,7 +89,7 @@ pub const FORMATS: [Format; 12] = [
 #[test]
 #[ignore]
 fn subprocess_probe() {
-    let query = std::env::var("OPENDRAW_IMPORT_PROBE").expect("probe query");
+    let query = std::env::var("CRTALO_IMPORT_PROBE").expect("probe query");
     let (case, format) = query.split_once(':').unwrap();
     let inputs = hostile();
     let source = &inputs.iter().find(|(name, _)| *name == case).unwrap().1;
@@ -165,7 +165,7 @@ fn run_probe(exe: &std::path::Path, query: &str, limit: Duration) -> Result<Dura
     let started = Instant::now();
     let mut child = Command::new(exe)
         .args(["import::probe::subprocess_probe", "--exact", "--ignored"])
-        .env("OPENDRAW_IMPORT_PROBE", query)
+        .env("CRTALO_IMPORT_PROBE", query)
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()

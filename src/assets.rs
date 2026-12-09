@@ -523,7 +523,7 @@ fn store(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     }
     let directory = open_folder(folder)?;
     let anchored = anchored_folder(folder, &directory);
-    let temp = anchored.join(format!(".opendraw-{}.tmp", Uuid::new_v4().simple()));
+    let temp = anchored.join(format!(".crtalo-{}.tmp", Uuid::new_v4().simple()));
     let result = (|| -> Result<(), String> {
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
@@ -586,7 +586,7 @@ impl Assets {
     pub fn untitled() -> Self {
         // The runtime folder is preferred when the system sets one; otherwise the state folder.
         let folder = match crate::paths::PathEnv::current().xdg_runtime_dir {
-            Some(runtime) => runtime.join("opendraw"),
+            Some(runtime) => runtime.join("crtalo"),
             None => crate::paths::state_dir(),
         };
         let mut assets =
@@ -761,7 +761,7 @@ impl Assets {
         if self.blocking {
             work();
         } else if std::thread::Builder::new()
-            .name("opendraw-image".into())
+            .name("crtalo-image".into())
             .spawn(work)
             .is_err()
         {

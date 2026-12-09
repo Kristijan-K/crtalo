@@ -45,7 +45,7 @@ pub(super) fn drawings_directory() -> Result<PathBuf, String> {
         .picture_dir()
         .map(Path::to_path_buf)
         .unwrap_or_else(|| dirs.home_dir().join("Pictures"))
-        .join("OpenDraw"))
+        .join("Crtalo"))
 }
 
 impl AppState {
@@ -354,7 +354,7 @@ pub(super) fn render_png(
     let shrink = (MAX_EXPORT_SIDE / w.max(h)).min(1.0);
     let size = [(w * shrink).round().max(1.0), (h * shrink).round().max(1.0)];
     let scale = (MAX_EXPORT_SIDE / size[0].max(size[1])).clamp(1.0, 2.0);
-    let temp_dir = crate::paths::runtime_base().join("opendraw-export");
+    let temp_dir = crate::paths::runtime_base().join("crtalo-export");
     std::fs::create_dir_all(&temp_dir).map_err(|e| e.to_string())?;
     let scene = temp_dir.join(format!("{}.json", uuid::Uuid::new_v4().simple()));
     let png = temp_dir.join(format!("{}.png", uuid::Uuid::new_v4().simple()));
@@ -420,7 +420,7 @@ pub(super) fn decide_close(s: &mut AppState, dirs: &[PathBuf]) -> CloseResponse 
             CloseResponse::Close
         }
         Err(e) if s.recovery.refused_close => {
-            eprintln!("OpenDraw: closing without keeping the unsaved drawing: {e}");
+            eprintln!("Crtalo: closing without keeping the unsaved drawing: {e}");
             s.recovery.refused_close = false;
             s.recovery.kept_for_close = true;
             CloseResponse::Close
@@ -447,7 +447,7 @@ pub(super) fn keep_unsaved_work(s: &mut AppState, dirs: &[PathBuf]) -> Result<()
         if s.modal == Modal::Text && s.persistence.is_some() {
             let text = s.edit.text.clone();
             match first_accepting(dirs, |dir| persistence::save_text_recovery(dir, &text)) {
-                Ok(path) => eprintln!("OpenDraw: unsaved text recovered to {}", path.display()),
+                Ok(path) => eprintln!("Crtalo: unsaved text recovered to {}", path.display()),
                 Err(e) => failures.push(format!("could not recover the unsaved text: {e}")),
             }
         }
@@ -462,7 +462,7 @@ pub(super) fn keep_unsaved_work(s: &mut AppState, dirs: &[PathBuf]) -> Result<()
         match first_accepting(dirs, |dir| {
             persistence::save_recovery(dir, &recovered, Some(&s.assets))
         }) {
-            Ok(path) => eprintln!("OpenDraw: {e}; recovered the drawing to {}", path.display()),
+            Ok(path) => eprintln!("Crtalo: {e}; recovered the drawing to {}", path.display()),
             Err(recovery) => {
                 failures.push(format!("{e}; could not write a recovery copy: {recovery}"))
             }
@@ -501,7 +501,7 @@ pub fn close(s: &mut AppState, _: &mut Tx) {
     if !std::mem::take(&mut s.recovery.kept_for_close)
         && let Err(e) = keep_unsaved_work(s, &super::recovery::close_recovery_dirs())
     {
-        eprintln!("OpenDraw: {e}");
+        eprintln!("Crtalo: {e}");
     }
     s.cancel_ai();
     // Removes the private image folder of a drawing that was never saved.

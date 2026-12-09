@@ -282,7 +282,7 @@ fn expanded_key(e: &Element, version: u32, link_error: Option<&str>) -> u64 {
 pub(super) fn is_wash(e: &Element) -> bool {
     if e.source
         .as_ref()
-        .is_some_and(|s| s.format == "opendraw-replay")
+        .is_some_and(|s| s.format == "crtalo-replay")
     {
         return e.stage == Some(Stage::Colour);
     }
@@ -327,7 +327,7 @@ pub(crate) fn paint_order(document: &Document) -> Vec<usize> {
 fn replay_cursor(e: &Element) -> bool {
     e.source
         .as_ref()
-        .is_some_and(|s| s.format == "opendraw-replay-cursor")
+        .is_some_and(|s| s.format == "crtalo-replay-cursor")
 }
 
 /// Draw every visible element onto `root`, in painting order.
@@ -346,7 +346,7 @@ pub fn document(mut root: El, document: &Document, context: &RenderContext) -> E
         let replay_source = stored
             .source
             .as_ref()
-            .filter(|s| s.format == "opendraw-replay");
+            .filter(|s| s.format == "crtalo-replay");
         let filtered = context.only.is_some_and(|only| {
             !only.contains(&stored.id)
                 && !cursor

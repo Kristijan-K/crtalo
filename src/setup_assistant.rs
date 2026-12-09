@@ -53,8 +53,8 @@ pub const DEFAULT_EXTERNAL_PORT: u16 = 7332;
 /// The editor's private MCP port. Chats must never be pointed at it.
 pub const DEFAULT_EDITOR_PORT: u16 = 7331;
 /// The MCP server name in OpenCode's configuration.
-pub const SERVER_NAME: &str = "opendraw-headless";
-/// The token file name inside the OpenDraw config folder.
+pub const SERVER_NAME: &str = "crtalo-headless";
+/// The token file name inside the Crtalo config folder.
 pub const TOKEN_FILE_NAME: &str = "service-token";
 
 const MAX_CONFIG_BYTES: u64 = 1_048_576;
@@ -76,8 +76,8 @@ pub struct Environment {
     pub data_home: Option<PathBuf>,
     /// HOME, else USERPROFILE on Windows.
     pub home: Option<PathBuf>,
-    /// OPENDRAW_HOME, the scratch root that moves every OpenDraw folder.
-    pub opendraw_home: Option<PathBuf>,
+    /// CRTALO_HOME, the scratch root that moves every Crtalo folder.
+    pub crtalo_home: Option<PathBuf>,
     /// APPDATA (Windows).
     pub appdata: Option<PathBuf>,
     /// LOCALAPPDATA (Windows).
@@ -86,7 +86,7 @@ pub struct Environment {
     pub opencode_config: Option<PathBuf>,
     /// PATH, used to find the OpenCode CLI.
     pub path: Option<OsString>,
-    /// The OpenDraw executable used in the start command.
+    /// The Crtalo executable used in the start command.
     pub executable: Option<PathBuf>,
 }
 
@@ -98,7 +98,7 @@ impl Environment {
             config_home: paths.xdg_config_home,
             data_home: paths.xdg_data_home,
             home: paths.home,
-            opendraw_home: paths.opendraw_home,
+            crtalo_home: paths.crtalo_home,
             appdata: paths.appdata,
             localappdata: paths.localappdata,
             opencode_config: std::env::var_os("OPENCODE_CONFIG")
@@ -125,9 +125,9 @@ fn preferred_executable() -> Option<PathBuf> {
 /// `crate::paths`); no location is written here.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SetupPaths {
-    /// OpenDraw's config folder, which holds the service token.
+    /// Crtalo's config folder, which holds the service token.
     pub config_home: PathBuf,
-    /// OpenDraw's data folder, which holds the jobs folder.
+    /// Crtalo's data folder, which holds the jobs folder.
     pub data_home: PathBuf,
     pub opencode_config_dir: PathBuf,
     /// In precedence order. The first existing file is the one inspected.
@@ -146,12 +146,12 @@ impl SetupPaths {
     /// Windows layout can be tested on any machine.
     pub fn resolve_for(env: &Environment, platform: Platform) -> Result<Self, String> {
         // The folders come from the paths module, so the setup and the app always agree on every
-        // platform, including under OPENDRAW_HOME.
+        // platform, including under CRTALO_HOME.
         let path_env = PathEnv {
             xdg_config_home: env.config_home.clone(),
             xdg_data_home: env.data_home.clone(),
             home: env.home.clone(),
-            opendraw_home: env.opendraw_home.clone(),
+            crtalo_home: env.crtalo_home.clone(),
             appdata: env.appdata.clone(),
             localappdata: env.localappdata.clone(),
             temp_dir: Some(std::env::temp_dir()),
@@ -178,7 +178,7 @@ impl SetupPaths {
         let executable = env
             .executable
             .clone()
-            .unwrap_or_else(|| PathBuf::from("opendraw"));
+            .unwrap_or_else(|| PathBuf::from("crtalo"));
         Ok(Self {
             token_path: dirs.config.join(TOKEN_FILE_NAME),
             data_dir: dirs.data.join("jobs"),
@@ -375,7 +375,7 @@ pub struct ConfigCandidate {
     pub kind: ConfigFileKind,
 }
 
-/// What the existing opendraw-headless server entry contains. Values that could
+/// What the existing crtalo-headless server entry contains. Values that could
 /// be secrets (the Authorization header) are reduced to booleans.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ExistingServer {
@@ -451,7 +451,7 @@ pub struct SetupPreview {
 pub enum ServiceReachability {
     /// The loopback port refused a connection.
     NotListening,
-    /// Something accepted a connection but did not identify as OpenDraw.
+    /// Something accepted a connection but did not identify as Crtalo.
     PortOccupiedUnverified { reason: String },
     /// The listener requires a token, but this check sent none. Authentication
     /// and identity remain unverified.
@@ -460,7 +460,7 @@ pub enum ServiceReachability {
     /// it. Identity remains unverified.
     TokenRejected,
     /// A consented authenticated check sent a token and MCP initialize answered
-    /// with serverInfo.name = opendraw-headless.
+    /// with serverInfo.name = crtalo-headless.
     Authenticated { server_name: String },
     /// The check could not finish (timeout, local error).
     Failed { reason: String },
@@ -1143,7 +1143,7 @@ impl EndpointProbe for SystemEndpointProbe {
             "params": {
                 "protocolVersion": "2024-11-05",
                 "capabilities": {},
-                "clientInfo": {"name": "opendraw-setup-check", "version": "0"}
+                "clientInfo": {"name": "crtalo-setup-check", "version": "0"}
             }
         })
         .to_string();
@@ -1354,7 +1354,7 @@ pub fn inspect_with(
 /// This sends the bearer token to whatever process listens on the configured
 /// loopback port before it can prove its identity. Use it only after an
 /// explicit approval for that exposure. Even then, Ready is reported only when
-/// MCP initialize answers with serverInfo.name = opendraw-headless. If the token
+/// MCP initialize answers with serverInfo.name = crtalo-headless. If the token
 /// is missing or unsafe, no probe is sent.
 pub fn inspect_authenticated(
     env: &Environment,
@@ -1411,7 +1411,7 @@ fn inspect_impl(
                         CheckId::Paths,
                         "Setup paths",
                         CheckStatus::ActionNeeded,
-                        "Cannot resolve the OpenDraw and OpenCode folders.",
+                        "Cannot resolve the Crtalo and OpenCode folders.",
                     )
                     .detail(error)
                     .hint("Set HOME, or absolute XDG_CONFIG_HOME and XDG_DATA_HOME paths."),
@@ -1481,7 +1481,7 @@ pub fn spawn_inspection(
     config: InspectionConfig,
 ) -> Result<std::thread::JoinHandle<Report>, String> {
     std::thread::Builder::new()
-        .name("opendraw-setup-inspection".into())
+        .name("crtalo-setup-inspection".into())
         .spawn(move || inspect(&env, &config))
         .map_err(|error| format!("cannot start the setup inspection thread: {error}"))
 }
@@ -1493,7 +1493,7 @@ pub fn spawn_authenticated_inspection(
     consent: AuthenticatedProbeConsent,
 ) -> Result<std::thread::JoinHandle<Report>, String> {
     std::thread::Builder::new()
-        .name("opendraw-setup-authenticated-inspection".into())
+        .name("crtalo-setup-authenticated-inspection".into())
         .spawn(move || inspect_authenticated(&env, &config, consent))
         .map_err(|error| format!("cannot start the authenticated setup check thread: {error}"))
 }
@@ -1588,7 +1588,7 @@ fn config_check(config: &ConfigInspection) -> Check {
             "The OpenCode configuration could not be read safely.",
         )
         .detail(format!("{path}: {error}"))
-        .hint("Fix the file by hand; OpenDraw will not rewrite it.");
+        .hint("Fix the file by hand; Crtalo will not rewrite it.");
     }
     if config.empty {
         return Check::new(
@@ -1656,7 +1656,7 @@ fn config_check(config: &ConfigInspection) -> Check {
                 base,
             )
             .detail(format!("{path}{comments}"))
-            .hint("Merge the previewed fragment by hand; OpenDraw will not edit this file.")
+            .hint("Merge the previewed fragment by hand; Crtalo will not edit this file.")
         }
         None => Check::new(
             CheckId::OpenCodeConfig,
@@ -1932,7 +1932,7 @@ fn service_probe_check(
             "Headless MCP service",
             CheckStatus::Ready,
             format!(
-                "OpenDraw answered an authenticated MCP initialize as {server_name}."
+                "Crtalo answered an authenticated MCP initialize as {server_name}."
             ),
         )
         .detail(url)
@@ -1965,7 +1965,7 @@ fn service_probe_check(
             CheckId::ExternalService,
             "Headless MCP service",
             CheckStatus::Unknown,
-            "The listener is unverified as the authenticated OpenDraw service.",
+            "The listener is unverified as the authenticated Crtalo service.",
         )
         .detail(format!("{url}: {reason}"))
         .hint("Do not say connected. Stop the other program or choose another port; a TCP connect alone is not proof."),
@@ -2098,7 +2098,7 @@ fn preview_for(
             steps.push(SetupStep {
                 title: "Repair the service token".into(),
                 body: format!(
-                    "{} is not safe to use: {}. OpenDraw will not overwrite it. After you decide what to do with the existing path, move it aside yourself and create a new token with the documented command.",
+                    "{} is not safe to use: {}. Crtalo will not overwrite it. After you decide what to do with the existing path, move it aside yourself and create a new token with the documented command.",
                     token.path.display(),
                     token.reason.as_deref().unwrap_or("unknown problem")
                 ),
@@ -2135,7 +2135,7 @@ fn preview_for(
 
     let config_body = if !config.exists {
         format!(
-            "Create {} with exactly the previewed fragment. OpenDraw does not write that file for you.",
+            "Create {} with exactly the previewed fragment. Crtalo does not write that file for you.",
             config.chosen.display()
         )
     } else if config.empty {
@@ -2145,12 +2145,12 @@ fn preview_for(
         )
     } else if config.has_comments {
         format!(
-            "Merge only mcp.servers.{SERVER_NAME} into {}. Keep every comment and every other setting; OpenDraw does not rewrite this file.",
+            "Merge only mcp.servers.{SERVER_NAME} into {}. Keep every comment and every other setting; Crtalo does not rewrite this file.",
             config.chosen.display()
         )
     } else {
         format!(
-            "Merge only mcp.servers.{SERVER_NAME} into {}. Keep every other setting; OpenDraw does not edit this file automatically.",
+            "Merge only mcp.servers.{SERVER_NAME} into {}. Keep every other setting; Crtalo does not edit this file automatically.",
             config.chosen.display()
         )
     };
@@ -2656,7 +2656,7 @@ impl fmt::Display for StartError {
                 write!(f, "the service's data folder is not safe to use: {error}")
             }
             Self::ProgramMissing(path) => {
-                write!(f, "{} is not an executable OpenDraw binary", path.display())
+                write!(f, "{} is not an executable Crtalo binary", path.display())
             }
             Self::PortInUse(port) => write!(
                 f,
@@ -2881,7 +2881,7 @@ mod tests {
     impl Scratch {
         fn new(label: &str) -> Self {
             let root = std::env::temp_dir().join(format!(
-                "opendraw-setup-{}-{}-{}",
+                "crtalo-setup-{}-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed),
                 label
@@ -2896,12 +2896,12 @@ mod tests {
                 config_home: Some(self.root.join("config")),
                 data_home: Some(self.root.join("data")),
                 home: Some(self.root.join("home")),
-                opendraw_home: None,
+                crtalo_home: None,
                 appdata: None,
                 localappdata: None,
                 opencode_config: None,
                 path: Some(OsString::new()),
-                executable: Some(self.root.join("bin/opendraw")),
+                executable: Some(self.root.join("bin/crtalo")),
             }
         }
 
@@ -2910,7 +2910,7 @@ mod tests {
         }
 
         fn config_dir(&self) -> PathBuf {
-            self.root.join("config/opendraw")
+            self.root.join("config/crtalo")
         }
 
         fn token_path(&self) -> PathBuf {
@@ -2990,9 +2990,9 @@ mod tests {
     }
 
     #[test]
-    fn opendraw_home_moves_the_setup_folders_like_the_app() {
+    fn crtalo_home_moves_the_setup_folders_like_the_app() {
         let env = Environment {
-            opendraw_home: Some(PathBuf::from("/scratch/od")),
+            crtalo_home: Some(PathBuf::from("/scratch/od")),
             config_home: Some(PathBuf::from("/xdg/config")),
             home: Some(PathBuf::from("/home/me")),
             ..Default::default()
@@ -3029,14 +3029,11 @@ mod tests {
         let paths = SetupPaths::resolve_for(&env, Platform::Windows).unwrap();
         assert_eq!(
             paths.token_path,
-            appdata
-                .join("OpenDraw")
-                .join("config")
-                .join(TOKEN_FILE_NAME)
+            appdata.join("Crtalo").join("config").join(TOKEN_FILE_NAME)
         );
         assert_eq!(
             paths.data_dir,
-            local.join("OpenDraw").join("data").join("jobs")
+            local.join("Crtalo").join("data").join("jobs")
         );
         assert_eq!(
             paths.opencode_config_dir,
@@ -3057,9 +3054,9 @@ mod tests {
         let paths = SetupPaths::resolve(&env).unwrap();
         assert_eq!(
             paths.token_path,
-            PathBuf::from("/xdg/config/opendraw/service-token")
+            PathBuf::from("/xdg/config/crtalo/service-token")
         );
-        assert_eq!(paths.data_dir, PathBuf::from("/xdg/data/opendraw/jobs"));
+        assert_eq!(paths.data_dir, PathBuf::from("/xdg/data/crtalo/jobs"));
         assert_eq!(
             paths.opencode_config_candidates,
             vec![
@@ -3075,11 +3072,11 @@ mod tests {
         let paths = SetupPaths::resolve(&env).unwrap();
         assert_eq!(
             paths.token_path,
-            PathBuf::from("/home/me/.config/opendraw/service-token")
+            PathBuf::from("/home/me/.config/crtalo/service-token")
         );
         assert_eq!(
             paths.data_dir,
-            PathBuf::from("/home/me/.local/share/opendraw/jobs")
+            PathBuf::from("/home/me/.local/share/crtalo/jobs")
         );
 
         let env = Environment {
@@ -3091,7 +3088,7 @@ mod tests {
         let paths = SetupPaths::resolve(&env).unwrap();
         assert_eq!(
             paths.token_path,
-            PathBuf::from("/home/me/.config/opendraw/service-token")
+            PathBuf::from("/home/me/.config/crtalo/service-token")
         );
     }
 
@@ -3666,7 +3663,7 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_service(scratch: &Scratch, args_file: &Path) -> PathBuf {
-        let script = scratch.root.join("bin/opendraw-service");
+        let script = scratch.root.join("bin/crtalo-service");
         let content = format!(
             "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\ntrap 'exit 0' TERM\nwhile :; do sleep 1; done\n",
             args_file.display()
@@ -3754,7 +3751,7 @@ mod tests {
 
         put_token(&scratch);
         let mut paths = scratch.paths();
-        paths.executable = PathBuf::from("/definitely/missing/opendraw");
+        paths.executable = PathBuf::from("/definitely/missing/crtalo");
         assert!(matches!(
             start_service(&paths, &options, StartConsent::after_explicit_approval()),
             Err(StartError::ProgramMissing(_))
@@ -4192,7 +4189,7 @@ mod tests {
 
     #[test]
     fn system_probe_authenticates_only_an_identifying_mcp_server() {
-        let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"serverInfo\":{\"name\":\"opendraw-headless\"}}}";
+        let body = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"serverInfo\":{\"name\":\"crtalo-headless\"}}}";
         let (port, handle) = serve_once(http_response("200 OK", body));
         let secret = secret();
         let result =
@@ -4267,9 +4264,9 @@ mod tests {
 
     #[test]
     fn mcp_server_identity_is_read_from_json_and_sse() {
-        let json = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"serverInfo\":{\"name\":\"opendraw-headless\"}}}";
+        let json = "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"serverInfo\":{\"name\":\"crtalo-headless\"}}}";
         assert_eq!(mcp_server_name(json).as_deref(), Some(SERVER_NAME));
-        let sse = "event: message\ndata: {\"result\":{\"serverInfo\":{\"name\":\"opendraw-headless\"}}}\n\n";
+        let sse = "event: message\ndata: {\"result\":{\"serverInfo\":{\"name\":\"crtalo-headless\"}}}\n\n";
         assert_eq!(mcp_server_name(sse).as_deref(), Some(SERVER_NAME));
         assert_eq!(mcp_server_name("{\"result\":{}}"), None);
         assert_eq!(mcp_server_name("not mcp"), None);

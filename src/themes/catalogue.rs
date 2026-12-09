@@ -1,4 +1,4 @@
-//! The themes the window can show: OpenDraw's two palettes, Omarchy's palettes bundled with the
+//! The themes the window can show: Crtalo's two palettes, Omarchy's palettes bundled with the
 //! app, and the Omarchy themes installed on this machine.
 
 use super::chrome::Chrome;
@@ -7,8 +7,8 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const OPENDRAW_LIGHT: &str = "opendraw-light";
-pub const OPENDRAW_DARK: &str = "opendraw-dark";
+pub const CRTALO_LIGHT: &str = "crtalo-light";
+pub const CRTALO_DARK: &str = "crtalo-dark";
 
 /// Omarchy's palettes, copied into `assets/themes/omarchy`: every theme Omarchy ships with a
 /// `colors.toml`. See the README in that folder. `osaka-jade` has none, so it is absent.
@@ -139,7 +139,7 @@ impl Roots {
     /// Roots where nothing is installed, so only the bundled themes load.
     #[cfg(test)]
     pub fn none() -> Self {
-        let nowhere = PathBuf::from("/nonexistent/opendraw-theme-roots");
+        let nowhere = PathBuf::from("/nonexistent/crtalo-theme-roots");
         Self {
             state: nowhere.clone(),
             system_themes: nowhere.join("system"),
@@ -172,22 +172,22 @@ impl Entry {
         }
     }
 
-    fn opendraw(dark: bool) -> Self {
+    fn crtalo(dark: bool) -> Self {
         let (slug, name) = if dark {
-            (OPENDRAW_DARK, "OpenDraw Dark")
+            (CRTALO_DARK, "Crtalo Dark")
         } else {
-            (OPENDRAW_LIGHT, "OpenDraw Light")
+            (CRTALO_LIGHT, "Crtalo Light")
         };
         Self {
             slug: slug.to_owned(),
             name: name.to_owned(),
-            colors: ThemeColors::opendraw(dark),
-            chrome: Chrome::opendraw(dark),
+            colors: ThemeColors::crtalo(dark),
+            chrome: Chrome::crtalo(dark),
         }
     }
 }
 
-/// Every theme the window can show, the two OpenDraw palettes first.
+/// Every theme the window can show, the two Crtalo palettes first.
 #[derive(Debug)]
 pub struct Catalogue {
     light: Entry,
@@ -207,8 +207,8 @@ impl Catalogue {
             themes.extend(installed(folder));
         }
         Self {
-            light: Entry::opendraw(false),
-            dark: Entry::opendraw(true),
+            light: Entry::crtalo(false),
+            dark: Entry::crtalo(true),
             omarchy: themes
                 .iter()
                 .map(|(slug, colors)| Entry::omarchy(slug, *colors))
@@ -226,8 +226,8 @@ impl Catalogue {
         self.entries().find(|entry| entry.slug == slug)
     }
 
-    /// OpenDraw's light or dark palette.
-    pub fn opendraw(&self, dark: bool) -> &Entry {
+    /// Crtalo's light or dark palette.
+    pub fn crtalo(&self, dark: bool) -> &Entry {
         if dark { &self.dark } else { &self.light }
     }
 }

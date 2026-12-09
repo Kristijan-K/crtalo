@@ -36,7 +36,7 @@ pub(super) fn chrome(
                     row()
                         .gap(6.0)
                         .items_center()
-                        .child(text("OpenDraw").font(type_::TITLE).color(p.ink))
+                        .child(text("Crtalo").font(type_::TITLE).color(p.ink))
                         .child(
                             // Opens the compact file menu beneath the title, in place of a
                             // second toolbar row (New, Open, Save, Save as, Export).
@@ -228,7 +228,7 @@ pub(super) fn chrome(
                 .child(
                     chrome_button(p, "Update installed · Restart", true)
                         .key("restart-to-update")
-                        .help("An update is installed. Restart OpenDraw to use it; an unsaved drawing is saved first.")
+                        .help("An update is installed. Restart Crtalo to use it; an unsaved drawing is saved first.")
                         .on_press_tx(|s: &mut AppState, tx: &mut rune::Tx| s.restart_for_update(tx)),
                 ),
         );

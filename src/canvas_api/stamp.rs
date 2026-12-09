@@ -54,7 +54,7 @@ fn find(host: &dyn Host, name: &str) -> Result<Stamp, String> {
         return Ok(stamp.clone());
     }
     if saved.is_empty() {
-        return Err("There are no saved stamps. Make one in OpenDraw first.".into());
+        return Err("There are no saved stamps. Make one in Crtalo first.".into());
     }
     let names: Vec<&str> = saved.iter().map(|s| s.name.as_str()).collect();
     Err(format!(
@@ -263,7 +263,7 @@ mod tests {
 
     fn folder(name: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!(
-            "opendraw-stamp-tool-{name}-{}",
+            "crtalo-stamp-tool-{name}-{}",
             Uuid::new_v4().simple()
         ))
     }

@@ -1,4 +1,4 @@
-# OpenDraw next: build contract
+# Crtalo next: build contract
 
 The product design is [design.md](design.md). This file fixes the boundaries between modules so several people can build at once. If you must change a boundary, change it here in the same commit and say so in your hand-off.
 
@@ -48,7 +48,7 @@ pub fn metrics(strokes, timeline) -> Metrics;                                 //
 ## `src/import`: pure, no Rune types
 
 ```rust
-pub enum Format { OpenDraw, Excalidraw, Svg, Mermaid, Sql, Compose, OpenApi, Table, Code, Url, Prose, Text }
+pub enum Format { Crtalo, Excalidraw, Svg, Mermaid, Sql, Compose, OpenApi, Table, Code, Url, Prose, Text }
 pub struct Candidate { pub format: Format, pub detail: String, pub confidence: f32 }
 pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate>;              // best first, never empty for nonempty text
 pub struct Options { pub at: [f32; 2], pub hand: Hand, pub dark: bool }
@@ -65,7 +65,7 @@ pub struct Draft { .. }              // a Document being drawn, revision, stroke
 pub fn call(draft: &mut Draft, name: &str, args: &Value, host: &mut dyn Host) -> ToolResult;
 pub trait Host { fn look(..); fn export(..); fn place_image(..); fn strokes_added(..); }   // rendering and delivery
 pub fn tools(profile: Profile) -> Vec<Value>;    // MCP schemas; Profile::{Headless, Editor, Live}
-pub fn guide() -> &'static str;                  // resource opendraw://guide/drawing
+pub fn guide() -> &'static str;                  // resource crtalo://guide/drawing
 ```
 
 Arguments are checked strictly on JSON before deserialising: unknown fields are errors with "did you mean", and every problem is reported together, each with its path. Bounds are always computed from points; supplied values are ignored.

@@ -1,4 +1,4 @@
-//! "My hand": teaching OpenDraw a person's own handwriting from six short strokes.
+//! "My hand": teaching Crtalo a person's own handwriting from six short strokes.
 use super::{AppState, Modal};
 use crate::ink::{HandProfile, Recorded, calibrate};
 use rune::{Drag, Phase};
@@ -94,7 +94,7 @@ impl Calibration {
     }
 }
 
-/// The `hand.json` file in OpenDraw's config folder, or `None` when no home folder can be found.
+/// The `hand.json` file in Crtalo's config folder, or `None` when no home folder can be found.
 pub fn default_path() -> Option<PathBuf> {
     crate::paths::try_current()
         .ok()
@@ -268,8 +268,8 @@ mod tests {
 
     #[test]
     fn a_taught_hand_round_trips_through_the_file() {
-        let dir = std::env::temp_dir().join(format!("opendraw-hand-{}", std::process::id()));
-        let path = dir.join("opendraw").join("hand.json");
+        let dir = std::env::temp_dir().join(format!("crtalo-hand-{}", std::process::id()));
+        let path = dir.join("crtalo").join("hand.json");
         let _ = std::fs::remove_dir_all(&dir);
 
         assert_eq!(load(&path), None, "no file, no hand");

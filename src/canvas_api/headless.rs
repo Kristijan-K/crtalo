@@ -522,7 +522,7 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), LoadErr
 
 /// Preserve the exact old file until the new file and record are both durable. In particular,
 /// canvas.json does not itself contain embedded image bytes. A hard link is constant-space and
-/// survives our atomic replacement; OpenDraw writers cooperate through the document lock.
+/// survives our atomic replacement; Crtalo writers cooperate through the document lock.
 fn preserve_before_save(path: &Path, before: &[u8]) -> Result<PathBuf, String> {
     if !fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()) {
         return Err("The editable file is not a regular file; nothing was overwritten".into());
@@ -603,7 +603,7 @@ fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(), String> 
         && let Err(e) = fs::remove_file(&backup)
     {
         eprintln!(
-            "OpenDraw: previous-file backup remains at {}: {e}",
+            "Crtalo: previous-file backup remains at {}: {e}",
             backup.display()
         );
     }
@@ -634,7 +634,7 @@ fn remove_old_baseline(dir: &Path, previous: &Stored, new_revision: u64) {
         let _ = fs::remove_file(path);
     }
 }
-/// Before a write: refused while an OpenDraw window holds the drawing; otherwise this service leaves
+/// Before a write: refused while a Crtalo window holds the drawing; otherwise this service leaves
 /// its own record, so the window can see that an AI chat has been editing it. See file_lease.rs.
 fn claim_for_writing(s: &Service, dir: &Path, label: &str) -> Result<(), String> {
     let path = dir.join("drawing.rune-canvas.json");
@@ -643,7 +643,7 @@ fn claim_for_writing(s: &Service, dir: &Path, label: &str) -> Result<(), String>
         && record.pid != std::process::id()
     {
         return Err(format!(
-            "This drawing is open in an OpenDraw window ({}). Use canvas_open with live:true to draw in that window, or close it there first.",
+            "This drawing is open in a Crtalo window ({}). Use canvas_open with live:true to draw in that window, or close it there first.",
             record.label
         ));
     }
@@ -934,7 +934,7 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
         .ok_or_else(|| failure("No window currently allows drawing from chats"))?;
         let opened = live::open(
             &selected,
-            "OpenDraw headless",
+            "Crtalo headless",
             &brief,
             mode.name(),
             scope.as_ref(),
@@ -2073,8 +2073,7 @@ mod tests {
 
     impl JobFixture {
         fn new() -> Self {
-            let root =
-                std::env::temp_dir().join(format!("opendraw-p0-{}", Uuid::new_v4().simple()));
+            let root = std::env::temp_dir().join(format!("crtalo-p0-{}", Uuid::new_v4().simple()));
             private_dir(&root).unwrap();
             let root = fs::canonicalize(root).unwrap();
             let service = Service {
@@ -2128,7 +2127,7 @@ mod tests {
     /// Returns the service, the window folder and the data root, which the caller removes.
     fn live_service() -> (Service, PathBuf, PathBuf) {
         let root =
-            std::env::temp_dir().join(format!("opendraw-live-svc-{}", Uuid::new_v4().simple()));
+            std::env::temp_dir().join(format!("crtalo-live-svc-{}", Uuid::new_v4().simple()));
         private_dir(&root).unwrap();
         let root = fs::canonicalize(root).unwrap();
         let windows = root.join("live");
@@ -2625,7 +2624,7 @@ mod tests {
         let record = fs::read(f.record()).unwrap();
         let (mut outside, _) = crate::persistence::load(&f.path).unwrap();
         assert!(outside.requires.contains("scene-slides"));
-        outside.meta.title = "Edited outside OpenDraw".into();
+        outside.meta.title = "Edited outside Crtalo".into();
         crate::persistence::write_private(&f.path, &outside).unwrap();
         let edited = fs::read(&f.path).unwrap();
         let conflict = f.call("get_state", json!({})).unwrap_err();
@@ -2921,7 +2920,7 @@ mod tests {
         assert!(
             refused
                 .to_string()
-                .contains("open in an OpenDraw window (Plan)"),
+                .contains("open in a Crtalo window (Plan)"),
             "{refused}"
         );
         assert!(f.call("get_state", json!({})).is_ok(), "reads keep working");
@@ -3541,7 +3540,7 @@ mod tests {
                 pieces += moment
                     .elements
                     .iter()
-                    .filter(|e| e.id.starts_with("opendraw-replay-"))
+                    .filter(|e| e.id.starts_with("crtalo-replay-"))
                     .count();
                 if let Some([x, y, right, bottom]) =
                     crate::geometry::content_bounds(&moment, |_| true)
@@ -3560,7 +3559,7 @@ mod tests {
     #[test]
     fn stamps_lists_the_library_and_takes_no_drawing_id() {
         let root = std::env::temp_dir().join(format!(
-            "opendraw-headless-stamps-{}",
+            "crtalo-headless-stamps-{}",
             Uuid::new_v4().simple()
         ));
         let library = root.join("library");
@@ -3613,7 +3612,7 @@ mod tests {
         } else {
             base
         };
-        let root = base.join(format!("opendraw-export-{}-{name}", std::process::id()));
+        let root = base.join(format!("crtalo-export-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root

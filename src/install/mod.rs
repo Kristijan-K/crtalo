@@ -1,8 +1,8 @@
-//! `opendraw install`: copies the running build to the stable launcher path, keeps the build it replaces
+//! `crtalo install`: copies the running build to the stable launcher path, keeps the build it replaces
 //! for rollback, writes the app-owned integration files and records what is installed.
 //!
 //! Every step takes the folders as a `Dirs` value, so the tests run the whole flow inside a scratch
-//! `OPENDRAW_HOME` and never touch the real system. The command line lives in `cli`.
+//! `CRTALO_HOME` and never touch the real system. The command line lives in `cli`.
 
 pub mod cli;
 pub mod doctor;
@@ -34,7 +34,7 @@ pub use cli::run_cli;
 pub struct InstallOptions {
     /// The program to install: the running executable.
     pub source: PathBuf,
-    /// Windows only: the console shim to install beside the launcher as `opendraw.com`.
+    /// Windows only: the console shim to install beside the launcher as `crtalo.com`.
     pub shim: Option<PathBuf>,
     /// The checkout the build came from. Recorded in the manifest, along with its remote and dirty flag.
     pub from_checkout: Option<PathBuf>,
@@ -42,7 +42,7 @@ pub struct InstallOptions {
     pub channel: Option<Channel>,
     /// Whether to write the launcher entry, icons and skill.
     pub integration: bool,
-    /// Whether this run touches the real desktop. False for a scratch `OPENDRAW_HOME`.
+    /// Whether this run touches the real desktop. False for a scratch `CRTALO_HOME`.
     pub live: bool,
 }
 
@@ -162,7 +162,7 @@ fn place_binary(
                 .launcher
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| "opendraw".to_string());
+                .unwrap_or_else(|| "crtalo".to_string());
             let sign = cfg!(target_os = "macos");
             warnings.extend(place_macos_bundle(
                 &bundle,
@@ -227,7 +227,7 @@ pub fn place_macos_bundle(
     let name = bundle
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "OpenDraw.app".to_string());
+        .unwrap_or_else(|| "Crtalo.app".to_string());
     let staging = bundle.with_file_name(format!("{name}.new"));
     if fs::symlink_metadata(&staging).is_ok() {
         fs::remove_dir_all(&staging)
@@ -237,7 +237,7 @@ pub fn place_macos_bundle(
     swap::write_synced(&contents.join("Info.plist"), info_plist(version).as_bytes())?;
     swap::copy_executable(source, &contents.join("MacOS").join(exe_name))?;
     swap::write_synced(
-        &contents.join("Resources").join("opendraw.icns"),
+        &contents.join("Resources").join("crtalo.icns"),
         integrate::ICON_ICNS,
     )?;
     if sign {
@@ -272,11 +272,11 @@ pub fn info_plist(version: &str) -> String {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>dev.opendraw.OpenDraw</string>
-  <key>CFBundleName</key><string>OpenDraw</string>
-  <key>CFBundleDisplayName</key><string>OpenDraw</string>
-  <key>CFBundleExecutable</key><string>opendraw</string>
-  <key>CFBundleIconFile</key><string>opendraw</string>
+  <key>CFBundleIdentifier</key><string>app.crtalo.Crtalo</string>
+  <key>CFBundleName</key><string>Crtalo</string>
+  <key>CFBundleDisplayName</key><string>Crtalo</string>
+  <key>CFBundleExecutable</key><string>crtalo</string>
+  <key>CFBundleIconFile</key><string>crtalo</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>{version}</string>
   <key>CFBundleVersion</key><string>{version}</string>
@@ -294,7 +294,7 @@ fn ensure_bin_link(link: &Path, launcher: &Path) -> Option<String> {
     match fs::symlink_metadata(link) {
         Ok(meta) if !meta.file_type().is_symlink() => {
             return Some(format!(
-                "{} is a regular file, so it was left alone. Remove it to get the command-line link to OpenDraw.",
+                "{} is a regular file, so it was left alone. Remove it to get the command-line link to Crtalo.",
                 link.display()
             ));
         }

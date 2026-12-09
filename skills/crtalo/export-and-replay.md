@@ -1,6 +1,6 @@
 # Export and replay
 
-Use this reference to get a drawing out of OpenDraw: a picture, an SVG, a replay video or GIF, and where the files are. Each export is a call on the drawing's `id`. Copy from the `export` and `wait` calls at the end of the examples.
+Use this reference to get a drawing out of Crtalo: a picture, an SVG, a replay video or GIF, and where the files are. Each export is a call on the drawing's `id`. Copy from the `export` and `wait` calls at the end of the examples.
 
 A replay is reconstructed from the drawing's elements and recorded strokes. It is not a screen recording, a window capture or a recording of anyone's pointer or keyboard.
 
@@ -67,7 +67,7 @@ Rendering takes time and can be longer than one `wait`. A 12-second replay of th
 
 ## Where files go
 
-Each drawing has a folder, `jobs/<id>/`, inside the service's data folder. The default data folder is `$XDG_DATA_HOME/opendraw` (usually `~/.local/share/opendraw`); `--data-dir` changes it for the service. The folder holds:
+Each drawing has a folder, `jobs/<id>/`, inside the service's data folder. The default data folder is `$XDG_DATA_HOME/crtalo` (usually `~/.local/share/crtalo`); `--data-dir` changes it for the service. The folder holds:
 
 - `drawing.rune-canvas.json`: the document. The person can open it in the app.
 - `export-<crop>-001.png` (or `.svg`, `.pdf`, `.mp4`, `.gif`): one file per export, numbered so an earlier export is never overwritten. A scoped export names the scope too, as in `export-drawing-scenes-001.pdf`.
@@ -106,7 +106,7 @@ A GIF works the same way with `"format":"gif"`. Slides need scenes or frames and
 
 ## Presentation mode
 
-The same scenes power OpenDraw's full-screen Presentation mode in the desktop app (start with `F5`, View → Present, or Present in the Scenes panel).
+The same scenes power Crtalo's full-screen Presentation mode in the desktop app (start with `F5`, View → Present, or Present in the Scenes panel).
 
 - Each scene (or `frame` when there are no scenes; otherwise the whole drawing as one slide) is fitted tightly to the full-screen window in order.
 - A soft focus matte dims everything outside the active scene so the slide stands out; a whole-drawing slide has no matte.
@@ -122,7 +122,7 @@ Rules: PDF only; the drawing needs scenes or frames; the scope must stay `everyt
 
 ## Opening in the app
 
-`open_in_editor` with `id` starts OpenDraw on the drawing (it runs `opendraw --file <path>`). It needs a desktop session, which the service does not have. Call it only when the person asks to see or edit the drawing. The answer is `{"opened": true, "pid": ..., "path": ...}`.
+`open_in_editor` with `id` starts Crtalo on the drawing (it runs `crtalo --file <path>`). It needs a desktop session, which the service does not have. Call it only when the person asks to see or edit the drawing. The answer is `{"opened": true, "pid": ..., "path": ...}`.
 
 ## Checking before you report
 

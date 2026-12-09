@@ -375,7 +375,7 @@ fn rect_on_screen(rt: &Runtime<AppState>, key: &str) -> [f32; 4] {
 }
 
 fn test_directory(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("opendraw-{name}-{}", uuid::Uuid::new_v4().simple()))
+    std::env::temp_dir().join(format!("crtalo-{name}-{}", uuid::Uuid::new_v4().simple()))
 }
 
 fn visible_files(directory: &std::path::Path) -> usize {
@@ -603,7 +603,7 @@ fn keyboard_and_dialogs_route_new_open_and_save_as() {
     rt.frame(0.016);
     rt.key(command('s', true));
     rt.frame(0.016);
-    // Save As is OpenDraw's own dialog; the desktop chooser is not asked.
+    // Save As is Crtalo's own dialog; the desktop chooser is not asked.
     assert!(rt.state.modal == Modal::Files);
     assert!(rt.file_dialog().is_none());
     assert_eq!(
@@ -1194,7 +1194,7 @@ fn switching_documents_invalidates_queued_ai_results() {
     let mut other = Document::default();
     other.meta.title = "Other".into();
     let path = std::env::temp_dir().join(format!(
-        "opendraw-switch-{}.json",
+        "crtalo-switch-{}.json",
         uuid::Uuid::new_v4().simple()
     ));
     s.perform_document_action(DocumentAction::Open {
@@ -1271,7 +1271,7 @@ fn wheel_during_cancelled_move_never_persists_intermediate_geometry() {
     let mut doc = Document::default();
     doc.elements.push(Element::new("rect", 100.0, 100.0));
     s.store = Store::new(doc.clone()).unwrap();
-    let dir = std::env::temp_dir().join(format!("opendraw-move-{}", uuid::Uuid::new_v4().simple()));
+    let dir = std::env::temp_dir().join(format!("crtalo-move-{}", uuid::Uuid::new_v4().simple()));
     let path = dir.join("drawing.json");
     s.persistence = Some(Persistence::start(path.clone(), None, s.waker.clone()));
     s.persistence.as_ref().unwrap().save(doc.clone(), 0);
@@ -1714,8 +1714,7 @@ fn a_colour_picked_on_an_old_plan_element_survives_a_reload() {
     .unwrap();
     s.selected = vec!["s_body".into()];
     s.set_fill("#eeebff");
-    let dir =
-        std::env::temp_dir().join(format!("opendraw-picked-{}", uuid::Uuid::new_v4().simple()));
+    let dir = std::env::temp_dir().join(format!("crtalo-picked-{}", uuid::Uuid::new_v4().simple()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("picked.rune-canvas.json");
     crate::persistence::write_private(&path, &s.store.document).unwrap();
@@ -2354,7 +2353,7 @@ fn copy_then_cut_is_one_undo_step_and_the_clipboard_holds_our_format() {
     rt.key(cmd('c', Mods::default()));
     rt.frame(0.02);
     let copied = clipboard.text().expect("copy wrote to the clipboard");
-    assert!(copied.contains("opendraw-clipboard") && copied.contains("\"a\""));
+    assert!(copied.contains("crtalo-clipboard") && copied.contains("\"a\""));
     assert_eq!(
         rt.state.store.document.elements.len(),
         1,
@@ -2388,7 +2387,7 @@ fn pasting_our_own_format_inserts_fresh_ids_and_remaps_groups_and_bindings() {
         ..Default::default()
     });
     let json = serde_json::to_string(&serde_json::json!({
-        "magic": "opendraw-clipboard",
+        "magic": "crtalo-clipboard",
         "version": 1,
         "elements": [a, b, arrow],
     }))
@@ -2441,7 +2440,7 @@ fn paste_in_place_keeps_position_and_paste_style_copies_only_the_style() {
     let mut source = rect_at("a", 300.0, 300.0);
     source.style.stroke = "#ff0000".into();
     let json = serde_json::to_string(&serde_json::json!({
-        "magic": "opendraw-clipboard",
+        "magic": "crtalo-clipboard",
         "version": 1,
         "elements": [source],
     }))

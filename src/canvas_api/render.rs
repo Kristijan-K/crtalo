@@ -200,10 +200,7 @@ pub fn render_error(what: &str, status: Option<i32>, stderr: &[u8]) -> String {
         .chars()
         .skip(error.chars().count().saturating_sub(500))
         .collect();
-    eprintln!(
-        "opendraw: {what} failed (status {status:?}): {}",
-        tail.trim()
-    );
+    eprintln!("crtalo: {what} failed (status {status:?}): {}", tail.trim());
     let code = status.map_or_else(|| "signal".to_owned(), |code| code.to_string());
     format!("{what} failed (code {code}). The details are in the service log.")
 }
@@ -211,7 +208,7 @@ pub fn render_error(what: &str, status: Option<i32>, stderr: &[u8]) -> String {
 fn run(mut command: Command, out: &Path, timeout: Duration) -> Result<(), String> {
     command.env_remove("WAYLAND_DISPLAY").env_remove("DISPLAY");
     let result = crate::ai::output_with_timeout(&mut command, timeout).map_err(|e| {
-        eprintln!("opendraw: rendering did not run: {e}");
+        eprintln!("crtalo: rendering did not run: {e}");
         "Rendering did not run (code start). The details are in the service log.".to_owned()
     })?;
     if !result.status.success() || !out.is_file() {
@@ -614,11 +611,11 @@ pub fn read_image_file(path: &Path) -> Result<Vec<u8>, String> {
     look::decode(&bytes).map(|_| bytes)
 }
 
-const REFUSED: &str = "That image path is not allowed. Give an image file outside hidden folders and OpenDraw's own folders, or send the image as base64.";
+const REFUSED: &str = "That image path is not allowed. Give an image file outside hidden folders and Crtalo's own folders, or send the image as base64.";
 
 /// The place a model may name an image file, checked before anything is read. The path must be
 /// absolute, must not have a hidden folder (a name starting with a dot) in it either as written or
-/// after links are followed, and must not lie in one of OpenDraw's private folders (`private`)
+/// after links are followed, and must not lie in one of Crtalo's private folders (`private`)
 /// other than the drawing's own folder `own`. Errors never repeat the path.
 pub fn allowed_image_path(path: &Path, own: &Path, private: &[PathBuf]) -> Result<PathBuf, String> {
     if !path.is_absolute() {
@@ -652,7 +649,7 @@ fn hidden(path: &Path) -> bool {
     })
 }
 
-/// OpenDraw's own config, state and job folders, and the account folders that hold other apps'
+/// Crtalo's own config, state and job folders, and the account folders that hold other apps'
 /// data on macOS and Windows, resolved as the app resolves them.
 fn private_folders() -> Vec<PathBuf> {
     let dirs = crate::paths::current();
@@ -786,7 +783,7 @@ mod tests {
         } else {
             base
         };
-        let root = base.join(format!("opendraw-paths-{}-{name}", std::process::id()));
+        let root = base.join(format!("crtalo-paths-{}-{name}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).unwrap();
         root
@@ -880,7 +877,7 @@ mod tests {
         let message = render_error(
             "Rendering",
             Some(3),
-            b"thread 'main' panicked at /home/someone/.config/opendraw/x.rs:12",
+            b"thread 'main' panicked at /home/someone/.config/crtalo/x.rs:12",
         );
         assert_eq!(
             message,
@@ -901,7 +898,7 @@ mod tests {
     fn image_paths_must_be_plain_absolute_files_outside_private_folders() {
         let root = scratch("paths");
         let own = root.join("jobs/this-drawing");
-        let private = root.join("config/opendraw");
+        let private = root.join("config/crtalo");
         png_at(&root.join("pics/fox.png"));
         png_at(&root.join(".ssh/key.png"));
         png_at(&root.join(".hidden/secret.png"));
@@ -929,7 +926,7 @@ mod tests {
         );
         assert!(check(&private.join("other-job/a.png")).is_err());
         // The drawing's own folder is allowed even under a hidden parent (~/.local/share).
-        let hidden_own = root.join(".local/share/opendraw/jobs/mine");
+        let hidden_own = root.join(".local/share/crtalo/jobs/mine");
         png_at(&hidden_own.join("own.png"));
         assert!(
             allowed_image_path(&hidden_own.join("own.png"), &hidden_own, &folders).is_ok(),
@@ -1035,7 +1032,7 @@ mod tests {
 
     #[test]
     fn image_files_are_checked_before_they_are_read() {
-        let dir = std::env::temp_dir().join(format!("opendraw-assets-{}", Uuid::new_v4().simple()));
+        let dir = std::env::temp_dir().join(format!("crtalo-assets-{}", Uuid::new_v4().simple()));
         private_directory(&dir).unwrap();
         let png = super::super::testing::png(4, 4);
         let file = dir.join("ok.png");

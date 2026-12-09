@@ -1,7 +1,7 @@
 //! Writer leases: which process may change a drawing's file right now.
 //!
 //! The editor window and the headless service both write `drawing.rune-canvas.json`. Each keeps
-//! one small record per drawing file in `leases/` under the OpenDraw data folder, named by the SHA-256 of the
+//! one small record per drawing file in `leases/` under the Crtalo data folder, named by the SHA-256 of the
 //! file's canonical path. A record is fresh while its holder refreshes it (every 10 seconds; it
 //! goes stale 30 seconds after the last refresh) and its process is alive. A fresh record belongs
 //! to its holder: anyone else must not write until it is released, taken over, or goes stale.
@@ -81,7 +81,7 @@ impl Registry {
         Self { dir: dir.into() }
     }
 
-    /// The registry every window and service shares: `leases` under the OpenDraw data folder.
+    /// The registry every window and service shares: `leases` under the Crtalo data folder.
     pub fn user() -> Self {
         Self::at(crate::app::app_data().join("leases"))
     }
@@ -224,7 +224,7 @@ impl Drop for Lease {
 
 fn holder_name(holder: Holder) -> &'static str {
     match holder {
-        Holder::Window => "an OpenDraw window",
+        Holder::Window => "a Crtalo window",
         Holder::Headless => "an AI chat",
     }
 }
@@ -329,7 +329,7 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let dir =
-                std::env::temp_dir().join(format!("opendraw-lease-{}", Uuid::new_v4().simple()));
+                std::env::temp_dir().join(format!("crtalo-lease-{}", Uuid::new_v4().simple()));
             fs::create_dir_all(&dir).unwrap();
             let dir = fs::canonicalize(dir).unwrap();
             let file = dir.join("drawing.rune-canvas.json");

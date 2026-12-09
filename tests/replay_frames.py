@@ -1,4 +1,4 @@
-"""Opt-in raster replay regression: python3 tests/replay_frames.py /path/to/opendraw.
+"""Opt-in raster replay regression: python3 tests/replay_frames.py /path/to/crtalo.
 
 Needs the headless GPU renderer and ffmpeg. Uses isolated XDG directories and tests the actual
 pixels with and without the cursor; the unit tests additionally check exact world-space nib poses.
@@ -23,9 +23,9 @@ def pixels(path):
 
 
 def main():
-    binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "./target/debug/opendraw").resolve()
+    binary = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "./target/debug/crtalo").resolve()
     parent = "/tmp/opencode" if pathlib.Path("/tmp/opencode").is_dir() else None
-    with tempfile.TemporaryDirectory(prefix="opendraw-replay-", dir=parent) as tmp:
+    with tempfile.TemporaryDirectory(prefix="crtalo-replay-", dir=parent) as tmp:
         root = pathlib.Path(tmp)
         env = os.environ.copy()
         for name in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):

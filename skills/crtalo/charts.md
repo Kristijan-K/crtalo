@@ -8,7 +8,7 @@ Use `place` with `chart` set to either source text or a JSON object. `at` is the
 
 Supported chart types: `bar`, `line`, `area`, `pie`, `donut`, `scatter`, and `plot` (mathematical functions and plotted points).
 
-You can also import Mermaid `pie` and `xychart-beta` / `xychart` diagrams through `place` with `mermaid`: OpenDraw turns them into native chart elements.
+You can also import Mermaid `pie` and `xychart-beta` / `xychart` diagrams through `place` with `mermaid`: Crtalo turns them into native chart elements.
 
 ### JSON form
 

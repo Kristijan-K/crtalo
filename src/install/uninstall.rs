@@ -1,4 +1,4 @@
-//! `opendraw uninstall`: removes the program, the integration files OpenDraw wrote, the service and the build
+//! `crtalo uninstall`: removes the program, the integration files Crtalo wrote, the service and the build
 //! folders. It keeps everything the person made: drawings, the OpenCode config, other skills, and any desktop
 //! entry they edited. Their settings and data folders go only with `--remove-data`.
 
@@ -12,11 +12,11 @@ use std::fs;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 
-const USAGE: &str = "Usage: opendraw uninstall [--remove-data] [--yes]";
+const USAGE: &str = "Usage: crtalo uninstall [--remove-data] [--yes]";
 /// The phrase the person types before the settings and data are deleted.
 const CONFIRM_PHRASE: &str = "remove-data";
 /// The bundle identifier that the macOS app bundle carries, so a bundle is only removed when it is ours.
-const BUNDLE_ID: &str = "dev.opendraw.OpenDraw";
+const BUNDLE_ID: &str = "app.crtalo.Crtalo";
 
 /// What the uninstall removed and what it kept, for the summary.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -27,7 +27,7 @@ pub struct Removal {
     pub service: Option<String>,
 }
 
-/// Runs `opendraw uninstall [--remove-data] [--yes]`.
+/// Runs `crtalo uninstall [--remove-data] [--yes]`.
 pub fn run(args: &[String]) -> Result<(), String> {
     let mut remove_data = false;
     let mut yes = false;
@@ -44,7 +44,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if !terminal {
             return Err("This needs --yes: there is no terminal to ask in.".to_string());
         }
-        if !ask_yes_no("Remove the OpenDraw program and the files OpenDraw wrote for it?") {
+        if !ask_yes_no("Remove the Crtalo program and the files Crtalo wrote for it?") {
             return Err("Cancelled. Nothing was removed.".to_string());
         }
     }
@@ -55,7 +55,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .collect::<Vec<_>>()
             .join("\n  ");
         let answer = ask_line(&format!(
-            "This also deletes OpenDraw's settings, data and cache folders:\n  {folders}\nType {CONFIRM_PHRASE} to confirm: "
+            "This also deletes Crtalo's settings, data and cache folders:\n  {folders}\nType {CONFIRM_PHRASE} to confirm: "
         ));
         if answer.trim() != CONFIRM_PHRASE {
             return Err("Cancelled. Nothing was removed.".to_string());
@@ -78,7 +78,7 @@ pub fn data_folders(dirs: &Dirs) -> Vec<PathBuf> {
 }
 
 /// The removal itself, with every program run through `exec`. Never deletes a drawing or a file that is not
-/// OpenDraw's.
+/// Crtalo's.
 pub fn uninstall_with(dirs: &Dirs, exec: &dyn Exec, remove_data: bool) -> Removal {
     let mut removal = Removal::default();
 
@@ -102,26 +102,26 @@ pub fn uninstall_with(dirs: &Dirs, exec: &dyn Exec, remove_data: bool) -> Remova
         remove_link_to(link, &dirs.launcher, &mut removal);
     }
 
-    let desktop = dirs.applications.join("opendraw.desktop");
+    let desktop = dirs.applications.join("crtalo.desktop");
     match fs::read_to_string(&desktop) {
         Ok(text) if is_ours_desktop(&text, &dirs.launcher) => remove_path(&desktop, &mut removal),
         Ok(_) => removal.kept.push((
             desktop,
-            "a desktop entry you edited; OpenDraw leaves it alone".to_string(),
+            "a desktop entry you edited; Crtalo leaves it alone".to_string(),
         )),
         Err(_) => {}
     }
-    remove_path_if_exists(&dirs.icons.join("scalable/apps/opendraw.svg"), &mut removal);
-    remove_path_if_exists(&dirs.icons.join("256x256/apps/opendraw.png"), &mut removal);
-    remove_path_if_exists(&dirs.applications.join("OpenDraw.lnk"), &mut removal);
+    remove_path_if_exists(&dirs.icons.join("scalable/apps/crtalo.svg"), &mut removal);
+    remove_path_if_exists(&dirs.icons.join("256x256/apps/crtalo.png"), &mut removal);
+    remove_path_if_exists(&dirs.applications.join("Crtalo.lnk"), &mut removal);
 
-    let skill = dirs.opencode_config.join("skills").join("opendraw");
+    let skill = dirs.opencode_config.join("skills").join("crtalo");
     if skill.join("VERSION").is_file() {
         remove_path(&skill, &mut removal);
     } else if skill.exists() {
         removal.kept.push((
             skill,
-            "a skill folder that is not OpenDraw's (no VERSION file)".to_string(),
+            "a skill folder that is not Crtalo's (no VERSION file)".to_string(),
         ));
     }
 
@@ -158,7 +158,7 @@ pub fn uninstall_with(dirs: &Dirs, exec: &dyn Exec, remove_data: bool) -> Remova
     removal
 }
 
-/// The macOS app bundle that holds the launcher, when it is OpenDraw's own bundle.
+/// The macOS app bundle that holds the launcher, when it is Crtalo's own bundle.
 fn bundle_of(dirs: &Dirs) -> Option<PathBuf> {
     let bundle = super::bundle_root(&dirs.launcher)?;
     let plist = fs::read_to_string(bundle.join("Contents").join("Info.plist")).ok()?;
@@ -172,12 +172,12 @@ fn remove_launcher(dirs: &Dirs, removal: &mut Removal) {
         return;
     }
     if cfg!(windows) {
-        let aside = dirs.launcher.with_file_name("opendraw.old.exe");
+        let aside = dirs.launcher.with_file_name("crtalo.old.exe");
         match fs::rename(&dirs.launcher, &aside) {
             Ok(()) => {
                 removal.removed.push(dirs.launcher.clone());
                 removal.notes.push(format!(
-                    "{} is renamed to {}: Windows cannot delete a program while it runs. Delete it by hand, or it is removed the next time OpenDraw starts.",
+                    "{} is renamed to {}: Windows cannot delete a program while it runs. Delete it by hand, or it is removed the next time Crtalo starts.",
                     dirs.launcher.display(),
                     aside.display()
                 ));
@@ -202,14 +202,14 @@ fn remove_link_to(link: &Path, launcher: &Path, removal: &mut Removal) {
     }
 }
 
-/// A desktop entry is OpenDraw's when it carries the managed switch or the marker, or is the old script's
+/// A desktop entry is Crtalo's when it carries the managed switch or the marker, or is the old script's
 /// entry that runs this launcher.
 fn is_ours_desktop(text: &str, launcher: &Path) -> bool {
     let legacy = format!("Exec={} --file %F", launcher.display());
     text.contains(MANAGED_MARKER)
         || text
             .lines()
-            .any(|line| line.trim() == "X-OpenDraw-Managed=true")
+            .any(|line| line.trim() == "X-Crtalo-Managed=true")
         || text.lines().any(|line| line.trim_end() == legacy)
 }
 
@@ -255,10 +255,10 @@ fn print_removal(removal: &Removal, dirs: &Dirs, remove_data: bool) {
     for note in &removal.notes {
         println!("{note}");
     }
-    println!("OpenDraw is uninstalled. Your drawings were not touched.");
+    println!("Crtalo is uninstalled. Your drawings were not touched.");
     if !remove_data {
         println!(
-            "Your settings and data were kept. To delete them too, run opendraw uninstall --remove-data (in {}).",
+            "Your settings and data were kept. To delete them too, run crtalo uninstall --remove-data (in {}).",
             dirs.config.display()
         );
     }
@@ -294,7 +294,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "opendraw-uninstall-{name}-{}-{nanos}",
+            "crtalo-uninstall-{name}-{}-{nanos}",
             std::process::id()
         ));
         fs::create_dir_all(&dir).expect("scratch folder");
@@ -303,7 +303,7 @@ mod tests {
 
     fn dirs_in(root: &Path) -> Dirs {
         let env = PathEnv {
-            opendraw_home: Some(root.join("home")),
+            crtalo_home: Some(root.join("home")),
             xdg_runtime_dir: Some(root.join("run")),
             home: Some(root.join("user")),
             ..PathEnv::default()
@@ -321,13 +321,13 @@ mod tests {
         let root = scratch("managed");
         let dirs = dirs_in(&root);
         write(&dirs.launcher, "binary");
-        let managed = format!("[Desktop Entry]\nName=OpenDraw\n# {MANAGED_MARKER}.\n");
-        write(&dirs.applications.join("opendraw.desktop"), &managed);
-        write(&dirs.icons.join("scalable/apps/opendraw.svg"), "<svg/>");
-        write(&dirs.data.join("versions/0.2.0-abc/opendraw"), "old");
+        let managed = format!("[Desktop Entry]\nName=Crtalo\n# {MANAGED_MARKER}.\n");
+        write(&dirs.applications.join("crtalo.desktop"), &managed);
+        write(&dirs.icons.join("scalable/apps/crtalo.svg"), "<svg/>");
+        write(&dirs.data.join("versions/0.2.0-abc/crtalo"), "old");
         write(&dirs.data.join("install.json"), "{}");
-        write(&dirs.cache.join("target/release/opendraw"), "build");
-        let skill = dirs.opencode_config.join("skills/opendraw");
+        write(&dirs.cache.join("target/release/crtalo"), "build");
+        let skill = dirs.opencode_config.join("skills/crtalo");
         write(&skill.join("VERSION"), "0.2.0");
         write(&skill.join("SKILL.md"), "skill");
         let other_skill = dirs.opencode_config.join("skills/other");
@@ -341,8 +341,8 @@ mod tests {
         let removal = uninstall_with(&dirs, &exec, false);
 
         assert!(!dirs.launcher.exists());
-        assert!(!dirs.applications.join("opendraw.desktop").exists());
-        assert!(!dirs.icons.join("scalable/apps/opendraw.svg").exists());
+        assert!(!dirs.applications.join("crtalo.desktop").exists());
+        assert!(!dirs.icons.join("scalable/apps/crtalo.svg").exists());
         assert!(!dirs.data.join("versions").exists());
         assert!(!dirs.data.join("install.json").exists());
         assert!(!dirs.cache.join("target").exists());
@@ -370,21 +370,21 @@ mod tests {
         let root = scratch("customised");
         let dirs = dirs_in(&root);
         write(
-            &dirs.applications.join("opendraw.desktop"),
-            "[Desktop Entry]\nName=My OpenDraw\n",
+            &dirs.applications.join("crtalo.desktop"),
+            "[Desktop Entry]\nName=My Crtalo\n",
         );
-        let skill = dirs.opencode_config.join("skills/opendraw");
+        let skill = dirs.opencode_config.join("skills/crtalo");
         write(&skill.join("SKILL.md"), "mine");
 
         let removal = uninstall_with(&dirs, &Silent(RefCell::new(Vec::new())), false);
 
-        assert!(dirs.applications.join("opendraw.desktop").is_file());
+        assert!(dirs.applications.join("crtalo.desktop").is_file());
         assert!(skill.join("SKILL.md").is_file());
         assert_eq!(
             removal
                 .kept
                 .iter()
-                .filter(|(p, _)| p.ends_with("opendraw.desktop") || p == &skill)
+                .filter(|(p, _)| p.ends_with("crtalo.desktop") || p == &skill)
                 .count(),
             2
         );
@@ -428,11 +428,11 @@ mod tests {
     #[test]
     fn the_command_line_link_is_removed_only_when_it_points_at_the_launcher() {
         let root = scratch("link");
-        let launcher = root.join("bin/opendraw");
+        let launcher = root.join("bin/crtalo");
         write(&launcher, "binary");
-        let other = root.join("other/opendraw");
+        let other = root.join("other/crtalo");
         write(&other, "other");
-        let link = root.join("local-bin/opendraw");
+        let link = root.join("local-bin/crtalo");
         fs::create_dir_all(link.parent().unwrap()).unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&other, &link).unwrap();

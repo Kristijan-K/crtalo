@@ -10,7 +10,7 @@
 //! window with a margin.
 //!
 //! Each tutorial's detail page also shows a live, looping demonstration built from a real
-//! OpenDraw document and played back with the app's own replay engine. A person can save the
+//! Crtalo document and played back with the app's own replay engine. A person can save the
 //! current canvas as that tutorial's demonstration; the recorded drawing then replaces the
 //! built-in one until it is reset. Everything works offline.
 
@@ -1132,11 +1132,11 @@ mod tests {
     use rune::{Cx, Env, Runtime};
 
     fn palette() -> Palette {
-        Palette::from_chrome(&Chrome::opendraw(false))
+        Palette::from_chrome(&Chrome::crtalo(false))
     }
 
     fn dark_palette() -> Palette {
-        Palette::from_chrome(&Chrome::opendraw(true))
+        Palette::from_chrome(&Chrome::crtalo(true))
     }
 
     fn query_edit(s: &mut AppState) -> &mut TextEdit {
@@ -1766,7 +1766,7 @@ mod tests {
     fn every_tutorial_has_a_valid_non_empty_demo_that_animates() {
         use crate::replay::{ReplayPace, ReplayPlan};
         let dir = std::env::temp_dir().join(format!(
-            "opendraw-demo-check-{}",
+            "crtalo-demo-check-{}",
             uuid::Uuid::new_v4().simple()
         ));
         for tutorial in crate::tutorials::TUTORIALS {
@@ -1913,7 +1913,7 @@ mod tests {
     fn a_recorded_demo_saves_and_loads_back_from_a_folder() {
         use crate::scene::{Document, Element};
         let dir = std::env::temp_dir().join(format!(
-            "opendraw-demo-save-{}",
+            "crtalo-demo-save-{}",
             uuid::Uuid::new_v4().simple()
         ));
         let built_in = crate::tutorial_demo::demo_document_in(&dir, "highlighter");

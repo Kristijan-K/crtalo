@@ -408,7 +408,7 @@ pub fn detect(text: &str, html: Option<&str>) -> Vec<Candidate> {
             || v.as_array()
                 .is_some_and(|a| !a.is_empty() && a.iter().all(|e| e.get("kind").is_some()))
         {
-            add(Format::OpenDraw, "OpenDraw", 1.0);
+            add(Format::Crtalo, "Crtalo", 1.0);
         }
         if v.get("openapi").is_some() || v.get("swagger").is_some() {
             add(Format::OpenApi, "OpenAPI / Swagger", 1.0);

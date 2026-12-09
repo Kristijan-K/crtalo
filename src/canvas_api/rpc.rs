@@ -3,7 +3,7 @@ use super::{Profile, guide, instructions, prompt, prompts, skill, tools};
 use serde_json::{Value, json};
 
 const VERSIONS: &[&str] = &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
-const GUIDE: &str = "opendraw://guide/drawing";
+const GUIDE: &str = "crtalo://guide/drawing";
 
 pub struct Server {
     pub name: &'static str,
@@ -36,7 +36,7 @@ pub fn respond(
             Ok(json!({
                 "protocolVersion": version,
                 "capabilities": capabilities,
-                "serverInfo": {"name":server.name,"title":"OpenDraw","version":crate::version::VERSION},
+                "serverInfo": {"name":server.name,"title":"Crtalo","version":crate::version::VERSION},
                 "instructions": instructions(server.profile),
             }))
         }
@@ -51,7 +51,7 @@ pub fn respond(
         .map_err(|e| (-32602, e)),
         "resources/list" if server.profile == Profile::Headless => {
             let mut list = vec![json!({
-                "uri":GUIDE,"name":"drawing-guide","title":"How to draw with OpenDraw","mimeType":"text/markdown",
+                "uri":GUIDE,"name":"drawing-guide","title":"How to draw with Crtalo","mimeType":"text/markdown",
                 "description":"Craft rules and tool use for hand drawing, annotation and diagrams."
             })];
             list.extend(skill::resources());
@@ -133,13 +133,13 @@ mod tests {
             .filter_map(|entry| entry["uri"].as_str())
             .collect();
         assert!(
-            uris.contains(&GUIDE) && uris.contains(&"opendraw://skill/SKILL.md"),
+            uris.contains(&GUIDE) && uris.contains(&"crtalo://skill/SKILL.md"),
             "{uris:?}"
         );
         let read = ask(
             Profile::Headless,
             "resources/read",
-            json!({"uri":"opendraw://skill/tools.md"}),
+            json!({"uri":"crtalo://skill/tools.md"}),
         );
         assert_eq!(read["result"]["contents"][0]["mimeType"], "text/markdown");
         assert!(
@@ -151,7 +151,7 @@ mod tests {
         let example = ask(
             Profile::Headless,
             "resources/read",
-            json!({"uri":"opendraw://skill/examples/fox-sleeping.json"}),
+            json!({"uri":"crtalo://skill/examples/fox-sleeping.json"}),
         );
         assert_eq!(
             example["result"]["contents"][0]["mimeType"],
@@ -161,7 +161,7 @@ mod tests {
             ask(
                 Profile::Headless,
                 "resources/read",
-                json!({"uri":"opendraw://skill/../Cargo.toml"})
+                json!({"uri":"crtalo://skill/../Cargo.toml"})
             )["error"]["code"],
             -32002
         );

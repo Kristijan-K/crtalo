@@ -396,11 +396,11 @@ fn folder_bytes(folder: &Path) -> (u64, usize) {
         })
 }
 
-/// The usual folders, in order: OpenDraw's own, then home and the standard ones that exist.
+/// The usual folders, in order: Crtalo's own, then home and the standard ones that exist.
 pub fn places() -> Vec<(String, PathBuf)> {
     let mut out = Vec::new();
     if let Ok(dir) = super::document::drawings_directory() {
-        out.push(("OpenDraw".to_string(), dir));
+        out.push(("Crtalo".to_string(), dir));
     }
     if let Some(dirs) = directories::UserDirs::new() {
         out.push(("Home".to_string(), dirs.home_dir().to_path_buf()));
@@ -447,7 +447,7 @@ pub fn display(path: &Path) -> String {
     path.display().to_string()
 }
 
-/// Whether this folder already is where drawings live: a Drawings folder, or OpenDraw's own.
+/// Whether this folder already is where drawings live: a Drawings folder, or Crtalo's own.
 fn holds_drawings(folder: &Path) -> bool {
     named(folder, DRAWINGS_FOLDER)
         || super::document::drawings_directory().is_ok_and(|dir| dir == folder)
@@ -478,7 +478,7 @@ fn subfolder(folder: &Path, name: &str) -> PathBuf {
 }
 
 /// Where a drawing saved in `folder` really goes: a Drawings folder inside it. A folder that is
-/// already a drawings folder, or OpenDraw's own, is used as it is.
+/// already a drawings folder, or Crtalo's own, is used as it is.
 pub fn drawings_folder(folder: &Path) -> PathBuf {
     if holds_drawings(folder) {
         folder.to_path_buf()
@@ -635,7 +635,7 @@ impl AppState {
         );
     }
 
-    /// The current drawing's folder, else the newest recent folder that exists, else OpenDraw's.
+    /// The current drawing's folder, else the newest recent folder that exists, else Crtalo's.
     fn start_folder(&self) -> PathBuf {
         if let Some(parent) = self.file.as_deref().and_then(Path::parent)
             && parent.is_dir()
@@ -706,7 +706,7 @@ impl AppState {
             let waker = self.waker.clone();
             // One worker draws them in turn, newest first, so the window is never starved.
             let _ = std::thread::Builder::new()
-                .name("opendraw-thumbnails".into())
+                .name("crtalo-thumbnails".into())
                 .spawn(move || {
                     prune_thumbnails(&dir);
                     for job in jobs {
@@ -1225,7 +1225,7 @@ fn draw_thumbnail(job: &ThumbJob) -> Result<String, String> {
             .args(["--frames", "1", "--scale", "1"])
             .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
-            .env_remove("OPENDRAW_RECENT_FILE")
+            .env_remove("CRTALO_RECENT_FILE")
             .stdin(std::process::Stdio::null())
             .output()
             .map_err(|e| e.to_string())?;
@@ -1293,7 +1293,7 @@ mod tests {
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "opendraw-files-{name}-{}",
+            "crtalo-files-{name}-{}",
             uuid::Uuid::new_v4().simple()
         ));
         std::fs::create_dir_all(&dir).unwrap();

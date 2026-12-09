@@ -1,4 +1,4 @@
-# Releasing OpenDraw
+# Releasing Crtalo
 
 This guide is for the maintainer. A release is an annotated, signed git tag `vX.Y.Z` on `main`. Friends and their installs only ever build tagged, signed code, so cut a release deliberately: `main` moves many times a day, and nobody should get every merge.
 
@@ -18,10 +18,10 @@ Tags are signed with your SSH key. You only do this once per machine.
 3. Add the public key to the repository's allowed signers file, with a name for the key and its type:
 
    ```
-   opendraw-release ssh-ed25519 AAAA...rest-of-the-public-key
+   crtalo-release ssh-ed25519 AAAA...rest-of-the-public-key
    ```
 
-   The line goes into `release/allowed_signers`. The name in front is only a label: `opendraw-release` is the convention for this repository, and the key itself is what counts. Copy the key type and the key exactly as they appear in the `.pub` file.
+   The line goes into `release/allowed_signers`. The name in front is only a label: `crtalo-release` is the convention for this repository, and the key itself is what counts. Copy the key type and the key exactly as they appear in the `.pub` file.
 
 4. **Commit the allowed signers file on `main` before you cut the first signed tag.** The updater checks tags against the file that is compiled into the installed program, so a tag signed with a key that is not in that file is refused.
 
@@ -44,13 +44,13 @@ Tags are signed with your SSH key. You only do this once per machine.
 4. **Commit** the changelog with the version bump, for example:
 
    ```bash
-   git commit -am "Release OpenDraw X.Y.Z"
+   git commit -am "Release Crtalo X.Y.Z"
    ```
 
 5. **Tag the commit with a signed annotated tag:**
 
    ```bash
-   git tag -s vX.Y.Z -m "OpenDraw X.Y.Z"
+   git tag -s vX.Y.Z -m "Crtalo X.Y.Z"
    ```
 
    Check the signature before you push. It should say `Good "git" signature`:
@@ -69,9 +69,9 @@ Tags are signed with your SSH key. You only do this once per machine.
    git push origin main vX.Y.Z
    ```
 
-   Only Linux is tested before a release. Nothing builds or tests macOS or Windows, so if someone uses one of them, ask them to report how `opendraw update` went. If a release turns out broken, fix it on `main` and cut the next patch release. Do not move a tag that friends may already have fetched.
+   Only Linux is tested before a release. Nothing builds or tests macOS or Windows, so if someone uses one of them, ask them to report how `crtalo update` went. If a release turns out broken, fix it on `main` and cut the next patch release. Do not move a tag that friends may already have fetched.
 
-7. **Tell the people who use it.** Point them at the Upgrade notes in the changelog section, and at `opendraw update`.
+7. **Tell the people who use it.** Point them at the Upgrade notes in the changelog section, and at `crtalo update`.
 
 ## Testing an update locally first
 
@@ -80,7 +80,7 @@ Before you push a tag, rehearse the update on your own machine. Everything below
 1. Make a local bare clone of the repository to act as the "remote":
 
    ```bash
-   git clone --bare ~/dev/opendraw /tmp/odh-remote.git
+   git clone --bare ~/dev/crtalo /tmp/odh-remote.git
    ```
 
    (Use a path of your own; `/tmp` is fine for a throwaway rehearsal.)
@@ -91,28 +91,28 @@ Before you push a tag, rehearse the update on your own machine. Everything below
    git push /tmp/odh-remote.git vX.Y.Z
    ```
 
-3. Install the previous version into a scratch home. `OPENDRAW_HOME` moves every folder the program uses under one directory, so it never reads or writes your real settings:
+3. Install the previous version into a scratch home. `CRTALO_HOME` moves every folder the program uses under one directory, so it never reads or writes your real settings:
 
    ```bash
-   export OPENDRAW_HOME=$(mktemp -d)/odh
-   git -C ~/dev/opendraw checkout <previous tag>   # for example v0.2.0
+   export CRTALO_HOME=$(mktemp -d)/odh
+   git -C ~/dev/crtalo checkout <previous tag>   # for example v0.2.0
    bin/install --skip-integration
    ```
 
    Go back to your branch afterwards with `git checkout -`.
 
-4. Point the installed build at the local bare clone and update. The remote is recorded in the install manifest when you install from a checkout, so install from a checkout whose `origin` is the bare clone, or edit `install.json` in `$OPENDRAW_HOME/data` to change its `source.remote`:
+4. Point the installed build at the local bare clone and update. The remote is recorded in the install manifest when you install from a checkout, so install from a checkout whose `origin` is the bare clone, or edit `install.json` in `$CRTALO_HOME/data` to change its `source.remote`:
 
    ```bash
-   opendraw update --check --json
-   opendraw update --yes
-   opendraw doctor
-   opendraw rollback --yes
+   crtalo update --check --json
+   crtalo update --yes
+   crtalo doctor
+   crtalo rollback --yes
    ```
 
-5. Unset `OPENDRAW_HOME` when you are done, and delete the scratch folders.
+5. Unset `CRTALO_HOME` when you are done, and delete the scratch folders.
 
-If the update fails, OpenDraw keeps the previous version or puts it back, and says so in its output. Check `opendraw doctor` before you try again.
+If the update fails, Crtalo keeps the previous version or puts it back, and says so in its output. Check `crtalo doctor` before you try again.
 
 ## After the release
 

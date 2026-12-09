@@ -15,12 +15,12 @@ fn replay_cursor_is_painted_above_existing_filled_shapes() {
     let mut shape = Element::new("ellipse", 0.0, 0.0);
     shape.id = "opaque-shape".into();
     let mut nib = Element::new("freehand", 20.0, 20.0);
-    nib.id = "opendraw-replay-tool-1".into();
+    nib.id = "crtalo-replay-tool-1".into();
     nib.closed = true;
     nib.style.fill = "#000000".into();
     nib.style.stroke = "transparent".into();
     nib.source = Some(crate::scene::SourceData {
-        format: "opendraw-replay-cursor".into(),
+        format: "crtalo-replay-cursor".into(),
         text: String::new(),
     });
     doc.elements = vec![shape, nib];
@@ -31,7 +31,7 @@ fn replay_cursor_is_painted_above_existing_filled_shapes() {
 fn ordinary_user_ids_do_not_turn_into_replay_cursors() {
     let mut doc = Document::default();
     let mut e = Element::new("rect", 100.0, 100.0);
-    e.id = "opendraw-replay-tool-1".into();
+    e.id = "crtalo-replay-tool-1".into();
     doc.elements.push(e);
     let mut canvas = Canvas::new(doc);
     canvas.only = Some(["different".to_owned()].into());
@@ -50,18 +50,18 @@ fn only_filter_keeps_the_selected_partial_stroke_and_replay_cursor() {
         .find(|f| {
             f.elements
                 .iter()
-                .any(|e| e.id.starts_with("opendraw-replay-0-"))
+                .any(|e| e.id.starts_with("crtalo-replay-0-"))
         })
         .expect("a progressive frame");
     let mut canvas = Canvas::new(frame);
     canvas.only = Some(["wanted".to_owned()].into());
     let shown = shown(&canvas.runtime());
     assert!(
-        shown.iter().any(|s| s.starts_with("opendraw-replay-0-")),
+        shown.iter().any(|s| s.starts_with("crtalo-replay-0-")),
         "{shown:?}"
     );
     assert!(
-        shown.iter().any(|s| s.starts_with("opendraw-replay-tool-")),
+        shown.iter().any(|s| s.starts_with("crtalo-replay-tool-")),
         "{shown:?}"
     );
 }
@@ -177,7 +177,7 @@ impl Canvas {
             document,
             viewport: Viewport::default(),
             only: None,
-            assets: Assets::at("/nonexistent/opendraw.assets".into()).blocking(),
+            assets: Assets::at("/nonexistent/crtalo.assets".into()).blocking(),
             note: TextEdit::new(""),
             scroll: None,
             overscan: false,
@@ -633,7 +633,7 @@ fn long_card(id: &str, x: f32, y: f32) -> Element {
 #[test]
 fn only_the_live_window_asks_a_markdown_card_to_scroll() {
     let viewport = Viewport::default();
-    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
     let card = long_card("md", 0.0, 0.0);
     let plain = context_for(&viewport, &assets, None);
     assert!(
@@ -731,15 +731,15 @@ fn the_window_theme_colours_the_canvas_only_when_the_paper_is_unset() {
     use crate::themes::{Chrome, ThemeColors};
     let doc = Document::default();
     let viewport = Viewport::default();
-    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
     let mut context = RenderContext::new(&viewport, [1200.0, 800.0], true, &assets);
 
     // Headless and export renders set no window theme, so the canvas is exactly as it was.
     assert_eq!(Theme::new(&doc, &context), Theme::on_paper(None, true));
     assert!(!context.follows_theme(&doc));
 
-    // The window with OpenDraw's dark palette: the same colours as before the theme system.
-    context.canvas = Some(Chrome::opendraw(true));
+    // The window with Crtalo's dark palette: the same colours as before the theme system.
+    context.canvas = Some(Chrome::crtalo(true));
     assert_eq!(Theme::new(&doc, &context), Theme::on_paper(None, true));
     assert!(context.follows_theme(&doc));
 
@@ -1416,7 +1416,7 @@ fn a_thousand_elements_draw_in_sparse_batched_tiles_far_below_the_full_tree() {
 
     let viewport = Viewport::default();
     let size = [1200.0, 800.0];
-    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
     let source = TileSource::new();
     {
         let context = RenderContext::new(&viewport, size, false, &assets);
@@ -1477,7 +1477,7 @@ fn a_thousand_elements_draw_in_sparse_batched_tiles_far_below_the_full_tree() {
         Full {
             document: doc,
             viewport,
-            assets: Assets::at("/nonexistent/opendraw.assets".into()).blocking(),
+            assets: Assets::at("/nonexistent/crtalo.assets".into()).blocking(),
         },
         full_view,
         (size[0], size[1]),
@@ -1526,7 +1526,7 @@ fn an_image_splits_a_tile_into_three_slices_and_only_the_vectors_are_cached() {
 
     let viewport = Viewport::default();
     let size = [300.0, 300.0];
-    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
     let source = TileSource::new();
     {
         let context = RenderContext::new(&viewport, size, false, &assets);
@@ -1582,7 +1582,7 @@ fn a_pan_inside_a_tile_mounts_nothing_and_crossing_a_boundary_mounts_only_enteri
 
     let mut viewport = Viewport::default();
     let size = [512.0, 512.0];
-    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
     let source = TileSource::new();
     {
         let context = RenderContext::new(&viewport, size, false, &assets);
@@ -1682,7 +1682,7 @@ fn excluding_one_element_changes_only_the_tiles_that_contain_it() {
 
     let viewport = Viewport::default();
     let size = [1200.0, 800.0];
-    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
     let source = TileSource::new();
     let none = HashSet::new();
     {
@@ -1885,7 +1885,7 @@ fn the_active_layer_draws_only_the_dragged_elements_and_moves_by_its_live_offset
     let state = Active {
         document: doc,
         viewport: Viewport::default(),
-        assets: Assets::at("/nonexistent/opendraw.assets".into()).blocking(),
+        assets: Assets::at("/nonexistent/crtalo.assets".into()).blocking(),
         ids: ["active".to_owned()].into(),
         drag: Live::new([0.0, 0.0]),
         views: Rc::new(Cell::new(0)),
@@ -1943,7 +1943,7 @@ fn an_unchanged_commit_returns_before_rebuilding_any_tile() {
     }
     let viewport = Viewport::default();
     let size = [1200.0, 800.0];
-    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
     let source = TileSource::new();
     let none = HashSet::new();
     {
@@ -2227,7 +2227,7 @@ fn paint_pixels(gpu: &rune::render::Gpu, tree: rune::El, size: (u32, u32)) -> Ve
 
 /// Measures the batched ink against its node, pixel by pixel, on the GPU. Batching ink is refused
 /// because the two differ at anti-aliased edges; this keeps the numbers to hand. Run it with
-/// `cargo test --locked --bin opendraw -- --ignored an_ink_stroke_batched`. If the difference is
+/// `cargo test --locked --bin crtalo -- --ignored an_ink_stroke_batched`. If the difference is
 /// ever zero, ink may join the batch again.
 #[test]
 #[ignore = "measures the batched ink against its node on the GPU"]
@@ -2388,7 +2388,7 @@ fn sync_viewport_only_updates_last_sync_key_so_unchanged_sync_content_early_outs
     }
     let mut viewport = Viewport::default();
     let size = [600.0, 400.0];
-    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
     let source = TileSource::new();
     let none = HashSet::new();
 
@@ -2496,7 +2496,7 @@ fn sync_overview_from_shares_snapshot_at_overview_zoom_and_clear_empties_it() {
     }
     let viewport = Viewport::default();
     let size = [900.0, 900.0];
-    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
     let crisp = TileSource::new();
     let overview = TileSource::new();
     let none = HashSet::new();
@@ -2605,7 +2605,7 @@ fn active_rigid_layer_positions_elements_identically_to_active_layer_and_caches_
         let state = Harness {
             document: doc.clone(),
             viewport: Viewport::default(),
-            assets: Assets::at("/nonexistent/opendraw.assets".into()).blocking(),
+            assets: Assets::at("/nonexistent/crtalo.assets".into()).blocking(),
             zoom,
             mode,
             drag,
@@ -3108,7 +3108,7 @@ fn prewarm_ink_step_and_tile_source_prewarm_hit_exact_tile_ink_keys() {
         zoom: 0.25,
     };
     let size = [1200.0, 800.0];
-    let assets = Assets::at("/nonexistent/opendraw.assets".into()).blocking();
+    let assets = Assets::at("/nonexistent/crtalo.assets".into()).blocking();
     let source = TileSource::new();
     {
         let context = RenderContext::new(&viewport, size, false, &assets);

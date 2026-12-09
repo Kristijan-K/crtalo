@@ -11,9 +11,9 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::OnceLock;
 
-/// Largest picture `opendraw annotate` reads, from a file or from stdin.
+/// Largest picture `crtalo annotate` reads, from a file or from stdin.
 pub const MAX_INPUT_BYTES: u64 = 32 * 1024 * 1024;
-/// The picture `opendraw annotate` was given, read before the window opens.
+/// The picture `crtalo annotate` was given, read before the window opens.
 pub static PENDING: OnceLock<Vec<u8>> = OnceLock::new();
 
 /// The image tool in use: what the next drag or click over the selected picture does.
@@ -657,10 +657,10 @@ pub fn note_fill(
     (FillStyle::Solid, fill)
 }
 
-/// Read the picture for `opendraw annotate FILE` (or `-` for stdin), at most 32 MB.
+/// Read the picture for `crtalo annotate FILE` (or `-` for stdin), at most 32 MB.
 pub fn read_input(source: Option<&str>) -> Result<Vec<u8>, String> {
     let source = source.ok_or(
-        "Usage: opendraw annotate FILE.png, or opendraw annotate - to read a picture from stdin",
+        "Usage: crtalo annotate FILE.png, or crtalo annotate - to read a picture from stdin",
     )?;
     let mut bytes = Vec::new();
     if source == "-" {
@@ -2134,7 +2134,7 @@ q2,80
     #[test]
     fn a_redacted_picture_exports_without_the_pixels_under_the_redaction() {
         let dir =
-            std::env::temp_dir().join(format!("opendraw-redact-{}", uuid::Uuid::new_v4().simple()));
+            std::env::temp_dir().join(format!("crtalo-redact-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&dir).unwrap();
         let name = format!("sha256-{}.png", "a".repeat(64));
         let mut bytes = std::io::Cursor::new(Vec::new());

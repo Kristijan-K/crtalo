@@ -4,8 +4,7 @@ use crate::scene::{Element, ImageData};
 struct Folder(PathBuf);
 impl Folder {
     fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("opendraw-assets-{}", Uuid::new_v4().simple()));
+        let path = std::env::temp_dir().join(format!("crtalo-assets-{}", Uuid::new_v4().simple()));
         fs::create_dir_all(&path).unwrap();
         Self(path)
     }

@@ -336,7 +336,7 @@ impl LiveBridge {
         write_private(&self.directory.join(format!("{window}.json")), &bytes)?;
         let serving = shared.clone();
         std::thread::Builder::new()
-            .name("opendraw-live".into())
+            .name("crtalo-live".into())
             .spawn(move || serve(&listener, &serving))
             .map_err(|e| e.to_string())?;
         self.shared = Some(shared);
@@ -947,7 +947,7 @@ mod tests {
 
     fn window() -> Window {
         let directory =
-            std::env::temp_dir().join(format!("opendraw-live-{}", Uuid::new_v4().simple()));
+            std::env::temp_dir().join(format!("crtalo-live-{}", Uuid::new_v4().simple()));
         let bridge = LiveBridge::in_directory(directory.clone(), Arc::new(Mutex::new(None)));
         Window { bridge, directory }
     }

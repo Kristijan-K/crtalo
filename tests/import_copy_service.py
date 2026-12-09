@@ -1,6 +1,6 @@
 """Opt-in loopback test for import_copy: a COPY of a drawing file from the --import-root folder.
 
-Run after `cargo build --locked --bin opendraw`: python3 -I tests/import_copy_service.py [binary]
+Run after `cargo build --locked --bin crtalo`: python3 -I tests/import_copy_service.py [binary]
 Every path is inside a fresh temporary folder. A refused request must leave the original drawing's
 bytes, mtime and folder listing unchanged, and must create no job folder.
 """
@@ -97,8 +97,8 @@ class Service:
 
 
 def main():
-    binary = sys.argv[1] if len(sys.argv) > 1 else "./target/debug/opendraw"
-    with tempfile.TemporaryDirectory(prefix="opendraw-import-", dir=os.environ.get("TMPDIR")) as temp:
+    binary = sys.argv[1] if len(sys.argv) > 1 else "./target/debug/crtalo"
+    with tempfile.TemporaryDirectory(prefix="crtalo-import-", dir=os.environ.get("TMPDIR")) as temp:
         root = pathlib.Path(temp)
         imports = root / "imports"
         outside = root / "outside"

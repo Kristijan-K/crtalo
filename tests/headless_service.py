@@ -32,7 +32,7 @@ def stat_mode(path):
 
 def main():
     temp_parent = "/tmp/opencode" if pathlib.Path("/tmp/opencode").is_dir() else None
-    with tempfile.TemporaryDirectory(prefix="opendraw-test-", dir=temp_parent) as temp:
+    with tempfile.TemporaryDirectory(prefix="crtalo-test-", dir=temp_parent) as temp:
         root = pathlib.Path(temp)
         token = "c" * 64  # Disposable test credential, never the user's token.
         token_file = root / "token"
@@ -54,7 +54,7 @@ def main():
         env["PATH"] = str(root) + os.pathsep + env.get("PATH", "")
         for name in ("XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME"):
             env[name] = str(root / name.lower())
-        binary = sys.argv[1] if len(sys.argv) > 1 else "./target/debug/opendraw"
+        binary = sys.argv[1] if len(sys.argv) > 1 else "./target/debug/crtalo"
         def start_service():
             return subprocess.Popen(
                 [binary, "--serve", "--port", str(port), "--token-file", str(token_file),
@@ -62,7 +62,7 @@ def main():
                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
             )
         # The stamp library the service reads: its XDG data folder, which is private to this run.
-        library = root / "xdg_data_home" / "opendraw" / "stamps"
+        library = root / "xdg_data_home" / "crtalo" / "stamps"
         library.mkdir(parents=True)
         (library / "crate-box.rune-canvas.json").write_text(json.dumps({"version": 2, "meta": {"title": "Crate box"}, "elements": [
             {"id": "box", "kind": "rect", "x": 0, "y": 0, "w": 120, "h": 80, "label": "Crate", "style": {"stroke": "#333333", "fill": "#fff4e6"}}]}))
@@ -102,7 +102,7 @@ def main():
             for _ in range(40):
                 try:
                     info = rpc("initialize", {"protocolVersion": "2025-03-26"})
-                    assert info["serverInfo"]["name"] == "opendraw-headless"
+                    assert info["serverInfo"]["name"] == "crtalo-headless"
                     break
                 except (OSError, urllib.error.URLError):
                     time.sleep(0.1)
@@ -117,7 +117,7 @@ def main():
             assert "id" not in next(tool for tool in tools if tool["name"] == "stamps")["inputSchema"].get("required", [])
             assert all("annotations" in tool for tool in tools)
             assert len(rpc("prompts/list")["prompts"]) == 3
-            assert "far" in rpc("resources/read", {"uri":"opendraw://guide/drawing"})["contents"][0]["text"]
+            assert "far" in rpc("resources/read", {"uri":"crtalo://guide/drawing"})["contents"][0]["text"]
             def tool(name, args, error=False):
                 answer = rpc("tools/call", {"name": name, "arguments": args})
                 assert bool(answer.get("isError")) == error, answer
@@ -169,8 +169,8 @@ def main():
             png, _ = tool("export", {"id":aid, "format":"png", "theme":"light"})
             assert b"Customers" in pathlib.Path(svg["export"]["path"]).read_bytes()
             assert pathlib.Path(png["export"]["path"]).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-            if os.environ.get("OPENDRAW_ARCH_ARTIFACTS"):
-                dest = pathlib.Path(os.environ["OPENDRAW_ARCH_ARTIFACTS"])
+            if os.environ.get("CRTALO_ARCH_ARTIFACTS"):
+                dest = pathlib.Path(os.environ["CRTALO_ARCH_ARTIFACTS"])
                 dest.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(arch["document_path"], dest / "architecture.rune-canvas.json")
                 shutil.copyfile(svg["export"]["path"], dest / "architecture.svg")
@@ -189,7 +189,7 @@ def main():
             ],"arrows":[{"from":"start","to":"logic","route":"elbow"},{"from":"logic","to":"data","route":"elbow"}]})
             vp, _ = tool("export", {"id":vid,"format":"png","theme":"light"})
             assert pathlib.Path(vp["export"]["path"]).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-            if os.environ.get("OPENDRAW_ARCH_ARTIFACTS"):
+            if os.environ.get("CRTALO_ARCH_ARTIFACTS"):
                 shutil.copyfile(vertical["document_path"], dest / "vertical.rune-canvas.json")
                 shutil.copyfile(vp["export"]["path"], dest / "vertical.png")
 
@@ -201,7 +201,7 @@ def main():
                 "arrows":[{"id":"mark"+str(i),"from":[260,115+i*115],"to":[1080,115+i*115],"tail":m,"head":m,"size":4} for i,m in enumerate(marks)]})
             cp, _ = tool("export", {"id":cid,"format":"png","theme":"light","scale":2})
             assert pathlib.Path(cp["export"]["path"]).read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
-            if os.environ.get("OPENDRAW_ARCH_ARTIFACTS"):
+            if os.environ.get("CRTALO_ARCH_ARTIFACTS"):
                 shutil.copyfile(cardinality["document_path"], dest / "cardinality.rune-canvas.json")
                 shutil.copyfile(cp["export"]["path"], dest / "cardinality.png")
 
@@ -318,7 +318,7 @@ def main():
             process = start_service()
             for _ in range(40):
                 try:
-                    assert rpc("initialize")["serverInfo"]["name"] == "opendraw-headless"
+                    assert rpc("initialize")["serverInfo"]["name"] == "crtalo-headless"
                     break
                 except (OSError, urllib.error.URLError):
                     time.sleep(0.1)

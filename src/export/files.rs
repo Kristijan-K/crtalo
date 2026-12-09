@@ -198,7 +198,7 @@ mod tests {
     #[test]
     fn a_pdf_is_written_as_a_pdf_file() {
         let dir = std::env::temp_dir().join(format!(
-            "opendraw-pdf-export-{}",
+            "crtalo-pdf-export-{}",
             uuid::Uuid::new_v4().simple()
         ));
         std::fs::create_dir_all(&dir).unwrap();

@@ -1,4 +1,4 @@
-//! The tutorial catalog: static, typed content for OpenDraw's visual feature cards.
+//! The tutorial catalog: static, typed content for Crtalo's visual feature cards.
 //!
 //! This module has no crate dependencies, so an integration test can include it directly with
 //! `#[path = "../src/tutorials.rs"] mod tutorials;` and the app can browse it without a model
@@ -136,7 +136,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Press Ctrl+Z to undo any edit, including an AI run.",
             "Press ? for every shortcut, or F5 to present the drawing.",
         ],
-        video: Some("demo/opendraw-tour.mp4"),
+        video: Some("demo/crtalo-tour.mp4"),
     },
     Tutorial {
         id: "open-save-start",
@@ -176,7 +176,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         steps: &[
             "Open Settings with the gear beside AI.",
             "Choose Auto to follow Omarchy, or System light or dark to ignore it.",
-            "Pick any named OpenDraw or Omarchy theme; it applies and saves at once.",
+            "Pick any named Crtalo or Omarchy theme; it applies and saves at once.",
             "Only the window changes; drawings and exports keep their own setting.",
         ],
         video: None,
@@ -285,7 +285,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         ],
         steps: &[
             "Open Settings with the gear beside AI.",
-            "Choose Teach OpenDraw your hand….",
+            "Choose Teach Crtalo your hand….",
             "Draw the six sample strokes the calibration asks for.",
             "Pick Mine in the HAND row and new strokes use your hand.",
         ],
@@ -305,11 +305,11 @@ pub static TUTORIALS: &[Tutorial] = &[
             "pressure",
             "tilt",
             "eraser",
-            "OPENDRAW_PRESSURE",
+            "CRTALO_PRESSURE",
         ],
         steps: &[
-            "Connect the tablet before you start OpenDraw.",
-            "Start OpenDraw with OPENDRAW_PRESSURE=1 to read pressure and tilt.",
+            "Connect the tablet before you start Crtalo.",
+            "Start Crtalo with CRTALO_PRESSURE=1 to read pressure and tilt.",
             "Pressure changes stroke width; tilt widens Pencil strokes.",
             "The pen's eraser end erases while it is down.",
         ],
@@ -955,8 +955,8 @@ pub static TUTORIALS: &[Tutorial] = &[
             "picture",
         ],
         steps: &[
-            "Run opendraw annotate FILE.png to open it ready to mark up.",
-            "Run opendraw annotate - to read a picture from standard input.",
+            "Run crtalo annotate FILE.png to open it ready to mark up.",
+            "Run crtalo annotate - to read a picture from standard input.",
             "Capture a region with grim and slurp, then pipe it in.",
             "Add pins, callouts, redaction, or a spotlight, then save.",
         ],
@@ -1009,7 +1009,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         id: "ai-setup",
         title: "Connect OpenCode",
         category: "AI & regions",
-        summary: "Point OpenDraw at a signed-in OpenCode service and a model.",
+        summary: "Point Crtalo at a signed-in OpenCode service and a model.",
         shortcut: "",
         icon: "settings",
         keywords: &[
@@ -1279,7 +1279,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "--snap",
         ],
         steps: &[
-            "Run opendraw --headless-document drawing.json --export out.png.",
+            "Run crtalo --headless-document drawing.json --export out.png.",
             "Add --snap for the window UI, or --canvas-only for ink alone.",
             "Set --theme, --size, and --fit or --view for repeatable framing.",
             "Use --video out.mp4 for a replay; video needs ffmpeg.",
@@ -1333,7 +1333,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Choose File > Save as single file…, or tick Single file in Save As.",
             "Every save, version, and recovery copy then embeds the images.",
             "Each image is checked against its SHA-256 name on open.",
-            "Older OpenDraw builds refuse this version 3 file.",
+            "Older Crtalo builds refuse this version 3 file.",
         ],
         video: None,
     },
@@ -1411,7 +1411,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Create a token file that only you can read.",
             "Run bin/install to install the app and the skill.",
             "Start the service with --serve, --port, and --token-file.",
-            "Add the opendraw-headless server to OpenCode and restart the chat.",
+            "Add the crtalo-headless server to OpenCode and restart the chat.",
         ],
         video: None,
     },

@@ -77,7 +77,7 @@ fn scratch(name: &str) -> PathBuf {
         .map(|d| d.as_nanos())
         .unwrap_or(0);
     let dir = std::env::temp_dir().join(format!(
-        "opendraw-update-test-{name}-{}-{nanos}",
+        "crtalo-update-test-{name}-{}-{nanos}",
         std::process::id()
     ));
     fs::create_dir_all(&dir).expect("scratch folder");
@@ -86,7 +86,7 @@ fn scratch(name: &str) -> PathBuf {
 
 fn dirs_in(root: &Path) -> Dirs {
     let env = PathEnv {
-        opendraw_home: Some(root.join("home")),
+        crtalo_home: Some(root.join("home")),
         xdg_runtime_dir: Some(root.join("run")),
         ..PathEnv::default()
     };
@@ -201,7 +201,7 @@ fn changelog_sections_keep_only_the_versions_between_installed_and_candidate() {
 
 #[test]
 fn package_version_reads_the_package_table_only() {
-    let text = "[dependencies]\nversion = \"9.9.9\"\n\n[package]\nname = \"opendraw\"\nversion = \"0.3.0\"\n";
+    let text = "[dependencies]\nversion = \"9.9.9\"\n\n[package]\nname = \"crtalo\"\nversion = \"0.3.0\"\n";
     assert_eq!(package_version(text).as_deref(), Some("0.3.0"));
 }
 
@@ -430,7 +430,7 @@ fn the_switch_runs_install_then_migrate_then_reports_whether_chats_need_reload()
     let dirs = dirs_in(&root);
     let build = root.join("build");
     write(&dirs.launcher, "old build");
-    let binary = root.join("new/opendraw");
+    let binary = root.join("new/crtalo");
     write(&binary, "new build");
     manifest::save(
         &dirs,
@@ -447,9 +447,9 @@ fn the_switch_runs_install_then_migrate_then_reports_whether_chats_need_reload()
         version: "0.3.0".to_string(),
     };
     let script = Script::new(vec![
-        ("new/opendraw install --channel stable", ok("Installed")),
-        ("bin/opendraw migrate --json", ok("{}")),
-        ("new/opendraw --mcp-tools-digest", ok("0123456789abcdef\n")),
+        ("new/crtalo install --channel stable", ok("Installed")),
+        ("bin/crtalo migrate --json", ok("{}")),
+        ("new/crtalo --mcp-tools-digest", ok("0123456789abcdef\n")),
     ]);
     let mut buf = Vec::new();
     let mut reporter = Reporter::new(true, &mut buf, None);
@@ -464,10 +464,10 @@ fn the_switch_runs_install_then_migrate_then_reports_whether_chats_need_reload()
         "the tool list differs from this build's digest"
     );
     let install = script
-        .position("new/opendraw install --channel stable")
+        .position("new/crtalo install --channel stable")
         .expect("install ran");
     let migrate = script
-        .position("bin/opendraw migrate --json")
+        .position("bin/crtalo migrate --json")
         .expect("migrate ran");
     let digest = script
         .position("--mcp-tools-digest")
@@ -485,9 +485,9 @@ fn a_failed_migration_rolls_back_to_the_kept_build_and_says_so() {
     let dirs = dirs_in(&root);
     let build = root.join("build");
     write(&dirs.launcher, "old build");
-    let kept = dirs.data.join("versions/0.2.0-a1b2c3d/opendraw");
+    let kept = dirs.data.join("versions/0.2.0-a1b2c3d/crtalo");
     write(&kept, "kept build");
-    let binary = root.join("new/opendraw");
+    let binary = root.join("new/crtalo");
     write(&binary, "new build");
     let mut manifest = manifest_for(&dirs, "0.2.0", "a1b2c3d", Channel::Stable, &build);
     manifest.previous = vec![PreviousBuild {
@@ -507,14 +507,14 @@ fn a_failed_migration_rolls_back_to_the_kept_build_and_says_so() {
         version: "0.3.0".to_string(),
     };
     let script = Script::new(vec![
-        ("new/opendraw install --channel stable", ok("Installed")),
-        ("bin/opendraw migrate --json", failed("migration 2 failed")),
+        ("new/crtalo install --channel stable", ok("Installed")),
+        ("bin/crtalo migrate --json", failed("migration 2 failed")),
         (
-            "versions/0.2.0-a1b2c3d/opendraw migrate --status --json",
+            "versions/0.2.0-a1b2c3d/crtalo migrate --status --json",
             ok(r#"{"known":1}"#),
         ),
         (
-            "versions/0.2.0-a1b2c3d/opendraw install --channel stable",
+            "versions/0.2.0-a1b2c3d/crtalo install --channel stable",
             ok("Installed"),
         ),
     ]);
@@ -533,7 +533,7 @@ fn a_failed_migration_rolls_back_to_the_kept_build_and_says_so() {
     );
     assert!(
         script
-            .position("versions/0.2.0-a1b2c3d/opendraw install --channel stable")
+            .position("versions/0.2.0-a1b2c3d/crtalo install --channel stable")
             .is_some()
     );
     let _ = fs::remove_dir_all(root);
@@ -559,7 +559,7 @@ fn progress_writes_that_fail_do_not_stop_the_update() {
     }
     let mut closed = Closed;
     let mut reporter = Reporter::new(true, &mut closed, None).streaming();
-    reporter.phase("build", "Compiling opendraw");
+    reporter.phase("build", "Compiling crtalo");
     reporter.warn("something");
     reporter.result(&json!({"phase": "done"}), "done");
 }

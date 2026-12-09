@@ -7,11 +7,11 @@ use crate::scene::Element;
 use std::path::{Path, PathBuf};
 
 const NEWER: &str = r#"{"version":2,"meta":{"title":"Plan","grid_size":16.0},"viewport":{"pan_x":0.0,"pan_y":0.0,"zoom":1.0},"elements":[{"id":"r1","kind":"rect","x":0.0,"y":0.0,"w":100.0,"h":50.0}],"requires":["future-thing"]}"#;
-const REFUSAL: &str = "Made with a newer OpenDraw (needs: future-thing). Update OpenDraw to edit this drawing. Viewing and exporting still work.";
+const REFUSAL: &str = "Made with a newer Crtalo (needs: future-thing). Update Crtalo to edit this drawing. Viewing and exporting still work.";
 
 fn temp(name: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "opendraw-compat-{name}-{}",
+        "crtalo-compat-{name}-{}",
         uuid::Uuid::new_v4().simple()
     ));
     std::fs::create_dir_all(&dir).unwrap();

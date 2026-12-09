@@ -14,7 +14,7 @@ use uuid::Uuid;
 /// A new folder with its own HOME and XDG directories and a copy of the showcase document.
 fn workspace() -> PathBuf {
     let root = std::env::temp_dir().join(format!(
-        "opendraw-headless-render-{}",
+        "crtalo-headless-render-{}",
         Uuid::new_v4().simple()
     ));
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
@@ -36,7 +36,7 @@ fn render_child(root: &Path, flags: &[&str]) -> Output {
 
 /// `render_child` for the document at `document`.
 fn render_document(root: &Path, document: &Path, flags: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_opendraw"))
+    Command::new(env!("CARGO_BIN_EXE_crtalo"))
         .arg("--headless-document")
         .arg(document)
         .args(flags)

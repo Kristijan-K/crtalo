@@ -86,7 +86,7 @@ impl Mode {
 
     /// The OpenCode agent that runs this mode.
     pub fn agent(self) -> String {
-        format!("opendraw-{}", self.name())
+        format!("crtalo-{}", self.name())
     }
 
     /// Picks a mode for a request that did not choose one.

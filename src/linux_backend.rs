@@ -79,9 +79,9 @@ pub fn prefer_tablet_backend() {
         return;
     }
 
-    let setting = std::env::var("OPENDRAW_BACKEND").ok();
+    let setting = std::env::var("CRTALO_BACKEND").ok();
     let pref = preference(setting.as_deref()).unwrap_or_else(|| {
-        eprintln!("OpenDraw: OPENDRAW_BACKEND must be auto, x11, or wayland; using auto");
+        eprintln!("Crtalo: CRTALO_BACKEND must be auto, x11, or wayland; using auto");
         Preference::Auto
     });
     let wayland = env_set("WAYLAND_DISPLAY") || env_set("WAYLAND_SOCKET");
@@ -97,25 +97,23 @@ pub fn prefer_tablet_backend() {
     // DISPLAY can be set even when no X server is available. Don't sacrifice a
     // working Wayland window unless a connection can actually be established.
     if x11rb::connect(None).is_err() {
-        eprintln!("OpenDraw: X11 is unavailable; continuing with native Wayland");
+        eprintln!("Crtalo: X11 is unavailable; continuing with native Wayland");
         return;
     }
     let executable = match std::env::current_exe() {
         Ok(path) => path,
         Err(error) => {
-            eprintln!("OpenDraw: cannot start XWayland compatibility mode: {error}");
+            eprintln!("Crtalo: cannot start XWayland compatibility mode: {error}");
             return;
         }
     };
-    eprintln!("OpenDraw: using XWayland for tablet input (OPENDRAW_BACKEND=wayland disables this)");
+    eprintln!("Crtalo: using XWayland for tablet input (CRTALO_BACKEND=wayland disables this)");
     let error = Command::new(executable)
         .args(std::env::args_os().skip(1))
         .env_remove("WAYLAND_DISPLAY")
         .env_remove("WAYLAND_SOCKET")
         .exec();
-    eprintln!(
-        "OpenDraw: cannot start XWayland compatibility mode: {error}; continuing with Wayland"
-    );
+    eprintln!("Crtalo: cannot start XWayland compatibility mode: {error}; continuing with Wayland");
 }
 
 #[cfg(test)]
@@ -140,7 +138,7 @@ mod tests {
     #[test]
     fn tablet_detection_uses_udev_properties_not_device_names() {
         let root =
-            std::env::temp_dir().join(format!("opendraw-tablet-test-{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("crtalo-tablet-test-{}", uuid::Uuid::new_v4()));
         let input = root.join("input");
         let udev = root.join("udev");
         fs::create_dir_all(input.join("event7")).unwrap();

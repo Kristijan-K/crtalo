@@ -344,7 +344,7 @@ fn a_drawing_that_needs_a_newer_build_is_read_but_never_written() {
     let refusal = crate::scene::read_only_refusal(&document).expect("it is read-only");
     assert_eq!(
         refusal,
-        "Made with a newer OpenDraw (needs: future-thing). Update OpenDraw to edit this drawing. Viewing and exporting still work."
+        "Made with a newer Crtalo (needs: future-thing). Update Crtalo to edit this drawing. Viewing and exporting still work."
     );
     let error = persistence::document_bytes(&document).expect_err("it is never saved");
     assert!(error.contains("future-thing"), "{error}");

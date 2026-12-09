@@ -1,10 +1,10 @@
-//! The OpenCode skill for OpenDraw, which lives in skills/opendraw. bin/install copies that folder to
-//! ~/.config/opencode/skills/opendraw, and the headless server serves the same files to any MCP client
-//! as resources at opendraw://skill/<path>, so both routes give the same text.
+//! The OpenCode skill for Crtalo, which lives in skills/crtalo. bin/install copies that folder to
+//! ~/.config/opencode/skills/crtalo, and the headless server serves the same files to any MCP client
+//! as resources at crtalo://skill/<path>, so both routes give the same text.
 use serde_json::{Value, json};
 
 /// The URI prefix of the skill's resources.
-pub const PREFIX: &str = "opendraw://skill/";
+pub const PREFIX: &str = "crtalo://skill/";
 
 /// One file of the skill: its path inside the folder and its text.
 pub struct File {
@@ -12,91 +12,91 @@ pub struct File {
     pub text: &'static str,
 }
 
-/// Every file of skills/opendraw. A test fails when a file is added to the folder and not listed here.
+/// Every file of skills/crtalo. A test fails when a file is added to the folder and not listed here.
 pub const FILES: &[File] = &[
     File {
         path: "SKILL.md",
-        text: include_str!("../../skills/opendraw/SKILL.md"),
+        text: include_str!("../../skills/crtalo/SKILL.md"),
     },
     File {
         path: "hand-drawing.md",
-        text: include_str!("../../skills/opendraw/hand-drawing.md"),
+        text: include_str!("../../skills/crtalo/hand-drawing.md"),
     },
     File {
         path: "diagrams.md",
-        text: include_str!("../../skills/opendraw/diagrams.md"),
+        text: include_str!("../../skills/crtalo/diagrams.md"),
     },
     File {
         path: "architecture.md",
-        text: include_str!("../../skills/opendraw/architecture.md"),
+        text: include_str!("../../skills/crtalo/architecture.md"),
     },
     File {
         path: "timeline.md",
-        text: include_str!("../../skills/opendraw/timeline.md"),
+        text: include_str!("../../skills/crtalo/timeline.md"),
     },
     File {
         path: "charts.md",
-        text: include_str!("../../skills/opendraw/charts.md"),
+        text: include_str!("../../skills/crtalo/charts.md"),
     },
     File {
         path: "annotate.md",
-        text: include_str!("../../skills/opendraw/annotate.md"),
+        text: include_str!("../../skills/crtalo/annotate.md"),
     },
     File {
         path: "export-and-replay.md",
-        text: include_str!("../../skills/opendraw/export-and-replay.md"),
+        text: include_str!("../../skills/crtalo/export-and-replay.md"),
     },
     File {
         path: "tools.md",
-        text: include_str!("../../skills/opendraw/tools.md"),
+        text: include_str!("../../skills/crtalo/tools.md"),
     },
     File {
         path: "examples/README.md",
-        text: include_str!("../../skills/opendraw/examples/README.md"),
+        text: include_str!("../../skills/crtalo/examples/README.md"),
     },
     File {
         path: "examples/annotate-screenshot.json",
-        text: include_str!("../../skills/opendraw/examples/annotate-screenshot.json"),
+        text: include_str!("../../skills/crtalo/examples/annotate-screenshot.json"),
     },
     File {
         path: "examples/checkout-plan.json",
-        text: include_str!("../../skills/opendraw/examples/checkout-plan.json"),
+        text: include_str!("../../skills/crtalo/examples/checkout-plan.json"),
     },
     File {
         path: "examples/cloud-architecture.json",
-        text: include_str!("../../skills/opendraw/examples/cloud-architecture.json"),
+        text: include_str!("../../skills/crtalo/examples/cloud-architecture.json"),
     },
     File {
         path: "examples/fox-sleeping.json",
-        text: include_str!("../../skills/opendraw/examples/fox-sleeping.json"),
+        text: include_str!("../../skills/crtalo/examples/fox-sleeping.json"),
     },
     File {
         path: "examples/import-diagrams.json",
-        text: include_str!("../../skills/opendraw/examples/import-diagrams.json"),
+        text: include_str!("../../skills/crtalo/examples/import-diagrams.json"),
     },
     File {
         path: "examples/login-sequence.json",
-        text: include_str!("../../skills/opendraw/examples/login-sequence.json"),
+        text: include_str!("../../skills/crtalo/examples/login-sequence.json"),
     },
     File {
         path: "examples/login-wireframe.json",
-        text: include_str!("../../skills/opendraw/examples/login-wireframe.json"),
+        text: include_str!("../../skills/crtalo/examples/login-wireframe.json"),
     },
     File {
         path: "examples/orders-erd.json",
-        text: include_str!("../../skills/opendraw/examples/orders-erd.json"),
+        text: include_str!("../../skills/crtalo/examples/orders-erd.json"),
     },
     File {
         path: "examples/teapot-still-life.json",
-        text: include_str!("../../skills/opendraw/examples/teapot-still-life.json"),
+        text: include_str!("../../skills/crtalo/examples/teapot-still-life.json"),
     },
     File {
         path: "examples/sales-chart.json",
-        text: include_str!("../../skills/opendraw/examples/sales-chart.json"),
+        text: include_str!("../../skills/crtalo/examples/sales-chart.json"),
     },
     File {
         path: "examples/feature-tour-scenes.json",
-        text: include_str!("../../skills/opendraw/examples/feature-tour-scenes.json"),
+        text: include_str!("../../skills/crtalo/examples/feature-tour-scenes.json"),
     },
 ];
 
@@ -121,10 +121,10 @@ pub fn resources() -> Vec<Value> {
         .map(|file| {
             json!({
                 "uri": format!("{PREFIX}{}", file.path),
-                "name": format!("opendraw-skill/{}", file.path),
-                "title": format!("OpenDraw skill: {}", file.path),
+                "name": format!("crtalo-skill/{}", file.path),
+                "title": format!("Crtalo skill: {}", file.path),
                 "mimeType": mime(file.path),
-                "description": "Part of the OpenDraw skill for OpenCode, the same text as skills/opendraw.",
+                "description": "Part of the Crtalo skill for OpenCode, the same text as skills/crtalo.",
             })
         })
         .collect()
@@ -140,7 +140,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     fn folder() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/opendraw")
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("skills/crtalo")
     }
 
     fn headless_tool(name: &str) -> Option<Value> {
@@ -348,7 +348,7 @@ mod tests {
         for path in &on_disk {
             assert!(
                 file(path).is_some(),
-                "{path} is in skills/opendraw but not in FILES"
+                "{path} is in skills/crtalo but not in FILES"
             );
         }
         assert_eq!(on_disk.len(), FILES.len());
@@ -367,7 +367,7 @@ mod tests {
         {
             assert!(skill.contains(path), "SKILL.md does not point to {path}");
         }
-        assert!(skill.starts_with("---\nname: opendraw\ndescription: "));
+        assert!(skill.starts_with("---\nname: crtalo\ndescription: "));
     }
 
     #[test]
@@ -535,9 +535,9 @@ mod tests {
     fn instructions_send_clients_to_the_skill_and_the_guide() {
         let text = instructions(Profile::Headless);
         for word in [
-            "opendraw skill",
-            "opendraw://skill/SKILL.md",
-            "opendraw://guide/drawing",
+            "crtalo skill",
+            "crtalo://skill/SKILL.md",
+            "crtalo://guide/drawing",
             "diagram",
             "lane",
         ] {

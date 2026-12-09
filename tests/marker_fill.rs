@@ -13,8 +13,7 @@ impl Drop for Scratch {
 
 #[test]
 fn marker_colour_does_not_escape_regions_or_enter_holes() {
-    let dir =
-        Scratch(std::env::temp_dir().join(format!("opendraw-marker-{}", uuid::Uuid::new_v4())));
+    let dir = Scratch(std::env::temp_dir().join(format!("crtalo-marker-{}", uuid::Uuid::new_v4())));
     fs::create_dir_all(&dir.0).unwrap();
     let style = json!({"stroke":"transparent", "stroke_width":1,
         "fill":"#ef7f27", "fill_style":"marker", "corner_radius":0});
@@ -37,7 +36,7 @@ fn marker_colour_does_not_escape_regions_or_enter_holes() {
     let input = dir.0.join("doc.json");
     let output = dir.0.join("output.png");
     fs::write(&input, serde_json::to_vec(&doc).unwrap()).unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_opendraw"))
+    let result = Command::new(env!("CARGO_BIN_EXE_crtalo"))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env("XDG_DATA_HOME", dir.0.join("data"))
@@ -121,7 +120,7 @@ fn marker_colour_does_not_escape_regions_or_enter_holes() {
 #[test]
 fn replayed_marker_fill_is_clipped_before_the_fill_finishes() {
     let dir = Scratch(
-        std::env::temp_dir().join(format!("opendraw-marker-replay-{}", uuid::Uuid::new_v4())),
+        std::env::temp_dir().join(format!("crtalo-marker-replay-{}", uuid::Uuid::new_v4())),
     );
     fs::create_dir_all(&dir.0).unwrap();
     let doc = json!({"version":2,"meta":{"title":"marker replay","paper":"#ffffff"},
@@ -135,7 +134,7 @@ fn replayed_marker_fill_is_clipped_before_the_fill_finishes() {
     let input = dir.0.join("doc.json");
     let output = dir.0.join("output.png");
     fs::write(&input, serde_json::to_vec(&doc).unwrap()).unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_opendraw"))
+    let result = Command::new(env!("CARGO_BIN_EXE_crtalo"))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env("XDG_DATA_HOME", dir.0.join("data"))
@@ -192,7 +191,7 @@ fn marker_colour_is_laid_in_passes_that_build_up_and_leave_streaks() {
     // the colour deepens, and paper shows between them as streaks. One flat tint has neither.
     // The body is the fox's outline from the prototype, which splits into several passes.
     let dir = Scratch(
-        std::env::temp_dir().join(format!("opendraw-marker-passes-{}", uuid::Uuid::new_v4())),
+        std::env::temp_dir().join(format!("crtalo-marker-passes-{}", uuid::Uuid::new_v4())),
     );
     fs::create_dir_all(&dir.0).unwrap();
     let body = json!([
@@ -226,7 +225,7 @@ fn marker_colour_is_laid_in_passes_that_build_up_and_leave_streaks() {
     let input = dir.0.join("doc.json");
     let output = dir.0.join("output.png");
     fs::write(&input, serde_json::to_vec(&doc).unwrap()).unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_opendraw"))
+    let result = Command::new(env!("CARGO_BIN_EXE_crtalo"))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env("XDG_DATA_HOME", dir.0.join("data"))
@@ -286,9 +285,8 @@ fn marker_colour_is_laid_in_passes_that_build_up_and_leave_streaks() {
 fn a_marker_region_too_intricate_to_clip_is_a_solid_wash_not_nothing() {
     // 1,600 teeth: the passes cannot be clipped within the budget, so the region is painted as one
     // solid wash. Its lower part is inside the region whatever the teeth do.
-    let dir = Scratch(
-        std::env::temp_dir().join(format!("opendraw-marker-comb-{}", uuid::Uuid::new_v4())),
-    );
+    let dir =
+        Scratch(std::env::temp_dir().join(format!("crtalo-marker-comb-{}", uuid::Uuid::new_v4())));
     fs::create_dir_all(&dir.0).unwrap();
     let mut d = String::from("M0 0");
     for i in 1..=1_600 {
@@ -304,7 +302,7 @@ fn a_marker_region_too_intricate_to_clip_is_a_solid_wash_not_nothing() {
     let input = dir.0.join("doc.json");
     let output = dir.0.join("output.png");
     fs::write(&input, serde_json::to_vec(&doc).unwrap()).unwrap();
-    let result = Command::new(env!("CARGO_BIN_EXE_opendraw"))
+    let result = Command::new(env!("CARGO_BIN_EXE_crtalo"))
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env("XDG_DATA_HOME", dir.0.join("data"))

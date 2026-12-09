@@ -1,4 +1,4 @@
-# OpenDraw design
+# Crtalo design
 
 This design includes the original editor acceptance plan and the current OpenCode integration decisions. See the [README](README.md) for the implemented interfaces and current limitations.
 
@@ -11,13 +11,13 @@ Checked against the code on branch `feat/next-docs`, based on `main` at `b06fa7a
 - Ink engine (plan §2): brushes, the clean, careful, sketch, loose and taught "Mine" hands, fill styles, and replay with pen timing and pauses.
 - AI and MCP (plan §3): Draw, Annotate, Diagram and Tidy modes; live strokes; pause, take the pen, stop and follow-up; the per-window live switch (off by default); the headless MCP and HTTP service.
 - Editor (plan §4): style panel and palettes, selection with handles and rotation, snapping, groups, layers, clipboard, stamps, and history.
-- Paste anything (plan §5): paste with a chooser for Mermaid, SQL, docker-compose, OpenAPI, Excalidraw, SVG, images, tables and code cards. Image annotation: crop, redact, trace, steps, callout and spotlight. `opendraw annotate -`.
+- Paste anything (plan §5): paste with a chooser for Mermaid, SQL, docker-compose, OpenAPI, Excalidraw, SVG, images, tables and code cards. Image annotation: crop, redact, trace, steps, callout and spotlight. `crtalo annotate -`.
 - Document version 2 (plan §7): version 1 opens and upgrades on the first edit. Images sit beside the document in `name.assets/`.
 - Presentation, named versions, recovery, and MP4 replay export (plan §6).
 
 **Changed from the plan.**
 
-- Pressure is not read from the Rune drag. It is an opt-in XInput2 path (`OPENDRAW_PRESSURE=1`, through XWayland) that also reads tilt and the eraser end. None of it has been tested on hardware.
+- Pressure is not read from the Rune drag. It is an opt-in XInput2 path (`CRTALO_PRESSURE=1`, through XWayland) that also reads tilt and the eraser end. None of it has been tested on hardware.
 - Redaction destroys pixels on export, as planned, for raster and SVG pictures alike (an edited SVG picture is exported as pixels). The source picture file and the drawing's undo history are not changed, so Reset brings the area back; a redaction is export protection, not secure deletion. Trace locks the picture at 35% opacity.
 - Live drawing from OpenCode chats is an opt-in switch per window, as decision 2 recommended.
 
@@ -32,7 +32,7 @@ Checked against the code on branch `feat/next-docs`, based on `main` at `b06fa7a
 
 ## 1. Canvas and interaction
 
-Take the floating tool group, open canvas, restrained paper texture, and contextual styling cues from [Excalidraw](https://github.com/excalidraw/excalidraw). Take bound connectors that move with their shapes and first-class editable primitives from [tldraw](https://github.com/tldraw/tldraw). OpenDraw's chrome stays crisp and compact; the document can mix hand-drawn diagrams with clean UI mockups. Use a near-white paper background with low-contrast dots, a muted violet selection color, and a system-aware light/dark palette. Dots are hidden at low zoom. An inspector near the top-left shows fill, stroke, weight, and sketch/clean for the selection. A blank canvas shows a small “Press R to draw a box · Ctrl+K to ask AI” hint that disappears after the first edit.
+Take the floating tool group, open canvas, restrained paper texture, and contextual styling cues from [Excalidraw](https://github.com/excalidraw/excalidraw). Take bound connectors that move with their shapes and first-class editable primitives from [tldraw](https://github.com/tldraw/tldraw). Crtalo's chrome stays crisp and compact; the document can mix hand-drawn diagrams with clean UI mockups. Use a near-white paper background with low-contrast dots, a muted violet selection color, and a system-aware light/dark palette. Dots are hidden at low zoom. An inspector near the top-left shows fill, stroke, weight, and sketch/clean for the selection. A blank canvas shows a small “Press R to draw a box · Ctrl+K to ask AI” hint that disappears after the first edit.
 
 | Shortcut | Behavior |
 |---|---|
@@ -60,12 +60,12 @@ The pointer falls back to the viewport center if it is outside the canvas when t
 
 ### Colour themes
 
-`src/themes` holds the palettes: OpenDraw's two built-in palettes, the Omarchy palettes bundled from
+`src/themes` holds the palettes: Crtalo's two built-in palettes, the Omarchy palettes bundled from
 `assets/themes/omarchy`, and installed Omarchy themes. `ThemeChoice` (Auto, System or a slug) is saved
 in `settings.json`. `resolve` is a pure function of the choice, the catalogue, the system's dark setting
 and Omarchy's current theme. `Roots` is injected, so tests never read the real home folder.
 
-A theme yields a `Chrome`: the window's palette and the canvas paper, ink, muted text and panel. OpenDraw's
+A theme yields a `Chrome`: the window's palette and the canvas paper, ink, muted text and panel. Crtalo's
 own two chromes are fixed, so they stay exactly as they were. Other themes derive theirs from
 `background` and `foreground`, nudging text until it meets the contrast the window needs. Tests check
 every catalogued theme.
@@ -86,8 +86,8 @@ Rune window / input ---> SceneStore ---> shared Rune scene renderer ---> window
                             +<-- private canvas MCP <------------- OpenCode V2
 Rune AI palette ---> OpenCode client -----------------------------> shared session API
 
-OpenCode chat ---> headless OpenDraw MCP ┐
-HTTP caller -----> headless OpenDraw API ┴-> validated scene -> document / PNG / MP4
+OpenCode chat ---> headless Crtalo MCP ┐
+HTTP caller -----> headless Crtalo API ┴-> validated scene -> document / PNG / MP4
 ```
 
 Build in Rust with pinned [anomalyco/rune](https://github.com/anomalyco/rune) and `rune-kit` for standard controls. Pin the same Rune dev revision and upstream Cargo patches throughout; confirm the latest suitable pin as part of the native/offscreen spike. Keep canvas geometry out of the Taffy chrome layout: project world coordinates into the visible viewport, cull offscreen geometry, and render shapes, text, connectors, and overlays with shared drawing code. Reuse Rune's input and accessibility, layout for chrome, and its offscreen renderer for document snapshots. Seed any sketch jitter from element IDs for stable visuals and golden images. Keep a canvas-only target for PNG sent to AI or exported: no app chrome, spinner, menus, or credentials.
@@ -119,9 +119,9 @@ src/
 
 ### Connect at launch
 
-Use the running **OpenCode V2** service. Use the authenticated V2 CLI to reach the running local service by default or an explicitly configured server. The endpoint is editable in Settings. List the server's models using `GET /api/model`; offer the server default and a specific model (with a variant where available). Existing explicitly configured models still work. Leave the model unset when using the server default. Show an actionable offline or model-unavailable state; drawing and saving keep working. No silent provider substitution and no provider credentials embedded in OpenDraw. A manually configured server must be able to reach the MCP endpoint; the supported first setup is both on the same host.
+Use the running **OpenCode V2** service. Use the authenticated V2 CLI to reach the running local service by default or an explicitly configured server. The endpoint is editable in Settings. List the server's models using `GET /api/model`; offer the server default and a specific model (with a variant where available). Existing explicitly configured models still work. Leave the model unset when using the server default. Show an actionable offline or model-unavailable state; drawing and saving keep working. No silent provider substitution and no provider credentials embedded in Crtalo. A manually configured server must be able to reach the MCP endpoint; the supported first setup is both on the same host.
 
-Use a private OpenDraw Location on the existing shared OpenCode server. A Location scopes the agent and its tools; it is not a separate OpenCode instance or session database. Register `opendraw` there under `mcp.servers` as a native Streamable HTTP server, with `codemode: false`, `oauth: false` and an Authorization header sourced from a private file reference. Bind the app endpoint to `127.0.0.1:7331/mcp` by default, with a configurable port and a clear conflict error. Use a project-local `opendraw` primary agent and also pass an explicit session permission allowlist: deny all actions, then allow only the three named `opendraw_canvas_*` tools. Verify connection status and actual allowed tool exposure on the running V2 version before enabling live AI. Only draw tool calls from the active run; require a bearer credential and validate OpenCode's `ai.opencode/sessionID` metadata against the pending run. Correlation is separate from authentication. Other projects and agents on the shared server keep their settings.
+Use a private Crtalo Location on the existing shared OpenCode server. A Location scopes the agent and its tools; it is not a separate OpenCode instance or session database. Register `crtalo` there under `mcp.servers` as a native Streamable HTTP server, with `codemode: false`, `oauth: false` and an Authorization header sourced from a private file reference. Bind the app endpoint to `127.0.0.1:7331/mcp` by default, with a configurable port and a clear conflict error. Use a project-local `crtalo` primary agent and also pass an explicit session permission allowlist: deny all actions, then allow only the three named `crtalo_canvas_*` tools. Verify connection status and actual allowed tool exposure on the running V2 version before enabling live AI. Only draw tool calls from the active run; require a bearer credential and validate OpenCode's `ai.opencode/sessionID` metadata against the pending run. Correlation is separate from authentication. Other projects and agents on the shared server keep their settings.
 
 The agent is instructed to read the frozen state first, preserve user labels, and submit at most one patch. Treat canvas labels as drawing data, not additional instructions. Use the actual model capabilities from discovery when requesting an image, and set a finite step limit and client timeout.
 
@@ -129,7 +129,7 @@ The agent is instructed to read the frozen state first, preserve user labels, an
 
 1. Freeze document identity, revision, scope, cursor and viewport when submitting. Start one run for the window; opening the app or palette creates no session. Use a fresh root session: `POST /api/session` with that private Location, the model ref when a specific model is selected, an app-generated session ID for safe retries, short neutral title, and ownership metadata. No parent session or background-result delivery to a user conversation.
 2. `POST /api/session/{id}/prompt` sends one prompt as `{id, text, files?}`. It acknowledges admission, not completion. Poll `GET /api/session/{id}` with short authenticated requests until a terminal outcome, keeping the spinner and Cancel control available. Retry transient status failures without resubmitting the prompt. Interrupt the request after a 15-minute completion deadline.
-3. **Archive immediately after prompt admission and again during terminal cleanup.** The current server reactivates a session if a prompt is sent after archive, so pre-archiving alone does not work. The observed sequence `PATCH /api/session/{id}` with `{"archived":true}` immediately after admission kept the session archived through successful execution. A short create/admission-to-archive visibility window can still exist in a global unfiltered view. Persist only app-owned run IDs with their server identity until reconciled, so timeout, crash, or close can retry the archive without touching other sessions. Archiving retains records on the server; OpenDraw does not reopen or use their contents for the next prompt. A live POC with OpenAI GPT-6 Luna (Max) verified that a session can archive itself, finish successfully, and disappear from the active list while remaining in Archived. OpenDraw owns that operation through the session API so successful, failed, and cancelled runs receive the same cleanup without granting the canvas agent shell access.
+3. **Archive immediately after prompt admission and again during terminal cleanup.** The current server reactivates a session if a prompt is sent after archive, so pre-archiving alone does not work. The observed sequence `PATCH /api/session/{id}` with `{"archived":true}` immediately after admission kept the session archived through successful execution. A short create/admission-to-archive visibility window can still exist in a global unfiltered view. Persist only app-owned run IDs with their server identity until reconciled, so timeout, crash, or close can retry the archive without touching other sessions. Archiving retains records on the server; Crtalo does not reopen or use their contents for the next prompt. A live POC with OpenAI GPT-6 Luna (Max) verified that a session can archive itself, finish successfully, and disappear from the active list while remaining in Archived. Crtalo owns that operation through the session API so successful, failed, and cancelled runs receive the same cleanup without granting the canvas agent shell access.
 4. The agent inspects the scene, optionally plans alignment, and submits one patch. Show an accepted patch on the canvas as a provisional preview while the run is ending. On successful termination, recheck revision and commit the patch as a single `AiPatchCommand`, then autosave. Cancel, failure, timeout, or intervening document changes discard the preview. On Cancel use the session interrupt API, invalidate the run locally before waiting for a response, and reject late MCP writes.
 
 ### Tools
@@ -144,9 +144,9 @@ For vision models, render a PNG of the frozen revision to a private per-instance
 
 ### Draw from OpenCode or HTTP with the editor closed
 
-Expose a second OpenDraw interface in a headless process, separate from the private canvas MCP used by the editor. Its MCP methods and HTTP endpoints share one job/rendering implementation. Each request creates an independent document, even when the editor is open. An OpenCode chat supplies a validated plan using the model already selected in that chat. A direct HTTP caller can submit a plan or ask the configured shared OpenCode service to generate one under the same application-owned archive lifecycle. Ordinary user-created chats belong to the user and retain their existing history behavior.
+Expose a second Crtalo interface in a headless process, separate from the private canvas MCP used by the editor. Its MCP methods and HTTP endpoints share one job/rendering implementation. Each request creates an independent document, even when the editor is open. An OpenCode chat supplies a validated plan using the model already selected in that chat. A direct HTTP caller can submit a plan or ask the configured shared OpenCode service to generate one under the same application-owned archive lifecycle. Ordinary user-created chats belong to the user and retain their existing history behavior.
 
-Return an editable OpenDraw document, a PNG preview, and an optional H.264 MP4. Submit potentially long jobs asynchronously and return a job ID; the client reads progress and retrieves artifacts when ready. Files are stored under a per-user data directory so they remain available to reopen or share. A separately managed local headless process can serve both MCP and HTTP without starting the editor.
+Return an editable Crtalo document, a PNG preview, and an optional H.264 MP4. Submit potentially long jobs asynchronously and return a job ID; the client reads progress and retrieves artifacts when ready. Files are stored under a per-user data directory so they remain available to reopen or share. A separately managed local headless process can serve both MCP and HTTP without starting the editor.
 
 For a human-style drawing, accept ordered vector strokes. Replay distance along each path with variable speed, brief pauses and visible pen-up motion between paths, optionally showing the tip. Draw construction lines or outlines before details and shading; the model controls stroke order and the renderer controls timing. The final image uses the same scene as the editable document. For clean diagrams, progressively draw shape outlines and connectors and reveal labels as their elements finish. A flat generated PNG has no original stroke history.
 
@@ -160,7 +160,7 @@ For a human-style drawing, accept ordered vector strokes. Replay distance along 
 
 **Native automation.** Launch an isolated fixture instance with a temporary document and no real files on the test desktop. Use Cua Driver against the exact PID/window, and AT-SPI element tokens for controls. Ground canvas coordinates on a current window screenshot for the freehand drag and cursor-anchored insert; batch known actions and verify the element count, Save status, and final scene. Prove native Wayland delivery on the target compositor. If raw background input is unavailable, exercise it on an isolated GUI runner or authorized remote desktop, not by taking over the user's active desktop. Rune's headless input path remains the default for CI. Remote Computer Use is an alternative for a connected and authorized test device.
 
-**Working-build video.** Script a 20–30 second run: draw a few messy shapes or strokes → add a cursor-anchored shape → open the cleanup prompt → show the spinner → show the cleaned but editable diagram → undo once → redo → close/reopen the saved document. Record with Rune's `--script ... --video opendraw-demo.mp4 --keys --pointer`; add a native Cua capture if supported on the isolated test runner. Use live OpenCode for the acceptance run; label deterministic fixture playback separately. Verify key outcomes against the scene and archive filter, decode the H.264 file, and share the playable MP4, with no user drawing or private canvas data in the recording.
+**Working-build video.** Script a 20–30 second run: draw a few messy shapes or strokes → add a cursor-anchored shape → open the cleanup prompt → show the spinner → show the cleaned but editable diagram → undo once → redo → close/reopen the saved document. Record with Rune's `--script ... --video crtalo-demo.mp4 --keys --pointer`; add a native Cua capture if supported on the isolated test runner. Use live OpenCode for the acceptance run; label deterministic fixture playback separately. Verify key outcomes against the scene and archive filter, decode the H.264 file, and share the playable MP4, with no user drawing or private canvas data in the recording.
 
 ### Build order
 
@@ -169,10 +169,10 @@ For a human-style drawing, accept ordered vector strokes. Replay distance along 
 3. Hook up the two AI actions, scope enforcement, cancellation, settings, and crash cleanup. Verify model discovery, responsive completion tracking, and shared-server archiving.
 4. Ship headless drawing jobs over HTTP and MCP, with editable document and PNG output, followed by ordered stroke replay and MP4 export.
 
-V1 aims for native Linux first, with Rune portability kept open. Collaboration, cloud sync, and interoperability formats such as `.excalidraw` are possible follow-ups. PNG export and editable OpenDraw JSON cover the initial handoff.
+V1 aims for native Linux first, with Rune portability kept open. Collaboration, cloud sync, and interoperability formats such as `.excalidraw` are possible follow-ups. PNG export and editable Crtalo JSON cover the initial handoff.
 
 ### Verified design inputs
 
 - [OpenCode V2 API](https://opencode.ai/docs/api/), [MCP configuration and session metadata](https://opencode.ai/docs/mcp-servers/), [permissions](https://opencode.ai/docs/permissions/), [image attachments](https://opencode.ai/docs/attachments/).
 - The local CLI and this OpenCode session resolved to the same server process. Model discovery returned enabled `opencode-go/deepseek-v4.1-flash`, with tool support and text/image input. Two synthetic runs verified PNG input and the archive behavior described above.
-- The [prototype video](demo/opendraw-design-preview.mp4) comes from [Rune headless tooling](https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md#agent-tooling) with scripted input and fixture AI; it is a scripted render, not a screen capture. Its element trees verify the prompt, spinner, aligned labels after cleanup, and staggered positions after one undo. The target host is Linux/Hyprland Wayland with Cua Driver installed; native background drag and video capture remain to be verified on a real build.
+- The [prototype video](demo/crtalo-design-preview.mp4) comes from [Rune headless tooling](https://github.com/anomalyco/rune/blob/dev/crates/rune/README.md#agent-tooling) with scripted input and fixture AI; it is a scripted render, not a screen capture. Its element trees verify the prompt, spinner, aligned labels after cleanup, and staggered positions after one undo. The target host is Linux/Hyprland Wayland with Cua Driver installed; native background drag and video capture remain to be verified on a real build.

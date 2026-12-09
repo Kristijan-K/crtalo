@@ -32,7 +32,8 @@ pub const PHASES: [&str; 8] = [
     "done",
 ];
 /// What the person sees when the updater's output ends before it reports a result.
-pub const STOPPED: &str = "The update stopped before it finished. Run opendraw update in a terminal to see what happened.";
+pub const STOPPED: &str =
+    "The update stopped before it finished. Run crtalo update in a terminal to see what happened.";
 
 /// Starts a launcher with arguments and returns its standard output, read line by line. A test
 /// passes a function that returns recorded text, so no process starts.
@@ -244,7 +245,7 @@ pub fn relaunch(launcher: &Path, args: &[String]) {
         .stderr(Stdio::null());
     detach(&mut command);
     if let Err(e) = command.spawn() {
-        eprintln!("OpenDraw: could not start {}: {e}", launcher.display());
+        eprintln!("Crtalo: could not start {}: {e}", launcher.display());
     }
 }
 
@@ -561,7 +562,7 @@ impl AppState {
     pub fn restart_for_update(&mut self, tx: &mut Tx) {
         let Some(launcher) = self.updates.launcher() else {
             self.error = Some(
-                "This copy was not installed with bin/install, so it cannot restart into an update. Restart OpenDraw yourself."
+                "This copy was not installed with bin/install, so it cannot restart into an update. Restart Crtalo yourself."
                     .into(),
             );
             return;
@@ -641,7 +642,7 @@ mod tests {
     /// the state after every line has been applied.
     fn run_recorded(output: &'static str) -> UpdateState {
         let (tx, rx) = channel();
-        stream_update(&recorded(output), Path::new("/opt/od/opendraw"), &|event| {
+        stream_update(&recorded(output), Path::new("/opt/od/crtalo"), &|event| {
             tx.send(event).unwrap()
         });
         let mut state = UpdateState::offline();
@@ -709,7 +710,7 @@ mod tests {
                 rolled_back: true,
             }
         );
-        assert!(parse_line("Compiling opendraw v0.5.0").is_err());
+        assert!(parse_line("Compiling crtalo v0.5.0").is_err());
     }
 
     #[test]
@@ -773,10 +774,9 @@ mod tests {
 
     #[test]
     fn a_launcher_that_cannot_start_is_a_failed_update() {
-        let spawn: Spawner =
-            Arc::new(|_, _| Err("Could not run /opt/od/opendraw: not found".into()));
+        let spawn: Spawner = Arc::new(|_, _| Err("Could not run /opt/od/crtalo: not found".into()));
         let (tx, rx) = channel();
-        stream_update(&spawn, Path::new("/opt/od/opendraw"), &|event| {
+        stream_update(&spawn, Path::new("/opt/od/crtalo"), &|event| {
             tx.send(event).unwrap()
         });
         let mut state = UpdateState::offline();
@@ -787,7 +787,7 @@ mod tests {
         assert_eq!(
             state.run,
             Run::Failed {
-                message: "Could not run /opt/od/opendraw: not found".into(),
+                message: "Could not run /opt/od/crtalo: not found".into(),
                 rolled_back: false,
             }
         );
@@ -800,7 +800,7 @@ mod tests {
         state.check = Check::Checking;
         state.apply(Event::Check(check_output(
             &state.spawn,
-            Path::new("/x/opendraw"),
+            Path::new("/x/crtalo"),
         )));
         assert!(matches!(state.check, Check::Available(ref a) if a.version == "0.5.0"));
         state.check = Check::Checking;
@@ -828,7 +828,7 @@ mod tests {
 
     #[test]
     fn a_restart_is_needed_only_when_the_installed_build_differs() {
-        let same = installed_at("/opt/od/opendraw");
+        let same = installed_at("/opt/od/crtalo");
         assert!(!pending_restart(&same, "0.4.0", "a1b2c3d"));
         assert!(pending_restart(&same, "0.3.2", "a1b2c3d"));
         assert!(pending_restart(&same, "0.4.0", "ffffff0"));
@@ -846,7 +846,7 @@ mod tests {
 
     #[test]
     fn windows_prefers_the_console_shim_only_when_it_exists() {
-        let exe = Path::new(r"C:\Users\me\AppData\Local\OpenDraw\bin\opendraw.exe");
+        let exe = Path::new(r"C:\Users\me\AppData\Local\Crtalo\bin\crtalo.exe");
         assert_eq!(
             command_path(exe, Platform::Windows, |_| true),
             exe.with_extension("com")
@@ -854,21 +854,20 @@ mod tests {
         assert_eq!(command_path(exe, Platform::Windows, |_| false), exe);
         assert_eq!(
             command_path(
-                Path::new("/home/u/.local/bin/opendraw"),
+                Path::new("/home/u/.local/bin/crtalo"),
                 Platform::Linux,
                 |_| true
             ),
-            PathBuf::from("/home/u/.local/bin/opendraw")
+            PathBuf::from("/home/u/.local/bin/crtalo")
         );
     }
 
     #[test]
     fn a_changed_manifest_is_read_when_looked_at_and_not_again_within_thirty_seconds() {
-        let root =
-            std::env::temp_dir().join(format!("opendraw-updates-test-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("crtalo-updates-test-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let env = PathEnv {
-            opendraw_home: Some(root.clone()),
+            crtalo_home: Some(root.clone()),
             xdg_runtime_dir: Some(root.join("runtime")),
             ..Default::default()
         };
@@ -880,7 +879,7 @@ mod tests {
 
         manifest::save(
             &dirs,
-            &installed_at(&root.join("bin/opendraw").display().to_string()),
+            &installed_at(&root.join("bin/crtalo").display().to_string()),
         )
         .unwrap();
         let now = Instant::now();

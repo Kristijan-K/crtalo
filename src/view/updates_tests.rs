@@ -43,7 +43,7 @@ fn installed(version: &str) -> Manifest {
         version: version.into(),
         commit: "a1b2c3d".into(),
         channel: Channel::Stable,
-        launcher: "/opt/od/opendraw".into(),
+        launcher: "/opt/od/crtalo".into(),
         ..Default::default()
     }
 }

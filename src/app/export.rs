@@ -931,11 +931,11 @@ impl Shot<'_> {
 fn export_worker(job: ExportJob, out: PathBuf) -> Result<PathBuf, String> {
     let parent = out.parent().ok_or("The file has no parent directory")?;
     let temporary = parent.join(format!(
-        ".opendraw-export-{}.{}",
+        ".crtalo-export-{}.{}",
         uuid::Uuid::new_v4().simple(),
         job.format.extension()
     ));
-    let directory = crate::paths::runtime_base().join("opendraw-export");
+    let directory = crate::paths::runtime_base().join("crtalo-export");
     render::private_directory(&directory)?;
     let assets = [job.folder.clone()];
     let frame = job.frame();

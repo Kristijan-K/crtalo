@@ -58,7 +58,7 @@ fn probe(_launcher: &Path) -> Option<(String, String)> {
 #[cfg(target_os = "linux")]
 fn probe(launcher: &Path) -> Option<(String, String)> {
     let scratch =
-        std::env::temp_dir().join(format!("opendraw-probe-{}", uuid::Uuid::new_v4().simple()));
+        std::env::temp_dir().join(format!("crtalo-probe-{}", uuid::Uuid::new_v4().simple()));
     fs::create_dir_all(&scratch).ok()?;
     let found = probe_in(launcher, &scratch);
     let _ = fs::remove_dir_all(&scratch);
@@ -76,7 +76,7 @@ fn probe_in(launcher: &Path, scratch: &Path) -> Option<(String, String)> {
         .env_remove("DISPLAY")
         .env_remove("WAYLAND_DISPLAY")
         .env("HOME", scratch)
-        .env("OPENDRAW_HOME", scratch)
+        .env("CRTALO_HOME", scratch)
         .env("XDG_CONFIG_HOME", scratch.join("config"))
         .env("XDG_DATA_HOME", scratch.join("data"))
         .env("XDG_STATE_HOME", scratch.join("state"))
@@ -103,9 +103,9 @@ fn probe_in(launcher: &Path, scratch: &Path) -> Option<(String, String)> {
     parse_version_line(&text)
 }
 
-/// Reads `opendraw 0.1.0 (a1b2c3d, linux-x86_64)` into its version and commit.
+/// Reads `crtalo 0.1.0 (a1b2c3d, linux-x86_64)` into its version and commit.
 pub fn parse_version_line(text: &str) -> Option<(String, String)> {
-    let rest = text.trim().strip_prefix("opendraw ")?;
+    let rest = text.trim().strip_prefix("crtalo ")?;
     let (version, details) = rest.split_once(" (")?;
     let commit = details.trim_end_matches(')').split(',').next()?.trim();
     let version = version.trim();

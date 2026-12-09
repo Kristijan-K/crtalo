@@ -1,6 +1,6 @@
 # Tools
 
-These are the tools of the `opendraw-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
+These are the tools of the `crtalo-headless` server, as `tools/list` shows them. Argument names are exact: an unknown name is a problem, and so is a wrong type or a value that is not listed. Every argument below is in the schema.
 
 Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · [Errors and what to do](#errors-and-what-to-do) · [Warnings](#warnings) · [Tools](#tools): `canvas_open`, `get_state`, `draw`, `fill`, `letter`, `shapes`, `diagram`, `edit_content`, `look`, `revise`, `pins`, `callouts`, `scenes`, `timeline_edit`, `chart_edit`, `place`, `picture`, `stamps`, `layout_align`, `tidy`, `finish`, `export`, `wait`, `list`, `open_in_editor`, `create_drawing`, `get_drawing`, `import_copy`.
 
@@ -57,8 +57,8 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `This is an ERD table; edit its rows in its own editor` | `edit_content` was sent a table with stable field ids | Use `diagram`, which keeps the field ids and relationships |
 | `The drawing is busy`, `The drawing is still being prepared` | A `create_drawing` job or an export is running | Call `wait` with the job id, then retry |
 | `Unknown drawing` | The `id` is wrong or the drawing was removed | Call `list` to find it |
-| `This drawing is open in an OpenDraw window (…)` | A window has the drawing open, so a change here would fight it | Use `canvas_open` with `live: true` to draw in that window, or ask the person to close it there. Reads (`get_state`, `look`, `export`) still work. |
-| `That image path is not allowed` | A hidden folder, or a folder of OpenDraw itself | Send the picture as base64 with `{"data": …}` |
+| `This drawing is open in a Crtalo window (…)` | A window has the drawing open, so a change here would fight it | Use `canvas_open` with `live: true` to draw in that window, or ask the person to close it there. Reads (`get_state`, `look`, `export`) still work. |
+| `That image path is not allowed` | A hidden folder, or a folder of Crtalo itself | Send the picture as base64 with `{"data": …}` |
 | `No window currently allows drawing from chats` | `live` is `true` but no window allows it | Omit `live`, or ask the person to allow chats in Settings |
 | `Several windows allow drawing; specify window` | More than one window allows it | Pass `window` with an id from `list` |
 | `Too many active jobs; retry later` | Four jobs are running | `wait` for one, then retry |
@@ -93,7 +93,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 
 ## Tools
 
-Every tool below is in the `opendraw-headless` server.
+Every tool below is in the `crtalo-headless` server.
 
 
 ### `canvas_open`
@@ -419,7 +419,7 @@ Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas.
 | `chart` | Chart source text, or a JSON object (or that object encoded as a string, as some clients send it) with `type`, `title`, `subtitle`, `x`, `y`, `y2`, `categories`, `series`, `stack`, `horizontal`, `legend`, `labels`, `palette`, `grid`, `smooth`, `markers`, `donut`, `replay`, `look`, `data_from`, or `functions` and `points` (plot). A bad source is refused with its line. Bar, line, area, pie, donut, scatter and plot; see `charts.md`. |
 | `compose` | Docker Compose YAML (alias `docker_compose`): services and their dependencies, as editable shapes and arrows. |
 | `openapi` | OpenAPI or Swagger, JSON or YAML: the HTTP operations, grouped by their first tag. |
-| `excalidraw` | Excalidraw scene JSON: its shapes, text and arrows, translated into OpenDraw elements. External images are not loaded. |
+| `excalidraw` | Excalidraw scene JSON: its shapes, text and arrows, translated into Crtalo elements. External images are not loaded. |
 | `at` | The top-left corner, for every source. Without `at`, the content is centred on the page. |
 | `box` | The width, or `[w, h]`: the content is scaled to that width, or to fit that box. A picture keeps its shape when given one number. A code card or a chart given one number is that width, with its natural height (one row per line of code) or its default shape (640 by 420). A Markdown card defaults to 520 wide, and as tall as its text up to 640. |
 | `alt` | Alt text for a picture. |
@@ -546,7 +546,7 @@ Answer: `drawings` (each with `id`, `title`, `revision`, `status`) and `windows`
 
 ### `open_in_editor`
 
-Opens a drawing in the OpenDraw app. It needs a desktop session. Use it only when the person asks to see or edit the drawing.
+Opens a drawing in the Crtalo app. It needs a desktop session. Use it only when the person asks to see or edit the drawing.
 
 | Argument | Meaning |
 |---|---|

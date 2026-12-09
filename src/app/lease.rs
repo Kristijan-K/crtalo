@@ -59,7 +59,7 @@ impl AppState {
             Err(Refusal::Held(held)) => self.lease_notice = Some(held),
             Err(Refusal::Failed(e)) => {
                 self.lease_notice = None;
-                eprintln!("OpenDraw: {e}");
+                eprintln!("Crtalo: {e}");
             }
         }
         Some(HEARTBEAT)

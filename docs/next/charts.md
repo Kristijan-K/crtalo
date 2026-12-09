@@ -138,7 +138,7 @@ parse error does.
 | `src/replay.rs` | `chart_parts` (§7) |
 | `src/app/chart.rs`, `src/view/chart_panel.rs` | Editor state and panel (§5) |
 | `src/canvas_api/chart_edit.rs`, `schema.rs`, `place.rs`, `state.rs` | MCP (§6) |
-| `src/canvas_api/guide.md`, `skills/opendraw/*` | Teach models the format with two short examples |
+| `src/canvas_api/guide.md`, `skills/crtalo/*` | Teach models the format with two short examples |
 
 Memoize `parse` + `layout` on `(text hash, w, h, theme)`, as the render memo already does per element.
 

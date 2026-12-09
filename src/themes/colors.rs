@@ -169,8 +169,8 @@ impl ThemeColors {
         Some(Self::derive(mode, background, foreground, &raw))
     }
 
-    /// The built-in OpenDraw palette for light or dark, as a theme.
-    pub fn opendraw(dark: bool) -> ThemeColors {
+    /// The built-in Crtalo palette for light or dark, as a theme.
+    pub fn crtalo(dark: bool) -> ThemeColors {
         let (paper, ink, accent, muted) = if dark {
             (
                 Srgb(0x18, 0x16, 0x1f),

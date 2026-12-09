@@ -51,7 +51,7 @@ impl Run {
 
 pub fn start(token: String, port: u16) -> Result<ServerState, String> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("Cannot start OpenDraw MCP on 127.0.0.1:{port}: {e}"))?;
+        .map_err(|e| format!("Cannot start Crtalo MCP on 127.0.0.1:{port}: {e}"))?;
     listener.set_nonblocking(true).map_err(|e| e.to_string())?;
     let state = ServerState {
         token,
@@ -61,23 +61,23 @@ pub fn start(token: String, port: u16) -> Result<ServerState, String> {
         .enable_all()
         .worker_threads(2)
         .build()
-        .map_err(|e| format!("Cannot start OpenDraw MCP runtime: {e}"))?;
+        .map_err(|e| format!("Cannot start Crtalo MCP runtime: {e}"))?;
     let listener = {
         let _guard = runtime.enter();
         tokio::net::TcpListener::from_std(listener)
-            .map_err(|e| format!("Cannot start OpenDraw MCP listener: {e}"))?
+            .map_err(|e| format!("Cannot start Crtalo MCP listener: {e}"))?
     };
     let server_state = state.clone();
     std::thread::Builder::new()
-        .name("opendraw-mcp".into())
+        .name("crtalo-mcp".into())
         .spawn(move || {
             runtime.block_on(async move {
                 if let Err(e) = axum::serve(listener, router(server_state)).await {
-                    eprintln!("OpenDraw MCP: {e}");
+                    eprintln!("Crtalo MCP: {e}");
                 }
             });
         })
-        .map_err(|e| format!("Cannot start OpenDraw MCP thread: {e}"))?;
+        .map_err(|e| format!("Cannot start Crtalo MCP thread: {e}"))?;
     Ok(state)
 }
 
@@ -120,7 +120,7 @@ async fn handle(State(state): State<ServerState>, headers: HeaderMap, body: Byte
         };
     let answer = move || {
         let server = rpc::Server {
-            name: "opendraw",
+            name: "crtalo",
             profile: Profile::Editor,
         };
         rpc::respond(&server, &request, |params| call_tool(&state, params))
@@ -150,10 +150,10 @@ fn with_run<T>(
     let mut guard = state.active.lock().map_err(|_| "Canvas unavailable")?;
     let run = guard
         .get_mut(session)
-        .ok_or("This session is not the active OpenDraw request")?;
+        .ok_or("This session is not the active Crtalo request")?;
     // A follow-up reuses the session, so a late call of an earlier turn must not reach it.
     if control.is_some_and(|c| !Arc::ptr_eq(c, &run.control)) {
-        return Err("This session is not the active OpenDraw request".into());
+        return Err("This session is not the active Crtalo request".into());
     }
     Ok(f(run))
 }
@@ -181,7 +181,7 @@ fn run_tool(
     match control.wait(patience) {
         Gate::Open => {}
         Gate::Paused => return Ok(ToolResult::ok(json!({"wait":PEN_MESSAGE})).to_mcp()),
-        Gate::Stopped => return Err("This OpenDraw request has ended. Stop.".into()),
+        Gate::Stopped => return Err("This Crtalo request has ended. Stop.".into()),
     }
     // The draft is copied so the window is never blocked while a picture renders.
     let (mut draft, mut host) = with_run(state, session, Some(&control), |r| {
@@ -194,11 +194,11 @@ fn run_tool(
     match control.wait(patience) {
         Gate::Open => {}
         Gate::Paused => return Ok(ToolResult::ok(json!({"wait":PEN_MESSAGE})).to_mcp()),
-        Gate::Stopped => return Err("This OpenDraw request has ended. Stop.".into()),
+        Gate::Stopped => return Err("This Crtalo request has ended. Stop.".into()),
     }
     with_run(state, session, Some(&control), |run| {
         if control.stopped() {
-            return Err("This OpenDraw request has ended. Stop.".to_owned());
+            return Err("This Crtalo request has ended. Stop.".to_owned());
         }
         run.draft = draft;
         for change in std::mem::take(&mut host.changes) {
@@ -257,7 +257,7 @@ pub(crate) mod tests {
                     draft,
                     control: Arc::default(),
                     serial: Arc::default(),
-                    assets: directory.join("opendraw-no-assets"),
+                    assets: directory.join("crtalo-no-assets"),
                     directory,
                     tx,
                     waker: Arc::new(Mutex::new(None)),
