@@ -809,6 +809,17 @@ impl InteractiveCamera {
     }
 }
 
+/// Breathing room around a slide, as a fraction of its width and height on each side. Presentation
+/// mode and the one-page-per-scene PDF both frame a scene this way.
+pub const PRESENT_MARGIN: f32 = 0.03;
+
+/// `rect` grown by PRESENT_MARGIN of its size on every side: the frame a slide is shown in.
+pub fn breathing(rect: [f32; 4]) -> [f32; 4] {
+    let dx = (rect[2] - rect[0]).abs() * PRESENT_MARGIN;
+    let dy = (rect[3] - rect[1]).abs() * PRESENT_MARGIN;
+    [rect[0] - dx, rect[1] - dy, rect[2] + dx, rect[3] + dy]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

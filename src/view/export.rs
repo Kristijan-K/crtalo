@@ -4,7 +4,7 @@
 //! window option renders a window around the drawing; it is not a recording of UI activity.
 use super::{Palette, button, centred, panel, scroll_body, small, title};
 use crate::app::{AppState, ExportPaceMode, ExportSizeMode};
-use crate::export::spec::{self, Camera, Crop, ExportScope, Format, Orientation, Theme};
+use crate::export::spec::{self, Camera, Crop, ExportScope, Format, Orientation, Pages, Theme};
 use crate::scene_plan::Style;
 use rune::tok::type_;
 use rune::{Color, El, col, el, row, text, text_input};
@@ -39,6 +39,10 @@ pub(super) fn dialog(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El 
         );
     }
     body = body.child(small(p, "FORMAT")).child(formats);
+
+    if s.export_offers_pages() {
+        body = body.child(small(p, "PAGES")).child(pages_row(s, p));
+    }
 
     if !s.export.chrome {
         body = body.child(small(p, "CONTENT")).child(content_rows(s, p));
@@ -377,6 +381,40 @@ fn scene_chip_text(order: u32, label: &str) -> String {
         text.push('…');
     }
     text
+}
+
+/// One page for the drawing, or one page per scene: a PDF's choice, for a drawing with scenes.
+fn pages_row(s: &AppState, p: &Palette) -> El {
+    let mut line = row().gap(8.0).center_y();
+    for (pages, label, key) in [
+        (Pages::One, "One page", "export-pages-one"),
+        (Pages::Scenes, "Per scene", "export-pages-scenes"),
+    ] {
+        line = line.child(
+            button(p, label, s.export.pages == pages)
+                .key(key)
+                .label(if pages.is_scenes() {
+                    "One page per scene"
+                } else {
+                    "One page for the drawing"
+                })
+                .help(if pages.is_scenes() {
+                    "Each scene is one page, drawn as a presentation shows it. The whole drawing; at most 30 scenes."
+                } else {
+                    "The whole drawing on one page"
+                })
+                .on_press(move |s: &mut AppState| s.set_export_pages(pages)),
+        );
+    }
+    let scenes = s.export_scene_choices().len();
+    line.child(small(
+        p,
+        if s.export.pages.is_scenes() {
+            format!("{scenes} pages, one per scene")
+        } else {
+            "PDF pages · the drawing on one page".into()
+        },
+    ))
 }
 
 /// Fixed or Scenes, and with Scenes the captions choice.

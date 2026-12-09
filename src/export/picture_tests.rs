@@ -172,7 +172,12 @@ fn pdf_images(pdf: &[u8]) -> Vec<image::RgbImage> {
             tokens[at + 1].parse().unwrap()
         };
         let (w, h, len) = (number("/Width"), number("/Height"), number("/Length"));
-        let data = pdf[data_at..data_at + len].to_vec();
+        let stored = &pdf[data_at..data_at + len];
+        let data = if dict.contains("/FlateDecode") {
+            miniz_oxide::inflate::decompress_to_vec_zlib(stored).unwrap()
+        } else {
+            stored.to_vec()
+        };
         found.push(image::RgbImage::from_raw(w as u32, h as u32, data).unwrap());
     }
     found
