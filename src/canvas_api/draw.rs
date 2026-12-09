@@ -1004,6 +1004,14 @@ pub(super) fn letter(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
             &mut problems,
         )
         .unwrap_or(Font::Hand);
+    // Only the hand is written here as pen strokes. A typeset font would need a text element,
+    // which fits and cuts its own text, so it is made with shapes instead of refused quietly.
+    if font != Font::Hand {
+        problems.add(
+            "font",
+            "letter writes handwriting only. For typeset text, make a shapes item with kind \"text\", then revise with style {ids, font}",
+        );
+    }
     let align = call.align(&mut problems);
     let hand = call.hand(&mut problems);
     let color = call.colour("color", &mut problems);
@@ -1881,5 +1889,31 @@ mod tests {
         assert!(e.h > 60.0, "wrapped to two lines: {}", e.h);
         assert!(value["warnings"].to_string().contains("unasked_label"));
         assert!(fails(&mut d, "letter", json!({"text":" "})).contains("at"));
+    }
+
+    #[test]
+    fn letter_writes_only_the_hand() {
+        // A typeset font used to come out as the hand, so it is refused instead.
+        for font in ["sans", "serif", "mono"] {
+            let mut d = draft();
+            let message = fails(
+                &mut d,
+                "letter",
+                json!({"text":"Fox den","at":[100,50],"font":font}),
+            );
+            assert!(message.contains("shapes"), "{font}: {message}");
+            assert!(d.document.elements.is_empty(), "{font} wrote something");
+        }
+        for font in ["hand", "handwritten"] {
+            let mut d = draft();
+            run(
+                &mut d,
+                "letter",
+                json!({"text":"Fox den","at":[100,50],"font":font}),
+            );
+            let e = &d.document.elements[0];
+            assert_eq!(e.kind.as_str(), "freehand");
+            assert_eq!(e.style.font, Some(Font::Hand));
+        }
     }
 }
