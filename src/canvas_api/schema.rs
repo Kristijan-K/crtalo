@@ -394,7 +394,7 @@ fn chart_edit(profile: Profile) -> Tool {
         r##"Edit a chart's type, data, series and options in place; keeps its id, box and arrows. Give ops (applied in order; a failing step changes nothing) or source (whole new source). Example: {"id":"c1","ops":[{"op":"set_value","series":"Sales","category":"Q2","value":150}]}"##
     };
     let mut props = json!({
-        "source": text("Whole new source; instead of ops"),
+        "source": {"anyOf":[{"type":"string"},{"type":"object"}],"description":"Whole new source instead of ops: chart text, or a chart JSON object"},
         "ops": list(object(&["op"], json!({
             "op": op,
             "type": text("bar, line, area, pie, donut, scatter or plot"),
@@ -1157,6 +1157,24 @@ mod tests {
                     "{profile:?}: place does not say {word}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn chart_edit_source_takes_text_or_the_chart_object_in_every_profile() {
+        for profile in [Profile::Headless, Profile::Editor, Profile::Live] {
+            let chart = tools(profile)
+                .into_iter()
+                .find(|t| t["name"] == "chart_edit")
+                .unwrap();
+            let source = &chart["inputSchema"]["properties"]["source"];
+            let forms: Vec<&str> = source["anyOf"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{profile:?}: source is not anyOf: {source}"))
+                .iter()
+                .filter_map(|form| form["type"].as_str())
+                .collect();
+            assert_eq!(forms, ["string", "object"], "{profile:?}");
         }
     }
 
