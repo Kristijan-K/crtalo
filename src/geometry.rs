@@ -368,7 +368,7 @@ fn shown<'a>(index: &Index<'a>, e: &'a Element) -> Cow<'a, Element> {
 /// `bindings.start_anchor`, since it has no second end to bind. `start_id` is its host and
 /// `end_id`/`end_anchor` are unused.
 fn pin_mark(e: &Element) -> Option<(&str, &str)> {
-    let binding = e.pin.then(|| e.bindings.as_ref()).flatten()?;
+    let binding = e.pin.then_some(e.bindings.as_ref()).flatten()?;
     let host = binding.start_id.as_deref()?;
     match &binding.start_anchor {
         Some(Anchor::Mark(mark)) => Some((host, mark.as_str())),

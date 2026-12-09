@@ -11,6 +11,9 @@ pub enum InsertKind {
     Timeline,
 }
 
+/// One count's label, default and inclusive range.
+type CountSpan = (&'static str, usize, usize, usize);
+
 pub struct InsertOptions {
     pub kind: InsertKind,
     pub primary: TextEdit,
@@ -30,15 +33,7 @@ impl InsertKind {
     }
 
     /// Label, default and inclusive range for each starting count.
-    pub fn counts(
-        self,
-    ) -> (
-        &'static str,
-        usize,
-        usize,
-        usize,
-        Option<(&'static str, usize, usize, usize)>,
-    ) {
+    pub fn counts(self) -> (&'static str, usize, usize, usize, Option<CountSpan>) {
         match self {
             Self::Lanes(_) => ("Lanes", 3, 1, 50, None),
             Self::Erd => ("Fields", 2, 0, 199, None),

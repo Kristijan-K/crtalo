@@ -912,7 +912,8 @@ fn a_cached_ink_outline_is_not_reused_after_an_input_changes() {
     base.style.stroke_width = 4.0;
     base.brush = Some(Brush::Ink);
     base.hand = Some(Hand::Sketch);
-    let changes: Vec<(&str, fn(&mut Element))> = vec![
+    type Change = (&'static str, fn(&mut Element));
+    let changes: Vec<Change> = vec![
         ("points", |e| e.points[1][1] += 25.0),
         ("d", |e| e.d = Some("M0 0 C 80 -60 160 60 240 0".into())),
         ("stroke_width", |e| e.style.stroke_width = 30.0),

@@ -1419,14 +1419,9 @@ fn a_row_still_acts_on_its_own_element_after_rows_are_added_above_it() {
         .push(labelled("new", "New"));
     click(&mut rt, "layer-name-e299");
     click(&mut rt, "layer-lock-e298");
-    assert_eq!(
-        element_flags(&rt, "e298").0,
-        true,
-        "the row for e298 locks e298"
-    );
-    assert_eq!(
-        element_flags(&rt, "new").0,
-        false,
+    assert!(element_flags(&rt, "e298").0, "the row for e298 locks e298");
+    assert!(
+        !element_flags(&rt, "new").0,
         "the element added above is untouched"
     );
 }

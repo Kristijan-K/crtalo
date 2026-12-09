@@ -630,7 +630,6 @@ fn ai_summary(s: &AppState, p: &Palette) -> El {
 }
 
 /// The height of the theme list. It scrolls, so long lists fit beside the other settings.
-
 const THEME_LIST_HEIGHT: f32 = 200.0;
 
 /// The colour theme list: Auto, System, then every catalogued theme. Each row shows the theme's

@@ -477,7 +477,7 @@ fn grid(
 /// compact shortcut badge when it has one, and a two-line summary. No hover tooltip: the card
 /// already says everything, so a second floating copy of it would only cover its neighbours.
 fn card(p: &Palette, t: &Tutorial, actions: &Actions, width: f32) -> El {
-    let tint = tint(&t.category, p);
+    let tint = tint(t.category, p);
     let glyph = glyph(t);
     let select = actions.select;
     let id = t.id;
@@ -646,7 +646,7 @@ fn steps(
     width: f32,
     demo: Demo<'_>,
 ) -> El {
-    let tint = tint(&t.category, p);
+    let tint = tint(t.category, p);
     let back = actions.back;
     let close = actions.close;
     let glyph = glyph(t);
@@ -1084,7 +1084,7 @@ fn glyph(t: &Tutorial) -> &'static str {
     if GLYPHS.contains(&t.icon) {
         t.icon
     } else {
-        category_glyph(&t.category)
+        category_glyph(t.category)
     }
 }
 

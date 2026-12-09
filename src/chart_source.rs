@@ -597,7 +597,7 @@ fn set_option(chart: &mut Chart, key: &str, value: &str) -> Result<(), String> {
         "y2_log" => chart.y2.log = flag(value)?,
         "stack" if value == "off" => chart.stack = Stack::Off,
         "legend" if value == "auto" => chart.legend = Legend::Auto,
-        "labels" if value == "" => chart.labels = Labels::Off,
+        "labels" if value.is_empty() => chart.labels = Labels::Off,
         "x_title" | "y_title" | "y2_title" => {
             let axis = match key {
                 "x_title" => &mut chart.x,

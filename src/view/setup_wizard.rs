@@ -139,7 +139,7 @@ pub(super) fn view(w: f32, h: f32, p: &Palette, wizard: &SetupWizard<'_>) -> El 
     let step = wizard.step.min(LAST_STEP);
     let page = STEPS[step];
     // A narrow window loses the margin first; the card's own padding keeps a readable column.
-    let width = (w - 32.0).max(0.0).min(600.0);
+    let width = (w - 32.0).clamp(0.0, 600.0);
     // A short window drops the hints and the progress chips first; the header still names the
     // step, and each field's placeholder keeps the short form of its hint.
     let compact = h < 560.0;

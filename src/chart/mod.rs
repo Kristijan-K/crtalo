@@ -991,15 +991,15 @@ fn axis(rest: &str) -> Result<Axis, String> {
             }
         }
     }
-    if let (Some(a), Some(b)) = (axis.min, axis.max) {
-        if a >= b {
-            return Err("min must be less than max".into());
-        }
+    if let (Some(a), Some(b)) = (axis.min, axis.max)
+        && a >= b
+    {
+        return Err("min must be less than max".into());
     }
-    if let (Some(a), Some(b)) = (axis.from, axis.to) {
-        if a >= b {
-            return Err("from must be less than to".into());
-        }
+    if let (Some(a), Some(b)) = (axis.from, axis.to)
+        && a >= b
+    {
+        return Err("from must be less than to".into());
     }
     Ok(axis)
 }
@@ -1898,15 +1898,15 @@ fn json_axis(value: Option<&Value>, which: &str) -> Result<Axis, String> {
     };
     one_line_opt(&format!("{which} title"), axis.title.clone())?;
     one_line_opt(&format!("{which} format"), axis.format.clone())?;
-    if let (Some(a), Some(b)) = (axis.min, axis.max) {
-        if a >= b {
-            return Err(format!("{which}: min must be less than max"));
-        }
+    if let (Some(a), Some(b)) = (axis.min, axis.max)
+        && a >= b
+    {
+        return Err(format!("{which}: min must be less than max"));
     }
-    if let (Some(a), Some(b)) = (axis.from, axis.to) {
-        if a >= b {
-            return Err(format!("{which}: from must be less than to"));
-        }
+    if let (Some(a), Some(b)) = (axis.from, axis.to)
+        && a >= b
+    {
+        return Err(format!("{which}: from must be less than to"));
     }
     if axis.step.is_some_and(|s| !s.is_finite() || s <= 0.0) {
         return Err(format!("{which}: step must be more than 0"));

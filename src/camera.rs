@@ -781,10 +781,10 @@ impl InteractiveCamera {
         self.snap_h_opacity.set(0.0);
     }
 
-    /// Where `world` lands on screen through the live bindings alone. `pan + world * tile_zoom
-    /// * scale` is exactly what the camera container and [`Self::pan`] do to a world point, so a
-    /// test can compare it with the viewport's own `world * zoom + pan` and prove the live path
-    /// never drifts from a full view.
+    /// Where `world` lands on screen through the live bindings alone. `pan + world *
+    /// tile_zoom * scale` is exactly what the camera container and [`Self::pan`] do to a world
+    /// point, so a test can compare it with the viewport's own `world * zoom + pan` and prove
+    /// the live path never drifts from a full view.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn world_to_screen_via_camera(&self, world: [f32; 2]) -> [f32; 2] {
         let pan = self.pan.get();

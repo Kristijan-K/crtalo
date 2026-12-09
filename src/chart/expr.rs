@@ -1,6 +1,7 @@
-//! A small, safe evaluator for `plot` functions. It reads numbers, `x`, `pi`, `e`, the operators
-//! + - * / ^, brackets and a fixed list of functions. There are no variables, assignments or loops,
-//! so an expression always finishes, and a bad one is refused with its position in the text.
+//! A small, safe evaluator for `plot` functions. It reads numbers, `x`, `pi`, `e`, brackets, a
+//! fixed list of functions and the operators `+`, `-`, `*`, `/` and `^`. There are no variables,
+//! assignments or loops, so an expression always finishes, and a bad one is refused with its
+//! position in the text.
 use std::f64::consts::{E, PI};
 
 /// Characters one expression may hold.

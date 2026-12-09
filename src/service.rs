@@ -639,7 +639,7 @@ fn recover_interrupted(s: &Service) {
 fn submit(s: &Service, req: JobRequest) -> Result<Job, String> {
     validate(&req)?;
     s.active
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
+        .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
             (n < MAX_JOBS).then_some(n + 1)
         })
         .map_err(|_| "Too many active jobs; retry later")?;

@@ -190,10 +190,10 @@ pub(super) fn get_state(draft: &mut Draft, arguments: &Value) -> Outcome {
                     draft.document.elements.iter().find(|x| x.id == id)
                 });
                 let shown = resolved.as_ref().ok().and_then(Option::as_ref).unwrap_or(e);
-                if let Some(data) = shown.chart.as_ref() {
-                    if let Ok(chart) = crate::chart::parse(&data.text) {
-                        json["chart_summary"] = crate::chart::summary(&chart, shown);
-                    }
+                if let Some(data) = shown.chart.as_ref()
+                    && let Ok(chart) = crate::chart::parse(&data.text)
+                {
+                    json["chart_summary"] = crate::chart::summary(&chart, shown);
                 }
             }
             bytes += json.to_string().len();

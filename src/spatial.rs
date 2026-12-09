@@ -79,13 +79,10 @@ impl Fp {
 
     fn bytes(&mut self, bytes: &[u8]) {
         self.word(bytes.len() as u64);
-        let mut chunks = bytes.chunks_exact(8);
-        for chunk in &mut chunks {
-            let mut word = [0u8; 8];
-            word.copy_from_slice(chunk);
-            self.word(u64::from_le_bytes(word));
+        let (words, rest) = bytes.as_chunks::<8>();
+        for chunk in words {
+            self.word(u64::from_le_bytes(*chunk));
         }
-        let rest = chunks.remainder();
         if !rest.is_empty() {
             let mut word = [0u8; 8];
             word[..rest.len()].copy_from_slice(rest);
@@ -545,8 +542,8 @@ struct KeyCached {
 }
 
 thread_local! {
-    static CACHED: RefCell<Vec<Cached>> = RefCell::new(Vec::new());
-    static KEY_CACHED: RefCell<Vec<KeyCached>> = RefCell::new(Vec::new());
+    static CACHED: RefCell<Vec<Cached>> = const { RefCell::new(Vec::new()) };
+    static KEY_CACHED: RefCell<Vec<KeyCached>> = const { RefCell::new(Vec::new()) };
     #[cfg(test)]
     static FINGERPRINTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }

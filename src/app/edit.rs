@@ -471,11 +471,11 @@ impl AppState {
                 return;
             }
             // An ordinary table's edit that would stop a linked chart reading is refused, as a grid edit is.
-            if let Some(table) = self.edit_id.as_deref() {
-                if let Err(error) = crate::chart_source::check_links(&next, table, &reading) {
-                    self.error = Some(error);
-                    return;
-                }
+            if let Some(table) = self.edit_id.as_deref()
+                && let Err(error) = crate::chart_source::check_links(&next, table, &reading)
+            {
+                self.error = Some(error);
+                return;
             }
             if let Some(e) = self
                 .draft_text
