@@ -258,7 +258,8 @@ pub enum Event {
         session_id: String,
         message: String,
     },
-    Exported(Result<PathBuf, String>),
+    /// The file or the failure, and a note about the export (such as elements on no page).
+    Exported(Result<PathBuf, String>, Option<String>),
 }
 
 /// One request, frozen at the moment it was sent.

@@ -472,6 +472,31 @@ fn bundled_width(index: usize, text: &str, size: f32) -> f32 {
 
 /// The page as a PDF. `svg` must be a drawing from `export::svg`.
 pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
+    from_svgs(&[(svg.to_owned(), None)])
+}
+
+/// A PDF with one page per drawing, in order. Each drawing is an SVG from `export::svg`, and keeps
+/// its own size, so each page has its own MediaBox. A title becomes the page's bookmark in the PDF's
+/// outline; a page without one has none.
+pub fn from_svgs(pages: &[(String, Option<String>)]) -> Result<Vec<u8>, String> {
+    if pages.is_empty() {
+        return Err("There is no drawing to write".into());
+    }
+    let mut built = Vec::with_capacity(pages.len());
+    for (svg, title) in pages {
+        let (page, width, height) = page_from_svg(svg)?;
+        built.push(Built {
+            page,
+            width,
+            height,
+            title: title.clone(),
+        });
+    }
+    Ok(assemble(built))
+}
+
+/// The page an SVG drawing makes, and its size.
+fn page_from_svg(svg: &str) -> Result<(Page, f32, f32), String> {
     let nodes = nodes(svg);
     let root = nodes
         .iter()
@@ -734,112 +759,263 @@ pub fn from_svg(svg: &str) -> Result<Vec<u8>, String> {
         }
         i += 1;
     }
-    Ok(assemble(page, width, height))
+    Ok((page, width, height))
 }
 
+/// The zlib level for stream data: the default, which compresses a photo's pixels well at a speed
+/// that keeps an export quick.
+const DEFLATE_LEVEL: u8 = 6;
+
+/// A stream object: its dictionary entries, then its data. The data is zlib-compressed with
+/// `/FlateDecode` when that makes it smaller, and `/Length` is the length written. Other entries are
+/// as given, so a font program's `/Length1` stays its uncompressed length, as PDF asks.
 fn stream(dict: &str, data: &[u8]) -> Vec<u8> {
-    let mut out = format!("<< {dict} /Length {} >>\nstream\n", data.len()).into_bytes();
-    out.extend_from_slice(data);
+    let packed = miniz_oxide::deflate::compress_to_vec_zlib(data, DEFLATE_LEVEL);
+    let (filter, body) = if packed.len() < data.len() {
+        ("/Filter /FlateDecode ", packed.as_slice())
+    } else {
+        ("", data)
+    };
+    let mut out = format!("<< {dict} {filter}/Length {} >>\nstream\n", body.len()).into_bytes();
+    out.extend_from_slice(body);
     out.extend_from_slice(b"\nendstream");
     out
 }
 
-fn assemble(page: Page, width: f32, height: f32) -> Vec<u8> {
-    // Object numbers: 1 catalog, 2 pages, 3 page, 4 content, 5 resources, 6-17 fonts, then the
-    // alpha states, each image and its alpha mask, then isolated transparency forms.
-    let mut objects: Vec<Vec<u8>> = Vec::new();
-    let mut resources_gs = String::new();
-    let mut gs_objects = Vec::new();
-    let base = 6 + BASE_FONTS.len();
-    for (i, (key, name)) in page.alphas.iter().enumerate() {
-        let a = *key as f32 / 100_000.0;
-        resources_gs.push_str(&format!("/{name} {} 0 R ", base + i));
-        gs_objects.push(format!("<< /Type /ExtGState /ca {a:.5} /CA {a:.5} >>").into_bytes());
+/// One page on its way into the file: its content and resources, its size and its bookmark.
+struct Built {
+    page: Page,
+    width: f32,
+    height: f32,
+    title: Option<String>,
+}
+
+/// Where a page's objects are, in the file's numbering.
+struct Layout {
+    page: usize,
+    content: usize,
+    resources: usize,
+    /// The first alpha state. The states are consecutive.
+    alphas: usize,
+    /// The first image. Each takes two objects: the picture and its alpha mask.
+    images: usize,
+    /// The first transparency form. Each takes one object.
+    forms: usize,
+}
+
+/// A PDF string for a bookmark title: ASCII as a literal, anything else as UTF-16BE behind a byte
+/// order mark, in hex, so no character needs escaping.
+fn text_string(text: &str) -> String {
+    if text.is_ascii() {
+        return pdf_string(text);
     }
-    let mut images_resources = String::new();
-    let mut image_objects = Vec::new();
-    let mut next = base + gs_objects.len();
-    for (index, (w, h, colour, alpha)) in page.images.list.iter().enumerate() {
-        let mask = next + 1;
-        images_resources.push_str(&format!("/Im{index} {next} 0 R "));
-        image_objects.push(stream(
-            &format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {mask} 0 R"),
-            colour,
-        ));
-        image_objects.push(stream(
-            &format!("/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8"),
-            alpha,
-        ));
-        next += 2;
+    let mut out = String::from("<FEFF");
+    for unit in text.encode_utf16() {
+        let _ = write!(out, "{unit:04X}");
     }
-    let mut form_objects = Vec::new();
-    let [x0, y0, x1, y1] = page.view;
-    for (index, form) in page.forms.iter().enumerate() {
-        images_resources.push_str(&format!("/Fm{index} {next} 0 R "));
-        form_objects.push(stream(
-            &format!("/Type /XObject /Subtype /Form /BBox [{x0} {y0} {x1} {y1}] /Group << /S /Transparency /I true /K false >> /Resources 5 0 R"),
-            form.as_bytes(),
-        ));
-        next += 1;
+    out.push('>');
+    out
+}
+
+/// Object numbers: 1 is the catalog and 2 the pages tree. The first page is 3 (page), 4 (content)
+/// and 5 (resources); the twelve base fonts follow at 6 to 17, shared by every page. So a one-page
+/// file is numbered as it always was. Each later page takes three numbers, then its alpha states,
+/// images and forms. The bundled faces come after the pages, one subset each carrying the glyphs
+/// of every page, and the outline (when a page has a title) comes last.
+fn assemble(pages: Vec<Built>) -> Vec<u8> {
+    let mut next = 6 + BASE_FONTS.len();
+    let mut layout = Vec::with_capacity(pages.len());
+    for (i, built) in pages.iter().enumerate() {
+        let (page, content, resources) = if i == 0 {
+            (3, 4, 5)
+        } else {
+            let at = next;
+            next += 3;
+            (at, at + 1, at + 2)
+        };
+        let alphas = next;
+        next += built.page.alphas.len();
+        let images = next;
+        next += 2 * built.page.images.list.len();
+        let forms = next;
+        next += built.page.forms.len();
+        layout.push(Layout {
+            page,
+            content,
+            resources,
+            alphas,
+            images,
+            forms,
+        });
+    }
+    // The glyphs and characters of each bundled face, merged over the pages, so one subset covers
+    // every page that sets the face.
+    let mut union: [Option<Usage>; 2] = [None, None];
+    for built in &pages {
+        for (index, usage) in built.page.bundled.iter().enumerate() {
+            let Some(usage) = usage else { continue };
+            let merged = union[index].get_or_insert_with(Usage::default);
+            merged.glyphs.extend(&usage.glyphs);
+            for (&glyph, &c) in &usage.chars {
+                merged.chars.entry(glyph).or_insert(c);
+            }
+        }
     }
     // Each bundled face in use is five objects: a Type 0 font, its CID font, the descriptor, the
     // font program (the subset) and the ToUnicode map.
-    let mut bundled_objects = Vec::new();
-    let mut bundled_resources = String::new();
-    for (index, usage) in page.bundled.iter().enumerate() {
-        let (Some(usage), Some(font)) = (usage, pdf_font::bundled(index)) else {
+    let mut faces: [Option<usize>; 2] = [None, None];
+    for (index, face) in faces.iter_mut().enumerate() {
+        if union[index].is_some() && pdf_font::bundled(index).is_some() {
+            *face = Some(next);
+            next += 5;
+        }
+    }
+    let titled: Vec<usize> = (0..pages.len())
+        .filter(|&i| pages[i].title.is_some())
+        .collect();
+    let outline = (!titled.is_empty()).then_some(next);
+    if outline.is_some() {
+        next += 1 + titled.len();
+    }
+    let mut objects: Vec<Vec<u8>> = vec![Vec::new(); next - 1];
+
+    objects[0] = match outline {
+        Some(root) => {
+            format!("<< /Type /Catalog /Pages 2 0 R /Outlines {root} 0 R /PageMode /UseOutlines >>")
+        }
+        None => "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+    }
+    .into_bytes();
+    let kids: Vec<String> = layout.iter().map(|l| format!("{} 0 R", l.page)).collect();
+    objects[1] = format!(
+        "<< /Type /Pages /Kids [{}] /Count {} >>",
+        kids.join(" "),
+        pages.len()
+    )
+    .into_bytes();
+    for (i, name) in BASE_FONTS.iter().enumerate() {
+        objects[5 + i] = format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /{name} /Encoding /WinAnsiEncoding >>"
+        )
+        .into_bytes();
+    }
+
+    for (built, at) in pages.iter().zip(&layout) {
+        let page = &built.page;
+        let mut font_resources: String = BASE_FONTS
+            .iter()
+            .enumerate()
+            .map(|(i, _)| format!("/F{} {} 0 R ", i + 1, i + 6))
+            .collect();
+        for (index, face) in faces.iter().enumerate() {
+            if let (Some(first), Some(_)) = (face, &page.bundled[index]) {
+                font_resources.push_str(&format!("/FE{} {first} 0 R ", index + 1));
+            }
+        }
+        let mut resources_gs = String::new();
+        for (i, (key, name)) in page.alphas.iter().enumerate() {
+            resources_gs.push_str(&format!("/{name} {} 0 R ", at.alphas + i));
+            let a = *key as f32 / 100_000.0;
+            objects[at.alphas + i - 1] =
+                format!("<< /Type /ExtGState /ca {a:.5} /CA {a:.5} >>").into_bytes();
+        }
+        let mut xobjects = String::new();
+        for (index, (w, h, colour, alpha)) in page.images.list.iter().enumerate() {
+            let picture = at.images + 2 * index;
+            xobjects.push_str(&format!("/Im{index} {picture} 0 R "));
+            objects[picture - 1] = stream(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /SMask {} 0 R",
+                    picture + 1
+                ),
+                colour,
+            );
+            objects[picture] = stream(
+                &format!(
+                    "/Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceGray /BitsPerComponent 8"
+                ),
+                alpha,
+            );
+        }
+        let [x0, y0, x1, y1] = page.view;
+        for (index, form) in page.forms.iter().enumerate() {
+            let number = at.forms + index;
+            xobjects.push_str(&format!("/Fm{index} {number} 0 R "));
+            objects[number - 1] = stream(
+                &format!(
+                    "/Type /XObject /Subtype /Form /BBox [{x0} {y0} {x1} {y1}] /Group << /S /Transparency /I true /K false >> /Resources {} 0 R",
+                    at.resources
+                ),
+                form.as_bytes(),
+            );
+        }
+        objects[at.page - 1] = format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {} {}] /Contents {} 0 R /Resources {} 0 R >>",
+            built.width, built.height, at.content, at.resources
+        )
+        .into_bytes();
+        objects[at.content - 1] = stream("", page.content.as_bytes());
+        objects[at.resources - 1] = format!(
+            "<< /Font << {font_resources}>> /ExtGState << {resources_gs}>> /XObject << {xobjects}>> >>"
+        )
+        .into_bytes();
+    }
+
+    for (index, face) in faces.iter().enumerate() {
+        let (Some(first), Some(usage), Some(font)) =
+            (face, union[index].as_ref(), pdf_font::bundled(index))
+        else {
             continue;
         };
+        let first = *first;
         // A subset that cannot be made embeds the whole face, under the same glyph IDs.
         let name = format!("{}+{}", subset_tag(&usage.glyphs), pdf_font::name(index));
         let program = font
             .subset(&usage.glyphs)
             .unwrap_or_else(|| font.file().to_vec());
         let (type0, cid, descriptor, file, unicode) =
-            (next, next + 1, next + 2, next + 3, next + 4);
-        bundled_resources.push_str(&format!("/FE{} {type0} 0 R ", index + 1));
+            (first, first + 1, first + 2, first + 3, first + 4);
         let widths: String = usage
             .glyphs
             .iter()
             .map(|&glyph| format!("{glyph} [{:.1}] ", font.advance(glyph)))
             .collect();
         let [bx0, by0, bx1, by1] = font.bbox;
-        bundled_objects.push(format!("<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [{cid} 0 R] /ToUnicode {unicode} 0 R >>").into_bytes());
-        bundled_objects.push(format!("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} 0 R /DW 1000 /W [{widths}] /CIDToGIDMap /Identity >>").into_bytes());
-        bundled_objects.push(format!("<< /Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [{bx0:.0} {by0:.0} {bx1:.0} {by1:.0}] /ItalicAngle 0 /Ascent {:.0} /Descent {:.0} /CapHeight {:.0} /StemV 80 /FontFile2 {file} 0 R >>", font.ascent, font.descent, font.cap_height).into_bytes());
-        bundled_objects.push(stream(&format!("/Length1 {}", program.len()), &program));
-        bundled_objects.push(stream("", pdf_font::to_unicode(&usage.chars).as_bytes()));
-        next += 5;
+        objects[type0 - 1] = format!("<< /Type /Font /Subtype /Type0 /BaseFont /{name} /Encoding /Identity-H /DescendantFonts [{cid} 0 R] /ToUnicode {unicode} 0 R >>").into_bytes();
+        objects[cid - 1] = format!("<< /Type /Font /Subtype /CIDFontType2 /BaseFont /{name} /CIDSystemInfo << /Registry (Adobe) /Ordering (Identity) /Supplement 0 >> /FontDescriptor {descriptor} 0 R /DW 1000 /W [{widths}] /CIDToGIDMap /Identity >>").into_bytes();
+        objects[descriptor - 1] = format!("<< /Type /FontDescriptor /FontName /{name} /Flags 32 /FontBBox [{bx0:.0} {by0:.0} {bx1:.0} {by1:.0}] /ItalicAngle 0 /Ascent {:.0} /Descent {:.0} /CapHeight {:.0} /StemV 80 /FontFile2 {file} 0 R >>", font.ascent, font.descent, font.cap_height).into_bytes();
+        objects[file - 1] = stream(&format!("/Length1 {}", program.len()), &program);
+        objects[unicode - 1] = stream("", pdf_font::to_unicode(&usage.chars).as_bytes());
     }
-    let mut font_resources: String = BASE_FONTS
-        .iter()
-        .enumerate()
-        .map(|(i, _)| format!("/F{} {} 0 R ", i + 1, i + 6))
-        .collect();
-    font_resources.push_str(&bundled_resources);
-    let resources = format!(
-        "<< /Font << {font_resources}>> /ExtGState << {resources_gs}>> /XObject << {images_resources}>> >>"
-    );
-    objects.push(b"<< /Type /Catalog /Pages 2 0 R >>".to_vec());
-    objects.push(b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_vec());
-    objects.push(
-        format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {width} {height}] /Contents 4 0 R /Resources 5 0 R >>").into_bytes(),
-    );
-    objects.push(stream("", page.content.as_bytes()));
-    objects.push(resources.into_bytes());
-    for font in BASE_FONTS {
-        objects.push(
-            format!(
-                "<< /Type /Font /Subtype /Type1 /BaseFont /{} /Encoding /WinAnsiEncoding >>",
-                font
-            )
-            .into_bytes(),
-        );
+
+    // The outline: a root, then one item per titled page, in page order, each jumping to its page.
+    if let Some(root) = outline {
+        objects[root - 1] = format!(
+            "<< /Type /Outlines /First {} 0 R /Last {} 0 R /Count {} >>",
+            root + 1,
+            root + titled.len(),
+            titled.len()
+        )
+        .into_bytes();
+        for (k, &i) in titled.iter().enumerate() {
+            let item = root + 1 + k;
+            let title = pages[i].title.as_deref().unwrap_or_default();
+            let mut body = format!(
+                "<< /Title {} /Parent {root} 0 R /Dest [{} 0 R /Fit]",
+                text_string(title),
+                layout[i].page
+            );
+            if k > 0 {
+                body.push_str(&format!(" /Prev {} 0 R", item - 1));
+            }
+            if k + 1 < titled.len() {
+                body.push_str(&format!(" /Next {} 0 R", item + 1));
+            }
+            body.push_str(" >>");
+            objects[item - 1] = body.into_bytes();
+        }
     }
-    objects.extend(gs_objects);
-    objects.extend(image_objects);
-    objects.extend(form_objects);
-    objects.extend(bundled_objects);
+    debug_assert!(objects.iter().all(|body| !body.is_empty()));
 
     let mut out = b"%PDF-1.4\n%\xe2\xe3\xcf\xd3\n".to_vec();
     let mut offsets = Vec::with_capacity(objects.len());
@@ -864,6 +1040,49 @@ fn assemble(page: Page, width: f32, height: f32) -> Vec<u8> {
         .as_bytes(),
     );
     out
+}
+
+/// The first place `needle` occurs in `haystack` at or after `from`.
+#[cfg(test)]
+fn find(haystack: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    haystack[from..]
+        .windows(needle.len())
+        .position(|w| w == needle)
+        .map(|p| p + from)
+}
+
+/// The PDF as text, with each compressed stream's data decoded, so a test can read the content
+/// streams. The raw bytes are what a reader gets; this is for tests only.
+#[cfg(test)]
+pub(crate) fn inflated(pdf: &[u8]) -> String {
+    let mut out = Vec::with_capacity(pdf.len());
+    let mut at = 0;
+    while let Some(head) = find(pdf, b"\nstream\n", at) {
+        let body = head + "\nstream\n".len();
+        let object = pdf[..head]
+            .windows(5)
+            .rposition(|w| w == b" obj\n")
+            .unwrap_or(0);
+        let dict = String::from_utf8_lossy(&pdf[object..head]).into_owned();
+        let length: usize = dict
+            .split("/Length ")
+            .nth(1)
+            .and_then(|rest| rest.split_whitespace().next())
+            .and_then(|n| n.parse().ok())
+            .expect("a stream names its length");
+        let data = &pdf[body..body + length];
+        out.extend_from_slice(&pdf[at..body]);
+        if dict.contains("/FlateDecode") {
+            let decoded = miniz_oxide::inflate::decompress_to_vec_zlib(data)
+                .expect("a FlateDecode stream inflates");
+            out.extend_from_slice(&decoded);
+        } else {
+            out.extend_from_slice(data);
+        }
+        at = body + length;
+    }
+    out.extend_from_slice(&pdf[at..]);
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 #[cfg(test)]
@@ -916,7 +1135,7 @@ mod tests {
     fn pdf_uses_bold_italic_times_metrics_for_alignment_and_spans() {
         let svg = "<svg width='200' height='100' viewBox='0 0 200 100'><text x='100' y='50' font-family='serif' font-size='10' font-weight='bold' font-style='italic' text-anchor='middle'>W<tspan fill='#ff0000'>i</tspan></text></svg>";
         let pdf = from_svg(svg).unwrap();
-        let text = String::from_utf8_lossy(&pdf);
+        let text = inflated(&pdf);
         // Times-BoldItalic: W=889, i=278, so left=94.165 and the second run starts at 103.055.
         assert!(text.contains("/BaseFont /Times-BoldItalic"), "{text}");
         assert!(text.contains("94.165 53.500 Tm (W)"), "{text}");
@@ -930,7 +1149,7 @@ mod tests {
     fn pdf_rounded_rects_have_circular_cubics_with_clamped_radius() {
         let svg = "<svg width='100' height='100' viewBox='0 0 100 100'><rect x='10' y='20' width='40' height='20' rx='50' fill='#ff0000'/></svg>";
         let pdf = from_svg(svg).unwrap();
-        let text = String::from_utf8_lossy(&pdf);
+        let text = inflated(&pdf);
         assert!(text.contains("20.000 20.000 m"), "{text}");
         assert!(
             text.contains("45.523 20.000 50.000 24.477 50.000 30.000 c"),
@@ -953,7 +1172,7 @@ mod tests {
         // of both independently makes the shadow show through the face (unlike SVG and PNG).
         let svg = "<svg width='100' height='100' viewBox='0 0 100 100'><g opacity='0.5'><rect x='10' y='10' width='50' height='50' rx='8' fill='#000000' fill-opacity='0.1'/><rect x='10' y='10' width='50' height='50' rx='8' fill='#ffffff'/></g></svg>";
         let pdf = from_svg(svg).unwrap();
-        let pdf = String::from_utf8_lossy(&pdf);
+        let pdf = inflated(&pdf);
         assert!(pdf.contains("/S /Transparency"), "{pdf}");
         assert!(pdf.contains("/I true"), "{pdf}");
         assert!(pdf.contains("/Fm0 Do"), "{pdf}");
@@ -970,7 +1189,7 @@ mod tests {
     fn a_small_drawing_becomes_a_one_page_pdf() {
         let svg = "<svg xmlns='http://www.w3.org/2000/svg' width='200' height='100' viewBox='0 0 200 100'>\n<rect x='0' y='0' width='200' height='100' fill='#fbf8f1'/>\n<g opacity='0.500'>\n<path d='M10.00 10.00 L90.00 10.00 L90.00 60.00 Z' fill='#e9772c' fill-opacity='0.550' stroke='none' stroke-opacity='1.000' stroke-width='2.00' stroke-linecap='round' stroke-linejoin='round'/>\n<text x='50.00' y='30.00' font-family='sans-serif' font-size='12.0' fill='#282839' text-anchor='middle' dominant-baseline='middle'>Hi (there)</text>\n</g>\n</svg>\n";
         let pdf = from_svg(svg).unwrap();
-        let text = String::from_utf8_lossy(&pdf);
+        let text = inflated(&pdf);
         assert!(text.starts_with("%PDF-1.4"));
         assert!(text.contains("/Type /Page /"));
         assert!(text.contains("/MediaBox [0 0 200 100]"));
@@ -1043,7 +1262,7 @@ mod tests {
         let svg = format!(
             "<svg width='400' height='60' viewBox='0 0 400 60'><text x='10' y='30' font-family='sans-serif' font-size='16' fill='#000000'{attributes}>{text}</text></svg>"
         );
-        String::from_utf8_lossy(&from_svg(&svg).unwrap()).into_owned()
+        inflated(&from_svg(&svg).unwrap())
     }
 
     #[test]
@@ -1098,9 +1317,247 @@ mod tests {
     fn a_bundled_line_is_aligned_by_the_widths_it_is_written_with() {
         let width = bundled_width(0, "čž", 16.0);
         let svg = "<svg width='400' height='60' viewBox='0 0 400 60'><text x='100' y='30' font-family='sans-serif' font-size='16' text-anchor='middle'>čž</text></svg>";
-        let pdf = String::from_utf8_lossy(&from_svg(svg).unwrap()).into_owned();
+        let pdf = inflated(&from_svg(svg).unwrap());
         let left = format!("{:.3} ", 100.0 - width / 2.0);
         assert!(pdf.contains(&left), "no line starts at {left}: {pdf}");
+    }
+
+    /// The in-use entries of a PDF's cross-reference table, as (object number, byte offset).
+    fn xref_entries(pdf: &[u8]) -> Vec<(usize, usize)> {
+        // Byte offsets: the file has binary bytes, so it is not read as text until the table.
+        let at = pdf.windows(10).rposition(|w| w == b"startxref\n").unwrap() + 10;
+        let xref: usize = std::str::from_utf8(&pdf[at..])
+            .unwrap()
+            .lines()
+            .next()
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let table = std::str::from_utf8(&pdf[xref..]).unwrap();
+        assert!(
+            table.starts_with("xref\n"),
+            "startxref does not point at the table"
+        );
+        let mut lines = table.lines().skip(1);
+        let count: usize = lines
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        lines
+            .take(count)
+            .enumerate()
+            .filter_map(|(number, line)| {
+                let mut fields = line.split_whitespace();
+                let offset: usize = fields.next()?.parse().ok()?;
+                (fields.nth(1) == Some("n")).then_some((number, offset))
+            })
+            .collect()
+    }
+
+    /// A drawing `w` by `h` with a box and a line of text, for page tests.
+    fn page_svg(w: u32, h: u32, text: &str) -> String {
+        format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' viewBox='0 0 {w} {h}'><rect x='5' y='5' width='20' height='10' fill='#e9772c'/><text x='10' y='{}' font-family='sans-serif' font-size='12' fill='#000000'>{text}</text></svg>",
+            h / 2
+        )
+    }
+
+    #[test]
+    fn three_pages_have_their_own_sizes_outline_and_valid_offsets() {
+        let pages = vec![
+            (page_svg(200, 100, "One"), Some("Intro".to_owned())),
+            (page_svg(120, 240, "Two"), Some("Detail (é)".to_owned())),
+            (page_svg(300, 150, "Three"), Some("Last".to_owned())),
+        ];
+        let pdf = from_svgs(&pages).unwrap();
+        let text = inflated(&pdf);
+        assert!(
+            text.contains("/Type /Pages /Kids [3 0 R 19 0 R 23 0 R] /Count 3"),
+            "{text}"
+        );
+        assert_eq!(text.matches("/Type /Page ").count(), 3, "{text}");
+        for size in ["[0 0 200 100]", "[0 0 120 240]", "[0 0 300 150]"] {
+            assert!(
+                text.contains(&format!("/MediaBox {size}")),
+                "{size} missing: {text}"
+            );
+        }
+        // The outline: a root and three items, each titled and pointing at its own page.
+        assert!(
+            text.contains("/Type /Outlines /First 28 0 R /Last 30 0 R /Count 3"),
+            "{text}"
+        );
+        assert!(
+            text.contains("/Outlines 27 0 R /PageMode /UseOutlines"),
+            "{text}"
+        );
+        assert!(
+            text.contains("/Title (Intro) /Parent 27 0 R /Dest [3 0 R /Fit] /Next 29 0 R"),
+            "{text}"
+        );
+        assert!(
+            text.contains("/Title <FEFF00440065")
+                && text.contains("/Dest [19 0 R /Fit] /Prev 28 0 R /Next 30 0 R"),
+            "{text}"
+        );
+        assert!(
+            text.contains("/Title (Last) /Parent 27 0 R /Dest [23 0 R /Fit] /Prev 29 0 R"),
+            "{text}"
+        );
+        // Every in-use offset points at its own object, and the table covers the whole file.
+        let entries = xref_entries(&pdf);
+        assert_eq!(entries.len(), 30, "{text}");
+        for (number, offset) in entries {
+            let head = format!("{number} 0 obj\n");
+            assert!(
+                pdf[offset..].starts_with(head.as_bytes()),
+                "object {number} is not at {offset}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_one_page_drawing_has_no_outline_and_one_page() {
+        let pdf = from_svg(&page_svg(200, 100, "Only")).unwrap();
+        let text = inflated(&pdf);
+        assert!(
+            text.contains("/Pages 2 0 R >>") && !text.contains("/Outlines"),
+            "{text}"
+        );
+        assert!(text.contains("/Kids [3 0 R] /Count 1"), "{text}");
+    }
+
+    #[test]
+    fn a_bundled_face_is_embedded_once_and_its_glyphs_from_every_page_copy_back() {
+        let pages = vec![
+            (page_svg(200, 100, "Đakovo"), None),
+            (page_svg(200, 100, "čir"), None),
+        ];
+        let pdf = from_svgs(&pages).unwrap();
+        let text = inflated(&pdf);
+        assert_eq!(
+            text.matches("/FontFile2").count(),
+            1,
+            "the face is embedded once: {text}"
+        );
+        assert_eq!(text.matches("/Subtype /Type0").count(), 1, "{text}");
+        // Both pages name the one bundled font in their own resources.
+        // Resource references are `/FE1 n 0 R`; the content's `/FE1 16 Tf` is not one.
+        let references = text
+            .split("/FE1 ")
+            .skip(1)
+            .filter(|rest| {
+                let mut words = rest.split_whitespace();
+                words.next().is_some_and(|n| n.parse::<u32>().is_ok())
+                    && words.next() == Some("0")
+                    && words.next() == Some("R")
+            })
+            .count();
+        assert_eq!(references, 2, "{text}");
+        assert_eq!(copied(&text), vec!["Đakovo".to_owned(), "čir".to_owned()]);
+        assert_eq!(
+            xref_entries(&pdf).len(),
+            text.matches(" 0 obj\n").count(),
+            "every object is in the table"
+        );
+    }
+
+    #[test]
+    fn an_empty_list_of_pages_is_refused() {
+        assert!(from_svgs(&[]).is_err());
+    }
+
+    /// The dictionary text, data, and the `/Length` a stream object was written with.
+    fn parts(object: &[u8]) -> (String, Vec<u8>, usize) {
+        let start = find(object, b"stream\n", 0).unwrap() + "stream\n".len();
+        let dict = String::from_utf8_lossy(&object[..start]).into_owned();
+        let end = find(object, b"\nendstream", start).unwrap();
+        let length = dict
+            .split("/Length ")
+            .nth(1)
+            .unwrap()
+            .split_whitespace()
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        (dict, object[start..end].to_vec(), length)
+    }
+
+    #[test]
+    fn a_compressed_stream_inflates_to_what_was_written_with_its_own_length() {
+        let content = "BT /F1 12 Tf 1 0 0 1 10 10 Tm (Hello) Tj ET\n".repeat(200);
+        let object = stream("", content.as_bytes());
+        let (dict, data, length) = parts(&object);
+        assert!(dict.contains("/Filter /FlateDecode"), "{dict}");
+        assert_eq!(length, data.len(), "/Length is the compressed length");
+        assert!(data.len() < content.len() / 4, "{} bytes", data.len());
+        let inflated = miniz_oxide::inflate::decompress_to_vec_zlib(&data).unwrap();
+        assert_eq!(inflated, content.as_bytes());
+    }
+
+    #[test]
+    fn a_tiny_stream_stays_raw_and_a_font_keeps_its_uncompressed_length() {
+        let tiny = stream("", b"q Q\n");
+        let (dict, data, length) = parts(&tiny);
+        assert!(!dict.contains("/Filter"), "{dict}");
+        assert_eq!((data.as_slice(), length), (b"q Q\n".as_slice(), 4));
+
+        // A font program's Length1 is the size it has once decoded, whatever its stored size is.
+        let program = vec![7u8; 4000];
+        let font = stream(&format!("/Length1 {}", program.len()), &program);
+        let (dict, data, length) = parts(&font);
+        assert!(
+            dict.contains("/Length1 4000") && dict.contains("/FlateDecode"),
+            "{dict}"
+        );
+        assert_eq!(length, data.len());
+        assert_eq!(
+            miniz_oxide::inflate::decompress_to_vec_zlib(&data).unwrap(),
+            program
+        );
+    }
+
+    #[test]
+    fn a_large_raster_is_at_least_three_times_smaller_than_its_raw_pixels() {
+        // A 864 by 1152 picture with smooth gradients, as a photo's sky or a scanned page is.
+        let (w, h) = (864u32, 1152u32);
+        let picture = image::RgbaImage::from_fn(w, h, |x, y| {
+            image::Rgba([
+                (x * 255 / w) as u8,
+                (y * 255 / h) as u8,
+                ((x + y) * 255 / (w + h)) as u8,
+                255,
+            ])
+        });
+        let mut png = std::io::Cursor::new(Vec::new());
+        picture.write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let svg = format!(
+            "<svg xmlns='http://www.w3.org/2000/svg' xmlns:xlink='http://www.w3.org/1999/xlink' width='{w}' height='{h}' viewBox='0 0 {w} {h}'><image x='0' y='0' width='{w}' height='{h}' xlink:href='data:image/png;base64,{}'/></svg>",
+            STANDARD.encode(png.into_inner())
+        );
+        let pdf = from_svg(&svg).unwrap();
+        // Before compression each pixel was three bytes of colour and one of alpha, uncompressed.
+        let raw = (w * h * 4) as usize;
+        assert!(
+            pdf.len() * 3 < raw,
+            "{} bytes for {raw} bytes of raw pixels",
+            pdf.len()
+        );
+        assert!(String::from_utf8_lossy(&pdf).contains("/FlateDecode"));
+        // The colour stream still decodes to every pixel, in order: three bytes each.
+        let at = find(&pdf, b"/DeviceRGB", 0).unwrap();
+        let object = pdf[..at].windows(5).rposition(|w| w == b" obj\n").unwrap();
+        let (_, data, _) = parts(&pdf[object..]);
+        let rgb = miniz_oxide::inflate::decompress_to_vec_zlib(&data).unwrap();
+        assert_eq!(rgb.len(), (w * h * 3) as usize);
+        assert_eq!(&rgb[..3], &[0, 0, 0], "the first pixel is black");
+        assert!(inflated(&pdf).contains("/Im0 Do"));
     }
 
     #[test]
