@@ -150,8 +150,17 @@ jobs:
           codesign --force --deep --sign - "${app}"
           ln -s /Applications dmg-root/Applications
           mkdir -p dist
-          hdiutil create -volname "Crtalo" -srcfolder dmg-root -ov -format UDZO \
-            "dist/Crtalo-${ver}-macos-${{ matrix.arch }}.dmg"
+          dmg="dist/Crtalo-${ver}-macos-${{ matrix.arch }}.dmg"
+          sleep 2
+          for attempt in 1 2 3 4 5; do
+            if hdiutil create -volname "Crtalo" -srcfolder dmg-root -ov -format UDZO "${dmg}"; then
+              break
+            fi
+            if [[ "${attempt}" -eq 5 ]]; then
+              exit 1
+            fi
+            sleep 5
+          done
 
       - uses: actions/upload-artifact@v4
         with:

@@ -8,6 +8,23 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
+## [0.2.1] - 2026-12-09
+
+### Added
+
+- `generate_image` AI tool and removed the 15-minute cap on AI runs.
+- Prebuilt GitHub Release updates in **Check for updates…** and `crtalo update`: `stable` installs (including Windows setup wizard, macOS `.dmg`, and Linux tarball installs without a source checkout) now download and SHA-256 verify published release archives directly instead of requiring a local Rust build.
+- MIT `LICENSE` and `.github/CODEOWNERS`.
+
+### Changed
+
+- Scaled UI elements for smaller screens, prevented panel overlaps, and auto-closed the AI panel on submit.
+- Added in-place table cell editing, file previews in the Open dialog, and selection cleanup.
+
+### Upgrade notes
+
+- Nothing to do outside the app. Use **Help → Check for updates…** (or `crtalo update`) to upgrade.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
