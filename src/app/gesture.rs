@@ -1682,12 +1682,8 @@ impl AppState {
         let Some(tf) = self.camera.minimap_transform() else {
             return;
         };
-        let clamp_map = |x: f32, y: f32| {
-            [
-                x.clamp(0.0, tf.map_size[0]),
-                y.clamp(0.0, tf.map_size[1]),
-            ]
-        };
+        let clamp_map =
+            |x: f32, y: f32| [x.clamp(0.0, tf.map_size[0]), y.clamp(0.0, tf.map_size[1])];
         match drag.phase {
             Phase::Down => {
                 if drag.clicks >= 2 {

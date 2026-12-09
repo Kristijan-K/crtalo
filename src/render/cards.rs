@@ -313,12 +313,7 @@ pub fn table(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
             }
         }
         if !bars.is_empty() {
-            out = out.child(
-                canvas(bars)
-                    .size(w, h)
-                    .absolute(0.0, 0.0)
-                    .pixel_snap(false),
-            );
+            out = out.child(canvas(bars).size(w, h).absolute(0.0, 0.0).pixel_snap(false));
         }
     } else {
         let mut drawn = 0;
@@ -635,12 +630,7 @@ pub fn markdown(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
             }
         }
         if !bars.is_empty() {
-            inner = inner.child(
-                canvas(bars)
-                    .size(w, h)
-                    .absolute(0.0, 0.0)
-                    .pixel_snap(false),
-            );
+            inner = inner.child(canvas(bars).size(w, h).absolute(0.0, 0.0).pixel_snap(false));
         }
     } else {
         let body = Markdown::new(markdown_source(md))
@@ -728,7 +718,11 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
         let faint_color = text_color.unwrap_or(look.faint);
         let body_color = text_color.unwrap_or(look.text);
         if let Some(title) = code.title.as_deref()
-            && let Some(first) = title.lines().next().map(str::trim).filter(|s| !s.is_empty())
+            && let Some(first) = title
+                .lines()
+                .next()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
             && faint_color.a > 0.0
         {
             let room = (e.w - 84.0).max(0.0);
@@ -748,7 +742,12 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
             let char_w = layout.font_size * 0.56;
             let bh = (layout.font_size * z * 0.52).clamp(0.8, (step * 0.7).max(0.8));
             let right_edge = (e.w - 12.0).max(0.0) * z;
-            for (i, raw) in code.text.split('\n').take(layout.visible.min(80)).enumerate() {
+            for (i, raw) in code
+                .text
+                .split('\n')
+                .take(layout.visible.min(80))
+                .enumerate()
+            {
                 let line = raw.trim_end_matches('\r');
                 let trimmed = line.trim();
                 if trimmed.is_empty() {
@@ -767,19 +766,14 @@ pub fn code(local: &Local, e: &Element, theme: &Theme) -> Option<El> {
                 if max_w < 1.5 {
                     continue;
                 }
-                let bw = (trimmed.chars().count() as f32 * char_w * z)
-                    .clamp(2.0_f32.min(max_w), max_w);
+                let bw =
+                    (trimmed.chars().count() as f32 * char_w * z).clamp(2.0_f32.min(max_w), max_w);
                 let by = top + i as f32 * step + (step - bh) * 0.5;
                 bars = bars.rect([x, by, bw, bh], bar_color);
             }
         }
         if !bars.is_empty() {
-            inner = inner.child(
-                canvas(bars)
-                    .size(w, h)
-                    .absolute(0.0, 0.0)
-                    .pixel_snap(false),
-            );
+            inner = inner.child(canvas(bars).size(w, h).absolute(0.0, 0.0).pixel_snap(false));
         }
     } else {
         let lang = code.lang.as_deref().unwrap_or("");

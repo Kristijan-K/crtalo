@@ -46,7 +46,8 @@ pub(super) fn view(
 ) -> El {
     if !s.minimap_is_shown(h) {
         s.minimap_shown_last_view.set(false);
-        s.camera.set_minimap_context(None, [w, h], p.accent, viewport);
+        s.camera
+            .set_minimap_context(None, [w, h], p.accent, viewport);
         return root;
     }
     let doc = s.drawn_document();
@@ -55,7 +56,8 @@ pub(super) fn view(
     let cache = DocCache::cached_for_key(doc, doc_key);
     let Some(bounds) = content_bounds_from_cache(doc, &cache, s.scenes_layer) else {
         s.minimap_shown_last_view.set(false);
-        s.camera.set_minimap_context(None, [w, h], p.accent, viewport);
+        s.camera
+            .set_minimap_context(None, [w, h], p.accent, viewport);
         return root;
     };
 
@@ -210,9 +212,7 @@ fn element_color(e: &Element, selected: bool, p: &Palette) -> Color {
         return p.accent.alpha(0.92);
     }
     match e.kind.as_str() {
-        "frame" | "scene" | "lane" => {
-            parse_color(&e.style.stroke).unwrap_or(p.muted).alpha(0.50)
-        }
+        "frame" | "scene" | "lane" => parse_color(&e.style.stroke).unwrap_or(p.muted).alpha(0.50),
         "sticky" => parse_color(&e.style.fill)
             .unwrap_or_else(|| rune::color::hex("#f6d860").unwrap_or(p.accent))
             .alpha(0.75),
@@ -440,7 +440,12 @@ pub(crate) fn build_schematic(
         if cells.len() <= cap {
             for &(gx, gy, color) in cells {
                 sh = sh.rect(
-                    [gx as f32 * GRID_CELL, gy as f32 * GRID_CELL, GRID_CELL, GRID_CELL],
+                    [
+                        gx as f32 * GRID_CELL,
+                        gy as f32 * GRID_CELL,
+                        GRID_CELL,
+                        GRID_CELL,
+                    ],
                     color,
                 );
             }
@@ -450,7 +455,12 @@ pub(crate) fn build_schematic(
                 let idx = (k * n) / cap;
                 let (gx, gy, color) = cells[idx];
                 sh = sh.rect(
-                    [gx as f32 * GRID_CELL, gy as f32 * GRID_CELL, GRID_CELL, GRID_CELL],
+                    [
+                        gx as f32 * GRID_CELL,
+                        gy as f32 * GRID_CELL,
+                        GRID_CELL,
+                        GRID_CELL,
+                    ],
                     color,
                 );
             }
@@ -476,13 +486,19 @@ mod tests {
 
     #[test]
     fn world_and_minimap_coordinates_roundtrip_accurately() {
-        let tf = MinimapTransform::from_bounds([-400.0, -200.0, 1200.0, 800.0], [MAP_W, MAP_H], 0.12);
+        let tf =
+            MinimapTransform::from_bounds([-400.0, -200.0, 1200.0, 800.0], [MAP_W, MAP_H], 0.12);
         // Content centre maps directly to the minimap centre.
         let center_map = tf.world_to_map([400.0, 300.0]);
         assert!((center_map[0] - MAP_W * 0.5).abs() < 1e-3);
         assert!((center_map[1] - MAP_H * 0.5).abs() < 1e-3);
 
-        for world in [[-400.0, -200.0], [0.0, 0.0], [1200.0, 800.0], [321.5, -77.25]] {
+        for world in [
+            [-400.0, -200.0],
+            [0.0, 0.0],
+            [1200.0, 800.0],
+            [321.5, -77.25],
+        ] {
             let map = tf.world_to_map(world);
             let back = tf.map_to_world(map);
             assert!((back[0] - world[0]).abs() < 1e-3, "{world:?} -> {back:?}");

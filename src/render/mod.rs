@@ -1211,7 +1211,12 @@ fn element_version(
     let draw_zoom = if zoom_free { 1.0 } else { zoom };
     let mut version = DefaultHasher::new();
     fingerprint(e, &mut version);
-    (theme, draw_zoom.to_bits(), zoom_free.then(|| ink::ink_lod(zoom))).hash(&mut version);
+    (
+        theme,
+        draw_zoom.to_bits(),
+        zoom_free.then(|| ink::ink_lod(zoom)),
+    )
+        .hash(&mut version);
     // A scrolled card is another drawing, so its scroll is part of what it was drawn from.
     scroll.map(f32::to_bits).hash(&mut version);
     if e.kind == "freehand" || e.kind == "timeline" || e.kind == "chart" {

@@ -226,9 +226,7 @@ fn ai_beautify_help_and_settings_share_one_top_right_pill() {
             "{w}x{h}: old bottom-right chrome-assist cluster should be merged into chrome-settings"
         );
         assert!(
-            inside(settings, [0.0, 0.0, w, h])
-                && settings[1] < h / 2.0
-                && settings[0] > w / 2.0,
+            inside(settings, [0.0, 0.0, w, h]) && settings[1] < h / 2.0 && settings[0] > w / 2.0,
             "{w}x{h}: top-right pill {settings:?} is not in the top-right corner"
         );
         assert!(
@@ -2338,14 +2336,26 @@ fn minimap_auto_shows_for_large_or_offscreen_boards_and_shifts_status_cleanly() 
 
     // Small document fully inside viewport: auto-hidden.
     let mut s_small = state();
-    s_small.store.document.elements.push(rect_at("a", 300.0, 300.0));
+    s_small
+        .store
+        .document
+        .elements
+        .push(rect_at("a", 300.0, 300.0));
     let rt_small = rt_sized(s_small, 1280.0, 800.0);
     assert!(!has(&rt_small, "minimap"));
 
     // Small document extending past the viewport: auto-shown.
     let mut s_off = state();
-    s_off.store.document.elements.push(rect_at("a", 300.0, 300.0));
-    s_off.store.document.elements.push(rect_at("far", 2400.0, 1400.0));
+    s_off
+        .store
+        .document
+        .elements
+        .push(rect_at("a", 300.0, 300.0));
+    s_off
+        .store
+        .document
+        .elements
+        .push(rect_at("far", 2400.0, 1400.0));
     let rt_off = rt_sized(s_off, 1280.0, 800.0);
     assert!(has(&rt_off, "minimap"));
     let minimap = rect_of(&rt_off, "minimap");
@@ -2407,7 +2417,10 @@ fn minimap_toggles_via_button_shortcut_and_close_button() {
 fn minimap_click_drag_double_click_and_wheel_navigate_without_leaking_to_canvas() {
     let mut s = state();
     s.store.document.elements.push(rect_at("origin", 0.0, 0.0));
-    s.store.document.elements.push(rect_at("far", 3000.0, 2000.0));
+    s.store
+        .document
+        .elements
+        .push(rect_at("far", 3000.0, 2000.0));
     s.minimap_visible = Some(true);
     let mut rt = rt_sized(s, 1280.0, 800.0);
     assert!(has(&rt, "minimap-canvas"));
@@ -2428,7 +2441,10 @@ fn minimap_click_drag_double_click_and_wheel_navigate_without_leaking_to_canvas(
             && (center_after_click[1] - want_world[1]).abs() < 5.0,
         "click jump missed: got {center_after_click:?}, want {want_world:?}"
     );
-    assert!(rt.state.selected.is_empty(), "minimap click must not hit canvas");
+    assert!(
+        rt.state.selected.is_empty(),
+        "minimap click must not hit canvas"
+    );
 
     // 2. Drag across minimap -> pans camera smoothly to the dragged world point.
     let drag_end_local = [map[2] * 0.25, map[3] * 0.25];

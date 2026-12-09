@@ -159,7 +159,10 @@ pub(super) fn region(
         FillStyle::None => None,
         FillStyle::Solid => {
             if color.a >= 0.999 {
-                return direct(local, solid(Shape::new(), regions, convex, color.alpha(1.0)));
+                return direct(
+                    local,
+                    solid(Shape::new(), regions, convex, color.alpha(1.0)),
+                );
             }
             // Disjoint simple polygons need no `.layer_opacity` pass and avoid O(E^2) unions.
             let mut shape = Shape::new();
@@ -588,7 +591,15 @@ fn freehand_strokes(
         } else {
             points
         };
-        stroke(shape, &points, false, e.style.dash, lw, color, local.tile_clip)
+        stroke(
+            shape,
+            &points,
+            false,
+            e.style.dash,
+            lw,
+            color,
+            local.tile_clip,
+        )
     })
 }
 

@@ -306,14 +306,8 @@ impl TileSource {
                 snapshot.content_key,
             )
         };
-        let more = super::prewarm_ink_step_at_zoom(
-            &doc,
-            center,
-            &theme,
-            mine.as_ref(),
-            tile_zoom,
-            budget,
-        );
+        let more =
+            super::prewarm_ink_step_at_zoom(&doc, center, &theme, mine.as_ref(), tile_zoom, budget);
         if !more {
             let mut state = self.state.borrow_mut();
             if state

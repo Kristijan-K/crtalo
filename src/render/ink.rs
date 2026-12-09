@@ -630,7 +630,9 @@ fn fill(local: &Local, e: &Element, theme: &Theme, hand: &HandProfile) -> Vec<In
             ink::ink(&input)
                 .outlines()
                 .iter()
-                .filter_map(|polygon| AreaPiece::from_polygon(placed(local, e, polygon), hatch_color))
+                .filter_map(|polygon| {
+                    AreaPiece::from_polygon(placed(local, e, polygon), hatch_color)
+                })
                 .collect::<Vec<_>>()
         })
         .collect();
@@ -920,7 +922,13 @@ fn is_prewarmable_ink(e: &Element) -> bool {
     }
     matches!(
         e.kind.as_str(),
-        "rect" | "ellipse" | "diamond" | "ui_button" | "ui_input" | "ui_card" | "ui_modal"
+        "rect"
+            | "ellipse"
+            | "diamond"
+            | "ui_button"
+            | "ui_input"
+            | "ui_card"
+            | "ui_modal"
             | "ui_navbar"
     ) && wants_hand_shape(e)
 }
@@ -975,7 +983,14 @@ pub(crate) fn prewarm_ink_step_at_zoom(
             let dx = c[0] - center[0];
             let dy = c[1] - center[1];
             let dist_sq = dx * dx + dy * dy;
-            candidates.push((if dist_sq.is_finite() { dist_sq } else { f32::MAX }, idx));
+            candidates.push((
+                if dist_sq.is_finite() {
+                    dist_sq
+                } else {
+                    f32::MAX
+                },
+                idx,
+            ));
         }
     });
     if candidates.is_empty() {

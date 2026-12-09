@@ -8,12 +8,13 @@ publish = false
 default-run = "opendraw"
 
 [dependencies]
+# rune-kit needs `syntax` for its built-in code highlighting (code cards) since it became an optional feature.
 # Keep wgpu at 30.0.1 (Rune's own lock) so the patched wgpu-hal and naga below apply.
 # `tooling` is Rune's documented switch for the agent tooling (`--snap`, `--video`) in release builds, which
 # bin/install ships. Without it a release build reads none of those flags and opens a window for them, and the
 # service's render child (no display, by design) fails (Rune 652950bb1, #1775).
 rune = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0", features = ["native-file-dialog", "tooling"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0", default-features = false, features = ["mermaid"] }
+rune-kit = { git = "https://github.com/anomalyco/rune", rev = "22c732ed89a68805a00ee3542e1dd9cab2f694c0", default-features = false, features = ["mermaid", "syntax"] }
 # The GL backend allows the same native renderer to run on X11 systems without Vulkan presentation.
 wgpu = { version = "~30.0.1", default-features = false, features = ["gles"] }
 serde = { version = "1", features = ["derive"] }

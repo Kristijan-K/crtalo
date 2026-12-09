@@ -351,7 +351,11 @@ impl InkStroke {
     /// tiles can cull off-tile portions of long opaque strokes without visual seams.
     pub fn outlines_lod(&self, min_tol: f32, chunk: Option<(f32, f32)>) -> Vec<Vec<[f32; 2]>> {
         let mut out = Vec::new();
-        for run in self.samples.split(|s| s.width <= 0.0).filter(|r| !r.is_empty()) {
+        for run in self
+            .samples
+            .split(|s| s.width <= 0.0)
+            .filter(|r| !r.is_empty())
+        {
             match chunk {
                 Some((threshold, chunk_len)) if threshold > 0.0 && chunk_len > 0.0 => {
                     chunked_run_outlines(run, min_tol, threshold, chunk_len, &mut out);

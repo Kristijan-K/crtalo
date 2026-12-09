@@ -63,7 +63,11 @@ impl MinimapTransform {
     /// Map the visible canvas viewport into a clamped `[left, top, width, height]` indicator box
     /// inside the minimap, plus a boolean indicating whether the viewport centre drifted outside
     /// the minimap's mapped region.
-    pub fn viewport_indicator(&self, viewport: &Viewport, canvas_size: [f32; 2]) -> ([f32; 4], bool) {
+    pub fn viewport_indicator(
+        &self,
+        viewport: &Viewport,
+        canvas_size: [f32; 2],
+    ) -> ([f32; 4], bool) {
         let zoom = sane_zoom(viewport.zoom);
         let cw = canvas_size[0].max(1.0);
         let ch = canvas_size[1].max(1.0);

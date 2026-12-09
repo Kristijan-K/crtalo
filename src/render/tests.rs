@@ -2120,7 +2120,11 @@ fn a_freehand_stroke_is_inked_once_for_every_tile_and_zoom() {
         1,
         "the stroke is inked once"
     );
-    assert!(first.1.len() >= 2, "the ink draws its layers: {:?}", first.1);
+    assert!(
+        first.1.len() >= 2,
+        "the ink draws its layers: {:?}",
+        first.1
+    );
 
     // The next tile over draws the same stroke from the cache, at the same wrapper geometry.
     let shifted = drawn_in_tile(&stroke, [512.0, 0.0], 1.0, &theme);
@@ -2864,7 +2868,7 @@ fn zoomed_out_marker_and_ink_lod_reduces_geometry_while_1x_stays_identical() {
             "{style:?} at 1x should emit multi-pass areas: {areas_1x}"
         );
         assert!(
-            areas_low >= 1 && areas_low <= 2,
+            (1..=2).contains(&areas_low),
             "{style:?} at 0.25x should collapse to a solid wash: {areas_low}"
         );
         assert!(
@@ -2976,7 +2980,7 @@ fn long_opaque_open_ink_stroke_chunks_for_tile_culling_while_translucent_does_no
         "1000px straight opaque stroke should split into >= 4 chunks: {straight_opaque}"
     );
     assert!(
-        straight_clipped >= 1 && straight_clipped <= 2,
+        (1..=2).contains(&straight_clipped),
         "only the leftmost chunks should hit [0..250]: {straight_clipped} of {straight_opaque}"
     );
 

@@ -742,7 +742,15 @@ fn more_tool_button(p: &Palette, s: &AppState, item: &ToolSpec, btn: f32) -> El 
     } else {
         (glyph, name.to_owned())
     };
-    let button = tool(p, key, glyph, &name, shortcut, action_active(s, action), btn);
+    let button = tool(
+        p,
+        key,
+        glyph,
+        &name,
+        shortcut,
+        action_active(s, action),
+        btn,
+    );
     let button = if matches!(action, MoreAction::Tool(Tool::Scene)) {
         button.label(SCENE_HELP).help(SCENE_HELP)
     } else {

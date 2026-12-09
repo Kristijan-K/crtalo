@@ -227,7 +227,11 @@ pub const GREEK_ALPHA: f32 = 0.36;
 /// Whether text at `size` world units and `zoom` is too tiny to read and should render as
 /// lightweight horizontal greeking bars instead of Parley text nodes.
 pub fn should_greek(size: f32, zoom: f32) -> bool {
-    zoom.is_finite() && size.is_finite() && zoom > 0.0 && zoom < GREEK_ZOOM && size * zoom < GREEK_POINTS
+    zoom.is_finite()
+        && size.is_finite()
+        && zoom > 0.0
+        && zoom < GREEK_ZOOM
+        && size * zoom < GREEK_POINTS
 }
 
 /// Whether text of this many points is worth drawing: smaller is unreadable and slow to shape,
@@ -284,7 +288,12 @@ fn greek_lines(
     let w = (width * zoom).max(0.0);
     let line_h = (size * LINE * zoom).max(0.0);
     let h = content.len() as f32 * line_h;
-    if !w.is_finite() || !h.is_finite() || w < 1.0 || h < 0.5 || color.a <= 0.0 || content.is_empty()
+    if !w.is_finite()
+        || !h.is_finite()
+        || w < 1.0
+        || h < 0.5
+        || color.a <= 0.0
+        || content.is_empty()
     {
         return el().size(w.clamp(0.0, 1e6), h.clamp(0.0, 1e6));
     }

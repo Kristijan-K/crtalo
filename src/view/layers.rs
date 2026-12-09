@@ -267,13 +267,7 @@ fn layer_row(s: &AppState, p: &Palette, slot: RowSlot) -> El {
 }
 
 /// The floating layers panel, toggled by the chrome's "Layers" button.
-pub(super) fn panel_view(
-    root: El,
-    s: &AppState,
-    h: f32,
-    minimap_shown: bool,
-    p: &Palette,
-) -> El {
+pub(super) fn panel_view(root: El, s: &AppState, h: f32, minimap_shown: bool, p: &Palette) -> El {
     if !s.layers_panel {
         return root;
     }
