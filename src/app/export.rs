@@ -9,7 +9,7 @@ use crate::ai::{self, Event};
 use crate::canvas_api::{ExportFormat, ExportRequest, plan, render};
 use crate::export::spec::{self, Camera, Crop, ExportScope, Motion, Orientation, Theme};
 use crate::scene::Document;
-use crate::scene_plan::Rest;
+use crate::scene_plan::{Rest, Style};
 use rune::{FileDialogOptions, TextEdit, Tx};
 use std::path::PathBuf;
 
@@ -355,6 +355,7 @@ impl AppState {
             captions: scenes && self.export.captions,
             rest: Rest::Overview,
             scene_hold,
+            style: Style::Draw,
         };
         Some(crate::canvas_api::speed_duration(
             document,
@@ -495,6 +496,7 @@ impl AppState {
             captions: scenes && self.export.captions,
             rest: Rest::Overview,
             scene_hold,
+            style: Style::Draw,
         };
         let checks = spec::Checks {
             format,
@@ -508,6 +510,7 @@ impl AppState {
             speed,
             scene_hold,
             seconds_explicit,
+            style: Style::Draw,
         };
         if let Err(problem) = spec::validate(&checks) {
             self.export.error = Some(problem.message);

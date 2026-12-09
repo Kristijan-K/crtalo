@@ -519,7 +519,7 @@ fn scenes() -> Tool {
         title: "Replay scenes",
         read_only: false,
         destructive: false,
-        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition), order, delete, suggest "preview" or "apply" (skips existing scenes). Example: {"set":[{"at":[40,40],"box":[480,300],"label":"Ink"}]} or {"suggest":"preview"}"##,
+        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop}. Example: {"set":[{"at":[40,40],"box":[480,300],"label":"Ink"}]} or {"suggest":"preview"}"##,
         schema: object(
             &[],
             json!({
@@ -531,12 +531,18 @@ fn scenes() -> Tool {
                     "hold": {"type":"number","minimum":0,"maximum":30},
                     "speed": {"type":"number","minimum":0.25,"maximum":10,"description":"Speed; 1 natural"},
                     "transition": choice(&["glide", "cut"]),
+                    "show_for": {"type":"number","minimum":0.5,"maximum":120,"description":"Seconds on screen as a slide"},
                     "order": {"type":"number"},
                 }))},
                 "order": {"type":"array","items":{"type":"string"}},
                 "delete": {"type":"array","items":{"type":"string"}},
                 "suggest": choice(&["preview", "apply"]),
                 "aspect": {"type":"number"},
+                "slides": object(&[], json!({
+                    "show_for": {"type":"number","minimum":0.5,"maximum":120,"description":"Seconds per slide when a scene sets none (default 5)"},
+                    "auto_advance": {"type":"boolean","description":"Presentation advances by itself"},
+                    "loop": {"type":"boolean","description":"Presentation loops"},
+                })),
             }),
         ),
     }
@@ -711,7 +717,8 @@ fn headless() -> Vec<Tool> {
                     "paper": text("#rrggbb or none"),
                     "seconds": {"type":"number","minimum":2,"maximum":300,"description":"2-300"},
                     "speed": {"type":"number","minimum":0.25,"maximum":10,"description":"mp4/gif speed; 1 natural, no seconds"},
-                    "scene_hold": {"type":"number","minimum":0,"maximum":30,"description":"With scenes: hold every scene, seconds"},
+                    "scene_hold": {"type":"number","minimum":0,"maximum":120,"description":"With scenes: seconds each scene rests, after drawing (draw) or on screen (slides)"},
+                    "style": {"type":"string","enum":["draw","slides"],"description":"mp4/gif with scenes: draw (default) or slides, the finished drawing gliding between scenes; no speed"},
                     "camera": {"type":"string","enum":["auto","fixed","scenes"],"description":"mp4/gif. auto: scenes when present; scenes: glide scene to scene; crop is ignored then"},
                     "captions": {"type":"boolean","description":"With scenes: name each scene on screen. Off by default"},
                     "rest": {"type":"string","enum":["overview","first","skip"],"description":"With scenes: elements in no scene go to the closing overview (default), first, or skip"},
@@ -1104,11 +1111,13 @@ mod tests {
         }
         // The caps keep every tool compact. Style fields, object actions, picture editing,
         // card-content edits, the timeline and chart editors, and the scenes tool are exposed in
-        // both profiles; external_digest binds conflict approval to the exact reviewed file.
+        // both profiles; external_digest binds conflict approval to the exact reviewed file. The
+        // headless cap grew by about 600 bytes for the slideshow options (scenes show_for and
+        // slides, export style), which carry their own bounds.
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 35_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 43_100,
+            size(Profile::Headless) <= 44_000,
             "{}",
             size(Profile::Headless)
         );

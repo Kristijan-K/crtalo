@@ -26,6 +26,7 @@ const FIELDS: &[Field] = &[
     ("delete", &[]),
     ("suggest", &[]),
     ("aspect", &[]),
+    ("slides", &[]),
 ];
 const SET_FIELDS: &[Field] = &[
     ("id", &[]),
@@ -36,7 +37,9 @@ const SET_FIELDS: &[Field] = &[
     ("speed", &["pace"]),
     ("transition", &[]),
     ("order", &["number"]),
+    ("show_for", &[]),
 ];
+const SLIDES_FIELDS: &[Field] = &[("show_for", &[]), ("auto_advance", &[]), ("loop", &[])];
 
 /// What `suggest` asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +61,7 @@ struct Wanted {
     speed: Option<f32>,
     transition: Option<Transition>,
     order: Option<u32>,
+    show_for: Option<f32>,
 }
 
 /// Runs the `scenes` tool: creates, updates, orders and deletes scenes, and suggests new ones.
@@ -82,18 +86,40 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     let aspect = call
         .number("aspect", 0.1..=10.0, &mut problems)
         .unwrap_or(DEFAULT_ASPECT);
+    let slides_value = call.get("slides").cloned().unwrap_or(Value::Null);
+    let slides = Object::read(&slides_value, "slides", SLIDES_FIELDS, &mut problems);
+    let slide_settings = SlideWanted {
+        show_for: slides.number(
+            "show_for",
+            replay_scenes::MIN_SHOW_FOR..=replay_scenes::MAX_SHOW_FOR,
+            &mut problems,
+        ),
+        auto_advance: slides.flag("auto_advance", &mut problems),
+        looping: slides.flag("loop", &mut problems),
+    };
+    let has_slides = slide_settings.show_for.is_some()
+        || slide_settings.auto_advance.is_some()
+        || slide_settings.looping.is_some();
     let mut wanted = Vec::new();
     for (i, item) in items.iter().enumerate() {
         wanted.extend(read_scene(item, i, &mut problems));
     }
-    if wanted.is_empty() && order.is_empty() && delete.is_empty() && suggest.is_none() {
-        problems.add("arguments", "give set, order, delete or suggest");
+    if wanted.is_empty()
+        && order.is_empty()
+        && delete.is_empty()
+        && suggest.is_none()
+        && !has_slides
+    {
+        problems.add("arguments", "give set, order, delete, suggest or slides");
     }
     problems.check()?;
 
     let mut next = draft.document.clone();
     for item in &wanted {
         apply_set(draft, &mut next, item, &mut problems);
+    }
+    if has_slides {
+        apply_slides(&mut next, &slide_settings);
     }
     for id in unique(&delete) {
         delete_scene(draft, &mut next, &id, &mut problems);
@@ -114,6 +140,7 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
     draft.accept(next, None, host)?;
 
     let mut value = json!({"revision": draft.revision, "scenes": listing(&draft.document)});
+    value["slides"] = slides_json(&draft.document);
     if suggest == Some(Suggest::Preview) {
         value["proposals"] = proposal_list(&proposals);
     }
@@ -163,7 +190,13 @@ fn read_scene(item: &Value, i: usize, problems: &mut Problems) -> Option<Wanted>
         problems,
     );
     let order = object.number("order", 1.0..=10_000.0, problems);
+    let show_for = object.number(
+        "show_for",
+        replay_scenes::MIN_SHOW_FOR..=replay_scenes::MAX_SHOW_FOR,
+        problems,
+    );
     (ok && problems.len() == before).then_some(Wanted {
+        show_for,
         path,
         id,
         at,
@@ -174,6 +207,27 @@ fn read_scene(item: &Value, i: usize, problems: &mut Problems) -> Option<Wanted>
         transition,
         order: order.map(|n| n.round() as u32),
     })
+}
+
+/// The drawing's slide settings as the call gave them. Each is left alone when it is not given.
+struct SlideWanted {
+    show_for: Option<f32>,
+    auto_advance: Option<bool>,
+    looping: Option<bool>,
+}
+
+/// Writes the drawing's slide settings to `meta.slides`.
+fn apply_slides(next: &mut Document, wanted: &SlideWanted) {
+    let slides = next.meta.slides.get_or_insert_with(Default::default);
+    if let Some(show_for) = wanted.show_for {
+        slides.show_for = Some(show_for);
+    }
+    if let Some(auto_advance) = wanted.auto_advance {
+        slides.auto_advance = auto_advance;
+    }
+    if let Some(looping) = wanted.looping {
+        slides.looping = looping;
+    }
 }
 
 /// Creates the scene an entry names, or updates the scene with its id.
@@ -222,6 +276,9 @@ fn apply_set(draft: &mut Draft, next: &mut Document, item: &Wanted, problems: &m
         if let Some(transition) = item.transition {
             settings.transition = transition;
         }
+        if let Some(show_for) = item.show_for {
+            settings.show_for = Some(show_for);
+        }
         return;
     }
     let (Some([x, y]), Some([w, h])) = (item.at, item.size) else {
@@ -244,6 +301,7 @@ fn apply_set(draft: &mut Draft, next: &mut Document, item: &Wanted, problems: &m
         hold: item.hold,
         speed: item.speed,
         transition: item.transition.unwrap_or_default(),
+        show_for: item.show_for,
     });
     next.elements.push(e);
 }
@@ -323,6 +381,7 @@ fn append_suggested(draft: &mut Draft, next: &mut Document, rects: &[Rect]) {
             hold: None,
             speed: None,
             transition: Transition::Glide,
+            show_for: None,
         });
         next.elements.push(e);
     }
@@ -385,10 +444,12 @@ fn place(document: &Document) -> Placed {
     }
 }
 
-/// The scenes of a drawing as the tools list them: number, id, label, `at`, `box`, hold, transition
-/// and members. Empty when the drawing has no scene elements.
+/// The scenes of a drawing as the tools list them: number, id, label, `at`, `box`, hold, transition,
+/// show_for (the time each stays on screen as a slide, after the drawing's default) and members.
+/// Empty when the drawing has no scene elements.
 pub fn listing(document: &Document) -> Vec<Value> {
     let placed = place(document);
+    let default = replay_scenes::slide_default(document);
     placed
         .scenes
         .iter()
@@ -404,10 +465,21 @@ pub fn listing(document: &Document) -> Vec<Value> {
                 "hold": geometry::round(s.hold.unwrap_or(crate::scenes::DEFAULT_HOLD)),
                 "speed": s.speed.map(geometry::round),
                 "transition": transition_name(s.transition),
+                "show_for": geometry::round(s.effective_show_for(None, default)),
                 "members": placed.members[i],
             })
         })
         .collect()
+}
+
+/// The drawing's slide settings as the tools report them, with the defaults filled in.
+fn slides_json(document: &Document) -> Value {
+    let slides = document.meta.slides.clone().unwrap_or_default();
+    json!({
+        "show_for": geometry::round(replay_scenes::slide_seconds(None, None, slides.show_for)),
+        "auto_advance": slides.auto_advance,
+        "loop": slides.looping,
+    })
 }
 
 fn transition_name(transition: Transition) -> &'static str {
@@ -790,5 +862,59 @@ mod tests {
         );
         assert!(message.contains("scenes tool"), "{message}");
         assert!(d.document.elements.is_empty());
+    }
+
+    #[test]
+    fn the_scenes_tool_sets_each_scenes_slide_time_and_the_drawings_slide_settings() {
+        let mut d = tour();
+        let value = run(
+            &mut d,
+            "scenes",
+            json!({
+                "set": [{"id": "a", "show_for": 7.5}],
+                "slides": {"show_for": 4, "auto_advance": true, "loop": true},
+            }),
+        );
+        assert_eq!(
+            d.element("a").unwrap().scene.as_ref().unwrap().show_for,
+            Some(7.5)
+        );
+        assert_eq!(
+            d.element("b").unwrap().scene.as_ref().unwrap().show_for,
+            None
+        );
+        let slides = d
+            .document
+            .meta
+            .slides
+            .clone()
+            .expect("meta.slides is written");
+        assert_eq!(slides.show_for, Some(4.0));
+        assert!(slides.auto_advance && slides.looping);
+        // Each scene reports the time it stays on screen: its own, or the drawing's.
+        let listed = value["scenes"].as_array().unwrap();
+        assert_eq!(listed[0]["show_for"], 7.5);
+        assert_eq!(listed[1]["show_for"], 4.0);
+        assert_eq!(value["slides"]["show_for"], 4.0);
+        assert_eq!(value["slides"]["auto_advance"], true);
+        assert_eq!(value["slides"]["loop"], true);
+        // A later call changes only the fields it gives.
+        let again = run(&mut d, "scenes", json!({"slides": {"auto_advance": false}}));
+        assert_eq!(again["slides"]["show_for"], 4.0);
+        assert_eq!(again["slides"]["auto_advance"], false);
+        assert!(d.document.meta.slides.as_ref().unwrap().looping);
+    }
+
+    #[test]
+    fn a_slide_time_outside_half_a_second_to_two_minutes_is_refused() {
+        let mut d = tour();
+        let message = fails(
+            &mut d,
+            "scenes",
+            json!({"set": [{"id": "a", "show_for": 0.2}]}),
+        );
+        assert!(message.contains("show_for"), "{message}");
+        let message = fails(&mut d, "scenes", json!({"slides": {"show_for": 121}}));
+        assert!(message.contains("show_for"), "{message}");
     }
 }

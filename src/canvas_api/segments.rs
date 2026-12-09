@@ -364,4 +364,15 @@ mod tests {
     fn the_default_jobs_are_between_one_and_four() {
         assert!((1..=4).contains(&default_jobs()));
     }
+
+    #[test]
+    fn a_slideshow_segment_keeps_its_style_flag() {
+        let args = words(
+            "--headless-document d.json --replay --replay-style slides --video out.mp4 --frames 360 --video-jobs 4 --fps 30",
+        );
+        assert_eq!(
+            shared_arguments(&args),
+            words("--headless-document d.json --replay --replay-style slides --fps 30")
+        );
+    }
 }
