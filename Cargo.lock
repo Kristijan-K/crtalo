@@ -806,6 +806,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a31eee39dddec8330830986fcd7625edb5a24ec90ea038215273bbc3adb08ac6"
 
 [[package]]
+name = "crtalo"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "chrono",
+ "directories",
+ "embed-resource",
+ "image",
+ "kurbo 0.11.3",
+ "libc",
+ "miniz_oxide 0.9.1",
+ "reqwest",
+ "roxmltree 0.20.0",
+ "rune",
+ "rune-kit",
+ "serde",
+ "serde_json",
+ "serde_yaml_ng",
+ "sha2",
+ "strsim",
+ "tokio",
+ "uuid",
+ "wait-timeout",
+ "wgpu",
+ "windows-sys 0.61.2",
+ "x11rb",
+]
+
+[[package]]
 name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2556,36 +2586,6 @@ name = "once_cell"
 version = "1.21.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
-
-[[package]]
-name = "crtalo"
-version = "0.1.0"
-dependencies = [
- "axum",
- "base64 0.22.1",
- "chrono",
- "directories",
- "embed-resource",
- "image",
- "kurbo 0.11.3",
- "libc",
- "miniz_oxide 0.9.1",
- "reqwest",
- "roxmltree 0.20.0",
- "rune",
- "rune-kit",
- "serde",
- "serde_json",
- "serde_yaml_ng",
- "sha2",
- "strsim",
- "tokio",
- "uuid",
- "wait-timeout",
- "wgpu",
- "windows-sys 0.61.2",
- "x11rb",
-]
 
 [[package]]
 name = "option-ext"

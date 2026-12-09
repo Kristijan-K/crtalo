@@ -8,7 +8,7 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
-## [0.2.0] - Unreleased
+## [0.2.0] - 2026-12-09
 
 ### Added
 
@@ -56,10 +56,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - A scene caption no longer repeats the number when the label already starts with it: `1. Hand-drawn` under scene 1 is shown alone.
 - Auto-made ids no longer take a name that a group already holds. After `callouts` on a chart, a `pins` call on the same chart was refused with "would be both an element id and a group name"; the callout's group now keeps its name and the pins get their own ids. Generated `grp_` group names skip element ids the same way.
 - Scene slide settings no longer make the next MCP call report a drawing conflict. Setting a scene's `show_for` or the slides settings made every later call on that drawing fail with "the document and revision record disagree", and recovery could not repair it. The revision record now carries the same feature tags as the file. Drawings already in that state load again.
-
-### Fixed
-
 - The replay bar overlapped the view controls at the bottom left, and with the Draw and Slides chip its last buttons ran past its edge. It is wider for a replay that follows scenes and starts clear of the view controls.
+- Changing dash, font, text alignment, text colour, opacity, fill angle, roughness, or markdown card contents now invalidates cached render tiles immediately instead of showing stale styling, and changing a text element's font, font size, or label expands its box so large text no longer disappears.
 
 ### Upgrade notes
 
