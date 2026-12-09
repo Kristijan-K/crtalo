@@ -114,7 +114,7 @@ Use `timeline_edit` to change lanes, tracks and events without replacing the who
 `line` is the event's 1-based line in the source as the call began, so a list can change one line and remove another without the numbers moving. A milestone an arrow is attached to cannot be removed or renamed: the call names the arrow, and you detach it first. Example:
 
 ```json
-{"id": "tl1", "revision": 4, "ops": [{"op": "add_lane", "id": "club", "label": "Club"}, {"op": "add_event", "statement": "2001 start ivo club Joins"}]}
+{"id": "drawing", "revision": 4, "element_id": "tl1", "ops": [{"op": "add_lane", "id": "club", "label": "Club"}, {"op": "add_event", "statement": "2001 start ivo club Joins"}]}
 ```
 
 The answer includes the new `source`, its `lanes` and `tracks`, the number of `events`, and the `milestones` still present. See `tools.md` for every argument and error.
