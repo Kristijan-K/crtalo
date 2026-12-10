@@ -860,9 +860,11 @@ pub(super) fn toolbar(s: &AppState, w: f32, p: &Palette) -> El {
 }
 
 /// The overflow is scrollable in short windows and includes every hidden primary tool.
+/// Styled like the Insert menu: body text, icon in a fixed box so the glyphs line up,
+/// and a keycap badge for the shortcut.
 pub(super) fn more_flyout(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
     let layout = placement(w);
-    let mut body = col().key("more-tools-list").padding(6.0).gap(2.0);
+    let mut body = col().key("more-tools-list").padding(6.0).gap(1.0);
     for item in PRIMARY_TOOLS
         .iter()
         .filter(|item| !primary_visible(layout.mode, item.0))
@@ -873,28 +875,35 @@ pub(super) fn more_flyout(s: &AppState, p: &Palette, w: f32, h: f32) -> El {
         body = body.child(
             row()
                 .key(format!("more-{key}"))
-                .gap(8.0)
+                .gap(p.sp(10.0).max(6.0))
                 .items_center()
-                .px(8.0)
-                .py(6.0)
-                .radius(6.0)
+                .px(p.sp(10.0).max(7.0))
+                .py(p.sp(7.0).max(4.0))
+                .radius(p.sp(6.0).max(4.0))
                 .fill(if on { p.wash } else { Color::TRANSPARENT })
                 .role("menuitem")
                 .label(name)
                 .focusable(true)
-                .child(icon(glyph, if on { p.accent } else { p.ink }))
-                .child(small(p, name))
+                .child(
+                    col()
+                        .w(20.0)
+                        .h(20.0)
+                        .center()
+                        .child(icon(glyph, if on { p.accent } else { p.ink })),
+                )
+                .child(text(name).font(p.font_body()).color(p.ink))
                 .child(el().grow(1.0))
-                .child(small(p, shortcut))
+                .child(menu_keycap(p, shortcut))
                 .on_press_tx(move |s: &mut AppState, tx| run_more(s, action, tx)),
         );
     }
     let y = layout.y + 48.0;
-    let x = (layout.x + layout.width - 190.0).clamp(8.0, (w - 198.0).max(8.0));
+    let menu_w = 280.0;
+    let x = (layout.x + layout.width - menu_w).clamp(8.0, (w - menu_w - 8.0).max(8.0));
     panel(p)
         .key("more-tools")
         .absolute(x, y)
-        .w(190.0)
+        .w(menu_w)
         .max_h((h - y - 10.0).max(40.0))
         .child(
             col()
@@ -934,24 +943,30 @@ pub(super) fn brush_flyout(s: &AppState, p: &Palette, w: f32) -> El {
         Mixed::Value(b) => Some(b.as_offered()),
         Mixed::Mixed => None,
     };
-    let mut body = col().key("brush-flyout-list").padding(6.0).gap(2.0);
+    let mut body = col().key("brush-flyout-list").padding(6.0).gap(1.0);
     for (brush, glyph, name, key_hint) in BRUSHES {
         let active = current == Some(*brush);
         let brush = *brush;
         body = body.child(
             row()
                 .key(format!("brush-{name}"))
-                .gap(8.0)
+                .gap(p.sp(10.0).max(6.0))
                 .items_center()
-                .px(8.0)
-                .py(6.0)
-                .radius(6.0)
+                .px(p.sp(10.0).max(7.0))
+                .py(p.sp(7.0).max(4.0))
+                .radius(p.sp(6.0).max(4.0))
                 .fill(if active { p.wash } else { Color::TRANSPARENT })
                 .role("menuitemradio")
                 .label(*name)
                 .focusable(true)
-                .child(icon(glyph, if active { p.accent } else { p.ink }))
-                .child(small(p, *name))
+                .child(
+                    col()
+                        .w(20.0)
+                        .h(20.0)
+                        .center()
+                        .child(icon(glyph, if active { p.accent } else { p.ink })),
+                )
+                .child(text(*name).font(p.font_body()).color(p.ink))
                 .child(el().grow(1.0))
                 .child(menu_keycap(p, key_hint))
                 .on_press(move |s: &mut AppState| {
