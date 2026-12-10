@@ -125,18 +125,20 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 
 Answer: `id`, `revision`, `title`, `canvas` (`[x, y, w, h]`), `document_path`. For a project drawing it also gives `folder`.
 
-**Project folders.** With `folder`, the drawing is saved in `<folder>/.crtalo/drawings/`: the editable `<name>.rune-canvas.json`, its images in `<name>.assets/`, and its exports in `export/`. The name comes from the title: lowercase letters and digits, so `Fox` becomes `fox`, then `fox-2` if that is taken. Revision records, baselines, previews and locks stay in the private job folder. The folder must be an absolute path to an existing directory that belongs to the user running the service, with no part of its path starting with a dot, and not one of Crtalo's own folders. `.crtalo`, `drawings` and `export` must be real folders, not links. A refused folder changes nothing, and the message says why.
+**Project folders.** With `folder`, the drawing is saved in `<folder>/.crtalo/drawings/`: the editable `<name>.rune-canvas.json`, with its images embedded inside it, and its exports in `export/`. No `<name>.assets/` folder is made. The name comes from the title: lowercase letters and digits, so `Fox` becomes `fox`, then `fox-2` if that is taken. Revision records, baselines, previews and locks stay in the private job folder. The folder must be an absolute path to an existing directory that belongs to the user running the service, with no part of its path starting with a dot, and not one of Crtalo's own folders. `.crtalo`, `drawings` and `export` must be real folders, not links. A refused folder changes nothing, and the message says why.
 
 **No folder.** A drawing made without `folder` stays in Crtalo's private job folder, and the result carries this warning: `Saved in Crtalo's private folder. Pass folder (your working directory) to keep drawings and exports in <folder>/.crtalo/drawings.`
 
-**Opening a project file.** `canvas_open` with `folder` and `file` opens a drawing already in `<folder>/.crtalo/drawings`, for example one that came with a clone of a repository. Its images and exports are used as they are, and nothing is moved.
+Every MCP drawing is a single file with its images embedded, so copying just its `.rune-canvas.json` keeps its images. A job made before this change switches to a single file on its next edit.
+
+**Opening a project file.** `canvas_open` with `folder` and `file` opens a drawing already in `<folder>/.crtalo/drawings`, for example one that came with a clone of a repository. Its images and exports are used as they are, and nothing is moved. A legacy version 2 file with a `<name>.assets` folder keeps that folder, and it is saved as a single file on its next edit.
 
 With `live`, `scope` names the part of the window's canvas you may draw in. Several chats can draw in one window at once, each in its own scope; a scope that overlaps work already running is refused and the refusal says what blocks it, unless `wait` is `true`. Your scope is also your limit: a change outside it is refused. The answer's `you_may` says what you may change, and `get_state` reports your `claim` and the `other_claims` held by others. Check `get_state` before you draw near an area someone else holds.
 
 If the editor saved the file, headless reads and edits report a conflict rather than silently
 replacing it. Ask the owner which version to keep; `open_in_editor` and Save As preserve the file.
-Keep the associated `drawing.assets` folder, `canvas.json` and any
-`baseline-<revision>-<digest>.rune-canvas.json` copies as well. If the owner chooses the editable
+Keep `canvas.json` and any
+`baseline-<revision>-<digest>.rune-canvas.json` copies as well. A drawing is one file with its images inside, so that file is enough. Only a legacy version 2 drawing keeps images in a `drawing.assets` folder beside it, and that folder must be kept too. If the owner chooses the editable
 file, use `accept_external` with the `revision` and `external_digest` from the conflict, then use
 the new revision. The digest is proof that the owner reviewed those exact bytes: an A→B change is
 refused with B's digest, so ask again. This is explicit conflict recovery, not live two-way
@@ -144,8 +146,8 @@ synchronization. Invalid or missing files/assets cannot be accepted.
 Each recorded version keeps a self-contained baseline with its images embedded, so it survives an
 editor pruning the shared image cache. An interrupted headless save can also leave
 `drawing-before-save-<id>.rune-canvas.json` in the job folder: that is the exact previous file,
-including any embedded images. To open a non-embedded backup, first copy `drawing.assets` to
-`drawing-before-save-<id>.assets` beside it. Run one service per data folder. Stop or quiesce any
+including its images. Only a legacy version 2 backup needs its `drawing.assets` folder copied to
+`drawing-before-save-<id>.assets` beside it before it opens. Run one service per data folder. Stop or quiesce any
 older service or editor build that does not take the shared document lock before upgrading; a
 non-cooperating writer is only detected afterwards as a conflict, never merged.
 
@@ -596,7 +598,7 @@ Answer: the job, as for `wait`, and the picture when asked for.
 
 ### `import_copy`
 
-Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the operator started the service with (`--import-root`). Without that flag the tool refuses. The original is only read: it is never written, moved or replaced, and the copy has no link to it. Linked images are copied from `<stem>.assets`; embedded images stay embedded. The answer gives the new `id`, `revision` 0, `title`, `document_path`, `source` (`copy`) and how many `elements` and `images` it kept.
+Makes a new drawing from a COPY of a `.rune-canvas.json` file in the folder the operator started the service with (`--import-root`). Without that flag the tool refuses. The original is only read: it is never written, moved or replaced, and the copy has no link to it. Images stay embedded in the copy. For a legacy version 2 drawing, linked images are copied from `<stem>.assets`. The answer gives the new `id`, `revision` 0, `title`, `document_path`, `source` (`copy`) and how many `elements` and `images` it kept.
 
 | Argument | Meaning |
 |---|---|

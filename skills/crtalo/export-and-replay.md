@@ -69,8 +69,7 @@ Rendering takes time and can be longer than one `wait`. A 12-second replay of th
 
 A drawing made from a chat with `folder` (the chat's working directory) is saved in that project:
 
-- `<folder>/.crtalo/drawings/<name>.rune-canvas.json`: the editable drawing. The person can open it in the app.
-- `<folder>/.crtalo/drawings/<name>.assets/`: its images.
+- `<folder>/.crtalo/drawings/<name>.rune-canvas.json`: the editable drawing, with its images inside it. The person can open it in the app. There is no `<name>.assets/` folder; a legacy version 2 drawing keeps its `<name>.assets/` folder until its next save writes the images into the file.
 - `<folder>/.crtalo/drawings/export/<name>-<label>-<nnn>.<ext>`: every export, such as `fox-drawing-001.png` or `fox-intro-001.mp4`.
 
 `<name>` comes from the title: lowercase letters and digits, with any other run of characters as one `-`. A name already in use gets `-2`, `-3` and so on. `<label>` is the export's crop, with its scope when the scope is not `everything`. `<nnn>` counts up from `001`, so an export is never overwritten. Renaming the drawing later does not rename its files.
