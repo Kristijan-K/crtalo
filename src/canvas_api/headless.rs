@@ -580,19 +580,21 @@ fn preserve_before_save(path: &Path, dir: &Path, before: &[u8]) -> Result<PathBu
 fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(), String> {
     let path = document_path(dir);
     let previous = read_stored(dir).ok().flatten();
-    let document = crate::persistence::embedded(&draft.document, &draft.assets)?;
+    // Every drawing this service saves is one self-contained file: its images are embedded in it.
+    // A drawing saved before this rule is written in the new form by its next save. The file and
+    // the record name the same form, and a reload reads the embedded file back as this version.
+    let mut current = draft.document.clone();
+    current.embed_assets = true;
+    current.version = crate::scene::VERSION;
+    let document = crate::persistence::embedded(&current, &draft.assets)?;
     let bytes = crate::persistence::checked_bytes(&path, &document)?;
     let mut stored = Stored::from_draft(draft);
+    stored.document = current.clone();
     // The file just written carries the tags this content needs; the record must say the same.
     with_required_features(&mut stored.document);
     let artifact_hash = checksum(&bytes);
-    let (_, baseline_hash) = write_baseline(
-        dir,
-        draft.revision,
-        &artifact_hash,
-        &draft.document,
-        &draft.assets,
-    )?;
+    let (_, baseline_hash) =
+        write_baseline(dir, draft.revision, &artifact_hash, &current, &draft.assets)?;
     stored.artifact_sha256 = Some(artifact_hash);
     stored.baseline_sha256 = Some(baseline_hash);
     let record = serde_json::to_vec(&stored).map_err(|e| e.to_string())?;
@@ -1154,7 +1156,10 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
     if let Some(location) = &project_location {
         project::write(&dir, location).map_err(failure)?;
     }
-    let mut doc = Document::default();
+    let mut doc = Document {
+        embed_assets: true,
+        ..Document::default()
+    };
     doc.meta.title = title;
     doc.meta.paper = paper;
     let mut draft = Draft::new(doc, 0, Profile::Headless, mode);
@@ -1240,7 +1245,10 @@ fn write_copy(
         crate::assets::keep_embedded(&folder, name, bytes)?;
     }
     let images = plan.images.len();
-    let mut draft = Draft::new(plan.document, 0, Profile::Headless, Mode::Draw);
+    // A copy is self-contained from the start: its images are embedded in the file it writes.
+    let mut document = plan.document;
+    document.embed_assets = true;
+    let mut draft = Draft::new(document, 0, Profile::Headless, Mode::Draw);
     draft.canvas = [0.0, 0.0, 1200.0, 800.0];
     draft.paper = draft.document.meta.paper.clone();
     draft.assets.push(folder);
@@ -2376,6 +2384,155 @@ mod tests {
         }
     }
 
+    /// A small PNG whose bytes depend on `colour`, so each test's image has its own name.
+    fn sample_png(colour: u8) -> Vec<u8> {
+        let mut encoded = std::io::Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            3,
+            2,
+            image::Rgba([colour, 53, 241, 255]),
+        ))
+        .write_to(&mut encoded, image::ImageFormat::Png)
+        .unwrap();
+        encoded.into_inner()
+    }
+
+    #[test]
+    fn a_new_drawing_with_an_image_is_one_self_contained_file() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let f = JobFixture::new();
+        let shared = f.root.join("fresh-shared-cache");
+        let old_cache =
+            crate::assets::EMBEDDED_FOLDER.with(|slot| slot.replace(Some(shared.clone())));
+        let png = sample_png(19);
+        let name = crate::assets::name_for(&png, "png");
+        let placed = f
+            .call(
+                "place",
+                json!({"revision":0,"image":format!("data:image/png;base64,{}", STANDARD.encode(&png)),"at":[50,60],"box":300}),
+            )
+            .unwrap();
+        assert_eq!(placed["revision"], 1);
+
+        // The editable file carries its image: nothing is left beside it to go missing.
+        let saved: Value = serde_json::from_slice(&fs::read(&f.path).unwrap()).unwrap();
+        assert_eq!(saved["embed_assets"], true);
+        assert_eq!(saved["embedded_assets"][&name], STANDARD.encode(&png));
+
+        // Only that file is copied somewhere else, and the app's loader reads it whole.
+        let elsewhere = f.root.join("copied-elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let copy = elsewhere.join("drawing.rune-canvas.json");
+        fs::copy(&f.path, &copy).unwrap();
+        let (doc, _) = crate::persistence::load(&copy).unwrap();
+        assert!(doc.embed_assets);
+        assert!(
+            doc.elements
+                .iter()
+                .any(|e| e.image.as_ref().is_some_and(|image| image.asset == name))
+        );
+        assert!(
+            crate::assets::missing_in(&doc, &[shared, elsewhere.join("drawing.assets")]).is_empty()
+        );
+        crate::assets::EMBEDDED_FOLDER.with(|slot| slot.replace(old_cache));
+    }
+
+    #[test]
+    fn a_legacy_sidecar_job_opens_and_is_embedded_by_its_next_save() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let f = JobFixture::new();
+        let shared = f.root.join("legacy-shared-cache");
+        let old_cache = crate::assets::EMBEDDED_FOLDER.with(|slot| slot.replace(Some(shared)));
+        let png = sample_png(41);
+        let name = crate::assets::name_for(&png, "png");
+        // The form older builds saved: the image sits beside the file and the file is not embedded.
+        let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
+        doc.embed_assets = false;
+        let mut picture = crate::scene::Element::new("image", 10.0, 10.0);
+        picture.id = "legacy-picture".into();
+        picture.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [3.0, 2.0],
+            ..Default::default()
+        });
+        doc.elements.push(picture);
+        fs::write(&f.path, serde_json::to_vec_pretty(&doc).unwrap()).unwrap();
+        let folder = asset_dir(f.path.parent().unwrap());
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join(&name), &png).unwrap();
+        assert_eq!(f.accept(0).unwrap()["revision"], 1);
+        let before: Value = serde_json::from_slice(&fs::read(&f.path).unwrap()).unwrap();
+        assert_ne!(before["embed_assets"], true);
+
+        // It still opens with no conflict, and its first save writes the self-contained form.
+        assert_eq!(f.call("get_state", json!({})).unwrap()["revision"], 1);
+        assert_eq!(f.shape(1, "after-open").unwrap()["revision"], 2);
+        let after: Value = serde_json::from_slice(&fs::read(&f.path).unwrap()).unwrap();
+        assert_eq!(after["embed_assets"], true);
+        assert_eq!(after["embedded_assets"][&name], STANDARD.encode(&png));
+        // The record names the same file, so the next call is not a conflict.
+        assert_eq!(f.shape(2, "again").unwrap()["revision"], 3);
+        crate::assets::EMBEDDED_FOLDER.with(|slot| slot.replace(old_cache));
+    }
+
+    #[test]
+    fn an_imported_legacy_sidecar_copy_is_written_embedded() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let base = std::env::temp_dir().join(format!("crtalo-copy-{}", Uuid::new_v4().simple()));
+        let import = base.join("imports");
+        fs::create_dir_all(&import).unwrap();
+        let import = fs::canonicalize(import).unwrap();
+        // A drawing in the import folder in the older sidecar form, with its image beside it.
+        let png = sample_png(77);
+        let name = crate::assets::name_for(&png, "png");
+        let source = import.join("plan.rune-canvas.json");
+        let mut plan = Document::default();
+        plan.meta.title = "Plan".into();
+        let mut picture = crate::scene::Element::new("image", 10.0, 10.0);
+        picture.id = "pic".into();
+        picture.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [3.0, 2.0],
+            ..Default::default()
+        });
+        plan.elements.push(picture);
+        fs::write(&source, serde_json::to_vec_pretty(&plan).unwrap()).unwrap();
+        let sidecar = crate::assets::folder_for(&source);
+        fs::create_dir(&sidecar).unwrap();
+        fs::write(sidecar.join(&name), &png).unwrap();
+
+        let service = Service {
+            token: Arc::new(String::new()),
+            root: Arc::new(base.join("jobs")),
+            active: Arc::new(AtomicUsize::new(0)),
+            prompt_lock: Arc::new(Mutex::new(())),
+            prompt_client: Arc::new(Mutex::new(None)),
+            canvas_lock: Arc::new(Mutex::new(())),
+            live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            live_directory: Arc::new(base.join("live")),
+            import_root: Some(Arc::new(import)),
+            leases: crate::file_lease::Registry::at(base.join("leases")),
+        };
+        private_dir(&service.root).unwrap();
+        let reply = run(
+            &service,
+            "import_copy",
+            json!({"path": source.to_str().unwrap()}),
+        )
+        .unwrap();
+        assert_eq!(reply["images"], 1);
+        let copy = PathBuf::from(reply["document_path"].as_str().unwrap());
+        let saved: Value = serde_json::from_slice(&fs::read(&copy).unwrap()).unwrap();
+        assert_eq!(saved["embed_assets"], true);
+        assert_eq!(saved["embedded_assets"][&name], STANDARD.encode(&png));
+        // The copy opens by itself: its image is in the file, not in a folder beside it.
+        assert_eq!(
+            run(&service, "get_state", json!({"id": reply["id"]})).unwrap()["revision"],
+            0
+        );
+        fs::remove_dir_all(&base).unwrap();
+    }
+
     /// A service whose chat windows register in their own folder, so a test can stand in for one.
     /// Returns the service, the window folder and the data root, which the caller removes.
     fn live_service() -> (Service, PathBuf, PathBuf) {
@@ -3277,6 +3434,8 @@ mod tests {
     fn headless_routes_picture_to_the_picture_it_names() {
         let f = JobFixture::new();
         let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
+        // The sidecar form older builds wrote: the image stays beside the file, not embedded.
+        doc.embed_assets = false;
         let bytes = b"a screenshot by content hash";
         let name = crate::assets::name_for(bytes, "png");
         let mut shot = crate::scene::Element::new("image", 10.0, 10.0);
@@ -3306,6 +3465,8 @@ mod tests {
     fn reopening_with_a_mode_switches_the_saved_drawing_and_reports_it() {
         let f = JobFixture::new();
         let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
+        // The sidecar form older builds wrote: the image stays beside the file, not embedded.
+        doc.embed_assets = false;
         let bytes = b"a screenshot by content hash";
         let name = crate::assets::name_for(bytes, "png");
         let mut shot = crate::scene::Element::new("image", 10.0, 10.0);
@@ -3359,6 +3520,8 @@ mod tests {
         let f = JobFixture::new();
         let record = fs::read(f.record()).unwrap();
         let (mut doc, _) = crate::persistence::load(&f.path).unwrap();
+        // The sidecar form older builds wrote: the image stays beside the file, not embedded.
+        doc.embed_assets = false;
         let bytes = b"an image by content hash";
         let name = crate::assets::name_for(bytes, "png");
         let mut picture = crate::scene::Element::new("image", 10.0, 10.0);

@@ -666,7 +666,11 @@ fn save_document(dir: &FsPath, doc: &Document) -> Result<PathBuf, String> {
         Some(location) => location.document(),
         None => dir.join("drawing.rune-canvas.json"),
     };
-    persistence::create_new(&path, doc)?;
+    // Like every drawing this service writes, the file is self-contained: images are embedded.
+    let mut embedded_doc = doc.clone();
+    embedded_doc.embed_assets = true;
+    let document = persistence::embedded(&embedded_doc, &[crate::assets::folder_for(&path)])?;
+    persistence::create_new(&path, &document)?;
     Ok(path)
 }
 fn submit(s: &Service, req: JobRequest) -> Result<Job, String> {
@@ -1659,6 +1663,18 @@ mod project_job_tests {
         let saved = save_document(&job, &Document::default()).unwrap();
         assert_eq!(saved, job.join("drawing.rune-canvas.json"));
         assert!(!job.join(project::LOCATION_FILE).exists());
+    }
+
+    #[test]
+    fn a_created_document_file_is_self_contained() {
+        let root = scratch("self-contained");
+        let job = root.0.join("job");
+        private_dir(&job).unwrap();
+        let saved = save_document(&job, &Document::default()).unwrap();
+        let text: serde_json::Value = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+        assert_eq!(text["embed_assets"], true);
+        let (loaded, _) = persistence::load(&saved).unwrap();
+        assert!(loaded.embed_assets);
     }
 
     #[test]
