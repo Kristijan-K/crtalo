@@ -1,0 +1,209 @@
+# Feature tour
+
+[Back to README](../README.md)
+
+## Drawing and ink
+
+![The fox drawing in the dark theme](../demo/fox-dark.png)
+
+Pick a tool with a single key (full list in [Keyboard shortcuts](keyboard-shortcuts.md)). The pen draws with three brushes (pencil, ink and marker) and four hands: clean, careful, sketch and loose. Each new pen stroke records its points and timing. Crtalo does not invent pressure when the device does not give it.
+
+The **style panel** sets stroke, fill, width, opacity, dash and fill style for new and selected elements. It has palettes, a recent-colours row and a hex field. A **My hand** calibration (Settings) measures your own handwriting from six strokes. Choose the **Mine** hand to draw with it.
+
+## Shapes and diagrams
+
+Rectangles, ellipses, diamonds, lines, arrows, text, sticky notes, frames and UI pieces (button, input, card, navbar) are all editable. Arrows bind to shapes at their ends and follow them when they move. Draw an arrow or line by dragging, or click its start and then click its end; the shapes it will bind to are outlined before the second click, and Esc cancels. Hold Space and drag to pan with any tool. Selection has handles for resizing and rotation. Snapping, alignment, distribution and grouping help with layout. Layers lists everything in order, and you can reorder frames there.
+
+The **Insert ▾** menu at the end of the toolbar (`/` to open) offers horizontal and vertical swimlanes, a database cylinder, ERD and ordinary tables, a timeline, a chart, Markdown, code, UI components and images. Each row shows its direct keyboard shortcut at the right, or you can press `/` followed by a single letter while the menu is open. These actions live in Insert only, so the toolbar and its More menu never repeat them. For structured inserts choose the starting number of parts: swimlanes default to 3; ERDs to 2 fields; tables to 4 rows (including the header) and 3 columns; and timelines to 3 lanes and 2 tracks. Use the −/+ buttons or type a whole number, then choose Insert. You can edit the result afterwards too.
+
+Each swimlane is a separate editable element: double-click a name, resize with handles, or duplicate a lane to add one. Dragging a lane moves it freely, so it can overlap the others. To reorder, select a lane and right-click it: **Move lane up or left** and **Move lane down or right** swap it with its neighbour in the stack, and **Insert lane above or left** and **Insert lane below or right** add an empty lane beside it. Dropping a shape in a lane makes it a member; moving the lane moves its members, and rotating it turns its unlocked members about its centre. Drag a member out to detach it or into another lane to move it. Cross-lane arrows stay bound to the shapes rather than either lane.
+
+**Layers** is an object list, not a set of shared Photoshop-style layers: every shape, stroke and image has its own row so it can be selected, renamed, hidden, locked or reordered independently. The top rows are generally in front; frames and marker washes are painted behind normal objects. Double-click a row to rename it. Select several objects and group them with Ctrl+G (Ctrl+Shift+G ungroups): they then select together, though their individual rows remain in the list. Scenes have a separate show/hide control and appear in their own section.
+
+Double-click a newly inserted ERD table to edit it, or select it and choose **Edit text** in the style panel (Ctrl+E). The first line is its title (a multiline title appears as a JSON-quoted string). Existing fields appear as `#1 name | type | PK/FK`; keep each `#number` with its field when renaming or moving it. Add a field on a new line as `+ name | type | PK/FK`. The numbers are edit-session markers, regenerated when the editor opens; they identify the original rows rather than their position after a reorder. Ctrl+Enter saves; Esc cancels. Drag an arrow to a table row to bind it. Deleting a referenced field is refused until its relationship is detached or deleted; a `+` replacement is a new field, never an implicit rename. Existing imported tables remain unchanged and use the same renderer.
+
+Select a connector and open **More** in the style panel to set each end to **0..1** (circle and bar), **1** (two bars), **0..*** (circle and crow's foot) or **1..*** (bar and crow's foot). The older **one** and **many** styles retain their previous appearance. Mermaid ER import and export preserve the four optionalities.
+
+A **Timeline** is a life or project story on a time axis. Its lanes are columns such as Home, School and Work. Its tracks are people or systems, drawn as coloured lines that can move between lanes, split, merge or end, and its events are labelled dots. The source is plain text (`timeline`, then `lane` and `track` lines, then lines such as `2008 move ana work First job`), so you can double-click to edit it, select it and choose **Edit text** (Ctrl+E), paste it, or send it with the `place` tool. A source error is shown in the box with its line number. Select a timeline and use **Edit timeline** in its bar to add, rename or remove lanes, tracks and events, or **Edit source** for the whole text; every change keeps the timeline's place and its milestone arrows. The MCP `timeline_edit` tool makes the same change in place. See `skills/crtalo/timeline.md` for the full format.
+
+## Paste anything
+
+Paste at the pointer with Ctrl+V. Crtalo reads what you pasted, places its best guess and shows a small chooser (for example **Shapes**, **Code**, **Picture** or **Text**) so you can switch the reading. It understands:
+
+- Mermaid diagrams such as flowcharts and ER diagrams, SQL DDL, docker-compose and OpenAPI, as editable diagrams with bound arrows
+- Crtalo and Excalidraw JSON
+- SVG, PNG, JPEG and WebP images, and image files
+- CSV and Markdown tables, as tables
+- Markdown text, as a Markdown note: headings, lists, code, tables and links rendered as formatted text
+- Code, as a code card with syntax colours and line numbers
+- URLs and plain text, as cards or text
+
+Files work the same way. A `.md` or `.markdown` file becomes a Markdown note, a `.txt`, `.log` or `.text` file becomes a note that shows its text exactly as written, and a `.csv` or `.tsv` file becomes an editable table.
+
+![A Mermaid ER diagram pasted into Crtalo, drawn as editable tables and relationships](../demo/paste-er-diagram.png)
+
+Files dragged in from a file manager do not reach native Wayland windows yet (see [Current limitations](limitations.md)).
+
+## Images and annotation
+
+Press **I** (or choose **Image** in the Insert menu) to pick a picture file with the desktop's file chooser; PNG, JPEG, WebP and SVG are offered, and the picture is placed centred on the pointer. The same checks as paste and drop apply: it must be a regular file of at most 32 MB whose contents decode as a picture, and it is copied into the drawing's assets.
+
+Select a picture to show the image toolbar:
+
+- **Crop**: drag a rectangle, then Enter applies it or Escape cancels.
+- **Redact**: each drag adds a solid block. Export destroys the pixels under it.
+- **Spotlight**: dims everything outside a rectangle you drag, to 35% black.
+- **Reset** appears once the picture has a crop, a redaction or a spotlight, and removes them.
+
+Pins, callouts, drawing over a picture and locking use the normal tools: the Pin tool (**N**), the Callout tool (**K**), the Pen, and the right-click menu's **Lock**. A picture traced by the MCP `picture` tool shows **Stop tracing** in its right-click menu, which restores its opacity and lock.
+
+The MCP `picture` tool applies the same crop, redaction, spotlight, trace and reset to one picture in draw mode. A redaction is a property of the picture, not a separate box: SVG, PDF, PNG and MP4 exports draw its area black. The source image file is not changed, and Reset brings the area back, so redaction protects an export rather than securely deleting the original. To destroy the original pixels, edit the source picture outside Crtalo before placing it.
+
+Marks drawn over a picture belong to it. They move, scale and delete with it. Ctrl+Shift+C copies the selection, or the whole drawing, as a PNG.
+
+Pins are numbered markers on anything: a picture, code card, table, shape, lane or the blank canvas. Press **N** (the Pin tool) and click. Pins on a picture count on their own, 1, 2, 3 for that picture. All other pins, on the canvas, a box, a code card or any other element, count 1, 2, 3 across the drawing, so a walkthrough reads in one sequence. A pin belongs to what it is on and moves and deletes with it. Escape returns to the pointer. **Renumber pins** in the right-click menu puts a series back in order: the series of the selected pins or picture. It is offered when a pin, or a picture with pins, is selected. A pin placed with the MCP `pins` tool can carry a note.
+
+The Callout tool (**K**) works on anything too: drag from a spot on a picture, a code line, a table row, a shape or the canvas to a note, which opens for typing, or release on another element such as a screenshot to point at it.
+
+To mark up a screenshot straight from the command line, use `crtalo annotate`. On Omarchy you can bind a region capture to it:
+
+```bash
+grim -g "$(slurp)" - | crtalo annotate -
+```
+
+`crtalo annotate FILE.png` opens a new untitled drawing with the picture at 100% (fitted if larger than the window). `crtalo annotate -` reads a PNG, JPEG or WebP from standard input, up to 32 MB.
+
+![A screenshot from a grim capture, annotated with steps, a redaction and a callout](../demo/annotated-screenshot.png)
+
+## Code and tables
+
+Code cards show syntax-coloured code with line numbers and highlighted lines. Arrows can bind to a single line of a code card. Tables are editable grids. Both render and export like other elements. In a replay their text appears with the finished card; the replay does not type the code in.
+
+## Markdown notes
+
+A Markdown note renders its source as formatted text: headings, emphasis, inline code, code blocks, lists, quotes, tables and links (shown as their text, since a note cannot be clicked on the canvas). Insert one from the Insert menu, or paste or drop Markdown. Double-click a note to edit its source, or select it and choose **Edit text** in the style panel (Ctrl+E); Ctrl+Enter saves and Escape cancels.
+
+A note whose text is taller than it is scrolls with the mouse wheel in the window. Scrolling is not saved, not undoable and not part of the drawing: exports (PNG, SVG and PDF), Copy as PNG, replay, presentation and the version preview always show the top of the note. Ctrl+wheel still zooms.
+
+## Slides and presentation
+
+F5 or File > Present shows the drawing as a sequence of fitted views, with the editor controls hidden. **Scenes** take precedence, in their numbered order; if there are no scenes, frame objects supply the views in document order; if there are neither, the whole drawing is one view. Arrow keys, Space or a click go to the next slide; Left, Up, Backspace or PageUp go back. R replays the current slide. Dragging draws a laser trail, and a click goes to the next slide. Esc leaves, and the drawing's own view is unchanged.
+
+**Auto-advance** moves the show on by itself. File > Present > Auto-advance turns it on for the drawing, and it is saved with the drawing. Each slide stays on screen for its slide time (`show_for`: the scene's own time, else the drawing's default of 5 seconds). The clock starts when the move to a slide lands. The presenter bar's play/pause button and P pause the clock and keep the time left, so resuming carries on from it. The bar's time is the current slide's; a slide with its own time shows "· slide". − and + change that time, in half-second steps below 2 seconds and whole seconds above: the slide's own time when it has one, else the drawing's default. Loop starts the show again after the last slide with a cut. Without Loop the show stops on the last slide and the bar stays up with "End · Esc to exit" until you move on or leave. Moving to another slide by hand restarts the clock there. R holds the clock while the replay is open, and the laser holds it until 2 seconds after the last point. Space still means next, so the timer never moves on by a key you did not press.
+
+The presenter bar has three modes: Full, Pages (only the slide navigation and the counter) and Hidden (no bar at all, though a click still advances, and a short hint says H brings the bar back). H, or the bar's ▾ button, cycles them for this presentation only; nothing is saved. The drawing saves which mode a presentation starts with, set from File > Presenter bar (which cycles the three) or with the MCP `scenes` tool's `slides.controls`.
+
+A **frame** is a visible box for laying out and labelling a section; without scenes, its bounds also define a slide. A **scene** is an invisible-in-export camera area, useful when you want presentation and replay views without drawing a box. Choose the Scene tool in the toolbar (or More), then drag an area; hold Shift for a free aspect ratio. Layers > Scenes shows the outlines and the scene list, where you can rename, reorder, delete, set replay holds/transitions, or use Suggest scenes and Apply. These are camera views of the same canvas, not separate pages or clipping masks, so nearby content can still appear around a view.
+
+File > Replay drawing follows scenes (or frames) in order; the scrubber has numbered scene marks, and `[` / `]` or 1–9 jump between them. Panning or zooming stops following; **Follow** resumes it. For MP4 or GIF, Export offers a fixed or scene-following camera and optional scene captions. Scene hold and transition settings apply to the replay camera; presentation advances when you press a key, or by itself when auto-advance is on. Each scene can set how long it stays on screen (`show_for`, 5 seconds by default), and the drawing can set a default in `meta.slides`; the MCP `scenes` tool sets both. In the editor, the Scenes panel has a **Show for** on each scene and a **Slide time** for the drawing, and **Auto** gives back the default.
+
+The replay bar has a **Draw / Slides** chip for a replay that follows scenes. Slides shows the finished drawing and waits on each scene for its slide time, so it hides the speed presets and the Hold stepper becomes **Slide time**. The chip's choice lasts for the session only.
+
+![The showcase drawing with its elements on one canvas, in the light theme](../demo/showcase-light.png)
+
+## Open and Save As
+
+Ctrl+O (File > Open…) and Ctrl+Shift+S (File > Save as…) open Crtalo's own file dialog. On the left are your recent folders (up to 8) and the usual places: the Crtalo folder, Home, Desktop, Documents, Downloads and Pictures. **Other folder…** opens the desktop's folder chooser for anything else. The right side lists the current folder's subfolders and drawings, with each drawing's date and size (its images included). Hidden files and `name.assets` folders are left out.
+
+- **Open** shows the selected folder's drawings as preview cards above up to 8 recent drawings. Type to filter both. Double-click a drawing, or select it and press Enter. A recent drawing that was moved or deleted is greyed out with a **Remove** button.
+- **Save As** starts in the current drawing's folder, else the newest recent folder, and suggests a name that is free there. A drawing saved in a general folder goes into a **Drawings** folder inside it, made on the first save; the footer shows the full path. A folder that is already called Drawings, or Crtalo's own folder, is used as it is. Drawings already in the folder are dimmed. A taken name is flagged as you type, and saving under it is refused. You can make a **New folder**. **Single file** puts the images inside the file, and the dialog estimates the size the drawing will take. File > *Save as single file…* opens the same dialog with Single file ticked.
+- **Keys.** ↑/↓ move through the list, Enter opens or saves, Alt+↑ goes up a folder, Alt+← goes back, Backspace in an empty Open filter goes up, Ctrl+L types a path (`~` works), and Esc closes the dialog.
+
+The File menu also lists the 5 most recent drawings, each with a small preview, the drawing's title (its file name when it has none) and how long ago it was opened. Recents are kept in `~/.local/share/crtalo/recent.json`, with each drawing's title, and are written only by the editor window. Snapshot, video and headless runs never read or change them; `CRTALO_RECENT_FILE` points a run at another list. A preview is drawn once in the background at 300×188 and kept in `~/.local/share/crtalo/thumbnails/` (about 10–30 KB each). A preview is drawn again when the drawing or the theme changes, and previews older than 30 days are deleted. Drawings over 4 MB get no preview.
+
+## History and recovery
+
+Ctrl+Alt+S saves a named version of a saved drawing next to it, in `<name>.history/`. File > History lists the versions, newest first. You can preview one read-only, restore it (the current content is first saved as a "Before restore" version) or rename it. The list is paged, so every version is reachable. Versions are not pruned automatically, so the history folder grows until you delete old versions yourself.
+
+Autosave writes saved drawings to disk with an atomic replace, and it pauses if it detects an external change. An untitled drawing is never written as a document. While it has changes, Crtalo keeps a recovery copy every 30 seconds and on close. Saves and copies are synced to disk before and after the atomic rename. If the recovery folder cannot take the close-time copy, it goes to `$XDG_RUNTIME_DIR/crtalo-recovery/` or a private folder in the system temp directory. If nothing can be kept, the window stays open and says why; closing it again closes it anyway. The next start offers to recover the newest copy left by a window that is no longer running, from any of these folders.
+
+**Single-file drawings.** File > *Save as single file…* (or **Single file** in Save As) writes a drawing that carries its images inside the JSON, so the file alone is the whole drawing. *Embed images in file* in the same menu turns this on or off for the open drawing; while it is on, every save, version and recovery copy embeds the images it uses. Each image is encoded once and its text is reused by later saves, up to 512 MB of text. On open, each embedded image is checked against its SHA-256 name (mismatches are skipped) and kept in `~/.local/share/crtalo/embedded-assets/`. An image may be at most 32 MB and a drawing's images 256 MB in total. An embedded drawing is written as document version 3, which older Crtalo builds refuse to open, so open single-file drawings with this build or later. See [Files and folders](files.md).
+
+## Replay
+
+File > Replay drawing plays the whole drawing back as a pen writes it, with a replay bar. The replay is reconstructed from the document: Crtalo redraws the strokes and does not record the screen, the pointer or the keyboard. A timeline replays as a clock: a now line sweeps up the time axis and every track grows at the same moment. In `style threads` each track is a glowing thread that rises and scrolls, with its name on its head. You can pause, seek, pick the speed and export it as MP4 or GIF. Space toggles play; Esc closes the bar. Freehand strokes replay in the order they were drawn. Shapes reveal as outlines and then as their final, editable form. Plain labels (text, sticky notes, shape labels and pins) are written a character at a time; code, Markdown and table card text appears with the finished card.
+
+A slideshow video (MP4 or GIF with scenes) skips the pen: the finished drawing stays on screen while the camera glides to each scene and waits there for its slide time. The headless MCP takes `style: "slides"` with `scene_hold` as the seconds on screen, and the command line takes `--replay-style slides`. The editor's Export dialog offers the same under **Style: Draw / Slides** (MP4 or GIF with scenes): in Slides, **Own times** or **Length** sets the length and **Slide time** overrides every scene, and the preview shows the slides' length.
+
+## Stamps
+
+Select elements and press Ctrl+Alt+K to save them as a named stamp. Stamps are reusable pieces you can place again from the stamps panel. They are stored in your data folder (see [Files and folders](files.md)).
+
+## Export
+
+File > Export opens one dialog for PNG, SVG, PDF, MP4 and GIF. For a PDF of a drawing with scenes, **Pages** chooses one page for the drawing or one page per scene, each drawn as presentation shows it, with its scene's label as the bookmark. **Content** chooses everything, only the elements the scenes hold (what a presentation shows), one numbered scene, or only the elements outside every scene; **Crop** then frames it to the drawing, the page or the selection. Choose light or dark; use the drawing's own proportions or an exact landscape/portrait size; set a replay length (2–300 seconds) and show the pen; and, for PNG, MP4 and GIF, render the app window around the drawing. Exports of a saved drawing start in an **Exports** folder beside its Drawings folder. The replay bar's **Export…** button opens the same dialog for the replay. `--export` (see [Command line](cli.md)) writes PNG, SVG and PDF, and the headless service writes all five formats. These formats are available:
+
+- **PNG**: the chosen crop, in the chosen theme and without the dot grid. The output can be the drawing's own proportions or an exact size up to 4,096 pixels per side; the headless service defaults to 1,600 pixels on the longer side, while the command line keeps its 8,000-pixel limit. An empty drawing cannot be exported from the command line.
+- **SVG**: vector paths with pictures embedded. A picture with a crop or redaction is embedded as pixels with them applied, never as its original file. The drawing keeps the untouched source image in its assets folder, so a redacted export is not proof that the original is gone.
+- **PDF**: the same drawing as the SVG. SVG pictures are drawn as pixels at their size on the page. With pages per scene (`pages: "scenes"`, or **Per scene** in the dialog), a PDF has one page per scene, as a slide deck: each page is the scene's rectangle, with the presentation margin, and each scene's label is a bookmark.
+- **MP4**: the reconstructed replay, from the replay bar or the service.
+- **GIF**: the reconstructed replay, from the replay bar or the service.
+
+The **App window** option renders a 1280×800 window with the drawing and the app's toolbar and panels around it. It is a drawn frame around the reconstructed replay, not a screen recording, and it does not record pointer or keyboard activity; the headless service can additionally play a checked `ui_script`.
+
+Excalidraw drawings can still be pasted in; Crtalo no longer writes them.
+
+Save As and every export need a new path, so they never replace an unrelated file. Rendering goes to a hidden file beside the destination and then links it into place, so a file created after the dialog closed is never overwritten. Drawings saved in a general folder go into its `Drawings` folder, and exports of a saved drawing go into the `Exports` folder beside it.
+
+## AI in the app
+
+Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the AI panel. There is one prompt and one agent: it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. While runs are working the AI button counts them (`AI · 2`) and lights up.
+
+Tidy without AI (snap, level, space, straighten) is the **Tidy** button on the region bar, and on the bar that appears when two or more elements are selected. It needs no model and gives the same result every time.
+
+The model draws as it works. You see live strokes, and you can pause, take the pen yourself, stop, or send a follow-up. Each AI run is one undo step. Starting a gesture on the canvas cancels an AI run that is still going, so the two cannot collide.
+
+Settings holds the OpenCode server and the model. The gear button lists tool-capable models. See [Privacy and security](privacy.md) for what leaves your machine. Setup is in [AI and agents](agents.md#in-app-ai-panel).
+
+## Regions: Tidy or ask AI about only part of the drawing
+
+![A region marked around the top cluster, with the Tidy and Ask AI bar under it](../demo/region/02-region-marked.png)
+
+Press `Z` (or pick **Region** in the toolbar, the last tool) and drag a rectangle over part of the canvas. Everything outside it is dimmed, and what is mostly inside it (at least half of each element) is selected. A bar under the region offers:
+
+- **Tidy**: snaps sizes and corners to the grid, levels boxes that are nearly in a row or column, gives rows and columns of three or more equal gaps, and straightens loose lines and arrows. It needs no model and is deterministic: the same elements always produce the same result. It changes nothing outside the region, skips locked and rotated elements, never moves a lane on its own, keeps lane parents and bound connectors, and is one undo step. Chat agents get this same engine as the MCP `tidy` tool, scoped to exact `ids` or a `region`; an empty region there changes nothing and never falls back to the whole canvas.
+- **Ask AI**: opens the AI panel scoped to the region ("Region · 5 objects · AI stays inside it"). This is the AI Tidy: unlike the deterministic Tidy it can replace a sketch with clean shapes, change colours and wording, and ask a model to decide, so it costs a run and can do more than grid, alignment and spacing. The run is shown the marked part and may only add or change things that stay inside it; an edit that reaches outside is refused, and so is deleting anything that was not in the region.
+- **×** clears the region. So do `Esc` and a click on empty canvas with the Region tool. A region is never saved.
+
+Selecting a few elements works the same way: Tidy and the AI panel act on the selection when there is no region. The tests cover the scope rules (`canvas_api::draft`), the shared deterministic engine (`canvas_api::tidy`), the toolbar flow (`view::panel_tests`) and parity between the toolbar and MCP (`canvas_api::tidy`). [A 24-second scripted video](../demo/region/region-scope.mp4) shows the whole flow rendered in the real window: it types a request but does not run the AI. It is played from a script, not captured from a screen.
+
+**A real AI run.** In [demo/region/real-ai](../demo/region/real-ai) the real window (not an offscreen render) is driven by [window.script.json](../demo/region/real-ai/window.script.json) with Rune's `--window-script`: two pen strokes (a fish and a house), the Region tool around the fish, Ask AI in Draw mode, and the prompt "Color this fish and make it look nicer…". The model (`openai/gpt-6-luna#max`) took about 4½ minutes and replaced the fish stroke with 57 elements (outline, fins, orange and teal colour, scales, an eye, shading). The saved drawing shows all 57 inside the region and the house untouched. This run calls a real model and costs credits, so it is a manual check and not part of `cargo test`: `crtalo --file X.rune-canvas.json --window-script SCRIPT.json` on a scratch copy.
+
+## Themes
+
+The window has a colour theme. Choose it in Settings (the gear beside **AI**), under **Theme**. The
+list scrolls, and each row shows the theme's name with a few of its colours. Picking a row applies it
+at once, and the choice is saved with your other settings.
+
+- **Auto** (the default) follows Omarchy. If Omarchy is installed and has a current theme, the window
+  uses it, and changes within about a second when you switch Omarchy's theme, with no restart. The row
+  names the Omarchy theme it follows, for example "Auto (Omarchy: Nord)". Without Omarchy it uses
+  Crtalo Light or Dark, by your system's light or dark setting.
+- **System light/dark** uses Crtalo Light or Dark by the system setting, and ignores Omarchy.
+- **Any named theme** is one of Crtalo Light, Crtalo Dark, the Omarchy themes bundled with
+  Crtalo (see `assets/themes/omarchy/README.md`), or an Omarchy theme installed on this machine.
+  Installed themes are read from `/usr/share/omarchy/themes` and `~/.config/omarchy/themes/<name>/colors.toml`.
+  An installed theme with the same name replaces the bundled copy, and a new one appears when you open Settings.
+
+Only the window follows the theme. Drawings, exports, `--snap` pictures and MCP renders keep their
+explicit light or dark setting, so they look the same on every machine. A document that sets its own
+paper colour keeps it. The export dialog's default light or dark follows the window's theme.
+
+Derived text colours are adjusted until they meet the contrast the window needs, so no theme gets
+unreadable labels.
+
+## Replay videos and the window frame
+
+**These are replays, not screen recordings.** A replay redraws the drawing from its elements and its recorded strokes. Crtalo does not capture the display, the window, the pointer, the keyboard or the desktop, and it keeps no recording in the background. The app window is a *drawn* frame around that replay, off by default:
+
+- **Live app:** File > Replay drawing, then **Export…** on the replay bar. Choose MP4 or GIF; **App window** renders the drawing inside the whole window instead of the canvas alone. It is a drawn window frame, not a recording of UI activity; only the drawing is replayed.
+- **Headless service (MCP and HTTP):** `export` takes `chrome: true` for `png`, `mp4` and `gif`, and `create_drawing`'s `video` takes `chrome: true`. This draws the same window frame. `export` also takes `ui_script`: a list of synthetic clicks, drags and key presses replayed on a copy of the app, with a ripple where the pointer presses and keycaps for keys, so a video shows how an option is chosen. This is scripted playback for a demo, not a recording of a person, and it cannot reach files, dialogs, the clipboard or the network. Events can name drawing elements by id, so no pixel coordinates are needed. See `skills/crtalo/export-and-replay.md`.
+- **From a script:** `bin/record-demo DOCUMENT SCRIPT.json OUT.mp4` renders any Rune input script on a copy of the document, without a display, a model or your settings. It is an offscreen render of a script, not screen capture. `demo/region/region-tidy.script.json` is the script of the region demo.
+
+A real screen or workflow recording needs an external capture tool and the person's consent; Crtalo does not provide one.
+
+- [Region demo (MP4, 24 s)](../demo/region/region-scope.mp4), rendered with `bin/record-demo`, and its stills in [demo/region](../demo/region): the Region tool, the marked region, Tidy inside it only, one undo, a second region, and the AI panel scoped to it.
+- [The same through the headless MCP (MP4, 10 s)](../demo/region/headless-ui-demo.mp4), from `export` with `chrome` and the `ui_script` in [headless-ui-script.json](../demo/region/headless-ui-script.json).
+
+- [Tour (MP4, 53 s)](../demo/crtalo-tour.mp4): draws, colour changes, a pasted Mermaid chart, a pasted screenshot with a callout and a redaction, the AI panel with a typed (not run) request, the fox drawing's replay, and one presented slide.
+- Earlier external captures on an isolated X11 desktop: [live generation and editing (80 s)](../demo/crtalo-live.mp4) and [live AI cleanup (85 s)](../demo/crtalo-editing-live.mp4). The diagrams there came from OpenCode Go / DeepSeek. The first shows the safety-updated build with an idle interval trimmed; the cleanup recording was made before those fixes. The [fixture prototype](../demo/crtalo-design-preview.mp4) is separate and is labelled as such.

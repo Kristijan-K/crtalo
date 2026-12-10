@@ -39,7 +39,9 @@ pub fn wake(waker: &SharedWake) {
 }
 
 /// Model steps in one turn. Drawing takes many small calls.
-const STEPS: u32 = 120;
+const STEPS: u32 = 300;
+/// The one OpenCode agent that edits a drawing, in every working mode.
+const AGENT: &str = "crtalo";
 /// Sessions that can still be followed up.
 const KEPT_SESSIONS: usize = 16;
 /// Timeout for a single image-generation API call.
@@ -314,7 +316,6 @@ struct Turn {
     document: Document,
     control: Arc<Control>,
     follow_up: bool,
-    mode: Mode,
 }
 
 #[allow(dead_code)] // Follow-up and pen controls are the editor split's public integration points.
@@ -443,7 +444,8 @@ impl Client {
         session
             .owned
             .retain(|id| request.document.elements.iter().any(|e| &e.id == id));
-        session.scope = mode.scope_in(&request.selection, &session.owned, request.region);
+        session.scope =
+            canvas_api::editor_scope(&request.selection, &session.owned, request.region);
         let draft = draft(&request, mode, &session.scope);
         let control: Arc<Control> = Arc::default();
         let turn = Turn {
@@ -452,7 +454,6 @@ impl Client {
             document: request.document,
             control: control.clone(),
             follow_up,
-            mode,
         };
         {
             let mut active = match self.server.active.lock() {
@@ -663,10 +664,10 @@ impl Client {
         }
         if !turn.follow_up {
             let mut body = json!({
-                "id":id,"title":"Crtalo request","agent":turn.mode.agent(),
+                "id":id,"title":"Crtalo request","agent":AGENT,
                 "location":{"directory":self.location},
                 "metadata":{"application":"crtalo","ephemeral":true},
-                "permissions":permissions(turn.mode)
+                "permissions":permissions()
             });
             if let Some(model_ref) = self.settings.model_ref()? {
                 body["model"] = model_ref;
@@ -859,26 +860,20 @@ impl Client {
     }
 }
 
-/// The private Location: one agent per mode, each with its own tools.
+/// The private Location: one editor agent with every editing tool, whatever the working mode.
 fn config(location: &Path, port: u16) -> Value {
-    let agents: serde_json::Map<String, Value> = Mode::ALL
-        .into_iter()
-        .map(|mode| {
-            let agent = json!({
-                "description": format!("Crtalo canvas, {} mode", mode.name()),
-                "mode": "primary",
-                "system": canvas_api::system(mode),
-                "steps": STEPS,
-                "permissions": permissions(mode),
-            });
-            (mode.agent(), agent)
-        })
-        .collect();
+    let agent = json!({
+        "description": "Crtalo canvas editor",
+        "mode": "primary",
+        "system": canvas_api::editor_system(),
+        "steps": STEPS,
+        "permissions": permissions(),
+    });
     let token = format!("Bearer {{file:{}}}", location.join("token").display());
     json!({
         "$schema":"https://opencode.ai/config.json",
         "mcp":{"servers":{"crtalo":{"type":"remote","url":format!("http://127.0.0.1:{port}/mcp"),"oauth":false,"codemode":false,"headers":{"Authorization":token}}}},
-        "agents": agents
+        "agents": {(AGENT): agent}
     })
 }
 
@@ -939,7 +934,7 @@ fn draft(request: &Request, mode: Mode, scope: &Scope) -> Draft {
 fn context(draft: &Draft, follow_up: bool) -> String {
     let [x, y, w, h] = geometry::report(draft.canvas);
     let mut text = format!(
-        "Canvas revision {}, {} mode. You may {}. The person sees world [{x},{y},{w},{h}].",
+        "Canvas revision {}. Working mode: {}; switch with set_mode if another fits better. You may {}. The person sees world [{x},{y},{w},{h}].",
         draft.revision,
         draft.mode.name(),
         draft.scope.describe()
@@ -1110,9 +1105,9 @@ fn finish_archive(
     }
 }
 
-fn permissions(mode: Mode) -> Value {
+fn permissions() -> Value {
     let mut rules = vec![json!({"action":"*","resource":"*","effect":"deny"})];
-    for name in mode.allowed().iter().copied().chain([
+    for name in canvas_api::EDITOR_TOOLS.iter().copied().chain([
         "canvas_get_state",
         "canvas_layout_align",
         "canvas_apply_patch",
@@ -1939,44 +1934,73 @@ mod tests {
     }
 
     #[test]
-    fn each_mode_uses_an_explicit_least_privilege_allowlist() {
-        for mode in Mode::ALL {
-            let rules = permissions(mode);
-            let rules = rules.as_array().unwrap();
-            assert_eq!(rules[0]["effect"], "deny");
-            for name in mode.allowed() {
-                assert!(
-                    rules
-                        .iter()
-                        .any(|r| r["action"] == format!("crtalo_{name}") && r["effect"] == "allow")
-                );
-            }
-            for name in [
-                "canvas_get_state",
-                "canvas_layout_align",
-                "canvas_apply_patch",
-            ] {
-                assert!(
-                    rules
-                        .iter()
-                        .any(|r| r["action"] == format!("crtalo_{name}"))
-                );
-            }
+    fn one_editor_agent_is_allowed_every_editing_tool_and_nothing_else() {
+        let rules = permissions();
+        let rules = rules.as_array().unwrap();
+        assert_eq!(rules[0]["effect"], "deny");
+        let allowed: Vec<&str> = rules
+            .iter()
+            .filter(|r| r["effect"] == "allow")
+            .map(|r| r["action"].as_str().unwrap())
+            .collect();
+        for name in canvas_api::EDITOR_TOOLS {
+            assert!(
+                allowed.contains(&format!("crtalo_{name}").as_str()),
+                "{name} is not allowed"
+            );
         }
-        assert!(
-            !permissions(Mode::Annotate)
-                .to_string()
-                .contains("crtalo_layout_align")
+        for name in [
+            "canvas_get_state",
+            "canvas_layout_align",
+            "canvas_apply_patch",
+        ] {
+            assert!(allowed.contains(&format!("crtalo_{name}").as_str()));
+        }
+        for name in ["canvas_open", "export", "list", "wait", "get_drawing"] {
+            assert!(
+                !allowed.contains(&format!("crtalo_{name}").as_str()),
+                "{name}"
+            );
+        }
+        assert!(allowed.contains(&"crtalo_read_skill"));
+        assert!(allowed.contains(&"crtalo_set_mode"));
+    }
+
+    #[test]
+    fn config_has_exactly_one_editor_agent_with_the_skill_and_the_same_permissions() {
+        let value = config(Path::new("location"), 7444);
+        let agents = value["agents"].as_object().unwrap();
+        assert_eq!(
+            agents.keys().map(String::as_str).collect::<Vec<_>>(),
+            ["crtalo"]
         );
+        let agent = &agents["crtalo"];
+        assert_eq!(agent["mode"], "primary");
+        assert_eq!(agent["steps"], 300);
+        assert_eq!(agent["system"], canvas_api::editor_system());
+        assert_eq!(agent["permissions"], permissions());
+        assert_eq!(AGENT, "crtalo");
+    }
+
+    #[test]
+    fn the_working_mode_is_named_in_the_context_with_how_to_switch() {
+        let request = Request {
+            document: Document::default(),
+            revision: 4,
+            selection: vec![],
+            pointer: [0.0, 0.0],
+            window: [1200.0, 800.0],
+            dark: false,
+            text: "annotate the bug".into(),
+            mode: Mode::Annotate,
+            assets: None,
+            region: None,
+        };
+        let frozen = draft(&request, Mode::Annotate, &Scope::default());
+        let text = context(&frozen, false);
         assert!(
-            !permissions(Mode::Annotate)
-                .to_string()
-                .contains("crtalo_generate_image")
-        );
-        assert!(
-            !permissions(Mode::Tidy)
-                .to_string()
-                .contains("crtalo_generate_image")
+            text.contains("Working mode: annotate; switch with set_mode"),
+            "{text}"
         );
     }
 

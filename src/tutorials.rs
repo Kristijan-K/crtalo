@@ -988,7 +988,7 @@ pub static TUTORIALS: &[Tutorial] = &[
     },
     Tutorial {
         id: "ai-panel",
-        title: "AI in four modes",
+        title: "Ask AI",
         category: "AI & regions",
         summary: "Describe a drawing and watch the model draw live.",
         shortcut: "Ctrl+K",
@@ -999,7 +999,7 @@ pub static TUTORIALS: &[Tutorial] = &[
         ],
         steps: &[
             "Press Ctrl+K near the pointer, or click the AI button.",
-            "Choose Draw, Annotate, Diagram, or Tidy.",
+            "Select something or mark a region to limit where it works; nothing selected means the whole canvas.",
             "Type a prompt and press Run, and the model draws live.",
             "Pause, take the pen, stop, or send a follow-up while it runs.",
         ],
@@ -1177,6 +1177,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Scenes, then frames, then the whole page supply the slides.",
             "Right or Space goes forward; Left or Backspace goes back.",
             "Press R to replay a slide; drag to point with the laser.",
+            "Press H to show only the slide navigation, or hide the presenter bar.",
         ],
         video: None,
     },

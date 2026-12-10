@@ -1,29 +1,55 @@
-//! The bar beside a marked region: what it holds, and what to do with only that.
+//! The bar beside what is being worked on: a marked region, or a selection of two or more
+//! elements. Both offer Tidy (no AI) and Ask AI about exactly that scope.
 use super::{Palette, button, panel, small};
-use crate::app::{AppState, Modal};
+use crate::app::{AppState, Modal, Tool};
 use rune::{El, row};
 
 const BAR_W: f32 = 412.0;
 const BAR_H: f32 = 48.0;
 
-/// Mounts the bar under the region (above it when there is no room), or returns `root` when no
-/// region is marked or the person is busy with something else.
-pub(super) fn bar(
-    root: El,
+/// Mounts the bar under the region or selection (above it when there is no room), or returns
+/// `root` when there is nothing to act on or the person is busy with something else.
+pub(super) fn bar(root: El, s: &AppState, w: f32, h: f32, minimap_shown: bool, p: &Palette) -> El {
+    if s.modal != Modal::None {
+        return root;
+    }
+    if let Some(region) = s.region {
+        let at = placement(s, region, w, h, minimap_shown, p);
+        return root.child(region_panel(s, at, p));
+    }
+    match s.selection_world_bounds() {
+        Some(rect) if selection_shown(s) => {
+            let at = placement(s, rect, w, h, minimap_shown, p);
+            root.child(selection_panel(s, at, p))
+        }
+        _ => root,
+    }
+}
+
+/// The selection bar is offered for two or more selected elements, with the Select tool, and
+/// nothing else in the way: no gesture, no text being edited, no pan or move. A single element's
+/// own bars (picture, chart, table) never reach here because they need exactly one element.
+fn selection_shown(s: &AppState) -> bool {
+    s.tool == Tool::Select
+        && s.selected.len() >= 2
+        && s.region.is_none()
+        && !s.is_gesture_active()
+        && s.editing_target().is_none()
+        && !s.is_moving_or_panning()
+}
+
+/// Where a bar for the world `rect` goes: `[x, y, width, height]` in screen points, under the
+/// rect and above it when there is no room, kept clear of the open side panels.
+fn placement(
     s: &AppState,
+    rect: [f32; 4],
     w: f32,
     h: f32,
     minimap_shown: bool,
     p: &Palette,
-) -> El {
-    let Some(region) = s.region else {
-        return root;
-    };
-    if s.modal != Modal::None {
-        return root;
-    }
-    let [x0, y0] = s.world_to_screen(region[0], region[1]);
-    let [_, y1] = s.world_to_screen(region[2], region[3]);
+) -> [f32; 4] {
+    let [x0, y0] = s.world_to_screen(rect[0], rect[1]);
+    let [_, y1] = s.world_to_screen(rect[2], rect[3]);
     let left_edge = if super::style_panel::is_shown(s) {
         20.0 + super::style_panel::panel_width(p.scale) + 8.0
     } else {
@@ -64,6 +90,22 @@ pub(super) fn bar(
     } else {
         below.clamp(top_bound, max_y)
     };
+    [x, y, bar_w, bar_h]
+}
+
+/// The panel frame shared by both bars, placed at `at`.
+fn frame(p: &Palette, key: &str, at: [f32; 4], content: El) -> El {
+    let [x, y, bar_w, bar_h] = at;
+    panel(p)
+        .key(key)
+        .absolute(x, y)
+        .w(bar_w)
+        .h(bar_h)
+        .px(p.sp(10.0).max(6.0))
+        .child(content)
+}
+
+fn region_panel(s: &AppState, at: [f32; 4], p: &Palette) -> El {
     let name = s
         .scope_name()
         .unwrap_or_else(|| "Region · 0 objects".to_owned());
@@ -78,28 +120,190 @@ pub(super) fn bar(
         tidy = tidy.on_press(|s: &mut AppState| s.tidy_scope());
     }
     ask = ask.on_press(|s: &mut AppState| s.ask_ai_in_scope());
-    root.child(
-        panel(p)
-            .key("region-bar")
-            .absolute(x, y)
-            .w(bar_w)
-            .h(bar_h)
-            .px(p.sp(10.0).max(6.0))
+    frame(
+        p,
+        "region-bar",
+        at,
+        row()
+            .gap(p.sp(8.0).max(4.0))
+            .items_center()
+            .h_full()
+            .child(small(p, name).key("region-label").truncate().grow(1.0))
+            .child(tidy)
+            .child(make_scene)
+            .child(ask)
             .child(
-                row()
-                    .gap(p.sp(8.0).max(4.0))
-                    .items_center()
-                    .h_full()
-                    .child(small(p, name).key("region-label").truncate().grow(1.0))
-                    .child(tidy)
-                    .child(make_scene)
-                    .child(ask)
-                    .child(
-                        button(p, "×", false)
-                            .key("region-clear")
-                            .label("Clear region")
-                            .on_press(|s: &mut AppState| s.clear_region()),
-                    ),
+                button(p, "×", false)
+                    .key("region-clear")
+                    .label("Clear region")
+                    .on_press(|s: &mut AppState| s.clear_region()),
             ),
     )
+}
+
+fn selection_panel(s: &AppState, at: [f32; 4], p: &Palette) -> El {
+    let name = format!("Selection · {} objects", s.selected.len());
+    let tidy = button(p, "Tidy", false)
+        .key("selection-tidy")
+        .on_press(|s: &mut AppState| s.tidy_scope());
+    let ask = button(p, "Ask AI", true)
+        .key("selection-ai")
+        .on_press(|s: &mut AppState| s.ask_ai_in_scope());
+    frame(
+        p,
+        "selection-bar",
+        at,
+        row()
+            .gap(p.sp(8.0).max(4.0))
+            .items_center()
+            .h_full()
+            .child(small(p, name).key("selection-label").truncate().grow(1.0))
+            .child(tidy)
+            .child(ask)
+            .child(
+                button(p, "×", false)
+                    .key("selection-clear")
+                    .label("Clear selection")
+                    .on_press(|s: &mut AppState| s.clear_selection()),
+            ),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::app::tests::{rt_for, state};
+    use crate::app::{AppState, Tool};
+    use crate::scene::Element;
+    use rune::Runtime;
+
+    fn has(rt: &Runtime<AppState>, key: &str) -> bool {
+        rt.elements().iter().any(|e| e.key.as_deref() == Some(key))
+    }
+
+    fn click(rt: &mut Runtime<AppState>, key: &str) {
+        let [x, y, w, h] = rt
+            .elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap_or_else(|| panic!("{key} is not on screen"))
+            .rect;
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        rt.frame(0.02);
+    }
+
+    /// A box of 96 by 48 at `(x, y)` with the id `id`.
+    fn boxed(id: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new("rect", x, y);
+        e.id = id.into();
+        e.w = 96.0;
+        e.h = 48.0;
+        e
+    }
+
+    /// Two untidy boxes on the canvas, and a third one far away.
+    fn three_boxes() -> AppState {
+        let mut s = state();
+        s.store.document.elements.push(boxed("a", 213.0, 301.0));
+        s.store.document.elements.push(boxed("b", 389.0, 313.0));
+        s.store.document.elements.push(boxed("c", 800.0, 300.0));
+        s
+    }
+
+    fn select(rt: &mut Runtime<AppState>, ids: &[&str]) {
+        rt.state.selected = ids.iter().map(|id| id.to_string()).collect();
+        rt.frame(0.02);
+    }
+
+    #[test]
+    fn the_bar_is_absent_with_no_selection_or_only_one_element() {
+        let mut rt = rt_for(three_boxes());
+        assert!(!has(&rt, "selection-bar"), "nothing is selected");
+        select(&mut rt, &["a"]);
+        assert!(!has(&rt, "selection-bar"), "one element has its own bars");
+        assert!(!has(&rt, "region-bar"));
+    }
+
+    #[test]
+    fn two_selected_elements_get_tidy_ask_ai_and_clear_but_no_make_scene() {
+        let mut rt = rt_for(three_boxes());
+        select(&mut rt, &["a", "b"]);
+        assert!(has(&rt, "selection-bar"));
+        assert!(has(&rt, "selection-label"));
+        assert!(has(&rt, "selection-tidy"));
+        assert!(has(&rt, "selection-ai"));
+        assert!(has(&rt, "selection-clear"));
+        assert!(!has(&rt, "selection-make-scene"));
+        assert!(!has(&rt, "region-bar"), "no region is marked");
+    }
+
+    #[test]
+    fn tidy_on_a_selection_levels_only_the_selected_elements() {
+        let mut rt = rt_for(three_boxes());
+        select(&mut rt, &["a", "b"]);
+        let before = rt.state.store.document.clone();
+        click(&mut rt, "selection-tidy");
+        let after = &rt.state.store.document;
+        assert_ne!(*after, before, "Tidy changed the drawing");
+        let find = |id: &str| after.elements.iter().find(|e| e.id == id).unwrap().clone();
+        let (a, b) = (find("a"), find("b"));
+        assert_eq!(
+            a.y + a.h / 2.0,
+            b.y + b.h / 2.0,
+            "the two selected boxes are level"
+        );
+        assert_eq!(
+            find("c"),
+            before
+                .elements
+                .iter()
+                .find(|e| e.id == "c")
+                .unwrap()
+                .clone(),
+            "the unselected box does not move"
+        );
+        assert!(rt.state.status.starts_with("Tidied"), "{}", rt.state.status);
+        assert!(rt.state.store.undo(), "Tidy is one undo step");
+        assert_eq!(rt.state.store.document, before);
+    }
+
+    #[test]
+    fn the_clear_button_empties_the_selection_and_the_bar_goes() {
+        let mut rt = rt_for(three_boxes());
+        select(&mut rt, &["a", "b"]);
+        click(&mut rt, "selection-clear");
+        assert!(rt.state.selected.is_empty());
+        assert!(!has(&rt, "selection-bar"));
+    }
+
+    #[test]
+    fn a_marked_region_keeps_its_own_bar_and_wins_over_the_selection_bar() {
+        let mut s = three_boxes();
+        s.set_region([180.0, 270.0, 520.0, 400.0]);
+        let mut rt = rt_for(s);
+        rt.frame(0.02);
+        assert!(has(&rt, "region-bar"), "the region bar shows");
+        assert!(has(&rt, "region-make-scene"));
+        assert!(!has(&rt, "selection-bar"), "the selection bar does not");
+    }
+
+    #[test]
+    fn the_bar_waits_while_a_gesture_or_a_modal_is_up_and_the_tool_is_not_select() {
+        let with_tool = |tool: Tool| {
+            let mut s = three_boxes();
+            s.selected = vec!["a".into(), "b".into()];
+            s.tool = tool;
+            rt_for(s)
+        };
+        assert!(has(&with_tool(Tool::Select), "selection-bar"));
+        assert!(
+            !has(&with_tool(Tool::Rect), "selection-bar"),
+            "only the Select tool offers it"
+        );
+
+        let mut s = three_boxes();
+        s.selected = vec!["a".into(), "b".into()];
+        s.modal = crate::app::Modal::Settings;
+        assert!(!has(&rt_for(s), "selection-bar"), "a modal covers it");
+    }
 }

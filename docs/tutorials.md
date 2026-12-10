@@ -523,14 +523,14 @@ Put the drawing or selection on the clipboard as a picture.
 
 ## AI & regions
 
-### AI in four modes
+### Ask AI
 
 **ID** `ai-panel` · **Shortcut** `Ctrl+K` · **Icon** `ai`
 
 Describe a drawing and watch the model draw live.
 
 1. Press Ctrl+K near the pointer, or click the AI button.
-2. Choose Draw, Annotate, Diagram, or Tidy.
+2. Select something or mark a region to limit where it works; nothing selected means the whole canvas.
 3. Type a prompt and press Run, and the model draws live.
 4. Pause, take the pen, stop, or send a follow-up while it runs.
 
@@ -629,7 +629,8 @@ Show full-screen slides built from scenes, frames, or the page.
 1. Press F5, or choose File > Present.
 2. Scenes, then frames, then the whole page supply the slides.
 3. Right or Space goes forward; Left or Backspace goes back.
-4. Press R to replay a slide and Q for a laser pointer.
+4. Press R to replay a slide; drag to point with the laser.
+5. Press H to show only the slide navigation, or hide the presenter bar.
 
 **Keywords:** present, presentation, slides, full screen, F5, laser, slide, scene, frame
 

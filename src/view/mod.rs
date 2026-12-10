@@ -326,6 +326,10 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
             // drawing responds to it.
             if s.presenting() {
                 s.present_pointer_move(p.window_x, p.window_y);
+                // With the presenter bar hidden the pointer wakes nothing, so it costs no frame.
+                if s.presenting_hidden() {
+                    tx.live_only();
+                }
                 return;
             }
             // A Space pan whose drag the toolkit ended goes on with the pointer.
