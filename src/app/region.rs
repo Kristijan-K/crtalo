@@ -137,37 +137,6 @@ impl AppState {
         self.status = format!("Tidied {} of {} objects", tidied.changed, ids.len());
     }
 
-    /// The Tidy mode's local action: the region or selection when there is one, else every
-    /// visible, unlocked element on the canvas. Deterministic; no model is involved.
-    pub fn tidy_now(&mut self) {
-        if self.modal != Modal::None || self.gesture.is_some() {
-            return;
-        }
-        if self.region.is_some() || !self.selected.is_empty() {
-            self.tidy_scope();
-            return;
-        }
-        let ids: Vec<String> = self
-            .store
-            .document
-            .elements
-            .iter()
-            .filter(|e| !e.hidden && !e.locked)
-            .map(|e| e.id.clone())
-            .collect();
-        if ids.is_empty() {
-            self.status = "Nothing to tidy here".into();
-            return;
-        }
-        let tidied = tidy(&self.store.document, &ids);
-        if tidied.changed == 0 {
-            self.status = "Already tidy".into();
-            return;
-        }
-        self.commit(tidied.document);
-        self.status = format!("Tidied {} of {} objects", tidied.changed, ids.len());
-    }
-
     /// The world bounds `[left, top, right, bottom]` around every selected element, for the
     /// selection bar to sit under. None when nothing selected is on the drawing.
     pub fn selection_world_bounds(&self) -> Option<[f32; 4]> {
@@ -188,7 +157,7 @@ impl AppState {
 
     /// Opens the AI panel scoped to the region (or the selection).
     pub fn ask_ai_in_scope(&mut self) {
-        self.show_prompt(false);
+        self.show_prompt();
         if self.ai_panel.open {
             self.prompt.focused = true;
         }

@@ -1,6 +1,5 @@
-//! The AI panel on the right: mode, prompt, scope and the run's controls.
+//! The AI panel on the right: prompt, scope and the run's controls.
 use super::{Palette, button, panel, small, title};
-use crate::ai;
 use crate::app::{AppState, Job, JobHolder, JobState};
 use crate::scene::Stage;
 use rune::{El, Key, col, row, text, text_input};
@@ -36,38 +35,13 @@ pub(super) fn panel_view(
     let follow_min_h = (64.0 * p.scale).round().max(48.0);
     let follow_max_h = (120.0 * p.scale).round().max(72.0);
 
-    let mode = s
-        .ai_panel
-        .mode
-        .unwrap_or_else(|| ai::Mode::guess(&s.prompt.text));
-    let local_tidy = mode == ai::Mode::Tidy && s.prompt.text.trim().is_empty();
-    let scope = if local_tidy {
-        let base = s.scope_name().unwrap_or_else(|| "Whole canvas".to_owned());
-        format!("{base} · instant (no AI)")
-    } else {
-        match s.scope_name() {
-            Some(name) if s.region.is_some() => format!("{name} · AI stays inside it"),
-            Some(name) => name,
-            None if mode == ai::Mode::Tidy => "Whole canvas".to_owned(),
-            None => "Generate near cursor".to_owned(),
-        }
+    // The scope names what the AI may touch: a marked region, the selection plus room around it,
+    // or the whole canvas when nothing is selected.
+    let scope = match s.scope_name() {
+        Some(name) if s.region.is_some() => format!("{name} · AI stays inside it"),
+        Some(name) => format!("{name} · plus room around it"),
+        None => "Whole canvas".to_owned(),
     };
-
-    // One segmented row: each mode takes an equal share of the panel's width.
-    let mut tabs = row()
-        .key("ai-modes")
-        .gap(p.sp(2.0).max(1.0))
-        .w_full()
-        .padding(p.sp(3.0).max(2.0))
-        .radius(p.sp(8.0).max(6.0))
-        .fill(p.wash);
-    for candidate in ai::Mode::ALL {
-        tabs = tabs.child(
-            segment(p, mode_label(candidate), candidate == mode)
-                .key(format!("ai-mode-{}", candidate.name()))
-                .on_press(move |s: &mut AppState| s.set_ai_mode(candidate)),
-        );
-    }
 
     let header = row()
         .key("ai-header")
@@ -79,7 +53,7 @@ pub(super) fn panel_view(
                 .gap(2.0)
                 .grow(1.0)
                 .child(small(p, "CRTALO  /  AI"))
-                .child(title(p, "Draw with AI")),
+                .child(title(p, "Ask AI")),
         )
         .child(
             button(p, "×", false)
@@ -106,7 +80,10 @@ pub(super) fn panel_view(
                 .on_submit(|s: &mut AppState, tx| s.submit_prompt(tx))
                 // Escape closes the panel; the field would otherwise only drop its focus.
                 .on_input_key(close_on_escape)
-                .placeholder(mode_placeholder(mode), p.muted)
+                .placeholder(
+                    "Ask for anything: draw, diagram, annotate or tidy…",
+                    p.muted,
+                )
                 .caret(p.accent, p.accent.alpha(0.3))
                 .color(p.ink)
                 .w_full()
@@ -117,36 +94,11 @@ pub(super) fn panel_view(
 
     // The prompt is always open: a new request waits only for the area it needs, never for the
     // jobs already working. Each job's controls are in the Jobs list below.
-    let actions = if local_tidy {
-        row().gap(small_gap).flex_wrap().child(
-            button(p, "Tidy  ↵", true)
-                .key("prompt-run")
-                .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
-        )
-    } else if mode == ai::Mode::Tidy {
-        row()
-            .gap(small_gap)
-            .flex_wrap()
-            .child(
-                button(p, "Run AI  ↵", true)
-                    .key("prompt-run")
-                    .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
-            )
-            .child(
-                button(p, "Tidy (no AI)", false)
-                    .key("prompt-tidy-local")
-                    .on_press(|s: &mut AppState| {
-                        s.tidy_now();
-                        s.close_ai_panel();
-                    }),
-            )
-    } else {
-        row().gap(small_gap).flex_wrap().child(
-            button(p, "Run  ↵", true)
-                .key("prompt-run")
-                .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
-        )
-    };
+    let actions = row().gap(small_gap).flex_wrap().child(
+        button(p, "Run  ↵", true)
+            .key("prompt-run")
+            .on_press_tx(|s: &mut AppState, tx| s.submit_prompt(tx)),
+    );
 
     let follow_up = if s.can_follow_up() {
         Some(
@@ -230,25 +182,15 @@ pub(super) fn panel_view(
         )
         .child(small(p, "Change ⚙"));
 
-    let mut body = col()
+    let body = col()
         .key("ai-panel-body")
         .gap(gap)
         .w_full()
         .child(header)
         .child(model_chip)
-        .child(tabs)
-        .child(small(p, scope));
-    if mode == ai::Mode::Tidy {
-        body = body.child(
-            small(
-                p,
-                "Beautify opens this panel in Tidy mode: the AI tidies what is on the canvas.",
-            )
-            .w_full()
-            .wrap(),
-        );
-    }
-    let body = body.child(prompt).child(actions);
+        .child(small(p, scope))
+        .child(prompt)
+        .child(actions);
     let body = match follow_up {
         Some(section) => body.child(section),
         None => body,
@@ -473,47 +415,6 @@ fn close_on_escape(s: &mut AppState, ev: &rune::KeyEvent, _tx: &mut rune::Tx) ->
     }
     s.close_ai_panel();
     true
-}
-
-/// One mode of the segmented control: the chosen one is raised on the panel's colour.
-fn segment(p: &Palette, label: &str, active: bool) -> El {
-    col()
-        .grow(1.0)
-        .center()
-        .py(p.sp(5.0).max(3.0))
-        .radius(p.sp(6.0).max(4.0))
-        .fill(if active {
-            p.panel
-        } else {
-            rune::Color::TRANSPARENT
-        })
-        .role("button")
-        .label(label)
-        .focusable(true)
-        .child(
-            text(label)
-                .font(p.font_label())
-                .color(if active { p.ink } else { p.muted }),
-        )
-}
-
-/// The placeholder an empty prompt shows, which also says what its mode does.
-fn mode_placeholder(mode: ai::Mode) -> &'static str {
-    match mode {
-        ai::Mode::Draw => "Describe what to draw…",
-        ai::Mode::Annotate => "Describe labels, callouts, or pins to add…",
-        ai::Mode::Diagram => "Describe a diagram, architecture, or UI wireframe…",
-        ai::Mode::Tidy => "Leave blank for instant Tidy (no AI), or describe AI clean-up…",
-    }
-}
-
-fn mode_label(mode: ai::Mode) -> &'static str {
-    match mode {
-        ai::Mode::Draw => "Draw",
-        ai::Mode::Annotate => "Annotate",
-        ai::Mode::Diagram => "Diagram",
-        ai::Mode::Tidy => "Tidy",
-    }
 }
 
 #[cfg(test)]

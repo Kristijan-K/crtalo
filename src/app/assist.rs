@@ -16,8 +16,6 @@ use std::time::{Duration, Instant};
 #[derive(Default)]
 pub struct AiPanel {
     pub open: bool,
-    /// The mode the person picked; None means guess it from the prompt text.
-    pub mode: Option<ai::Mode>,
     /// The session and mode of the last request, for a follow-up.
     pub last: Option<(String, ai::Mode)>,
     /// The follow-up field under a finished request.
@@ -47,35 +45,12 @@ pub(super) struct PendingCommit {
 }
 
 impl AppState {
-    /// Opens the AI panel. Beautify (`tidy`) preselects Tidy and the clean-up prompt.
-    pub fn show_prompt(&mut self, tidy: bool) {
+    /// Opens the AI panel with the prompt focused. The mode is guessed from the prompt text.
+    pub fn show_prompt(&mut self) {
         if self.gesture.is_some() || self.modal != Modal::None {
             return;
         }
-        let was_open = self.ai_panel.open;
         self.ai_panel.open = true;
-        if tidy {
-            self.ai_panel.mode = Some(ai::Mode::Tidy);
-            if self.prompt.text.trim().is_empty() {
-                self.prompt = TextEdit::new(ai::CLEANUP);
-            }
-        } else if !was_open {
-            self.ai_panel.mode = None;
-            // Reopening after Beautify starts clean, not with the Tidy boilerplate.
-            if self.prompt.text.trim() == ai::CLEANUP.trim() {
-                self.prompt = TextEdit::new("");
-            }
-        }
-        self.prompt.focused = true;
-    }
-
-    /// Picks a mode from the panel's tabs. Switching away from an untouched Beautify prompt
-    /// clears it, and the prompt keeps the keyboard so typing works straight away.
-    pub fn set_ai_mode(&mut self, mode: ai::Mode) {
-        self.ai_panel.mode = Some(mode);
-        if mode != ai::Mode::Tidy && self.prompt.text.trim() == ai::CLEANUP.trim() {
-            self.prompt = TextEdit::new("");
-        }
         self.prompt.focused = true;
     }
 

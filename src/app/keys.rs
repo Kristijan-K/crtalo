@@ -244,7 +244,7 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Command('k') => {
-            s.show_prompt(false);
+            s.show_prompt();
             true
         }
         Key::Command('s') if ev.mods.alt && ev.mods.shift => {
@@ -362,10 +362,6 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
         Key::Enter if s.crop_draft().is_some() => {
             s.apply_crop_draft();
-            true
-        }
-        Key::Enter if has_cmd(ev) => {
-            s.show_prompt(true);
             true
         }
         Key::Enter if unmodified(ev) => {
@@ -522,10 +518,6 @@ pub fn on_key(s: &mut AppState, ev: &KeyEvent, tx: &mut Tx) -> bool {
             true
         }
         Key::Text(c) if shift_only(ev) => match c.to_ascii_lowercase().as_str() {
-            "c" => {
-                s.show_prompt(true);
-                true
-            }
             "d" => {
                 s.popover = None;
                 s.insert("database");
