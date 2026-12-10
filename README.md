@@ -128,7 +128,7 @@ F5 or File > Present shows the drawing as a sequence of fitted views, with the e
 
 **Auto-advance** moves the show on by itself. File > Present > Auto-advance turns it on for the drawing, and it is saved with the drawing. Each slide stays on screen for its slide time (`show_for`: the scene's own time, else the drawing's default of 5 seconds). The clock starts when the move to a slide lands. The presenter bar's play/pause button and P pause the clock and keep the time left, so resuming carries on from it. The bar's time is the current slide's; a slide with its own time shows "· slide". − and + change that time, in half-second steps below 2 seconds and whole seconds above: the slide's own time when it has one, else the drawing's default. Loop starts the show again after the last slide with a cut. Without Loop the show stops on the last slide and the bar stays up with "End · Esc to exit" until you move on or leave. Moving to another slide by hand restarts the clock there. R holds the clock while the replay is open, and the laser holds it until 2 seconds after the last point. Space still means next, so the timer never moves on by a key you did not press.
 
-The drawing also saves which presenter bar a presentation starts with: Full, Pages (only the slide navigation) or Hidden (no bar). Set it from File > Presenter bar, which cycles the three, or with the MCP `scenes` tool's `slides.controls`.
+The presenter bar has three modes: Full, Pages (only the slide navigation and the counter) and Hidden (no bar at all, though a click still advances, and a short hint says H brings the bar back). H, or the bar's ▾ button, cycles them for this presentation only; nothing is saved. The drawing saves which mode a presentation starts with, set from File > Presenter bar (which cycles the three) or with the MCP `scenes` tool's `slides.controls`.
 
 A **frame** is a visible box for laying out and labelling a section; without scenes, its bounds also define a slide. A **scene** is an invisible-in-export camera area, useful when you want presentation and replay views without drawing a box. Choose the Scene tool in the toolbar (or More), then drag an area; hold Shift for a free aspect ratio. Layers > Scenes shows the outlines and the scene list, where you can rename, reorder, delete, set replay holds/transitions, or use Suggest scenes and Apply. These are camera views of the same canvas, not separate pages or clipping masks, so nearby content can still appear around a view.
 
@@ -402,6 +402,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | R | Replay the current slide |
 | Drag | Laser pointer |
 | P | Pause or resume auto-advance (turns it on when it is off) |
+| H | Cycle the presenter bar: full, pages only, hidden |
 | Esc | Leave presentation |
 | **Replay bar** | |
 | Space | Play or pause |

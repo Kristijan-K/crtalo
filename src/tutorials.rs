@@ -1176,6 +1176,7 @@ pub static TUTORIALS: &[Tutorial] = &[
             "Scenes, then frames, then the whole page supply the slides.",
             "Right or Space goes forward; Left or Backspace goes back.",
             "Press R to replay a slide; drag to point with the laser.",
+            "Press H to show only the slide navigation, or hide the presenter bar.",
         ],
         video: None,
     },

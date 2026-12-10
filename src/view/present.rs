@@ -1,25 +1,31 @@
 //! What a presentation shows on top of its slide: the soft matte around the focused scene, the
-//! auto-hiding presenter HUD, and the replay's hint. The matte is drawn with `canvas`, so it is
-//! purely visual and never blocks a click or a drag from reaching the drawing.
+//! auto-hiding presenter HUD, and the replay's and hidden-bar hints. The matte is drawn with
+//! `canvas`, so it is purely visual and never blocks a click or a drag from reaching the drawing.
 use super::{Palette, button, panel, small};
 use crate::app::{AppState, HudClock, Modal};
+use crate::scene::PresentControls;
 use rune::tok::type_;
 use rune::{Color, El, Shape, canvas, col, el, row, text};
 use std::time::Instant;
 
 /// The HUD's widest width, height, and how far its bottom sits above the window's bottom edge.
 const HUD_WIDTH: f32 = 720.0;
+/// The Pages bar holds only the slide navigation and the cycle button, so it is narrower.
+const PAGES_WIDTH: f32 = 340.0;
 const HUD_HEIGHT: f32 = 44.0;
 const HUD_BOTTOM: f32 = 20.0;
 /// The HUD keeps this much clear on each side of a narrow window.
 const HUD_MARGIN: f32 = 12.0;
 /// Below this width the scene's label leaves the counter, which then shows only "n / m". The
-/// fixed controls need about 540 px, so the label only ever gets the room that is left over.
+/// fixed controls of the full bar need about 540 px, so the label only ever gets the room that is
+/// left over. The Pages bar always shows the label and truncates it.
 const HUD_LABEL_MIN: f32 = 680.0;
 
-/// The HUD's width in a window of width w: its widest, or the window less a margin each side.
-fn hud_width(w: f32) -> f32 {
-    HUD_WIDTH.min(w - 2.0 * HUD_MARGIN).max(0.0)
+/// The HUD's width in a window of width w: its widest for the bar shown, or the window less a
+/// margin each side.
+fn hud_width(w: f32, pages: bool) -> f32 {
+    let widest = if pages { PAGES_WIDTH } else { HUD_WIDTH };
+    widest.min(w - 2.0 * HUD_MARGIN).max(0.0)
 }
 
 /// Four dimming strips around `rect`, plus a subtle border on the scene itself. Everything outside
@@ -72,59 +78,66 @@ fn hud_button(
         .opacity(if enabled { 1.0 } else { 0.4 })
 }
 
-pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
-    let now = Instant::now();
-    let mut root = root;
-    if let Some(rect) = s.presented_focus_rect([w, h], now)
-        && let Some(matte) = matte(rect, w, h, p)
-    {
-        root = root.child(matte);
-    }
-    let hud_y = h - HUD_HEIGHT - HUD_BOTTOM;
-    if s.modal == Modal::Replay {
-        root = root.child(
-            col()
-                .key("present-hint")
-                .absolute(w / 2.0 - 170.0, hud_y - 36.0)
-                .w(340.0)
-                .center()
-                .child(small(p, "Replay · Space pauses · Esc stops")),
-        );
-    }
-    let Some(alpha) = s.hud_alpha(now) else {
-        if let Some(presenting) = s.slideshow.as_ref() {
-            presenting.hud_rect.set(None);
-        }
-        return root;
+/// A line of hint text centred just above where the HUD sits, fading with alpha.
+fn hint(p: &Palette, key: &str, text: &str, w: f32, hud_y: f32, alpha: f32) -> El {
+    col()
+        .key(key)
+        .absolute(w / 2.0 - 170.0, hud_y - 36.0)
+        .w(340.0)
+        .center()
+        .opacity(alpha)
+        .child(small(p, text))
+}
+
+/// The previous-slide button, enabled after the first slide.
+fn prev_button(p: &Palette, index: usize) -> El {
+    hud_button(p, "◀", "present-prev", false, index > 0, "Previous scene")
+        .on_press(|s: &mut AppState| s.present_previous())
+}
+
+/// The next-slide button, enabled before the last slide.
+fn next_button(p: &Palette, index: usize, count: usize) -> El {
+    hud_button(
+        p,
+        "▶",
+        "present-next",
+        false,
+        index + 1 < count,
+        "Next scene",
+    )
+    .on_press(|s: &mut AppState| s.present_next())
+}
+
+/// The counter takes what the fixed controls leave and truncates, so a long scene label can never
+/// push the other controls out of the HUD.
+fn counter_text(p: &Palette, counter: String) -> El {
+    col()
+        .grow(1.0)
+        .min_w(0.0)
+        .center()
+        .child(text(counter).font(type_::LABEL).color(p.muted).truncate())
+}
+
+/// The ▾ button that moves the presenter bar on to its next mode, the same as H.
+fn cycle_button(p: &Palette, controls: PresentControls) -> El {
+    let help = match controls {
+        PresentControls::Pages => "Hide the presenter bar (H)",
+        _ => "Show only slide navigation (H)",
     };
-    let Some((index, count, label)) = s.slide_position() else {
-        return root;
-    };
-    let hud_w = hud_width(w);
-    let hud_x = (w - hud_w) / 2.0;
-    if let Some(presenting) = s.slideshow.as_ref() {
-        presenting
-            .hud_rect
-            .set(Some([hud_x, hud_y, hud_x + hud_w, hud_y + HUD_HEIGHT]));
-    }
-    let counter = match label.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
-        Some(label) if hud_w >= HUD_LABEL_MIN => format!("{} / {} · {}", index + 1, count, label),
-        _ => format!("{} / {}", index + 1, count),
-    };
-    let clock = s.hud_clock(now);
-    let counter = match clock {
-        Some(c) if c.ended => "End · Esc to exit".to_string(),
-        _ => counter,
-    };
-    let clock = clock.unwrap_or(HudClock {
-        auto_advance: false,
-        paused: false,
-        looping: false,
-        ended: false,
-        seconds: 5.0,
-        own_time: false,
-        progress: None,
-    });
+    hud_button(p, "▾", "present-controls", false, true, help)
+        .on_press(|s: &mut AppState| s.cycle_present_controls())
+}
+
+/// The full presenter bar: slide navigation, play, slide time, Loop, Replay, the cycle button and
+/// Exit.
+fn full_bar(
+    p: &Palette,
+    index: usize,
+    count: usize,
+    counter: String,
+    clock: HudClock,
+    alpha: f32,
+) -> El {
     let playing = clock.auto_advance && !clock.paused && !clock.ended;
     let play_help = if clock.ended {
         "The show has ended"
@@ -135,36 +148,15 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
     } else {
         "Pause auto-advance (P)"
     };
-    let bar = row()
+    row()
         .gap(4.0)
         .items_center()
         .px(8.0)
         .py(6.0)
         .w_full()
-        .child(
-            hud_button(p, "◀", "present-prev", false, index > 0, "Previous scene")
-                .on_press(|s: &mut AppState| s.present_previous()),
-        )
-        .child(
-            // The counter gives way first: it takes what the fixed controls leave and truncates,
-            // so a long scene label can never push Loop, Replay or Exit out of the HUD.
-            col()
-                .grow(1.0)
-                .min_w(0.0)
-                .center()
-                .child(text(counter).font(type_::LABEL).color(p.muted).truncate()),
-        )
-        .child(
-            hud_button(
-                p,
-                "▶",
-                "present-next",
-                false,
-                index + 1 < count,
-                "Next scene",
-            )
-            .on_press(|s: &mut AppState| s.present_next()),
-        )
+        .child(prev_button(p, index))
+        .child(counter_text(p, counter))
+        .child(next_button(p, index, count))
         .child(el().w(1.0).h(18.0).fill(p.border.alpha(alpha)))
         .child(
             hud_button(
@@ -234,6 +226,7 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
             )
             .on_press(|s: &mut AppState| s.replay_slide()),
         )
+        .child(cycle_button(p, PresentControls::Full))
         .child(
             hud_button(
                 p,
@@ -244,7 +237,100 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
                 "Exit presentation (Esc)",
             )
             .on_press_tx(|s: &mut AppState, tx| s.stop_presenting(tx)),
-        );
+        )
+}
+
+/// The Pages presenter bar: only the slide navigation, with the cycle button to bring the full
+/// bar back or hide it.
+fn pages_bar(p: &Palette, index: usize, count: usize, counter: String, alpha: f32) -> El {
+    row()
+        .gap(4.0)
+        .items_center()
+        .px(8.0)
+        .py(6.0)
+        .w_full()
+        .child(prev_button(p, index))
+        .child(counter_text(p, counter))
+        .child(next_button(p, index, count))
+        .child(el().w(1.0).h(18.0).fill(p.border.alpha(alpha)))
+        .child(cycle_button(p, PresentControls::Pages))
+}
+
+pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El {
+    let now = Instant::now();
+    let mut root = root;
+    if let Some(rect) = s.presented_focus_rect([w, h], now)
+        && let Some(matte) = matte(rect, w, h, p)
+    {
+        root = root.child(matte);
+    }
+    let hud_y = h - HUD_HEIGHT - HUD_BOTTOM;
+    if s.modal == Modal::Replay {
+        root = root.child(hint(
+            p,
+            "present-hint",
+            "Replay · Space pauses · Esc stops",
+            w,
+            hud_y,
+            1.0,
+        ));
+    }
+    if let Some(alpha) = s.hidden_hint_alpha(now) {
+        root = root.child(hint(
+            p,
+            "present-hidden-hint",
+            "Presenter bar hidden · H shows it",
+            w,
+            hud_y,
+            alpha,
+        ));
+    }
+    let Some(alpha) = s.hud_alpha(now) else {
+        if let Some(presenting) = s.slideshow.as_ref() {
+            presenting.hud_rect.set(None);
+        }
+        return root;
+    };
+    let Some((index, count, label)) = s.slide_position() else {
+        return root;
+    };
+    let controls = s
+        .slideshow
+        .as_ref()
+        .map_or(PresentControls::Full, |p| p.controls);
+    let pages = controls == PresentControls::Pages;
+    let hud_w = hud_width(w, pages);
+    let hud_x = (w - hud_w) / 2.0;
+    if let Some(presenting) = s.slideshow.as_ref() {
+        presenting
+            .hud_rect
+            .set(Some([hud_x, hud_y, hud_x + hud_w, hud_y + HUD_HEIGHT]));
+    }
+    let counter = match label.as_deref().map(str::trim).filter(|l| !l.is_empty()) {
+        Some(label) if pages || hud_w >= HUD_LABEL_MIN => {
+            format!("{} / {} · {}", index + 1, count, label)
+        }
+        _ => format!("{} / {}", index + 1, count),
+    };
+    let clock = s.hud_clock(now);
+    let counter = match clock {
+        Some(c) if c.ended => "End · Esc to exit".to_string(),
+        _ => counter,
+    };
+    let clock = clock.unwrap_or(HudClock {
+        auto_advance: false,
+        paused: false,
+        looping: false,
+        ended: false,
+        seconds: 5.0,
+        own_time: false,
+        progress: None,
+    });
+    let bar = if pages {
+        pages_bar(p, index, count, counter, alpha)
+    } else {
+        full_bar(p, index, count, counter, clock, alpha)
+    };
     // A thin strip along the HUD's foot shows how much of the slide's time is left. It is part of
     // the HUD, so it is drawn only while the HUD is, and never keeps the window busy by itself.
     let fraction = clock.progress.unwrap_or(0.0);
