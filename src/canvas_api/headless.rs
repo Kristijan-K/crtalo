@@ -2537,6 +2537,16 @@ mod tests {
         fs::remove_dir_all(&base).unwrap();
     }
 
+    /// The temp folder, or /tmp when TMPDIR is inside a hidden folder: project folders there are
+    /// refused, and the merge queue points TMPDIR at ~/dev/.mq-tmp.
+    fn visible_temp() -> PathBuf {
+        let base = std::env::temp_dir();
+        let hidden = base.components().any(|c| {
+            matches!(c, std::path::Component::Normal(n) if n.to_string_lossy().starts_with('.'))
+        });
+        if hidden { PathBuf::from("/tmp") } else { base }
+    }
+
     /// A service rooted in `root`, with no import folder.
     fn plain_service(root: PathBuf) -> Service {
         Service {
@@ -2568,7 +2578,7 @@ mod tests {
     #[test]
     fn a_project_drawing_with_an_image_gets_no_sidecar_folder_and_stays_self_contained() {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
-        let base = std::env::temp_dir().join(format!("crtalo-project-{}", Uuid::new_v4().simple()));
+        let base = visible_temp().join(format!("crtalo-project-{}", Uuid::new_v4().simple()));
         let project = base.join("project");
         fs::create_dir_all(&project).unwrap();
         let project = fs::canonicalize(project).unwrap();
@@ -2635,7 +2645,7 @@ mod tests {
     fn a_legacy_project_drawing_keeps_its_sidecar_and_embeds_on_its_next_edit() {
         use base64::{Engine as _, engine::general_purpose::STANDARD};
         let base =
-            std::env::temp_dir().join(format!("crtalo-legacy-project-{}", Uuid::new_v4().simple()));
+            visible_temp().join(format!("crtalo-legacy-project-{}", Uuid::new_v4().simple()));
         let project = base.join("project");
         fs::create_dir_all(&project).unwrap();
         let project = fs::canonicalize(project).unwrap();
