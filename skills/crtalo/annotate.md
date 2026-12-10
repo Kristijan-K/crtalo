@@ -69,6 +69,6 @@ Redaction changes the picture itself, so it is only in draw mode: open the drawi
 
 Give `rect` as `[x, y, w, h]` in world units, inside the visible picture, for `crop`, `redact` and `spotlight`. A locked picture refuses every action except restoring its own trace.
 
-Redaction protects the export, not the source. Crtalo leaves the original image file unchanged, and `reset` can bring the area back, so do not call a redaction secure deletion or promise that the content is gone from the drawing, its assets or its history. If the person needs the original destroyed, say that the source picture must be edited outside Crtalo.
+Redaction protects the export, not the source. Crtalo leaves the original image file unchanged, and `reset` can bring the area back, so do not call a redaction secure deletion or promise that the content is gone from the drawing, its images or its history. If the person needs the original destroyed, say that the source picture must be edited outside Crtalo.
 
 A box drawn with `draw` over a picture covers it in the drawing but is not a redaction: it does not change the image data. Do not report content as redacted when only a box covers it.

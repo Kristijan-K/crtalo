@@ -12,7 +12,7 @@ Checked against the code on branch `feat/next-docs`, based on `main` at `b06fa7a
 - AI and MCP (plan §3): Draw, Annotate, Diagram and Tidy modes; live strokes; pause, take the pen, stop and follow-up; the per-window live switch (off by default); the headless MCP and HTTP service.
 - Editor (plan §4): style panel and palettes, selection with handles and rotation, snapping, groups, layers, clipboard, stamps, and history.
 - Paste anything (plan §5): paste with a chooser for Mermaid, SQL, docker-compose, OpenAPI, Excalidraw, SVG, images, tables and code cards. Image annotation: crop, redact, trace, steps, callout and spotlight. `crtalo annotate -`.
-- Document version 2 (plan §7): version 1 opens and upgrades on the first edit. Images sit beside the document in `name.assets/`.
+- Document version 2 (plan §7): version 1 opens and upgrades on the first edit. Images sat beside the document in `name.assets/`; version 3 embeds every image in the file instead (see the CHANGELOG).
 - Presentation, named versions, recovery, and MP4 replay export (plan §6).
 
 **Changed from the plan.**
@@ -23,7 +23,7 @@ Checked against the code on branch `feat/next-docs`, based on `main` at `b06fa7a
 
 **Left or not verified.**
 
-- Single-file drawings embed their images in the document (plan §7) as a save option, not an export. Excalidraw export was removed; exports are PNG, SVG and PDF, with MP4 and GIF replays.
+- Every drawing embeds its images in the document (plan §7, version 3). This is not a save option or an export. Excalidraw export was removed; exports are PNG, SVG and PDF, with MP4 and GIF replays.
 - No magnifier annotation (plan §5) and no voice-over or narration (plan §6). I did not find code for either.
 - No screen or workflow recording. MP4/GIF are reconstructed replays; the window chrome is a drawn frame and `ui_script` is scripted playback, not a capture. A real workflow recording would need an external capture tool and explicit consent.
 - Pressure, tilt and the eraser end on real hardware.

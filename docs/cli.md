@@ -50,7 +50,7 @@ These run without a window. They use a GPU and do not need a display.
 | `--headless-document FILE` | The drawing to render or export. `--file` also works |
 | `--export OUT` | Write `.png`, `.svg` or `.pdf` and exit. PNG uses the same renderer as `--snap` |
 | `--export-scale 1\|2\|3` | Pixels per drawing unit for PNG export |
-| `--assets DIR` | The image folder, when it is not beside the drawing |
+| `--assets DIR` | The image folder of a legacy version 2 drawing, when it is not beside the drawing |
 | `--snap OUT.png` | Render a picture with the full window UI |
 | `--frames N` | Number of frames to render (use 1 for a still) |
 | `--size WxH` | Picture size in pixels, 1 to 8192 per side. Default 1200x800 |

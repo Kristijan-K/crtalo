@@ -4,10 +4,10 @@ The product design is [design.md](design.md). This file fixes the boundaries bet
 
 ## Decisions
 
-- Images live beside the document in `<document stem>.assets/sha256-<hash>.<ext>`.
+- Images are embedded in the document (version 3). Legacy version 2 drawings keep images in `<document stem>.assets/sha256-<hash>.<ext>`, which is read but not written.
 - Live drawing from an OpenCode chat is an opt-in switch per window, off by default.
 - New pen strokes use `hand: sketch` in Draw mode. Shapes use `hand: clean` in every mode unless the call names a hand. A person drawing with the pen gets brush `ink` and their own recorded stroke, smoothed but never wobbled.
-- Version 1 documents load and look the same apart from real ellipses and explicit ink colours. A document becomes version 2 the first time it is edited.
+- Version 1 documents load and look the same apart from real ellipses and explicit ink colours. A document becomes version 3 the first time it is edited, and version 2 drawings are written as version 3 on their next save.
 
 ## Rules for everyone
 
