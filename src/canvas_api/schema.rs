@@ -545,7 +545,7 @@ fn scenes() -> Tool {
         title: "Replay scenes",
         read_only: false,
         destructive: false,
-        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop}. Example: {"set":[{"at":[40,40],"box":[480,300],"label":"Ink"}]} or {"suggest":"preview"}"##,
+        description: r##"Replay and presentation scenes: invisible camera areas that export camera "scenes" and presentation mode (F5) visit in order; never painted or exported. set (at, box, label, hold, speed, transition, show_for), order, delete, suggest "preview" or "apply" (skips existing scenes), and slides {show_for, auto_advance, loop, controls}. Example: {"set":[{"at":[40,40],"box":[480,300],"label":"Ink"}]} or {"suggest":"preview"}"##,
         schema: object(
             &[],
             json!({
@@ -568,6 +568,7 @@ fn scenes() -> Tool {
                     "show_for": {"type":"number","minimum":0.5,"maximum":120,"description":"Seconds per slide when a scene sets none (default 5)"},
                     "auto_advance": {"type":"boolean","description":"Presentation advances by itself"},
                     "loop": {"type":"boolean","description":"Presentation loops"},
+                    "controls": {"type":"string","enum":["full","pages","none"],"description":"Presenter bar the presentation starts with: full, pages (just slide navigation) or none"},
                 })),
             }),
         ),
@@ -1141,11 +1142,12 @@ mod tests {
         // card-content edits, the timeline and chart editors, and the scenes tool are exposed in
         // both profiles; external_digest binds conflict approval to the exact reviewed file. The
         // editor cap grew by about 800 bytes for generate_image, and the headless cap grew by
-        // about 600 bytes for the slideshow options (scenes show_for and slides, export style).
+        // about 600 bytes for the slideshow options (scenes show_for and slides, export style),
+        // and the headless cap grew by about 200 bytes more for the presenter bar (slides controls).
         let size = |p| serde_json::to_string(&tools(p)).unwrap().len();
         assert!(size(Profile::Editor) < 36_000, "{}", size(Profile::Editor));
         assert!(
-            size(Profile::Headless) <= 44_000,
+            size(Profile::Headless) <= 44_500,
             "{}",
             size(Profile::Headless)
         );

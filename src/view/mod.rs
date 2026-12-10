@@ -484,6 +484,13 @@ pub fn view(s: &AppState, cx: &mut Cx<AppState>) -> El {
                     .slides
                     .as_ref()
                     .is_some_and(|slides| slides.auto_advance),
+                s.store
+                    .document
+                    .meta
+                    .slides
+                    .as_ref()
+                    .map(|slides| slides.controls)
+                    .unwrap_or_default(),
                 &s.menu_previews,
                 s.menu_thumbs.as_ref(),
                 w,

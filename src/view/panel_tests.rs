@@ -1775,6 +1775,52 @@ fn the_file_menu_shows_and_hides_the_scenes() {
 }
 
 #[test]
+fn the_file_menu_cycles_the_saved_presenter_bar_and_its_label_follows() {
+    use crate::scene::PresentControls;
+    let mut rt = rt_sized(state(), 1440.0, 900.0);
+    let shows = |rt: &Runtime<AppState>, text: &str| {
+        rt.elements()
+            .iter()
+            .any(|e| e.text.as_deref() == Some(text))
+    };
+    for (before, label, after) in [
+        (
+            PresentControls::Full,
+            "Presenter bar: Full",
+            PresentControls::Pages,
+        ),
+        (
+            PresentControls::Pages,
+            "Presenter bar: Pages",
+            PresentControls::None,
+        ),
+        (
+            PresentControls::None,
+            "Presenter bar: Hidden",
+            PresentControls::Full,
+        ),
+    ] {
+        click(&mut rt, "file-menu-trigger");
+        assert!(shows(&rt, label), "menu should show {label}");
+        click(&mut rt, "menu-present-controls");
+        assert_eq!(
+            rt.state
+                .store
+                .document
+                .meta
+                .slides
+                .as_ref()
+                .map(|s| s.controls)
+                .unwrap_or_default(),
+            after,
+            "pressing from {before:?} cycles to {after:?}"
+        );
+    }
+    click(&mut rt, "file-menu-trigger");
+    assert!(shows(&rt, "Presenter bar: Full"));
+}
+
+#[test]
 fn the_scenes_panel_lists_scenes_and_moves_them_in_one_step_each() {
     let mut s = state();
     s.layers_panel = true;

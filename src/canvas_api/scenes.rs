@@ -5,7 +5,7 @@
 use super::args::{self, Field, Object, Problems};
 use super::geometry::{self, Rect};
 use super::{Draft, Host, Outcome, ToolResult};
-use crate::scene::{Author, Document, Element, SceneSettings, Transition};
+use crate::scene::{Author, Document, Element, PresentControls, SceneSettings, Transition};
 use crate::scenes::{self as replay_scenes, Scene};
 use serde_json::{Value, json};
 
@@ -39,7 +39,12 @@ const SET_FIELDS: &[Field] = &[
     ("order", &["number"]),
     ("show_for", &[]),
 ];
-const SLIDES_FIELDS: &[Field] = &[("show_for", &[]), ("auto_advance", &[]), ("loop", &[])];
+const SLIDES_FIELDS: &[Field] = &[
+    ("show_for", &[]),
+    ("auto_advance", &[]),
+    ("loop", &[]),
+    ("controls", &[]),
+];
 
 /// What `suggest` asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -96,10 +101,18 @@ pub(super) fn scenes(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) 
         ),
         auto_advance: slides.flag("auto_advance", &mut problems),
         looping: slides.flag("loop", &mut problems),
+        controls: slides.one_of(
+            "controls",
+            &["full", "pages", "none"],
+            controls_named,
+            &[],
+            &mut problems,
+        ),
     };
     let has_slides = slide_settings.show_for.is_some()
         || slide_settings.auto_advance.is_some()
-        || slide_settings.looping.is_some();
+        || slide_settings.looping.is_some()
+        || slide_settings.controls.is_some();
     let mut wanted = Vec::new();
     for (i, item) in items.iter().enumerate() {
         wanted.extend(read_scene(item, i, &mut problems));
@@ -214,6 +227,26 @@ struct SlideWanted {
     show_for: Option<f32>,
     auto_advance: Option<bool>,
     looping: Option<bool>,
+    controls: Option<PresentControls>,
+}
+
+/// The presenter bar a `controls` value names: "full", "pages" or "none".
+fn controls_named(word: &str) -> Option<PresentControls> {
+    match word {
+        "full" => Some(PresentControls::Full),
+        "pages" => Some(PresentControls::Pages),
+        "none" => Some(PresentControls::None),
+        _ => None,
+    }
+}
+
+/// The name a `controls` value is written and read as.
+fn controls_name(controls: PresentControls) -> &'static str {
+    match controls {
+        PresentControls::Full => "full",
+        PresentControls::Pages => "pages",
+        PresentControls::None => "none",
+    }
 }
 
 /// Writes the drawing's slide settings to `meta.slides`.
@@ -227,6 +260,9 @@ fn apply_slides(next: &mut Document, wanted: &SlideWanted) {
     }
     if let Some(looping) = wanted.looping {
         slides.looping = looping;
+    }
+    if let Some(controls) = wanted.controls {
+        slides.controls = controls;
     }
 }
 
@@ -479,6 +515,7 @@ fn slides_json(document: &Document) -> Value {
         "show_for": geometry::round(replay_scenes::slide_seconds(None, None, slides.show_for)),
         "auto_advance": slides.auto_advance,
         "loop": slides.looping,
+        "controls": controls_name(slides.controls),
     })
 }
 
@@ -931,6 +968,36 @@ mod tests {
         assert_eq!(again["slides"]["show_for"], 4.0);
         assert_eq!(again["slides"]["auto_advance"], false);
         assert!(d.document.meta.slides.as_ref().unwrap().looping);
+    }
+
+    #[test]
+    fn the_scenes_tool_sets_the_presenter_bar_a_presentation_starts_with() {
+        let mut d = tour();
+        let value = run(&mut d, "scenes", json!({"slides": {"controls": "none"}}));
+        assert_eq!(value["slides"]["controls"], "none");
+        assert_eq!(
+            d.document.meta.slides.as_ref().unwrap().controls,
+            PresentControls::None
+        );
+        // A later call that sets other slide fields leaves the presenter bar alone.
+        let again = run(&mut d, "scenes", json!({"slides": {"auto_advance": true}}));
+        assert_eq!(again["slides"]["controls"], "none");
+        assert_eq!(
+            d.document.meta.slides.as_ref().unwrap().controls,
+            PresentControls::None
+        );
+        let pages = run(&mut d, "scenes", json!({"slides": {"controls": "pages"}}));
+        assert_eq!(pages["slides"]["controls"], "pages");
+    }
+
+    #[test]
+    fn a_bad_presenter_bar_value_is_refused_and_changes_nothing() {
+        let mut d = tour();
+        run(&mut d, "scenes", json!({"slides": {"controls": "pages"}}));
+        let before = d.document.clone();
+        let message = fails(&mut d, "scenes", json!({"slides": {"controls": "hidden"}}));
+        assert!(message.contains("controls"), "{message}");
+        assert_eq!(d.document, before);
     }
 
     #[test]
