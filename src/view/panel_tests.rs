@@ -3009,6 +3009,25 @@ fn the_hidden_presenter_bar_draws_no_hud_and_its_hint_comes_and_goes_with_h() {
 }
 
 #[test]
+fn a_replay_hides_the_hidden_bar_hint_so_the_two_hints_never_overlap() {
+    let (w, h) = (1200.0, 800.0);
+    let mut s = long_label_deck();
+    s.start_presenting(&mut rune::Tx::default());
+    let mut rt = rt_sized(s, w, h);
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.key(key(rune::Key::Text("h".into())));
+    rt.frame(0.02);
+    assert!(has(&rt, "present-hidden-hint"));
+    rt.key(key(rune::Key::Text("r".into())));
+    rt.frame(0.02);
+    assert!(has(&rt, "present-hint"), "the replay shows its own hint");
+    assert!(
+        !has(&rt, "present-hidden-hint"),
+        "and the hidden bar's hint gives way to it"
+    );
+}
+
+#[test]
 fn ai_panel_scrolls_and_never_overlaps_minimap_with_multiple_jobs_on_small_screen() {
     use crate::app::tests::start_job_in;
     use crate::claims::Area;

@@ -12,6 +12,8 @@ use std::time::Instant;
 const HUD_WIDTH: f32 = 720.0;
 /// The Pages bar holds only the slide navigation and the cycle button, so it is narrower.
 const PAGES_WIDTH: f32 = 340.0;
+/// The width of the "Presenter bar hidden" hint's panel.
+const HIDDEN_HINT_WIDTH: f32 = 300.0;
 const HUD_HEIGHT: f32 = 44.0;
 const HUD_BOTTOM: f32 = 20.0;
 /// The HUD keeps this much clear on each side of a narrow window.
@@ -275,15 +277,28 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
             1.0,
         ));
     }
-    if let Some(alpha) = s.hidden_hint_alpha(now) {
-        root = root.child(hint(
-            p,
-            "present-hidden-hint",
-            "Presenter bar hidden · H shows it",
-            w,
-            hud_y,
-            alpha,
-        ));
+    // The hidden bar's hint sits where the bar was, on a small panel of its own so it reads over
+    // any slide. A replay's own hint takes that place while the replay is open.
+    if s.modal != Modal::Replay
+        && let Some(alpha) = s.hidden_hint_alpha(now)
+    {
+        let hint_w = HIDDEN_HINT_WIDTH.min(w - 2.0 * HUD_MARGIN).max(0.0);
+        root = root.child(
+            panel(p)
+                .key("present-hidden-hint")
+                .absolute((w - hint_w) / 2.0, hud_y)
+                .w(hint_w)
+                .fill(p.panel.alpha(alpha))
+                .border(1.0, p.border.alpha(alpha))
+                .child(
+                    col().w_full().px(12.0).py(10.0).center().child(
+                        text("Presenter bar hidden · H shows it")
+                            .font(type_::LABEL)
+                            .color(p.muted.alpha(alpha))
+                            .truncate(),
+                    ),
+                ),
+        );
     }
     let Some(alpha) = s.hud_alpha(now) else {
         if let Some(presenting) = s.slideshow.as_ref() {
