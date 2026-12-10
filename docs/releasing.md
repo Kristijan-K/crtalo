@@ -1,6 +1,6 @@
 # Releasing Crtalo
 
-This guide is for the maintainer. A release is an annotated, signed git tag `vX.Y.Z` on `main`. Friends and their installs only ever build tagged, signed code, so cut a release deliberately: `main` moves many times a day, and nobody should get every merge.
+This guide is for the maintainer. A release is an annotated, signed git tag `vX.Y.Z` on `main`. Installs only ever take tagged, signed code: a stable install downloads the release archives, and a checkout install builds the tag. Cut a release deliberately: `main` moves many times a day, and nobody should get every merge.
 
 ## One-time setup: signing tags with SSH
 
@@ -29,7 +29,7 @@ Tags are signed with your SSH key. You only do this once per machine.
 
 ## Cutting a release
 
-1. **Make sure `main` is green.** Everything on `main` has passed the test suite in the local merge queue. There is no CI (no GitHub Actions), so if you want a fresh check, run `cargo test --locked` in a clean checkout of the commit you want to release.
+1. **Make sure `main` is green.** Everything on `main` has passed the test suite in the local merge queue. There is no test CI, so if you want a fresh check, run `cargo test --locked` in a clean checkout of the commit you want to release. Pushing the tag starts `.github/workflows/release.yml`, which builds and publishes the release.
 
 2. **Bump the version** in `Cargo.toml` (`version = "X.Y.Z"`). Then run `cargo check` once so that `Cargo.lock` picks up the new version. Commit both files.
 
@@ -69,9 +69,11 @@ Tags are signed with your SSH key. You only do this once per machine.
    git push origin main vX.Y.Z
    ```
 
-   Only Linux is tested before a release. Nothing builds or tests macOS or Windows, so if someone uses one of them, ask them to report how `crtalo update` went. If a release turns out broken, fix it on `main` and cut the next patch release. Do not move a tag that friends may already have fetched.
+   The tag starts `.github/workflows/release.yml`. It builds the Linux x86_64 tarball, both macOS DMGs (arm64 and x86_64) and the Windows Setup plus portable zip, then attaches them to a GitHub Release along with `SHA256SUMS.txt` and the `install.sh` / `install.ps1` entry points.
 
-7. **Tell the people who use it.** Point them at the Upgrade notes in the changelog section, and at `crtalo update`.
+   Only Linux is tested before a release. The workflow builds macOS and Windows but does not run them, so if someone uses one of them, ask them to report how `crtalo update` went. If a release turns out broken, fix it on `main` and cut the next patch release. Do not move a tag that friends may already have fetched.
+
+7. **Check the release, then tell the people who use it.** Wait for the workflow to finish and confirm the release has every asset and `SHA256SUMS.txt`. Point people at the Upgrade notes in the changelog section, and at `crtalo update`.
 
 ## Testing an update locally first
 

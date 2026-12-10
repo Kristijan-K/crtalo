@@ -66,6 +66,32 @@ jobs:
           cat > "dist/${stage}/install.sh" <<'EOF'
           #!/usr/bin/env bash
           set -euo pipefail
+
+          # The release binary is built on Ubuntu 22.04 and needs glibc 2.35 or newer.
+          libc="$(getconf GNU_LIBC_VERSION 2>/dev/null || true)"
+          case "$libc" in
+            "glibc "*) libc="${libc#glibc }" ;;
+            *) libc="" ;;
+          esac
+          major="${libc%%.*}"
+          rest="${libc#*.}"
+          minor="${rest%%.*}"
+          ok=yes
+          case "$major$minor" in
+            ''|*[!0-9]*) ok=no ;;
+          esac
+          if [ "$ok" = yes ]; then
+            if [ "$major" -lt 2 ] || { [ "$major" -eq 2 ] && [ "$minor" -lt 35 ]; }; then
+              ok=no
+            fi
+          fi
+          if [ "$ok" != yes ]; then
+            echo "install.sh: Crtalo needs glibc 2.35 or newer on Linux, but this system reports ${libc:-no glibc version (musl?)}." >&2
+            echo "install.sh: Supported distributions: Ubuntu 22.04+, Debian 12+, Fedora 36+, Arch Linux, openSUSE Leap 16, RHEL 10 / EL10." >&2
+            echo "install.sh: On Alpine or another musl system, build from source: https://github.com/Kristijan-K/crtalo/blob/main/docs/install.md" >&2
+            exit 1
+          fi
+
           cd "$(dirname "$0")"
           exec ./crtalo install "$@"
           EOF
@@ -234,16 +260,23 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
 
+      - name: Add the installer scripts to the release
+        shell: bash
+        run: |
+          cp install.sh install.ps1 dist/
+
       - name: Generate checksums
         shell: bash
         run: |
           cd dist
-          sha256sum * > SHA256SUMS.txt
+          sha256sum -- * > SHA256SUMS.txt
 
       - name: Create GitHub Release
         env:
