@@ -13,6 +13,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 ### Fixed
 
 - Crtalo checks for updates when it first opens after an install, update or rollback, even if an older build checked earlier that day. A check that fails no longer waits a day to try again.
+- A stable install no longer offers a new version before its release is published with a package for your system. It used to fall back to the release tag and offer to build it from source.
 
 ### Upgrade notes
 
