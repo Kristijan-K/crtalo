@@ -15,16 +15,23 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - One-line installers: `install.sh` for Linux x86_64 and macOS arm64/x86_64, and `install.ps1` for Windows x64. Each downloads the GitHub Release asset, verifies it against `SHA256SUMS.txt`, and installs it for the current user. Both scripts are attached to every release, so `releases/latest/download/install.sh` and `.../install.ps1` always resolve.
 - The drawing saves which presenter bar a presentation starts with (Full, Pages or Hidden), set from **File > Presenter bar** and the MCP `scenes` tool's `slides.controls`.
 - While presenting, **H** (or the bar's ▾ button) cycles the presenter bar through three modes: Full, Pages (only the slide navigation) and Hidden (no bar, with a hint that H shows it). The change is for that presentation only: nothing is saved and there is no undo step.
+- Crtalo checks for a newer release once a day when it opens. When one exists, the Updates dialog opens with its release notes, **Install** and **Cancel**, and **Skip this version**. If you are busy (another dialog open, or presenting), a small **Update X available** pill waits in the top bar instead. Turn the check off with **Settings > Check for updates when Crtalo opens**.
+- After an update installs, the dialog shows **What's new** with the release notes, then **Restart now** or **Later**.
 
 ### Changed
 
+- **Settings > Check for updates** checks at once and shows the result in one dialog: Checking, Up to date, the new version with its release notes, then one progress bar while it installs. Help no longer has its own **Check for updates…** button, and the dialog's separate **Check now** step is gone.
 - AI has one entry: Ctrl+K, the **AI** button, or **Ask AI** on the region or selection bar. One agent with every headless MCP editing tool and the crtalo skill picks draw, diagram, annotate or tidy itself. Scope limits it: nothing selected is the whole canvas, a selection is its bounds plus a margin, and a marked region is that region. The **Beautify** button, its Ctrl+Enter and Shift+C shortcuts, the Draw/Annotate/Diagram/Tidy tabs and the canned clean-up prompt are removed. Deterministic **Tidy** (no AI) stays as a button on the region bar, which now also appears for a selection as **Tidy · Ask AI**. The guided tour and tutorials describe the new entry.
 - README is now a short landing page: what Crtalo is, install, AI and agent setup, and links. The reference material moved to `docs/`, indexed by `docs/README.md`, with new guides for installing, AI and agents, and building from source.
 - While presenting (F5), the laser pointer is always on: dragging draws a laser trail and a click goes to the next slide. Q no longer toggles a laser, and the presenter bar's Laser button is gone. A presentation never changes the editor's tool, so the tool you had selected before F5 is still selected after Esc. Outside presentation, Q and the toolbar's Laser tool work as before.
 
+### Fixed
+
+- Release notes in the update dialog were only GitHub's "Full Changelog" link. Releases now publish this version's CHANGELOG.md section, and the updater reads CHANGELOG.md when a release's notes are empty or generated, listing every version you skip over.
+
 ### Upgrade notes
 
-- Nothing to do outside the app.
+- Nothing to do outside the app. Crtalo now reads the GitHub release list once a day when it opens (it never installs without you); turn that off in Settings if you prefer manual checks.
 
 ## [0.2.1] - 2026-12-09
 
