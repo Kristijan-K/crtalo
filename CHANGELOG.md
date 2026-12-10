@@ -12,10 +12,14 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Added
 
+- One-line installers: `install.sh` for Linux x86_64 and macOS arm64/x86_64, and `install.ps1` for Windows x64. Each downloads the GitHub Release asset, verifies it against `SHA256SUMS.txt`, and installs it for the current user. Both scripts are attached to every release, so `releases/latest/download/install.sh` and `.../install.ps1` always resolve.
 - The drawing saves which presenter bar a presentation starts with (Full, Pages or Hidden), set from **File > Presenter bar** and the MCP `scenes` tool's `slides.controls`.
+- While presenting, **H** (or the bar's ▾ button) cycles the presenter bar through three modes: Full, Pages (only the slide navigation) and Hidden (no bar, with a hint that H shows it). The change is for that presentation only: nothing is saved and there is no undo step.
 
 ### Changed
 
+- AI has one entry: Ctrl+K, the **AI** button, or **Ask AI** on the region or selection bar. One agent with every headless MCP editing tool and the crtalo skill picks draw, diagram, annotate or tidy itself. Scope limits it: nothing selected is the whole canvas, a selection is its bounds plus a margin, and a marked region is that region. The **Beautify** button, its Ctrl+Enter and Shift+C shortcuts, the Draw/Annotate/Diagram/Tidy tabs and the canned clean-up prompt are removed. Deterministic **Tidy** (no AI) stays as a button on the region bar, which now also appears for a selection as **Tidy · Ask AI**. The guided tour and tutorials describe the new entry.
+- README is now a short landing page: what Crtalo is, install, AI and agent setup, and links. The reference material moved to `docs/`, indexed by `docs/README.md`, with new guides for installing, AI and agents, and building from source.
 - While presenting (F5), the laser pointer is always on: dragging draws a laser trail and a click goes to the next slide. Q no longer toggles a laser, and the presenter bar's Laser button is gone. A presentation never changes the editor's tool, so the tool you had selected before F5 is still selected after Esc. Outside presentation, Q and the toolbar's Laser tool work as before.
 
 ### Upgrade notes

@@ -1,0 +1,128 @@
+# AI and agents
+
+[Back to README](../README.md)
+
+Crtalo has two separate AI integrations, and both are optional. The in-app AI panel draws into the open window. OpenCode chats use the Crtalo skill and a separate local MCP service, which draws independent drawings while the editor is open or closed and never changes the open window's document. Its MCP tool takes a structured plan written by the chat's own model, so it makes no extra model call; the HTTP API also accepts a prompt, which uses the Crtalo OpenCode settings. Local drawing, saving and export work without either.
+
+The OpenCode tool guide is in `src/canvas_api/guide.md`; the skill that goes with it is in `skills/crtalo/`.
+
+## In-app AI panel
+
+Press Ctrl+K near the pointer, the **AI** button, or **Ask AI** on the region or selection bar to open the panel. There is one prompt and one agent: it has every editing tool of the headless MCP service and the Crtalo skill, and it picks the workflow itself (a hand drawing, a diagram, marks over a picture, or a clean-up). Where it works is the only limit: with nothing selected it may change anything and add anywhere on the canvas; with a selection it may change the selected elements and add new ones inside their bounds plus a margin; with a marked region it works inside that region. Each running job shows a dashed frame in its own colour around its area, and jobs whose areas do not overlap run at the same time. The full panel behaviour is in the [feature tour](features.md#ai-in-the-app).
+
+Settings (Ctrl+,) shows the configured OpenCode server and provider/model under **AI & model**; **AI & chat setup** is where you choose them. The gear button lists tool-capable models, so the model must support tools. OpenCode handles provider sign-in, and Crtalo does not ask for provider credentials. See [Privacy and security](privacy.md) for what leaves your machine. The panel needs the OpenCode V2 CLI and a running, signed-in OpenCode service.
+
+The model draws as it works. You see live strokes, and you can pause, take the pen yourself, stop, or send a follow-up. Each AI run is one undo step. Starting a gesture on the canvas cancels an AI run that is still going, so the two cannot collide.
+
+## OpenCode skill
+
+`crtalo install` (which `bin/install` and `bin\install.ps1` run after building) copies `skills/crtalo` to `~/.config/opencode/skills/crtalo/` and replaces only that folder, so other skills and `opencode.json` are never touched. If OpenCode is not installed, the rest of the install still runs and the skill is skipped; [Installing Crtalo](install.md) covers the install commands.
+
+OpenCode offers the skill when someone asks for a drawing, a sketch, a flowchart or sequence diagram, an architecture or ERD (swimlanes, databases, cardinalities), a wireframe, an annotated screenshot, or a replay video. `SKILL.md` gives the workflow and says which reference to read: `hand-drawing.md`, `diagrams.md`, `architecture.md`, `timeline.md`, `charts.md`, `annotate.md`, `export-and-replay.md` and `tools.md` (every tool and argument, errors and warnings). `examples/` holds complete call sequences for eleven pictures. The same files are MCP resources at `crtalo://skill/<file>` (start with `crtalo://skill/SKILL.md`), and the server instructions tell a client to load the skill when it has one. `cargo test` checks every example against the tool schema and runs its drawing calls, so the examples cannot drift from the server.
+
+To verify it, check that `~/.config/opencode/skills/crtalo/SKILL.md` exists. `crtalo doctor` also checks the installed skill and the OpenCode entry.
+
+## MCP service
+
+Create a token that only you can read, then install the background service:
+
+```bash
+crtalo service install --create-token
+```
+
+On Linux this writes a systemd user unit. On macOS it writes a LaunchAgent. On Windows it creates a logon task, so the service starts when you sign in. Nothing starts at login until you run this command.
+
+Other service commands:
+
+```bash
+crtalo service status
+crtalo service restart
+crtalo service stop
+crtalo service uninstall
+```
+
+The service binds **only** `127.0.0.1` and needs a bearer token on every route. The address, port and token path never change between updates, so an entry you paste into OpenCode keeps working.
+
+**Connect OpenCode.** Open Crtalo, go to **Settings > OpenCode connection**, and copy the MCP entry shown there. It contains the address (`http://127.0.0.1:7332/mcp`) and the path to your token file. Merge this fragment into the OpenCode V2 configuration, replacing `/home/YOU` with your absolute home path:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": { "servers": { "crtalo-headless": {
+    "type": "remote",
+    "url": "http://127.0.0.1:7332/mcp",
+    "oauth": false,
+    "codemode": false,
+    "protocol": "legacy",
+    "headers": { "Authorization": "Bearer {file:/home/YOU/.config/crtalo/service-token}" }
+  } } }
+}
+```
+
+Crtalo never edits your OpenCode configuration for you. Run `/reload` in OpenCode, then check the connection with `opencode mcp list`; `serverInfo.version` in the client tells you which service build answered.
+
+`--import-root DIR` is optional and off by default: it lets the `import_copy` tool make a new drawing from a COPY of a `.rune-canvas.json` file in that one folder. The original is only read, never written or moved; links, `..` parts, special files, files over 64 MiB and images that do not match their hashes are refused.
+
+To run the service in the foreground instead of installing it, create the token and start it yourself (manage it with your own service manager if you want it always on):
+
+```bash
+mkdir -p "$HOME/.config/crtalo"
+(umask 077; set -C; openssl rand -hex 32 > "$HOME/.config/crtalo/service-token")
+./target/debug/crtalo --serve --port 7332 \
+  --token-file "$HOME/.config/crtalo/service-token"
+```
+
+**After an update.** After installing a new build, restart the service and reconnect OpenCode to it; chats that were already open keep their old tool list. An editor and headless drawings are separate: the service draws independent drawings while the editor is open or closed, and it never changes the open window's document.
+
+**Live drawing from chats.** OpenCode chats draw in an open window only when **Let OpenCode chats draw in this window** (Settings > OpenCode connection) is on. It is **off** by default, and you can turn it off at any time. The AI panel only runs when you send a prompt.
+
+### Drawing from a chat
+
+An example chat request: "Use Crtalo to create an editable three-box checkout diagram, and make a short drawing replay video. Return the document and preview." For a diagram the model calls `crtalo-headless_create_drawing` with a plan, then `crtalo-headless_get_drawing` until the job completes. For a hand drawing the model should use `canvas_open` and the staged tools (`draw`, `fill`, `look`, `finish`, `export`), which draw stroke by stroke: pencil construction, ink, marker colour, shading. A `create_drawing` plan with no arrows, frames, sticky notes, UI kinds, bound lines or labelled shapes is also drawn as a hand drawing: smoothed ink, thin light-grey strokes as pencil construction without fill, and fills as marker colouring after their outlines. Elements without `style.fill` get no fill.
+
+`include_preview: true` returns a PNG in the result when it is at most 2 MB. The result has authenticated artifact URLs and absolute local paths. The returned document opens in Crtalo.
+
+For architecture, use `canvas_open` in `diagram` mode, then `shapes` with `lane`, `database` and `erd_table` kinds. `place` also imports Mermaid (flowchart, sequence, state, class and ER), SQL `CREATE TABLE`, SVG and CSV or Markdown tables as editable elements, with `at` as the top-left corner and `box` as the size, and `stamps` lists the saved stamps. ERD fields take `{id,name,type,key}`; arrow ends can use `{id,field}`. Use `diagram` to change lane membership or edit/reorder fields without losing relationships; `revise` to move lanes with their contents, duplicate, group, flip, lock, hide or match the size of objects; `get_state` with full detail to inspect field IDs; `layout_align` to snap, align or distribute elements; `tidy` for the app's deterministic region tidy over exact ids or a region; and `timeline_edit` to change a timeline's lanes, tracks and events in place without losing milestone arrows. Each headless edit requires the latest `revision`; the same shapes and diagram tools are available to the in-editor Diagram and Tidy agents. The complete workflow, with worked examples, is the Crtalo skill (`crtalo://skill/SKILL.md`); `crtalo://guide/drawing` is the short version.
+
+### Editor and headless drawings
+
+Headless drawings and editor windows are not automatically synchronized. If an editor saves the editable file, headless detects the mismatch and refuses to overwrite either version. Preserve the file with `open_in_editor` and Save As, along with `drawing.assets`, `canvas.json` and any `baseline-<revision>-<digest>.rune-canvas.json` files. After the owner explicitly chooses the file, `canvas_open` with `id`, `accept_external: true`, the recorded `revision` and the exact `external_digest` from the conflict error validates and adopts it, backs up the old record and a reopenable copy with images embedded, and returns a new revision. The digest binds the approval to those exact bytes: if the file changes between review and approval, the call is refused and reports the new digest, so ask the owner again. This is not a merge. Each recorded version also keeps a self-contained baseline in the job folder with its images embedded, so the previous version can be preserved after an editor prunes its shared image cache. Interrupted saves can leave an exact `drawing-before-save-<id>.rune-canvas.json` backup; for a non-embedded file, copy `drawing.assets` to `drawing-before-save-<id>.assets` before opening that backup. Cooperating Crtalo processes serialize saves with a persistent hidden lock file; other programs must not remove that lock file or write concurrently. Use one service process per data folder. Before upgrading, stop or quiesce any older Crtalo service or editor build that does not take that lock: a non-cooperating writer can still change a file after a check, and the service can report that only as a later conflict, never as a merge.
+
+## Headless HTTP API
+
+`POST /v1/jobs` returns HTTP 202 and a job ID. Send exactly one of `plan` or `prompt`:
+
+```bash
+TOKEN="$(cat "$HOME/.config/crtalo/service-token")"
+curl -sS -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  http://127.0.0.1:7332/v1/jobs -d '{
+    "plan": {"title":"Checkout", "elements":[
+      {"id":"browser","kind":"rect","x":100,"y":160,"w":220,"h":90,"label":"Browser"},
+      {"id":"stroke","kind":"freehand","x":360,"y":205,"w":200,"h":30,
+       "points":[[0,0],[70,8],[140,4],[200,30]],
+       "style":{"stroke":"#5541bf","fill":"transparent","stroke_width":3}}
+    ]},
+    "video":{"duration_seconds":8,"show_tip":true}
+  }'
+# Read the returned id, then:
+curl -sS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7332/v1/jobs/JOB_ID
+# Use the returned document, png, or mp4 URL with the same Authorization header.
+```
+
+`video` takes `chrome: true` (off by default) to draw a window frame around the replay, with its toolbar and panels, instead of the canvas alone. The frame is a drawn picture, not a screen recording.
+
+A plan uses a 1200×800 canvas and an ordered list of editable elements. Each element needs `id`, `kind`, `x`, `y`, `w` and `h`. Paths (`freehand`, `line`, `arrow`) need at least two `points` relative to `x,y`. Coordinates outside the canvas are not fitted automatically. The MCP tool's schema lists every allowed kind and field.
+
+A `prompt` job makes a separate OpenCode request and can use model credits. It needs a tool-capable configured model. The MCP interface accepts plans only.
+
+Jobs run asynchronously. `GET /v1/jobs/{id}` reports `queued`, `running`, `succeeded` or `failed`, with the stage, any error and the ready artifacts. `GET /v1/jobs/{id}/files/{name}` serves the document, the PNG, the optional MP4 and GIF, and the files of exports (`export-<label>-<nnn>.<png|svg|pdf|mp4|gif>`), which the export reports by name. The MP4 can take much longer than the preview. The final frame is the same scene as the PNG.
+
+## Troubleshooting
+
+**An OpenCode chat does not see new Crtalo tools.** Run `/reload` in the chat. Chats that were already open keep their old tool list until then.
+
+**The service does not answer.** Check `crtalo service status`, then `crtalo service restart`. Run `crtalo doctor` to check the service, the skill and the OpenCode entry.
+
+**The token is rejected.** Check that the file exists and only you can read it, and that the `Authorization` header uses the same path. A token created before the service was reinstalled still works, because updates do not change it.
+
+**A headless edit is refused with a conflict.** An editor saved the file after the headless service read it. See [Editor and headless drawings](#editor-and-headless-drawings); this is not a merge.

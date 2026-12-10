@@ -137,6 +137,24 @@ impl AppState {
         self.status = format!("Tidied {} of {} objects", tidied.changed, ids.len());
     }
 
+    /// The world bounds `[left, top, right, bottom]` around every selected element, for the
+    /// selection bar to sit under. None when nothing selected is on the drawing.
+    pub fn selection_world_bounds(&self) -> Option<[f32; 4]> {
+        let index = geometry::Index::new(&self.store.document);
+        self.store
+            .document
+            .elements
+            .iter()
+            .filter(|e| self.selected.contains(&e.id))
+            .map(|e| geometry::bounds(&index, e))
+            .reduce(geometry::union)
+    }
+
+    /// Clears the selection: the selection bar's ×.
+    pub fn clear_selection(&mut self) {
+        self.selected.clear();
+    }
+
     /// Opens the AI panel scoped to the region (or the selection).
     pub fn ask_ai_in_scope(&mut self) {
         self.show_prompt();

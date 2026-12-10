@@ -1,0 +1,75 @@
+# Command line
+
+[Back to README](../README.md)
+
+## Starting
+
+| Command | Effect |
+|---|---|
+| `crtalo` | Start with a blank, unsaved drawing |
+| `crtalo --version` (or `-V`) | Print the version, commit and platform, then exit. No window opens |
+| `crtalo --file PATH` | Open a drawing |
+| `crtalo annotate FILE` | Open a picture as a new untitled drawing. `-` reads the picture from standard input |
+| `crtalo --serve --token-file PATH [--port N] [--data-dir DIR] [--import-root DIR]` | Run the headless service. Default port 7332; default data folder `$XDG_DATA_HOME/crtalo/jobs`. `--import-root` allows `import_copy` to read from that one folder; without it importing is off |
+| `crtalo --smoke-ai` | Check the configured model. Calls the real model and can use credits |
+
+Environment variables:
+
+| Variable | Effect |
+|---|---|
+| `CRTALO_BACKEND=auto` (default) | Use XWayland when a tablet is connected at launch and XWayland is available; otherwise native Wayland |
+| `CRTALO_BACKEND=x11` | Force XWayland (or X11) |
+| `CRTALO_BACKEND=wayland` | Keep native Wayland |
+| `CRTALO_PRESSURE=1` | Read stylus pressure, tilt and the eraser end from XInput2. Needs XWayland (or X11) and a tablet. Off by default |
+
+## Installing, updating and services
+
+These run without a window and without a display. See [Installing Crtalo](install.md) for the step-by-step guide.
+
+| Command | Effect |
+|---|---|
+| `crtalo install [--from-checkout DIR] [--channel stable\|edge\|checkout] [--skip-integration]` | Install a managed copy of the program, the launcher entry, icon and OpenCode skill, and record what was installed. `bin/install` and `bin\install.ps1` build first and then run this |
+| `crtalo update [--check] [--channel stable\|edge] [--to vX.Y.Z] [--yes] [--json]` | Check for a newer signed release, or build and install it. Your settings and drawings are kept. Nothing is installed without your go-ahead |
+| `crtalo rollback [--yes] [--json]` | Go back to the build before the last update, and restore the settings saved before its migrations |
+| `crtalo uninstall [--remove-data] [--yes]` | Remove the program and its launcher, icon, skill and service. Keeps your settings and data unless `--remove-data` is given. Drawings are not in those folders and are never removed |
+| `crtalo doctor [--json]` | Check the paths, installed and data versions, the service, the skill and the OpenCode entry, and say what to fix |
+| `crtalo service install [--port N] [--create-token]`, `uninstall`, `start`, `stop`, `restart`, `status` | Manage the background service for OpenCode chats: a systemd user unit on Linux, a LaunchAgent on macOS, a logon task on Windows. The service always runs the installed launcher |
+| `crtalo migrate [--status] [--dry-run] [--json]` | Show or apply upgrades of the settings files. This normally happens by itself at start; the snapshot is kept under `backups/` |
+
+## Pictures and exports (no window)
+
+These run without a window. They use a GPU and do not need a display.
+
+```bash
+./target/debug/crtalo --headless-document drawing.rune-canvas.json \
+  --snap out.png --theme light --size 1440x900 --scale 1 --frames 1
+```
+
+| Flag | Effect |
+|---|---|
+| `--headless-document FILE` | The drawing to render or export. `--file` also works |
+| `--export OUT` | Write `.png`, `.svg` or `.pdf` and exit. PNG uses the same renderer as `--snap` |
+| `--export-scale 1\|2\|3` | Pixels per drawing unit for PNG export |
+| `--assets DIR` | The image folder, when it is not beside the drawing |
+| `--snap OUT.png` | Render a picture with the full window UI |
+| `--frames N` | Number of frames to render (use 1 for a still) |
+| `--size WxH` | Picture size in pixels, 1 to 8192 per side. Default 1200x800 |
+| `--scale N` | Device scale for the picture |
+| `--theme light\|dark` | Theme. Pass it explicitly for repeatable results |
+| `--canvas-only` | Draw only the canvas, without window UI |
+| `--view X,Y,W,H` | Fit a world rectangle into the picture |
+| `--fit [PADDING]` | Fit the visible content, with optional padding in world units |
+| `--only ID,ID` | Draw only these elements. With `--fit`, fit to them |
+| `--paper '#rrggbb'\|none` | Paper colour, or a transparent background |
+| `--plain` | No dot grid |
+| `--grid-overlay` | Draw a labelled world-coordinate grid (for checking positions) |
+| `--hand-json JSON` | Use this hand profile for `Mine` strokes instead of the saved one |
+| `--replay` | Render the replay instead of the live drawing. `--replay-duration S`, `--replay-tip` tune it |
+| `--until S` | With `--replay`: one still of the replay at S seconds |
+| `--video OUT.mp4 --fps 30 --frames N` | Render a video with `ffmpeg` and `libx264` on PATH |
+| `--video-jobs N` | With `--video`: draw the video in up to 2N segments, N processes at a time, then join them with `ffmpeg` without re-encoding. The frames match one run's. A document with a picture or a semi-transparent element is drawn in one run, as before. The service and the replay export pass N = a quarter of the cores (1 to 4) |
+| `--replay-from S` | With `--replay`: draw nothing before S seconds. `--video-jobs` sets it for each segment |
+| `--script FILE.json` | Drive the window with scripted input (clicks, keys, paste, drags). Used for tests and demos |
+| `--keys`, `--pointer`, `--duration S` | With `--script` and `--video`: show key presses, show the pointer, set the length |
+
+The `--video`, `--script`, `--keys`, `--pointer` and `--duration` flags come from Rune. The others are Crtalo's.
