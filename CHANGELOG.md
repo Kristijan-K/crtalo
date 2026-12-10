@@ -8,7 +8,7 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
-## [Unreleased]
+## [0.4.0] - 2026-12-10
 
 ### Added
 
@@ -22,6 +22,7 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 - A drawing made through MCP without `folder` stays in Crtalo's private job folder, and the answer warns that the agent should pass `folder`.
 - Exports of a project drawing are named `<name>-<label>-<nnn>.<ext>` in the project's export folder, and their answers give `relative_path`.
 - `place` may read images from the drawing's own `.crtalo/drawings` folder, so an export can be placed and annotated.
+- The **More tools** (…) and brush menus look like the Insert menu: body-size names, icons in a fixed column, shortcuts as keycaps, and a wider More tools menu.
 
 ### Removed
 

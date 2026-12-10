@@ -1,6 +1,6 @@
 # Project folders for MCP drawings
 
-Status: being built on `feat/project-folders`.
+Status: shipped in 0.4.0.
 
 ## Goal
 
