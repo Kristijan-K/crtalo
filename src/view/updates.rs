@@ -153,7 +153,155 @@ fn notes_box(p: &Palette, key: &str, notes: &str) -> El {
         .radius(8.0)
         .fill(p.wash)
         .border(1.0, p.border)
-        .child(scroll_body(key, body(p, notes.trim().to_owned())))
+        .child(scroll_body(key, notes_content(p, notes)))
+}
+
+/// One block of release notes, as the dialog shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum NoteBlock {
+    /// A `## ` section: the version and its date.
+    Version(String),
+    /// A `#`, `###` or `####` heading inside a version.
+    Heading(String),
+    /// A `- ` or `* ` item, with any lines indented under it.
+    Bullet(String),
+    /// Any other line: a paragraph.
+    Text(String),
+}
+
+/// Turns CHANGELOG-style Markdown into blocks for the dialog. Blank lines only separate blocks. When there
+/// is exactly one version section, it is dropped, because the dialog title already names that version.
+pub(super) fn note_blocks(notes: &str) -> Vec<NoteBlock> {
+    let mut blocks: Vec<NoteBlock> = Vec::new();
+    // Whether the last line was a bullet with no blank line after it, so an indented line can join it.
+    let mut open_bullet = false;
+    for raw in notes.lines() {
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            open_bullet = false;
+            continue;
+        }
+        let indented = raw.starts_with(' ') || raw.starts_with('\t');
+        let hashes = trimmed.chars().take_while(|c| *c == '#').count();
+        if hashes > 0 && trimmed[hashes..].starts_with(' ') {
+            let rest = trimmed[hashes..].trim();
+            blocks.push(if hashes == 2 {
+                NoteBlock::Version(version_title(rest))
+            } else {
+                NoteBlock::Heading(clean_inline(rest))
+            });
+            open_bullet = false;
+        } else if let Some(rest) = trimmed
+            .strip_prefix("- ")
+            .or_else(|| trimmed.strip_prefix("* "))
+        {
+            blocks.push(NoteBlock::Bullet(clean_inline(rest.trim())));
+            open_bullet = true;
+        } else if indented && open_bullet {
+            if let Some(NoteBlock::Bullet(item)) = blocks.last_mut() {
+                item.push(' ');
+                item.push_str(&clean_inline(trimmed));
+            }
+        } else {
+            blocks.push(NoteBlock::Text(clean_inline(trimmed)));
+            open_bullet = false;
+        }
+    }
+    let versions = blocks
+        .iter()
+        .filter(|b| matches!(b, NoteBlock::Version(_)))
+        .count();
+    if versions == 1 {
+        blocks.retain(|b| !matches!(b, NoteBlock::Version(_)));
+    }
+    blocks
+}
+
+/// `[0.2.2] - 2026-12-12` becomes `0.2.2 · 2026-12-12`.
+fn version_title(rest: &str) -> String {
+    let text = clean_inline(rest).replace(['[', ']'], "");
+    match text.split_once(" - ") {
+        Some((version, date)) => format!("{} · {}", version.trim(), date.trim()),
+        None => text.trim().to_owned(),
+    }
+}
+
+/// Removes the inline Markdown the dialog cannot show: bold, underscores and code ticks, and link targets
+/// (`[label](url)` becomes `label`). Plain URLs are left as they are.
+fn clean_inline(text: &str) -> String {
+    let linked = strip_links(text);
+    linked.replace("**", "").replace("__", "").replace('`', "")
+}
+
+/// Replaces each `[label](target)` with its label.
+fn strip_links(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        if let Some(close) = after.find(']')
+            && after[close + 1..].starts_with('(')
+            && let Some(end) = after[close + 1..].find(')')
+        {
+            out.push_str(&rest[..open]);
+            out.push_str(&after[..close]);
+            rest = &after[close + 1 + end + 1..];
+        } else {
+            out.push_str(&rest[..open + 1]);
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// The notes as a column of elements. Versions and headings get a gap before them; bullets sit close.
+fn notes_content(p: &Palette, notes: &str) -> El {
+    let blocks = note_blocks(notes);
+    if blocks.is_empty() {
+        return body(p, "No release notes were published for this version.");
+    }
+    let mut content = col().w_full().gap(4.0);
+    for (index, block) in blocks.iter().enumerate() {
+        let apart = index > 0;
+        match block {
+            NoteBlock::Version(version) => {
+                if apart {
+                    content = content.child(el().h(8.0));
+                }
+                content = content.child(
+                    text(version.clone())
+                        .font(p.font_title())
+                        .color(p.ink)
+                        .w_full()
+                        .wrap(),
+                );
+            }
+            NoteBlock::Heading(heading) => {
+                if apart {
+                    content = content.child(el().h(8.0));
+                }
+                content = content.child(small(p, heading.to_uppercase()));
+            }
+            NoteBlock::Bullet(item) => {
+                content = content.child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .px(10.0)
+                        .child(text("•").font(type_::BODY).color(p.ink))
+                        .child(col().grow(1.0).child(body(p, item.clone()))),
+                );
+            }
+            NoteBlock::Text(line) => {
+                if apart {
+                    content = content.child(el().h(4.0));
+                }
+                content = content.child(body(p, line.clone()));
+            }
+        }
+    }
+    content
 }
 
 /// The page when no update is running: the check and what it found.

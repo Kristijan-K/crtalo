@@ -5,7 +5,7 @@ use crate::app::updates::{Available, Check, Run};
 use crate::app::{AppState, Modal};
 use crate::install::manifest::{Channel, Manifest};
 use crate::view;
-use crate::view::updates::last_checked_text;
+use crate::view::updates::{NoteBlock, last_checked_text, note_blocks};
 use rune::{Env, Runtime};
 
 fn rt_sized(s: AppState, w: f32, h: f32) -> Runtime<AppState> {
@@ -331,5 +331,74 @@ fn last_checked_says_today_yesterday_or_the_days() {
     assert_eq!(
         last_checked_text(now - 3 * DAY, now).as_deref(),
         Some("Last checked 3 days ago.")
+    );
+}
+
+fn version(text: &str) -> NoteBlock {
+    NoteBlock::Version(text.into())
+}
+
+fn bullet(text: &str) -> NoteBlock {
+    NoteBlock::Bullet(text.into())
+}
+
+#[test]
+fn a_single_version_heading_is_dropped() {
+    let notes = "## [0.2.2] - 2026-12-12\n\n### Added\n\n- Faster ink.\n";
+    assert_eq!(
+        note_blocks(notes),
+        vec![NoteBlock::Heading("Added".into()), bullet("Faster ink.")]
+    );
+}
+
+#[test]
+fn two_versions_are_both_kept_and_formatted() {
+    let notes =
+        "## [0.3.0] - 2026-12-20\n\n- New thing\n\n## [0.2.2] - 2026-12-12\n\n- Old thing\n";
+    assert_eq!(
+        note_blocks(notes),
+        vec![
+            version("0.3.0 · 2026-12-20"),
+            bullet("New thing"),
+            version("0.2.2 · 2026-12-12"),
+            bullet("Old thing"),
+        ]
+    );
+}
+
+#[test]
+fn headings_bullets_and_inline_markup_are_cleaned() {
+    let notes = "#### Small\n* **Bold** and `code` and __under__\n- See [the guide](https://example.com/guide) or https://example.com\n";
+    assert_eq!(
+        note_blocks(notes),
+        vec![
+            NoteBlock::Heading("Small".into()),
+            bullet("Bold and code and under"),
+            bullet("See the guide or https://example.com"),
+        ]
+    );
+}
+
+#[test]
+fn an_indented_line_joins_the_bullet_above_it() {
+    let notes = "- First item that\n  wraps onto a second line\n- Second\n";
+    assert_eq!(
+        note_blocks(notes),
+        vec![
+            bullet("First item that wraps onto a second line"),
+            bullet("Second"),
+        ]
+    );
+}
+
+#[test]
+fn plain_text_with_no_markdown_is_text() {
+    let notes = "Nothing special here.\nSecond line.\n\n\n";
+    assert_eq!(
+        note_blocks(notes),
+        vec![
+            NoteBlock::Text("Nothing special here.".into()),
+            NoteBlock::Text("Second line.".into()),
+        ]
     );
 }
