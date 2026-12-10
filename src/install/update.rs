@@ -707,6 +707,51 @@ pub fn find_release_candidate(
     Ok(best.map(|(_, candidate)| candidate))
 }
 
+/// True when a release body has nothing a person wrote in it: it is empty, or every line is blank, the
+/// `## What's Changed` heading, a `* ... by @... in ...` pull request line, or the `**Full Changelog**:` line
+/// that GitHub generates with `--generate-notes`.
+pub fn notes_are_generated(body: &str) -> bool {
+    body.lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .all(|line| {
+            line == "## What's Changed"
+                || line.starts_with("**Full Changelog**:")
+                || is_generated_pull_request_line(line)
+        })
+}
+
+/// A pull request line such as `* Fix export by @someone in https://github.com/owner/repo/pull/12`.
+fn is_generated_pull_request_line(line: &str) -> bool {
+    line.strip_prefix("* ")
+        .and_then(|rest| rest.split_once(" by @"))
+        .is_some_and(|(_, after)| after.contains(" in "))
+}
+
+/// The notes to show for a GitHub release. A body a person wrote is kept. A body that is empty or only
+/// generated is replaced by the CHANGELOG.md sections after the installed version, up to `tag`, read at that
+/// tag. When that fetch fails or finds no sections, the body is kept, so a check never fails over notes.
+fn release_notes(
+    releases: &dyn Releases,
+    repo: &str,
+    tag: &str,
+    installed: &str,
+    body: String,
+) -> String {
+    if !notes_are_generated(&body) {
+        return body;
+    }
+    let Some(upto) = parse_tag(tag) else {
+        return body;
+    };
+    let url = format!("https://raw.githubusercontent.com/{repo}/{tag}/CHANGELOG.md");
+    let Ok(text) = releases.fetch_text(&url) else {
+        return body;
+    };
+    let sections = changelog_sections(&text, installed_triple(installed), upto);
+    if sections.is_empty() { body } else { sections }
+}
+
 /// Extracts the lowercase 64-hex sha256 for `filename` from a `SHA256SUMS.txt` file.
 pub fn parse_sha256sums(text: &str, filename: &str) -> Option<String> {
     for line in text.lines() {
@@ -787,7 +832,14 @@ fn plan(
                     std::env::consts::ARCH,
                 )
             }) {
-                Ok(Some(candidate)) => {
+                Ok(Some(mut candidate)) => {
+                    candidate.notes = release_notes(
+                        releases,
+                        &repo,
+                        &candidate.reference,
+                        &manifest.version,
+                        candidate.notes,
+                    );
                     return Ok(Plan {
                         channel,
                         build_dir: manifest
