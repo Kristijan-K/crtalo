@@ -8,6 +8,12 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
+## [Unreleased]
+
+### Changed
+
+- While presenting (F5), the laser pointer is always on: dragging draws a laser trail and a click goes to the next slide. Q no longer toggles a laser, and the presenter bar's Laser button is gone. A presentation never changes the editor's tool, so the tool you had selected before F5 is still selected after Esc. Outside presentation, Q and the toolbar's Laser tool work as before.
+
 ## [0.2.1] - 2026-12-09
 
 ### Added

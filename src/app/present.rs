@@ -2,7 +2,8 @@
 //! full-screen window and reached with the arrow keys, space, a click or the presenter HUD. A
 //! drawing without scenes or frames presents as one slide. The viewport the person was working in
 //! is never changed by a presentation, so leaving it restores it exactly.
-use super::{AppState, Modal, Tool};
+use super::gesture::laser_point_is_far;
+use super::{AppState, Modal};
 use crate::camera::{breathing, ease, glide, viewport_for};
 use crate::geometry;
 use crate::scene::{Document, Element, SlideSettings, Transition, Viewport};
@@ -25,6 +26,11 @@ const HUD_POINTER_GAP: Duration = Duration::from_millis(150);
 const CLICK_SLOP: f32 = 4.0;
 /// Auto-advance waits this long after the last laser point before it resumes.
 const LASER_RESUME: Duration = Duration::from_secs(2);
+
+/// The distance between two window points, in points.
+fn dist(a: [f32; 2], b: [f32; 2]) -> f32 {
+    (b[0] - a[0]).hypot(b[1] - a[1])
+}
 
 /// One slide of a presentation: a scene or frame, or the whole drawing when there is neither.
 #[derive(Clone, Debug, PartialEq)]
@@ -155,6 +161,11 @@ pub struct Presenting {
     replayed: bool,
     /// The last laser point. The clock stays held until LASER_RESUME after it.
     laser_at: Option<Instant>,
+    /// Where the current pointer press began, in window points. None when there is no press or
+    /// it began on the HUD.
+    press: Option<[f32; 2]>,
+    /// The current press has travelled CLICK_SLOP, so it draws a laser stroke rather than a click.
+    lasering: bool,
     /// The last slide's time ran out with Loop off, so the presentation stopped there.
     ended: bool,
 }
@@ -263,6 +274,8 @@ impl AppState {
             paused: false,
             replayed: false,
             laser_at: None,
+            press: None,
+            lasering: false,
             ended: false,
         });
         self.sync_clock(now);
@@ -336,6 +349,8 @@ impl AppState {
             paused: current.paused,
             replayed: current.replayed,
             laser_at: current.laser_at,
+            press: current.press,
+            lasering: current.lasering,
             ended: false,
         });
         self.sync_clock(now);
@@ -623,15 +638,6 @@ impl AppState {
         })
     }
 
-    /// Switches between the laser pointer and selecting while presenting.
-    pub fn toggle_laser(&mut self) {
-        self.tool = if self.tool == Tool::Laser {
-            Tool::Select
-        } else {
-            Tool::Laser
-        };
-    }
-
     /// The viewport the canvas uses while presenting, or None when not presenting.
     pub(super) fn presented_viewport(&self, size: [f32; 2], now: Instant) -> Option<Viewport> {
         let p = self.slideshow.as_ref()?;
@@ -732,7 +738,8 @@ impl AppState {
         moving || (!sticky_end && self.hud_alpha(now).is_some())
     }
 
-    /// Keys while presenting. Laser (Q) toggles; the rest navigate or replay.
+    /// Keys while presenting: they navigate, replay or pause. Other keys, Q included, do nothing,
+    /// and the editor's tool is never changed by a presentation.
     pub(super) fn present_key(&mut self, ev: &KeyEvent) -> bool {
         match &ev.key {
             Key::Right | Key::Down | Key::PageDown | Key::Enter => self.present_next(),
@@ -744,7 +751,6 @@ impl AppState {
             }
             Key::Text(c) if c == " " => self.present_next(),
             Key::Text(c) if c == "r" => self.replay_slide(),
-            Key::Text(c) if c == "q" => self.toggle_laser(),
             Key::Text(c) if c == "p" || c == "P" => self.toggle_pause(),
             Key::Text(c) if c.len() == 1 && c.as_bytes()[0].is_ascii_digit() => {
                 let n = c.parse::<usize>().unwrap_or(1);
@@ -758,8 +764,10 @@ impl AppState {
         true
     }
 
-    /// Pointer input while presenting: a click advances, and the laser draws. Nothing else
-    /// (panning, selecting, editing) reaches the drawing, and a click on the HUD never advances.
+    /// Pointer input while presenting, whatever the editor's tool. A press that travels less than
+    /// CLICK_SLOP is a click and advances, unless it ends on the HUD. A press that travels further
+    /// draws a laser stroke and never advances. Nothing else (panning, selecting, editing) reaches
+    /// the drawing, and a press that starts on the HUD never draws or advances.
     pub(super) fn present_drag(&mut self, drag: &Drag) -> bool {
         if !self.presenting() {
             return false;
@@ -769,26 +777,55 @@ impl AppState {
             .as_ref()
             .and_then(|p| p.hud_rect.get())
             .is_some_and(|r| drag.x >= r[0] && drag.x <= r[2] && drag.y >= r[1] && drag.y <= r[3]);
-        match self.tool {
-            crate::app::Tool::Laser => {
-                if matches!(drag.phase, Phase::Down | Phase::Move) {
-                    let now = Instant::now();
-                    let v = self
-                        .presented_viewport(self.canvas_size, now)
-                        .unwrap_or_default();
-                    let point = [(drag.x - v.pan_x) / v.zoom, (drag.y - v.pan_y) / v.zoom];
-                    self.laser_trail.push((point, now));
+        let here = [drag.x, drag.y];
+        let (press, lasering) = self
+            .slideshow
+            .as_ref()
+            .map_or((None, false), |p| (p.press, p.lasering));
+        match drag.phase {
+            Phase::Down => self.set_press((!on_hud).then_some(here), false),
+            Phase::Move => {
+                let Some(start) = press else {
+                    return true;
+                };
+                if !lasering && dist(start, here) < CLICK_SLOP {
+                    return true;
+                }
+                let now = Instant::now();
+                let v = self
+                    .presented_viewport(self.canvas_size, now)
+                    .unwrap_or_default();
+                let to_world = |[x, y]: [f32; 2]| [(x - v.pan_x) / v.zoom, (y - v.pan_y) / v.zoom];
+                if !lasering {
+                    // The stroke starts where the press did, then follows the pointer.
+                    self.set_press(Some(start), true);
+                    self.laser_trail.push((to_world(start), now));
+                    self.laser_point(now);
+                }
+                let world = to_world(here);
+                let last = self.laser_trail.last().map(|(last, _)| *last);
+                if laser_point_is_far(last, world, v.zoom) {
+                    self.laser_trail.push((world, now));
                     self.laser_point(now);
                 }
             }
-            _ => {
-                if matches!(drag.phase, Phase::Up) && !on_hud && drag.dx.hypot(drag.dy) < CLICK_SLOP
-                {
+            Phase::Up => {
+                let was_click = press.is_some_and(|s| !lasering && dist(s, here) < CLICK_SLOP);
+                self.set_press(None, false);
+                if was_click && !on_hud {
                     self.present_next();
                 }
             }
         }
         true
+    }
+
+    /// Records where the current press began and whether it has become a laser stroke.
+    fn set_press(&mut self, press: Option<[f32; 2]>, lasering: bool) {
+        if let Some(p) = self.slideshow.as_mut() {
+            p.press = press;
+            p.lasering = lasering;
+        }
     }
 
     /// Replays the contents of the current slide: the elements that belong to its scene. A drawing
@@ -1104,13 +1141,16 @@ mod tests {
     }
 
     #[test]
-    fn q_toggles_the_laser_and_r_replays_the_slide() {
+    fn q_leaves_the_tool_alone_and_r_replays_the_slide() {
         let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.tool = Tool::Select;
         s.start_presenting(&mut Tx::default());
         s.present_key(&key(Key::Text("q".into())));
-        assert_eq!(s.tool, Tool::Laser);
-        s.present_key(&key(Key::Text("q".into())));
-        assert_eq!(s.tool, Tool::Select);
+        assert_eq!(
+            s.tool,
+            Tool::Select,
+            "Q no longer changes the tool while presenting"
+        );
         s.present_key(&key(Key::Text("r".into())));
         assert!(matches!(s.modal, Modal::Replay));
         assert!(s.presenting(), "a replay stays inside the presentation");
@@ -1343,15 +1383,74 @@ mod tests {
     }
 
     #[test]
-    fn the_laser_key_still_reaches_the_editor_while_presenting() {
-        let s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+    fn q_while_presenting_keeps_the_tool_and_the_presentation_running() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.tool = Tool::Select;
         let mut rt = rt_for(s);
         rt.key(key(Key::Function(5)));
         rt.frame(0.016);
         rt.key(key(Key::Text("q".into())));
         rt.frame(0.016);
-        assert_eq!(rt.state.tool, crate::app::Tool::Laser);
+        assert_eq!(rt.state.tool, Tool::Select);
         assert!(rt.state.presenting());
+    }
+
+    #[test]
+    fn a_click_while_presenting_advances_and_draws_no_laser() {
+        let mut rt = rt_for(deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]));
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+        rt.pointer_down(600.0, 300.0);
+        rt.pointer_up(600.0, 300.0);
+        rt.frame(0.016);
+        assert_eq!(index_of(&rt.state), 1);
+        assert!(
+            rt.state.laser_trail.is_empty(),
+            "a click adds no trail points"
+        );
+    }
+
+    #[test]
+    fn a_drag_while_presenting_draws_a_laser_holds_the_clock_and_does_not_advance() {
+        let mut rt = rt_for(deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]));
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+        rt.pointer_down(300.0, 300.0);
+        rt.pointer_move(320.0, 300.0);
+        rt.pointer_move(350.0, 300.0);
+        rt.pointer_up(350.0, 300.0);
+        rt.frame(0.016);
+        assert!(rt.state.laser_trail.len() >= 2, "the drag leaves a trail");
+        let p = rt.state.slideshow.as_ref().expect("presenting");
+        assert!(p.laser_at.is_some(), "the laser holds the clock");
+        assert_eq!(index_of(&rt.state), 0, "a laser stroke never advances");
+    }
+
+    #[test]
+    fn a_drag_while_presenting_ignores_the_editor_tool() {
+        let mut s = deck(&[("a", 0.0, 0.0), ("b", 400.0, 0.0)]);
+        s.tool = Tool::Rect;
+        let mut rt = rt_for(s);
+        rt.key(key(Key::Function(5)));
+        rt.frame(0.016);
+        let elements = rt.state.store.document.elements.len();
+        rt.pointer_down(300.0, 300.0);
+        rt.pointer_move(350.0, 300.0);
+        rt.pointer_up(350.0, 300.0);
+        rt.frame(0.016);
+        assert!(!rt.state.laser_trail.is_empty(), "the drag draws a laser");
+        assert_eq!(
+            rt.state.store.document.elements.len(),
+            elements,
+            "no element is created"
+        );
+        assert_eq!(index_of(&rt.state), 0);
+        rt.state.stop_presenting(&mut Tx::default());
+        assert_eq!(
+            rt.state.tool,
+            Tool::Rect,
+            "presenting leaves the editor's tool alone"
+        );
     }
 
     #[test]

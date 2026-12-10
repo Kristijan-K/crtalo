@@ -2,7 +2,7 @@
 //! auto-hiding presenter HUD, and the replay's hint. The matte is drawn with `canvas`, so it is
 //! purely visual and never blocks a click or a drag from reaching the drawing.
 use super::{Palette, button, panel, small};
-use crate::app::{AppState, HudClock, Modal, Tool};
+use crate::app::{AppState, HudClock, Modal};
 use rune::tok::type_;
 use rune::{Color, El, Shape, canvas, col, el, row, text};
 use std::time::Instant;
@@ -56,7 +56,7 @@ fn matte(rect: [f32; 4], w: f32, h: f32, p: &Palette) -> Option<El> {
 }
 
 /// A HUD button: a glyph or short label, muted (and inert-looking) at an end of the deck, and
-/// marked active for the laser toggle.
+/// marked active while it is on, as Play and Loop are.
 fn hud_button(
     p: &Palette,
     label: &str,
@@ -135,7 +135,6 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
     } else {
         "Pause auto-advance (P)"
     };
-    let laser = s.tool == Tool::Laser;
     let bar = row()
         .gap(4.0)
         .items_center()
@@ -148,7 +147,7 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
         )
         .child(
             // The counter gives way first: it takes what the fixed controls leave and truncates,
-            // so a long scene label can never push Loop, Replay, Laser or Exit out of the HUD.
+            // so a long scene label can never push Loop, Replay or Exit out of the HUD.
             col()
                 .grow(1.0)
                 .min_w(0.0)
@@ -234,17 +233,6 @@ pub(super) fn overlay(root: El, s: &AppState, w: f32, h: f32, p: &Palette) -> El
                 "Replay this scene (R)",
             )
             .on_press(|s: &mut AppState| s.replay_slide()),
-        )
-        .child(
-            hud_button(
-                p,
-                "Laser",
-                "present-laser",
-                laser,
-                true,
-                "Laser pointer (Q)",
-            )
-            .on_press(|s: &mut AppState| s.toggle_laser()),
         )
         .child(
             hud_button(
