@@ -1,8 +1,11 @@
 //! The in-app side of updates: Help and Settings lead to the Updates dialog, which checks for a newer
-//! build only when the person asks, shows the progress of an update, and offers a restart once an
-//! installed update is waiting. The update itself runs as a child process of the launcher, so closing
-//! this window never interrupts it. See distribution-and-updates.md, section 7 and contract 16.3.
-//! Nothing here touches the network on its own. The only timer reads the manifest's modification time.
+//! build when the person asks, shows the progress of an update, and offers a restart once an
+//! installed update is waiting. When the window opens, it also checks once a day. A newer build found
+//! that way opens the dialog if the window is free, or shows a pill in the top bar if it is busy.
+//! The update itself runs as a child process of the launcher, so closing this window never interrupts
+//! it. See distribution-and-updates.md, section 7 and contract 16.3.
+//! The only timer reads the manifest's modification time. The launch check is the only check that
+//! runs without the person asking.
 use super::{AppState, Modal};
 use crate::ai::{self, SharedWake};
 use crate::install::manifest::{self, Manifest};
@@ -16,10 +19,12 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// How often an open window looks at the manifest's modification time.
 pub const LOOK_EVERY: Duration = Duration::from_secs(30);
+/// How long the launch check waits after the last check before it runs again.
+pub const AUTO_CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
 /// The phases the updater reports, in the order it runs them.
 pub const PHASES: [&str; 8] = [
     "fetch",
@@ -133,6 +138,44 @@ pub enum Check {
     UpToDate,
     Available(Available),
     Failed(String),
+}
+
+/// What the launch check's result does to the window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AutoOutcome {
+    /// The window is free, so the Updates dialog opens with the newer version.
+    Open,
+    /// The person is busy, so the top bar shows a pill that opens the dialog when clicked.
+    Pill,
+    /// Nothing is shown: the check failed, no newer version exists, or the person skipped this version.
+    Quiet,
+}
+
+/// How long the launch check waits before it runs again. The check is due when it is switched on and
+/// the last check is a day old or more. A last check of 0 means never. A last check in the future,
+/// from a clock that was set back, also counts as due, so a wrong clock cannot stop checks for good.
+pub fn auto_check_due(enabled: bool, last_check_secs: u64, now_secs: u64) -> bool {
+    if !enabled {
+        return false;
+    }
+    last_check_secs == 0
+        || now_secs < last_check_secs
+        || now_secs - last_check_secs >= AUTO_CHECK_EVERY.as_secs()
+}
+
+/// Decides what a launch check's result does. Only a newer version that the person has not skipped is
+/// shown: in the dialog when the window is free, and in the pill otherwise. Everything else is quiet.
+pub fn auto_outcome(check: &Check, skipped: &str, free: bool) -> AutoOutcome {
+    match check {
+        Check::Available(a) if a.version != skipped => {
+            if free {
+                AutoOutcome::Open
+            } else {
+                AutoOutcome::Pill
+            }
+        }
+        _ => AutoOutcome::Quiet,
+    }
 }
 
 /// Where an update stands.
@@ -318,6 +361,15 @@ pub struct UpdateState {
     last_look: Option<Instant>,
     /// A restart waiting for this window to close: the launcher and its arguments.
     relaunch: Option<(PathBuf, Vec<String>)>,
+    /// The current or last check was started by the launch check, not by the person.
+    pub auto: bool,
+    /// A newer version the launch check found while the window was busy. The top-bar pill shows it
+    /// until the person opens it.
+    pub offer: Option<String>,
+    /// The release being installed, kept so its notes can be shown once the update is done.
+    pub installing: Option<Available>,
+    /// Whether the launch check has been considered in this window session.
+    auto_started: bool,
     events: Sender<Event>,
     inbox: Receiver<Event>,
     spawn: Spawner,
@@ -355,6 +407,10 @@ impl UpdateState {
             seen_mtime: None,
             last_look: None,
             relaunch: None,
+            auto: false,
+            offer: None,
+            installing: None,
+            auto_started: false,
             events,
             inbox,
             spawn,
@@ -514,6 +570,9 @@ impl UpdateState {
         let Some(launcher) = self.launcher() else {
             return;
         };
+        if let Check::Available(available) = &self.check {
+            self.installing = Some(available.clone());
+        }
         self.run = Run::Starting;
         let spawn = self.spawn.clone();
         let waker = self.waker.clone();
@@ -543,6 +602,18 @@ impl UpdateState {
     }
 }
 
+/// Writes the settings file. Tests skip the write, so they never change the person's settings.
+#[cfg(not(test))]
+fn persist(settings: &ai::Settings) -> Result<(), String> {
+    settings.save()
+}
+
+/// Tests keep the settings in memory only. See the non-test version above.
+#[cfg(test)]
+fn persist(_settings: &ai::Settings) -> Result<(), String> {
+    Ok(())
+}
+
 impl AppState {
     /// Opens the Updates dialog. It reads the manifest again but checks nothing on its own.
     pub fn open_updates(&mut self) {
@@ -553,6 +624,111 @@ impl AppState {
     /// Check now: asks the installed launcher whether a newer build exists.
     pub fn check_for_updates(&mut self) {
         self.updates.start_check();
+    }
+
+    /// Check now, from Settings or Help: opens the Updates dialog and checks at once. The check is the
+    /// person's, so the result is shown in the dialog and never as a pill. A check already running, or an
+    /// update in progress, is left to finish.
+    // The Updates views call this in the next change; until then nothing does.
+    #[allow(dead_code)]
+    pub fn check_now(&mut self) {
+        self.updates.reload_manifest();
+        self.modal = Modal::Updates;
+        self.updates.auto = false;
+        self.updates.offer = None;
+        if matches!(self.updates.check, Check::Checking)
+            || matches!(self.updates.run, Run::Starting | Run::Running { .. })
+        {
+            return;
+        }
+        self.updates.start_check();
+    }
+
+    /// The pill's click: opens the Updates dialog with the newer version the launch check found. The
+    /// pill goes away, and the check stays as it was.
+    // The Updates views call this in the next change; until then nothing does.
+    #[allow(dead_code)]
+    pub fn open_offer(&mut self) {
+        self.updates.offer = None;
+        self.modal = Modal::Updates;
+    }
+
+    /// Skip this version: the launch check stays quiet about it from now on. Clears the pill and closes
+    /// the dialog. Does nothing unless a newer version was found.
+    // The Updates views call this in the next change; until then nothing does.
+    #[allow(dead_code)]
+    pub fn skip_update(&mut self) {
+        let Check::Available(available) = &self.updates.check else {
+            return;
+        };
+        self.settings.skipped_update = available.version.clone();
+        if let Err(e) = persist(&self.settings) {
+            self.error = Some(format!("Settings: {e}"));
+        }
+        self.updates.offer = None;
+        self.modal = Modal::None;
+    }
+
+    /// Turns the launch check on or off and saves the choice. The setting is kept only when it saves.
+    // The Updates views call this in the next change; until then nothing does.
+    #[allow(dead_code)]
+    pub fn toggle_update_check(&mut self) {
+        let mut next = self.settings.clone();
+        next.update_check_on_launch = !next.update_check_on_launch;
+        match persist(&next) {
+            Ok(()) => self.settings = next,
+            Err(e) => self.error = Some(format!("Settings: {e}")),
+        }
+    }
+
+    /// Cancel: closes the Updates dialog. Nothing is kept, so a newer version found by the launch check
+    /// is not shown in the top bar afterwards.
+    // The Updates views call this in the next change; until then nothing does.
+    #[allow(dead_code)]
+    pub fn dismiss_updates(&mut self) {
+        self.modal = Modal::None;
+    }
+
+    /// Runs the launch check once per window session, when it is due. It does nothing for a snapshot, for a
+    /// window that reads no install, or for an install with no launcher. Its result is applied by
+    /// `apply_auto_check`, once the check has finished.
+    fn auto_check(&mut self, now: SystemTime) {
+        if self.updates.auto_started {
+            return;
+        }
+        self.updates.auto_started = true;
+        if self.snapshot_only || !self.updates.watches() || self.updates.launcher().is_none() {
+            return;
+        }
+        let secs = now.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        if !auto_check_due(
+            self.settings.update_check_on_launch,
+            self.settings.last_update_check,
+            secs,
+        ) {
+            return;
+        }
+        self.updates.auto = true;
+        self.updates.start_check();
+        self.settings.last_update_check = secs;
+        // A save error is not shown: the next launch simply checks again.
+        let _ = persist(&self.settings);
+    }
+
+    /// Applies the result of the launch check. The dialog opens when the window is free, the pill is set
+    /// when it is busy, and a failed check or a skipped version is dropped without a word.
+    fn apply_auto_check(&mut self) {
+        let free = self.modal == Modal::None && self.slideshow.is_none();
+        match auto_outcome(&self.updates.check, &self.settings.skipped_update, free) {
+            AutoOutcome::Open => self.modal = Modal::Updates,
+            AutoOutcome::Pill => {
+                self.updates.offer = match &self.updates.check {
+                    Check::Available(available) => Some(available.version.clone()),
+                    _ => None,
+                };
+            }
+            AutoOutcome::Quiet => self.updates.check = Check::Idle,
+        }
     }
 
     /// Update now: starts the update, unless one is already running.
@@ -599,7 +775,12 @@ impl AppState {
 
     /// Applies what the update threads reported and looks at the manifest. Returns true to redraw.
     pub fn poll_updates(&mut self, now: Instant, tx: &mut Tx) -> bool {
+        self.auto_check(SystemTime::now());
+        let was_checking = self.updates.check == Check::Checking;
         let drained = self.updates.drain();
+        if self.updates.auto && was_checking && self.updates.check != Check::Checking {
+            self.apply_auto_check();
+        }
         let looked = self.updates.tick(now);
         if self.updates.watches() && !self.snapshot_only {
             tx.wake_after(LOOK_EVERY);
@@ -912,5 +1093,247 @@ mod tests {
         assert!(!state.tick(Instant::now()));
         state.start_check();
         assert_eq!(state.check, Check::Idle, "no launcher, so nothing starts");
+    }
+
+    fn newer() -> Check {
+        Check::Available(Available {
+            version: "0.5.0".into(),
+            reference: "v0.5.0".into(),
+            commit: "e4f5a6b".into(),
+            notes: "## 0.5.0\n- Faster exports".into(),
+        })
+    }
+
+    /// A window state that reads a launcher from a recorded install, with a recorded spawner. The
+    /// window is watched, so the launch check can run, but nothing is read from disk.
+    fn app_with_launcher(output: &'static str) -> AppState {
+        let env = PathEnv {
+            crtalo_home: Some(PathBuf::from("/crtalo-update-test/home")),
+            xdg_runtime_dir: Some(PathBuf::from("/crtalo-update-test/runtime")),
+            ..Default::default()
+        };
+        let dirs = crate::paths::resolve(&env, Platform::Linux).unwrap();
+        let mut state = crate::app::tests::state();
+        // The test state is a snapshot, which never runs the launch check. A live window is not.
+        state.snapshot_only = false;
+        state.updates =
+            UpdateState::with_spawner(Some(dirs), Arc::new(Mutex::new(None)), recorded(output));
+        state
+            .updates
+            .set_installed(Some(installed_at("/opt/od/crtalo")));
+        state
+    }
+
+    /// Like `app_with_launcher`, but the window reads no install. Opening the dialog then keeps the
+    /// launcher it was given, because a manifest read would find none.
+    fn app_reading_no_install(output: &'static str) -> AppState {
+        let mut state = app_with_launcher(output);
+        state.updates =
+            UpdateState::with_spawner(None, Arc::new(Mutex::new(None)), recorded(output));
+        state
+            .updates
+            .set_installed(Some(installed_at("/opt/od/crtalo")));
+        state
+    }
+
+    /// Runs the launch check the way the window does, with the recorded output, and applies its result
+    /// once the check has left Checking.
+    fn finish_auto_check(state: &mut AppState) {
+        state.updates.auto = true;
+        state.updates.check = Check::Checking;
+        let output = check_output(&state.updates.spawn, Path::new("/opt/od/crtalo"));
+        state.updates.apply(Event::Check(output));
+        state.apply_auto_check();
+    }
+
+    #[test]
+    fn the_launch_check_is_due_when_enabled_and_a_day_has_passed() {
+        let now = 2_000_000_000;
+        assert!(!auto_check_due(false, 0, now), "switched off");
+        assert!(auto_check_due(true, 0, now), "never checked");
+        assert!(!auto_check_due(true, now - 23 * 3600, now), "23 hours ago");
+        assert!(auto_check_due(true, now - 25 * 3600, now), "25 hours ago");
+        assert!(
+            auto_check_due(true, now - AUTO_CHECK_EVERY.as_secs(), now),
+            "exactly a day ago"
+        );
+        assert!(
+            auto_check_due(true, now + 3600, now),
+            "a last check in the future, from a clock that was set back"
+        );
+    }
+
+    #[test]
+    fn a_newer_version_opens_or_waits_and_everything_else_is_quiet() {
+        assert_eq!(auto_outcome(&newer(), "", true), AutoOutcome::Open);
+        assert_eq!(auto_outcome(&newer(), "", false), AutoOutcome::Pill);
+        assert_eq!(auto_outcome(&newer(), "0.5.0", true), AutoOutcome::Quiet);
+        assert_eq!(auto_outcome(&newer(), "0.5.0", false), AutoOutcome::Quiet);
+        assert_eq!(auto_outcome(&Check::UpToDate, "", true), AutoOutcome::Quiet);
+        assert_eq!(
+            auto_outcome(&Check::Failed("offline".into()), "", false),
+            AutoOutcome::Quiet
+        );
+        assert_eq!(auto_outcome(&Check::Idle, "", true), AutoOutcome::Quiet);
+    }
+
+    #[test]
+    fn starting_an_update_keeps_the_release_being_installed_after_it_is_done() {
+        let mut state = UpdateState::with_spawner(None, Arc::new(Mutex::new(None)), recorded(""));
+        state.set_installed(Some(installed_at("/opt/od/crtalo")));
+        state.apply(Event::Check(Ok(AVAILABLE.into())));
+        state.start_update();
+        assert_eq!(
+            state.installing.as_ref().map(|a| a.version.as_str()),
+            Some("0.5.0")
+        );
+        state.apply_line(DONE);
+        assert!(matches!(state.run, Run::Done { .. }));
+        assert_eq!(
+            state.installing.as_ref().map(|a| a.notes.as_str()),
+            Some("## 0.5.0\n- Faster exports"),
+            "the notes stay for the What's new view"
+        );
+    }
+
+    #[test]
+    fn the_launch_check_runs_once_per_session_when_due() {
+        let mut state = app_with_launcher(AVAILABLE);
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        state.auto_check(now);
+        assert!(state.updates.auto);
+        assert_eq!(state.updates.check, Check::Checking);
+        assert_eq!(state.settings.last_update_check, 1_000_000);
+
+        state.updates.check = Check::Idle;
+        state.auto_check(now + Duration::from_secs(60));
+        assert_eq!(
+            state.updates.check,
+            Check::Idle,
+            "a second look in the same session starts nothing"
+        );
+    }
+
+    #[test]
+    fn the_launch_check_waits_when_it_is_off_or_not_yet_due() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_000_000);
+        let mut off = app_with_launcher(AVAILABLE);
+        off.settings.update_check_on_launch = false;
+        off.auto_check(now);
+        assert_eq!(off.updates.check, Check::Idle);
+        assert!(!off.updates.auto);
+
+        let mut recent = app_with_launcher(AVAILABLE);
+        recent.settings.last_update_check = 1_000_000 - 3600;
+        recent.auto_check(now);
+        assert_eq!(recent.updates.check, Check::Idle);
+        assert_eq!(recent.settings.last_update_check, 1_000_000 - 3600);
+    }
+
+    #[test]
+    fn an_auto_check_result_opens_the_dialog_when_the_window_is_free() {
+        let mut state = app_with_launcher(AVAILABLE);
+        finish_auto_check(&mut state);
+        assert_eq!(state.modal, Modal::Updates);
+        assert_eq!(state.updates.offer, None);
+        assert!(matches!(state.updates.check, Check::Available(ref a) if a.version == "0.5.0"));
+    }
+
+    #[test]
+    fn an_auto_check_result_waits_behind_the_pill_while_another_dialog_is_open() {
+        let mut state = app_with_launcher(AVAILABLE);
+        state.modal = Modal::Help;
+        finish_auto_check(&mut state);
+        assert_eq!(
+            state.modal,
+            Modal::Help,
+            "the busy person is not interrupted"
+        );
+        assert_eq!(state.updates.offer.as_deref(), Some("0.5.0"));
+
+        state.open_offer();
+        assert_eq!(state.modal, Modal::Updates);
+        assert_eq!(state.updates.offer, None, "the pill goes away when opened");
+        assert!(matches!(state.updates.check, Check::Available(_)));
+    }
+
+    #[test]
+    fn an_auto_check_stays_quiet_for_a_skipped_version_a_failure_or_no_update() {
+        let mut skipped = app_with_launcher(AVAILABLE);
+        skipped.settings.skipped_update = "0.5.0".into();
+        finish_auto_check(&mut skipped);
+        assert_eq!(skipped.modal, Modal::None);
+        assert_eq!(skipped.updates.offer, None);
+        assert_eq!(skipped.updates.check, Check::Idle);
+
+        let mut up_to_date = app_with_launcher(UP_TO_DATE);
+        finish_auto_check(&mut up_to_date);
+        assert_eq!(up_to_date.modal, Modal::None);
+        assert_eq!(up_to_date.updates.check, Check::Idle);
+
+        let mut offline = app_with_launcher(OFFLINE);
+        finish_auto_check(&mut offline);
+        assert_eq!(offline.modal, Modal::None);
+        assert_eq!(offline.updates.check, Check::Idle);
+    }
+
+    #[test]
+    fn check_now_opens_the_dialog_and_checks_as_the_person_not_the_launch() {
+        let mut state = app_reading_no_install(AVAILABLE);
+        state.updates.auto = true;
+        state.updates.offer = Some("0.5.0".into());
+        state.check_now();
+        assert_eq!(state.modal, Modal::Updates);
+        assert!(!state.updates.auto);
+        assert_eq!(state.updates.offer, None);
+        assert_eq!(state.updates.check, Check::Checking);
+
+        state.check_now();
+        assert_eq!(
+            state.updates.check,
+            Check::Checking,
+            "a check already running is left to finish"
+        );
+    }
+
+    #[test]
+    fn skipping_a_version_closes_the_dialog_and_keeps_the_choice() {
+        let mut state = app_with_launcher(AVAILABLE);
+        finish_auto_check(&mut state);
+        assert_eq!(state.modal, Modal::Updates);
+        state.skip_update();
+        assert_eq!(state.settings.skipped_update, "0.5.0");
+        assert_eq!(state.modal, Modal::None);
+        assert_eq!(state.updates.offer, None);
+
+        finish_auto_check(&mut state);
+        assert_eq!(state.modal, Modal::None, "the skipped version stays quiet");
+    }
+
+    #[test]
+    fn skipping_does_nothing_without_a_newer_version() {
+        let mut state = app_with_launcher(UP_TO_DATE);
+        state.updates.check = Check::UpToDate;
+        state.skip_update();
+        assert_eq!(state.settings.skipped_update, "");
+    }
+
+    #[test]
+    fn the_launch_check_can_be_switched_off_and_on_again() {
+        let mut state = app_with_launcher(AVAILABLE);
+        state.toggle_update_check();
+        assert!(!state.settings.update_check_on_launch);
+        state.toggle_update_check();
+        assert!(state.settings.update_check_on_launch);
+    }
+
+    #[test]
+    fn cancel_closes_the_dialog_and_leaves_nothing_behind() {
+        let mut state = app_with_launcher(AVAILABLE);
+        finish_auto_check(&mut state);
+        state.dismiss_updates();
+        assert_eq!(state.modal, Modal::None);
+        assert_eq!(state.updates.offer, None);
+        assert_eq!(state.settings.skipped_update, "");
     }
 }
