@@ -8,6 +8,21 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
+## [Unreleased]
+
+### Changed
+
+- **File > Embed images in file** is now **File > Single file**, the same name as the box in Save As. Both set one per-drawing setting: while it is on (✓), every save, version and recovery copy keeps the images inside the drawing file. Resting the pointer on it explains what it does and that older builds can't open these files. Turning it on or off is still one undo step.
+
+### Removed
+
+- **File > Save as single file…** and its shortcut Ctrl+Alt+Shift+S. Tick **Single file** in Save As (Ctrl+Shift+S) instead; the box starts as the drawing's own setting. Ctrl+Alt+Shift+S now does nothing, and Ctrl+Alt+S still saves a named version.
+- The Ctrl+Shift+I shortcut for embedding images. **File > Single file** has no shortcut.
+
+### Upgrade notes
+
+- Nothing to do. Drawings keep their Single file setting; only the menu item's name and two shortcuts changed.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added

@@ -608,11 +608,6 @@ impl AppState {
         self.open_files(FilesMode::Save, self.store.document.embed_assets, tx);
     }
 
-    /// File > Save as single file: Save As with "Single file" ticked.
-    pub fn save_as_single(&mut self, tx: &mut Tx) {
-        self.open_files(FilesMode::Save, true, tx);
-    }
-
     fn open_files(&mut self, mode: FilesMode, embed: bool, tx: &mut Tx) {
         if mode == FilesMode::Save {
             self.settle_text();

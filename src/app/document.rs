@@ -319,7 +319,8 @@ impl AppState {
         Ok(())
     }
 
-    /// File > Embed images in file: turns the setting on or off for this drawing.
+    /// File > Single file: turns the setting on or off for this drawing. Save As's Single file box
+    /// sets the same flag.
     pub fn toggle_embed_images(&mut self) {
         self.settle_text();
         if self.gesture.is_some() || self.modal != Modal::None {
