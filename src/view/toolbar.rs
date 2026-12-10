@@ -1162,15 +1162,10 @@ fn recent_row(p: &Palette, i: usize, preview: &Preview, thumbs: Option<&Assets>,
         )
 }
 
-/// What File > Single file does, shown when the pointer rests on it.
-pub(super) const SINGLE_FILE_HELP: &str = "Keep the images inside the drawing file, so the file alone is the whole drawing. Every save, version and recovery copy embeds them. Older Crtalo builds can't open these files (version 3).";
-
-/// The compact file menu under the title: New, Open, the recent drawings, Save, Save as, Single
-/// file, and Export. `embed` is whether the drawing keeps its images in its file, shown as a check.
+/// The compact file menu under the title: New, Open, the recent drawings, Save, Save as, and Export.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn file_menu(
     p: &Palette,
-    embed: bool,
     scenes: bool,
     auto_advance: bool,
     controls: crate::scene::PresentControls,
@@ -1224,22 +1219,6 @@ pub(super) fn file_menu(
                 s.save_as(tx);
             },
         ))
-        .child(
-            item(
-                "menu-embed-images",
-                if embed {
-                    "✓ Single file"
-                } else {
-                    "Single file"
-                },
-                "",
-            )
-            .help(SINGLE_FILE_HELP)
-            .on_press(|s: &mut AppState| {
-                s.popover = None;
-                s.toggle_embed_images();
-            }),
-        )
         .child(
             item(
                 "menu-show-scenes",

@@ -217,7 +217,6 @@ fn catalog_covers_every_skill_the_tutorials_promise() {
         "chat-mcp",
         "live-window",
         "file-dialog",
-        "single-file",
         "history-versions",
         "autosave-recovery",
         "replay-drawing",

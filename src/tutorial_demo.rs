@@ -538,7 +538,6 @@ fn built_in(tutorial_id: &str) -> Document {
         "export-replay" => export_replay(tutorial_id),
         "headless-export" => headless_export(tutorial_id),
         "file-dialog" => file_dialog(tutorial_id),
-        "single-file" => single_file(tutorial_id),
         "history-versions" => history_versions(tutorial_id),
         "autosave-recovery" => autosave_recovery(tutorial_id),
         "chat-mcp" => chat_mcp(tutorial_id),
@@ -2256,7 +2255,7 @@ fn export_drawing(id: &str) -> Document {
         70.0,
         310.0,
         500.0,
-        "Choose the size, the pace and whether to embed images.",
+        "Choose the size and the pace.",
         13.0,
     );
     d
@@ -2351,42 +2350,6 @@ fn file_dialog(id: &str) -> Document {
         120.0,
         40.0,
         "Open",
-    );
-    d
-}
-
-fn single_file(id: &str) -> Document {
-    let mut d = base("A single file");
-    frame(
-        &mut d,
-        &id_of(id, "file"),
-        170.0,
-        100.0,
-        300.0,
-        240.0,
-        "drawing.rune-canvas.json",
-    );
-    for i in 0..3 {
-        boxed(
-            &mut d,
-            &id_of(id, &format!("row-{i}")),
-            200.0,
-            160.0 + i as f32 * 48.0,
-            240.0,
-            30.0,
-            "#f1f3f5",
-            "#dee2e6",
-            "",
-        );
-    }
-    text(
-        &mut d,
-        &id_of(id, "hint"),
-        170.0,
-        356.0,
-        400.0,
-        "Images travel inside the same file.",
-        13.0,
     );
     d
 }

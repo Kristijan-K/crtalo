@@ -340,7 +340,7 @@ impl AppState {
             self.error = Some(e);
             return;
         }
-        let blank = match Store::new(Default::default()) {
+        let blank = match Store::new(super::document::new_drawing()) {
             Ok(store) => store,
             Err(e) => {
                 self.error = Some(e);
@@ -589,7 +589,7 @@ mod tests {
         let path = dir.join("drawing.rune-canvas.json");
         let mut s = super::super::tests::state();
         s.insert("rect");
-        s.save_named(path.clone(), false).unwrap();
+        s.save_named(path.clone()).unwrap();
         s.insert("ellipse");
         let latest = s.store.document.clone();
         crate::app::document::keep_unsaved_work(&mut s, &[dir.join("unused")]).unwrap();
@@ -606,7 +606,7 @@ mod tests {
         let path = dir.join("drawing.rune-canvas.json");
         let mut s = super::super::tests::state();
         s.insert("rect");
-        s.save_named(path.clone(), false).unwrap();
+        s.save_named(path.clone()).unwrap();
         let mut outside = s.store.document.clone();
         outside.meta.title = "Outside".into();
         std::fs::write(&path, serde_json::to_vec(&outside).unwrap()).unwrap();
