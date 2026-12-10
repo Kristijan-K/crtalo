@@ -37,10 +37,11 @@ mod stamp;
 mod state;
 pub mod tidy;
 mod timeline_edit;
+mod work_mode;
 
 pub use args::Problems;
 pub use draft::{Change, Draft, Edit, Scope};
-pub use schema::{guide, instructions, prompt, prompts, system, tools};
+pub use schema::{editor_system, guide, instructions, prompt, prompts, tools};
 pub use stamp::stamp_listing;
 
 use crate::scene::{Document, Hand};
@@ -58,6 +59,35 @@ pub enum Profile {
     /// An open window that a chat was allowed to draw in.
     Live,
 }
+
+/// Every editing tool of the editor agent, whatever its working mode. Session tools (canvas_open,
+/// list, export and so on) are not here: the editor works on the drawing already open in the window.
+/// `read_skill` and `set_mode` belong to the agent itself.
+pub const EDITOR_TOOLS: &[&str] = &[
+    "get_state",
+    "look",
+    "draw",
+    "fill",
+    "letter",
+    "shapes",
+    "diagram",
+    "revise",
+    "edit_content",
+    "place",
+    "picture",
+    "generate_image",
+    "pins",
+    "callouts",
+    "scenes",
+    "stamps",
+    "layout_align",
+    "tidy",
+    "timeline_edit",
+    "chart_edit",
+    "finish",
+    "read_skill",
+    "set_mode",
+];
 
 /// What a person asked for. Each mode has its own instructions, tools and scope.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -83,11 +113,6 @@ impl Mode {
             Mode::Diagram => "diagram",
             Mode::Tidy => "tidy",
         }
-    }
-
-    /// The OpenCode agent that runs this mode.
-    pub fn agent(self) -> String {
-        format!("crtalo-{}", self.name())
     }
 
     /// Picks a mode for a request that did not choose one.
@@ -483,14 +508,21 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
             );
         }
     }
-    if matches!(draft.profile, Profile::Editor | Profile::Live)
-        && !legacy
-        && !draft.mode.allowed().contains(&name)
-    {
+    // The editor agent has every editing tool in any working mode. A live run keeps the mode's list,
+    // so it cannot reach set_mode or read_skill, which are not in any mode's list.
+    let offered = match draft.profile {
+        Profile::Headless => true,
+        Profile::Editor => EDITOR_TOOLS.contains(&name),
+        Profile::Live => draft.mode.allowed().contains(&name),
+    };
+    if !legacy && !offered {
+        let list = match draft.profile {
+            Profile::Editor => EDITOR_TOOLS.join(", "),
+            _ => draft.mode.allowed().join(", "),
+        };
         return ToolResult::error(format!(
-            "{name} is not available in {} mode. Use: {}",
+            "{name} is not available in {} mode. Use: {list}",
             draft.mode.name(),
-            draft.mode.allowed().join(", ")
         ));
     }
     // A drawing that a newer build wrote is viewable, never editable: the same refusal the editor
@@ -526,6 +558,8 @@ pub fn call(draft: &mut Draft, name: &str, arguments: &Value, host: &mut dyn Hos
         "canvas_get_state" => state::legacy_get_state(draft, &arguments),
         "canvas_layout_align" => shapes::layout_align(draft, &arguments, host, false),
         "canvas_apply_patch" => state::legacy_apply_patch(draft, &arguments, host),
+        "read_skill" => work_mode::read_skill(&arguments),
+        "set_mode" => work_mode::set_mode(draft, &arguments),
         other => Ok(ToolResult::error(format!("Unknown tool {other}"))),
     };
     match result {
