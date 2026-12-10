@@ -96,6 +96,9 @@ fn dir(s: &Service, id: &str) -> Result<PathBuf, String> {
     }
     Ok(canonical)
 }
+/// The legacy sidecar folder beside the editable file (`<name>.assets`). Only read: older drawings
+/// keep their images there until their next save embeds them. Nothing new is ever written to it, so a
+/// project folder never gains one.
 fn asset_dir(dir: &Path) -> PathBuf {
     crate::assets::folder_for(&document_path(dir))
 }
@@ -111,10 +114,11 @@ fn document_path(dir: &Path) -> PathBuf {
 fn export_dir(dir: &Path) -> PathBuf {
     location(dir).map_or_else(|| dir.to_path_buf(), |l| l.exports())
 }
-/// The host a drawing's own calls render with. A project drawing's folder of drawings is readable
-/// for `place`, so an export can be placed back on its drawing.
+/// The host a drawing's own calls render with. New images go to the job's private cache, never
+/// beside a project's file. A project drawing's folder of drawings is readable for `place`, so an
+/// export can be placed back on its drawing.
 fn drawing_host(dir: &Path, assets: &[PathBuf]) -> render::LocalHost {
-    let mut host = render::LocalHost::new(dir.to_path_buf(), asset_dir(dir), assets);
+    let mut host = render::LocalHost::new(dir.to_path_buf(), embedded_cache(dir), assets);
     host.project = location(dir).map(|l| l.drawings());
     host
 }
@@ -1167,7 +1171,7 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
     draft.dark = theme;
     draft.paper = draft.document.meta.paper.clone();
     draft.brief = brief;
-    draft.assets.push(asset_dir(&dir));
+    draft.assets.push(embedded_cache(&dir));
     let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
     save(&draft, &dir, None).map_err(failure)?;
     let path = document_path(&dir);
@@ -1240,7 +1244,7 @@ fn write_copy(
     dir: &Path,
     plan: canvas_api::copy_import::Plan,
 ) -> Result<Value, String> {
-    let folder = asset_dir(dir);
+    let folder = embedded_cache(dir);
     for (name, bytes) in &plan.images {
         crate::assets::keep_embedded(&folder, name, bytes)?;
     }
@@ -2530,6 +2534,180 @@ mod tests {
             run(&service, "get_state", json!({"id": reply["id"]})).unwrap()["revision"],
             0
         );
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A service rooted in `root`, with no import folder.
+    fn plain_service(root: PathBuf) -> Service {
+        Service {
+            token: Arc::new(String::new()),
+            root: Arc::new(root.clone()),
+            active: Arc::new(AtomicUsize::new(0)),
+            prompt_lock: Arc::new(Mutex::new(())),
+            prompt_client: Arc::new(Mutex::new(None)),
+            canvas_lock: Arc::new(Mutex::new(())),
+            live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            live_directory: Arc::new(root.join("live")),
+            import_root: None,
+            leases: crate::file_lease::Registry::at(root.join("leases")),
+        }
+    }
+
+    /// Whether any folder under `dir` is a `<name>.assets` sidecar folder.
+    fn has_assets_folder(dir: &Path) -> bool {
+        fs::read_dir(dir).unwrap().any(|entry| {
+            let entry = entry.unwrap();
+            if !entry.file_type().unwrap().is_dir() {
+                return false;
+            }
+            entry.file_name().to_string_lossy().ends_with(".assets")
+                || has_assets_folder(&entry.path())
+        })
+    }
+
+    #[test]
+    fn a_project_drawing_with_an_image_gets_no_sidecar_folder_and_stays_self_contained() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let base = std::env::temp_dir().join(format!("crtalo-project-{}", Uuid::new_v4().simple()));
+        let project = base.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let project = fs::canonicalize(project).unwrap();
+        let root = base.join("jobs");
+        private_dir(&root).unwrap();
+        let service = plain_service(fs::canonicalize(root).unwrap());
+        let shared = base.join("shared-cache");
+        let old_cache = crate::assets::EMBEDDED_FOLDER.with(|slot| slot.replace(Some(shared)));
+
+        let opened = run(
+            &service,
+            "canvas_open",
+            json!({"title": "Fox", "folder": project.to_str().unwrap()}),
+        )
+        .unwrap();
+        let id = opened["id"].as_str().unwrap().to_string();
+        let path = PathBuf::from(opened["document_path"].as_str().unwrap());
+        assert!(path.starts_with(&project));
+        let png = sample_png(63);
+        let name = crate::assets::name_for(&png, "png");
+        let placed = run(
+            &service,
+            "place",
+            json!({"id": id, "revision": 0, "image": format!("data:image/png;base64,{}", STANDARD.encode(&png)), "at": [50, 60], "box": 300}),
+        )
+        .unwrap();
+        assert_eq!(placed["revision"], 1);
+
+        // Nothing is made beside the project's drawing, and the file carries its image.
+        assert!(
+            !has_assets_folder(&project),
+            "a project drawing made a sidecar folder"
+        );
+        let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved["embed_assets"], true);
+        assert_eq!(saved["embedded_assets"][&name], STANDARD.encode(&png));
+        let elsewhere = base.join("elsewhere");
+        fs::create_dir(&elsewhere).unwrap();
+        let copy = elsewhere.join("fox.rune-canvas.json");
+        fs::copy(&path, &copy).unwrap();
+        let (doc, _) = crate::persistence::load(&copy).unwrap();
+        assert!(doc.embed_assets);
+        assert!(
+            doc.elements
+                .iter()
+                .any(|e| e.image.as_ref().is_some_and(|i| i.asset == name))
+        );
+
+        // A following edit succeeds without a conflict, and still leaves no sidecar.
+        let edited = run(
+            &service,
+            "shapes",
+            json!({"id": id, "revision": 1, "shapes": [{"id": "after", "kind": "rect", "at": [5, 5], "box": [80, 50]}]}),
+        )
+        .unwrap();
+        assert_eq!(edited["revision"], 2);
+        assert!(!has_assets_folder(&project));
+
+        crate::assets::EMBEDDED_FOLDER.with(|slot| slot.replace(old_cache));
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_legacy_project_drawing_keeps_its_sidecar_and_embeds_on_its_next_edit() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+        let base =
+            std::env::temp_dir().join(format!("crtalo-legacy-project-{}", Uuid::new_v4().simple()));
+        let project = base.join("project");
+        fs::create_dir_all(&project).unwrap();
+        let project = fs::canonicalize(project).unwrap();
+        let root = base.join("jobs");
+        private_dir(&root).unwrap();
+        let service = plain_service(fs::canonicalize(root).unwrap());
+        let shared = base.join("shared-cache");
+        let old_cache = crate::assets::EMBEDDED_FOLDER.with(|slot| slot.replace(Some(shared)));
+        let opened = run(
+            &service,
+            "canvas_open",
+            json!({"title": "Owl", "folder": project.to_str().unwrap()}),
+        )
+        .unwrap();
+        let id = opened["id"].as_str().unwrap().to_string();
+        let path = PathBuf::from(opened["document_path"].as_str().unwrap());
+
+        // The older form, as already sitting in a project: the image in <name>.assets beside it.
+        let png = sample_png(88);
+        let name = crate::assets::name_for(&png, "png");
+        let mut document = Document::default();
+        let mut picture = crate::scene::Element::new("image", 10.0, 10.0);
+        picture.id = "legacy-picture".into();
+        picture.image = Some(crate::scene::ImageData {
+            asset: name.clone(),
+            natural: [3.0, 2.0],
+            ..Default::default()
+        });
+        document.elements.push(picture);
+        fs::write(&path, serde_json::to_vec_pretty(&document).unwrap()).unwrap();
+        let sidecar = crate::assets::folder_for(&path);
+        fs::create_dir(&sidecar).unwrap();
+        fs::write(sidecar.join(&name), &png).unwrap();
+        let digest = checksum(&fs::read(&path).unwrap());
+        let adopted = run(
+            &service,
+            "canvas_open",
+            json!({"id": id, "accept_external": true, "revision": 0, "external_digest": digest}),
+        )
+        .unwrap();
+        assert_eq!(adopted["revision"], 1);
+        let before: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_ne!(before["embed_assets"], true);
+
+        // It opens with no conflict. Its first edit embeds the image; the sidecar stays as it was.
+        assert_eq!(
+            run(&service, "get_state", json!({"id": id})).unwrap()["revision"],
+            1
+        );
+        let first = run(
+            &service,
+            "shapes",
+            json!({"id": id, "revision": 1, "shapes": [{"id": "one", "kind": "rect", "at": [5, 5], "box": [80, 50]}]}),
+        )
+        .unwrap();
+        assert_eq!(first["revision"], 2);
+        let after: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(after["embed_assets"], true);
+        assert_eq!(after["embedded_assets"][&name], STANDARD.encode(&png));
+        assert_eq!(fs::read(sidecar.join(&name)).unwrap(), png);
+
+        // The next edit is not a conflict, and the sidecar is still untouched.
+        let second = run(
+            &service,
+            "shapes",
+            json!({"id": id, "revision": 2, "shapes": [{"id": "two", "kind": "rect", "at": [5, 80], "box": [80, 50]}]}),
+        )
+        .unwrap();
+        assert_eq!(second["revision"], 3);
+        assert_eq!(fs::read(sidecar.join(&name)).unwrap(), png);
+
+        crate::assets::EMBEDDED_FOLDER.with(|slot| slot.replace(old_cache));
         fs::remove_dir_all(&base).unwrap();
     }
 
