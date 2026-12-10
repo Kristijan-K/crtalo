@@ -190,18 +190,7 @@ pub(super) fn place(draft: &mut Draft, arguments: &Value, host: &mut dyn Host) -
             Ok(v) => v,
             Err(e) => return Err(Problems::one("image", e)),
         };
-        return place_image_asset(
-            draft,
-            host,
-            asset,
-            natural,
-            at,
-            size,
-            id,
-            group,
-            title,
-            alt,
-        );
+        return place_image_asset(draft, host, asset, natural, at, size, id, group, title, alt);
     }
     let centre = [
         draft.canvas[0] + draft.canvas[2] / 2.0,
@@ -341,9 +330,10 @@ pub(super) fn place_image_asset(
     alt: Option<String>,
 ) -> Outcome {
     let (centre, room) = match draft.scope.region {
-        Some([l, t, r, b]) if size.is_none() => {
-            ([(l + r) / 2.0, (t + b) / 2.0], [(r - l) * 0.9, (b - t) * 0.9])
-        }
+        Some([l, t, r, b]) if size.is_none() => (
+            [(l + r) / 2.0, (t + b) / 2.0],
+            [(r - l) * 0.9, (b - t) * 0.9],
+        ),
         _ => (
             [
                 draft.canvas[0] + draft.canvas[2] / 2.0,

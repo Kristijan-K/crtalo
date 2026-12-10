@@ -76,7 +76,10 @@ pub(super) fn generate_image(draft: &mut Draft, arguments: &Value, host: &mut dy
                 if items.is_empty() {
                     problems.add("images", "give at least one image or omit images");
                 } else if items.len() > MAX_REFERENCES {
-                    problems.add("images", format!("at most {MAX_REFERENCES} reference images"));
+                    problems.add(
+                        "images",
+                        format!("at most {MAX_REFERENCES} reference images"),
+                    );
                 } else {
                     for (i, item) in items.iter().enumerate() {
                         if let Some(src) =
@@ -128,8 +131,7 @@ pub(super) fn generate_image(draft: &mut Draft, arguments: &Value, host: &mut dy
     let bytes = host
         .generate_image(&request)
         .map_err(|e| Problems::one("generate_image", e))?;
-    let (decoded, format) =
-        look::decode(&bytes).map_err(|e| Problems::one("generate_image", e))?;
+    let (decoded, format) = look::decode(&bytes).map_err(|e| Problems::one("generate_image", e))?;
     let natural = [decoded.width() as f32, decoded.height() as f32];
     let asset = host
         .place_image(&bytes, look::extension(format))
@@ -223,9 +225,7 @@ mod tests {
     fn generate_image_validates_inputs_and_accepts_base64_references() {
         let mut d = Draft::new(Document::default(), 0, Profile::Editor, Mode::Draw);
         assert!(fails(&mut d, "generate_image", json!({})).contains("prompt"));
-        assert!(
-            fails(&mut d, "generate_image", json!({"prompt": "   "})).contains("empty")
-        );
+        assert!(fails(&mut d, "generate_image", json!({"prompt": "   "})).contains("empty"));
         assert!(
             fails(
                 &mut d,

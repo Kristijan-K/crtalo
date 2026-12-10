@@ -271,9 +271,7 @@ impl FilesDialog {
         let filter = self.filter_text();
         self.entries
             .iter()
-            .filter(|e| {
-                e.folder && (filter.is_empty() || e.label.to_lowercase().contains(&filter))
-            })
+            .filter(|e| e.folder && (filter.is_empty() || e.label.to_lowercase().contains(&filter)))
             .collect()
     }
 
@@ -775,9 +773,7 @@ impl AppState {
                 None if title_reads < MAX_FOLDER_PREVIEW_JOBS => {
                     title_reads += 1;
                     match file_title(&entry.path).as_deref().map(str::trim) {
-                        Some(title) if !title.is_empty() && title != UNTITLED => {
-                            title.to_string()
-                        }
+                        Some(title) if !title.is_empty() && title != UNTITLED => title.to_string(),
                         _ => entry.label.clone(),
                     }
                 }

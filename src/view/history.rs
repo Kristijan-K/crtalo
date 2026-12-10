@@ -23,9 +23,7 @@ pub(super) fn panel_view(
         return root;
     }
     let panel_w = panel_width(p.scale);
-    let mut body = col()
-        .gap(p.sp(8.0).max(5.0))
-        .padding(p.sp(12.0).max(8.0));
+    let mut body = col().gap(p.sp(8.0).max(5.0)).padding(p.sp(12.0).max(8.0));
     body = body.child(
         row().center_y().child(title(p, "History").grow(1.0)).child(
             button(p, "Close", false)

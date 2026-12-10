@@ -1130,12 +1130,7 @@ fn recent_row(p: &Palette, i: usize, preview: &Preview, thumbs: Option<&Assets>,
             s.open_recent(path.clone());
         })
         .child(super::files::preview_box(
-            preview,
-            thumbs,
-            thumb,
-            4.0,
-            p,
-            false,
+            preview, thumbs, thumb, 4.0, p, false,
         ))
         .child(
             col()
