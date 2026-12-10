@@ -124,7 +124,7 @@ A note whose text is taller than it is scrolls with the mouse wheel in the windo
 
 ### Slides and presentation
 
-F5 or File > Present shows the drawing as a sequence of fitted views, with the editor controls hidden. **Scenes** take precedence, in their numbered order; if there are no scenes, frame objects supply the views in document order; if there are neither, the whole drawing is one view. Arrow keys, Space or a click go to the next slide; Left, Up, Backspace or PageUp go back. R replays the current slide. Q gives a laser pointer. Esc leaves, and the drawing's own view is unchanged.
+F5 or File > Present shows the drawing as a sequence of fitted views, with the editor controls hidden. **Scenes** take precedence, in their numbered order; if there are no scenes, frame objects supply the views in document order; if there are neither, the whole drawing is one view. Arrow keys, Space or a click go to the next slide; Left, Up, Backspace or PageUp go back. R replays the current slide. Dragging draws a laser trail, and a click goes to the next slide. Esc leaves, and the drawing's own view is unchanged.
 
 **Auto-advance** moves the show on by itself. File > Present > Auto-advance turns it on for the drawing, and it is saved with the drawing. Each slide stays on screen for its slide time (`show_for`: the scene's own time, else the drawing's default of 5 seconds). The clock starts when the move to a slide lands. The presenter bar's play/pause button and P pause the clock and keep the time left, so resuming carries on from it. The bar's time is the current slide's; a slide with its own time shows "· slide". − and + change that time, in half-second steps below 2 seconds and whole seconds above: the slide's own time when it has one, else the drawing's default. Loop starts the show again after the last slide with a cut. Without Loop the show stops on the last slide and the bar stays up with "End · Esc to exit" until you move on or leave. Moving to another slide by hand restarts the clock there. R holds the clock while the replay is open, and the laser holds it until 2 seconds after the last point. Space still means next, so the timer never moves on by a key you did not press.
 
@@ -398,7 +398,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Right, Down, Space, click, PageDown | Next slide |
 | Left, Up, Backspace, PageUp | Previous slide |
 | R | Replay the current slide |
-| Q | Laser pointer |
+| Drag | Laser pointer |
 | P | Pause or resume auto-advance (turns it on when it is off) |
 | Esc | Leave presentation |
 | **Replay bar** | |

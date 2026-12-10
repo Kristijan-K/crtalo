@@ -2887,7 +2887,6 @@ fn the_presenter_hud_keeps_every_control_inside_its_panel_at_narrow_widths() {
             "present-time-more",
             "present-loop",
             "present-replay",
-            "present-laser",
             "present-exit",
         ] {
             let r = rect_of(&rt, key);
