@@ -67,14 +67,23 @@ Rendering takes time and can be longer than one `wait`. A 12-second replay of th
 
 ## Where files go
 
-Each drawing has a folder, `jobs/<id>/`, inside the service's data folder. The default data folder is `$XDG_DATA_HOME/crtalo` (usually `~/.local/share/crtalo`); `--data-dir` changes it for the service. The folder holds:
+A drawing made from a chat with `folder` (the chat's working directory) is saved in that project:
 
-- `drawing.rune-canvas.json`: the document. The person can open it in the app.
-- `export-<crop>-001.png` (or `.svg`, `.pdf`, `.mp4`, `.gif`): one file per export, numbered so an earlier export is never overwritten. A scoped export names the scope too, as in `export-drawing-scenes-001.pdf`.
+- `<folder>/.crtalo/drawings/<name>.rune-canvas.json`: the editable drawing. The person can open it in the app.
+- `<folder>/.crtalo/drawings/<name>.assets/`: its images.
+- `<folder>/.crtalo/drawings/export/<name>-<label>-<nnn>.<ext>`: every export, such as `fox-drawing-001.png` or `fox-intro-001.mp4`.
+
+`<name>` comes from the title: lowercase letters and digits, with any other run of characters as one `-`. A name already in use gets `-2`, `-3` and so on. `<label>` is the export's crop, with its scope when the scope is not `everything`. `<nnn>` counts up from `001`, so an export is never overwritten. Renaming the drawing later does not rename its files.
+
+A drawing made without `folder` stays in Crtalo's private job folder, `jobs/<id>/`, inside the service's data folder. The default data folder is `$XDG_DATA_HOME/crtalo` (usually `~/.local/share/crtalo`); `--data-dir` changes it for the service. The result warns that you should pass `folder`. In that job folder:
+
+- `drawing.rune-canvas.json`: the document.
+- `export-<label>-<nnn>.<ext>` (`png`, `svg`, `pdf`, `mp4` or `gif`): one file per export, numbered in the same way. A scoped export names the scope too, as in `export-drawing-scenes-001.pdf`.
 - `preview.png`: the last picture that `look` made.
+- `job.json`, `canvas.json`, the review record and the baselines: bookkeeping. A drawing with a `folder` keeps this bookkeeping here too, with a `location.json` that names its project folder, and its document and exports are in the project instead.
 - For a `create_drawing` plan with `video`: `replay.mp4` and `preview.png`.
 
-Results give absolute paths. Report the path you were given. Do not build one yourself.
+Results give absolute paths. Report the path you were given. Do not build one yourself. For a project export, the result also gives `relative_path`, counted from `folder`.
 
 ## Replays
 

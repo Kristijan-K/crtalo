@@ -13,6 +13,7 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 - A problem in a call is reported all at once, each with a `path` (for example `strokes[0].hand`) and a `problem`. Nothing changes. Send one corrected call.
 - Warnings come in the `warnings` list of an answer. Each has a `code`, a `say` sentence, and where it helps the `ids`, `at`, `groups` or `coverage` involved.
 - Coordinates are world units, with x to the right and y down. Numbers may be negative and must stay within ±100,000.
+- `folder` is given to `canvas_open` (for a new drawing, or with `file`), `create_drawing` and `list`. Other calls use the `id`; the drawing keeps its folder, so it is not repeated.
 
 ## Limits
 
@@ -57,6 +58,9 @@ Contents: [Rules for every call](#rules-for-every-call) · [Limits](#limits) · 
 | `This is an ERD table; edit its rows in its own editor` | `edit_content` was sent a table with stable field ids | Use `diagram`, which keeps the field ids and relationships |
 | `The drawing is busy`, `The drawing is still being prepared` | A `create_drawing` job or an export is running | Call `wait` with the job id, then retry |
 | `Unknown drawing` | The `id` is wrong or the drawing was removed | Call `list` to find it |
+| `folder` refused (the message says why) | The folder is not absolute, is not an existing directory, has a hidden part, is one of Crtalo's own folders, is not yours, or `.crtalo`, `drawings` or `export` is a link | Pass your working directory as an absolute path, or leave `folder` out |
+| `file` refused (the message says why) | Not a plain name ending `.rune-canvas.json`, or no regular file of that name in `<folder>/.crtalo/drawings` | Check the name with `list` and `folder` |
+| `folder` given with `id` or `live` | Reopening and live calls do not take `folder`, and `file` cannot go with them either | Leave `folder` out, or use `folder` with `file` and no `id` |
 | `This drawing is open in a Crtalo window (…)` | A window has the drawing open, so a change here would fight it | Use `canvas_open` with `live: true` to draw in that window, or ask the person to close it there. Reads (`get_state`, `look`, `export`) still work. |
 | `That image path is not allowed` | A hidden folder, or a folder of Crtalo itself | Send the picture as base64 with `{"data": …}` |
 | `No window currently allows drawing from chats` | `live` is `true` but no window allows it | Omit `live`, or ask the person to allow chats in Settings |
@@ -105,6 +109,8 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `id` | Continue this drawing: a saved drawing's id, or the job id of a `create_drawing` plan. Do not combine with `live`. |
 | `title` | Name in `list` and in the document (default "Untitled drawing"). |
 | `brief` | The person's request. Colours and words are checked against it. |
+| `folder` | Your working directory: an absolute path to an existing folder. The drawing and its exports are saved in `<folder>/.crtalo/drawings`. Not with `id` or `live`; with `file` it is required. Without it the drawing stays in Crtalo's private folder and the answer has a warning. |
+| `file` | With `folder`: the name of a drawing already in `<folder>/.crtalo/drawings`, such as `fox.rune-canvas.json`. A plain name ending `.rune-canvas.json`, with no slash, no `..` and no leading dot, and it must be a regular file. Opens it for editing. If that file was opened before, its id comes back. Not with `id` or `live`. |
 | `size` | `[width, height]` of the page, 50 to 20,000 (default `[1200, 800]`). |
 | `paper` | Paper colour, `#rrggbb`. |
 | `theme` | `light` or `dark`. |
@@ -117,7 +123,13 @@ Opens a new drawing, or continues one. The answer gives the `id` and `revision` 
 | `revision` | Recorded revision from the conflict, required with `accept_external:true`. |
 | `external_digest` | The exact 64-character digest from the conflict error, required with `accept_external:true`. It binds the approval to the reviewed bytes. If the file changed, the call is refused, reports the new digest, and the owner must confirm again. |
 
-Answer: `id`, `revision`, `title`, `canvas` (`[x, y, w, h]`), `document_path`.
+Answer: `id`, `revision`, `title`, `canvas` (`[x, y, w, h]`), `document_path`. For a project drawing it also gives `folder`.
+
+**Project folders.** With `folder`, the drawing is saved in `<folder>/.crtalo/drawings/`: the editable `<name>.rune-canvas.json`, its images in `<name>.assets/`, and its exports in `export/`. The name comes from the title: lowercase letters and digits, so `Fox` becomes `fox`, then `fox-2` if that is taken. Revision records, baselines, previews and locks stay in the private job folder. The folder must be an absolute path to an existing directory that belongs to the user running the service, with no part of its path starting with a dot, and not one of Crtalo's own folders. `.crtalo`, `drawings` and `export` must be real folders, not links. A refused folder changes nothing, and the message says why.
+
+**No folder.** A drawing made without `folder` stays in Crtalo's private job folder, and the result carries this warning: `Saved in Crtalo's private folder. Pass folder (your working directory) to keep drawings and exports in <folder>/.crtalo/drawings.`
+
+**Opening a project file.** `canvas_open` with `folder` and `file` opens a drawing already in `<folder>/.crtalo/drawings`, for example one that came with a clone of a repository. Its images and exports are used as they are, and nothing is moved.
 
 With `live`, `scope` names the part of the window's canvas you may draw in. Several chats can draw in one window at once, each in its own scope; a scope that overlaps work already running is refused and the refusal says what blocks it, unless `wait` is `true`. Your scope is also your limit: a change outside it is refused. The answer's `you_may` says what you may change, and `get_state` reports your `claim` and the `other_claims` held by others. Check `get_state` before you draw near an area someone else holds.
 
@@ -429,6 +441,8 @@ Puts a picture, code, a Markdown card, a saved stamp or an import on the canvas.
 
 Answer: as for `draw`, plus `placed` (the kind of source), `ids` (the id of each placed element, up to 200; `ids_omitted` counts any more) and `bounds` (`[x, y, w, h]` of the new content). An import may add an `import` warning; an `element_id` warning says the id was not kept because several elements were placed.
 
+A picture may also come from the drawing's own project folder, `<folder>/.crtalo/drawings`, so an export can be placed and annotated. That path is allowed even though `.crtalo` is a hidden folder; no other hidden folder is.
+
 ### `picture`
 
 Crop, redact, spotlight, trace or reset one picture, in draw mode. A redaction is stored on the picture, and SVG, PDF, PNG and MP4 exports draw its area black. The source image file is unchanged, and `reset` can bring the area back, so this is not secure deletion.
@@ -519,7 +533,7 @@ Writes a file of the drawing. `png`, `svg` and `pdf` finish at once; `mp4` and `
 | `chrome` | Off by default. `true` draws the app window frame with its toolbar and panels (1280×800) for `png`, `mp4` and `gif`. Not with a crop other than `drawing`, or with `scale`/`width`/`height`. A drawn frame, not a screen recording. |
 | `ui_script` | With `chrome`: up to 300 synthetic clicks, drags and keys replayed on a copy of the app, not recorded from a person. See `export-and-replay.md`. |
 
-Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `scope`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.
+Answer for `png`, `svg` and `pdf`: `status` `succeeded`, and `export` with `file`, `format`, `scope`, `path` (absolute) and `frame` (`pixels`, `scale`, `world`). For a project drawing it also gives `relative_path`, such as `.crtalo/drawings/export/fox-drawing-001.png`, counted from `folder`. Answer for `mp4` and `gif`: `status` `running` and `stage` `exporting`.
 
 ### `wait`
 
@@ -541,8 +555,9 @@ Lists saved drawings, newest first, and the live windows that allow chats to dra
 |---|---|
 | `query` | Only drawings whose title contains this text (case-insensitive). |
 | `limit` | How many to return, 1 to 200 (default 50). |
+| `folder` | Your working directory, an absolute path. Lists that project's drawings from `<folder>/.crtalo/drawings`, each with `folder` and `document_path`, plus the files there that no job has opened yet. Checked as for `canvas_open`. |
 
-Answer: `drawings` (each with `id`, `title`, `revision`, `status`) and `windows` (each with `window` and `title`).
+Answer: `drawings` (each with `id`, `title`, `revision`, `status`) and `windows` (each with `window` and `title`). With `folder`, a file that nobody has opened yet is listed with its `file` name and the status `not opened`, and every project drawing carries `folder` and `document_path`.
 
 ### `open_in_editor`
 
@@ -561,6 +576,7 @@ Builds a whole simple diagram or hand drawing from one plan, in one call. The dr
 | Argument | Meaning |
 |---|---|
 | `plan` | `{title, elements}`. `elements` is a list of 1 to 500 items, each with `id`, `kind`, `x`, `y`, `w`, `h`, and optionally `label`, `points`, `d`, `style` (`stroke`, `fill`, `stroke_width`, `corner_radius`) and `bindings` (`start_id`, `end_id`). |
+| `folder` | Your working directory, an absolute path, as for `canvas_open`. The drawing is saved in that project's `.crtalo/drawings` folder. Without it the result warns (see `canvas_open`). |
 | `video` | `{duration_seconds, show_tip, chrome, camera, captions, rest}`: makes a reconstructed replay video when given. `duration_seconds` is 2 to 300. `camera` is `auto`, `fixed` or `scenes`; `captions` labels scenes; `rest` is `overview`, `first` or `skip`. `chrome` (off by default) draws the app window frame, with its toolbar and panels, around the replay; it is not a screen recording. |
 
 Element kinds: `rect`, `ellipse`, `diamond`, `arrow`, `line`, `text`, `freehand`, `sticky`, `frame`, `ui_button`, `ui_input`, `ui_card`, `ui_modal`, `ui_navbar`. `points` are local to `x` and `y`; an arrow or line needs at least two. Arrows, labelled boxes, frames, sticky notes and UI kinds make a clean diagram; plain shapes and freehand strokes are a hand drawing. There is no fill unless `style.fill` is set.

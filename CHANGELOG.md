@@ -10,9 +10,18 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ## [Unreleased]
 
+### Added
+
+- Project folders for MCP drawings. `canvas_open` (a new drawing) and `create_drawing` take `folder`, the chat's working directory. The drawing is saved in `<folder>/.crtalo/drawings/`, its images in `<name>.assets/`, and every export in `.crtalo/drawings/export/`. The service's own records (revisions, baselines, previews) stay in its private job folder.
+- `canvas_open` takes `file` with `folder` to open a drawing already in a project's `.crtalo/drawings`, for example after cloning a repository.
+- `list` takes `folder` to list that project's drawings, including files that no one has opened yet.
+
 ### Changed
 
 - **File > Embed images in file** is now **File > Single file**, the same name as the box in Save As. Both set one per-drawing setting: while it is on (✓), every save, version and recovery copy keeps the images inside the drawing file. Resting the pointer on it explains what it does and that older builds can't open these files. Turning it on or off is still one undo step.
+- A drawing made through MCP without `folder` stays in Crtalo's private job folder, and the answer warns that the agent should pass `folder`.
+- Exports of a project drawing are named `<name>-<label>-<nnn>.<ext>` in the project's export folder, and their answers give `relative_path`.
+- `place` may read images from the drawing's own `.crtalo/drawings` folder, so an export can be placed and annotated.
 
 ### Removed
 
@@ -21,7 +30,8 @@ Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Ca
 
 ### Upgrade notes
 
-- Nothing to do. Drawings keep their Single file setting; only the menu item's name and two shortcuts changed.
+- Run `/reload` in OpenCode chats so they see the new `folder` and `file` arguments.
+- Existing MCP drawings stay in the job folder; nothing is moved. Drawings keep their Single file setting; only the menu item's name and two shortcuts changed.
 
 ## [0.3.0] - 2026-12-10
 

@@ -8,6 +8,9 @@ The paths below are for Linux. On macOS and Windows the same folders are under `
 |---|---|
 | `name.rune-canvas.json` | A saved drawing (format version 2). Version 1 drawings open and upgrade on the first edit |
 | `name.assets/` | Images for that drawing, named by SHA-256. Move or copy it with the JSON file, or save a single-file drawing instead |
+| `<project>/.crtalo/drawings/name.rune-canvas.json` | A drawing an MCP chat made with a `folder`, or opened with `file`. The app opens it directly, in the same format as above |
+| `<project>/.crtalo/drawings/name.assets/` | Images for that project drawing, as `name.assets/` above |
+| `<project>/.crtalo/drawings/export/` | Every export of a project drawing, named `<name>-<label>-<nnn>.<ext>`. An export is never overwritten |
 | `name.history/` | Named versions of that drawing. Automatic "Before restore" versions end in `-auto` |
 | `~/Pictures/Crtalo/` | Default folder for Save, and the Crtalo place in Open and Save As. Files are named with the date and an index, such as `2026-12-03-1.rune-canvas.json` |
 | `Drawings/` | Made inside a general folder when a drawing is saved there in Save As, so drawings do not mix with other files |
@@ -17,7 +20,7 @@ The paths below are for Linux. On macOS and Windows the same folders are under `
 | `~/.local/share/crtalo/recent.json` | Recent drawings and folders for Open, Save As and the File menu |
 | `~/.local/share/crtalo/thumbnails/` | Preview pictures of recent drawings. Safe to delete; they are drawn again |
 | `~/.local/share/crtalo/stamps/` | Saved stamps |
-| `~/.local/share/crtalo/jobs/` | Service jobs (default; set with `--data-dir`) |
+| `~/.local/share/crtalo/jobs/` | Service jobs (default; set with `--data-dir`). For each MCP drawing, its bookkeeping: `job.json`, `canvas.json`, review record, baselines, previews, locks, and `location.json` when it has a project folder. Without a `folder`, the whole drawing and its exports are here too |
 | `~/.config/crtalo/settings.json` | Settings: the OpenCode server, the model, and `mcp_port` (default 7331) |
 | `~/.config/crtalo/hand.json` | Your calibrated hand, from Settings > My hand |
 | `~/.config/crtalo/service-token` | The service's bearer token (you create it; keep it private) |

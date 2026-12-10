@@ -237,6 +237,9 @@ struct JobRequest {
     prompt: Option<String>,
     #[serde(default)]
     video: Option<Video>,
+    /// The chat's working directory: the drawing and its exports are kept in its project.
+    #[serde(default)]
+    folder: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Job {
@@ -636,8 +639,40 @@ fn recover_interrupted(s: &Service) {
         }
     }
 }
+/// Where a new job's document goes when the chat named a folder: the folder is checked, its
+/// drawings folder is made and a file name is claimed from the title. Nothing is written here.
+fn project_location(
+    s: &Service,
+    folder: Option<&str>,
+    title: Option<&str>,
+) -> Result<Option<canvas_api::project::Location>, String> {
+    let Some(requested) = folder else {
+        return Ok(None);
+    };
+    let folder = canvas_api::project::check_folder(requested, &staged::private_folders(s))?;
+    canvas_api::project::prepare(&folder)?;
+    let drawings = canvas_api::project::Location {
+        folder: folder.clone(),
+        name: String::new(),
+    }
+    .drawings();
+    let name = canvas_api::project::claim_name(&drawings, title.unwrap_or("drawing"));
+    Ok(Some(canvas_api::project::Location { folder, name }))
+}
+/// Writes a new job's document: into its project when the job records a location, else into the
+/// job folder. Returns the path it was written to.
+fn save_document(dir: &FsPath, doc: &Document) -> Result<PathBuf, String> {
+    let path = match canvas_api::project::read(dir)? {
+        Some(location) => location.document(),
+        None => dir.join("drawing.rune-canvas.json"),
+    };
+    persistence::create_new(&path, doc)?;
+    Ok(path)
+}
 fn submit(s: &Service, req: JobRequest) -> Result<Job, String> {
     validate(&req)?;
+    let title = req.plan.as_ref().and_then(|plan| plan.title.as_deref());
+    let location = project_location(s, req.folder.as_deref(), title)?;
     s.active
         .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
             (n < MAX_JOBS).then_some(n + 1)
@@ -660,7 +695,12 @@ fn submit(s: &Service, req: JobRequest) -> Result<Job, String> {
         png_path: None,
         mp4_path: None,
     };
-    let created = private_dir(&s.root.join(&id)).and_then(|_| write_job(s, &job));
+    let created = private_dir(&s.root.join(&id))
+        .and_then(|()| match &location {
+            Some(location) => canvas_api::project::write(&s.root.join(&id), location),
+            None => Ok(()),
+        })
+        .and_then(|()| write_job(s, &job));
     if let Err(e) = created {
         s.active.fetch_sub(1, Ordering::SeqCst);
         return Err(e);
@@ -706,8 +746,7 @@ fn work(s: &Service, job: &mut Job, req: JobRequest) -> Result<(), String> {
         prompt_document(s, req.prompt.as_deref().unwrap_or(""))?
     };
     stage(s, job, "saving document")?;
-    let path = dir.join("drawing.rune-canvas.json");
-    persistence::create_new(&path, &doc)?;
+    let path = save_document(&dir, &doc)?;
     job.document = Some(format!(
         "/v1/jobs/{}/files/drawing.rune-canvas.json",
         job.id
@@ -925,13 +964,9 @@ async fn get_file(
     if !authorized(&s, &headers) {
         return StatusCode::UNAUTHORIZED.into_response();
     }
-    let fixed = matches!(
-        name.as_str(),
-        "drawing.rune-canvas.json" | "preview.png" | "replay.mp4" | "replay.gif"
-    );
-    if !valid_id(&id) || !(fixed || is_export_name(&name)) {
+    let Some(path) = served_file(s.root.as_path(), &id, &name) else {
         return StatusCode::NOT_FOUND.into_response();
-    }
+    };
     let Ok(job) = read_job(&s, &id) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -946,7 +981,6 @@ async fn get_file(
     if !available {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let path = s.root.join(id).join(&name);
     let bytes = if name == "drawing.rune-canvas.json" {
         persistence::read_headless_bytes(&path).ok().flatten()
     } else {
@@ -966,6 +1000,30 @@ async fn get_file(
         )
             .into_response(),
         None => StatusCode::NOT_FOUND.into_response(),
+    }
+}
+/// Where a job's served file is read from, or None when the job does not serve that name. A
+/// project drawing's document and exports are in its project; its previews and replays stay in the
+/// job folder, and its `export-…` names are not served. Nothing here reads a file's contents.
+fn served_file(root: &FsPath, id: &str, name: &str) -> Option<PathBuf> {
+    if !valid_id(id) {
+        return None;
+    }
+    let dir = root.join(id);
+    let location = canvas_api::project::read(&dir).ok()?;
+    if let Some(location) = &location {
+        canvas_api::project::verify(location).ok()?;
+    }
+    match (name, &location) {
+        ("drawing.rune-canvas.json", Some(location)) => Some(location.document()),
+        ("drawing.rune-canvas.json" | "preview.png" | "replay.mp4" | "replay.gif", _) => {
+            Some(dir.join(name))
+        }
+        _ => match &location {
+            Some(location) => canvas_api::project::is_export_name(&location.name, name)
+                .then(|| location.exports().join(name)),
+            None => is_export_name(name).then(|| dir.join(name)),
+        },
     }
 }
 /// Whether a name is one `export_file` makes: `export-<label>-<nnn>.<ext>`, where the label is
@@ -1473,5 +1531,190 @@ mod record_tests {
             other
         );
         let _ = fs::remove_dir_all(&root);
+    }
+}
+
+#[cfg(test)]
+mod project_job_tests {
+    use super::*;
+    use crate::canvas_api::project;
+    use std::sync::atomic::Ordering;
+
+    /// Removes a test folder when the test ends, even when an assertion fails.
+    struct Tree(PathBuf);
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(name: &str) -> Tree {
+        let dir =
+            project::test_base().join(format!("crtalo-jobs-{name}-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        Tree(fs::canonicalize(dir).unwrap())
+    }
+
+    fn service_in(root: &FsPath) -> Service {
+        private_dir(&root.join("live")).unwrap();
+        Service {
+            token: Arc::new(String::new()),
+            root: Arc::new(root.to_path_buf()),
+            active: Arc::new(AtomicUsize::new(0)),
+            prompt_lock: Arc::new(Mutex::new(())),
+            prompt_client: Arc::new(Mutex::new(None)),
+            canvas_lock: Arc::new(Mutex::new(())),
+            live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            live_directory: Arc::new(root.join("live")),
+            import_root: None,
+            leases: crate::file_lease::Registry::at(root.join("leases")),
+        }
+    }
+
+    fn plan_request(folder: Option<&str>) -> JobRequest {
+        let mut value = json!({"plan": {"title": "Fox", "elements": [
+            {"id": "box", "kind": "rect", "x": 0, "y": 0, "w": 80, "h": 50}
+        ]}});
+        if let Some(folder) = folder {
+            value["folder"] = json!(folder);
+        }
+        serde_json::from_value(value).unwrap()
+    }
+
+    /// A job folder that records the project location a new job would get, as submit does.
+    fn job_in(service: &Service, id: &str, folder: &FsPath, title: &str) -> PathBuf {
+        let job = service.root.join(id);
+        private_dir(&job).unwrap();
+        let location = project_location(service, folder.to_str(), Some(title))
+            .unwrap()
+            .unwrap();
+        project::write(&job, &location).unwrap();
+        job
+    }
+
+    #[test]
+    fn a_refused_project_folder_stops_the_job_before_anything_is_made() {
+        let root = scratch("refused");
+        let service = service_in(&root.0);
+        let before = fs::read_dir(&root.0).unwrap().count();
+        let refused = submit(&service, plan_request(Some("relative/dir"))).unwrap_err();
+        assert!(refused.contains("absolute"), "{refused}");
+        assert_eq!(
+            service.active.load(Ordering::SeqCst),
+            0,
+            "no job is counted"
+        );
+        assert_eq!(
+            fs::read_dir(&root.0).unwrap().count(),
+            before,
+            "no job folder"
+        );
+    }
+
+    #[test]
+    fn a_project_job_writes_its_document_into_the_project_and_only_its_record_into_its_folder() {
+        let root = scratch("job");
+        let project_folder = scratch("job-project");
+        let service = service_in(&root.0);
+        let folder = project_folder.0.to_str().unwrap();
+        let location = project_location(&service, Some(folder), Some("Fox"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(location.name, "fox");
+        let job = root.0.join("job");
+        private_dir(&job).unwrap();
+        project::write(&job, &location).unwrap();
+
+        let saved = save_document(&job, &Document::default()).unwrap();
+        assert_eq!(
+            saved,
+            project_folder
+                .0
+                .join(".crtalo/drawings/fox.rune-canvas.json")
+        );
+        assert!(saved.is_file());
+        assert!(!job.join("drawing.rune-canvas.json").exists());
+        assert!(job.join(project::LOCATION_FILE).is_file());
+
+        let again = project_location(&service, Some(folder), Some("Fox"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            again.name, "fox-2",
+            "a second drawing with the title gets a new name"
+        );
+    }
+
+    #[test]
+    fn a_job_without_a_folder_keeps_its_document_in_the_job_folder() {
+        let root = scratch("plain");
+        let service = service_in(&root.0);
+        assert!(
+            project_location(&service, None, Some("Fox"))
+                .unwrap()
+                .is_none()
+        );
+        let job = root.0.join("job");
+        private_dir(&job).unwrap();
+        let saved = save_document(&job, &Document::default()).unwrap();
+        assert_eq!(saved, job.join("drawing.rune-canvas.json"));
+        assert!(!job.join(project::LOCATION_FILE).exists());
+    }
+
+    #[test]
+    fn a_project_drawings_files_are_served_from_the_project_and_other_names_are_not() {
+        let root = scratch("serve");
+        let project_folder = scratch("serve-project");
+        let service = service_in(&root.0);
+        let id = Uuid::new_v4().simple().to_string();
+        let job = job_in(&service, &id, &project_folder.0, "Fox");
+        let document = save_document(&job, &Document::default()).unwrap();
+        let exports = project_folder.0.join(".crtalo/drawings/export");
+        fs::write(exports.join("fox-drawing-001.png"), b"png").unwrap();
+        fs::write(job.join("preview.png"), b"preview").unwrap();
+        fs::write(job.join("export-drawing-001.png"), b"job copy").unwrap();
+        let root_path = service.root.as_path();
+
+        assert_eq!(
+            served_file(root_path, &id, "drawing.rune-canvas.json"),
+            Some(document)
+        );
+        assert_eq!(
+            served_file(root_path, &id, "fox-drawing-001.png"),
+            Some(exports.join("fox-drawing-001.png"))
+        );
+        assert_eq!(
+            served_file(root_path, &id, "preview.png"),
+            Some(job.join("preview.png"))
+        );
+        // Another drawing's export name, an export name in the job folder and a traversal name.
+        assert_eq!(served_file(root_path, &id, "bird-drawing-001.png"), None);
+        assert_eq!(served_file(root_path, &id, "export-drawing-001.png"), None);
+        assert_eq!(served_file(root_path, &id, "../fox-drawing-001.png"), None);
+        assert_eq!(served_file(root_path, &id, "fox-drawing-001.exe"), None);
+        assert_eq!(served_file(root_path, &id, "fox/../../x-001.png"), None);
+        // A name that only exists in a different folder resolves into this project and is absent.
+        let other = scratch("serve-other");
+        fs::write(other.0.join("fox-scene-001.png"), b"elsewhere").unwrap();
+        let only_elsewhere = served_file(root_path, &id, "fox-scene-001.png").unwrap();
+        assert!(
+            fs::read(&only_elsewhere).is_err(),
+            "served from the project only"
+        );
+    }
+
+    #[test]
+    fn a_job_without_a_folder_serves_its_own_export_names_from_the_job_folder() {
+        let root = scratch("serve-plain");
+        let id = Uuid::new_v4().simple().to_string();
+        let job = root.0.join(&id);
+        private_dir(&job).unwrap();
+        fs::write(job.join("export-drawing-001.png"), b"png").unwrap();
+        assert_eq!(
+            served_file(&root.0, &id, "export-drawing-001.png"),
+            Some(job.join("export-drawing-001.png"))
+        );
+        assert_eq!(served_file(&root.0, &id, "fox-drawing-001.png"), None);
+        assert_eq!(served_file(&root.0, "not-an-id", "preview.png"), None);
     }
 }

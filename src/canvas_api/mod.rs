@@ -24,6 +24,7 @@ mod picture;
 mod pins;
 mod place;
 pub mod plan;
+pub(crate) mod project;
 pub mod render;
 mod review;
 mod revise;
