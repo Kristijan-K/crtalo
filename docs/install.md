@@ -1,0 +1,230 @@
+# Installing Crtalo
+
+[Back to README](../README.md)
+
+`INSTALL.md` at the repository root is kept as a pointer to this page, so older links still work.
+
+Crtalo installs for one user. The install needs no administrator rights and does not install anything system-wide. Choose one of four paths, then read [Where things go](#where-things-go) and [Starting Crtalo](#starting-crtalo).
+
+**Platform status:** Linux is tested. macOS and Windows are built by CI, but have not been run on real machines here, so expect rough edges and please report them.
+
+## Install
+
+### Linux and macOS: the install script
+
+```bash
+curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh
+```
+
+The script downloads the release for your machine, verifies it against `SHA256SUMS.txt` and installs it for your user: the program, the launcher entry, the icon and, when OpenCode is installed, the OpenCode skill. Flags go through `sh`:
+
+```bash
+curl -fsSL https://github.com/Kristijan-K/crtalo/releases/latest/download/install.sh | sh -s -- --version 0.2.1
+```
+
+### Windows: PowerShell
+
+```powershell
+irm https://github.com/Kristijan-K/crtalo/releases/latest/download/install.ps1 | iex
+```
+
+It installs the program for your user and adds the Start-menu shortcut. Run it in a normal PowerShell window; no administrator prompt is needed.
+
+### Release assets by hand
+
+Download from [releases/latest](https://github.com/Kristijan-K/crtalo/releases/latest):
+
+| Platform | Asset | What to do |
+|---|---|---|
+| Linux x86_64 | `crtalo-<version>-linux-x86_64.tar.gz` | Extract it and run `./install.sh` inside the folder |
+| macOS arm64 | `Crtalo-<version>-macos-arm64.dmg` | Open it and drag Crtalo to Applications |
+| macOS x86_64 | `Crtalo-<version>-macos-x86_64.dmg` | Open it and drag Crtalo to Applications |
+| Windows x86_64 | `Crtalo-Setup-<version>-x86_64.exe` | Run the setup; it installs for your user |
+| Windows x86_64 | `crtalo-<version>-windows-x86_64.zip` | Extract it and run `crtalo.exe`; this is the portable build |
+
+The script, the Linux tarball's `install.sh` and the Windows setup create a managed install, which `crtalo update`, `crtalo rollback` and the background service work with. A DMG dragged to Applications or a portable zip runs the app on its own, without those integrations.
+
+### Build from source
+
+Clone the repository and run `bin/install` on Linux or macOS, or `powershell -ExecutionPolicy Bypass -File bin\install.ps1` on Windows. This needs Rust and the build tools; [Building from source](building.md) has the prerequisites and the development loop.
+
+## Linux distributions
+
+The Linux release binary is built on Ubuntu 22.04. It links against only libc, libm and libgcc_s, so it needs **glibc 2.35 or newer**. The GUI libraries (Wayland, X11, Vulkan, fontconfig, xkbcommon) are loaded at runtime, so they do not have to be present at build time, but they must be installed to run the app.
+
+| Distribution | Works |
+|---|---|
+| Ubuntu 22.04 and later | Yes |
+| Linux Mint 21 and later | Yes |
+| Debian 12 and later | Yes |
+| Fedora 36 and later | Yes |
+| Arch Linux, Manjaro | Yes |
+| openSUSE Leap 16 | Yes |
+| RHEL, Rocky Linux, AlmaLinux 10 | Yes |
+| Ubuntu 20.04, Debian 11 | No: glibc 2.31, too old |
+| RHEL, Rocky Linux, AlmaLinux 9 | No: glibc 2.34, too old |
+| openSUSE Leap 15.x | No: glibc older than 2.35 |
+| Alpine and other musl systems | No: the binary needs glibc |
+| Any non-x86_64 Linux | No: only x86_64 is built |
+
+There are no distribution packages, so installs and updates come from the release tarball or the install script, not from `apt`, `dnf`, `pacman` or `zypper`. On a distribution that is too old, build from source against its own glibc; see [Building from source](building.md).
+
+## Runtime requirements
+
+- A **Vulkan or OpenGL driver** (Mesa, or your GPU vendor's driver). Without one, the window will not open.
+- **X11 or Wayland.** Both are supported. Tablets work best through XWayland (see [Current limitations](limitations.md)).
+- **fontconfig** and **xkbcommon** on a desktop install. They are normally present already.
+- Optional: **ffmpeg** with libx264, for MP4 and GIF replays and exports.
+- Optional: **OpenCode**, if you want the AI panel and OpenCode chats to draw. Drawing, saving and export work without it.
+
+## Where things go
+
+| | Linux | macOS | Windows |
+|---|---|---|---|
+| The program (`crtalo`) | `~/.local/bin/crtalo` | `~/Applications/Crtalo.app`, with a link at `~/.local/bin/crtalo` | `%LOCALAPPDATA%\Programs\Crtalo\crtalo.exe` |
+| Start Crtalo from | Your app launcher (the Crtalo entry) | `~/Applications` (or Launchpad) | The Start menu (the Crtalo shortcut) |
+| Settings and token | `~/.config/crtalo` | `~/Library/Application Support/Crtalo/config` | `%APPDATA%\Crtalo\config` |
+| Stamps, recent files, recovery copies, service jobs | `~/.local/share/crtalo` | `~/Library/Application Support/Crtalo/data` | `%LOCALAPPDATA%\Crtalo\data` |
+| Default drawings folder | `~/Pictures/Crtalo` | `~/Pictures/Crtalo` | `Pictures\Crtalo` |
+
+The table describes a managed install. A DMG dragged to Applications puts the app in `/Applications`, and a portable zip runs from the folder you extracted it to. [Files and folders](files.md) lists the files inside those folders.
+
+Your drawings are not kept in these folders. They stay where you save them, and the default place for new ones is the drawings folder above.
+
+## Starting Crtalo
+
+- **Linux:** open your app launcher and search for Crtalo, or run `crtalo` in a terminal.
+- **macOS:** open Crtalo from `~/Applications` (or Launchpad). A downloaded copy may be quarantined; see [Troubleshooting](#troubleshooting).
+- **Windows:** open Crtalo from the Start menu.
+
+### Running `crtalo` in a terminal on Windows
+
+The installer does not change your PATH. To type `crtalo` in any terminal:
+
+1. Open **Settings**, then **System**, then **About**, then **Advanced system settings**, then **Environment Variables**.
+2. Under **User variables**, select **Path**, then **Edit**, then **New**.
+3. Add `%LOCALAPPDATA%\Programs\Crtalo`, then OK on each window.
+4. Open a new terminal. `crtalo --version` should now print the version.
+
+The installer prints the exact folder when it is not on your PATH yet.
+
+## Optional: the background service for OpenCode chats
+
+OpenCode chats can draw through a small local service that runs in the background. You do not need it to use Crtalo itself. Skip this section if you only draw in the app. [AI and agents](agents.md) has the full setup, including the OpenCode configuration entry.
+
+On Windows, do this after you have added the install folder to your PATH (see [Running `crtalo` in a terminal on Windows](#running-crtalo-in-a-terminal-on-windows)). Otherwise use the full path to `crtalo.com`, which is in `%LOCALAPPDATA%\Programs\Crtalo`.
+
+1. Install the service. This also creates the token file that only your user can read:
+
+   ```bash
+   crtalo service install --create-token
+   ```
+
+   On Linux this writes a systemd user unit. On macOS it writes a LaunchAgent. On Windows it creates a logon task, so the service starts when you sign in. Nothing starts at login until you run this command.
+
+2. Open Crtalo, go to **Settings > OpenCode connection**, and copy the MCP entry shown there. It contains the address (`http://127.0.0.1:7332/mcp`) and the path to your token file. Paste it into OpenCode's configuration, under the `mcp` section. Crtalo never edits your OpenCode configuration for you.
+
+3. In OpenCode, run `/reload`, then check the connection with `opencode mcp list`.
+
+Other service commands:
+
+```bash
+crtalo service status
+crtalo service restart
+crtalo service stop
+crtalo service uninstall
+```
+
+The address, the port and the token path never change between updates, so the entry you pasted keeps working.
+
+## Updating
+
+Check for a new version:
+
+```bash
+crtalo update --check
+```
+
+Install it:
+
+```bash
+crtalo update
+```
+
+You can also choose **Help > Check for updates** in the app. It only checks when you ask. It never installs anything by itself.
+
+What an update does:
+
+1. Finds the newest release tag in the repository and checks its signature against `release/allowed_signers`. Only code signed by a listed key is accepted.
+2. Gets the new version. Since 0.2.1, a **stable** install downloads the prebuilt archive for your platform and verifies its SHA-256 against `SHA256SUMS.txt`, so updating needs no Rust and no build. Edge and checkout installs still build the tag from source in a separate folder; the first build takes a while and needs about 5 GB free.
+3. Puts the new version in place. The version you had before is kept, so you can roll back.
+4. Updates your settings if the new version needs a change. Before it changes anything, it saves a copy of your settings in `backups` in the data folder.
+5. Restarts the background service, if you installed it.
+6. Tells you what is left to do. Open Crtalo windows keep running the old version until you restart them, and OpenCode chats need `/reload` if the tool list changed.
+
+### What is kept
+
+Updates only replace the program and the files that Crtalo creates for you. Everything you set up is kept:
+
+- **Settings:** the OpenCode server, the model, the MCP port and the theme.
+- **Your calibrated hand** (from Settings > My hand).
+- **Onboarding progress.**
+- **The service token.** It is never touched.
+- **Stamps and recent files.**
+- **Recovery copies** of unsaved drawings.
+- **Your drawings**, their `.assets` and `.history` folders, wherever you saved them. The updater never opens or changes them.
+- **Your OpenCode configuration** (`opencode.json`). Crtalo never edits it, so the MCP entry you pasted keeps working.
+
+What Crtalo does replace: the program itself, the OpenCode skill folder, the launcher entry and icon, and the service definition. If you edited the service definition or the launcher entry yourself, Crtalo leaves that file alone and tells you.
+
+## Going back
+
+If an update causes a problem, go back to the version you had before:
+
+```bash
+crtalo rollback
+```
+
+This puts the previous version back and restores your settings from before the update, if the update changed them. Your drawings are not changed, because an update never rewrites them. Restart Crtalo afterwards.
+
+## Checking the installation
+
+```bash
+crtalo doctor
+```
+
+It checks the paths, the installed version, the settings format, the background service, the OpenCode skill and the MCP entry, and it tells you what to do about anything that does not match.
+
+## Removing Crtalo
+
+```bash
+crtalo uninstall
+```
+
+This removes the program, the launcher entry, the icon, the skill and the service. It keeps your settings, stamps and recovery copies, and it never deletes your drawings. To remove your settings and data too, run:
+
+```bash
+crtalo uninstall --remove-data
+```
+
+Drawings are never kept in those folders, so this command does not delete them either. Delete them yourself if you want them gone.
+
+## Troubleshooting
+
+**The window does not open, or it fails when it starts with a graphics error.** Install a Vulkan or OpenGL driver for your graphics card (see [Runtime requirements](#runtime-requirements)). On a virtual machine, GPU acceleration is often missing. The app needs a real graphics driver.
+
+**The binary fails with a `GLIBC_2.35 not found` error.** Your distribution is older than the supported versions in [Linux distributions](#linux-distributions). Use a supported release, or build from source against your system's glibc.
+
+**Windows: antivirus locks `crtalo.exe` during an update.** Windows cannot replace a program that is running, so the updater renames the old file and puts the new one in its place. If your antivirus holds the file for a moment, the updater retries for a few seconds. If it still fails, close Crtalo and run `crtalo update` again.
+
+**Windows: `crtalo` is not recognised in a terminal.** Add the install folder to your user PATH, as described in [Running `crtalo` in a terminal on Windows](#running-crtalo-in-a-terminal-on-windows), and open a new terminal.
+
+**macOS: refuses to open Crtalo, or shows a security warning.** A copy downloaded in a DMG is quarantined, and the app is ad-hoc signed rather than notarised. Open **System Settings > Privacy & Security** and choose **Open Anyway**. If you built the app on your own Mac, it is not quarantined, so there is nothing to approve.
+
+**The update stops with a signature error.** The updater accepts only release tags that are signed by a key listed in `release/allowed_signers`, which is in the repository. Update your checkout to get the latest key list, then try again. If it still fails, tell the owner. Do not skip the check.
+
+**An OpenCode chat does not see new Crtalo tools.** Run `/reload` in the chat. Chats that were already open keep their old tool list until then.
+
+**A drawing opens read-only with "Made with a newer Crtalo".** The drawing uses a feature that your version does not know. Update Crtalo, or open the drawing in a newer build. You can still view and export it.
+
+Build errors about the compiler, `pkg-config` or fontconfig, and a first build that runs out of disk space, are covered in [Building from source](building.md#troubleshooting).

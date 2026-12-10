@@ -1,0 +1,112 @@
+# Keyboard shortcuts
+
+[Back to README](../README.md)
+
+On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool keys only work when no text field has focus.
+
+| Keys | Action |
+|---|---|
+| **Tools & brushes** | |
+| `V` | Select |
+| `H` | Hand (pan) |
+| `D` or `P` | Pen (ink) |
+| `1` / `2` / `3` | Switch brush: Pencil / Ink / Marker |
+| `[` / `]` | Decrease / increase stroke width |
+| `M` | Highlighter |
+| `E` | Eraser |
+| `R` | Rectangle at the pointer |
+| `O` or `C` | Ellipse at the pointer |
+| `G` | Diamond at the pointer |
+| `L` | Line |
+| `A` | Arrow (drag, or click the start and click the end; ends bind to shapes) |
+| `T` | Text (opens a text box; double-click an element to edit its label) |
+| `S` | Sticky note at the pointer |
+| `F` | Frame at the pointer |
+| `N` | Pin (numbered marker): click to drop one on the element under the pointer, or on the canvas |
+| `K` | Callout (arrow to a note) |
+| `B` | Open Stamps popover |
+| `Y` | Eyedropper |
+| `Q` | Laser pointer |
+| `Z` | Region: drag to mark part of the canvas, then Tidy it or Ask AI |
+| `X` | Scene: mark an area for the replay camera (also turns on Show scenes) |
+| `Esc` | Close an open menu, clear the tool and selection, or close the open panel/dialog |
+| `?` | Show all shortcuts |
+| `F1` | Open the tutorial library |
+| **Insert** | |
+| `/` | Open the Insert menu (then press `H`, `V`, `D`, `E`, `T`, `L`, `C`, `M`, `` ` ``, `U`, or `I`) |
+| Alt+H / Alt+V | Horizontal / vertical swimlanes |
+| Shift+D | Database cylinder |
+| Shift+E | ERD table |
+| Shift+T | Table |
+| Alt+T | Timeline |
+| Alt+C | Chart |
+| Shift+M | Markdown note |
+| ```` | Code card at the pointer (the backtick key) |
+| `I` | Image from a file: choose a PNG, JPEG, WebP or SVG and it lands centred on the pointer |
+| `U`, then `B` / `I` / `K` / `N` / `M` | UI button, input, card, navbar or modal |
+| **Selection and editing** | |
+| Shift+click | Add or remove an element from the selection |
+| `Tab` / `Shift+Tab` | Select the next or previous element |
+| Ctrl+A | Select all |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
+| Ctrl+C / Ctrl+X / Ctrl+V | Copy / cut / paste |
+| Ctrl+Shift+V | Paste in place |
+| Ctrl+Alt+C / Ctrl+Alt+V | Copy style / paste style |
+| Ctrl+Shift+C | Copy the selection (or the whole drawing) as PNG |
+| Ctrl+D | Duplicate |
+| Ctrl+E | Edit the selected ERD table's fields, timeline source or Markdown source (same as double-click) |
+| Delete or Backspace | Delete the selection |
+| Ctrl+G / Ctrl+Shift+G | Group / ungroup |
+| Ctrl+Shift+L | Lock / unlock selection |
+| Ctrl+Shift+H | Hide / show selection |
+| Shift+H / Shift+V | Flip horizontally / vertically |
+| Ctrl+] / Ctrl+[ | Bring forward / send backward |
+| Ctrl+Shift+] / Ctrl+Shift+[ | Bring to front / send to back |
+| Alt+Arrows | Align left / right / top / bottom (or move a single selected swimlane earlier / later) |
+| Alt+Shift+H / Alt+Shift+V | Align centre (H) / middle (V) |
+| Alt+Shift+X / Alt+Shift+Y | Distribute horizontally / vertically |
+| Ctrl+Alt+W / Ctrl+Alt+H / Ctrl+Alt+M | Match width / height / size |
+| Alt+Enter / Alt+Shift+Enter | Insert swimlane after / before the selected lane |
+| Alt+Shift+C | Chart the selected table |
+| Alt+N | Renumber pins |
+| Alt+X | Stop tracing the selected picture |
+| Arrow keys | Nudge the selection by 1 unit |
+| Shift+Arrow keys | Nudge the selection by 10 units |
+| Enter | Apply crop (while cropping), edit selected pin note, or edit source; save label while typing (`Shift+Enter` for a new line, `Esc` cancels) |
+| Ctrl+Alt+K | Save the selection as a stamp |
+| **View & panels** | |
+| Shift+1 | Fit all content |
+| Shift+2 | Fit the selection |
+| Ctrl+= (or `=` / `+`) / Ctrl+- (or `-`) | Zoom in / zoom out |
+| Ctrl+0 | Zoom to 100%, keeping the view centre |
+| Shift+L | Toggle Layers panel |
+| Shift+S | Toggle Show scenes layer |
+| Ctrl+, | Open Settings |
+| **Files** | |
+| Alt+F | Open the File menu |
+| Ctrl+N / Ctrl+O | New / open |
+| Ctrl+S / Ctrl+Shift+S | Save / save as |
+| Ctrl+Alt+Shift+S | Save as single file |
+| Ctrl+Alt+S | Save a named version |
+| Ctrl+Shift+I | Toggle Embed images in file |
+| Ctrl+R | Replay drawing |
+| Ctrl+H | Open History |
+| Ctrl+Shift+E | Export drawing |
+| **AI** | |
+| Ctrl+K | Open the AI panel near the pointer |
+| Ctrl+Enter or Shift+C | Tidy (beautify) the selection or the whole canvas |
+| Alt+D | Toggle AI changes overlay (when changes exist) |
+| Esc | Close the AI panel |
+| Shift+Esc | Stop the newest AI job |
+| **Presenting (F5)** | |
+| Right, Down, Space, click, PageDown | Next slide |
+| Left, Up, Backspace, PageUp | Previous slide |
+| R | Replay the current slide |
+| Q | Laser pointer |
+| P | Pause or resume auto-advance (turns it on when it is off) |
+| Esc | Leave presentation |
+| **Replay bar** | |
+| Space | Play or pause |
+| Esc | Close the replay |
+
+Mouse and trackpad: scroll pans; Ctrl+scroll zooms at the pointer; the zoom buttons zoom around the view centre. Right-click opens a context menu.
