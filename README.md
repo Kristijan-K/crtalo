@@ -184,12 +184,15 @@ Save As and every export need a new path, so they never replace an unrelated fil
 
 ### AI in the app
 
-Press Ctrl+K near the pointer, or the **AI** button, to open the AI panel. **AI** and **Beautify** sit together in the AI cluster in the bottom-right corner, next to **?**; the top-right pill holds Settings (⚙) alone. While runs are working the AI button counts them (`AI · 2`) and lights up. The panel has four modes:
+Press Ctrl+K near the pointer, or the **AI** button, to open Ask AI. There is one entry and one agent. The agent has every editing tool the headless MCP has, plus the crtalo skill, so it works like a chat beside your drawing: it picks the workflow itself (draw something new in the sketch hand, make a clean editable diagram, mark up a picture, or tidy shapes). You do not pick a mode. While runs are working the AI button counts them (`AI · 2`) and lights up.
 
-- **Draw**: draw something new, in the sketch hand
-- **Annotate**: mark up the picture or drawing you select
-- **Diagram**: make a clean, editable diagram
-- **Tidy**: beautify the selected elements, or the whole canvas when nothing is selected (Ctrl+Enter or Shift+C)
+Scope is the only limit on where it works:
+
+- **Nothing selected**: the whole canvas. It may edit and add.
+- **A selection**: the selection's bounds plus a margin. It may change only the selected elements, and add new things inside that room.
+- **A marked region**: that region (see [Regions](#regions-tidy-or-ask-ai-about-only-part-of-the-drawing)).
+
+The **Tidy** button on the region bar, and on the bar for a selection (**Tidy · Ask AI**), is the deterministic clean-up. It uses no model. Ctrl+Enter and Shift+C no longer open an AI cleanup.
 
 The model draws as it works. You see live strokes, and you can pause, take the pen yourself, stop, or send a follow-up. Each AI run is one undo step. Starting a gesture on the canvas cancels an AI run that is still going, so the two cannot collide.
 
@@ -202,10 +205,10 @@ Settings holds the OpenCode server and the model. The gear button lists tool-cap
 Press `Z` (or pick **Region** in the toolbar, the last tool) and drag a rectangle over part of the canvas. Everything outside it is dimmed, and what is mostly inside it (at least half of each element) is selected. A bar under the region offers:
 
 - **Tidy**: snaps sizes and corners to the grid, levels boxes that are nearly in a row or column, gives rows and columns of three or more equal gaps, and straightens loose lines and arrows. It needs no model and is deterministic: the same elements always produce the same result. It changes nothing outside the region, skips locked and rotated elements, never moves a lane on its own, keeps lane parents and bound connectors, and is one undo step. Chat agents get this same engine as the MCP `tidy` tool, scoped to exact `ids` or a `region`; an empty region there changes nothing and never falls back to the whole canvas.
-- **Ask AI**: opens the AI panel scoped to the region ("Region · 5 objects · AI stays inside it"). This is the AI Tidy: unlike the deterministic Tidy it can replace a sketch with clean shapes, change colours and wording, and ask a model to decide, so it costs a run and can do more than grid, alignment and spacing. The run is shown the marked part and may only add or change things that stay inside it; an edit that reaches outside is refused, and so is deleting anything that was not in the region.
+- **Ask AI**: opens the AI panel scoped to the region ("Region · 5 objects · AI stays inside it"). Unlike the deterministic Tidy it can replace a sketch with clean shapes, change colours and wording, and ask a model to decide, so it costs a run and can do more than grid, alignment and spacing. The run is shown the marked part and may only add or change things that stay inside it; an edit that reaches outside is refused, and so is deleting anything that was not in the region.
 - **×** clears the region. So do `Esc` and a click on empty canvas with the Region tool. A region is never saved.
 
-Selecting a few elements works the same way: Tidy and the AI panel act on the selection when there is no region. The tests cover the scope rules (`canvas_api::draft`), the shared deterministic engine (`canvas_api::tidy`), the toolbar flow (`view::panel_tests`) and parity between the toolbar and MCP (`canvas_api::tidy`). [A 24-second scripted video](demo/region/region-scope.mp4) shows the whole flow rendered in the real window: it types a request but does not run the AI. It is played from a script, not captured from a screen.
+Selecting a few elements shows the same bar, **Tidy · Ask AI**: Tidy and Ask AI act on the selection when there is no region. The tests cover the scope rules (`canvas_api::draft`), the shared deterministic engine (`canvas_api::tidy`), the toolbar flow (`view::panel_tests`) and parity between the toolbar and MCP (`canvas_api::tidy`). [A 24-second scripted video](demo/region/region-scope.mp4) shows the whole flow rendered in the real window: it types a request but does not run the AI. It is played from a script, not captured from a screen.
 
 **A real AI run.** In [demo/region/real-ai](demo/region/real-ai) the real window (not an offscreen render) is driven by [window.script.json](demo/region/real-ai/window.script.json) with Rune's `--window-script`: two pen strokes (a fish and a house), the Region tool around the fish, Ask AI in Draw mode, and the prompt "Color this fish and make it look nicer…". The model (`openai/gpt-6-luna#max`) took about 4½ minutes and replaced the fish stroke with 57 elements (outline, fins, orange and teal colour, scales, an eye, shading). The saved drawing shows all 57 inside the region and the house untouched. This run calls a real model and costs credits, so it is a manual check and not part of `cargo test`: `crtalo --file X.rune-canvas.json --window-script SCRIPT.json` on a scratch copy.
 
@@ -391,8 +394,7 @@ On Linux, `Ctrl` is the command key. On macOS, use `Cmd`. Single-letter tool key
 | Ctrl+H | Open History |
 | Ctrl+Shift+E | Export drawing |
 | **AI** | |
-| Ctrl+K | Open the AI panel near the pointer |
-| Ctrl+Enter or Shift+C | Tidy (beautify) the selection or the whole canvas |
+| Ctrl+K | Open Ask AI near the pointer |
 | Alt+D | Toggle AI changes overlay (when changes exist) |
 | Esc | Close the AI panel |
 | Shift+Esc | Stop the newest AI job |
