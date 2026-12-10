@@ -443,7 +443,8 @@ impl Client {
         session
             .owned
             .retain(|id| request.document.elements.iter().any(|e| &e.id == id));
-        session.scope = mode.scope_in(&request.selection, &session.owned, request.region);
+        session.scope =
+            canvas_api::editor_scope(&request.selection, &session.owned, request.region);
         let draft = draft(&request, mode, &session.scope);
         let control: Arc<Control> = Arc::default();
         let turn = Turn {

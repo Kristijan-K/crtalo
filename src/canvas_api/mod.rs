@@ -256,6 +256,8 @@ impl Mode {
 
     /// The scope for a request about a region of the canvas: `selection` are the elements in it.
     /// Tidy with nothing in the region changes nothing (it would otherwise mean the whole canvas).
+    /// Ask AI uses [editor_scope] instead; this older rule remains for the tests that pin it.
+    #[cfg(test)]
     pub fn scope_in(
         self,
         selection: &[String],
@@ -268,6 +270,26 @@ impl Mode {
         }
         scope.within(region)
     }
+}
+
+/// The scope of an Ask AI run, whatever the mode. The scope is the only limit on what a run may
+/// touch: with no region and no selection the run may change anything and add anywhere; otherwise
+/// it may add, and change only the selected or owned elements, and everything it adds or changes
+/// must stay inside the region when there is one.
+pub fn editor_scope(selection: &[String], owned: &[String], region: Option<[f32; 4]>) -> Scope {
+    if region.is_none() && selection.is_empty() {
+        return Scope {
+            add: true,
+            edit: Edit::All,
+            region: None,
+        };
+    }
+    Scope {
+        add: true,
+        edit: Edit::Only(selection.iter().chain(owned).cloned().collect()),
+        region: None,
+    }
+    .within(region)
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -631,5 +653,88 @@ pub(crate) mod testing {
         let result = call(draft, name, &args, &mut Recorder::default());
         assert!(result.error, "{name} should have failed: {}", result.value);
         result.value.to_string()
+    }
+}
+
+#[cfg(test)]
+mod editor_scope_tests {
+    use super::*;
+    use crate::scene::{Document, Element, Patch};
+
+    fn boxed(id: &str, x: f32, y: f32) -> Element {
+        let mut e = Element::new("rect", x, y);
+        e.id = id.into();
+        (e.x, e.y, e.w, e.h) = (x, y, 100.0, 100.0);
+        e
+    }
+
+    fn base() -> Document {
+        let mut doc = Document::default();
+        doc.elements.push(boxed("a", 0.0, 0.0));
+        doc.elements.push(boxed("b", 400.0, 0.0));
+        doc
+    }
+
+    fn change(id: &str, x: f32, y: f32) -> Patch {
+        Patch {
+            base_revision: 0,
+            operation_id: "op".into(),
+            summary: String::new(),
+            delete_ids: Vec::new(),
+            upsert_elements: vec![boxed(id, x, y)],
+        }
+    }
+
+    const RECT: [f32; 4] = [-100.0, -100.0, 300.0, 300.0];
+
+    #[test]
+    fn whole_canvas_with_nothing_selected_may_change_and_add_anywhere() {
+        let scope = editor_scope(&[], &[], None);
+        assert_eq!(scope.edit, Edit::All);
+        assert!(scope.add);
+        assert_eq!(scope.region, None);
+        // Annotate on the whole canvas may revise an existing element that nothing selected.
+        assert!(scope.check(&base(), &change("b", 420.0, 0.0)).is_ok());
+        assert!(scope.check(&base(), &change("new", 900.0, 900.0)).is_ok());
+    }
+
+    #[test]
+    fn a_selection_may_not_edit_an_unselected_element() {
+        let scope = editor_scope(&["a".into()], &[], Some(RECT));
+        assert!(scope.check(&base(), &change("a", 10.0, 10.0)).is_ok());
+        assert!(scope.check(&base(), &change("b", 420.0, 0.0)).is_err());
+    }
+
+    #[test]
+    fn a_selection_may_add_inside_its_padded_rect_but_not_outside() {
+        let doc = base();
+        let scope = editor_scope(&["a".into()], &[], Some(RECT));
+        assert!(scope.check(&doc, &change("new", 150.0, 150.0)).is_ok());
+        assert!(scope.check(&doc, &change("new", 900.0, 900.0)).is_err());
+    }
+
+    #[test]
+    fn an_owned_element_may_be_changed_within_the_region() {
+        let scope = editor_scope(
+            &["a".into()],
+            &["b".into()],
+            Some([-100.0, -100.0, 600.0, 300.0]),
+        );
+        assert!(scope.check(&base(), &change("b", 420.0, 0.0)).is_ok());
+    }
+
+    #[test]
+    fn tidy_with_a_selection_may_add_inside_the_rect() {
+        let scope = editor_scope(&["a".into()], &[], Some(RECT));
+        assert!(scope.add);
+        assert!(scope.check(&base(), &change("new", 150.0, 150.0)).is_ok());
+    }
+
+    #[test]
+    fn an_empty_region_can_only_add_inside_it() {
+        let scope = editor_scope(&[], &[], Some(RECT));
+        assert!(scope.check(&base(), &change("new", 150.0, 150.0)).is_ok());
+        assert!(scope.check(&base(), &change("new", 900.0, 900.0)).is_err());
+        assert!(scope.check(&base(), &change("a", 10.0, 10.0)).is_err());
     }
 }
