@@ -174,7 +174,7 @@ Updates only replace the program and the files that Crtalo creates for you. Ever
 - **The service token.** It is never touched.
 - **Stamps and recent files.**
 - **Recovery copies** of unsaved drawings.
-- **Your drawings**, their `.assets` and `.history` folders, wherever you saved them. The updater never opens or changes them.
+- **Your drawings**, their `.history` folders and any legacy `.assets` folders, wherever you saved them. The updater never opens or changes them.
 - **Your OpenCode configuration** (`opencode.json`). Crtalo never edits it, so the MCP entry you pasted keeps working.
 
 What Crtalo does replace: the program itself, the OpenCode skill folder, the launcher entry and icon, and the service definition. If you edited the service definition or the launcher entry yourself, Crtalo leaves that file alone and tells you.

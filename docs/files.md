@@ -6,17 +6,16 @@ The paths below are for Linux. On macOS and Windows the same folders are under `
 
 | Path | What it is |
 |---|---|
-| `name.rune-canvas.json` | A saved drawing (format version 2). Version 1 drawings open and upgrade on the first edit |
-| `name.assets/` | Images for that drawing, named by SHA-256. Move or copy it with the JSON file, or save a single-file drawing instead |
+| `name.rune-canvas.json` | A saved drawing, with its images inside (format version 3). Older drawings (versions 1 and 2) open and upgrade on the first edit or save |
+| `name.assets/` | Legacy, for version 2 drawings only: the images that drawing kept beside it, named by SHA-256. Nothing makes this folder any more. The next save writes the images into the drawing, and the folder is left for you to delete after checking |
 | `<project>/.crtalo/drawings/name.rune-canvas.json` | A drawing an MCP chat made with a `folder`, or opened with `file`. The app opens it directly, in the same format as above |
-| `<project>/.crtalo/drawings/name.assets/` | Images for that project drawing, as `name.assets/` above |
 | `<project>/.crtalo/drawings/export/` | Every export of a project drawing, named `<name>-<label>-<nnn>.<ext>`. An export is never overwritten |
 | `name.history/` | Named versions of that drawing. Automatic "Before restore" versions end in `-auto` |
 | `~/Pictures/Crtalo/` | Default folder for Save, and the Crtalo place in Open and Save As. Files are named with the date and an index, such as `2026-12-03-1.rune-canvas.json` |
 | `Drawings/` | Made inside a general folder when a drawing is saved there in Save As, so drawings do not mix with other files |
 | `Exports/` | Where an export of a saved drawing starts, beside its `Drawings` folder |
 | `~/.local/share/crtalo/recovery/` | Recovery copies of unsaved drawings. `trash/` holds discarded copies and is emptied after seven days |
-| `~/.local/share/crtalo/embedded-assets/` | Images read from single-file drawings, named by SHA-256. A drawing that uses one marks it as used; at start, one unused for 30 days is deleted and restored from its drawing the next time that opens |
+| `~/.local/share/crtalo/embedded-assets/` | Images read from drawings, named by SHA-256. A drawing that uses one marks it as used; at start, one unused for 30 days is deleted and restored from its drawing the next time that opens |
 | `~/.local/share/crtalo/recent.json` | Recent drawings and folders for Open, Save As and the File menu |
 | `~/.local/share/crtalo/thumbnails/` | Preview pictures of recent drawings. Safe to delete; they are drawn again |
 | `~/.local/share/crtalo/stamps/` | Saved stamps |

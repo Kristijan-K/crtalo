@@ -20,7 +20,7 @@ Status: approved 2026-12-07, being built (section 16 holds the implementation co
 | Service path | The setup wizard bakes `std::env::current_exe()` into start commands | If someone runs setup from `target/release`, the service points at a build folder that `cargo clean` deletes |
 | Rollback | `~/.local/share/crtalo/previous/` holds 7 old binaries (343 MB), unbounded, written by an older install script | No rollback command, no pruning, no settings snapshot |
 | Settings files | `settings.json` and `hand.json` use `#[serde(default)]` (good: new fields don't reset them). `onboarding.json` already has a version and **refuses to overwrite a file from a newer build** (`src/app/guide.rs`) | Only onboarding has that protection. No migration framework |
-| Drawings | `version: 2` (3 = single file); unknown element `kind` is refused (`src/scene.rs` validate) | Unknown **fields** on known kinds are silently dropped by serde. An older build (after a rollback, or a friend not yet updated) opens a newer drawing, autosaves, and loses e.g. per-scene speed or chart links |
+| Drawings | `version: 3` (images embedded; 2 = legacy, with `name.assets/`); unknown element `kind` is refused (`src/scene.rs` validate) | Unknown **fields** on known kinds are silently dropped by serde. An older build (after a rollback, or a friend not yet updated) opens a newer drawing, autosaves, and loses e.g. per-scene speed or chart links |
 | Platform code | Linux-only pieces are mostly gated (tablet/x11rb, backend switch); Omarchy themes fall back cleanly; `process.rs`/`assets.rs`/`persistence.rs` have Windows/macOS branches that type-check but never ran | Never built or run on macOS/Windows; no CI |
 
 ## 3. Principles
@@ -179,7 +179,7 @@ Code work needed before macOS/Windows actually work (on top of `src/paths.rs`):
 | Service jobs | data `jobs/` | user | Kept; not snapshotted (large) |
 | Thumbnails | cache | app | May be cleared freely |
 | AI instance markers | state `instance-*` | app | Pruned (55 have piled up on your machine; check the cleanup path) |
-| Drawings, `.assets/`, `.history/` | anywhere | user | **Never touched by the updater** |
+| Drawings, legacy `.assets/`, `.history/` | anywhere | user | **Never touched by the updater** |
 | `opencode.json` MCP entry | OpenCode config | user | **Never touched** |
 | Skill, launcher entry, service unit, icon | see section 5 | app | Regenerated |
 

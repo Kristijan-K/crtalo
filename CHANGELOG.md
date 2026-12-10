@@ -8,6 +8,24 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
+## Unreleased
+
+### Changed
+
+- Every drawing is a single file. Images are always embedded (base64) in the `.rune-canvas.json`, which is written as document version 3. No `name.assets/` folder is made for drawings any more.
+- Drawings made through MCP (`canvas_open`, `create_drawing`) are single files too, so copying just the `.rune-canvas.json`, for example into a project folder, keeps its images. Existing MCP jobs become single files on their next edit.
+- Older drawings with a `name.assets/` folder (version 2) still open with their images. The next save writes them as a self-contained single file and leaves the old folder untouched.
+
+### Removed
+
+- **File > Single file**, the **Single file** box in Save As and the per-drawing setting behind them. Every drawing now works as a single file.
+- The "Single-file drawings" tutorial.
+
+### Upgrade notes
+
+- Older Crtalo builds refuse version 3 files, so update every machine that opens these drawings before you share them.
+- An old `name.assets/` folder is not deleted or moved. Once you have checked the saved single file, you can delete the folder yourself.
+
 ## [0.4.0] - 2026-12-10
 
 ### Added

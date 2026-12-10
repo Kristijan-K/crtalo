@@ -11,7 +11,6 @@ private job folder:
 <folder>/.crtalo/
   drawings/
     fox.rune-canvas.json          editable drawing; the app opens it directly
-    fox.assets/                   its images (same convention as the app)
     export/
       fox-drawing-001.png         every export; never overwritten
       fox-drawing-002.png
@@ -56,8 +55,7 @@ server-to-client requests that `/mcp` does not support.
 - **Bookkeeping stays private.** The job folder `~/.local/share/crtalo/jobs/<id>/` keeps
   `job.json`, `canvas.json`, `review.json`, baselines, `preview.png`, before-save backups,
   `.headless-embedded-assets/`, replay temp files and leases. It gains `location.json`:
-  `{"folder":"/abs/project","name":"fox"}`. The project gets only the editable file, its
-  `.assets/` folder, the document lock file the app also makes, and exports.
+  `{"folder":"/abs/project","name":"fox"}`. The project gets only the editable file, the document lock file the app also makes, and exports.
 - **Before-save backups** (`preserve_before_save`) are written to the job folder, never beside
   the project file.
 - **Opening an existing project file.** `canvas_open {folder, file:"fox.rune-canvas.json"}`

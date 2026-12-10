@@ -194,7 +194,7 @@ Paste at the pointer. Detect, insert the best guess, then show a small chooser t
     { "id": "c1", "kind": "code", "lang": "rust", "text": "…", "highlight": [4], "source": "src/retry.rs:10-17" } ] }
 ```
 
-v1 loads unchanged with `hand: clean`. Optional fields are omitted when default. Images live beside the document as `name.assets/<sha256>.png`, written before the JSON so saves stay atomic and the file stays diffable; the **Single file** setting (File > Single file, or the box in Save As) embeds them in the JSON instead.
+v1 loads unchanged with `hand: clean`. Optional fields are omitted when default. Images are embedded in the JSON as base64 (document version 3), so the file alone is the whole drawing. Version 2 kept them beside the document as `name.assets/<sha256>.png`; that layout is still read but no longer written.
 
 ## 8. Build order
 
@@ -219,6 +219,6 @@ Steps 1 and 3 can run in parallel worktrees once step 0 has landed. Step 3 shoul
 
 ## 10. Decisions
 
-1. **Image storage:** files beside the document (recommended) or embedded.
+1. **Image storage:** decided: always embedded in the document (version 3). No sidecar folder, and no Single file option.
 2. **Live canvas from chat:** opt-in per window (recommended) or keep headless only.
 3. **Default look:** sketch for Draw, clean for Diagram (recommended), or one look everywhere.
