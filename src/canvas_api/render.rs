@@ -616,21 +616,32 @@ const REFUSED: &str = "That image path is not allowed. Give an image file outsid
 /// The place a model may name an image file, checked before anything is read. The path must be
 /// absolute, must not have a hidden folder (a name starting with a dot) in it either as written or
 /// after links are followed, and must not lie in one of Crtalo's private folders (`private`)
-/// other than the drawing's own folder `own`. Errors never repeat the path.
-pub fn allowed_image_path(path: &Path, own: &Path, private: &[PathBuf]) -> Result<PathBuf, String> {
+/// other than the drawing's own folder `own` and its project drawings folder `project`, when given. Errors never repeat the path.
+pub fn allowed_image_path(
+    path: &Path,
+    own: &Path,
+    project: Option<&Path>,
+    private: &[PathBuf],
+) -> Result<PathBuf, String> {
     if !path.is_absolute() {
         return Err("The image path must be absolute".into());
     }
     // The drawing's own folder is always allowed, even when it lives under a hidden folder
-    // such as ~/.local/share; everything else under a hidden folder is refused, and that is
-    // decided before the path is resolved, so a refusal says nothing about what exists there.
+    // such as ~/.local/share, and so is the project's folder of drawings. Everything else under a
+    // hidden folder is refused, and that is decided before the path is resolved, so a refusal says
+    // nothing about what exists there.
     let own = fs::canonicalize(own).unwrap_or_else(|_| own.to_path_buf());
-    if hidden(path) && !path.starts_with(&own) {
+    let project =
+        project.map(|folder| fs::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf()));
+    let inside = |p: &Path| {
+        p.starts_with(&own) || project.as_ref().is_some_and(|folder| p.starts_with(folder))
+    };
+    if hidden(path) && !inside(path) {
         return Err(REFUSED.into());
     }
     let resolved =
         fs::canonicalize(path).map_err(|_| "No image file is at that path".to_string())?;
-    let in_own = resolved.starts_with(&own);
+    let in_own = inside(&resolved);
     if !in_own && (hidden(&resolved) || private.iter().any(|folder| resolved.starts_with(folder))) {
         return Err(REFUSED.into());
     }
@@ -704,6 +715,8 @@ pub struct LocalHost {
     /// Whether a model may name image files on this computer.
     pub files: bool,
     pub readable: Vec<PathBuf>,
+    /// The drawing's project folder of drawings (`<folder>/.crtalo/drawings`), when it has one.
+    pub project: Option<PathBuf>,
     pub changes: Vec<super::Change>,
     pub looks: Vec<geometry::Rect>,
     /// The person's own hand, drawn for `hand: "mine"` in pictures for the model.
@@ -719,6 +732,7 @@ impl LocalHost {
             assets,
             files: false,
             readable: readable.to_vec(),
+            project: None,
             changes: Vec::new(),
             looks: Vec::new(),
             mine: crate::app::hand::saved(),
@@ -755,7 +769,12 @@ impl Host for LocalHost {
                 read_asset(&folders, name)
             }
             ImageSource::Path(path) if self.files => {
-                let allowed = allowed_image_path(path, &self.directory, &private_folders())?;
+                let allowed = allowed_image_path(
+                    path,
+                    &self.directory,
+                    self.project.as_deref(),
+                    &private_folders(),
+                )?;
                 read_image_file(&allowed)
             }
             ImageSource::Path(_) => Err("Files cannot be read here".into()),
@@ -903,6 +922,41 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_project_drawings_folder_is_readable_for_place_and_nothing_else_is() {
+        let root = scratch("project-images");
+        let own = root.join("jobs/this-drawing");
+        let drawings = root.join("proj/.crtalo/drawings");
+        png_at(&drawings.join("export/x.png"));
+        png_at(&root.join("proj/.secret/x.png"));
+        let folders: Vec<PathBuf> = Vec::new();
+        assert!(
+            allowed_image_path(
+                &drawings.join("export/x.png"),
+                &own,
+                Some(&drawings),
+                &folders
+            )
+            .is_ok(),
+            "the project's own export"
+        );
+        assert!(
+            allowed_image_path(
+                &root.join("proj/.secret/x.png"),
+                &own,
+                Some(&drawings),
+                &folders
+            )
+            .is_err(),
+            "another hidden folder in the project"
+        );
+        assert!(
+            allowed_image_path(&drawings.join("export/x.png"), &own, None, &folders).is_err(),
+            "without a project folder, a hidden export is refused"
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn image_paths_must_be_plain_absolute_files_outside_private_folders() {
@@ -916,7 +970,7 @@ mod tests {
         png_at(&own.join("own.png"));
         fs::create_dir_all(root.join("pics/folder")).unwrap();
         let folders = [private.clone()];
-        let check = |p: &Path| allowed_image_path(p, &own, &folders);
+        let check = |p: &Path| allowed_image_path(p, &own, None, &folders);
 
         // Plain files outside hidden and private folders are fine.
         assert!(check(&root.join("pics/fox.png")).is_ok());
@@ -939,12 +993,17 @@ mod tests {
         let hidden_own = root.join(".local/share/crtalo/jobs/mine");
         png_at(&hidden_own.join("own.png"));
         assert!(
-            allowed_image_path(&hidden_own.join("own.png"), &hidden_own, &folders).is_ok(),
+            allowed_image_path(&hidden_own.join("own.png"), &hidden_own, None, &folders).is_ok(),
             "own folder under a hidden parent"
         );
         assert!(
-            allowed_image_path(&root.join(".local/share/other.png"), &hidden_own, &folders)
-                .is_err()
+            allowed_image_path(
+                &root.join(".local/share/other.png"),
+                &hidden_own,
+                None,
+                &folders
+            )
+            .is_err()
         );
         // A link that leads into a hidden folder is refused after it is followed.
         std::os::unix::fs::symlink(root.join(".hidden/secret.png"), root.join("pics/link.png"))

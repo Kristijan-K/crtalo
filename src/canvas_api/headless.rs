@@ -4,7 +4,7 @@ use crate::canvas_api::{
     self, Draft, ExportFormat, ExportRequest, Host, ImageSource, LookRequest, Mode, Profile,
     ToolResult,
     args::{Object, Problems},
-    colour, geometry, live, look, plan, render,
+    colour, geometry, live, look, plan, project, render,
 };
 use crate::export::spec;
 use crate::scene::{Document, Stage};
@@ -88,10 +88,35 @@ fn dir(s: &Service, id: &str) -> Result<PathBuf, String> {
     if !canonical.starts_with(s.root.as_ref()) {
         return Err("Unknown drawing".into());
     }
+    // A drawing kept in a project is checked again on every use, not only when it is made.
+    match project::read(&canonical) {
+        Err(e) => return Err(format!("The drawing's project location is unreadable: {e}")),
+        Ok(Some(location)) => project::verify(&location)?,
+        Ok(None) => {}
+    }
     Ok(canonical)
 }
 fn asset_dir(dir: &Path) -> PathBuf {
-    crate::assets::folder_for(&dir.join("drawing.rune-canvas.json"))
+    crate::assets::folder_for(&document_path(dir))
+}
+/// The location a job folder records, if it has one. Only a folder that passed `dir` reaches here.
+fn location(dir: &Path) -> Option<project::Location> {
+    project::read(dir).ok().flatten()
+}
+/// The editable file: in the project when the job has a location, else in the job folder.
+fn document_path(dir: &Path) -> PathBuf {
+    location(dir).map_or_else(|| dir.join("drawing.rune-canvas.json"), |l| l.document())
+}
+/// Where a job's exports go: the project's export folder, else the job folder.
+fn export_dir(dir: &Path) -> PathBuf {
+    location(dir).map_or_else(|| dir.to_path_buf(), |l| l.exports())
+}
+/// The host a drawing's own calls render with. A project drawing's folder of drawings is readable
+/// for `place`, so an export can be placed back on its drawing.
+fn drawing_host(dir: &Path, assets: &[PathBuf]) -> render::LocalHost {
+    let mut host = render::LocalHost::new(dir.to_path_buf(), asset_dir(dir), assets);
+    host.project = location(dir).map(|l| l.drawings());
+    host
 }
 fn embedded_cache(dir: &Path) -> PathBuf {
     dir.join(".headless-embedded-assets")
@@ -366,7 +391,7 @@ struct Review {
 fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), LoadError> {
     let dir = dir(s, id)?;
     let job = read_job(s, id)?;
-    let path = dir.join("drawing.rune-canvas.json");
+    let path = document_path(&dir);
     let (stored, bytes) = if let Some(mut stored) = read_stored(&dir).map_err(|e| format!("{e}. Open the editable file in the editor and Save As; keep the entire job folder for recovery."))? {
         // The file carries the feature tags its content needs. A record written before they were
         // stored names none, so add them before anything is reconstructed or compared.
@@ -523,11 +548,11 @@ fn load(s: &Service, id: &str) -> Result<(Draft, Job, PathBuf, Vec<u8>), LoadErr
 /// Preserve the exact old file until the new file and record are both durable. In particular,
 /// canvas.json does not itself contain embedded image bytes. A hard link is constant-space and
 /// survives our atomic replacement; Crtalo writers cooperate through the document lock.
-fn preserve_before_save(path: &Path, before: &[u8]) -> Result<PathBuf, String> {
+fn preserve_before_save(path: &Path, dir: &Path, before: &[u8]) -> Result<PathBuf, String> {
     if !fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_file()) {
         return Err("The editable file is not a regular file; nothing was overwritten".into());
     }
-    let dir = path.parent().ok_or("Missing drawing directory")?;
+    // The backup lives in the job folder, never beside a project's editable file.
     let backup = dir.join(format!(
         "drawing-before-save-{}.rune-canvas.json",
         Uuid::new_v4().simple()
@@ -553,7 +578,7 @@ fn preserve_before_save(path: &Path, before: &[u8]) -> Result<PathBuf, String> {
 /// Caller holds the document lock. The file is committed first, then its revision record. An
 /// interruption between the two leaves a detectable conflict and the previous exact file.
 fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(), String> {
-    let path = dir.join("drawing.rune-canvas.json");
+    let path = document_path(dir);
     let previous = read_stored(dir).ok().flatten();
     let document = crate::persistence::embedded(&draft.document, &draft.assets)?;
     let bytes = crate::persistence::checked_bytes(&path, &document)?;
@@ -575,7 +600,7 @@ fn save(draft: &Draft, dir: &Path, before: Option<&[u8]>) -> Result<(), String> 
         if crate::persistence::read_headless_bytes(&path)?.as_deref() != Some(before) {
             return Err("The editable file changed during this call; nothing was overwritten. Retry after resolving the conflict.".into());
         }
-        let backup = preserve_before_save(&path, before)?;
+        let backup = preserve_before_save(&path, dir, before)?;
         crate::persistence::atomic_write(&path, &bytes).map_err(|e| {
             format!(
                 "Cannot save the editable file: {e}. The previous file is at {}",
@@ -637,7 +662,7 @@ fn remove_old_baseline(dir: &Path, previous: &Stored, new_revision: u64) {
 /// Before a write: refused while a Crtalo window holds the drawing; otherwise this service leaves
 /// its own record, so the window can see that an AI chat has been editing it. See file_lease.rs.
 fn claim_for_writing(s: &Service, dir: &Path, label: &str) -> Result<(), String> {
-    let path = dir.join("drawing.rune-canvas.json");
+    let path = document_path(dir);
     if let Some(record) = s.leases.current(&path)
         && record.holder == crate::file_lease::Holder::Window
         && record.pid != std::process::id()
@@ -675,7 +700,7 @@ fn accept_external(
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err("The drawing is busy; wait for its job to finish".into());
     }
-    let path = dir.join("drawing.rune-canvas.json");
+    let path = document_path(&dir);
     let bytes =
         crate::persistence::read_headless_bytes(&path)?.ok_or("The editable file is missing")?;
     let actual_digest = checksum(&bytes);
@@ -822,6 +847,89 @@ pub(super) fn tool(s: &Service, name: &str, args: &Value) -> Option<Value> {
     })
 }
 
+/// Crtalo's own folders and the job root: a project folder may not be inside any of them.
+pub(super) fn private_folders(s: &Service) -> Vec<PathBuf> {
+    let mut folders: Vec<PathBuf> = crate::paths::private_folders(
+        &crate::paths::PathEnv::current(),
+        crate::paths::Platform::current(),
+        &crate::paths::current(),
+    )
+    .into_iter()
+    .map(|folder| fs::canonicalize(&folder).unwrap_or(folder))
+    .collect();
+    folders.push(s.root.as_ref().clone());
+    folders
+}
+
+/// The id of the job that records this project file, or of a new job made for it. A new job has
+/// no canvas record, so load makes its first baseline and never rewrites the file.
+fn adopt(s: &Service, folder: &str, file: &str) -> Result<String, String> {
+    let folder = project::check_folder(folder, &private_folders(s))?;
+    let no_such = || format!("No such drawing in {}/.crtalo/drawings", folder.display());
+    let drawings = folder.join(".crtalo").join("drawings");
+    if !fs::symlink_metadata(&drawings).is_ok_and(|m| m.file_type().is_dir()) {
+        return Err(no_such());
+    }
+    let name = file
+        .strip_suffix(".rune-canvas.json")
+        .unwrap_or(file)
+        .to_owned();
+    if !project::valid_name(&name) {
+        return Err(format!(
+            "{file} cannot be opened: rename it to use only lowercase letters, digits and '-', at most 64 characters"
+        ));
+    }
+    let wanted = project::Location {
+        folder: folder.clone(),
+        name,
+    };
+    project::verify(&wanted)?;
+    let document = wanted.document();
+    match fs::symlink_metadata(&document) {
+        Ok(metadata) if metadata.file_type().is_file() => {}
+        Ok(_) => return Err(format!("{file} is not a regular file; nothing was changed")),
+        Err(_) => return Err(no_such()),
+    }
+    for entry in fs::read_dir(s.root.as_ref())
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .take(10_000)
+    {
+        let id = entry.file_name().to_string_lossy().into_owned();
+        if !valid_id(&id) {
+            continue;
+        }
+        let Ok(job_dir) = dir(s, &id) else { continue };
+        if project::read(&job_dir).ok().flatten().as_ref() == Some(&wanted) {
+            return Ok(id);
+        }
+    }
+    let id = Uuid::new_v4().simple().to_string();
+    let job_dir = s.root.join(&id);
+    private_dir(&job_dir)?;
+    project::write(&job_dir, &wanted)?;
+    let job = Job {
+        id: id.clone(),
+        owner_pid: std::process::id(),
+        owner_start: super::process_start(std::process::id()).unwrap_or(0),
+        status: "succeeded".into(),
+        stage: "ready".into(),
+        error: None,
+        document: Some(format!("/v1/jobs/{id}/files/drawing.rune-canvas.json")),
+        png: None,
+        mp4: None,
+        gif: None,
+        gif_path: None,
+        document_path: Some(document.to_string_lossy().into_owned()),
+        png_path: None,
+        mp4_path: None,
+    };
+    write_job(s, &job)?;
+    Ok(id)
+}
+
+const PRIVATE_WARNING: &str = "Saved in Crtalo's private folder. Pass folder (your working directory) to keep drawings and exports in <folder>/.crtalo/drawings.";
+
 fn open(s: &Service, args: &Value) -> Result<Value, Value> {
     let mut p = Problems::default();
     let a = Object::read(
@@ -842,6 +950,8 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
             ("accept_external", &[]),
             ("revision", &[]),
             ("external_digest", &[]),
+            ("folder", &[]),
+            ("file", &[]),
         ],
         &mut p,
     );
@@ -892,6 +1002,34 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
     let accept = a.flag("accept_external", &mut p).unwrap_or(false);
     let expected = a.integer("revision", 0..=u64::MAX - 1, &mut p);
     let external_digest = a.text("external_digest", 64, &mut p);
+    let folder = a.text("folder", 4096, &mut p);
+    let file = a.text("file", 255, &mut p);
+    if folder.is_some() && id.is_some() {
+        p.add(
+            "folder",
+            "folder is only used for a new drawing (or with file); the drawing already has its place",
+        );
+    }
+    if folder.is_some() && is_live {
+        p.add("folder", "not used with live:true");
+    }
+    if file.is_some() && folder.is_none() {
+        p.add("file", "requires folder");
+    }
+    if file.is_some() && (id.is_some() || is_live) {
+        p.add(
+            "file",
+            "only used with folder for a new drawing; it cannot go with id or live:true",
+        );
+    }
+    if let Some(name) = &file
+        && !project::valid_file(name)
+    {
+        p.add(
+            "file",
+            "expected a plain file name ending .rune-canvas.json, with no folders and no leading dot",
+        );
+    }
     if id.is_some() && is_live {
         p.add("id", "choose a saved id or live:true, not both");
     }
@@ -955,10 +1093,17 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
         .canvas_lock
         .lock()
         .map_err(|_| failure("Drawing unavailable"))?;
+    // A project file is adopted by the job that records it, or by a new job for it.
+    let id = match (id, file.as_deref()) {
+        (None, Some(name)) => {
+            Some(adopt(s, folder.as_deref().unwrap_or_default(), name).map_err(failure)?)
+        }
+        (id, _) => id,
+    };
     if let Some(id) = id {
         let dir = dir(s, &id).map_err(failure)?;
-        let _file_lock = crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
-            .map_err(failure)?;
+        let _file_lock =
+            crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
         if accept {
             return Ok(ToolResult::ok(
                 accept_external(
@@ -982,11 +1127,33 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
             draft.mode = mode;
             save(&draft, &dir, Some(&before)).map_err(failure)?;
         }
-        return Ok(ToolResult::ok(json!({"id":id,"revision":draft.revision,"title":draft.document.meta.title,"mode":draft.mode.name(),"document_path":dir.join("drawing.rune-canvas.json"),"canvas":geometry::report(draft.canvas)})).to_mcp());
+        let mut reply = json!({"id":id,"revision":draft.revision,"title":draft.document.meta.title,"mode":draft.mode.name(),"document_path":document_path(&dir),"canvas":geometry::report(draft.canvas)});
+        if let Some(location) = location(&dir) {
+            reply["folder"] = json!(location.folder);
+        }
+        return Ok(ToolResult::ok(reply).to_mcp());
     }
     let id = Uuid::new_v4().simple().to_string();
+    // A project drawing names its file from the title before anything is written.
+    let project_location = match folder.as_deref() {
+        Some(requested) => {
+            let folder = project::check_folder(requested, &private_folders(s)).map_err(failure)?;
+            project::prepare(&folder).map_err(failure)?;
+            let drawings = project::Location {
+                folder: folder.clone(),
+                name: String::new(),
+            }
+            .drawings();
+            let name = project::claim_name(&drawings, &title);
+            Some(project::Location { folder, name })
+        }
+        None => None,
+    };
     let dir = s.root.join(&id);
     private_dir(&dir).map_err(failure)?;
+    if let Some(location) = &project_location {
+        project::write(&dir, location).map_err(failure)?;
+    }
     let mut doc = Document::default();
     doc.meta.title = title;
     doc.meta.paper = paper;
@@ -996,10 +1163,9 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
     draft.paper = draft.document.meta.paper.clone();
     draft.brief = brief;
     draft.assets.push(asset_dir(&dir));
-    let _file_lock = crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
-        .map_err(failure)?;
+    let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
     save(&draft, &dir, None).map_err(failure)?;
-    let path = dir.join("drawing.rune-canvas.json");
+    let path = document_path(&dir);
     let job = Job {
         id: id.clone(),
         owner_pid: std::process::id(),
@@ -1017,7 +1183,12 @@ fn open(s: &Service, args: &Value) -> Result<Value, Value> {
         mp4_path: None,
     };
     write_job(s, &job).map_err(failure)?;
-    Ok(ToolResult::ok(json!({"id":id,"revision":0,"title":draft.document.meta.title,"canvas":draft.canvas,"document_path":path})).to_mcp())
+    let mut reply = json!({"id":id,"revision":0,"title":draft.document.meta.title,"canvas":draft.canvas,"document_path":path});
+    match &project_location {
+        Some(location) => reply["folder"] = json!(location.folder),
+        None => reply["warnings"] = json!([PRIVATE_WARNING]),
+    }
+    Ok(ToolResult::ok(reply).to_mcp())
 }
 
 /// Makes a new drawing from a COPY of a drawing file in the import folder the operator allowed
@@ -1074,7 +1245,7 @@ fn write_copy(
     draft.paper = draft.document.meta.paper.clone();
     draft.assets.push(folder);
     save(&draft, dir, None)?;
-    let path = dir.join("drawing.rune-canvas.json");
+    let path = document_path(dir);
     let job = Job {
         id: id.to_owned(),
         owner_pid: std::process::id(),
@@ -1168,14 +1339,13 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
         .lock()
         .map_err(|_| failure("Drawing unavailable"))?;
     let dir = dir(s, &id).map_err(failure)?;
-    let _file_lock = crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
-        .map_err(failure)?;
+    let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
     let (mut draft, mut job, dir, before) = load(s, &id).map_err(|e| e.to_mcp())?;
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err(failure("The drawing is busy; wait for its job to finish"));
     }
     let revision = draft.revision;
-    let mut host = render::LocalHost::new(dir.clone(), asset_dir(&dir), &draft.assets);
+    let mut host = drawing_host(&dir, &draft.assets);
     host.files = true;
     let mut answer = canvas_api::call(&mut draft, name, &rest, &mut host);
     if !answer.error {
@@ -1220,13 +1390,27 @@ fn drawing_call(s: &Service, name: &str, args: &Value) -> Result<Value, Value> {
 
 fn list(s: &Service, args: &Value) -> Result<Value, Value> {
     let mut p = Problems::default();
-    let a = Object::read(args, "", &[("query", &[]), ("limit", &[])], &mut p);
+    let a = Object::read(
+        args,
+        "",
+        &[("query", &[]), ("limit", &[]), ("folder", &[])],
+        &mut p,
+    );
     let query = a
         .text("query", 500, &mut p)
         .unwrap_or_default()
         .to_lowercase();
     let limit = a.integer("limit", 1..=200, &mut p).unwrap_or(50) as usize;
+    let folder = a.text("folder", 4096, &mut p);
     checked(p)?;
+    let folder = match folder {
+        Some(requested) => {
+            Some(project::check_folder(&requested, &private_folders(s)).map_err(failure)?)
+        }
+        None => None,
+    };
+    // Files in the folder that no job records yet; offered so that they can be opened.
+    let mut recorded = std::collections::HashSet::new();
     let mut drawings = Vec::new();
     if let Ok(entries) = fs::read_dir(s.root.as_ref()) {
         for entry in entries.flatten().take(10_000) {
@@ -1235,12 +1419,19 @@ fn list(s: &Service, args: &Value) -> Result<Value, Value> {
                 continue;
             }
             let Ok(dir) = dir(s, &id) else { continue };
-            let Ok(_file_lock) =
-                crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
-            else {
+            let place = location(&dir);
+            if let Some(wanted) = &folder {
+                match &place {
+                    Some(location) if location.folder == *wanted => {
+                        recorded.insert(format!("{}.rune-canvas.json", location.name));
+                    }
+                    _ => continue,
+                }
+            }
+            let Ok(_file_lock) = crate::persistence::lock_document(&document_path(&dir)) else {
                 continue;
             };
-            let modified = fs::metadata(dir.join("drawing.rune-canvas.json"))
+            let modified = fs::metadata(document_path(&dir))
                 .and_then(|m| m.modified())
                 .ok();
             match load(s, &id) {
@@ -1248,14 +1439,14 @@ fn list(s: &Service, args: &Value) -> Result<Value, Value> {
                     if query.is_empty()
                         || draft.document.meta.title.to_lowercase().contains(&query) =>
                 {
-                    drawings.push((modified, json!({"id":id,"title":draft.document.meta.title,"revision":draft.revision,"status":job.status})));
+                    drawings.push((modified, placed(json!({"id":id,"title":draft.document.meta.title,"revision":draft.revision,"status":job.status}), &dir)));
                 }
                 Err(error @ LoadError::Conflict { .. }) => {
                     if let Ok(Some(stored)) = read_stored(&dir)
                         && (query.is_empty()
                             || stored.document.meta.title.to_lowercase().contains(&query))
                     {
-                        drawings.push((modified, json!({"id":id,"title":stored.document.meta.title,"revision":stored.revision,"status":"conflict","error":error.to_string()})));
+                        drawings.push((modified, placed(json!({"id":id,"title":stored.document.meta.title,"revision":stored.revision,"status":"conflict","error":error.to_string()}), &dir)));
                     }
                 }
                 _ => {}
@@ -1263,12 +1454,54 @@ fn list(s: &Service, args: &Value) -> Result<Value, Value> {
         }
     }
     drawings.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let drawings: Vec<Value> = drawings.into_iter().take(limit).map(|(_, v)| v).collect();
+    let mut drawings: Vec<Value> = drawings.into_iter().take(limit).map(|(_, v)| v).collect();
+    if let Some(folder) = &folder {
+        drawings.extend(unopened_files(folder, &recorded));
+    }
     let windows: Vec<Value> = live::windows(&s.live_directory)
         .into_iter()
         .map(|w| json!({"window":w.window,"title":w.title}))
         .collect();
     Ok(ToolResult::ok(json!({"drawings":drawings,"windows":windows})).to_mcp())
+}
+
+/// Adds the folder and document path of a drawing kept in a project; others are unchanged.
+fn placed(mut entry: Value, dir: &Path) -> Value {
+    if let Some(location) = location(dir) {
+        entry["folder"] = json!(location.folder);
+        entry["document_path"] = json!(location.document());
+    }
+    entry
+}
+
+/// The drawing files in a project's drawings folder that no job records, up to 1000 of them.
+fn unopened_files(folder: &Path, recorded: &std::collections::HashSet<String>) -> Vec<Value> {
+    let drawings = folder.join(".crtalo").join("drawings");
+    if !fs::symlink_metadata(&drawings).is_ok_and(|m| m.file_type().is_dir()) {
+        return Vec::new();
+    }
+    let mut files = Vec::new();
+    for entry in fs::read_dir(&drawings)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(10_000)
+    {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        if !project::valid_file(&file)
+            || recorded.contains(&file)
+            || !entry.file_type().is_ok_and(|t| t.is_file())
+        {
+            continue;
+        }
+        files.push(
+            json!({"file":file,"status":"not opened","hint":"canvas_open with folder and file"}),
+        );
+        if files.len() == 1000 {
+            break;
+        }
+    }
+    files
 }
 
 /// The saved stamps belong to this computer, not to one drawing, so they are listed without an id.
@@ -1336,7 +1569,7 @@ fn open_editor(s: &Service, args: &Value) -> Result<Value, Value> {
         .lock()
         .map_err(|_| failure("Drawing unavailable"))?;
     let dir = dir(s, &id).map_err(failure)?;
-    let path = dir.join("drawing.rune-canvas.json");
+    let path = document_path(&dir);
     let _file_lock = crate::persistence::lock_document(&path).map_err(failure)?;
     crate::persistence::read_headless_bytes(&path)
         .map_err(failure)?
@@ -1358,6 +1591,10 @@ fn open_editor(s: &Service, args: &Value) -> Result<Value, Value> {
 struct ServiceHost {
     local: render::LocalHost,
     dir: PathBuf,
+    /// Where exports go: the project's export folder, or the job folder.
+    exports: PathBuf,
+    /// The project location of the drawing, when it has one.
+    location: Option<project::Location>,
     /// The crop the export was asked for; it names the file.
     crop: String,
     /// The content scope, which names the file when it is not everything.
@@ -1367,6 +1604,14 @@ struct ServiceHost {
 }
 
 impl ServiceHost {
+    /// The new file for one export: in the project's export folder when the drawing has a location,
+    /// else in the job folder. Never an existing file.
+    fn export_path(&self, label: &str, extension: &str) -> PathBuf {
+        match &self.location {
+            Some(location) => project::export_file(&self.exports, &location.name, label, extension),
+            None => export_file(&self.dir, label, extension),
+        }
+    }
     fn image_folders(&self) -> Vec<PathBuf> {
         let mut folders = self.local.readable.clone();
         folders.push(asset_dir(&self.dir));
@@ -1465,7 +1710,7 @@ impl Host for ServiceHost {
         };
         let extension = request.format.extension();
         let label = export_label(&self.crop, &self.scope);
-        let path = export_file(&self.dir, &label, extension);
+        let path = self.export_path(&label, extension);
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -1477,6 +1722,9 @@ impl Host for ServiceHost {
             "format":extension,
             "frame":request.frame.describe(),
         });
+        if let Some(relative) = self.location.as_ref().and_then(|l| l.relative(&path)) {
+            answer["relative_path"] = json!(relative);
+        }
         if request.chrome {
             answer["chrome"] = json!(true);
         }
@@ -1694,8 +1942,7 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
         .lock()
         .map_err(|_| failure("Drawing unavailable"))?;
     let dir = dir(s, &id).map_err(failure)?;
-    let _file_lock = crate::persistence::lock_document(&dir.join("drawing.rune-canvas.json"))
-        .map_err(failure)?;
+    let _file_lock = crate::persistence::lock_document(&document_path(&dir)).map_err(failure)?;
     let (draft, mut job, dir, _) = load(s, &id).map_err(|e| e.to_mcp())?;
     if matches!(job.status.as_str(), "queued" | "running") {
         return Err(failure("The drawing is busy; wait first"));
@@ -1974,9 +2221,13 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     };
     let scene_count = scene_list.len();
     let camera_used = if scenes_used { "scenes" } else { "fixed" };
+    let exports = export_dir(&dir);
+    let project_location = location(&dir);
     let host = || ServiceHost {
-        local: render::LocalHost::new(dir.clone(), asset_dir(&dir), &draft.assets),
+        local: drawing_host(&dir, &draft.assets),
         dir: dir.clone(),
+        exports: exports.clone(),
+        location: project_location.clone(),
         crop: crop.clone(),
         scope: scope_name.clone(),
         only: only.clone(),
@@ -2016,8 +2267,10 @@ fn export(s: &Service, args: &Value) -> Result<Value, Value> {
     let id2 = id.clone();
     std::thread::spawn(move || {
         let mut host = ServiceHost {
-            local: render::LocalHost::new(dir.clone(), asset_dir(&dir), &draft.assets),
+            local: drawing_host(&dir, &draft.assets),
             dir: dir.clone(),
+            exports,
+            location: project_location,
             crop,
             scope: scope_name,
             only,
@@ -2511,6 +2764,8 @@ mod tests {
         let host = ServiceHost {
             local: render::LocalHost::new(dir.to_path_buf(), asset_dir(dir), &draft.assets),
             dir: dir.to_path_buf(),
+            exports: dir.to_path_buf(),
+            location: None,
             crop: "drawing".into(),
             scope: "everything".into(),
             only: Vec::new(),
@@ -2644,7 +2899,7 @@ mod tests {
         let f = JobFixture::new();
         fs::remove_file(f.record()).unwrap();
         let original = fs::read(&f.path).unwrap();
-        let backup = preserve_before_save(&f.path, &original).unwrap();
+        let backup = preserve_before_save(&f.path, f.path.parent().unwrap(), &original).unwrap();
         let mut document: Document = serde_json::from_slice(&original).unwrap();
         document.meta.title = "after interrupted first edit".into();
         crate::persistence::write_private(&f.path, &document).unwrap();
@@ -3928,5 +4183,397 @@ mod tests {
                 .ends_with(".svg")
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+    use std::sync::{Arc, Mutex, atomic::AtomicUsize};
+
+    /// Removes a test folder when the test ends, even when an assertion fails.
+    struct Tree(PathBuf);
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir =
+            project::test_base().join(format!("crtalo-project-{name}-{}", Uuid::new_v4().simple()));
+        fs::create_dir_all(&dir).unwrap();
+        fs::canonicalize(dir).unwrap()
+    }
+
+    /// A service with its own job root. The project folders are made by each test.
+    fn service() -> (Service, Tree) {
+        let root = scratch("svc");
+        private_dir(&root.join("live")).unwrap();
+        let service = Service {
+            token: Arc::new(String::new()),
+            root: Arc::new(root.clone()),
+            active: Arc::new(AtomicUsize::new(0)),
+            prompt_lock: Arc::new(Mutex::new(())),
+            prompt_client: Arc::new(Mutex::new(None)),
+            canvas_lock: Arc::new(Mutex::new(())),
+            live: Arc::new(Mutex::new(std::collections::HashMap::new())),
+            live_directory: Arc::new(root.join("live")),
+            import_root: None,
+            leases: crate::file_lease::Registry::at(root.join("leases")),
+        };
+        (service, Tree(root))
+    }
+
+    fn run(service: &Service, name: &str, args: Value) -> Result<Value, Value> {
+        let response = tool(service, name, &args).unwrap();
+        let value = serde_json::from_str(response["content"][0]["text"].as_str().unwrap()).unwrap();
+        if response["isError"] == true {
+            Err(value)
+        } else {
+            Ok(value)
+        }
+    }
+
+    fn open_in(service: &Service, folder: &Path, title: &str) -> Value {
+        run(
+            service,
+            "canvas_open",
+            json!({"title": title, "folder": folder.to_str().unwrap()}),
+        )
+        .unwrap()
+    }
+
+    fn id_of(reply: &Value) -> String {
+        reply["id"].as_str().unwrap().to_owned()
+    }
+
+    fn rect(n: i64) -> Value {
+        json!([{"id": format!("box{n}"), "kind": "rect", "at": [5, 5 + n * 60], "box": [80, 50]}])
+    }
+
+    #[test]
+    fn a_project_drawing_is_edited_in_the_project_and_its_job_keeps_no_copy() {
+        let (service, root) = service();
+        let guard = Tree(scratch("fox-chat"));
+        let project = guard.0.clone();
+        let opened = open_in(&service, &project, "Fox");
+        let id = id_of(&opened);
+        let document = project.join(".crtalo/drawings/fox.rune-canvas.json");
+        assert_eq!(
+            PathBuf::from(opened["document_path"].as_str().unwrap()),
+            document
+        );
+        assert_eq!(
+            opened["folder"].as_str().unwrap(),
+            project.to_str().unwrap()
+        );
+        assert!(document.is_file());
+        let job = root.0.join(&id);
+        assert!(job.join(project::LOCATION_FILE).is_file());
+        assert!(!job.join("drawing.rune-canvas.json").exists());
+        let before = fs::read(&document).unwrap();
+        let drawn = run(
+            &service,
+            "shapes",
+            json!({"id": id, "revision": 0, "shapes": rect(0)}),
+        )
+        .unwrap();
+        assert_eq!(drawn["revision"], 1);
+        assert_ne!(fs::read(&document).unwrap(), before);
+    }
+
+    #[test]
+    fn two_drawings_with_the_same_title_get_numbered_files() {
+        let (service, _root) = service();
+        let guard = Tree(scratch("two-foxes"));
+        let project = guard.0.clone();
+        open_in(&service, &project, "Fox");
+        let second = open_in(&service, &project, "Fox");
+        assert_eq!(
+            PathBuf::from(second["document_path"].as_str().unwrap()),
+            project.join(".crtalo/drawings/fox-2.rune-canvas.json")
+        );
+        assert!(
+            project
+                .join(".crtalo/drawings/fox.rune-canvas.json")
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn exports_of_a_project_drawing_are_numbered_in_its_export_folder() {
+        // The service renders through the app binary, which unit tests cannot start, so the naming
+        // is checked on the host that every export uses.
+        let (service, root) = service();
+        let guard = Tree(scratch("exports"));
+        let project = guard.0.clone();
+        let opened = open_in(&service, &project, "Fox");
+        let dir = root.0.join(id_of(&opened));
+        let host = ServiceHost {
+            local: render::LocalHost::new(dir.clone(), asset_dir(&dir), &[]),
+            dir: dir.clone(),
+            exports: export_dir(&dir),
+            location: location(&dir),
+            crop: "drawing".into(),
+            scope: "everything".into(),
+            only: Vec::new(),
+        };
+        let first = host.export_path("drawing", "svg");
+        assert_eq!(
+            first,
+            project.join(".crtalo/drawings/export/fox-drawing-001.svg")
+        );
+        fs::write(&first, b"one").unwrap();
+        let second = host.export_path("drawing", "svg");
+        assert_eq!(
+            second,
+            project.join(".crtalo/drawings/export/fox-drawing-002.svg")
+        );
+        let relative = host
+            .location
+            .as_ref()
+            .and_then(|l| l.relative(&second))
+            .unwrap();
+        assert_eq!(relative, ".crtalo/drawings/export/fox-drawing-002.svg");
+    }
+
+    #[test]
+    fn a_drawing_without_a_folder_stays_in_the_job_folder_and_says_so() {
+        let (service, root) = service();
+        let opened = run(&service, "canvas_open", json!({"title": "Plain"})).unwrap();
+        let job = root.0.join(id_of(&opened));
+        assert!(!job.join(project::LOCATION_FILE).exists());
+        assert_eq!(
+            PathBuf::from(opened["document_path"].as_str().unwrap()),
+            job.join("drawing.rune-canvas.json")
+        );
+        assert!(opened.get("folder").is_none());
+        assert!(
+            opened["warnings"][0]
+                .as_str()
+                .unwrap()
+                .contains("private folder"),
+            "{opened}"
+        );
+    }
+
+    #[test]
+    fn a_folder_that_is_relative_missing_or_hidden_is_refused_and_nothing_is_created() {
+        let (service, root) = service();
+        let guard = Tree(scratch("refused"));
+        let project = guard.0.clone();
+        let hidden = project.join(".hidden").join("proj");
+        fs::create_dir_all(&hidden).unwrap();
+        let before = fs::read_dir(&root.0).unwrap().count();
+        for folder in [
+            "relative/dir".to_string(),
+            project.join("missing").display().to_string(),
+            hidden.display().to_string(),
+        ] {
+            let refused = run(
+                &service,
+                "canvas_open",
+                json!({"title": "Fox", "folder": folder}),
+            );
+            assert!(refused.is_err(), "{folder} was accepted");
+        }
+        assert_eq!(
+            fs::read_dir(&root.0).unwrap().count(),
+            before,
+            "no job was made"
+        );
+        assert!(
+            !project.join(".crtalo").exists(),
+            "no project folder was made"
+        );
+        let opened = open_in(&service, &project, "Fox");
+        let refused = run(
+            &service,
+            "canvas_open",
+            json!({"id": id_of(&opened), "folder": project.to_str().unwrap()}),
+        )
+        .unwrap_err();
+        assert!(
+            refused.to_string().contains("only used for a new drawing"),
+            "{refused}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_drawings_folder_replaced_by_a_symlink_is_refused_on_the_next_call() {
+        let (service, root) = service();
+        let guard = Tree(scratch("swap"));
+        let project = guard.0.clone();
+        let target = root.0.join("elsewhere");
+        fs::create_dir_all(&target).unwrap();
+        let opened = open_in(&service, &project, "Fox");
+        let id = id_of(&opened);
+        let drawings = project.join(".crtalo/drawings");
+        fs::rename(&drawings, project.join(".crtalo/drawings-moved")).unwrap();
+        std::os::unix::fs::symlink(&target, &drawings).unwrap();
+        let refused = run(
+            &service,
+            "shapes",
+            json!({"id": id, "revision": 0, "shapes": rect(0)}),
+        )
+        .unwrap_err();
+        assert!(
+            refused.to_string().contains("not a plain folder"),
+            "{refused}"
+        );
+        assert_eq!(
+            fs::read_dir(&target).unwrap().count(),
+            0,
+            "nothing written through the link"
+        );
+    }
+
+    #[test]
+    fn an_edit_made_outside_crtalo_to_a_project_drawing_is_a_conflict() {
+        let (service, _root) = service();
+        let guard = Tree(scratch("external"));
+        let project = guard.0.clone();
+        let opened = open_in(&service, &project, "Fox");
+        let id = id_of(&opened);
+        run(
+            &service,
+            "shapes",
+            json!({"id": id, "revision": 0, "shapes": rect(0)}),
+        )
+        .unwrap();
+        let document = project.join(".crtalo/drawings/fox.rune-canvas.json");
+        let (mut outside, _) = crate::persistence::load(&document).unwrap();
+        outside.meta.title = "Edited outside".into();
+        crate::persistence::write_private(&document, &outside).unwrap();
+        let digest = checksum(&fs::read(&document).unwrap());
+        let conflict = run(&service, "get_state", json!({"id": id})).unwrap_err();
+        assert_eq!(conflict["external_digest"], digest);
+    }
+
+    #[test]
+    fn a_drawing_file_already_in_the_project_is_adopted_once_and_then_edited_in_place() {
+        let (service, _root) = service();
+        let guard = Tree(scratch("adopt"));
+        let project = guard.0.clone();
+        open_in(&service, &project, "Fox");
+        let drawings = project.join(".crtalo/drawings");
+        let plan = drawings.join("plan.rune-canvas.json");
+        fs::copy(drawings.join("fox.rune-canvas.json"), &plan).unwrap();
+        let folder = project.to_str().unwrap();
+        let first = run(
+            &service,
+            "canvas_open",
+            json!({"folder": folder, "file": "plan.rune-canvas.json"}),
+        )
+        .unwrap();
+        assert_eq!(
+            PathBuf::from(first["document_path"].as_str().unwrap()),
+            plan
+        );
+        let again = run(
+            &service,
+            "canvas_open",
+            json!({"folder": folder, "file": "plan.rune-canvas.json"}),
+        )
+        .unwrap();
+        assert_eq!(
+            again["id"], first["id"],
+            "a second call reopens the same job"
+        );
+        let before = fs::read(&plan).unwrap();
+        let drawn = run(
+            &service,
+            "shapes",
+            json!({"id": id_of(&again), "revision": again["revision"], "shapes": rect(0)}),
+        )
+        .unwrap();
+        assert_eq!(
+            drawn["revision"],
+            json!(again["revision"].as_u64().unwrap() + 1)
+        );
+        assert_ne!(
+            fs::read(&plan).unwrap(),
+            before,
+            "the same file was rewritten"
+        );
+        let missing = run(
+            &service,
+            "canvas_open",
+            json!({"folder": folder, "file": "nope.rune-canvas.json"}),
+        )
+        .unwrap_err();
+        assert!(missing.to_string().contains("No such drawing"), "{missing}");
+    }
+
+    #[test]
+    fn list_with_a_folder_shows_its_drawings_and_the_files_nobody_opened() {
+        let (service, _root) = service();
+        let guard = Tree(scratch("list"));
+        let project = guard.0.clone();
+        let opened = open_in(&service, &project, "Fox");
+        let drawings = project.join(".crtalo/drawings");
+        fs::copy(
+            drawings.join("fox.rune-canvas.json"),
+            drawings.join("loose.rune-canvas.json"),
+        )
+        .unwrap();
+        let listed = run(
+            &service,
+            "list",
+            json!({"folder": project.to_str().unwrap()}),
+        )
+        .unwrap();
+        let entries = listed["drawings"].as_array().unwrap();
+        let ours = entries
+            .iter()
+            .find(|e| e["id"] == json!(id_of(&opened)))
+            .expect("the project drawing is listed");
+        assert_eq!(ours["folder"].as_str().unwrap(), project.to_str().unwrap());
+        assert_eq!(
+            PathBuf::from(ours["document_path"].as_str().unwrap()),
+            drawings.join("fox.rune-canvas.json")
+        );
+        let loose = entries
+            .iter()
+            .find(|e| e["file"] == "loose.rune-canvas.json")
+            .expect("the unopened file is listed");
+        assert_eq!(loose["status"], "not opened");
+        assert!(loose.get("id").is_none());
+    }
+
+    #[test]
+    fn before_save_backups_never_appear_beside_a_project_drawing() {
+        let (service, root) = service();
+        let guard = Tree(scratch("backups"));
+        let project = guard.0.clone();
+        let opened = open_in(&service, &project, "Fox");
+        let id = id_of(&opened);
+        let mut revision = opened["revision"].clone();
+        for n in 0..3 {
+            let drawn = run(
+                &service,
+                "shapes",
+                json!({"id": id, "revision": revision, "shapes": rect(n)}),
+            )
+            .unwrap();
+            revision = drawn["revision"].clone();
+        }
+        assert_eq!(revision, json!(3));
+        let names: Vec<String> = fs::read_dir(project.join(".crtalo/drawings"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(names.iter().all(|n| !n.contains("before-")), "{names:?}");
+        let job_names: Vec<String> = fs::read_dir(root.0.join(&id))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            job_names
+                .iter()
+                .all(|n| !n.starts_with("drawing-before-save-"))
+        );
     }
 }

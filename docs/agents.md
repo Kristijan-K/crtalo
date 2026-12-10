@@ -84,13 +84,26 @@ An example chat request: "Use Crtalo to create an editable three-box checkout di
 
 For architecture, use `canvas_open` in `diagram` mode, then `shapes` with `lane`, `database` and `erd_table` kinds. `place` also imports Mermaid (flowchart, sequence, state, class and ER), SQL `CREATE TABLE`, SVG and CSV or Markdown tables as editable elements, with `at` as the top-left corner and `box` as the size, and `stamps` lists the saved stamps. ERD fields take `{id,name,type,key}`; arrow ends can use `{id,field}`. Use `diagram` to change lane membership or edit/reorder fields without losing relationships; `revise` to move lanes with their contents, duplicate, group, flip, lock, hide or match the size of objects; `get_state` with full detail to inspect field IDs; `layout_align` to snap, align or distribute elements; `tidy` for the app's deterministic region tidy over exact ids or a region; and `timeline_edit` to change a timeline's lanes, tracks and events in place without losing milestone arrows. Each headless edit requires the latest `revision`; the same shapes and diagram tools are available to the in-editor Diagram and Tidy agents. The complete workflow, with worked examples, is the Crtalo skill (`crtalo://skill/SKILL.md`); `crtalo://guide/drawing` is the short version.
 
+### Where MCP drawings are saved
+
+Give `folder` (the chat's working directory, as an absolute path) to `canvas_open` for a new drawing, and to `create_drawing`. The service is one shared process and cannot find a chat's folder by itself, so the agent has to pass it. The drawing is then saved in `<folder>/.crtalo/drawings/`:
+
+- `<name>.rune-canvas.json`: the editable drawing, which the app opens directly.
+- `<name>.assets/`: its images.
+- `export/<name>-<label>-<nnn>.<ext>`: every export, numbered so that none is overwritten.
+
+The name comes from the title: lowercase letters and digits, so "Fox" becomes `fox`, then `fox-2` if that is taken. The folder must be an existing directory that belongs to the user running the service, with no part of its path starting with a dot, and not one of Crtalo's own folders. `.crtalo`, `drawings` and `export` must be real folders, not links; Crtalo checks this on every use. Revision records, baselines, previews and locks stay in the private job folder, `~/.local/share/crtalo/jobs/<id>/`.
+
+A drawing made without `folder` stays in that job folder, and the result warns that it should have one. To open a drawing already in a project, such as one that came with a clone of a repository, call `canvas_open` with `folder` and `file` (for example `fox.rune-canvas.json`). `list` with `folder` shows that project's drawings, including files that no one has opened yet. Existing drawings are not moved.
+
+
 ### Editor and headless drawings
 
 Headless drawings and editor windows are not automatically synchronized. If an editor saves the editable file, headless detects the mismatch and refuses to overwrite either version. Preserve the file with `open_in_editor` and Save As, along with `drawing.assets`, `canvas.json` and any `baseline-<revision>-<digest>.rune-canvas.json` files. After the owner explicitly chooses the file, `canvas_open` with `id`, `accept_external: true`, the recorded `revision` and the exact `external_digest` from the conflict error validates and adopts it, backs up the old record and a reopenable copy with images embedded, and returns a new revision. The digest binds the approval to those exact bytes: if the file changes between review and approval, the call is refused and reports the new digest, so ask the owner again. This is not a merge. Each recorded version also keeps a self-contained baseline in the job folder with its images embedded, so the previous version can be preserved after an editor prunes its shared image cache. Interrupted saves can leave an exact `drawing-before-save-<id>.rune-canvas.json` backup; for a non-embedded file, copy `drawing.assets` to `drawing-before-save-<id>.assets` before opening that backup. Cooperating Crtalo processes serialize saves with a persistent hidden lock file; other programs must not remove that lock file or write concurrently. Use one service process per data folder. Before upgrading, stop or quiesce any older Crtalo service or editor build that does not take that lock: a non-cooperating writer can still change a file after a check, and the service can report that only as a later conflict, never as a merge.
 
 ## Headless HTTP API
 
-`POST /v1/jobs` returns HTTP 202 and a job ID. Send exactly one of `plan` or `prompt`:
+`POST /v1/jobs` returns HTTP 202 and a job ID. Send exactly one of `plan` or `prompt`. A plan may also send `folder`, the absolute path of the chat's project folder, as the MCP tool does (see [Where MCP drawings are saved](#where-mcp-drawings-are-saved)):
 
 ```bash
 TOKEN="$(cat "$HOME/.config/crtalo/service-token")"
@@ -115,7 +128,7 @@ A plan uses a 1200×800 canvas and an ordered list of editable elements. Each el
 
 A `prompt` job makes a separate OpenCode request and can use model credits. It needs a tool-capable configured model. The MCP interface accepts plans only.
 
-Jobs run asynchronously. `GET /v1/jobs/{id}` reports `queued`, `running`, `succeeded` or `failed`, with the stage, any error and the ready artifacts. `GET /v1/jobs/{id}/files/{name}` serves the document, the PNG, the optional MP4 and GIF, and the files of exports (`export-<label>-<nnn>.<png|svg|pdf|mp4|gif>`), which the export reports by name. The MP4 can take much longer than the preview. The final frame is the same scene as the PNG.
+Jobs run asynchronously. `GET /v1/jobs/{id}` reports `queued`, `running`, `succeeded` or `failed`, with the stage, any error and the ready artifacts. `GET /v1/jobs/{id}/files/{name}` serves the document, the PNG, the optional MP4 and GIF, and the files of exports (`export-<label>-<nnn>.<png|svg|pdf|mp4|gif>`), which the export reports by name. For a project drawing, the same route also serves its document as `drawing.rune-canvas.json` and each project export by its name (`<name>-<label>-<nnn>.<ext>`). The MP4 can take much longer than the preview. The final frame is the same scene as the PNG.
 
 ## Troubleshooting
 

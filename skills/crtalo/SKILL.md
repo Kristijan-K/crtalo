@@ -28,11 +28,11 @@ If your client reads MCP resources instead of this folder, the same files are at
 
 ## The loop
 
-1. `canvas_open` with `brief` set to the person's request, so colours and words can be checked against it. Keep the `id` and the `revision` from the answer. `mode` is `draw` for a sketch in pen strokes, `diagram` for clean shapes and arrows, `annotate` for marks over a picture, `tidy` to clean up.
+1. `canvas_open` with `brief` set to the person's request, so colours and words can be checked against it. Pass `folder` set to your working directory, as an absolute path, so the drawing is saved in that project. Later calls do not repeat it. Without `folder` the drawing stays in Crtalo's private folder, and the answer warns you. Keep the `id` and the `revision` from the answer. `mode` is `draw` for a sketch in pen strokes, `diagram` for clean shapes and arrows, `annotate` for marks over a picture, `tidy` to clean up.
 2. Make changes in stages. Each edit passes `id` and the latest `revision`. Draw the big masses first, then the detail. Give every object its own `group` (or, for diagrams, its own id).
 3. `look` after the outline, and again before you finish. Fix what is wrong with `revise`, not by drawing over it.
 4. `finish` with a short `summary`. `finished` is true only when no warnings remain. Fix the warnings that matter, or accept them with a reason, then finish again.
-5. `export` a `png` (and an `mp4` or `gif` when a replay was asked for, using `seconds` or `speed` and `camera: "scenes"` for a tour). `wait` for a video. Give the person the absolute `path` from the answer.
+5. `export` a `png` (and an `mp4` or `gif` when a replay was asked for, using `seconds` or `speed` and `camera: "scenes"` for a tour). `wait` for a video. Exports of a project drawing go to `<folder>/.crtalo/drawings/export/`, named `<name>-<label>-<nnn>.<ext>`, and are never overwritten. Give the person the absolute `path` from the answer (and the `relative_path`, when there is one).
 
 ## Rules that prevent most failures
 
@@ -42,7 +42,7 @@ If your client reads MCP resources instead of this folder, the same files are at
 - Warnings are the tool telling you what to fix. Each code has a fix in `tools.md` and in the reference for the task.
 - `tidy` is the deterministic Region Tidy: exact `ids` or a `region`, no model, same result every time. It only grids, levels, spaces and straightens; it is not the AI Tidy and never redraws a sketch.
 - Write words only when the request asks for them. Unrequested words get an `unasked_label` warning.
-- Never invent a file path. A `place` image must be an absolute path to a real picture (not inside a hidden folder such as `~/.cache`), or base64 data.
+- Never invent a file path. A `place` image must be an absolute path to a real picture (not inside a hidden folder such as `~/.cache`, except a drawing's own `.crtalo/drawings` folder), or base64 data.
 - Keep the strokes you draw as a person would: one pull of the pen per stroke, curves for organic shapes, no fringe of identical hairs.
 
 ## Do not

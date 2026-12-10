@@ -8,6 +8,23 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
+## [Unreleased]
+
+### Added
+
+- Project folders for MCP drawings. `canvas_open` (a new drawing) and `create_drawing` take `folder`, the chat's working directory. The drawing is saved in `<folder>/.crtalo/drawings/`, its images in `<name>.assets/`, and every export in `.crtalo/drawings/export/`.
+- `canvas_open` takes `file` with `folder` to open a drawing already in a project's `.crtalo/drawings`, for example after cloning a repository.
+- `list` takes `folder` to list that project's drawings, including files that no one has opened yet.
+
+### Changed
+
+- A drawing made without `folder` stays in Crtalo's private job folder, and the result warns that the agent should pass `folder`.
+- Exports of a project drawing are named `<name>-<label>-<nnn>.<ext>` in the project's export folder. Their results give `relative_path`.
+
+### Upgrade notes
+
+- Run `/reload` in OpenCode chats so they see the new arguments. Existing drawings stay in the job folder; nothing is moved.
+
 ## [0.3.0] - 2026-12-10
 
 ### Added
