@@ -8,6 +8,16 @@ Every release section ends with **Upgrade notes**. Read them before you update. 
 
 Releases are annotated, signed git tags (`vX.Y.Z`) on `main`. The version in `Cargo.toml` matches the tag.
 
+## [Unreleased]
+
+### Fixed
+
+- Crtalo checks for updates when it first opens after an install, update or rollback, even if an older build checked earlier that day. A check that fails no longer waits a day to try again.
+
+### Upgrade notes
+
+- Nothing to do.
+
 ## [0.5.0] - 2026-12-10
 
 ### Changed

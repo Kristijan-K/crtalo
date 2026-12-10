@@ -60,6 +60,9 @@ pub struct Settings {
     pub update_check_on_launch: bool,
     /// When the last automatic update check ran, in Unix seconds. 0 means never.
     pub last_update_check: u64,
+    /// The build that made that last check, as "version commit" (see `updates::running_build`). Empty when
+    /// none. A check by another build does not count, so a fresh install is checked when it first opens.
+    pub last_update_check_build: String,
     /// A version the person chose to skip in the automatic update prompt. Empty when none.
     pub skipped_update: String,
 }
@@ -72,6 +75,7 @@ impl Default for Settings {
             theme: "auto".to_owned(),
             update_check_on_launch: true,
             last_update_check: 0,
+            last_update_check_build: String::new(),
             skipped_update: String::new(),
         }
     }
